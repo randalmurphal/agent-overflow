@@ -16,6 +16,9 @@ import (
 const (
 	sprintType = "com.pyxis.greenhopper.jira:gh-sprint"
 	rankType   = "com.pyxis.greenhopper.jira:gh-lexo-rank"
+	// epicLinkType is the field company-managed projects named an issue's
+	// epic by before the parent field; it repeats the parent.
+	epicLinkType = "com.pyxis.greenhopper.jira:gh-epic-link"
 )
 
 // cardFieldIDs are the system fields a card reads, without the site's

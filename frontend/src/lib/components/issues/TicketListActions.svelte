@@ -285,7 +285,9 @@
   const BAR = { widget: 'border-t border-border-subtle pt-1.5', drill: 'border-t border-border-subtle px-5 py-2' };
 </script>
 
-<ul class="flex min-h-0 flex-col {variant === 'drill' ? 'flex-1 overflow-y-auto' : ''}" data-testid={listTestId} data-selecting={selecting}>
+<!-- A widget's list scrolls in its own box past about twelve rows, so a
+     long list does not stretch its row of the dashboard's grid. -->
+<ul class="flex min-h-0 flex-col overflow-y-auto {variant === 'drill' ? 'flex-1' : 'max-h-[22rem]'}" data-testid={listTestId} data-selecting={selecting}>
   {#each rows as r, i (r.row)}
     {@const on = chosen.has(r.id)}
     {@const writes = ticketWrites(keyOf(r))}

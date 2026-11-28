@@ -29,7 +29,7 @@
   import { trackerTicketKey } from '../../stores/trackerTicket.svelte';
   import { BOARD_CARD_TARGETS, ticketWrites } from '../../stores/trackerTicketWrites.svelte';
   import { cardFieldName, type CardEditField } from './ticketEditors';
-  import { daysInStatus } from './boardFormat';
+  import { timeInStatus } from './boardFormat';
   import { opensTicketPane } from '../../stores/ticketPanes.svelte';
 
   interface Props {
@@ -67,7 +67,7 @@
   // the ticket's own key, so a write shows on both surfaces.
   const ticketKey = $derived(trackerTicketKey({ backend: boardRef.backend, connection: boardRef.connection, issue: card.id }));
   const writes = $derived(ticketWrites(ticketKey));
-  const days = $derived(daysInStatus(card.status_since, now));
+  const days = $derived(timeInStatus(card.status_since, now, card.status.name ?? ''));
   const parentText = $derived(card.parent ? card.parent.title || card.parent.key || '' : '');
   const moving = $derived(movePending(writes));
   const notes = $derived(writes.size === 0 ? [] : BOARD_CARD_TARGETS.filter((t) => writes.has(t)));
@@ -150,8 +150,8 @@
     <span class="flex-1"></span>
     <CardMarks {row} fields={['points', 'assignee']} {hidden} {unit} {typed} editable={marks} {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />
   </div>
-  {#if days > 0 && !hidden.has('days')}
-    <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days} {days === 1 ? 'day' : 'days'} in {card.status.name || 'this status'}</span>
+  {#if days !== null && !hidden.has('days')}
+    <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days}</span>
   {/if}
   {#if notes.length > 0}
     <div class="relative z-[1] flex flex-col gap-0.5" data-card-mark data-testid="issues-card-notes">

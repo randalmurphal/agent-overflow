@@ -203,6 +203,9 @@ type Service struct {
 	// problems holds the last failure of each connection turned on; a
 	// connection that stops being used forgets its own.
 	problems map[string]Problem
+	// causes holds the cause last logged for each connection in use
+	// (logCauseLocked).
+	causes   map[string]loggedCause
 	stopped  bool
 	inflight sync.WaitGroup
 	// locks are the scope and history locks of the ticks in flight
@@ -305,7 +308,7 @@ func New(deps Deps) (*Service, error) {
 		setupChanged: deps.SetupChanged, setups: map[string]*heldSetup{},
 		origin: deps.Origin, version: deps.Version, now: deps.Now, life: deps.Life, halting: halting, endHalt: endHalt,
 		steady: func() time.Time { return wall.Add(time.Since(mono)) }, steadyFrom: wall.UnixMilli(),
-		clients: map[string]*clients{}, problems: map[string]Problem{},
+		clients: map[string]*clients{}, problems: map[string]Problem{}, causes: map[string]loggedCause{},
 		locks: map[lockKey]*scopeLock{}, holds: map[string]*connHold{},
 		logf:      log.Printf,
 		emitBoard: deps.EmitBoard, emitIssue: deps.EmitIssue, emitTimeEntries: deps.TimeEntriesChanged, settled: deps.Settled,
@@ -349,6 +352,7 @@ func (s *Service) halt() map[string]*clients {
 	open := s.clients
 	s.clients = map[string]*clients{}
 	clear(s.problems)
+	clear(s.causes)
 	return open
 }
 
@@ -400,6 +404,7 @@ func (s *Service) stopUsing(id string) bool {
 	s.mu.Lock()
 	_, had := s.problems[id]
 	delete(s.problems, id)
+	delete(s.causes, id)
 	var closing []*clients
 	for cid, c := range s.clients {
 		if cid == id || c.parentID == id {
@@ -409,6 +414,7 @@ func (s *Service) stopUsing(id string) bool {
 				had = true
 				delete(s.problems, cid)
 			}
+			delete(s.causes, cid)
 		}
 	}
 	s.mu.Unlock()
@@ -617,10 +623,55 @@ func (s *Service) settle(id, kind string, at stamp, callErr error, record func(v
 	if callErr != nil {
 		p := Problem{Failure: ClassifyFailure(kind, callErr), about: about}
 		s.problems[id] = p
+		s.logCauseLocked(id, p.Failure, callErr)
 		return true, recorded || !had || held != p, nil
 	}
 	delete(s.problems, id)
 	return true, recorded || had, nil
+}
+
+// causeEvery is how long one cause of a connection's failure is not
+// logged again.
+const causeEvery = time.Hour
+
+// loggedCause is a cause logged for a connection and when.
+type loggedCause struct {
+	text string
+	at   time.Time
+}
+
+// logCauseLocked logs err, the cause of connection id's failure f, when
+// f's sentence does not say it: a FailureTracker reads only that the
+// tracker answered with a status or in a way that could not be used, and
+// the error holds which request and what was wrong with its answer. A
+// tracker error carries no credential (trackerapi scrubs what it keeps of
+// an answer). A poll that fails the same way every tick logs its cause
+// once per causeEvery; a different cause is logged at once. The caller
+// holds mu.
+func (s *Service) logCauseLocked(id string, f Failure, err error) {
+	if f.Kind != FailureTracker || err == nil {
+		return
+	}
+	text, now := err.Error(), s.now()
+	if last, ok := s.causes[id]; ok && last.text == text {
+		if since := now.Sub(last.at); since >= 0 && since < causeEvery {
+			return
+		}
+	}
+	s.causes[id] = loggedCause{text: text, at: now}
+	s.logf("trackerapp: connection %s: %s: %s", id, f.Message, text)
+}
+
+// logCause is logCauseLocked for a failure of connection id that is not
+// settled as the connection's problem: a write's part, a planning poker
+// read.
+func (s *Service) logCause(id string, f Failure, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return
+	}
+	s.logCauseLocked(id, f, err)
 }
 
 // appliesLocked reports whether the outcome of the call begun at at on

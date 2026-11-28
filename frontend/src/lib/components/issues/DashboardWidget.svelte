@@ -181,7 +181,7 @@
 </script>
 
 <section
-  class="flex min-w-0 flex-col gap-2 rounded-[var(--radius-card)] border bg-surface-0 p-3 {over ? 'border-warning/50' : 'border-border-subtle'}"
+  class="flex h-full min-w-0 flex-col gap-2 rounded-[var(--radius-card)] border bg-surface-0 p-3 {over ? 'border-warning/50' : 'border-border-subtle'}"
   data-testid="dashboard-widget"
   data-widget={view.id}
   data-form={view.form}

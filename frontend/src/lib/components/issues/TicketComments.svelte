@@ -41,6 +41,7 @@
   import { isEnterKey } from '../../utils/localEnter';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { isMacPlatform } from '../../utils/platform';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
 
   interface Props {
     ctx: TicketWriteContext;
@@ -149,7 +150,8 @@
     if (!(await copyToClipboard(comment.body))) addToast('error', 'Could not copy the comment.');
   }
 
-  const placeholder = `Add a comment (${isMacPlatform() ? '⌘' : 'Ctrl'}+Enter to send)`;
+  // A phone has no such keys: its Comment button sends.
+  const placeholder = $derived(isCompactLayout() ? 'Add a comment' : `Add a comment (${isMacPlatform() ? '⌘' : 'Ctrl'}+Enter to send)`);
   const earlierError = $derived(earlier.error ? errString(earlier.error) : null);
 </script>
 

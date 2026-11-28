@@ -165,7 +165,16 @@ func rawValue(raw jira.FieldValue, kind tracker.Kind, list bool, cat *catalog) (
 	case tracker.KindReadOnly:
 		// Its JSON as text, below.
 	}
-	return tracker.ReadOnlyValue(display(raw.JSON())), nil
+	return readOnly(raw.JSON()), nil
+}
+
+// readOnly is raw as a value the app shows and does not edit: its display
+// text, and no value when it has none.
+func readOnly(raw json.RawMessage) tracker.Value {
+	if s := display(raw); s != "" {
+		return tracker.ReadOnlyValue(s)
+	}
+	return tracker.Value{}
 }
 
 func userValue(raw jira.FieldValue, list bool, cat *catalog) (tracker.Value, error) {
@@ -215,7 +224,9 @@ func optionValue(raw jira.FieldValue, list bool) (tracker.Value, error) {
 }
 
 // display is a value the app shows read-only, as a person reads it: text
-// as it is, an object by its name, a list joined.
+// as it is, an object by its name, a list joined. An object with no name
+// (a progress count, an integration's summary) has nothing a person
+// reads, so it shows as no value.
 func display(raw json.RawMessage) string {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
@@ -246,12 +257,13 @@ func displayAny(v any) string {
 		for _, k := range []string{"displayName", "name", "value", "key", "title"} {
 			if s, ok := v[k].(string); ok && s != "" {
 				if child, ok := v["child"].(map[string]any); ok {
-					return s + " / " + displayAny(child)
+					if c := displayAny(child); c != "" {
+						return s + " / " + c
+					}
 				}
 				return s
 			}
 		}
 	}
-	raw, _ := json.Marshal(v)
-	return string(raw)
+	return ""
 }

@@ -28,6 +28,11 @@
     minWidthClass?: string;
     /** The most it may stand, in px; past it its rows scroll inside it. */
     maxHeight?: number;
+    /**
+     * The menu is part of a Popover that paints the panel (`panel`), beside
+     * other content such as a find field: it paints no surface of its own.
+     */
+    embedded?: boolean;
   }
 
   let {
@@ -36,6 +41,7 @@
     onClose,
     minWidthClass = 'min-w-[200px]',
     maxHeight,
+    embedded = false,
   }: Props = $props();
 
   let containerEl: HTMLDivElement | undefined = $state(undefined);
@@ -168,7 +174,7 @@
   aria-label={ariaLabel}
   onkeydown={handleKeydown}
   style:max-height={maxHeight === undefined ? undefined : `${maxHeight}px`}
-  class="{maxHeight === undefined ? '' : 'overflow-y-auto overscroll-contain'} bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu py-1 {minWidthClass} focus-visible:outline-none compact:w-full compact:max-w-none compact:rounded-b-none compact:border-x-0 compact:border-b-0"
+  class="{maxHeight === undefined ? '' : 'overflow-y-auto overscroll-contain'} {embedded ? '' : 'bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu compact:rounded-b-none compact:border-x-0 compact:border-b-0'} py-1 {minWidthClass} focus-visible:outline-none compact:w-full compact:max-w-none"
   data-menu
 >
   {@render children()}

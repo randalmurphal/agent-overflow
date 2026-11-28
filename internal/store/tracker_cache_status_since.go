@@ -39,15 +39,23 @@ const (
 //   - otherwise unknown (Linear's history folds its opening interval, so
 //     it is never complete from creation).
 //
-// A read that is not final may lack the newest change, so its result is
-// provisional: the latest change's time when it went to the card's status
-// no more than the settle margin before the version's update time, which
-// bounds the error by the margin (the true time is no later than the
-// update), and otherwise unknown: an older change may be a stay the issue
-// left and came back from since. Evidence of a change after the version
-// is of a later version, and gives no result. The store writes a result
-// only to a record of the version and status it was read for
-// (mirrorStatusWriteSQL).
+// A read that is not final may lack the newest change, so it decides
+// nothing and gives at most a provisional result:
+//   - the latest change went to the card's status no more than the settle
+//     margin before the version's update: its time, which bounds the
+//     error by the margin (the true time is no later than the update);
+//   - it went to another status (the card is past the history): unknown,
+//     since a time the record holds is of a stay the issue left;
+//   - otherwise (an older change into the status, or none) no result: the
+//     history says nothing of the margin, and the record keeps what it
+//     holds, the time a card write kept while the status stayed
+//     (mirrorStatusKeptBy) or none after a card write that moved it, so
+//     an edit that leaves the status alone does not blank the time until
+//     the final read.
+//
+// Evidence of a change after the version is of a later version, and
+// gives no result. The store writes a result only to a record of the
+// version and status it was read for (mirrorStatusWriteSQL).
 func MirrorStatusSince(e MirrorStatusEvidence) (since int64, final bool) {
 	r, since := mirrorStatusSince(e)
 	return since, r == mirrorStatusFinal
@@ -58,10 +66,13 @@ func mirrorStatusSince(e MirrorStatusEvidence) (mirrorStatusResult, int64) {
 		return 0, 0
 	}
 	if !e.Final {
-		if e.LatestTo != "" && e.LatestTo == e.Status && e.LatestAt >= e.UpdatedAt-e.Settle {
+		switch {
+		case e.LatestTo != "" && e.LatestTo != e.Status:
+			return mirrorStatusProvisional, 0
+		case e.LatestTo != "" && e.LatestAt >= e.UpdatedAt-e.Settle:
 			return mirrorStatusProvisional, e.LatestAt
 		}
-		return mirrorStatusProvisional, 0
+		return 0, 0
 	}
 	switch {
 	case e.LatestTo != "" && e.LatestTo == e.Status:

@@ -126,8 +126,10 @@ func (p *Provider) moveScreen(ctx context.Context, issue tracker.IssueID, move t
 
 // AssignableUsers are the users Jira says can be assigned in scope whose
 // name or email starts with text, at most pickLimit, from one call that
-// asks for the whole window Jira allows. Jira takes no empty query, so
-// empty text returns none.
+// asks for the whole window Jira allows. Empty text asks with no query,
+// which Jira answers with the assignable users of the window (measured,
+// docs/references/tracker-api-measurements.md), so a list opened with
+// nothing typed shows people.
 //
 // More is always set. Jira's assignable search takes a window of users
 // and returns only the assignable ones in it, and its answer does not say
@@ -148,9 +150,6 @@ func (p *Provider) AssignableUsers(ctx context.Context, scope tracker.FieldScope
 		q.Project = string(project)
 	} else {
 		return tracker.UserList{}, invalidf("a field scope names neither an issue nor a project")
-	}
-	if q.Query == "" {
-		return tracker.UserList{More: true}, nil
 	}
 	found, err := p.jira.AssignableUsers(ctx, q)
 	if err != nil {

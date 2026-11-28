@@ -69,6 +69,13 @@ func detailIssue() map[string]any {
 		"customfield_10070": map[string]any{"id": "30", "value": "North", "child": map[string]any{"id": "31", "value": "East"}},
 		"customfield_10050": "Minor", // not an option's shape
 		"customfield_10099": map[string]any{"name": "Team A"},
+		// What repeats the card, and values with nothing a person reads.
+		"statusCategory":    map[string]any{"id": 4, "key": "indeterminate", "name": "In Progress"},
+		"customfield_10014": "WEB-9",
+		"progress":          map[string]any{"progress": 0, "total": 0},
+		"customfield_10098": map[string]any{},
+		"customfield_10097": []any{},
+		"customfield_10096": []any{map[string]any{"count": 2}},
 		"issuelinks": []any{map[string]any{
 			"id":   "300",
 			"type": map[string]any{"id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
@@ -150,7 +157,8 @@ func TestDetail(t *testing.T) {
 		byID[f.ID] = f
 		ids = append(ids, string(f.ID))
 	}
-	for _, skipped := range []string{"summary", "status", "priority", "assignee", "labels", "description", "customfield_10019", "customfield_10020", "issuelinks", "attachment", "comment"} {
+	for _, skipped := range []string{"summary", "status", "priority", "assignee", "labels", "description", "customfield_10019", "customfield_10020", "issuelinks", "attachment", "comment",
+		"statusCategory", "customfield_10014", "progress", "customfield_10098", "customfield_10097", "customfield_10096"} {
 		if slices.Contains(ids, skipped) {
 			t.Errorf("field %s is listed", skipped)
 		}
@@ -342,8 +350,13 @@ func TestChoices(t *testing.T) {
 	f.On("GET", "/rest/api/3/issue/createmeta/10000/issuetypes/10002", jiratest.Reply(200, createMeta(false, "summary", "priority", "customfield_10050")))
 	f.On("GET", "/rest/api/3/user/assignable/search", func(w http.ResponseWriter, r *http.Request, b []byte) {
 		jiratest.WantQuery(t, r, "issueId", "10001")
-		jiratest.WantQuery(t, r, "query", "user")
 		jiratest.WantQuery(t, r, "maxResults", "1000")
+		if !r.URL.Query().Has("query") {
+			// Nothing typed: the window's assignable users.
+			jiratest.Reply(200, `[`+user2JSON+`]`)(w, r, b)
+			return
+		}
+		jiratest.WantQuery(t, r, "query", "user")
 		jiratest.Reply(200, `[`+user1JSON+`,`+user2JSON+`]`)(w, r, b)
 	})
 	f.On("GET", "/rest/api/3/priority/search", jiratest.Reply(200, `{"isLast":true,"values":[{"id":"1","name":"High"},{"id":"4","name":"Low"}]}`))
@@ -356,7 +369,7 @@ func TestChoices(t *testing.T) {
 	if err != nil || !users.More || len(users.Users) != 2 || users.Users[1].ID != "acc-user2" {
 		t.Errorf("assignable %+v %v", users, err)
 	}
-	if users, err := p.AssignableUsers(t.Context(), tracker.OnIssue("10001"), " "); err != nil || users.Users != nil || !users.More {
+	if users, err := p.AssignableUsers(t.Context(), tracker.OnIssue("10001"), " "); err != nil || len(users.Users) != 1 || users.Users[0].ID != "acc-user2" || !users.More {
 		t.Errorf("no text: %+v %v", users, err)
 	}
 	if _, err := p.Choices(t.Context(), onCreate, "customfield_10016", ""); !errors.Is(err, tracker.ErrInvalidInput) {

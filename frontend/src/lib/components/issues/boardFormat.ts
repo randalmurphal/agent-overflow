@@ -85,10 +85,15 @@ export function columnCount(col: ScreenColumn, shown: ShownColumn, filtered: boo
   return col.total ? formatTotal(col.total, unit) : String(col.counted);
 }
 
-/** Whole days since the card entered its status; 0 when unknown. */
-export function daysInStatus(since: number | undefined, now: number): number {
-  if (!since || since > now) return 0;
-  return Math.floor((now - since) / DAY_MS);
+/** What a card's state line says of the time since it entered its status
+ * (`status`, its name): the whole days, "Under a day" within the first,
+ * and null while the time is unknown, when the card has no such line. */
+export function timeInStatus(since: number | undefined, now: number, status: string): string | null {
+  if (!since || since > now) return null;
+  const days = Math.floor((now - since) / DAY_MS);
+  const name = status || 'this status';
+  if (days === 0) return `Under a day in ${name}`;
+  return `${days} ${days === 1 ? 'day' : 'days'} in ${name}`;
 }
 
 export type TypeMark = 'epic' | 'subtask' | 'bug' | 'story' | 'task' | 'other';

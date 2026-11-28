@@ -25,6 +25,8 @@
     tickets: readonly WeekTicket[];
     today: string;
     compact: boolean;
+    /** The week's read is out: a day never read is being read. */
+    reading: boolean;
     openIssue: string | null;
     onOpenTicket: (t: WeekTicket) => void;
     /** A cell was pressed: `day` is its index in `shape.days`. */
@@ -37,7 +39,7 @@
     onQuestions: (day: number, anchor: HTMLElement) => void;
   }
 
-  let { shape, worth, tickets, today, compact, openIssue, onOpenTicket, onCell, onCellMenu, onLogOther, questions, onQuestions }: Props = $props();
+  let { shape, worth, tickets, today, compact, reading, openIssue, onOpenTicket, onCell, onCellMenu, onLogOther, questions, onQuestions }: Props = $props();
 
   const placing = $derived(questions.some((q) => q.length > 0));
 
@@ -135,7 +137,7 @@
       {#each shape.days as d (d.day)}
         <span class="border-l border-border-subtle text-center tabular-nums" role="cell" data-testid="time-grid-day-total" data-day={d.day}>
           {#if d.total === null}
-            <span class="text-fg-muted" title={uncountedText(d.uncounted!)}>{compact ? '?' : uncountedText(d.uncounted!)}</span>
+            <span class="text-fg-muted" title={uncountedText(d.uncounted!, reading)}>{compact ? '?' : uncountedText(d.uncounted!, reading)}</span>
           {:else}
             <b class="font-semibold {d.total ? 'text-fg' : 'font-normal text-fg-muted'}">{d.total ? formatTimeSpent(d.total) : '–'}</b>
           {/if}

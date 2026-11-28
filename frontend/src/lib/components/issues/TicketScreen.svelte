@@ -117,6 +117,7 @@
   import {
     fieldText,
     isFilled,
+    moveItems,
     pokerEstimateChoice,
     pokerResult,
     railFields,
@@ -297,10 +298,7 @@
   const statusEditor: FieldEditor | null = $derived(detail ? {
     kind: 'pick',
     checked: new Set<string>(),
-    load: async () => ({
-      items: detail.moves.map((m) => ({ id: m.id, name: m.to.name || m.name, description: m.name && m.name !== m.to.name ? m.name : undefined })),
-      more: false,
-    }),
+    load: async () => ({ items: moveItems(detail.moves, detail.card.status.id), more: false }),
     onPick: (item: PickItem | null) => {
       const move = item && detail.moves.find((m) => m.id === item.id);
       if (!move) return;
@@ -513,8 +511,10 @@
   }
   const fieldsOpen = $derived(ticketSectionOpen(section('more-fields'), false));
   let fieldFind = $state('');
-  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, fieldFind) : null);
-  const railAll = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, '') : null);
+  // The field the points row shows is not a row of its own.
+  const pointsFieldId = $derived(row && row.unit !== 'none' ? row.field ?? '' : '');
+  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, fieldFind, pointsFieldId) : null);
+  const railAll = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, '', pointsFieldId) : null);
   const otherCount = $derived(railAll?.more.length ?? 0);
   const filledCount = $derived(railAll?.more.filter((f) => isFilled(f.value)).length ?? 0);
   const missingFields = $derived(pinBlocked === null ? [] : railAll?.missing ?? []);
@@ -772,7 +772,7 @@
       <div class="flex flex-col gap-3">
         <button
           type="button"
-          class="inline-flex min-w-0 items-center gap-1 self-start rounded-[var(--radius-control)] px-1 text-sm text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none"
+          class="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-[var(--radius-control)] px-1 text-sm text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none"
           aria-expanded={moreOpen}
           data-testid="ticket-more-sections"
           onclick={() => setTicketSectionOpen(section('more-sections'), !moreOpen)}
@@ -1151,7 +1151,7 @@
 {/if}
 
 {#if logging && timeCtx}
-  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={() => { logging = false; }}>
+  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={() => { logging = false; }} panel>
     {#await loadWorklogForm()}
       <p class="p-3 text-xs text-fg-muted" data-testid="ticket-log-time-loading">Opening Log time…</p>
     {:then mod}

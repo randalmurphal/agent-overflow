@@ -27,10 +27,10 @@ type Capabilities struct {
 	MaxAttachmentBytes int64
 	// DetailMovesUpdated: every change to the issue that its Detail shows
 	// (a field, the description, a comment, a link, an attachment, a
-	// status change) moves the issue's update time, and Detail reads
-	// nothing it holds of the issue before the read that gives
-	// Card.Updated has returned, so a stored Detail whose card has the
-	// update time of the issue's card read now holds every such change.
+	// status change) moves the issue's update time, and nothing Detail
+	// holds of the issue was read before the time Card.Updated names, so
+	// a stored Detail whose card has the update time of the issue's card
+	// read now holds every such change.
 	// It does not cover what belongs to another issue or to the
 	// configuration: a linked issue's key, title and status, and the moves
 	// and field metadata a workflow or screen edit changes. trackerapp

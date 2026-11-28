@@ -8,7 +8,7 @@
   import { formatNum, numValue, numWords, type Num } from '../../../stores/trackerDashboardModel';
   import type { DashboardUnit } from '../../../utils/dashboardAmount';
   import { isLocalEnter } from '../../../utils/localEnter';
-  import { along, band, labelEvery, SERIES_COLORS, unitScale, valueEnds } from './chartScale';
+  import { along, band, categoryLabels, labelPlace, SERIES_COLORS, unitScale, valueEnds } from './chartScale';
 
   interface Props {
     title: string;
@@ -37,7 +37,7 @@
 
   const plotW = $derived(Math.max(0, width - V_LEFT));
   const plotH = V_HEIGHT - V_BOTTOM - 8;
-  const every = $derived(labelEvery(buckets.length, plotW));
+  const labels = $derived(categoryLabels(buckets.map((b) => b.label), plotW));
   const hLabelW = $derived(Math.min(160, Math.floor(width * 0.4)));
   const hPlotW = $derived(Math.max(0, width - hLabelW - 56));
 
@@ -134,8 +134,9 @@
               {/if}
             </g>
           {/each}
-          {#if i % every === 0}
-            <text x={outer.start + outer.size / 2} y={V_HEIGHT - 6} text-anchor="middle" class="fill-fg-muted text-[0.625rem]">{b.label.length > 14 ? `${b.label.slice(0, 13)}…` : b.label}</text>
+          {#if i % labels.every === 0}
+            {@const at = labelPlace(outer.start + outer.size / 2, labels.texts[i], -V_LEFT, plotW)}
+            <text x={at.x} y={V_HEIGHT - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
           {/if}
         {/each}
       </g>

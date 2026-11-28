@@ -47,6 +47,41 @@ async function typeInto(host: HTMLElement, keys: string): Promise<HTMLInputEleme
   return input;
 }
 
+describe('a rail field', () => {
+  it('shows its whole name and value on as many lines as they take, inside the rail', async () => {
+    const rail = document.createElement('div');
+    rail.style.cssText = 'width:280px';
+    document.body.appendChild(rail);
+    const rows = [
+      ['Is this a new component of the product', 'customfield_1', 'Changed on 11/6/2026, 9:20:00 AM by the release'],
+      ['Sprint', 'sprint', 'Sprint 8, Sprint 9 of the long planning quarter, Sprint 10'],
+    ];
+    for (const [label, field, value] of rows) {
+      const editor: FieldEditor | null = field === 'sprint' ? null : { kind: 'type', input: 'text', text: value, onSave: () => {} };
+      const app = mount(TicketField, {
+        target: rail,
+        context: ticketWriteSurfaceContext(() => true),
+        props: { label, field, value, editor, ticketKey: 'k', target: field, fieldName: (id: string) => id },
+      });
+      mounted.push({ app, host: rail });
+    }
+    await raf();
+    for (const [label, field, value] of rows) {
+      const row = rail.querySelector<HTMLElement>(`[data-field="${field}"]`)!;
+      const name = row.querySelector<HTMLElement>('[data-testid="ticket-field-label"]')!;
+      const text = row.querySelector<HTMLElement>('[data-testid="ticket-field-value"] span')!;
+      expect(name.textContent).toBe(label);
+      expect(text.textContent).toBe(value);
+      for (const el of [name, text]) {
+        expect(el.scrollWidth, `${field} is not cut`).toBeLessThanOrEqual(el.clientWidth);
+        expect(el.getBoundingClientRect().right).toBeLessThanOrEqual(rail.getBoundingClientRect().right);
+      }
+      expect(text.getBoundingClientRect().height, `${field}'s value takes more than one line`).toBeGreaterThan(30);
+    }
+    expect(rail.scrollWidth).toBeLessThanOrEqual(rail.clientWidth);
+  });
+});
+
 describe('the narrow ticket\'s row of fields', () => {
   it('gives a long value its width while the short ones leave room, and shares the row when they do not', async () => {
     const row = document.createElement('div');

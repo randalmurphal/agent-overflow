@@ -19,11 +19,14 @@ import (
 
 // boardIndex is a fake of board 3's issue list as the delta queries it.
 // It reads the two JQL shapes the delta sends with the measured meaning
-// of their time literal, milliseconds since the epoch, and the ID list a
-// write's board check sends, and answers the
-// matching issues by update time then ID, two to a page, with a page
-// token while more match. Its answers carry date as their Date header,
-// and none when date is zero.
+// of their time literal, milliseconds since the epoch, and of `id`, the
+// issue key (docs/references/tracker-api-measurements.md): the order is
+// by update time, then project key, then key number; `id > N` is the
+// issues of N's project with a greater key number, and a 400 when no
+// issue has ID N. It also reads the ID list a write's board check sends.
+// It answers the matching issues two to a page, with a page token while
+// more match. Its answers carry date as their Date header, and none when
+// date is zero.
 type boardIndex struct {
 	t       *testing.T
 	mu      sync.Mutex
@@ -44,28 +47,48 @@ func (x *boardIndex) at(date time.Time) {
 
 type indexed struct {
 	id      int64
+	project string
+	num     int64
 	updated time.Time
 }
 
 var (
 	startJQL  = regexp.MustCompile(`^updated >= (\d+) ORDER BY updated ASC, id ASC$`)
-	resumeJQL = regexp.MustCompile(`^\(updated > (\d+) OR \(updated >= (\d+) AND id > (\d+)\)\) ORDER BY updated ASC, id ASC$`)
+	resumeJQL = regexp.MustCompile(`^\(updated > (\d+) OR \(updated >= (\d+) AND \(id > (\d+) OR project not in \(("[A-Z]+"(?:, "[A-Z]+")*)\)\)\)\) ORDER BY updated ASC, id ASC$`)
 	idsJQL    = regexp.MustCompile(`^id in \((\d+(?:, \d+)*)\)$`)
 )
 
+// set puts issue id on the board as WEB's, its key number the ID's
+// distance from 10000, updated at updated.
 func (x *boardIndex) set(id int64, updated time.Time) {
+	x.setKey(id, "WEB", id-10000, updated)
+}
+
+// setKey puts issue id on the board with the key project-num.
+func (x *boardIndex) setKey(id int64, project string, num int64, updated time.Time) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.issues = slices.DeleteFunc(x.issues, func(i indexed) bool { return i.id == id })
-	x.issues = append(x.issues, indexed{id, updated})
+	x.issues = append(x.issues, indexed{id, project, num, updated})
 	slices.SortFunc(x.issues, func(a, b indexed) int {
-		return cmp.Or(cmp.Compare(a.updated.UnixMilli(), b.updated.UnixMilli()), cmp.Compare(a.id, b.id))
+		return cmp.Or(cmp.Compare(a.updated.UnixMilli(), b.updated.UnixMilli()), cmp.Compare(a.project, b.project), cmp.Compare(a.num, b.num))
 	})
 }
 
-// match is the predicate jql states, or false when it is not one the
-// delta sends.
-func (x *boardIndex) match(jql string) (func(indexed) bool, bool) {
+// drop takes issue id off the site.
+func (x *boardIndex) drop(id int64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.issues = slices.DeleteFunc(x.issues, func(i indexed) bool { return i.id == id })
+}
+
+// errRefused is a query the delta sends that Jira refuses with a 400.
+var errRefused = errors.New("refused")
+
+// match is the predicate jql states. It fails with errRefused for a
+// query that names an issue the site lacks, and with another error for a
+// query that is not one the delta sends.
+func (x *boardIndex) match(jql string) (func(indexed) bool, error) {
 	num := func(s string) int64 {
 		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
@@ -75,36 +98,49 @@ func (x *boardIndex) match(jql string) (func(indexed) bool, bool) {
 	}
 	if m := startJQL.FindStringSubmatch(jql); m != nil {
 		ms := num(m[1])
-		return func(is indexed) bool { return is.updated.UnixMilli() >= ms }, true
+		return func(is indexed) bool { return is.updated.UnixMilli() >= ms }, nil
 	}
 	if m := idsJQL.FindStringSubmatch(jql); m != nil {
 		var listed []int64
 		for s := range strings.SplitSeq(m[1], ", ") {
 			listed = append(listed, num(s))
 		}
-		return func(is indexed) bool { return slices.Contains(listed, is.id) }, true
+		return func(is indexed) bool { return slices.Contains(listed, is.id) }, nil
 	}
 	if m := resumeJQL.FindStringSubmatch(jql); m != nil && m[1] == m[2] {
 		ms, id := num(m[1]), num(m[3])
+		i := slices.IndexFunc(x.issues, func(is indexed) bool { return is.id == id })
+		if i < 0 {
+			return nil, errRefused
+		}
+		named := x.issues[i]
+		var seen []string
+		for s := range strings.SplitSeq(m[4], ", ") {
+			seen = append(seen, strings.Trim(s, `"`))
+		}
 		return func(is indexed) bool {
 			at := is.updated.UnixMilli()
-			return at > ms || at >= ms && is.id > id
-		}, true
+			return at > ms || at >= ms && (is.project == named.project && is.num > named.num || !slices.Contains(seen, is.project))
+		}, nil
 	}
-	return nil, false
+	return nil, errors.New("not a delta query")
 }
 
 func (x *boardIndex) serve(w http.ResponseWriter, r *http.Request, b []byte) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	q := r.URL.Query()
-	keep, ok := x.match(q.Get("jql"))
-	if !ok || q.Get("nextPageToken") != "" {
+	keep, err := x.match(q.Get("jql"))
+	x.jql = append(x.jql, q.Get("jql"))
+	if errors.Is(err, errRefused) && q.Get("nextPageToken") == "" {
+		jiratest.Reply(400, `{"errorMessages":["Issue does not exist or you do not have permission to see it."],"errors":{}}`)(w, r, b)
+		return
+	}
+	if err != nil || q.Get("nextPageToken") != "" {
 		x.t.Errorf("delta JQL %q token %q", q.Get("jql"), q.Get("nextPageToken"))
 		jiratest.Reply(400, `{}`)(w, r, b)
 		return
 	}
-	x.jql = append(x.jql, q.Get("jql"))
 	var match []indexed
 	for _, is := range x.issues {
 		if keep(is) {
@@ -114,8 +150,7 @@ func (x *boardIndex) serve(w http.ResponseWriter, r *http.Request, b []byte) {
 	end := min(2, len(match))
 	var out []map[string]any
 	for _, is := range match[:end] {
-		id := decimal(is.id)
-		out = append(out, issue(id, "WEB-"+id[len(id)-1:], is.updated.Format("2006-01-02T15:04:05.000-0700"), nil))
+		out = append(out, issue(decimal(is.id), is.project+"-"+decimal(is.num), is.updated.Format("2006-01-02T15:04:05.000-0700"), nil))
 	}
 	if x.reverse {
 		slices.Reverse(out)
@@ -200,8 +235,8 @@ func TestChangedRowsResumesWithinOneMillisecond(t *testing.T) {
 	ms := strconv.FormatInt(at.UnixMilli(), 10)
 	want := []string{
 		"updated >= " + strconv.FormatInt(start.UnixMilli(), 10) + " ORDER BY updated ASC, id ASC",
-		"(updated > " + ms + " OR (updated >= " + ms + " AND id > 10003)) ORDER BY updated ASC, id ASC",
-		"(updated > " + ms + " OR (updated >= " + ms + " AND id > 10005)) ORDER BY updated ASC, id ASC",
+		"(updated > " + ms + " OR (updated >= " + ms + ` AND (id > 10003 OR project not in ("WEB")))) ORDER BY updated ASC, id ASC`,
+		"(updated > " + ms + " OR (updated >= " + ms + ` AND (id > 10005 OR project not in ("WEB")))) ORDER BY updated ASC, id ASC`,
 	}
 	if !slices.Equal(x.jql, want) {
 		t.Errorf("sent\n%s\nwant\n%s", strings.Join(x.jql, "\n"), strings.Join(want, "\n"))
@@ -289,7 +324,8 @@ func TestChangedRowsEmptyPageEndsWalk(t *testing.T) {
 func TestChangedRowsStepBackFloor(t *testing.T) {
 	f, x := deltaSite(t)
 	x.set(10005, time.UnixMilli(1000))
-	mid := cursor{V: cursorVersion, Board: "3", AfterMS: 1000, AfterID: 10004}
+	mid := cursor{V: cursorVersion, Board: "3", AfterMS: 1000, AfterID: 10004, AfterNum: 4, Projects: []string{"WEB"}, InWalk: true}
+	x.set(10004, time.UnixMilli(1000))
 	page, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", From: mid.bytes()})
 	if err != nil || page.More {
 		t.Fatalf("got %+v %v", page, err)
@@ -374,10 +410,12 @@ func TestChangedRowsLateRowInsideOverlap(t *testing.T) {
 	}
 }
 
-// TestChangedRowsSameMillisecondOnceExact proves a walk that resumes
-// exactly delivers a row at the newest row's millisecond with a greater
-// ID once, and repeats neither.
-func TestChangedRowsSameMillisecondOnceExact(t *testing.T) {
+// TestChangedRowsExactResumeNamesNoIssue proves a walk that resumes
+// exactly starts at the millisecond after its newest row and names no
+// issue, so it repeats no row and nothing its cursor holds can stop
+// existing between walks: the newest row deleted, the next walk still
+// reads.
+func TestChangedRowsExactResumeNamesNoIssue(t *testing.T) {
 	f, x := deltaSite(t)
 	at := time.Date(2026, 11, 10, 15, 0, 0, 250*int(time.Millisecond), time.UTC)
 	x.set(10002, at)
@@ -386,7 +424,11 @@ func TestChangedRowsSameMillisecondOnceExact(t *testing.T) {
 	if err != nil || ids(first) != "10002" {
 		t.Fatalf("the first walk: %s %v", ids(first), err)
 	}
-	x.set(10003, at)
+	if want := (cursor{V: cursorVersion, Board: "3", AfterMS: at.UnixMilli() + 1}).bytes(); string(first.Next) != string(want) {
+		t.Fatalf("end cursor %s, want %s", first.Next, want)
+	}
+	x.drop(10002)
+	x.set(10003, at.Add(time.Millisecond))
 	got, page, _ := tick(t, f, first.Next)
 	if got != "10003" {
 		t.Errorf("the next walk delivered %q, want only the new row", got)
@@ -396,9 +438,77 @@ func TestChangedRowsSameMillisecondOnceExact(t *testing.T) {
 	}
 }
 
+// TestChangedRowsOrdersOneMillisecondByKey proves a run of one
+// millisecond whose numeric IDs do not ascend in key order, as a bulk
+// edit leaves issues moved into the project, and that spans several
+// projects, is delivered once each in Jira's order across pages: by
+// project, then key number. The resume names the last row and the
+// projects seen, so the rows of a project the last row's does not
+// follow are not lost.
+func TestChangedRowsOrdersOneMillisecondByKey(t *testing.T) {
+	f, x := deltaSite(t)
+	at := time.Date(2026, 11, 10, 15, 0, 30, 250*int(time.Millisecond), time.UTC)
+	x.setKey(10009, "APP", 1, at)
+	x.setKey(10001, "APP", 2, at)
+	x.setKey(10008, "OPS", 7, at)
+	x.setKey(10007, "WEB", 1, at)
+	x.setKey(10002, "WEB", 2, at)
+	x.setKey(10006, "WEB", 3, at)
+	x.setKey(10003, "APP", 3, at.Add(time.Millisecond))
+
+	first, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", Start: at})
+	if err != nil || ids(first) != "10009 10001" || !first.More {
+		t.Fatalf("page 1: %s more %v %v", ids(first), first.More, err)
+	}
+	rest, _ := walk(t, f, first)
+	if got := strings.Join(append([]string{ids(first)}, rest...), " | "); got != "10009 10001 | 10008 10007 | 10002 10006 | 10003" {
+		t.Errorf("the walk delivered %s", got)
+	}
+	ms := strconv.FormatInt(at.UnixMilli(), 10)
+	resume := func(after string) string {
+		return "(updated > " + ms + " OR (updated >= " + ms + " AND (" + after + "))) ORDER BY updated ASC, id ASC"
+	}
+	want := []string{
+		"updated >= " + ms + " ORDER BY updated ASC, id ASC",
+		resume(`id > 10001 OR project not in ("APP")`),
+		resume(`id > 10007 OR project not in ("APP", "OPS", "WEB")`),
+		resume(`id > 10006 OR project not in ("APP", "OPS", "WEB")`),
+	}
+	if !slices.Equal(x.jql, want) {
+		t.Errorf("sent\n%s\nwant\n%s", strings.Join(x.jql, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestChangedRowsReadsAgainWhenTheResumeIsRefused proves a walk whose
+// last row is deleted between two pages, so that Jira refuses the query
+// that names it, reads the row's millisecond again: the rows after the
+// deleted one are delivered, the earlier ones of that millisecond once
+// more, and the walk goes on from there.
+func TestChangedRowsReadsAgainWhenTheResumeIsRefused(t *testing.T) {
+	f, x := deltaSite(t)
+	at := time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)
+	for id := int64(10001); id <= 10005; id++ {
+		x.set(id, at)
+	}
+	first, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", Start: at})
+	if err != nil || ids(first) != "10001 10002" || !first.More {
+		t.Fatalf("page 1: %s more %v %v", ids(first), first.More, err)
+	}
+	x.drop(10002)
+	rest, _ := walk(t, f, first)
+	if got := strings.Join(rest, " | "); got != "10001 10003 | 10004 10005" {
+		t.Errorf("the rest of the walk delivered %s", got)
+	}
+	ms := strconv.FormatInt(at.UnixMilli(), 10)
+	if len(x.jql) < 3 || x.jql[2] != "updated >= "+ms+" ORDER BY updated ASC, id ASC" {
+		t.Errorf("after the refusal the delta sent %q", x.jql)
+	}
+}
+
 // TestChangedRowsRefusesDisorder proves a page whose rows are not in
-// update then ID order after the cursor fails the call rather than move
-// the cursor where it could skip rows.
+// the order the resume relies on (update time, then project, then key
+// number) after the cursor fails the call rather than move the cursor
+// where it could skip rows.
 func TestChangedRowsRefusesDisorder(t *testing.T) {
 	f, x := deltaSite(t)
 	at := time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)
@@ -408,13 +518,30 @@ func TestChangedRowsRefusesDisorder(t *testing.T) {
 	if _, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", Start: at}); err == nil {
 		t.Error("a page out of order was taken")
 	}
-	// A row before the cursor, which the JQL excludes.
-	cur := cursor{V: cursorVersion, Board: "3", AfterMS: at.UnixMilli(), AfterID: 10001}
+	stamp := func(d time.Duration) string { return at.Add(d).Format("2006-01-02T15:04:05.000-0700") }
+	cur := cursor{V: cursorVersion, Board: "3", AfterMS: at.UnixMilli(), AfterID: 10005, AfterNum: 5, Projects: []string{"APP", "WEB"}, InWalk: true, Delivered: true}
+	for name, rows := range map[string][]map[string]any{
+		"a row before the cursor, which the JQL excludes":          {issue("10003", "WEB-9", stamp(-time.Millisecond), nil)},
+		"a row of the cursor's project with no greater key number": {issue("10003", "WEB-5", stamp(0), nil)},
+		"a row of a project whose rows were passed":                {issue("10003", "APP-9", stamp(0), nil)},
+		"key numbers of one project descending":                    {issue("10003", "WEB-8", stamp(0), nil), issue("10004", "WEB-7", stamp(0), nil)},
+		"a project's rows split by another's":                      {issue("10003", "OPS-1", stamp(time.Second), nil), issue("10004", "WEB-9", stamp(time.Second), nil), issue("10006", "OPS-2", stamp(time.Second), nil)},
+		"a key that names no project and number":                   {issue("10003", "WEB", stamp(time.Second), nil)},
+	} {
+		f.On("GET", board3Issues, func(w http.ResponseWriter, r *http.Request, b []byte) {
+			jiratest.Reply(200, page("", rows...))(w, r, b)
+		})
+		if _, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", From: cur.bytes()}); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	// The order Jira gives: the rest of the project, a project not seen,
+	// then later times with any project again.
 	f.On("GET", board3Issues, func(w http.ResponseWriter, r *http.Request, b []byte) {
-		jiratest.Reply(200, page("", issue("10003", "WEB-3", at.Add(-time.Millisecond).Format("2006-01-02T15:04:05.000-0700"), nil)))(w, r, b)
+		jiratest.Reply(200, page("", issue("10003", "WEB-8", stamp(0), nil), issue("10004", "ZED-1", stamp(0), nil), issue("10006", "APP-1", stamp(time.Millisecond), nil), issue("10007", "APP-1", stamp(time.Second), nil)))(w, r, b)
 	})
-	if _, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", From: cur.bytes()}); err == nil {
-		t.Error("a row before the cursor was taken")
+	if got, err := newProvider(t, f, nil).ChangedRows(t.Context(), tracker.DeltaQuery{Board: "3", From: cur.bytes()}); err != nil || ids(got) != "10003 10004 10006 10007" {
+		t.Errorf("a page in Jira's order: %s %v", ids(got), err)
 	}
 }
 
@@ -426,20 +553,26 @@ func TestChangedRowsRefusesCursors(t *testing.T) {
 	p := newProvider(t, f, nil)
 	at := time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC).UnixMilli()
 	for name, q := range map[string]tracker.DeltaQuery{
-		"another board's":            {Board: "3", From: cursor{V: cursorVersion, Board: "4", AfterMS: at}.bytes()},
-		"not JSON":                   {Board: "3", From: tracker.Cursor("o2")},
-		"an unknown key":             {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1,"token":"o2"}`)},
-		"trailing data":              {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1} {}`)},
-		"the first version":          {Board: "3", From: tracker.Cursor(`{"v":1,"board":"3","after":"2026-11-10T15:00:00Z"}`)},
-		"the second version":         {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1}`)},
-		"a later version":            {Board: "3", From: cursor{V: cursorVersion + 1, Board: "3", AfterMS: at}.bytes()},
-		"a walk start out of a walk": {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, StartMS: at}.bytes()},
-		"a delivery out of a walk":   {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, Delivered: true}.bytes()},
-		"a negative walk start":      {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, InWalk: true, StartMS: -1}.bytes()},
-		"no position":                {Board: "3", From: cursor{V: cursorVersion, Board: "3"}.bytes()},
-		"a negative ID":              {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: -1}.bytes()},
-		"no start":                   {Board: "3"},
-		"a start in 1970":            {Board: "3", Start: time.Unix(0, 0)},
+		"another board's":             {Board: "3", From: cursor{V: cursorVersion, Board: "4", AfterMS: at}.bytes()},
+		"not JSON":                    {Board: "3", From: tracker.Cursor("o2")},
+		"an unknown key":              {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1,"token":"o2"}`)},
+		"trailing data":               {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1} {}`)},
+		"the first version":           {Board: "3", From: tracker.Cursor(`{"v":1,"board":"3","after":"2026-11-10T15:00:00Z"}`)},
+		"the second version":          {Board: "3", From: tracker.Cursor(`{"v":2,"board":"3","after_ms":1}`)},
+		"a later version":             {Board: "3", From: cursor{V: cursorVersion + 1, Board: "3", AfterMS: at}.bytes()},
+		"a walk start out of a walk":  {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, StartMS: at}.bytes()},
+		"a delivery out of a walk":    {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, Delivered: true}.bytes()},
+		"a negative walk start":       {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, InWalk: true, StartMS: -1}.bytes()},
+		"no position":                 {Board: "3", From: cursor{V: cursorVersion, Board: "3"}.bytes()},
+		"a negative ID":               {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: -1}.bytes()},
+		"the third version":           {Board: "3", From: tracker.Cursor(`{"v":3,"board":"3","after_ms":1,"after_id":10001}`)},
+		"a row with no key number":    {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: 10001, Projects: []string{"WEB"}, InWalk: true}.bytes()},
+		"a row with no project":       {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: 10001, AfterNum: 1, InWalk: true}.bytes()},
+		"a row with an empty project": {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: 10001, AfterNum: 1, Projects: []string{""}, InWalk: true}.bytes()},
+		"projects with no row":        {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, Projects: []string{"WEB"}, InWalk: true}.bytes()},
+		"a row outside a walk":        {Board: "3", From: cursor{V: cursorVersion, Board: "3", AfterMS: at, AfterID: 10001, AfterNum: 1, Projects: []string{"WEB"}}.bytes()},
+		"no start":                    {Board: "3"},
+		"a start in 1970":             {Board: "3", Start: time.Unix(0, 0)},
 	} {
 		if _, err := p.ChangedRows(t.Context(), q); !errors.Is(err, tracker.ErrInvalidInput) {
 			t.Errorf("%s: %v", name, err)

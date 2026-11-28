@@ -11,7 +11,7 @@
 // until Refresh reads them; Time opens again on the next pane. On the
 // desktop, By ticket in a 900 px pane with a ticket beside it scrolls
 // sideways in its own frame, so every column and the totals are reached. A Linear
-// board says Linear has no time tracking. A week shown from a paired
+// board's pane has no Time screen. A week shown from a paired
 // computer that goes off says once that the computer is not connected,
 // and shows again once it is back.
 
@@ -262,15 +262,20 @@ export function registerIssuesTimeFlow({ compact }: TimeSurface): void {
     });
   }
 
-  test('a Linear board says Linear has no time tracking', async ({ harness, page }) => {
+  test('a Linear board has no Time screen', async ({ harness, page }) => {
     test.setTimeout(90_000);
     await connectFakeLinearBoard(harness, compact ? 'compact-issues-time-linear' : 'issues-time-linear');
     await harness.open(page);
     const pane = await openIssuesPane(page, compact);
     await expect(pane.getByTestId('issues-board-picker')).toHaveAccessibleName('Board: Web', { timeout: 30_000 });
-    const time = await switchToTime(page, pane, compact);
-    await expect(time.getByTestId('time-linear')).toHaveText("Linear has no time tracking, so this board's connection has no logged time.");
-    await expect(time.getByTestId('time-toolbar')).toHaveCount(0);
+    const picker = pane.getByTestId('issues-tabs-picker');
+    if (await picker.isVisible()) {
+      await press(picker, compact);
+      await expect(page.getByTestId('issues-tab-option')).toHaveText([/Board/, /Backlog/, /Dashboards/]);
+    } else {
+      await expect(pane.getByTestId('issues-tab')).toHaveText(['Board', 'Backlog', 'Dashboards']);
+    }
+    await expect(pane.getByTestId('time-screen')).toHaveCount(0);
   });
 
   test('a week shown from a paired computer that goes off says so once, and shows again once it is back', async ({ page }) => {

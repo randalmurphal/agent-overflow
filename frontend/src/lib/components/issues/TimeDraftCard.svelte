@@ -165,7 +165,7 @@
   {@const opened = editing}
   <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
   {#key opened}
-    <Popover anchor={opened.anchor} open={true} role="dialog" ariaLabel="Drafted time" onClose={() => { editing = null; }}>
+    <Popover anchor={opened.anchor} open={true} role="dialog" ariaLabel="Drafted time" onClose={() => { editing = null; }} panel>
       <TimeDraftForm {ctx} entry={editingNow} onDone={() => { editing = null; }} />
     </Popover>
   {/key}

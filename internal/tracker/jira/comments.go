@@ -62,11 +62,13 @@ func (j commentJSON) comment() (Comment, error) {
 	return out, nil
 }
 
-// CommentPage is one page of an issue's comments, oldest first.
+// CommentPage is one page of an issue's comments, oldest first. Date is
+// Jira's clock when it answered the page (answerDate).
 type CommentPage struct {
 	Comments []Comment
 	StartAt  int
 	Total    int
+	Date     time.Time
 }
 
 // Comments returns the page of an issue's comments from startAt, at most
@@ -96,7 +98,7 @@ func (c *Client) commentPage(ctx context.Context, issue, path string, q url.Valu
 	if err != nil {
 		return CommentPage{}, err
 	}
-	page := CommentPage{StartAt: v.StartAt, Comments: make([]Comment, 0, len(v.Comments))}
+	page := CommentPage{StartAt: v.StartAt, Comments: make([]Comment, 0, len(v.Comments)), Date: v.date}
 	if v.Total != nil {
 		page.Total = *v.Total
 	}
@@ -116,6 +118,8 @@ type commentPageJSON[J any] struct {
 	Comments []J  `json:"comments"`
 	StartAt  int  `json:"startAt"`
 	Total    *int `json:"total"`
+	// date is the answer's (answerDate), set by commentPageOf.
+	date time.Time
 }
 
 // commentPageOf reads the page of issue's comments q names, each decoded
@@ -123,9 +127,11 @@ type commentPageJSON[J any] struct {
 // it.
 func commentPageOf[J any](ctx context.Context, c *Client, issue, path string, q url.Values) (commentPageJSON[J], error) {
 	var v commentPageJSON[J]
-	if err := c.get(ctx, path+"/comment", q, &v); err != nil {
+	resp, err := c.call(ctx, trackerapi.Request{Path: apiPath + path + "/comment", Query: q}, &v)
+	if err != nil {
 		return v, fmt.Errorf("jira: comments of %s: %w", issue, err)
 	}
+	v.date = answerDate(resp)
 	return v, nil
 }
 

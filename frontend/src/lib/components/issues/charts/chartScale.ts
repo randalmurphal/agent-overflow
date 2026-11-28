@@ -98,6 +98,58 @@ export function labelEvery(n: number, length: number, labelPx = 64): number {
   return Math.max(1, Math.ceil(n / fit));
 }
 
+/** About how wide one character of a category label draws, in px, at
+ * the axis's 10px text. */
+const LABEL_CHAR_PX = 5.6;
+
+/** Where each word after the first starts in what every label of
+ * `labels` starts with: the places a shared start can be cut so what is
+ * left begins at a word. */
+function sharedWordStarts(labels: readonly string[]): number[] {
+  const first = labels[0] ?? '';
+  let n = first.length;
+  for (const l of labels) {
+    let i = 0;
+    while (i < n && i < l.length && l[i] === first[i]) i++;
+    n = i;
+  }
+  const starts: number[] = [];
+  for (let i = 1; i <= n; i++) if (/[\s\-_./:]/.test(first[i - 1])) starts.push(i);
+  return starts;
+}
+
+/** A category axis's labels along `length`: every how many one is drawn
+ * (labelEvery) and each label's text, cut to the room one drawn label
+ * has. When a label is too long, every label first loses words they all
+ * start with (sprints named for one team and quarter), as few as make
+ * them fit and marked by "…", so what tells them apart is what shows;
+ * one still too long is cut at its end. */
+export function categoryLabels(labels: readonly string[], length: number): { every: number; texts: readonly string[] } {
+  const every = labelEvery(labels.length, length);
+  const drawn = Math.max(1, Math.ceil(labels.length / every));
+  const room = Math.max(4, Math.floor(length / drawn / LABEL_CHAR_PX) - 1);
+  const longest = Math.max(0, ...labels.map((l) => l.length));
+  let shared = 0;
+  if (labels.length > 1 && longest > room) {
+    const starts = sharedWordStarts(labels);
+    shared = starts.find((at) => longest - at + 1 <= room) ?? starts.at(-1) ?? 0;
+  }
+  const cut = (l: string): string => {
+    const text = shared > 0 ? `…${l.slice(shared)}` : l;
+    return text.length <= room ? text : `${text.slice(0, room - 1)}…`;
+  };
+  return { every, texts: labels.map(cut) };
+}
+
+/** Where a category label of `text` centered on `x` is drawn so it stays
+ * between `min` and `max`: centered, or held at the edge it would cross. */
+export function labelPlace(x: number, text: string, min: number, max: number): { x: number; anchor: 'start' | 'middle' | 'end' } {
+  const half = (text.length * LABEL_CHAR_PX) / 2;
+  if (x + half > max) return { x: max, anchor: 'end' };
+  if (x - half < min) return { x: min, anchor: 'start' };
+  return { x, anchor: 'middle' };
+}
+
 /** The series colors, by series position, as CSS (theme tokens). A chart
  * draws at most three series (trackerdash maxChartSeries). */
 export const SERIES_COLORS: readonly string[] = ['var(--chart-series-1)', 'var(--chart-series-2)', 'var(--chart-series-3)'];

@@ -1,6 +1,8 @@
 package trackerfake
 
 import (
+	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -90,6 +92,76 @@ func TestMatchJQL(t *testing.T) {
 	}
 	w.write(t, "POST", "/rest/api/3/jql/match", `{"issueIds":[],"jqls":["id = 1"]}`, 400)
 	w.write(t, "POST", "/rest/api/3/jql/match", `{"issueIds":[1],"jqls":["a","b","c","d","e","f","g","h","i","j","k"]}`, 400)
+}
+
+// TestJQLIDIsTheIssueKey: `id` in JQL is the issue key (measured on the
+// search and on a board list of several projects). ORDER BY id sorts by
+// project key, then key number, whatever the numeric IDs; id > N selects
+// the issues of N's project with a greater key number and none of another
+// project; an N that names no issue and a project the site lacks are
+// refused with Jira's messages.
+func TestJQLIDIsTheIssueKey(t *testing.T) {
+	w := newWorld(t)
+	f := changeFixture()
+	s := &f.Jira[0]
+	s.Projects = append(s.Projects, JiraProject{ID: "10010", Key: "APP", Name: "App"})
+	s.Boards[0].Also = []string{"APP"}
+	for i := range s.Issues {
+		s.Issues[i].Status, s.Issues[i].Type = "10000", "10001"
+	}
+	// WEB-9 was moved into WEB and keeps an ID below WEB-1's; APP-1's ID is
+	// above every WEB issue's.
+	s.Issues = append(s.Issues,
+		JiraIssue{ID: "10090", Key: "WEB-9", Project: "WEB", Type: "10001", Summary: "Moved in", Status: "10000"},
+		JiraIssue{ID: "10200", Key: "APP-1", Project: "APP", Type: "10001", Summary: "Other project", Status: "10000"})
+	if err := w.e.Seed(f); err != nil {
+		t.Fatal(err)
+	}
+	keys := func(body string) string {
+		t.Helper()
+		var page struct{ Issues []struct{ Key string } }
+		decodeReply(t, reply{status: 200, body: body}, &page)
+		var out []string
+		for _, is := range page.Issues {
+			out = append(out, is.Key)
+		}
+		return strings.Join(out, " ")
+	}
+	for _, read := range []struct {
+		name string
+		do   func(jql string, status int) reply
+	}{
+		{"the search", func(jql string, status int) reply {
+			body, _ := json.Marshal(map[string]any{"jql": jql, "fields": []string{"summary"}})
+			return w.write(t, "POST", "/rest/api/3/search/jql", string(body), status)
+		}},
+		{"the board list", func(jql string, status int) reply {
+			return w.write(t, "GET", "/rest/software/1.0/board/1/issue?fields=summary&jql="+url.QueryEscape(jql), "", status)
+		}},
+	} {
+		for jql, want := range map[string]string{
+			`ORDER BY id ASC`:                        "APP-1 WEB-1 WEB-2 WEB-3 WEB-9",
+			`ORDER BY id DESC`:                       "WEB-9 WEB-3 WEB-2 WEB-1 APP-1",
+			`id > 10101 ORDER BY id ASC`:             "WEB-2 WEB-3 WEB-9",
+			`id > 10090 ORDER BY id ASC`:             "",
+			`id > 10200 ORDER BY id ASC`:             "",
+			`project not in ("WEB") ORDER BY id ASC`: "APP-1",
+			`project not in ("APP", "WEB")`:          "",
+			`updated >= 0 AND (id > 10102 OR project not in ("WEB")) ORDER BY updated ASC, id ASC`: "APP-1 WEB-3 WEB-9",
+		} {
+			if got := keys(read.do(jql, 200).body); got != want {
+				t.Errorf("%s of %q returned %q, want %q", read.name, jql, got, want)
+			}
+		}
+		for jql, want := range map[string]string{
+			`id > 99999`:              "Issue does not exist or you do not have permission to see it.",
+			`project not in ("NOPE")`: "The value 'NOPE' does not exist for the field 'project'.",
+		} {
+			if r := read.do(jql, 400); !strings.Contains(r.body, want) {
+				t.Errorf("%s of %q answered %s, want %q", read.name, jql, r.body, want)
+			}
+		}
+	}
 }
 
 // TestCreateIndexLag: an issue a create made is left out of lists and

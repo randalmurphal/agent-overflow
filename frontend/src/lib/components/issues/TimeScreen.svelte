@@ -72,7 +72,9 @@
     timeOfflineText,
     weekLabel,
     weekQuestions,
+    weekLoading,
     weekShape,
+    weekTotalNote,
     weekTickets,
     type WeekTicket,
     type WorklogTicket,
@@ -190,6 +192,10 @@
 
   const weekState = $derived(week?.current ?? null);
   const shape = $derived(weekState?.days ? weekShape(monday, weekState.days) : null);
+  const reading = $derived(weekState?.refreshing ?? false);
+  // A week with nothing read yet shows that it is being read, not seven
+  // days of nothing.
+  const loading = $derived(shape !== null && weekLoading(shape, reading));
   // Read by By ticket and the log form only, so By day builds none.
   const tickets = $derived(shape ? weekTickets(shape) : []);
   const questions = $derived(shape ? weekQuestions(shape) : []);
@@ -457,11 +463,11 @@
         </IconButton>
         <span class="whitespace-nowrap font-semibold text-fg" data-testid="time-week">{weekLabel(monday)}</span>
         {#if monday !== mondayOf(today)}
-          <button type="button" class="rounded-[var(--radius-control)] px-1.5 py-0.5 text-accent hover:bg-surface-1" data-testid="time-this-week" onclick={() => { today = localDay(new Date()); moveWeek(mondayOf(today)); }}>This week</button>
+          <button type="button" class="rounded-[var(--radius-control)] px-1.5 py-0.5 text-accent hover:bg-surface-1 compact:min-h-9 compact:px-2 compact:select-none" data-testid="time-this-week" onclick={() => { today = localDay(new Date()); moveWeek(mondayOf(today)); }}>This week</button>
         {/if}
-        {#if shape}
+        {#if shape && !loading}
           <span class="whitespace-nowrap text-fg-muted" data-testid="time-week-total">
-            <b class="font-semibold tabular-nums text-fg">{weekTotal}</b>{#if shape.uncounted > 0}, leaving out {shape.uncounted === 1 ? '1 day' : `${shape.uncounted} days`} with no total{/if}
+            <b class="font-semibold tabular-nums text-fg">{weekTotal}</b>{weekTotalNote(shape, reading)}
           </span>
         {/if}
         <span class="flex-1"></span>
@@ -507,7 +513,7 @@
         </div>
       {/if}
       <div class="min-h-0 flex-1 overflow-auto px-3 py-2" data-testid="time-body">
-        {#if !shape}
+        {#if !shape || loading}
           <p class="py-4 text-sm text-fg-muted" data-testid="time-reading">Reading your time…</p>
         {:else if layout === 'day'}
           {#if compact && shownDay}
@@ -521,6 +527,7 @@
             {worth}
             {today}
             onlyDay={compact ? shownDay : null}
+            {reading}
             {openIssue}
             onOpenTicket={(w) => openTicket(ticketOf(w))}
             onChange={(w, anchor) => openForm({ anchor, ticket: ticketOf(w), day: w.day, worklog: w })}
@@ -538,6 +545,7 @@
             {tickets}
             {today}
             {compact}
+            {reading}
             {openIssue}
             onOpenTicket={openTicket}
             {onCell}
@@ -553,7 +561,7 @@
         {@const open = form}
         <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
         {#key open}
-          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={() => { form = null; }}>
+          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={() => { form = null; }} panel>
             <WorklogForm
               ctx={writeCtx}
               ticket={open.ticket}
@@ -574,7 +582,7 @@
         {@const d = draft}
         <!-- One popover per opening, as the form's. -->
         {#key d}
-          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={() => { draft = null; }}>
+          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={() => { draft = null; }} panel>
             {#if d.kind === 'questions'}
               <div class="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 p-3" data-testid="time-draft-questions">
                 {#each draftQuestions as q (q.id)}

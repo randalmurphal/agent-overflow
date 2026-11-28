@@ -132,6 +132,14 @@
      * live. Default true.
      */
     takesKeyboard?: boolean;
+    /**
+     * Paint the floating panel here: the background, border, corners and
+     * shadow content needs to read over the page. This wrapper paints
+     * nothing by default, because a Menu brings its own surface. Set it for
+     * any other content (a form, a message, a field above an embedded
+     * Menu), so every state the content passes through sits on one surface.
+     */
+    panel?: boolean;
     children: Snippet;
   }
 
@@ -148,6 +156,7 @@
     restoreFocusTo,
     dismissOnAnchorClick = false,
     takesKeyboard = true,
+    panel = false,
     children,
   }: Props = $props();
 
@@ -626,7 +635,8 @@
     style={floatingStyle}
     data-popover
     data-placement={resolvedPlacement ?? placement}
-    class="z-[80]"
+    class="z-[80] {panel ? 'rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 shadow-menu' : ''}"
+    data-popover-panel={panel ? '' : undefined}
     use:airspaceSurface={{ overlay: takesKeyboard }}
   >
     {@render children()}

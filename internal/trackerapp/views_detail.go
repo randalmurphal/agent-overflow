@@ -96,11 +96,14 @@ type EventView struct {
 
 // TicketRowView is the ticket's issue on one board the mirror shows: its
 // estimate there, in the board's unit (none, points or time in seconds),
-// which SetTrackerEstimate changes on that board.
+// which SetTrackerEstimate changes on that board. Field is the ID of the
+// ticket's field that holds the estimate, when the tracker keeps it in one
+// (Jira); the ticket shows the estimate once, in its points row.
 type TicketRowView struct {
 	Board    string   `json:"board"`
 	Estimate *float64 `json:"estimate,omitempty"`
 	Unit     string   `json:"unit"`
+	Field    string   `json:"field,omitempty"`
 }
 
 // TicketSprintView is a sprint the ticket's card names, with its name and
@@ -463,7 +466,7 @@ func (s *Service) issueRows(root int64, ids []string, own map[tracker.IssueID]*t
 					v = e
 				}
 			}
-			out[id] = append(out[id], TicketRowView{Board: r.BoardID, Estimate: v, Unit: nameOf(unitNames[:], unit)})
+			out[id] = append(out[id], TicketRowView{Board: r.BoardID, Estimate: v, Unit: nameOf(unitNames[:], unit), Field: r.EstimateField})
 		}
 	}
 	return out, nil

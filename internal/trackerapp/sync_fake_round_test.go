@@ -20,7 +20,8 @@ const fakeRoundIssues = 50
 // read (an issue bulk fetch) while none changed, on Linear one details
 // read of up to linear.MaxIssueDetails issues, a further one past it. A
 // ticket that changed adds its own full read on Jira (the issue and its
-// comments), and on Linear the read of the card its new document is
+// comments, and the comments once more when the round reads it as it
+// changes), and on Linear the read of the card its new document is
 // owed, one for all the changed tickets.
 func TestFakeRoundRequests(t *testing.T) {
 	t.Parallel()
@@ -97,6 +98,7 @@ func TestFakeRoundRequests(t *testing.T) {
 			// One of them changes: its own full read is added, nothing else.
 			s.clock.advance(time.Minute)
 			s.editTitles(t, conn.ID, issues[1:2])
+			s.clock.advance(10 * time.Second)
 			rd := s.svc.roundOf(conn.ID)
 			routes := s.requestsOf(t, func() { s.svc.roundTick(rd) })
 			t.Logf("one changed: %d requests: %s", total(routes), describe(routes))
@@ -114,6 +116,7 @@ func TestFakeRoundRequests(t *testing.T) {
 			// reads read them already.
 			s.clock.advance(time.Minute)
 			s.editTitles(t, conn.ID, issues[2:12])
+			s.clock.advance(10 * time.Second)
 			routes = s.requestsOf(t, func() { s.svc.roundTick(rd) })
 			t.Logf("ten changed: %d requests: %s", total(routes), describe(routes))
 			wantTen := want[fakeRoundIssues] + 2*10
@@ -122,6 +125,20 @@ func TestFakeRoundRequests(t *testing.T) {
 			}
 			if total(routes) != wantTen {
 				t.Errorf("ten changed: %d requests, pinned at %d: %s", total(routes), wantTen, describe(routes))
+			}
+			// One changes as the round reads it: on Jira the comments asked
+			// for beside the issue may be older than its change, and are
+			// read again.
+			s.clock.advance(time.Minute)
+			s.editTitles(t, conn.ID, issues[12:13])
+			routes = s.requestsOf(t, func() { s.svc.roundTick(rd) })
+			t.Logf("one changed, read as it changes: %d requests: %s", total(routes), describe(routes))
+			wantNow := want[fakeRoundIssues] + 3
+			if kind == "linear" {
+				wantNow = want[fakeRoundIssues]
+			}
+			if total(routes) != wantNow {
+				t.Errorf("one changed, read as it changes: %d requests, pinned at %d: %s", total(routes), wantNow, describe(routes))
 			}
 		})
 	}

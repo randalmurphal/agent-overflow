@@ -22,6 +22,7 @@
     withClipBoundary = false,
     dismissOnAnchorClick = false,
     takesKeyboard = true,
+    panel = false,
   }: {
     open?: boolean;
     placement?: PopoverPlacement;
@@ -35,6 +36,7 @@
     withClipBoundary?: boolean;
     dismissOnAnchorClick?: boolean;
     takesKeyboard?: boolean;
+    panel?: boolean;
   } = $props();
 
   let anchor: HTMLButtonElement | undefined = $state(undefined);
@@ -57,6 +59,7 @@
   {claimTab}
   {dismissOnAnchorClick}
   {takesKeyboard}
+  {panel}
   restoreFocusTo={restoreFocusToAnchor ? anchor : undefined}
 >
   {#snippet children()}

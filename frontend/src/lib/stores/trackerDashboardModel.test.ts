@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { changeMark, drillCountWords, formatNum, GAP_TEXT, limitSide, limitWords, numValue, numWords, overLimit, pastLimitWords, showsTotal } from './trackerDashboardModel';
 import { formatAmount } from '../utils/dashboardAmount';
-import { along, band, labelEvery, unitScale, valueEnds, valueScale } from '../components/issues/charts/chartScale';
+import { along, band, categoryLabels, labelEvery, labelPlace, unitScale, valueEnds, valueScale } from '../components/issues/charts/chartScale';
 
 describe('a number', () => {
   it('reads in its unit, as none, or as a gap', () => {
@@ -175,6 +175,37 @@ describe('the charts\' geometry', () => {
     expect(labelEvery(10, 640)).toBe(1);
     expect(labelEvery(10, 320)).toBe(2);
     expect(labelEvery(12, 100)).toBe(12);
+  });
+
+  it('cuts category labels to their room, keeping what tells them apart', () => {
+    const sprints = Array.from({ length: 10 }, (_, i) => `WEB 6.26 Sprint ${i + 1}`);
+    // Ten labels in 640 px: each has about 10 characters.
+    const ten = categoryLabels(sprints, 640);
+    expect(ten.every).toBe(1);
+    expect(ten.texts).toEqual(sprints.map((_, i) => `…Sprint ${i + 1}`));
+    expect(new Set(ten.texts).size, 'no two labels read the same').toBe(10);
+    // Too narrow for all: every other one, each in its doubled room.
+    const narrow = categoryLabels(sprints, 320);
+    expect(narrow.every).toBe(2);
+    expect(narrow.texts[8]).toBe('…Sprint 9');
+    // Labels that fit are whole, a shared start and all.
+    expect(categoryLabels(['Nov 3', 'Nov 10', 'Nov 17'], 400).texts).toEqual(['Nov 3', 'Nov 10', 'Nov 17']);
+    // One label, or labels with nothing shared, are cut at the end.
+    expect(categoryLabels(['A very long name of one bucket'], 60).texts).toEqual(['A very l…']);
+    expect(categoryLabels(['Alpha team backlog', 'Beta team backlog'], 130).texts).toEqual(['Alpha tea…', 'Beta team…']);
+    // What is shared ends at a word, so no label starts mid-word.
+    expect(categoryLabels(['Sprint 10 planning', 'Sprint 11 planning'], 130).texts).toEqual(['…10 plann…', '…11 plann…']);
+    for (const set of [ten, narrow]) {
+      const room = Math.floor((set === ten ? 640 : 320) / Math.ceil(10 / set.every) / 5.6);
+      expect(Math.max(...set.texts.map((t) => t.length))).toBeLessThan(room);
+    }
+  });
+
+  it('holds a label at the edge it would cross', () => {
+    expect(labelPlace(200, 'Sprint 5', 0, 400)).toEqual({ x: 200, anchor: 'middle' });
+    expect(labelPlace(395, '…Sprint 10', 0, 400)).toEqual({ x: 400, anchor: 'end' });
+    expect(labelPlace(4, '…Sprint 1', 0, 400)).toEqual({ x: 0, anchor: 'start' });
+    expect(labelPlace(4, '…Sprint 1', -36, 400)).toEqual({ x: 4, anchor: 'middle' });
   });
 });
 
