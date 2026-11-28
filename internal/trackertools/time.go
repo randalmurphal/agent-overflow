@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/activity"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/trackerapp"
 )
@@ -252,7 +253,7 @@ func (s *Server) timeRead(ctx context.Context, caller Caller, raw json.RawMessag
 		// Every connection failed: that is the answer.
 		return nil, failed
 	}
-	if err := s.readActivity(ctx, sources, from, to, &out); err != nil {
+	if err := s.readActivity(ctx, caller.Thread, sources, from, to, &out); err != nil {
 		return nil, err
 	}
 	return fitTime(out)
@@ -264,7 +265,10 @@ func (s *Server) timeRead(ctx context.Context, caller Caller, raw json.RawMessag
 // (a thread's link as it is now) and the tickets of the threads that
 // started a turn, and the day's commits, at most commitsShown; and the
 // recording gap while there is one. Hours are never a thread's run time.
-func (s *Server) readActivity(ctx context.Context, sources []trackerapp.TicketSource, from, to string, out *timeReadAnswer) error {
+// The calling thread is among today's threads that ran: its call is made
+// in a turn, whose start the recorder takes from an event the call can
+// arrive ahead of.
+func (s *Server) readActivity(ctx context.Context, thread string, sources []trackerapp.TicketSource, from, to string, out *timeReadAnswer) error {
 	act, err := s.h.Activity(ctx, from, to)
 	if err != nil {
 		return fmt.Errorf("trackertools: the activity of %s to %s: %w", from, to, err)
@@ -273,6 +277,13 @@ func (s *Server) readActivity(ctx context.Context, sources []trackerapp.TicketSo
 		out.ActivityGap = "since " + time.UnixMilli(act.Gap).Format("2006-01-02 15:04")
 	}
 	out.CommitsUnread = act.CommitsUnread
+	if today := s.now().Format(time.DateOnly); from <= today && today <= to {
+		if i := slices.IndexFunc(act.Days, func(d ActivityDay) bool { return d.Day.Day == today }); i >= 0 {
+			act.Days[i].Ran = append(slices.Clone(act.Days[i].Ran), thread)
+		} else {
+			act.Days = append(slices.Clone(act.Days), ActivityDay{Day: activity.Day{Day: today, Ran: []string{thread}}})
+		}
+	}
 	var threads []string
 	for _, d := range act.Days {
 		for id := range d.Threads {

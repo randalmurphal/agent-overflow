@@ -92,7 +92,8 @@ func TestTimeReadsSevenDaysAtMost(t *testing.T) {
 		asked   string
 		refusal string
 	}{
-		{map[string]any{}, "time conn-jira 2026-11-23 2026-11-29", ""},
+		// The week holds today, so the calling thread's ticket is read too.
+		{map[string]any{}, "time conn-jira 2026-11-23 2026-11-29; thread tickets thread-1", ""},
 		{map[string]any{"from": "2026-11-02"}, "time conn-jira 2026-11-02 2026-11-08", ""},
 		{map[string]any{"to": "2026-11-08"}, "time conn-jira 2026-11-02 2026-11-08", ""},
 		{map[string]any{"from": "2026-11-02", "to": "2026-11-02"}, "time conn-jira 2026-11-02 2026-11-02", ""},
@@ -106,7 +107,7 @@ func TestTimeReadsSevenDaysAtMost(t *testing.T) {
 			refused(t, err, CodeInvalidRequest, tc.refusal)
 			continue
 		}
-		if err != nil || !slices.Equal(f.asked, []string{tc.asked}) {
+		if err != nil || strings.Join(f.asked, "; ") != tc.asked {
 			t.Fatalf("time_read %v asked %v, %v; want %s", tc.args, f.asked, err, tc.asked)
 		}
 	}
@@ -435,6 +436,37 @@ func TestTimeReadRoundsMeasuredMinutesToTheNearest(t *testing.T) {
 	want := `{"days":[{"day":"2026-11-24","logged":[],"active":1,"tickets":[{"key":"WEB-1","minutes":1},{"key":"WEB-2"}]}]}`
 	if answer != want {
 		t.Fatalf("time_read = %s\nwant %s", answer, want)
+	}
+}
+
+// The calling thread's ticket is among today's when the recorder has not
+// taken its turn's start: with no day measured, and beside a day's own.
+// A day that is not today gains nothing.
+func TestTimeReadNamesTheCallingThreadsTicketToday(t *testing.T) {
+	t.Parallel()
+	f := &fakeTracker{sources: []trackerapp.TicketSource{timeJira}, time: map[string]trackerapp.WorklogDays{timeJira.ID: {}},
+		links: map[string]trackerapp.JiraTicket{timeCaller.Thread: {Site: timeJira.Site, Key: "WEB-9"}, "t1": {Site: timeJira.Site, Key: "WEB-1"}}}
+	for name, tc := range map[string]struct {
+		days []ActivityDay
+		want string
+	}{
+		"nothing measured": {nil,
+			`{"days":[{"day":"2026-11-24","logged":[]},{"day":"2026-11-25","logged":[],"tickets":[{"key":"WEB-9"}]}]}`},
+		"beside the day's own": {[]ActivityDay{
+			{Day: activity.Day{Day: "2026-11-24", Ran: []string{"t1"}}},
+			{Day: activity.Day{Day: "2026-11-25", Active: time.Minute, Threads: map[string]time.Duration{"t1": time.Minute}, Ran: []string{"t1"}}}},
+			`{"days":[{"day":"2026-11-24","logged":[],"tickets":[{"key":"WEB-1"}]},` +
+				`{"day":"2026-11-25","logged":[],"active":1,"tickets":[{"key":"WEB-1","minutes":1},{"key":"WEB-9"}]}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer, err := timeCall(t, timeServer(f, &fakeHost{activity: ActivityDays{Days: tc.days}}), "time_read", map[string]any{"from": "2026-11-24", "to": "2026-11-25"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if answer != tc.want {
+				t.Fatalf("time_read = %s\nwant %s", answer, tc.want)
+			}
+		})
 	}
 }
 

@@ -3954,7 +3954,9 @@ minutes with input, each instant counted once, on the span that started
 last where two screens overlap; `phone`, those in the compact layout,
 when there are any; `tickets`, each Jira ticket a focused thread is
 linked to with its `minutes`, and each that a thread with a turn that
-day is linked to without them; and `commits`, at most 30 a day by author
+day is linked to without them, the calling thread among today's (its
+call is made in a turn, whose start the recorder may not have taken
+yet); and `commits`, at most 30 a day by author
 time as `{at, subject}`, then `commits_more`. Minutes round to the
 nearest. At the top, `activity_gap` (`since 2026-11-25 14:05`) is there
 while the recorder cannot write, and `commits_unread` names each
