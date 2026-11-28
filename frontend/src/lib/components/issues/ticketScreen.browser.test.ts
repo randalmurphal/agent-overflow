@@ -258,6 +258,21 @@ describe('the project\'s pins', () => {
     expect(q(host, '[data-testid="ticket-field"][data-field="status"] [data-testid="ticket-field-pin"]'), 'the card\'s rows take no pin').toBeNull();
   });
 
+  it('keeps the line naming many folded sections inside the content column, at a desktop and a phone width', async () => {
+    project();
+    const long = Array.from({ length: 8 }, (_, i) => ({ id: `customfield_9${i}`, name: `A long section name number ${i}`, kind: 'rich_text', value: { kind: 'rich_text', texts: ['x'] } }));
+    for (const [i, width] of [900, 390].entries()) {
+      const { host } = mountWith(width, { detail: { ...ticket('1', 'WEB-1'), fields: long } as unknown as DetailView, project: 'p1', key: `wide-${width}`, left: i * 1000 });
+      await waitFor(() => q(host, '[data-testid="ticket-more-sections"]') !== null, 'the folded line');
+      const line = q(host, '[data-testid="ticket-more-sections"]')!;
+      const column = q(host, '[data-testid="ticket-content"]')!.getBoundingClientRect();
+      expect(line.textContent).toContain('8 more sections');
+      expect(line.getBoundingClientRect().right, `the line ends inside a ${width} px ticket's content`).toBeLessThanOrEqual(column.right);
+      const text = line.querySelector<HTMLElement>('span.truncate')!;
+      expect(text.scrollWidth, 'the names are cut with an ellipsis, not clipped').toBeGreaterThan(text.clientWidth);
+    }
+  });
+
   it('pins a field from its row and a section from its header, on every open ticket of the project', async () => {
     project();
     const one = mountWith(900, { detail: ticket('1', 'WEB-1'), project: 'p1', key: 't1' });

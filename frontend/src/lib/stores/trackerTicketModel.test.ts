@@ -13,6 +13,7 @@ import {
   linkRelations,
   linkRequest,
   mediaAttachment,
+  moveItems,
   railFields,
   newestHistory,
   pokerResult,
@@ -58,6 +59,26 @@ describe('comments', () => {
   });
 });
 
+describe('the status list', () => {
+  const move = (id: string, name: string, to: string, toName: string) => ({ id, name, to: { id: to, name: toName, group: '' } }) as never;
+
+  it('names a move for where it goes, with the move\'s own name beneath when it differs', () => {
+    expect(moveItems([move('1', 'Start', 's2', 'In Progress'), move('2', 'Done', 's3', 'Done')], 's1')).toEqual([
+      { id: '1', name: 'In Progress', description: 'Start' },
+      { id: '2', name: 'Done', description: undefined },
+    ]);
+  });
+
+  it('names two moves into one status, and a move that stays in the status, for the move itself', () => {
+    expect(moveItems([move('1', 'Done', 's3', 'Done'), move('2', 'Resolve', 's3', 'Done'), move('3', 'Update', 's1', 'To Do'), move('4', 'To Do', 's1', 'To Do')], 's1')).toEqual([
+      { id: '1', name: 'Done', description: undefined },
+      { id: '2', name: 'Resolve', description: 'To Done' },
+      { id: '3', name: 'Update', description: 'Stays in To Do' },
+      { id: '4', name: 'To Do', description: 'Stays in To Do' },
+    ]);
+  });
+});
+
 describe('the rail', () => {
   const field = (id: string, kind: string, filled: boolean): FieldView => ({ id, name: `Field ${id}`, kind, value: filled ? { kind, texts: ['x'] } : {} } as FieldView);
   const fields = [field('a', 'text', false), field('b', 'rich_text', true), field('c', 'option', true), field('d', 'number', false), field('e', 'text', true)];
@@ -76,6 +97,14 @@ describe('the rail', () => {
     expect(ids(rail.more)).toEqual(['e', 'a']);
     expect(rail.missing).toEqual(['gone', 'b']);
     expect(ids(railFields(fields, ['d'], 'field').more), 'find narrows the rest only').toEqual(['c', 'e', 'a']);
+  });
+
+  it('leaves the field the points row shows out of the pinned, the rest and the missing', () => {
+    expect(ids(railFields(fields, null, '', 'd').more)).toEqual(['c', 'e', 'a']);
+    const rail = railFields(fields, ['d', 'c'], '', 'd');
+    expect(ids(rail.pinned)).toEqual(['c']);
+    expect(ids(rail.more)).toEqual(['e', 'a']);
+    expect(railFields([field('a', 'text', true)], ['d'], '', 'd').missing, 'a pinned estimate field this ticket lacks is not named missing').toEqual([]);
   });
 
   it('opens the description, links and attachments and folds the other sections while nothing is pinned', () => {

@@ -10,7 +10,7 @@
   import { formatNum, numValue, numWords, type Num } from '../../../stores/trackerDashboardModel';
   import { formatAmount, unitWord, type DashboardUnit } from '../../../utils/dashboardAmount';
   import { isLocalEnter } from '../../../utils/localEnter';
-  import { along, labelEvery, SERIES_COLORS, unitScale, valueEnds } from './chartScale';
+  import { along, categoryLabels, labelPlace, SERIES_COLORS, unitScale, valueEnds } from './chartScale';
 
   interface Props {
     title: string;
@@ -36,7 +36,7 @@
   const scale = $derived(unitScale(ends.top, unit, estimates, ends.bottom));
   const plotW = $derived(Math.max(0, width - LEFT - 12));
   const plotH = HEIGHT - BOTTOM - TOP;
-  const every = $derived(labelEvery(buckets.length, plotW));
+  const labels = $derived(categoryLabels(buckets.map((b) => b.label), plotW));
   // The even pace: from Start's value (the first point) to zero on the
   // sprint's last day; none when Start has no value or no day is last.
   const paceLine = $derived.by(() => {
@@ -147,8 +147,9 @@
             {/if}
           </g>
         {/each}
-        {#if i % every === 0}
-          <text x={x(i)} y={HEIGHT - 6} text-anchor="middle" class="fill-fg-muted text-[0.625rem]">{b.label.length > 14 ? `${b.label.slice(0, 13)}…` : b.label}</text>
+        {#if i % labels.every === 0}
+          {@const at = labelPlace(x(i), labels.texts[i], 0, width)}
+          <text x={at.x} y={HEIGHT - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
         {/if}
       {/each}
     </svg>

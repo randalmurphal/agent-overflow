@@ -78,6 +78,13 @@ describe('writeOutcome', () => {
     expect(refusalSentence({ reason: 'loss', message: 'This edit would lose formatting.', lost: ['a table', 'a mention'] }, (id) => id))
       .toBe('This edit would lose formatting. It would lose: a table, a mention.');
   });
+
+  it('words required fields left unset by what each needs, not the client\'s error text', () => {
+    expect(refusalSentence({
+      reason: 'missing', message: 'jira: required fields are not set: Resolution, Fix versions',
+      fields: [{ field: 'resolution', message: 'Resolution is required' }, { field: 'fixVersions', message: 'Fix versions is required' }],
+    }, (id) => id)).toBe('Resolution is required; Fix versions is required.');
+  });
 });
 
 describe('sendWrite', () => {

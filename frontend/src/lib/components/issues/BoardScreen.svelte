@@ -61,6 +61,8 @@
     boardKey: string;
     boardRef: TrackerBoardRef;
     held: HeldBoard;
+    /** The board's first read has not finished (`TrackerBoardState.firstRead`). */
+    firstRead: boolean;
     /** The section being read (`TrackerBoardState.paging`). */
     paging: ReadonlySet<string>;
     /** The sections whose page read failed (`TrackerBoardState.sectionErrors`). */
@@ -86,7 +88,7 @@
     onStartWork: (row: RowView) => void;
   }
 
-  let { boardKey, boardRef, held, paging, sectionErrors, filter, hidden, compact, shown, openIssue, typed, onOpenCard, onMoveWithFields, ticketProject, onStartWork }: Props = $props();
+  let { boardKey, boardRef, held, firstRead, paging, sectionErrors, filter, hidden, compact, shown, openIssue, typed, onOpenCard, onMoveWithFields, ticketProject, onStartWork }: Props = $props();
   setTicketWriteSurface(() => shown);
 
   // The last columns, so a rebuild keeps the rows arrays nothing changed.
@@ -180,6 +182,22 @@
   $effect(() => {
     const on = filtered;
     untrack(() => setTrackerBoardFiltered(boardKey, on));
+  });
+
+  // A filter that leaves every column in view empty brings the first
+  // column with a match into view, so one match past the edge does not
+  // read as none. A phone shows each column's count on its tab.
+  $effect(() => {
+    const el = columnsEl;
+    const n = heads.map((h) => h.shown.counted);
+    if (!filtered || compact || !el) return;
+    untrack(() => {
+      const cols = [...el.children] as HTMLElement[];
+      const inView = (c: HTMLElement) => c.offsetLeft + c.offsetWidth > el.scrollLeft + el.offsetLeft && c.offsetLeft < el.scrollLeft + el.offsetLeft + el.clientWidth;
+      if (cols.some((c, i) => n[i] > 0 && inView(c))) return;
+      const first = cols[n.findIndex((count) => count > 0)];
+      if (first) el.scrollLeft = first.offsetLeft - el.offsetLeft - 12;
+    });
   });
 
   function moreOf(col: ScreenColumn): () => void {
@@ -406,6 +424,16 @@
     return working >= 0 ? working : 0;
   });
 
+  // The picked column's tab is brought inside the strip's view. Only the
+  // strip scrolls: scrollIntoView would also move the pane strip.
+  function keepInView(tab: HTMLElement): void {
+    const strip = tab.parentElement;
+    if (!strip) return;
+    const left = tab.offsetLeft - strip.offsetLeft;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
+  }
+
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="issues-board">
@@ -414,14 +442,16 @@
   {:else if columns.length === 0}
     <p class="px-3 py-2 text-sm text-fg-muted" data-testid="issues-board-no-columns">This board has no columns.</p>
   {:else if compact}
-    <div class="flex flex-wrap gap-1 border-b border-border-subtle px-2 py-1.5" role="tablist" aria-label="Columns" data-testid="issues-column-strip">
+    <!-- One row that scrolls sideways: a board of seven columns wrapped to four rows of tabs above the cards. -->
+    <div class="flex shrink-0 gap-1 overflow-x-auto border-b border-border-subtle px-2 py-1.5 [scrollbar-width:none]" role="tablist" aria-label="Columns" data-testid="issues-column-strip">
       {#each columns as col, i (i)}
         <button
           type="button"
           role="tab"
           aria-selected={i === picked}
-          class="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-sm compact:select-none {i === picked ? 'bg-surface-2 text-fg' : 'text-fg-muted'}"
+          class="inline-flex h-9 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-sm compact:select-none {i === picked ? 'bg-surface-2 text-fg' : 'text-fg-muted'}"
           data-testid="issues-column-tab"
+          {@attach i === picked ? keepInView : undefined}
           onclick={() => setCompactColumn(boardRef, i)}
         >
           <StatusMark group={col.statusGroups[0]} />
@@ -438,6 +468,7 @@
           rows={drawn[picked].rows}
           count={counts[picked]}
           {filtered}
+          {firstRead}
           {unit}
           {hidden}
           {now}
@@ -473,6 +504,7 @@
           rows={drawn[i].rows}
           count={counts[i]}
           {filtered}
+          {firstRead}
           {unit}
           {hidden}
           {now}

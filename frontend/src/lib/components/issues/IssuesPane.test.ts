@@ -132,7 +132,7 @@ function kanban(todo: ColumnSeed, doing: ColumnSeed, extra: Partial<BoardView> =
       { name: 'In Progress', statuses: [{ id: 's2', group: 'in_progress' }], total: total(doing) },
     ],
     sprints: [], all: total({ rows: [...todo.rows, ...doing.rows] }), backlog: { rows: 0, estimate: 0 },
-    sync: { read_at: Date.now() }, screen: sections.map((s) => s.section), sections, ...extra,
+    sync: { read_at: Date.now(), reconciled_at: Date.now() }, screen: sections.map((s) => s.section), sections, ...extra,
   } as unknown as BoardView;
 }
 
@@ -146,7 +146,7 @@ function sprintBoard(rows: RowView[], leftOut?: string[], more = false): BoardVi
     id: '1', lifetime: 1, revision: 1, totals_revision: 1, name: 'Board 1', plans_sprints: true, estimate: { unit: 'points' }, counts: 'points',
     columns: [{ name: 'To Do', statuses: [{ id: 's1', group: 'todo' }, { id: 's2', group: 'in_progress' }], total: { rows: 0, estimate: 0 } }],
     sprints: [{ id: '8', name: 'Sprint 8', state: 'active', total: { rows: 0, estimate: 0 } }],
-    all: { rows: 0, estimate: 0 }, backlog: { rows: 0, estimate: 0 }, sync: { read_at: Date.now() },
+    all: { rows: 0, estimate: 0 }, backlog: { rows: 0, estimate: 0 }, sync: { read_at: Date.now(), reconciled_at: Date.now() },
     screen: [section], sections: [{ section, rows, next }],
     ...(leftOut ? { groups: 'g1', regrouped: Object.fromEntries(leftOut.map((s) => [s, 'left_out'])) } : {}),
   } as unknown as BoardView;
@@ -268,6 +268,32 @@ describe('the Issues pane', () => {
     expect(within(card).getByTestId('issues-card-assignee')).toHaveTextContent('U1');
     expect(within(card).getByTestId('issues-card-days')).toHaveTextContent('3 days in To Do');
     expect(within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty')).toHaveTextContent('Nothing here');
+  });
+
+  it('says a board is still being read for the first time, in its empty columns too, until that read ends', async () => {
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { sync: { read_at: Date.now() } } as Partial<BoardView>) });
+    const view = mount();
+    await view.findByTestId('issues-card');
+    const empty = () => within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty');
+    expect(view.getByTestId('issues-first-read')).toHaveTextContent('Reading this board for the first time. Tickets show as they are read.');
+    expect(empty()).toHaveTextContent('Reading…');
+    // A frame of that read's progress leaves it so.
+    applyTrackerBoardEvent({ scope: { connection: 'c1', board: '1' }, seq: 11, sync: { read_at: Date.now() } }, HOME_BACKEND);
+    await tick();
+    expect(view.getByTestId('issues-first-read')).toBeInTheDocument();
+    applyTrackerBoardEvent({ scope: { connection: 'c1', board: '1' }, seq: 12, sync: { read_at: Date.now(), reconciled_at: Date.now() } }, HOME_BACKEND);
+    await waitFor(() => expect(view.queryByTestId('issues-first-read')).toBeNull());
+    expect(empty()).toHaveTextContent('Nothing here');
+    view.unmount();
+  });
+
+  it('shows the failure of a first read in place of the reading line', async () => {
+    const failure = { kind: 'auth', message: 'The tracker refused the key.', at: Date.now() };
+    install({ failure, view: kanban({ rows: [] }, { rows: [] }, { sync: { failure } } as Partial<BoardView>) });
+    const view = mount();
+    expect((await view.findByTestId('issues-board-failure')).textContent).toMatch(/^The tracker refused the key\. Not read yet\./);
+    expect(view.queryByTestId('issues-first-read')).toBeNull();
+    view.unmount();
   });
 
   it('says a column its first read did not carry is not read yet, loading while it is read, and that the read failed', async () => {
@@ -429,9 +455,15 @@ describe('the Issues pane', () => {
       throw new TransportError('tracker_board_not_read', 'not read');
     });
     const view = mount();
-    await view.findByTestId('issues-not-read');
+    expect(await view.findByTestId('issues-not-read')).toHaveTextContent('Reading this board for the first time. It appears here once it is read.');
     expect(view.getByTestId('issues-refresh')).not.toBeDisabled();
-    applyTrackerBoardEvent({ scope: { connection: 'c1', board: '1' }, seq: 11, ended: true }, HOME_BACKEND);
+    // A failure of that read is what the pane says in its place.
+    applyTrackerBoardEvent({
+      scope: { connection: 'c1', board: '1' }, seq: 11, sync: { failure: { kind: 'auth', message: 'The tracker refused the key.', at: Date.now() } },
+    }, HOME_BACKEND);
+    await waitFor(() => expect(view.getByTestId('issues-not-read')).toHaveTextContent('This computer has not read the board yet. It appears here once it has.'));
+    expect(view.getByTestId('issues-board-failure')).toHaveTextContent('The tracker refused the key. Not read yet.');
+    applyTrackerBoardEvent({ scope: { connection: 'c1', board: '1' }, seq: 12, ended: true }, HOME_BACKEND);
     const ended = await view.findByTestId('issues-board-ended');
     expect(view.getByTestId('issues-refresh')).toBeDisabled();
     await fireEvent.click(within(ended).getByTestId('issues-ended-settings'));
@@ -2254,8 +2286,15 @@ describe('the ticket in the pane', () => {
     await fireEvent.click(await waitFor(() => within(menu()).getByTestId('ticket-picker-item')));
     const form = await within(screen).findByTestId('ticket-move-form');
     const resolution = within(form).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'resolution')!;
+    // Move waits for the required field, which says it is required.
+    expect(within(resolution).getByTestId('ticket-field-value')).toHaveTextContent('Required');
+    expect(within(form).getByTestId('ticket-move-submit')).toBeDisabled();
+    expect(within(form).getByTestId('ticket-move-unfilled')).toHaveTextContent('Fill in Resolution to move.');
+    await fireEvent.click(within(form).getByTestId('ticket-move-submit'));
+    expect(move).not.toHaveBeenCalled();
     await fireEvent.click(within(resolution).getByTestId('ticket-field-value'));
     await fireEvent.click(await waitFor(() => within(menu()).getByTestId('ticket-picker-item')));
+    expect(within(form).queryByTestId('ticket-move-unfilled')).toBeNull();
     await fireEvent.click(within(form).getByTestId('ticket-move-submit'));
     await waitFor(() => expect(within(status).getByTestId('ticket-write-outcome')).toHaveTextContent('The workflow refused this move.'));
     expect(within(screen).getByTestId('ticket-move-form')).toBe(form);
@@ -2285,7 +2324,9 @@ describe('the ticket in the pane', () => {
     const form = await within(screen).findByTestId('ticket-move-form');
     expect(within(form).queryByTestId('ticket-move-unsettable')).toBeNull();
     const resolution = within(form).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'resolution')!;
-    expect(resolution).not.toHaveTextContent('(required)');
+    // The tracker fills a default, so the form asks for nothing.
+    expect(within(resolution).getByTestId('ticket-field-value')).toHaveTextContent('None');
+    expect(within(form).queryByTestId('ticket-move-unfilled')).toBeNull();
     await fireEvent.click(within(resolution).getByTestId('ticket-field-value'));
     await waitFor(() => expect(within(menu()).getAllByTestId('ticket-picker-item')).toHaveLength(1));
     expect(within(menu()).queryByTestId('ticket-picker-clear')).toBeNull();
@@ -2573,6 +2614,11 @@ describe('the ticket in the pane', () => {
     }
     expect(mounted()).toEqual(Array.from({ length: 51 }, (_, i) => `c${i + 1}`));
     expect(pages.mock.calls.map((c) => c[2])).toEqual(['1']);
+    // The box names its send keys where there is a keyboard, and none on a phone.
+    expect(within(screen).getByTestId('ticket-comment-input').getAttribute('placeholder')).toMatch(/^Add a comment \((⌘|Ctrl)\+Enter to send\)$/);
+    setCompactLayoutForTest(true);
+    await waitFor(() => expect(within(screen).getByTestId('ticket-comment-input').getAttribute('placeholder')).toBe('Add a comment'));
+    setCompactLayoutForTest(false);
     await fireEvent.input(within(screen).getByTestId('ticket-comment-input'), { target: { value: 'Comment 52' } });
     await fireEvent.click(within(screen).getByTestId('ticket-comment-send'));
     await waitFor(() => expect(mounted()).toEqual(Array.from({ length: 52 }, (_, i) => `c${i + 1}`)));
@@ -3886,13 +3932,24 @@ describe('the Time screen in the pane', () => {
     await view.findAllByTestId('issues-card');
   });
 
-  it('says a Linear board has no time tracking, and reads nothing', async () => {
+  it('offers a Linear board no Time screen, shows the board to a pane last on Time, and reads nothing', async () => {
+    localStorage.setItem('agent-overflow:frontend:issues-screen', JSON.stringify('time'));
     install({ choices: [choice('1', { opens_first: true, connection_kind: 'linear' })] });
     const view = mount();
     await view.findAllByTestId('issues-card');
-    await switchTo(view, 'Time');
-    expect(await view.findByTestId('time-linear')).toBeInTheDocument();
+    expect(view.getByTestId('issues-tabs-picker')).toHaveTextContent('Board');
+    await fireEvent.click(view.getByTestId('issues-tabs-picker'));
+    expect(within(menu()).getAllByTestId('issues-tab-option').map((o) => o.textContent?.replace('✓', '').trim())).toEqual(['Board', 'Backlog', 'Dashboards']);
+    expect(view.queryByTestId('time-screen')).toBeNull();
     expect(getBindingMock('TrackerWorklogs')?.mock.calls ?? []).toHaveLength(0);
+  });
+
+  it('keeps the Time screen of a Jira board', async () => {
+    install({ choices: [choice('1', { opens_first: true })] });
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    await fireEvent.click(view.getByTestId('issues-tabs-picker'));
+    expect(within(menu()).getAllByTestId('issues-tab-option').map((o) => o.textContent?.replace('✓', '').trim())).toEqual(['Board', 'Backlog', 'Dashboards', 'Time']);
   });
 
   it('opens on Time with the saved board\'s computer not connected and says so, not that it is listing boards', async () => {
@@ -4793,7 +4850,8 @@ describe("the board's summary row", () => {
     await switchTo(view, 'Backlog');
     await waitFor(() => expect(view.getByTestId('issues-board-region').dataset.screen).toBe('backlog'));
     expect(view.queryByTestId('board-row')).toBeNull();
-    expect(view.getByTestId('issues-ticket-set-text').textContent?.replace(/\s+/g, ' ').trim()).toBe('Showing only Stuck right now · 1 ticket');
+    // The Backlog holds none of them, and says so.
+    expect(view.getByTestId('issues-ticket-set-text').textContent?.replace(/\s+/g, ' ').trim()).toBe('Showing only Stuck right now · 1 ticket, 0 of them on this screen');
 
     await switchTo(view, 'Board');
     await fireEvent.click(await view.findByTestId('issues-ticket-set-clear'));

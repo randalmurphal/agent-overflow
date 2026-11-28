@@ -84,6 +84,7 @@
   import Funnel from '@lucide/svelte/icons/funnel';
   import Plus from '@lucide/svelte/icons/plus';
   import Icon from '../primitives/Icon.svelte';
+  import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import IconButton from '../primitives/IconButton.svelte';
   import ToolPaneHeader from '../panes/ToolPaneHeader.svelte';
   import PaneHeaderIconButton from '../panes/PaneHeaderIconButton.svelte';
@@ -161,7 +162,13 @@
   const besideFits = $derived(!compact && paneWidth >= BESIDE_MIN_PX);
   const selection = createBoardSelection({ openedFromProject: openedFrom, shown: () => shown, besideFits: () => besideFits });
   onDestroy(() => selection.destroy());
-  const screen = $derived(selection.screen);
+  // A Linear board has no logged time, so its pane offers no Time screen,
+  // and a pane last on Time shows the board (docs/specs/issues.md, "Pane").
+  const noTime = $derived.by(() => {
+    const b = selection.board;
+    return !!b && trackerBoardChoices().some((c) => c.backend === b.backend && c.choice.connection === b.connection && c.choice.board === b.board && c.choice.connection_kind === 'linear');
+  });
+  const screen = $derived(noTime && selection.screen === 'time' ? 'board' : selection.screen);
   const split = $derived(splits[screen]);
   // The Time screen open now, for Refresh, and whether its refresh is out.
   let timeView: { refresh(): void } | undefined = $state();
@@ -437,7 +444,7 @@
       <span class="inline-flex h-7 min-w-0 items-center gap-2 rounded-[var(--radius-control)] border border-accent bg-accent/15 pl-2.5 pr-1 text-fg-muted compact:h-8">
         <Icon icon={Funnel} size={13} strokeWidth={2} class="shrink-0" />
         {#if set.ids}
-          <span class="truncate" data-testid="issues-ticket-set-text">Showing only <b class="font-semibold text-fg">{tile.title}</b> · {set.ids.size === 1 ? '1 ticket' : `${set.ids.size} tickets`}</span>
+          <span class="truncate" data-testid="issues-ticket-set-text">Showing only <b class="font-semibold text-fg">{tile.title}</b> · {set.ids.size === 1 ? '1 ticket' : `${set.ids.size} tickets`}{#if showsBoard(screen) && matchCount < set.ids.size}<span data-testid="issues-ticket-set-here">, {matchCount} of them on this screen</span>{/if}</span>
         {:else if set.incomplete}
           <span class="truncate" data-testid="issues-ticket-set-text">Showing every ticket: <b class="font-semibold text-fg">{tile.title}</b> is not known, {set.incomplete}</span>
         {:else if set.error}
@@ -470,7 +477,7 @@
         onPick={(ref) => selection.pick(ref)}
         onOpen={readTrackerBoardChoices}
       />
-      <IssuesTabs current={screen} folded={compact || paneWidth < TABS_MIN_PX} onPick={(next) => selection.setScreen(next)} />
+      <IssuesTabs current={screen} time={!noTime} folded={compact || paneWidth < TABS_MIN_PX} onPick={(next) => selection.setScreen(next)} />
       <span class="flex-1"></span>
       {#if !compact && showsBoard(screen)}
         <button
@@ -535,6 +542,11 @@
     </div>
   {:else if boardState?.failure}
     <p class="border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="issues-board-failure">{boardState.failure.message} {lastRead(boardState.readAt)}</p>
+  {:else if boardState?.firstRead && held && showsBoard(screen)}
+    <p class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="issues-first-read">
+      <SteppedSpinner size={12} />
+      Reading this board for the first time. Tickets show as they are read.
+    </p>
   {/if}
   {#if boardState?.refreshNotice && boardState.refreshNotice.kind !== 'failed'}
     <div class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="issues-refresh-notice" data-kind={boardState.refreshNotice.kind}>
@@ -731,6 +743,7 @@
           boardKey={attachment.key}
           boardRef={board}
           {held}
+          firstRead={boardState!.firstRead}
           paging={boardState!.paging}
           sectionErrors={boardState!.sectionErrors}
           {filter}
@@ -745,7 +758,14 @@
           onStartWork={startWorkFrom}
         />
       {:else if boardState && !boardState.ended}
-        <p class="px-4 py-6 text-sm text-fg-muted" data-testid="issues-not-read">This computer has not read the board yet. It appears here once it has.</p>
+        {#if boardState.failure}
+          <p class="px-4 py-6 text-sm text-fg-muted" data-testid="issues-not-read">This computer has not read the board yet. It appears here once it has.</p>
+        {:else}
+          <p class="flex items-center gap-2 px-4 py-6 text-sm text-fg-muted" role="status" data-testid="issues-not-read">
+            <SteppedSpinner size={12} />
+            Reading this board for the first time. It appears here once it is read.
+          </p>
+        {/if}
       {:else if !boardState && !attachment?.error && !boardOffline}
         <p class="px-4 py-6 text-sm text-fg-muted" data-testid="issues-opening">Opening the board…</p>
       {/if}

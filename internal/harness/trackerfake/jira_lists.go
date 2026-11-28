@@ -90,7 +90,7 @@ func (c *jiraCall) filtered(issues []*JiraIssue, strictSprints bool) ([]*JiraIss
 		a := jqlAnswer(err)
 		return nil, &a
 	}
-	if errs := c.s.undefinedStatuses(q); len(errs) > 0 {
+	if errs := c.s.undefined(q); len(errs) > 0 {
 		a := jiraErrors(http.StatusBadRequest, errs...)
 		return nil, &a
 	}

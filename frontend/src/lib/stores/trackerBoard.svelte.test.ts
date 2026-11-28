@@ -281,8 +281,10 @@ describe('the board subscription', () => {
     install();
     const board = attachTrackerBoard(REF, true);
     await flush();
+    expect(board.current?.firstRead).toBe(true);
     applyTrackerBoardEvent(event(11, { sync: { read_at: 300, reconciled_at: 300 } }), HOME_BACKEND);
     expect(board.current?.changes).toBe(1);
+    expect(board.current?.firstRead).toBe(false);
     applyTrackerBoardEvent(event(12, { sync: { read_at: 400, reconciled_at: 400 } }), HOME_BACKEND);
     expect(board.current?.changes).toBe(1);
     board.release();
@@ -292,6 +294,7 @@ describe('the board subscription', () => {
     install({ view: { ...view([]), sync: { read_at: 100, reconciled_at: 100 } } as unknown as BoardView });
     const again = attachTrackerBoard(REF, true);
     await flush();
+    expect(again.current?.firstRead).toBe(false);
     applyTrackerBoardEvent(event(21, { sync: { read_at: 500, reconciled_at: 500 } }), HOME_BACKEND);
     expect(again.current?.changes).toBe(0);
     again.release();

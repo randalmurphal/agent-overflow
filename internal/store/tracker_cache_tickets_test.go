@@ -319,32 +319,40 @@ func TestATicketsCardMarksWhatTheMirrorLacks(t *testing.T) {
 }
 
 // The one status rule (MirrorStatusSince): a final read decides; a read
-// that is not final shows a time only from a change no more than the
-// settle margin before the version's update.
+// that is not final gives a time only from a change no more than the
+// settle margin before the version's update, unknown when the history
+// ends in another status, and otherwise no result.
 func TestMirrorStatusSince(t *testing.T) {
 	t.Parallel()
 	base := MirrorStatusEvidence{Status: "x", CreatedAt: 100, UpdatedAt: 1_000_000, Settle: 60_000}
 	for _, tc := range []struct {
-		name  string
-		edit  func(*MirrorStatusEvidence)
-		since int64
-		final bool
+		name   string
+		edit   func(*MirrorStatusEvidence)
+		result mirrorStatusResult
+		since  int64
 	}{
-		{"final, the latest change to the status", func(e *MirrorStatusEvidence) { e.Final, e.LatestTo, e.LatestAt = true, "x", 500 }, 500, true},
-		{"final, the latest change elsewhere", func(e *MirrorStatusEvidence) { e.Final, e.LatestTo, e.LatestAt = true, "y", 500 }, 0, true},
-		{"final, no change, complete", func(e *MirrorStatusEvidence) { e.Final, e.Complete = true, true }, 100, true},
-		{"final, no change, folded opening", func(e *MirrorStatusEvidence) { e.Final = true }, 0, true},
-		{"not final, a change within the margin", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 950_000 }, 950_000, false},
-		{"not final, a change at the margin", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 940_000 }, 940_000, false},
-		// Monday's stay: the issue may have left and come back unseen.
-		{"not final, an older change", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 500 }, 0, false},
-		{"not final, the latest change elsewhere", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "y", 990_000 }, 0, false},
-		{"not final, no change, complete", func(e *MirrorStatusEvidence) { e.Complete = true }, 0, false},
+		{"final, the latest change to the status", func(e *MirrorStatusEvidence) { e.Final, e.LatestTo, e.LatestAt = true, "x", 500 }, mirrorStatusFinal, 500},
+		{"final, the latest change elsewhere", func(e *MirrorStatusEvidence) { e.Final, e.LatestTo, e.LatestAt = true, "y", 500 }, mirrorStatusFinal, 0},
+		{"final, no change, complete", func(e *MirrorStatusEvidence) { e.Final, e.Complete = true, true }, mirrorStatusFinal, 100},
+		{"final, no change, folded opening", func(e *MirrorStatusEvidence) { e.Final = true }, mirrorStatusFinal, 0},
+		{"not final, a change within the margin", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 950_000 }, mirrorStatusProvisional, 950_000},
+		{"not final, a change at the margin", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 940_000 }, mirrorStatusProvisional, 940_000},
+		// Monday's stay: the issue may have left and come back unseen, so
+		// the history gives no time; it takes none away either, since an
+		// edit that left the status alone reads the same.
+		{"not final, an older change", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "x", 500 }, 0, 0},
+		{"not final, the latest change elsewhere", func(e *MirrorStatusEvidence) { e.LatestTo, e.LatestAt = "y", 990_000 }, mirrorStatusProvisional, 0},
+		{"not final, no change, complete", func(e *MirrorStatusEvidence) { e.Complete = true }, 0, 0},
+		{"not final, no change, folded opening", func(e *MirrorStatusEvidence) {}, 0, 0},
+		{"final, a change after the version", func(e *MirrorStatusEvidence) { e.Final, e.LatestTo, e.LatestAt = true, "x", 1_000_001 }, 0, 0},
 	} {
 		e := base
 		tc.edit(&e)
-		if since, final := MirrorStatusSince(e); since != tc.since || final != tc.final {
-			t.Errorf("%s: %d, final %v; want %d, %v", tc.name, since, final, tc.since, tc.final)
+		if result, since := mirrorStatusSince(e); result != tc.result || since != tc.since {
+			t.Errorf("%s: result %d, since %d; want %d, %d", tc.name, result, since, tc.result, tc.since)
+		}
+		if since, final := MirrorStatusSince(e); since != tc.since || final != (tc.result == mirrorStatusFinal) {
+			t.Errorf("%s: MirrorStatusSince = %d, %v", tc.name, since, final)
 		}
 	}
 }
@@ -424,9 +432,87 @@ func TestAStatusResultIsWrittenForItsVersion(t *testing.T) {
 	}
 }
 
+// An edit that leaves the status alone moves the card's update and not
+// its status time: the card write keeps the time, and a read that is not
+// final for the new update (a ticket's, or the history read at once
+// after the edit) takes none away, whether its history holds the old
+// change or, for an issue never moved, none. The final read decides. A
+// read that is not final whose history ends in another status clears the
+// time: the stay it timed is over.
+func TestAnEditThatLeavesTheStatusKeepsItsTimeUntilTheFinalRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		changes []MirrorChange
+		latest  MirrorStatusEvidence
+		since   string
+	}{
+		"moved once":  {[]MirrorChange{{Kind: MirrorChangeStatus, At: 500_000, To: "1"}}, MirrorStatusEvidence{LatestTo: "1", LatestAt: 500_000}, "500000"},
+		"never moved": {nil, MirrorStatusEvidence{Complete: true}, "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, root := statusRecord(t, 1_000_000)
+			sweep := currentSweep(s, root)
+			read := int64(10)
+			ticket := func(updated int64, e MirrorStatusEvidence) MirrorTicketWrite {
+				t.Helper()
+				read++
+				card := webCard("10001", updated)
+				e.Status, e.CreatedAt, e.UpdatedAt, e.Settle = card.StatusID, card.CreatedAt, updated, 60_000
+				got, err := s.StoreMirrorTickets(root, sweep, []MirrorTicket{{Card: card, Body: []byte(`{}`), Status: &e}}, MirrorCatalog{},
+					mirrorReadAt(read), mirrorReadAt(read))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got.Tickets[0]
+			}
+			decided := tc.latest
+			decided.Final = true
+			ticket(1_000_000, decided)
+			if got := statusOf(t, s, root, "10001"); got != tc.since+" true 1000000" {
+				t.Fatalf("the time a final read decided: %s", got)
+			}
+			// The edit: a card of a later update in the same status.
+			if _, err := s.UpsertMirrorCards(root, sweep, []MirrorCard{webCard("10001", 2_000_000)}, MirrorCatalog{}, mirrorReadAt(100)); err != nil {
+				t.Fatal(err)
+			}
+			read = 100
+			if w := ticket(2_000_000, tc.latest); w.StatusChanged || w.StatusFinal {
+				t.Fatalf("a ticket read that is not final reports a moved or final time: %+v", w)
+			}
+			if got := statusOf(t, s, root, "10001"); got != tc.since+" false 2000000" {
+				t.Fatalf("after the ticket read at once after the edit: %s; want the time kept, not final", got)
+			}
+			if _, err := replaceHistory(s, root, MirrorHistory{IssueID: "10001", Wait: 60_000, Changes: tc.changes}); err != nil {
+				t.Fatal(err)
+			}
+			if got := statusOf(t, s, root, "10001"); got != tc.since+" false 2000000" {
+				t.Fatalf("after the history read at once after the edit: %s; want the time kept, not final", got)
+			}
+			if _, err := replaceHistory(s, root, MirrorHistory{IssueID: "10001", Changes: tc.changes}); err != nil {
+				t.Fatal(err)
+			}
+			if got := statusOf(t, s, root, "10001"); got != tc.since+" true 2000000" {
+				t.Fatalf("after the final history read: %s; want the same time, final", got)
+			}
+			// A later edit whose read finds the history ending elsewhere.
+			if _, err := s.UpsertMirrorCards(root, sweep, []MirrorCard{webCard("10001", 3_000_000)}, MirrorCatalog{}, mirrorReadAt(200)); err != nil {
+				t.Fatal(err)
+			}
+			read = 200
+			if w := ticket(3_000_000, MirrorStatusEvidence{LatestTo: "3", LatestAt: 2_990_000}); !w.StatusChanged {
+				t.Fatalf("a read whose history ends in another status reports no moved time: %+v", w)
+			}
+			if got := statusOf(t, s, root, "10001"); got != "0 false 3000000" {
+				t.Fatalf("after a read whose history ends in another status: %s; want unknown", got)
+			}
+		})
+	}
+}
+
 // A history read that is not final for its version gives a provisional
 // result, bounded by its wait (the settle margin): a change within it
-// shows, an older one does not.
+// shows, and an older one gives no time to a record that holds none.
 func TestAHistoryReadThatIsNotFinalIsProvisional(t *testing.T) {
 	t.Parallel()
 	s, _, root := newMirror(t)

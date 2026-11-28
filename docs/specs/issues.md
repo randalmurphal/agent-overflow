@@ -261,7 +261,12 @@ Widths are CSS pixels of the pane, not the window.
   was opened from, else the first project by name. A board whose connection is turned
   off is listed in the picker but not offered, and the pane never opens it
   on its own. While the board's computer is not connected, the pane says so
-  and shows the board when it connects.
+  and shows the board when it connects. While the computer reads a board
+  for the first time the pane says "Reading this board for the first
+  time. It appears here once it is read."; a board that shows before that
+  read has finished says "Reading this board for the first time. Tickets
+  show as they are read." above it, and an empty column says "Reading…".
+  A failure of that read shows in place of either.
   Each open pane keeps its board and Only mine; a pick and Only mine are
   what the next pane opens with. A board that ended because its connection
   was turned off opens again once the connection is turned back on. A board
@@ -270,6 +275,8 @@ Widths are CSS pixels of the pane, not the window.
 - The top bar holds the board picker, the tabs Board, Backlog, Dashboards
   and Time, Display, Only mine and Search. As the pane narrows, the
   right-hand controls become icons, then the tabs fold into one picker.
+  A Linear board has no logged time, so its pane has no Time tab, and a
+  pane last on Time shows the board.
 - A ticket opens over the board, and beside the list on Backlog,
   Dashboards, Time and the Pull requests page. The choice is remembered per
   screen. A ticket is shown beside the list only when the pane is at least
@@ -469,7 +476,12 @@ holding the template text.
 - The ticket's points, its Estimate and planning poker's estimate are
   those of the board it was opened from when that board has estimates,
   else of the first board it is on that has them, the board an agent's
-  `ticket_read` prints and its `estimate` sets.
+  `ticket_read` prints and its `estimate` sets. The Jira field that holds
+  them is shown there only, not as a field of its own.
+- Fields lists what a person can read: a Jira field whose value has no
+  text (a progress count, an integration's summary) or is empty is listed
+  only when the ticket's edit screen offers it, and the status category
+  and the epic link, which repeat the status and the parent, never are.
 - A ticket opened from another ticket takes its place. Back returns
   through the last 20 tickets opened that way, then closes the ticket;
   Close leaves at once. Picking another board drops them, and a reload

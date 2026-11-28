@@ -58,8 +58,11 @@
     label: string;
     /** The field's ID, as the tests and a refusal name it. */
     field: string;
-    /** The value as text; empty shows "None". */
+    /** The value as text; empty shows `emptyText`. */
     value: string;
+    /** What an empty value reads as; "None" unless given (a form's
+     * required field reads "Required"). */
+    emptyText?: string;
     /** Drawn before the value (a mark). */
     mark?: Snippet;
     editor: FieldEditor | null;
@@ -72,8 +75,11 @@
     pin?: PinControl;
   }
 
-  let { label, field, value, mark, editor, ticketKey, target, fieldName, inline = false, disabled = false, pin }: Props = $props();
-  const empty = $derived(inline ? label : 'None');
+  let { label, field, value, emptyText = 'None', mark, editor, ticketKey, target, fieldName, inline = false, disabled = false, pin }: Props = $props();
+  const empty = $derived(inline ? label : emptyText);
+  // A rail row shows its whole name and value, on as many lines as they
+  // take; the narrow ticket's one row cuts each value to its share.
+  const wrap = $derived(inline ? 'truncate' : '[overflow-wrap:anywhere]');
 
   const pending = $derived(disabled || (ticketWrite(ticketKey, target)?.pending ?? false));
   let trigger: HTMLButtonElement | undefined = $state();
@@ -109,9 +115,9 @@
 </script>
 
 <div class="group/pin flex min-w-0 flex-col gap-0.5 {inline ? 'flex-auto' : 'py-1'}" data-testid="ticket-field" data-field={field} title={inline ? label : undefined}>
-  <div class="flex min-w-0 items-center gap-2 text-sm">
+  <div class="flex min-w-0 gap-2 text-sm {inline ? 'items-center' : 'items-start'}">
     {#if !inline}
-      <span class="w-24 shrink-0 truncate text-xs text-fg-muted" title={label}>{label}</span>
+      <span class="w-24 shrink-0 py-0.5 text-xs leading-5 text-fg-muted [overflow-wrap:anywhere] compact:py-2" data-testid="ticket-field-label">{label}</span>
     {/if}
     {#if typing && editor?.kind === 'type'}
       <TicketTypedValue {label} input={editor.input} text={editor.text} typed={editor.typing?.text ?? undefined} onTyped={editor.typing ? (t) => editor.typing?.set(t) : undefined} {resumed} onSave={editor.onSave} onDone={doneTyping} bind:invalid />
@@ -121,18 +127,18 @@
         type="button"
         class="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 py-0.5 text-left text-fg hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 compact:min-h-9 compact:select-none"
         aria-haspopup={editor.kind === 'pick' ? 'menu' : undefined}
-        aria-label="{label}: {value || 'None'}"
+        aria-label="{label}: {value || emptyText}"
         disabled={pending}
         data-testid="ticket-field-value"
         onclick={edit}
       >
         {@render mark?.()}
-        <span class="min-w-0 truncate {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
       </button>
     {:else}
-      <span class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-fg" data-testid="ticket-field-value">
+      <span class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-0.5 text-fg compact:min-h-9" data-testid="ticket-field-value">
         {@render mark?.()}
-        <span class="min-w-0 truncate {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
       </span>
     {/if}
     {#if pin}<TicketPin {pin} testId="ticket-field-pin" />{/if}

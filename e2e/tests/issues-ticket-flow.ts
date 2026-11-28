@@ -383,7 +383,7 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     });
   }
 
-  test('a ticket opened shows the points its own read found, in the points row and its board\'s field alike, while the board keeps its last read', async ({ page }) => {
+  test('a ticket opened shows the points its own read found, once, in the points row and not as a field of its own, while the board keeps its last read', async ({ page }) => {
     test.setTimeout(90_000);
     // No poll runs within the test: the board holds 3 until it reads again.
     const harness = await launchHarness({ env: harnessTiming({ 'tracker-poll': '10m' }) });
@@ -400,7 +400,8 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
       await expect(cardField(ticket, 'points').getByTestId('ticket-field-value')).toHaveText('1.25', { timeout: 30_000 });
       const shown = await rail(ticket, compact);
       await press(shown.getByTestId('ticket-more-fields'), compact);
-      await expect(field(shown, 'customfield_10016').getByTestId('ticket-field-value')).toHaveText('1.25');
+      await expect(shown.getByTestId('ticket-field').first()).toBeVisible();
+      await expect(field(shown, 'customfield_10016')).toHaveCount(0);
       await expect(card(pane, '10105').getByTestId('issues-card-estimate')).toHaveText('3');
     } finally {
       await harness.close();

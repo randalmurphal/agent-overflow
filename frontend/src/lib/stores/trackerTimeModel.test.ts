@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimeEntryView, WorklogDays, WorklogView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
-import { addDays, cardDays, cardState, isWeekend, localDay, mondayOf, weekDays, weekDrafted, weekQuestions, weekShape, weekTickets } from './trackerTimeModel';
+import { addDays, cardDays, cardState, isWeekend, localDay, mondayOf, uncountedText, weekDays, weekDrafted, weekLoading, weekQuestions, weekShape, weekTickets, weekTotalNote } from './trackerTimeModel';
 
 function log(id: string, day: string, spent: number, issue = '10001', key = 'WEB-1', title = 'First story'): WorklogView {
   return { id, issue, key, title, author: 'acct-1', day, spent_seconds: spent, updated: 1 };
@@ -163,5 +163,32 @@ describe('a call\'s card', () => {
     expect(cardState([entry(1, '2026-11-09', 60, { state: 'posted' }), entry(2, '2026-11-10', 30, { state: 'posted' })])).toEqual({ kind: 'logged', minutes: 90, worklogs: 2 });
     expect(cardState([entry(1, '2026-11-09', 60, { state: 'unknown' })])).toEqual({ kind: 'settled' });
     expect(cardState([])).toEqual({ kind: 'empty' });
+  });
+});
+
+describe('a week being read', () => {
+  const unread = [...weekDays(MONDAY)];
+
+  it('is loading only while its read is out and no day shown holds anything', () => {
+    const nothing = weekShape(MONDAY, answer([], { unread }));
+    expect(weekLoading(nothing, true)).toBe(true);
+    expect(weekLoading(nothing, false), 'a read that ended leaves the days as they are').toBe(false);
+    expect(weekLoading(weekShape(MONDAY, answer([log('1', '2026-11-09', 3600)], { unread: unread.slice(1) })), true), 'a day already read').toBe(false);
+    expect(weekLoading(weekShape(MONDAY, answer([])), true), 'a week read before, read again').toBe(false);
+  });
+
+  it('says what its total leaves out, and that the days never read are being read', () => {
+    const partRead = weekShape(MONDAY, answer([log('1', '2026-11-09', 3600)], { unread: ['2026-11-10', '2026-11-11'] }));
+    expect(weekTotalNote(partRead, true)).toBe(', reading 2 days more…');
+    expect(weekTotalNote(partRead, false)).toBe(', leaving out 2 days with no total');
+    expect(weekTotalNote(weekShape(MONDAY, answer([log('1', '2026-11-09', 3600)], { unread: ['2026-11-10'] })), true)).toBe(', reading 1 day more…');
+    expect(weekTotalNote(weekShape(MONDAY, answer([log('1', '2026-11-09', 3600)])), true)).toBe('');
+    // A day cut short by the answer's end is not one a read in flight fills.
+    const cut = weekShape(MONDAY, answer([log('1', '2026-11-09', 3600), log('2', '2026-11-10', 60)], { more: true }));
+    expect(weekTotalNote(cut, true)).toBe(`, leaving out ${cut.uncounted} days with no total`);
+  });
+
+  it('says a day never read is being read while the read is out', () => {
+    expect([uncountedText('unread', true), uncountedText('unread', false), uncountedText('partial', true)]).toEqual(['Reading…', 'Not read yet', 'Not all shown']);
   });
 });

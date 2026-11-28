@@ -19,6 +19,7 @@ import type {
   LinkRequest,
   LinkTypeView,
   LinkView,
+  MoveView,
   PokerVoteView,
   Setup,
   SitePins,
@@ -215,21 +216,25 @@ function defaultPinnedSections(attachments: boolean): readonly string[] {
  * order, and the rest behind its control (every field that is not a
  * section, filled first, each group in the tracker's order, narrowed to
  * those whose name holds `find`); `missing` is the pinned IDs this ticket
- * has no field of, which the control lists so they can be unpinned. */
-export function railFields(fields: readonly FieldView[], pinned: readonly string[] | null, find: string): {
+ * has no field of, which the control lists so they can be unpinned.
+ * `estimate` is the field the points row shows (the row's `field`, empty
+ * for none): the rail shows it there only, so it is in none of the three. */
+export function railFields(fields: readonly FieldView[], pinned: readonly string[] | null, find: string, estimate = ''): {
   readonly pinned: readonly FieldView[];
   readonly more: readonly FieldView[];
   readonly missing: readonly string[];
 } {
-  const pins = new Set(pinned ?? []);
-  const byId = new Map(fields.filter((f) => !isSection(f)).map((f) => [f.id, f]));
-  const shown = (pinned ?? []).flatMap((id) => byId.get(id) ?? []);
+  const pinnedIds = (pinned ?? []).filter((id) => id !== estimate);
+  const pins = new Set(pinnedIds);
+  const listed = fields.filter((f) => !isSection(f) && f.id !== estimate);
+  const byId = new Map(listed.map((f) => [f.id, f]));
+  const shown = pinnedIds.flatMap((id) => byId.get(id) ?? []);
   const words = find.trim().toLowerCase();
-  const rows = fields.filter((f) => !isSection(f) && !pins.has(f.id) && (!words || f.name.toLowerCase().includes(words)));
+  const rows = listed.filter((f) => !pins.has(f.id) && (!words || f.name.toLowerCase().includes(words)));
   return {
     pinned: shown,
     more: [...rows.filter((f) => isFilled(f.value)), ...rows.filter((f) => !isFilled(f.value))],
-    missing: (pinned ?? []).filter((id) => !byId.has(id)),
+    missing: pinnedIds.filter((id) => !byId.has(id)),
   };
 }
 
@@ -297,6 +302,22 @@ export function fieldText(value: FieldValueView): string {
     default:
       return '';
   }
+}
+
+/** The moves a ticket's status list offers, each named for where it
+ * goes. Two moves into one status, and a move that stays in the ticket's
+ * status, cannot be told apart by that name, so they are named for the
+ * move itself with where it goes beneath. Any other move whose own name
+ * differs carries it beneath. */
+export function moveItems(moves: readonly MoveView[], current: string): { id: string; name: string; description?: string }[] {
+  const into = new Map<string, number>();
+  for (const m of moves) into.set(m.to.id, (into.get(m.to.id) ?? 0) + 1);
+  return moves.map((m) => {
+    const to = m.to.name || m.name;
+    if (m.to.id === current) return { id: m.id, name: m.name || to, description: `Stays in ${to}` };
+    if (m.name && m.name !== to && (into.get(m.to.id) ?? 0) > 1) return { id: m.id, name: m.name, description: `To ${to}` };
+    return { id: m.id, name: to, description: m.name && m.name !== to ? m.name : undefined };
+  });
 }
 
 /** The row the ticket shows and sets its points on: the board it was

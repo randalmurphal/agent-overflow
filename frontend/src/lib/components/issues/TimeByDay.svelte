@@ -25,6 +25,8 @@
     today: string;
     /** Compact: the one day shown; null shows them all. */
     onlyDay: string | null;
+    /** The week's read is out: a day never read is being read. */
+    reading: boolean;
     openIssue: string | null;
     onOpenTicket: (w: WorklogView) => void;
     onChange: (w: WorklogView, anchor: HTMLElement) => void;
@@ -36,7 +38,7 @@
     onLogByHand: (entry: TimeEntryView, anchor: HTMLElement) => void;
   }
 
-  let { ctx, shape, worth, today, onlyDay, openIssue, onOpenTicket, onChange, onEntryMenu, onLogDay, onDayMenu, onOpenDraftTicket, onEditDraft, onLogByHand }: Props = $props();
+  let { ctx, shape, worth, today, onlyDay, reading, openIssue, onOpenTicket, onChange, onEntryMenu, onLogDay, onDayMenu, onOpenDraftTicket, onEditDraft, onLogByHand }: Props = $props();
 
   const days = $derived(onlyDay === null ? shape.days : shape.days.filter((d) => d.day === onlyDay));
 </script>
@@ -55,7 +57,7 @@
         <span class="text-fg-muted">{h.date}</span>
         <span class="flex-1"></span>
         {#if d.total === null}
-          <span class="text-fg-muted" data-testid="time-day-uncounted" data-reason={d.uncounted}>{uncountedText(d.uncounted!)}</span>
+          <span class="text-fg-muted" data-testid="time-day-uncounted" data-reason={d.uncounted}>{uncountedText(d.uncounted!, reading)}</span>
         {:else}
           <span class="font-semibold tabular-nums text-fg" data-testid="time-day-total">{d.total === 0 ? '–' : formatTimeSpent(d.total)}</span>
         {/if}
@@ -64,7 +66,7 @@
         {/if}
         <button
           type="button"
-          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-fg-muted hover:bg-surface-1 hover:text-fg"
+          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-fg-muted hover:bg-surface-1 hover:text-fg compact:h-9 compact:w-9"
           title="Log time on this day"
           aria-label="Log time on this day"
           data-testid="time-day-log"
@@ -78,7 +80,7 @@
         <TimeEntry {ctx} worklog={w} worth={worth(w.issue, w.spent_seconds)} open={openIssue === w.issue} {onOpenTicket} {onChange} onMenu={onEntryMenu} />
       {:else}
         {#if d.drafted.length === 0 && d.questions.length === 0}
-          <p class="rounded-[var(--radius-field)] border border-dashed border-border-subtle px-2 py-2 text-center text-xs text-fg-muted" data-testid="time-day-empty">{d.uncounted === 'unread' ? 'Not read yet' : 'Nothing logged'}</p>
+          <p class="rounded-[var(--radius-field)] border border-dashed border-border-subtle px-2 py-2 text-center text-xs text-fg-muted" data-testid="time-day-empty">{d.uncounted === 'unread' ? uncountedText('unread', reading) : 'Nothing logged'}</p>
         {/if}
       {/each}
       {#each d.drafted as e (e.id)}

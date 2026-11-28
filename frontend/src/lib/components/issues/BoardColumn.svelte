@@ -44,6 +44,9 @@
     /** The header's count (`columnCount`). */
     count: string;
     filtered: boolean;
+    /** The board's first read has not finished
+     * (`TrackerBoardState.firstRead`): an empty column may only be unread. */
+    firstRead: boolean;
     unit: string;
     hidden: ReadonlySet<CardField>;
     now: number;
@@ -83,7 +86,7 @@
   }
 
   let {
-    column, list, rows, count, filtered, unit, hidden, now, paging, failed, onNearEnd, shown, wide = false, openIssue,
+    column, list, rows, count, filtered, firstRead, unit, hidden, now, paging, failed, onNearEnd, shown, wide = false, openIssue,
     boardRef, regroups, typed, compact, carriedIssue, editing, dropNote, slot, onOpenCard, onCardMenu, onEditCard, onMoveCard,
   }: Props = $props();
 
@@ -240,7 +243,7 @@
     {:else if column.unread}
       <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-unread">Not read yet</p>
     {:else if rows.length === 0}
-      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-empty">{!filtered ? 'Nothing here' : more ? 'No matching cards among those loaded' : 'No matching cards'}</p>
+      <p class="px-2 py-2 text-xs text-fg-muted" data-testid="issues-column-empty">{firstRead ? 'Reading…' : !filtered ? 'Nothing here' : more ? 'No matching cards among those loaded' : 'No matching cards'}</p>
     {/if}
   </div>
   {#if dropNote !== null}

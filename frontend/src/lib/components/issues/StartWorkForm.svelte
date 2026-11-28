@@ -139,7 +139,7 @@
   const id = $props.id();
 </script>
 
-<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel="Start work on {card.key}">
+<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel="Start work on {card.key}" panel>
   <form class="flex w-80 max-w-[90vw] flex-col gap-2.5 p-3 text-sm" data-testid="start-work-form" onsubmit={(e) => { e.preventDefault(); start(); }}>
     <p class="text-fg-muted">Start work on {card.key} does this, in order:</p>
     {#if started}

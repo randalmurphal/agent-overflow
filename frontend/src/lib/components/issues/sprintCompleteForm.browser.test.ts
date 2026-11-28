@@ -56,6 +56,14 @@ function open(sec: BacklogSection, into: SprintView[] = [sprint('7', 'Sprint 7',
 const el = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`)!;
 
 describe('completing a sprint', () => {
+  it('opens on a surface that covers the page behind it', () => {
+    open(section({}));
+    const panel = el('sprint-complete-form').closest<HTMLElement>('[data-popover]')!;
+    const color = getComputedStyle(panel).backgroundColor;
+    expect(color).not.toBe('rgba(0, 0, 0, 0)');
+    expect(color).not.toBe('transparent');
+  });
+
   it('counts the unfinished tickets and sends them to the first future sprint unless the backlog is picked', async () => {
     const completed = setBindingMock('CompleteTrackerSprint', async () => ({ parts: [{ step: 'sprint', state: 'applied' }] }) as WriteView);
     open(section({}));

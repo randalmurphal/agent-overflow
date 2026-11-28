@@ -133,7 +133,7 @@
   {/each}
 </section>
 
-<Popover anchor={addButton} open={adding} role="dialog" ariaLabel="Link {ctx.label} to a ticket" onClose={() => { adding = false; }}>
+<Popover anchor={addButton} open={adding} role="dialog" ariaLabel="Link {ctx.label} to a ticket" onClose={() => { adding = false; }} panel>
   {#if adding}
     {#await loadLinkForm()}
       <p class="p-3 text-xs text-fg-muted" data-testid="ticket-link-form-loading">Opening the link form…</p>

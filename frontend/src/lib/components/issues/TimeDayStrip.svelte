@@ -39,8 +39,8 @@
       data-day={d.day}
       onclick={() => onSelect(d.day)}
     >
-      <span class={d.day === today ? 'font-semibold text-accent' : ''}>{h.name} {h.date}</span>
-      <span class="tabular-nums {d.draftedMinutes > 0 ? 'text-accent' : 'text-fg'}">{spent === 0 ? '–' : formatTimeSpent(spent)}</span>
+      <span class="whitespace-nowrap {d.day === today ? 'font-semibold text-accent' : ''}">{h.name} {h.date}</span>
+      <span class="whitespace-nowrap tabular-nums tracking-tight {d.draftedMinutes > 0 ? 'text-accent' : 'text-fg'}">{spent === 0 ? '–' : formatTimeSpent(spent)}</span>
       <i class="mt-0.5 h-1.5 w-1.5 rounded-full {MARK[d.mark].dot}" aria-hidden="true" data-testid="time-day-mark"></i>
     </button>
   {/each}

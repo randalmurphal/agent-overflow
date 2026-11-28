@@ -20,6 +20,7 @@ import (
 //	unary   = "(" or ")" | clause
 //	clause  = updated (> | >=) <ms>
 //	        | id (> | !=) <n> | id in (<n>, ...)
+//	        | project not in ("<key>", ...)
 //	        | key in ("<key>", ...)
 //	        | statusCategory (= | !=) <category>
 //	        | sprint in (<n>, ...) | sprint in openSprints()
@@ -39,6 +40,15 @@ import (
 // that precision, and the board lists read the same JQL. Measured on a
 // site: openSprints() holds the started sprints only, and no issue is in
 // both it and futureSprints().
+//
+// Measured on the search and on a board list of several projects: `id`
+// in an order is the issue key, so `ORDER BY id` sorts by project key and
+// then by key number, never by the numeric ID (an issue moved into a
+// project keeps its ID and takes a new key number). `id > <n>` names the
+// issue with ID n and selects the issues of that issue's project with a
+// greater key number, and no issue of another project. An ID that names
+// no issue there, and a project a `project not in` names that the site
+// lacks, are the query's error (undefined).
 
 // jqlQuery is a parsed query: a filter and an order. An empty order is
 // the search's default.
@@ -51,6 +61,10 @@ type jqlQuery struct {
 	sprints  []int64
 	filters  []string
 	statuses []string
+	// issues are the issue IDs an id > clause names and projects the
+	// project keys a project not in clause names.
+	issues   []string
+	projects []string
 }
 
 type jqlOrder struct {
@@ -142,6 +156,8 @@ type jqlParser struct {
 	sprints  []int64
 	filters  []string
 	statuses []string
+	issues   []string
+	projects []string
 }
 
 func (p *jqlParser) peek() jqlToken { return p.toks[p.pos] }
@@ -203,6 +219,7 @@ func parseJQL(src, viewer string) (jqlQuery, error) {
 		return jqlQuery{}, &jqlError{fmt.Sprintf("text from %q on is not implemented", t.text)}
 	}
 	q.sprints, q.filters, q.statuses = p.sprints, p.filters, p.statuses
+	q.issues, q.projects = p.issues, p.projects
 	return q, nil
 }
 
@@ -281,10 +298,24 @@ func (p *jqlParser) clause() (jqlFilter, error) {
 	name := strings.ToLower(field.text)
 	op := p.next()
 	isIn := op.kind == 'w' && strings.EqualFold(op.text, "in")
-	if field.kind != 'w' || (op.kind != 'o' && !isIn) {
+	isNot := name == "project" && op.kind == 'w' && strings.EqualFold(op.text, "not")
+	if field.kind != 'w' || (op.kind != 'o' && !isIn && !isNot) {
 		return nil, &jqlError{fmt.Sprintf("clause at %q is not implemented", field.text)}
 	}
 	form := name + " " + strings.ToLower(op.text)
+	if form == "project not" && p.keyword("in") {
+		keys, err := p.list('s')
+		if err != nil {
+			return nil, err
+		}
+		p.projects = append(p.projects, keys...)
+		return func(s *jiraSite, is *JiraIssue) bool {
+			return !slices.ContainsFunc(keys, func(ref string) bool {
+				pr := s.project(ref)
+				return pr != nil && pr.Key == is.Project
+			})
+		}, nil
+	}
 	if t := p.peek(); form == "sprint in" && t.kind == 'w' && strings.EqualFold(t.text, "openSprints") {
 		p.next()
 		if err := p.call(t.text); err != nil {
@@ -326,7 +357,12 @@ func (p *jqlParser) clause() (jqlFilter, error) {
 	case (form == "id >" || form == "id !=") && v.kind == 'n':
 		n, _ := strconv.ParseInt(v.text, 10, 64)
 		if op.text == ">" {
-			return func(_ *jiraSite, is *JiraIssue) bool { return idNumber(is.ID) > n }, nil
+			ref := v.text
+			p.issues = append(p.issues, ref)
+			return func(s *jiraSite, is *JiraIssue) bool {
+				named := s.issue(ref)
+				return named != nil && is.Project == named.Project && keyNumber(is.Key) > keyNumber(named.Key)
+			}, nil
 		}
 		return func(_ *jiraSite, is *JiraIssue) bool { return idNumber(is.ID) != n }, nil
 	case (form == "statuscategory =" || form == "statuscategory !=") && (v.kind == 'w' || v.kind == 's'):
@@ -347,7 +383,7 @@ func (p *jqlParser) clause() (jqlFilter, error) {
 		return func(_ *jiraSite, is *JiraIssue) bool { return is.Assignee == who }, nil
 	case form == "status =" && v.kind == 's':
 		// Jira compares a status name with case ignored (unverified); a
-		// name no status has is the query's error (undefinedStatuses).
+		// name no status has is the query's error (undefined).
 		named := v.text
 		p.statuses = append(p.statuses, named)
 		return func(s *jiraSite, is *JiraIssue) bool {
@@ -415,11 +451,21 @@ func inFilter(name string, vals []string) jqlFilter {
 	}
 }
 
-// undefinedStatuses are Jira's errors for the status names q names that
-// no status of the site has, as Jira refuses such a query with a 400
-// (message unverified, written as the fake's other undefined values).
-func (s *jiraSite) undefinedStatuses(q jqlQuery) []string {
+// undefined are Jira's errors for what q names that the site lacks, as
+// Jira refuses such a query with a 400: an issue an id > clause names
+// and a project a project not in clause names (both messages measured),
+// and a status name no status has (message unverified, written as the
+// project's).
+func (s *jiraSite) undefined(q jqlQuery) []string {
 	var out []string
+	if slices.ContainsFunc(q.issues, func(ref string) bool { return s.issue(ref) == nil }) {
+		out = append(out, "Issue does not exist or you do not have permission to see it.")
+	}
+	for _, ref := range q.projects {
+		if s.project(ref) == nil {
+			out = append(out, fmt.Sprintf("The value '%s' does not exist for the field 'project'.", ref))
+		}
+	}
 	for _, name := range q.statuses {
 		if !slices.ContainsFunc(s.Statuses, func(st JiraStatus) bool { return strings.EqualFold(st.Name, name) }) {
 			out = append(out, fmt.Sprintf("The value '%s' does not exist for the field 'status'.", name))
@@ -544,9 +590,7 @@ func sortIssues(issues []*JiraIssue, order []jqlOrder) {
 				c = a.Updated.Compare(b.Updated)
 			case "created":
 				c = a.Created.Compare(b.Created)
-			case "id":
-				c = cmp.Compare(idNumber(a.ID), idNumber(b.ID))
-			case "key":
+			case "id", "key":
 				c = cmp.Or(strings.Compare(a.Project, b.Project), cmp.Compare(keyNumber(a.Key), keyNumber(b.Key)))
 			}
 			if o.desc {

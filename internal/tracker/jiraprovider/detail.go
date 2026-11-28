@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -27,12 +28,14 @@ var detailSkipped = []string{"description", "comment", "attachment", "issuelinks
 // Detail reads one issue whole: every field with the edit screen's
 // metadata, its links and attachments, the whole changelog and the moves
 // its workflow allows now in one read (jira.IssueDetail, which reads the
-// older changelog when Jira embeds only its newest entries), then the
+// older changelog when Jira embeds only its newest entries), and the
 // newest page of comments in another, while the field catalog is read;
-// the first to fail ends the others and is the error. The comments are
-// read only once the issue's read, which gives the card's update time,
-// has returned, so nothing the detail holds is older than that time
-// (tracker.Capabilities.DetailMovesUpdated).
+// the first to fail ends the others and is the error. Nothing the detail
+// holds is older than the card's update time
+// (tracker.Capabilities.DetailMovesUpdated): the comments are asked for
+// beside the issue, and asked for again once the issue's read has
+// returned when the first answer may be older than that time
+// (readIssue).
 func (p *Provider) Detail(ctx context.Context, issue tracker.IssueID) (tracker.Detail, error) {
 	if err := checkIssue(issue); err != nil {
 		return tracker.Detail{}, err
@@ -104,17 +107,76 @@ func currentOf(read tracker.IssueRead, issue tracker.IssueID) *jira.IssueDetail 
 	return nil
 }
 
-// readIssue makes the requests on issue's own paths: the issue, then its
-// comments. Each names the issue, so a not found from it is the issue's:
-// gone, or not visible to the user.
+// commentsMargin is how far past the issue's update Jira's clock on a
+// comments answer must be for comments asked for beside the issue to be
+// taken as no older than the update. It covers a change that commits
+// after the time it stamps on the issue and the difference between the
+// clocks of the Jira nodes that answer the two requests. Unverified:
+// that the two together stay within it.
+const commentsMargin = 5 * time.Second
+
+// readIssue makes the requests on issue's own paths: the issue, and its
+// newest comments beside it. Each names the issue, so a not found from it
+// is the issue's: gone, or not visible to the user. A failure of the
+// issue's read is the error whatever the comments answered, and ends
+// their read.
+//
+// Comments asked for beside the issue may have been read before a change
+// the issue's answer holds. Jira's clock on the comments answer (its Date,
+// the second the answer began), less how long the request took, is no
+// later than when Jira read them. When that is commentsMargin or more
+// past the issue's update, the comments are no older than the update and
+// stand. Otherwise (an issue changed in the last seconds, or an answer
+// with no Date) they are read again, after the issue's read as a read in
+// turn would.
 func (p *Provider) readIssue(ctx context.Context, issue tracker.IssueID) (read issueRead, err error) {
-	if read.full, err = p.jira.IssueDetail(ctx, string(issue)); err != nil {
+	var (
+		beside    jira.CommentPage
+		besideErr error
+		took      time.Duration
+	)
+	bctx, end := context.WithCancel(ctx)
+	defer end()
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		start := time.Now()
+		beside, besideErr = p.latestComments(bctx, issue)
+		took = time.Since(start)
+	}()
+	read.full, err = p.jira.IssueDetail(ctx, string(issue))
+	if err != nil {
+		end()
+	}
+	<-answered
+	switch {
+	case err != nil:
 		return issueRead{}, fmt.Errorf("jiraprovider: detail of %s: %w", issue, err)
+	case besideErr != nil:
+		return issueRead{}, besideErr
 	}
-	if read.comments, err = p.commentPage(ctx, issue, ""); err != nil {
-		return issueRead{}, err
+	if !commentsCover(beside.Date, took, read.full.Issue.Updated) {
+		if beside, err = p.latestComments(ctx, issue); err != nil {
+			return issueRead{}, err
+		}
 	}
+	read.comments = commentsOf(beside)
 	return read, nil
+}
+
+// commentsCover reports whether comments Jira answered at date, to a
+// request that took took, were read commentsMargin or more after updated.
+func commentsCover(date time.Time, took time.Duration, updated time.Time) bool {
+	return !date.IsZero() && !date.Add(-took-commentsMargin).Before(updated)
+}
+
+// latestComments reads issue's newest page of comments.
+func (p *Provider) latestComments(ctx context.Context, issue tracker.IssueID) (jira.CommentPage, error) {
+	got, err := p.jira.LatestComments(ctx, string(issue), commentPage)
+	if err != nil {
+		return jira.CommentPage{}, fmt.Errorf("jiraprovider: comments of %s: %w", issue, err)
+	}
+	return got, nil
 }
 
 // detailOf is issue's detail from its read and the site's field catalog.
@@ -244,10 +306,9 @@ func estimatesOf(s site, is *jira.Issue) []tracker.FieldEstimate {
 	return out
 }
 
-// detailFields are is's fields other than those detailSkipped names and
-// the sprint and rank fields: every field with a value, and every field
-// the edit screen offers. A value that does not have its kind's shape is
-// shown read-only.
+// detailFields are is's fields a detail lists (listed): every field with
+// a value a person can read, and every field the edit screen offers. A
+// value that does not have its kind's shape is shown read-only.
 func detailFields(s site, is *jira.Issue, screen jira.Screen, cat *catalog) []tracker.Field {
 	ids := map[string]bool{}
 	for _, id := range detailFieldIDs(is, screen) {
@@ -277,7 +338,10 @@ func detailFields(s site, is *jira.Issue, screen jira.Screen, cat *catalog) []tr
 		v, ok := valueOf(is, id, kind, list, cat)
 		if !ok {
 			f.Kind, f.List, f.Editable = tracker.KindReadOnly, false, false
-			v = tracker.ReadOnlyValue(display(is.Raw[id]))
+			v = readOnly(is.Raw[id])
+		}
+		if v.Empty() && !onScreen {
+			continue
 		}
 		f.Value = v
 		out = append(out, f)
@@ -287,11 +351,19 @@ func detailFields(s site, is *jira.Issue, screen jira.Screen, cat *catalog) []tr
 }
 
 // listed reports whether a detail lists the field id of schema: every
-// field but the card's (cardFieldIDs), those detailSkipped names, and the
-// sprint and rank fields. Detail and Fields both list by it, so a field a
-// project pins from Settings is one its tickets can show.
+// field but the card's (cardFieldIDs), those detailSkipped names, the
+// sprint and rank fields, the two that repeat the card (the status's
+// category, and the epic link, which the parent holds), and the progress
+// counts, whose value has no text. Detail and Fields both list by it, so
+// a field a project pins from Settings is one its tickets can show.
 func (s site) listed(id string, schema jira.Schema) bool {
-	return !slices.Contains(cardFieldIDs, id) && !slices.Contains(detailSkipped, id) && id != s.sprint && schema.Custom != rankType
+	switch {
+	case slices.Contains(cardFieldIDs, id), slices.Contains(detailSkipped, id), id == s.sprint:
+		return false
+	case schema.Custom == rankType, schema.Custom == epicLinkType, schema.System == "statusCategory", schema.Type == "progress":
+		return false
+	}
+	return true
 }
 
 // Fields are the site's fields a detail lists (listed), from the field
@@ -410,9 +482,7 @@ func (p *Provider) commentPage(ctx context.Context, issue tracker.IssueID, page 
 	var got jira.CommentPage
 	var err error
 	if page == "" {
-		if got, err = p.jira.LatestComments(ctx, string(issue), commentPage); err != nil {
-			err = fmt.Errorf("jiraprovider: comments of %s: %w", issue, err)
-		}
+		got, err = p.latestComments(ctx, issue)
 	} else {
 		end, perr := strconv.Atoi(string(page))
 		if perr != nil || end <= 0 || strconv.Itoa(end) != string(page) {
@@ -424,6 +494,12 @@ func (p *Provider) commentPage(ctx context.Context, issue tracker.IssueID, page 
 	if err != nil {
 		return tracker.CommentPage{}, err
 	}
+	return commentsOf(got), nil
+}
+
+// commentsOf is got as the neutral page: newest first, with the token of
+// the page before it when there is one.
+func commentsOf(got jira.CommentPage) tracker.CommentPage {
 	var out tracker.CommentPage
 	cat := newCatalog()
 	for i := len(got.Comments) - 1; i >= 0; i-- {
@@ -433,7 +509,7 @@ func (p *Provider) commentPage(ctx context.Context, issue tracker.IssueID, page 
 		out.Next = tracker.PageToken(strconv.Itoa(got.StartAt))
 	}
 	out.Catalog = cat.out
-	return out, nil
+	return out
 }
 
 // comments reads n comments from start. A page that starts elsewhere, or

@@ -12,7 +12,8 @@
   // closes, so the move made is what the form shows. A refusal, under the
   // status, leaves what was filled. A required
   // field the app cannot set makes the form say so, with the way to the
-  // tracker, and offers no Move.
+  // tracker, and offers no Move. Move waits until every required field
+  // holds a value, and says which do not.
   import Button from '../primitives/Button.svelte';
   import TicketField from './TicketField.svelte';
   import { fieldEditor, mustSupply, pickedOf, type EditorTarget } from './ticketEditors';
@@ -76,6 +77,11 @@
     return form.fields.get(f.id)?.text ?? bases.get(f.id) ?? '';
   }
 
+  // The required fields the form can set that hold nothing yet.
+  const unfilled = $derived(rows
+    .filter((r) => mustSupply(r.f) && (r.long || r.editor) && !(r.long ? longText(r.f) : shown(r.f)).trim())
+    .map((r) => r.f.name));
+
   function writeText(f: FieldView, markdown: string): void {
     setTicketMoveField(ctx.key, f.id, { edit: { field: f.id, markdown: { markdown, from: bases.get(f.id) ?? '' } }, picked: [], text: markdown });
   }
@@ -103,7 +109,7 @@
         ></textarea>
       </label>
     {:else}
-      <TicketField label={mustSupply(f) ? `${f.name} (required)` : f.name} field={f.id} value={shown(f)} {editor} ticketKey={ctx.key} target="move-form" {fieldName} disabled={pending} />
+      <TicketField label={f.name} field={f.id} value={shown(f)} emptyText={mustSupply(f) ? 'Required' : 'None'} {editor} ticketKey={ctx.key} target="move-form" {fieldName} disabled={pending} />
     {/if}
   {/each}
   {#if unsettable.length > 0}
@@ -114,8 +120,11 @@
   {/if}
   <div class="flex items-center gap-1.5">
     {#if unsettable.length === 0}
-      <Button size="sm" variant="primary" disabled={pending} testId="ticket-move-submit" onclick={submit}>Move</Button>
+      <Button size="sm" variant="primary" disabled={pending || unfilled.length > 0} testId="ticket-move-submit" onclick={submit}>Move</Button>
     {/if}
     <Button size="sm" variant="ghost" disabled={pending} testId="ticket-move-cancel" onclick={() => dropTicketDraft(ctx.key, 'status')}>Cancel</Button>
+    {#if unfilled.length > 0 && unsettable.length === 0}
+      <span class="min-w-0 text-xs text-fg-muted" data-testid="ticket-move-unfilled">Fill in {unfilled.join(', ')} to move.</span>
+    {/if}
   </div>
 </section>

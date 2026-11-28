@@ -22,6 +22,7 @@ import {
 import browserCompanionActions from '../../../internal/app/app_browser_companion_action.go?raw';
 import { findCompositorSourceFindings } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
+import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
 import { NUMBERED_KINDS } from './stores/browserActionWire';
 
 // What this suite scans (test/sourceScan.ts).
@@ -1575,6 +1576,30 @@ describe('architecture', () => {
       'New violations.',
       'Read the grant (scopeGrant, threadScopeGrant, projectScopeGrant, workflowItemScopeGrant). A control it'
       + " switches off takes grantBlockedTitle(grant) as its reason; a gate that shows nothing compares it with 'granted'.",
+    );
+  });
+
+  // Popover paints nothing unless given `panel`; a Menu brings its own
+  // surface. Any other content with neither renders straight over the page
+  // behind it, which is how five Issues forms shipped with no background.
+  it('gives every popover content a surface to paint on', () => {
+    const offenders = new Map<string, string[]>();
+    let popovers = 0;
+    for (const file of SCANNED.files(/\.svelte$/)) {
+      // A test harness mounts bare content to exercise the primitive.
+      if (repoPath(file).includes('/__tests__/')) continue;
+      const text = SCANNED.text(file);
+      popovers += findPopoverUses(text).length;
+      const findings = findPopoverSurfaceFindings(text);
+      if (findings.length > 0) offenders.set(repoPath(file), findings);
+    }
+    expect(popovers, 'the scan found too few Popover uses; it would pass vacuously').toBeGreaterThan(40);
+    expectAllowlistExact(
+      offenders,
+      {},
+      'New violations.',
+      'Pass `panel` to the Popover so it paints the floating surface, or put the content in a Menu.'
+      + ' A Menu beside other content in a `panel` Popover takes `embedded`.',
     );
   });
 });

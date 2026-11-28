@@ -98,7 +98,7 @@ export function codeWrapLabel(unwrapped: boolean): string {
 }
 
 const COPY_BUTTON_CLASS = [
-  'inline-flex items-center justify-center rounded-md text-text-secondary',
+  'inline-flex shrink-0 items-center justify-center rounded-md text-text-secondary',
   'transition-colors cursor-pointer hover:text-text-primary',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
   'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent',

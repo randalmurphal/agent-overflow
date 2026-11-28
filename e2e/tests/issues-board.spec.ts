@@ -10,14 +10,18 @@
 // project lists any more says so and opens its project's Boards page in
 // Settings; Refresh reads the board from Jira now, with no poll due; a
 // board whose connection is turned off ends, a pane opened then does not
-// open it, and the board opens again once the connection is back on. The
-// compact strip and menu are compact-issues-board.spec.ts.
+// open it, and the board opens again once the connection is back on; a
+// board being read for the first time says so until it shows. The compact
+// strip and menu are compact-issues-board.spec.ts.
 
 import type { Locator, Page } from '@playwright/test';
 
 import { harnessTiming, launchHarness, type HarnessApp } from '../src/harness.js';
-import { expect, test } from './fixtures.js';
-import { BOARD_ID, connectFakeJiraBoard, renameJiraIssue, type ExtraJira } from './tracker-helpers.js';
+import { expect, test, type SeedResult } from './fixtures.js';
+import { BOARD_ID, JIRA_SITE, connectFakeJira, connectFakeJiraBoard, renameJiraIssue, seedFakeJira, trackerRequests, type ExtraJira } from './tracker-helpers.js';
+
+const JIRA = { tracker: 'jira', site: JIRA_SITE };
+const BOARD_ISSUES_ROUTE = 'GET rest/software/1.0/board/{board}/issue';
 
 const APP_BOARD_ID = '2';
 // Past the computer's section page of 100 rows, so the column pages in.
@@ -161,6 +165,28 @@ test('Refresh reads the board from Jira when no poll is due', async ({ page }) =
     await renameJiraIssue(board, 'WEB-1', 'First story, renamed in Jira');
     await pane.getByTestId('issues-refresh').click();
     await expect(card(pane, '10101')).toContainText('First story, renamed in Jira', { timeout: 10_000 });
+  });
+});
+
+test('a board being read for the first time says so until it shows', async ({ page }) => {
+  test.setTimeout(90_000);
+  await withHarness({ 'tracker-poll': '10m' }, async (harness) => {
+    await seedFakeJira(harness);
+    // The first read is held at its list of the board's issues.
+    await harness.rpc('HarnessTrackerFault', { origin: JIRA, route: BOARD_ISSUES_ROUTE, kind: 'hold', times: 1 });
+    const seed = await harness.rpc<SeedResult>('HarnessSeed', { projects: [{ name: 'issues-board-first-read', repo: {}, threads: [] }] });
+    await connectFakeJira(harness, seed.projects[0].projectId);
+    await harness.open(page);
+    const pane = await openPane(page);
+    const reading = pane.getByTestId('issues-not-read');
+    await expect(reading).toHaveText('Reading this board for the first time. It appears here once it is read.', { timeout: 30_000 });
+    await expect.poll(async () => (await trackerRequests(harness, BOARD_ISSUES_ROUTE)).some((r) => r.held)).toBe(true);
+    await expect(pane.getByTestId('issues-card')).toHaveCount(0);
+
+    await harness.rpc('HarnessTrackerRelease', { origin: JIRA, route: BOARD_ISSUES_ROUTE });
+    await expect(card(pane, '10101')).toContainText('First story', { timeout: 30_000 });
+    await expect(reading).toHaveCount(0);
+    await expect(pane.getByTestId('issues-first-read')).toHaveCount(0);
   });
 });
 

@@ -228,10 +228,41 @@ Other:
   or `id in (...)` that names no issue is left out of a 200 answer with no
   warning. The board issue list (`/rest/software/1.0/board/{id}/issue`)
   reads the same JQL: the millisecond literal, the two-key order, and
-  `updated > T OR updated >= T AND id > N` to resume after one row, with
-  or without parentheses around the `AND`. It takes `id in (...)` of 100
-  IDs and returns those on the board; the ID of an issue that is not on
-  the board is left out with a 200.
+  `updated > T OR updated >= T AND id > N`, with or without parentheses
+  around the `AND`. It takes `id in (...)` of 100 IDs and returns those
+  on the board; the ID of an issue that is not on the board is left out
+  with a 200.
+- Measured on 2026-11-28, reads only, through `GET /rest/api/3/search/jql`
+  and the board issue list of a board over several projects. `id` in JQL
+  is the issue key, not the numeric ID:
+  - `ORDER BY id ASC` sorted by project key, then by key number. Issues
+    moved into a project keep their numeric ID and take a new key
+    number, so numeric IDs did not ascend in that order: among issues
+    one bulk edit stamped with one millisecond, `ORDER BY updated ASC,
+    id ASC` returned ascending key numbers with numeric IDs out of order.
+  - `id > N`, with N a numeric ID or a key, returned only issues of N's
+    project with a greater key number and none of another project. So
+    `updated >= T AND id > N` does not resume after one row where the
+    rows of millisecond T span projects; `updated >= T AND (id > N OR
+    project not in ("A", "B"))` was accepted by both and returned the
+    rest of N's project and the projects not named.
+  - `id > N` for an N that names no issue answered 400 with `Issue does
+    not exist or you do not have permission to see it.` on both.
+    `project not in ("X")` for a project the site lacks answered 400
+    with `The value 'X' does not exist for the field 'project'.`
+  - `updated >= T AND updated <= T` returned exactly the issues of
+    millisecond T.
+- Measured the same day, read-only:
+  `GET /rest/api/3/user/assignable/search` with `issueKey` or `project`
+  and neither `query` nor `accountId` answered 200 with assignable users,
+  50 by default and more with `maxResults=1000`; an empty `query=`
+  answered the same. Atlassian documents `query` as required unless
+  `accountId` is given. The answer holds app accounts as well as people.
+- Measured the same day, read-only: `GET /rest/api/3/field` lists
+  `statusCategory` (schema type and system `statusCategory`), `progress`
+  and `aggregateprogress` (type `progress`, whose issue value is an
+  object of counts with no name), and the epic link as a custom field of
+  type `com.pyxis.greenhopper.jira:gh-epic-link`, schema type `any`.
 - Measured on 2026-11-19, read-only: `GET /rest/api/3/issue/{A}/comment/{id}`
   and `GET /rest/api/3/issue/{A}/worklog/{id}` return the record when it
   is A's and answer not found when it is another issue's. Whether the

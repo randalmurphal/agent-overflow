@@ -196,3 +196,35 @@ describe('a value below 0', () => {
     expect(centers[1]).toBeLessThan(box.bottom - 20);
   });
 });
+
+describe('category labels of long names that start the same', () => {
+  const SPRINTS = Array.from({ length: 10 }, (_, i) => day(`sprint:${i + 1}`, `WEB 6.26 Sprint ${i + 1}`, { v: i + 1 }));
+
+  function labelsOf(host: HTMLElement): { texts: string[]; boxes: DOMRect[]; chart: DOMRect } {
+    const labels = [...host.querySelectorAll<SVGTextElement>('[data-testid="dashboard-axis-label"]')];
+    return { texts: labels.map((l) => l.textContent ?? ''), boxes: labels.map((l) => l.getBoundingClientRect()), chart: host.getBoundingClientRect() };
+  }
+
+  for (const width of [640, 420, 300]) {
+    for (const kind of ['bars', 'line'] as const) {
+      it(`${kind} ${width} px wide: no two labels read the same or overlap, and none leaves the chart`, async () => {
+        const host = document.createElement('div');
+        host.style.width = `${width}px`;
+        document.body.append(host);
+        const props = { title: 'Finished per sprint', buckets: SPRINTS, series: [''], unit: 'estimate' as const, estimates: 'points', onPick: vi.fn() };
+        const app = kind === 'bars' ? mount(BarChart, { target: host, props: { ...props, horizontal: false } }) : mount(LineChart, { target: host, props });
+        mounted.push({ app, host });
+        flushSync();
+        await waitFor(() => host.querySelectorAll('[data-testid="dashboard-axis-label"]').length > 1, 'the chart drew its labels');
+        const { texts, boxes, chart } = labelsOf(host);
+        expect(new Set(texts).size, texts.join(' | ')).toBe(texts.length);
+        for (const t of texts) expect(t, 'a label shows its sprint, not only what all share').toMatch(/Sprint \d+$/);
+        for (let i = 1; i < boxes.length; i++) {
+          expect(boxes[i].left, `${texts[i - 1]} and ${texts[i]} overlap`).toBeGreaterThanOrEqual(boxes[i - 1].right);
+        }
+        expect(boxes[0].left).toBeGreaterThanOrEqual(chart.left - 0.5);
+        expect(boxes.at(-1)!.right).toBeLessThanOrEqual(chart.right + 0.5);
+      });
+    }
+  }
+});

@@ -251,7 +251,7 @@
           {@const value = values.get(w.view.id)}
           {@const isOver = over(w.view, value)}
           <div
-            class="relative flex min-w-[9rem] flex-1 flex-col gap-1 rounded-[var(--radius-card)] border bg-surface-1 px-3 py-2 text-[0.75rem] {editing ? 'border-dashed' : ''} {isOver ? 'border-warning/50' : filteredTo === w.view.id ? 'border-accent bg-accent/15' : 'border-border-subtle'}"
+            class="relative flex min-w-[9rem] max-w-[22rem] flex-1 flex-col gap-1 rounded-[var(--radius-card)] border bg-surface-1 px-3 py-2 text-[0.75rem] {editing ? 'border-dashed' : ''} {isOver ? 'border-warning/50' : filteredTo === w.view.id ? 'border-accent bg-accent/15' : 'border-border-subtle'}"
             data-testid="board-row-tile"
             data-widget={w.view.id}
             data-over={isOver}

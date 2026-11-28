@@ -397,7 +397,7 @@ func TestAssignableUsers(t *testing.T) {
 	}
 	for _, q := range []AssignableQuery{
 		{}, {Issue: "WEB-1", Project: "WEB", Query: "a"}, {Issue: "../x", Query: "a"},
-		{Issue: "WEB-1", Query: "a", AccountID: "b"}, {Issue: "WEB-1"}, {Project: "WEB"},
+		{Issue: "WEB-1", Query: "a", AccountID: "b"},
 	} {
 		if _, err := c.AssignableUsers(t.Context(), q); !trackerapi.WriteNotApplied(err) {
 			t.Errorf("%+v: want a refusal before sending, got %v", q, err)
@@ -405,6 +405,25 @@ func TestAssignableUsers(t *testing.T) {
 	}
 	if n := f.Count("GET", "/rest/api/3/user/assignable/search"); n != 2 {
 		t.Errorf("%d requests, want 2", n)
+	}
+}
+
+// TestAssignableUsersWithNoQuery proves a query with neither text nor an
+// account asks Jira for the assignable users of the window, naming
+// neither parameter.
+func TestAssignableUsersWithNoQuery(t *testing.T) {
+	f := jiratest.NewServer(t)
+	c := newTestClient(t, f)
+	f.On("GET", "/rest/api/3/user/assignable/search", func(w http.ResponseWriter, r *http.Request, b []byte) {
+		jiratest.WantQuery(t, r, "issueKey", "WEB-1")
+		if q := r.URL.Query(); q.Has("query") || q.Has("accountId") {
+			t.Errorf("sent %s", r.URL.RawQuery)
+		}
+		jiratest.Reply(200, "["+userOneJSON+"]")(w, r, b)
+	})
+	us, err := c.AssignableUsers(t.Context(), AssignableQuery{Issue: "WEB-1"})
+	if err != nil || len(us) != 1 || us[0].AccountID != "acc-user1" {
+		t.Fatalf("got %v %v", us, err)
 	}
 }
 

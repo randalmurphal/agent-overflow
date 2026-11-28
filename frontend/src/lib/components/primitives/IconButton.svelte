@@ -84,7 +84,7 @@
   onclick={handleClick}
   onpointerdown={onPointerDown}
   class={[
-    `inline-flex items-center justify-center rounded-md${variant === 'tint' ? '' : ' text-text-secondary'}`,
+    `inline-flex shrink-0 items-center justify-center rounded-md${variant === 'tint' ? '' : ' text-text-secondary'}`,
     'transition-colors cursor-pointer',
     variant === 'tint' ? '' : 'hover:text-text-primary',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',

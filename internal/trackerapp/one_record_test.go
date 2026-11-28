@@ -529,12 +529,15 @@ func (m *mirrorFixture) recordOf(t *testing.T, issue string) store.MirrorCard {
 }
 
 // A read inside the tracker's settle margin may lack the newest status
-// change, so its status time is provisional. The issue was in s1 since
-// Monday, a final history read decided; it left s1 and came back 10
-// seconds before a ticket read whose history shows neither move (the
-// Monday case): the ticket and the board show the time unknown, not
-// Monday; a read of the same version once its history is final shows the
-// return it holds and is told as a status time moved. A return the read's
+// change, so it decides no status time. The issue was in s1 since
+// Monday, a final history read decided; a ticket read of a later update
+// finds it in s1 with a history that holds Monday's change alone, which
+// reads the same after an edit that left the status alone as after a
+// leave and return the history does not show yet (the Monday case): the
+// read gives no time and takes none away, so the ticket and the board go
+// on showing Monday's, not final; a read of the same version once its
+// history is final shows the return it holds and is told as a status
+// time moved. A return the read's
 // history shows, within the margin of the update, shows at once; the history read after the margin makes it
 // final; and a provisional read of the same version never replaces the
 // final time.
@@ -560,11 +563,14 @@ func TestAStatusTimeInsideTheSettleMargin(t *testing.T) {
 		m, c := setup(t)
 		m.statusRead(c, monday)
 		v, _ := m.openDetail(t, "10001")
-		if v.Card.StatusSince != 0 {
-			t.Fatalf("the ticket shows since %d; want unknown, not Monday's %d", v.Card.StatusSince, monday.UnixMilli())
+		if v.Card.StatusSince != monday.UnixMilli() {
+			t.Fatalf("the ticket shows since %d; want the time it held, Monday's %d", v.Card.StatusSince, monday.UnixMilli())
 		}
-		if b := must[IssueView](t)(m.svc.Issue(m.conn.ID, "10001")).Card; b.StatusSince != 0 {
-			t.Fatalf("the board shows since %d; want unknown", b.StatusSince)
+		if b := must[IssueView](t)(m.svc.Issue(m.conn.ID, "10001")).Card; b.StatusSince != monday.UnixMilli() {
+			t.Fatalf("the board shows since %d; want Monday's %d", b.StatusSince, monday.UnixMilli())
+		}
+		if r := m.recordOf(t, "10001"); r.StatusFinal {
+			t.Fatal("the record's status time is final for the later update before any final read")
 		}
 		// A read of the same version once its history is final shows the
 		// return it holds, and reports the status time moved with no card

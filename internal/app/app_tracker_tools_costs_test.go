@@ -383,7 +383,10 @@ func createdTitles(f *trackerBoardFixture, linear bool) []string {
 // Linear estimate reads the issue's team first (IssueTeam). Every write
 // ends with one refresh (rows, Issues). A read is one read
 // and then the same read again, after "|"; a create followed by a create
-// of another ticket on the same client is the two creates.
+// of another ticket on the same client is the two creates. A Jira ticket
+// read as it changes (the create with a status and a sprint) reads its
+// comments twice: beside the issue, and again after it (jiraprovider
+// readIssue).
 var costPins = map[string]string{
 	"jira/comment/cold/1":                  "bulkfetch comment",
 	"jira/comment/cold/3":                  "bulkfetch comment×3",
@@ -415,7 +418,7 @@ var costPins = map[string]string{
 	"jira/mixed/warm/3":                    "bulkfetch rows transitions transition transitions transition transitions transition issue edit issue edit issue edit rows estimate rows estimate rows estimate rows sprints to-sprint bulkfetch comment×3 rows",
 	"jira/create":                          "screen types create bulkfetch match",
 	"jira/create, then another":            "screen types create bulkfetch match | types create bulkfetch match",
-	"jira/create with status and sprint":   "screen types create bulkfetch comments issue match transition rows sprints to-sprint rows",
+	"jira/create with status and sprint":   "screen types create bulkfetch comments×2 issue match transition rows sprints to-sprint rows",
 	"jira/read":                            "comments issue | bulkfetch",
 	"jira/find":                            "search",
 	"linear/comment/cold/1":                "CreateComment",

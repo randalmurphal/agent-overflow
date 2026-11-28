@@ -158,7 +158,7 @@
   }
 </script>
 
-<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger}>
+<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
   <div class="flex max-h-80 w-64 flex-col">
     <input
       class="m-1.5 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
@@ -169,7 +169,7 @@
       oninput={onInput}
     />
     <div class="min-h-0 overflow-y-auto">
-      <Menu ariaLabel={label} onClose={close} minWidthClass="min-w-0">
+      <Menu ariaLabel={label} onClose={close} minWidthClass="min-w-0" embedded>
         {#if clearLabel}
           <MenuItem label={clearLabel} checked={checked.size === 0} onSelect={() => pick(null)} testId="ticket-picker-clear" />
         {/if}
@@ -188,7 +188,7 @@
       {:else if searching}
         <p class="px-3 py-2 text-xs text-fg-muted" data-testid="ticket-picker-searching">Searching the tracker…</p>
       {:else if answer && shown.length === 0}
-        <p class="px-3 py-2 text-xs text-fg-muted" data-testid="ticket-picker-none">Nothing matches.</p>
+        <p class="px-3 py-2 text-xs text-fg-muted" data-testid="ticket-picker-none">{remote && !query ? 'Type to search the tracker.' : 'Nothing matches.'}</p>
       {:else if answer?.more}
         <p class="px-3 py-2 text-xs text-fg-muted">The tracker holds more matches; type to narrow them.</p>
       {/if}

@@ -124,10 +124,13 @@ this is its shape.
   ([measured](../references/tracker-api-measurements.md)). The capability
   `DetailMovesUpdated` says which, and covers only the issue's own
   changes: a linked issue's title and status and a workflow edit move
-  nothing. With it, a provider reads nothing a detail holds of the issue
-  before the read that gives the card's update time has returned, so
-  content newer than that time costs one more read later and never
-  passes for current.
+  nothing. With it, nothing a detail holds of the issue was read before
+  its card's update time, so content newer than that time costs one more
+  read later and never passes for current. Jira's provider asks for the
+  newest comments beside the issue and keeps that answer when Jira's
+  clock on it (the `Date` header, less the request's duration) is 5 s or
+  more past the issue's update; otherwise it reads the comments again
+  after the issue.
 - Evidence: who commented on and logged time on up to 100 issues
   (`Evidence`, for credit), each issue asking for its comments, its
   worklogs from `WorklogsFrom`, or both: per issue and source, each act's
@@ -963,11 +966,17 @@ its settle margin). From a final read, the latest change into the card's
 status gives its time, one into another status gives unknown, and no
 change gives the creation when the history is complete from it (Linear's
 history folds its opening interval, so it never is) and unknown
-otherwise. A read that is not final may lack the newest change, so its
-result is provisional: the latest change's time when it entered the
-card's status no more than the settle margin before the card's update,
-and unknown otherwise, since an older change may be a stay the issue
-left and came back to since. The result is written only for the version
+otherwise. A read that is not final may lack the newest change, so it
+decides nothing and gives at most a provisional result: the latest
+change's time when it entered the card's status no more than the settle
+margin before the card's update, and unknown when the latest change
+entered another status (the card is past the history, so a time the
+record holds is of a stay the issue left). An older change into the
+card's status, or no change, gives no result: it may be a stay the issue
+left and came back to since, so it gives no time, and it takes none
+away, so the record keeps the time a card write kept while the status
+stayed and an edit that leaves the status alone does not blank the time
+until the final read. The result is written only for the version
 it was read for; a final result decides the version
 (`status_final_for`), and a provisional one never replaces it. The one
 writer orders the evidence by the reads that brought it
@@ -3945,7 +3954,9 @@ minutes with input, each instant counted once, on the span that started
 last where two screens overlap; `phone`, those in the compact layout,
 when there are any; `tickets`, each Jira ticket a focused thread is
 linked to with its `minutes`, and each that a thread with a turn that
-day is linked to without them; and `commits`, at most 30 a day by author
+day is linked to without them, the calling thread among today's (its
+call is made in a turn, whose start the recorder may not have taken
+yet); and `commits`, at most 30 a day by author
 time as `{at, subject}`, then `commits_more`. Minutes round to the
 nearest. At the top, `activity_gap` (`since 2026-11-25 14:05`) is there
 while the recorder cannot write, and `commits_unread` names each

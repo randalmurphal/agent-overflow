@@ -67,7 +67,7 @@
   const id = $props.id();
 </script>
 
-<Popover {anchor} open onClose={close} placement="bottom-end" ariaLabel="Complete {sprint.name}">
+<Popover {anchor} open onClose={close} placement="bottom-end" ariaLabel="Complete {sprint.name}" panel>
   <form class="flex w-80 max-w-[90vw] flex-col gap-2.5 p-3 text-sm" data-testid="sprint-complete-form" onsubmit={(e) => { e.preventDefault(); void submit(); }}>
     <p class="font-medium text-fg">Complete {sprint.name}</p>
     <p class="text-fg-muted" data-testid="sprint-complete-summary">

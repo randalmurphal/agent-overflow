@@ -47,7 +47,7 @@
       aria-checked={active}
       {disabled}
       onclick={() => onChange(option.value)}
-      class="rounded-[calc(var(--radius-field)-2px)] cursor-pointer transition-colors {sizeClass}
+      class="rounded-[calc(var(--radius-field)-2px)] cursor-pointer transition-colors compact:min-h-9 compact:select-none {sizeClass}
         {active
           ? 'bg-accent/15 text-fg shadow-sheet'
           : 'text-fg-muted hover:text-fg'}

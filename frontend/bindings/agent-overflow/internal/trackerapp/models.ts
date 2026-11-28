@@ -4102,12 +4102,15 @@ export class ThreadMarkView {
 /**
  * TicketRowView is the ticket's issue on one board the mirror shows: its
  * estimate there, in the board's unit (none, points or time in seconds),
- * which SetTrackerEstimate changes on that board.
+ * which SetTrackerEstimate changes on that board. Field is the ID of the
+ * ticket's field that holds the estimate, when the tracker keeps it in one
+ * (Jira); the ticket shows the estimate once, in its points row.
  */
 export class TicketRowView {
     "board": string;
     "estimate"?: number | null;
     "unit": string;
+    "field"?: string;
 
     /** Creates a new TicketRowView instance. */
     constructor($$source: Partial<TicketRowView> = {}) {

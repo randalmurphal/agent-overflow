@@ -98,6 +98,9 @@ export function lostWriteSentence(computer: string, subject: WriteSubject): stri
 /** A refusal as one sentence, with what the tracker said of each field,
  * named by `fieldName`. */
 export function refusalSentence(refusal: RefusalView, fieldName: (id: string) => string): string {
+  // Each missing field's message already names it ("Resolution is
+  // required"), and the refusal's own is the client's error text.
+  if (refusal.reason === 'missing' && refusal.fields?.length) return `${refusal.fields.map((f) => f.message).join('; ')}.`;
   const fields = (refusal.fields ?? []).map((f) => `${fieldName(f.field)}: ${f.message}`);
   const lost = refusal.reason === 'loss' && refusal.lost?.length ? ` It would lose: ${refusal.lost.join(', ')}.` : '';
   const said = refusal.message || 'The tracker refused this change.';

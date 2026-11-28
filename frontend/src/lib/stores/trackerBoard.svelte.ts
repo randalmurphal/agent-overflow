@@ -118,6 +118,10 @@ export interface TrackerBoardState {
   readonly failure: FailureView | null;
   /** When the board was last read (Unix ms by its computer), 0 for never. */
   readonly readAt: number;
+  /** The board's computer has not finished its first read of the board
+   * (it has recorded no reconcile): the sections hold what it has read so
+   * far, and an empty one may only be unread. */
+  readonly firstRead: boolean;
   /** The subscription ended, or its computer refused it: its connection
    * was turned off or removed, or no project lists the board any more.
    * `renewEndedTrackerBoard` subscribes again. */
@@ -209,7 +213,7 @@ const NO_SECTIONS: ReadonlySet<string> = new Set();
 const NO_SECTION_ERRORS: ReadonlyMap<string, unknown> = new Map();
 
 const FIRST_STATE: TrackerBoardState = {
-  held: null, failure: null, readAt: 0, ended: false, paging: NO_SECTIONS, sectionErrors: NO_SECTION_ERRORS,
+  held: null, failure: null, readAt: 0, firstRead: false, ended: false, paging: NO_SECTIONS, sectionErrors: NO_SECTION_ERRORS,
   refreshing: false, refreshNotice: null, readError: null, subscription: '', changes: 0, dashboards: 0, pins: null,
 };
 
@@ -316,6 +320,7 @@ async function subscribe({ key, getCtx, apply, signal }: SourceArgs): Promise<()
     held,
     failure: answer.failure ?? null,
     readAt: view?.sync.read_at ?? 0,
+    firstRead: !live.reconciled,
     subscription: id,
     pins: view ? view.pins ?? [] : null,
   };
@@ -347,6 +352,7 @@ function fold(live: Live, event: TrackerBoardEvent): void {
     // reads again, though the frame may name no row.
     if (event.sync.reconciled_at && !live.reconciled) {
       live.reconciled = true;
+      next.firstRead = false;
       next.changes = live.state.changes + 1;
     }
   }
@@ -546,9 +552,16 @@ async function readWhole(live: Live): Promise<void> {
   }
   live.intern = intern;
   live.staleAt = -1;
-  const sync = live.seq === seq
+  const sync: StateChange = live.seq === seq
     ? { failure: view.sync.failure ?? null, readAt: view.sync.read_at || live.state.readAt }
     : {};
+  // The read is the first to say the board's first read finished (its
+  // frame was lost to a gap): a dashboard reads again, as on that frame.
+  if (view.sync.reconciled_at && !live.reconciled) {
+    live.reconciled = true;
+    sync.firstRead = false;
+    sync.changes = live.state.changes + 1;
+  }
   // Pins an event told after the read began are newer than the read's.
   const pins = live.pinsSeq > seq ? {} : { pins: view.pins ?? [] };
   update(live, { held, ...sync, ...pins, readError: null });

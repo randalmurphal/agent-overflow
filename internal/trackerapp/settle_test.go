@@ -2,7 +2,9 @@ package trackerapp
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"agent-overflow/internal/store"
@@ -104,6 +106,50 @@ func TestSettleAfterTheClientStoppedChangesNothing(t *testing.T) {
 	}
 	if s.settle(at, errors.New("late")) || s.problem() != "" {
 		t.Fatalf("a call whose client closed applied: problem %q", s.problem())
+	}
+}
+
+// A failure whose sentence does not say what failed (an answer that
+// could not be used, a status) leaves its cause in the log: once while a
+// poll keeps failing the same way, though successes clear the problem in
+// between, again after causeEvery and at once when the cause differs. A
+// failure whose sentence names what to do (a refused access) logs
+// nothing, and a connection that stops being used forgets what it logged.
+func TestSettleLogsTheCauseOfAFailureItsSentenceDoesNotSay(t *testing.T) {
+	t.Parallel()
+	s := newSettler(t)
+	var lines []string
+	s.f.svc.logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	unusable := errors.New("jiraprovider: changes of board 3: Jira returned issue WEB-2 out of order")
+	logged := func(what string, err error, want ...string) {
+		t.Helper()
+		lines = nil
+		if !s.settle(s.begin(), err) {
+			t.Fatalf("%s did not apply", what)
+		}
+		if !slices.Equal(lines, want) {
+			t.Errorf("%s logged %q, want %q", what, lines, want)
+		}
+	}
+	line := "trackerapp: connection " + s.id + ": Jira answered in a way Agent Overflow could not use: " + unusable.Error()
+	logged("the first failure", unusable, line)
+	logged("the same failure again", unusable)
+	logged("a success", nil)
+	logged("the same failure after a success", unusable)
+	logged("a refused access", forbidden)
+	status := &trackerapi.StatusError{Tracker: "jira", Method: "GET", URL: "https://example.atlassian.net/x", Status: 400, Message: "no"}
+	logged("another cause", status, "trackerapp: connection "+s.id+": Jira answered HTTP 400: "+status.Error())
+	logged("the first cause, back", unusable, line)
+	s.f.pass(causeEvery)
+	logged("the same failure an hour on", unusable, line)
+	if _, err := s.f.svc.SetEnabled(s.id, false); err != nil {
+		t.Fatal(err)
+	}
+	s.f.svc.mu.Lock()
+	held := len(s.f.svc.causes)
+	s.f.svc.mu.Unlock()
+	if held != 0 {
+		t.Errorf("a connection turned off kept %d logged causes", held)
 	}
 }
 

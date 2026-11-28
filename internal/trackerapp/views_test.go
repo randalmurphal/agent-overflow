@@ -515,9 +515,9 @@ func TestAnEditThatKeepsTheStatusKeepsWhenItBegan(t *testing.T) {
 
 // A detail shows the issue record's card and status time, whichever
 // version its read found. A read of a later version whose history is not
-// final shows the time unknown whatever the status, as its latest change
-// is older than the settle margin before the update (the Monday case),
-// read through and as the mirror's copy. A read of an older version than
+// final decides no time: in another status the time is unknown, and in
+// the same status the record keeps the time it held (an edit that left
+// the status alone), read through and as the mirror's copy. A read of an older version than
 // the record's card is stored as the body, ordered by its version, and
 // shows the record's card, its time and that the body is behind it.
 func TestDetailShowsTheRecordsCardAndStatusTime(t *testing.T) {
@@ -533,7 +533,7 @@ func TestDetailShowsTheRecordsCardAndStatusTime(t *testing.T) {
 		wantStatusOf tracker.StatusID
 	}{
 		"another status":                   {updated: 1_799_000_100_000, status: "s2", wantUpdated: 1_799_000_100_000, wantStatusOf: "s2"},
-		"a later card of the same status":  {updated: 1_799_000_100_000, status: "s1", wantUpdated: 1_799_000_100_000, wantStatusOf: "s1"},
+		"a later card of the same status":  {updated: 1_799_000_100_000, status: "s1", wantUpdated: 1_799_000_100_000, wantSince: began.UnixMilli(), wantStatusOf: "s1"},
 		"an older card of another status":  {updated: 1_798_900_000_000, status: "s2", wantUpdated: record, wantSince: began.UnixMilli(), wantBehind: true, wantStatusOf: "s1"},
 		"an older card of the same status": {updated: 1_798_900_000_000, status: "s1", wantUpdated: record, wantSince: began.UnixMilli(), wantBehind: true, wantStatusOf: "s1"},
 	} {
@@ -625,12 +625,11 @@ func TestATicketDoesNotShowAnEarlierStaysTime(t *testing.T) {
 
 // An edit that keeps the issue's status makes a new version whose status
 // time no read has decided: the open ticket's read of it, whose history is
-// not final through the edit, cannot tell a stay the issue left and came
-// back to since, and its latest change is older than the settle margin
-// before the edit, so the ticket shows the time unknown (the Monday case),
-// on Jira after the check stored the card and on Linear from the full read
-// alone. The history read final through the edit decides it again.
-func TestAnEditOfAnOpenTicketShowsItsStatusTimeOnceAFinalReadDecidesIt(t *testing.T) {
+// not final through the edit, decides nothing and takes nothing away, so
+// the ticket goes on showing the time it showed, not final, on Jira after
+// the check stored the card and on Linear from the full read alone. The
+// history read final through the edit decides it again.
+func TestAnEditOfAnOpenTicketKeepsItsStatusTimeUntilAFinalReadDecidesIt(t *testing.T) {
 	t.Parallel()
 	for _, jira := range []bool{true, false} {
 		t.Run(map[bool]string{true: "jira", false: "linear"}[jira], func(t *testing.T) {
@@ -656,8 +655,8 @@ func TestAnEditOfAnOpenTicketShowsItsStatusTimeOnceAFinalReadDecidesIt(t *testin
 			if res := m.round(t); res.failed {
 				t.Fatalf("round %+v", res)
 			}
-			if c := m.ticketView(t, subs[0].ID).Detail.Card; c.Title != "Renamed" || c.StatusSince != 0 {
-				t.Fatalf("after the edit the ticket shows %q, in its status since %d; want unknown", c.Title, c.StatusSince)
+			if c := m.ticketView(t, subs[0].ID).Detail.Card; c.Title != "Renamed" || c.StatusSince != began.UnixMilli() {
+				t.Fatalf("after the edit the ticket shows %q, in its status since %d; want the time kept, %d", c.Title, c.StatusSince, began.UnixMilli())
 			}
 			if r := m.recordOf(t, string(issues[0])); r.StatusFinal {
 				t.Fatal("the record's status time is final for the edit before any final read")
@@ -666,6 +665,9 @@ func TestAnEditOfAnOpenTicketShowsItsStatusTimeOnceAFinalReadDecidesIt(t *testin
 			quiet(t, m.svc)
 			if c := m.ticketView(t, subs[0].ID).Detail.Card; c.StatusSince != began.UnixMilli() {
 				t.Fatalf("after the history read the ticket shows its status since %d; want %d", c.StatusSince, began.UnixMilli())
+			}
+			if r := m.recordOf(t, string(issues[0])); !r.StatusFinal {
+				t.Fatal("the record's status time is not final after the history read final through the edit")
 			}
 		})
 	}

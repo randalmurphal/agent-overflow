@@ -138,6 +138,11 @@ func (s *Service) write(ctx context.Context, id string, op writeOp) (WriteView, 
 		later = nil
 	}
 	view := WriteView{Parts: partViews(r.row.Kind, res, millis(s.now())), CreateUnknown: res.CreateUnknown()}
+	for i, pv := range view.Parts {
+		if pv.Failure != nil {
+			s.logCause(r.row.ID, Failure{Kind: FailureKind(pv.Failure.Kind), Message: pv.Failure.Message}, res.Parts[i].Outcome.Err())
+		}
+	}
 	if created, key, ok := res.Created(); ok {
 		view.Created, view.CreatedKey = string(created), key
 	}

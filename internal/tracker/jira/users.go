@@ -223,8 +223,10 @@ type AssignableQuery struct {
 	Issue   string
 	Project string
 	// Query matches the start of a display name or email. AccountID asks
-	// about one user instead, who is returned only when assignable.
-	// Exactly one is set: Jira refuses a request with neither or both.
+	// about one user instead, who is returned only when assignable. At
+	// most one is set: Jira refuses a request with both, and with neither
+	// answers the assignable users of the window (measured,
+	// docs/references/tracker-api-measurements.md).
 	Query     string
 	AccountID string
 	// StartAt and MaxResults select the window of users Jira checks;
@@ -256,11 +258,11 @@ func (c *Client) AssignableUsers(ctx context.Context, q AssignableQuery) ([]User
 	switch {
 	case q.StartAt < 0 || q.MaxResults < 0:
 		return nil, notSent("assignable users: a negative window")
-	case (q.Query == "") == (q.AccountID == ""):
-		return nil, notSent("assignable users need exactly one of a query or an account ID")
+	case q.Query != "" && q.AccountID != "":
+		return nil, notSent("assignable users take a query or an account ID, not both")
 	case q.Query != "":
 		v.Set("query", q.Query)
-	default:
+	case q.AccountID != "":
 		v.Set("accountId", q.AccountID)
 	}
 	v.Set("startAt", strconv.Itoa(q.StartAt))

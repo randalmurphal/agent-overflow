@@ -3,6 +3,7 @@ package jiraprovider
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -300,14 +301,13 @@ func TestFakeScenarioJiraWorklogs(t *testing.T) {
 }
 
 // TestDetailReadsNothingBeforeItsVersion proves the comments a detail
-// holds are read after the issue read that gives its card's update time
+// holds are no older than its card's update time
 // (tracker.Capabilities.DetailMovesUpdated): a comment added while the
 // issue's read is in flight, which moves that time, shows in the detail
 // whose card has the moved time. The issue's read is held until the
-// comment lands; a comments read made meanwhile, as when the two ran
-// together, is answered before it, and the detail would pair the new
-// update time with the old comments, which a later check of the card
-// would then certify.
+// comment lands, after the comments asked for beside it were answered.
+// A detail that kept that answer would pair the new update time with the
+// old comments, which a later check of the card would then certify.
 func TestDetailReadsNothingBeforeItsVersion(t *testing.T) {
 	const issueRoute, commentsRoute = "GET rest/api/3/issue/{issue}", "GET rest/api/3/issue/{issue}/comment"
 	seen := make(chan trackerfake.Request, 1024)
@@ -331,25 +331,17 @@ func TestDetailReadsNothingBeforeItsVersion(t *testing.T) {
 		d, err := s.p.Detail(s.ctx, "10102")
 		done <- read{d, err}
 	}()
-	for r := range seen {
-		if r.Route == issueRoute && r.Held {
-			break
-		}
-	}
-	// A comments read sent with the issue's arrives at once; the grace
-	// bounds the wait for one that is never sent.
-	early := false
-	grace := time.After(300 * time.Millisecond)
-wait:
-	for {
+	// The comments asked for beside the issue are answered while its read
+	// is held.
+	held, early := false, false
+	bound := time.After(5 * time.Second)
+	for !held || !early {
 		select {
 		case r := <-seen:
-			if r.Route == commentsRoute && r.Status != 0 {
-				early = true
-				break wait
-			}
-		case <-grace:
-			break wait
+			held = held || r.Route == issueRoute && r.Held
+			early = early || r.Route == commentsRoute && r.Status != 0
+		case <-bound:
+			t.Fatalf("issue read held %v, comments answered beside it %v", held, early)
 		}
 	}
 	s.clock.advance(time.Minute)
@@ -360,9 +352,6 @@ wait:
 	got := <-done
 	if got.err != nil {
 		t.Fatal(got.err)
-	}
-	if early {
-		t.Error("the comments were read while the issue's read was in flight")
 	}
 	if !got.d.Card.Updated.Equal(s.clock.Now()) {
 		t.Fatalf("the card's update time is %v, not the comment's %v", got.d.Card.Updated, s.clock.Now())
@@ -395,6 +384,58 @@ func TestFakeBoardOfTwoProjects(t *testing.T) {
 	rows := scenarioMust[tracker.Rows](t)(s.p.BoardRows(s.ctx, "1", []tracker.IssueID{"10150"}, listing.Rule))
 	if len(rows.Rows) != 1 || len(rows.Missing) != 0 {
 		t.Fatalf("the APP issue's row %+v", rows)
+	}
+}
+
+// A bulk edit stamps the issues it changes with one millisecond. On a
+// board of two projects, with more of them than one page holds and
+// numeric IDs that run against the key numbers (issues moved into a
+// project keep their ID), the delta delivers every row once: Jira orders
+// and resumes within the millisecond by issue key, not by ID.
+func TestFakeDeltaWalksABulkEditAcrossProjectsAndPages(t *testing.T) {
+	const each = deltaPage + 100
+	var at time.Time
+	s := newEditedScenario(t, nil, func(site *trackerfake.JiraSite) {
+		site.Tempo = nil
+		site.Projects = append(site.Projects, trackerfake.JiraProject{ID: "10010", Key: "APP", Name: "App"})
+		site.Boards[0].Also = []string{"APP"}
+		at = site.Issues[0].Updated.Add(time.Hour)
+		for n := 1; n <= each; n++ {
+			for i, project := range []string{"APP", "WEB"} {
+				site.Issues = append(site.Issues, trackerfake.JiraIssue{
+					ID: strconv.Itoa(50000 + i*10000 - n), Key: project + "-" + strconv.Itoa(100+n), Project: project,
+					Type: "10002", Summary: "Bulk edited", Created: at.Add(-time.Hour), Updated: at,
+				})
+			}
+		}
+	})
+	var pages int
+	seen := map[tracker.IssueID]int{}
+	var from tracker.Cursor
+	for {
+		page := scenarioMust[tracker.RowPage](t)(s.p.ChangedRows(s.ctx, tracker.DeltaQuery{Board: "1", From: from, Start: at}))
+		pages++
+		for _, row := range page.Rows {
+			seen[row.Card.ID]++
+		}
+		if from = page.Next; !page.More {
+			break
+		}
+	}
+	if pages != 3 {
+		t.Errorf("the walk took %d pages, not the 3 that resume inside each project", pages)
+	}
+	if len(seen) != 2*each {
+		t.Errorf("the walk delivered %d issues of %d", len(seen), 2*each)
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Fatalf("issue %s was delivered %d times", id, n)
+		}
+	}
+	// The cursor between walks names a time alone, past the edit.
+	if rows, _ := s.drain(t, from, at); len(rows) != 0 {
+		t.Errorf("the walk after delivered %d rows of a board nobody changed", len(rows))
 	}
 }
 

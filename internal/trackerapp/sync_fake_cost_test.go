@@ -185,6 +185,9 @@ func (s *fakeScenario) detailCosts(t *testing.T, conn Connection, scope Scope, o
 		}
 		return v
 	}
+	// The issue last changed a minute ago: Jira's comments asked for
+	// beside it stand.
+	s.clock.advance(time.Minute)
 	s.measureTicks(t, []tickCost{
 		tc("detail, none stored", func(t *testing.T) { open(t) }),
 		tc("detail, verified unchanged", func(t *testing.T) { open(t) }),
@@ -227,6 +230,7 @@ func (s *fakeScenario) detailCosts(t *testing.T, conn Connection, scope Scope, o
 	s.clock.advance(time.Minute)
 	applied(t, "edit", p.Edit(t.Context(), tracker.EditInput{Issue: one, Fields: []tracker.FieldEdit{{Field: tracker.FieldTitle, Value: tracker.TypedValues("Renamed before the open")}}}))
 	tickOK(t, s.svc, scope, BoardDue{Delta: true})
+	s.clock.advance(time.Minute)
 	s.measureTicks(t, []tickCost{
 		tc("detail, the mirror already newer", func(t *testing.T) {
 			if v := open(t); v.Card.Title != "Renamed before the open" {
@@ -263,14 +267,16 @@ func TestFakeJiraRequestCosts(t *testing.T) {
 	})
 	// Jira's update time moves with its detail: a check is one card read
 	// (an issue bulk fetch, the linked issues' cards in it), and a moved
-	// card adds the detail's two reads (the issue, then its comments). A
+	// card adds the detail's two reads (the issue and its comments), with
+	// the comments read once more for a detail read as the issue changes
+	// (after a comment). A
 	// mirror card already newer, the age bound and a refresh read the
 	// detail with no check. The issue is in a sprint, whose name each view
 	// reads.
 	s.detailCosts(t, conn, scope, "10102", "10000", "10002", "10000", map[string][2]int{
 		"detail, none stored": {2, 7}, "detail, verified unchanged": {1, 7},
 		"detail, the mirror's copy": {0, 5}, "detail, verified unchanged with 3 links": {1, 7},
-		"detail, after a comment": {3, 8}, "detail, the mirror already newer": {2, 7},
+		"detail, after a comment": {4, 8}, "detail, the mirror already newer": {2, 7},
 		"detail, older than the age bound": {2, 7}, "detail, forced refresh": {2, 6},
 	})
 }

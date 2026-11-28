@@ -101,8 +101,40 @@ describe('the week', () => {
     expect(days.map((d) => d.dataset.day)).toEqual(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']);
     expect(within(days[0]).getByTestId('time-day-total')).toHaveTextContent('1h 30m');
     expect(within(days[0]).getByTestId('time-entry-description')).toHaveTextContent('Review');
-    expect(within(days[2]).getByTestId('time-day-uncounted')).toHaveTextContent('Not read yet');
+    // Once the week's read has ended without the day.
+    await vi.waitFor(() => expect(within(days[2]).getByTestId('time-day-uncounted')).toHaveTextContent('Not read yet'));
     expect(within(days[2]).queryByTestId('time-day-total')).toBeNull();
+    expect(view.getByTestId('time-week-total')).toHaveTextContent('2h, leaving out 1 day with no total');
+  });
+
+  it('says a week never read is being read, with no days or total, until its read lands', async () => {
+    const all = ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15'];
+    let land!: (v: { worklogs: WorklogView[]; unread: string[] }) => void;
+    setBindingMock('TrackerWorklogs', async () => ({ worklogs: [], unread: all }));
+    setBindingMock('RefreshTrackerWorklogs', () => new Promise((resolve) => { land = resolve; }));
+    const view = render(TimeScreen, BASE);
+    await vi.waitFor(() => expect(getBindingMock('RefreshTrackerWorklogs')!.mock.calls).toHaveLength(1));
+    expect(view.getByTestId('time-reading')).toHaveTextContent('Reading your time…');
+    expect(view.queryAllByTestId('time-day')).toHaveLength(0);
+    expect(view.queryByTestId('time-week-total')).toBeNull();
+    land({ worklogs: WEEK, unread: [] });
+    await view.findAllByTestId('time-entry');
+    expect(view.queryByTestId('time-reading')).toBeNull();
+    expect(view.getByTestId('time-week-total')).toHaveTextContent('2h');
+  });
+
+  it('says a day never read is being read while the week\'s read is out, and not read once it ends without it', async () => {
+    let land!: (v: { worklogs: WorklogView[]; unread: string[] }) => void;
+    setBindingMock('TrackerWorklogs', async () => ({ worklogs: WEEK, unread: ['2026-11-11'] }));
+    setBindingMock('RefreshTrackerWorklogs', () => new Promise((resolve) => { land = resolve; }));
+    const view = render(TimeScreen, BASE);
+    await view.findAllByTestId('time-entry');
+    const day = () => view.getAllByTestId('time-day')[2];
+    expect(within(day()).getByTestId('time-day-uncounted')).toHaveTextContent('Reading…');
+    expect(within(day()).getByTestId('time-day-empty')).toHaveTextContent('Reading…');
+    expect(view.getByTestId('time-week-total')).toHaveTextContent('2h, reading 1 day more…');
+    land({ worklogs: WEEK, unread: ['2026-11-11'] });
+    await vi.waitFor(() => expect(within(day()).getByTestId('time-day-uncounted')).toHaveTextContent('Not read yet'));
     expect(view.getByTestId('time-week-total')).toHaveTextContent('2h, leaving out 1 day with no total');
   });
 

@@ -302,9 +302,27 @@ export function timeOfflineText(computer: string): string {
   return `${computer} is not connected. Your time shows when it connects.`;
 }
 
-/** What a day without a total says in its place. */
-export function uncountedText(reason: UncountedReason): string {
-  return reason === 'unread' ? 'Not read yet' : 'Not all shown';
+/** What a day without a total says in its place; `reading` while the
+ * week's read is out, which is what reads a day never read. */
+export function uncountedText(reason: UncountedReason, reading: boolean): string {
+  if (reason === 'partial') return 'Not all shown';
+  return reading ? 'Reading…' : 'Not read yet';
+}
+
+/** Whether nothing of the week is read yet and its read is out: every
+ * day shown is one never read, with nothing logged or drafted to show. */
+export function weekLoading(shape: WeekShape, reading: boolean): boolean {
+  return reading && shape.days.every((d) => d.uncounted === 'unread' && d.entries.length === 0 && d.drafted.length === 0 && d.questions.length === 0);
+}
+
+/** What follows the week's total about the days it leaves out; empty
+ * when it counts every day. */
+export function weekTotalNote(shape: WeekShape, reading: boolean): string {
+  if (shape.uncounted === 0) return '';
+  const days = shape.uncounted === 1 ? '1 day' : `${shape.uncounted} days`;
+  const unread = shape.days.filter((d) => d.uncounted === 'unread').length;
+  if (reading && unread === shape.uncounted) return `, reading ${days} more…`;
+  return `, leaving out ${days} with no total`;
 }
 
 /** A ticket time is logged on, as a read named it. */
