@@ -824,9 +824,10 @@
         {/if}
       </section>
     {:else if pokerSupportFailure !== null}
-      <section class="flex flex-col items-start gap-1 text-sm" data-testid="ticket-poker-section">
-        <span class="px-1 font-medium text-fg">Planning poker</span>
-        <p class="px-1 text-xs text-error" role="alert" data-testid="ticket-poker-support-error">Could not find out whether this site has planning poker: {pokerSupportFailure}</p>
+      <!-- Poker is an extra of the ticket: a site that could not be asked
+           about it says so in one muted line, not as the ticket's error. -->
+      <section class="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-fg-muted" data-testid="ticket-poker-section">
+        <p class="min-w-0 wrap-anywhere" role="status" data-testid="ticket-poker-support-error">Could not find out whether this site has planning poker: {pokerSupportFailure}</p>
         <Button size="sm" variant="ghost" testId="ticket-poker-support-retry" onclick={askPokerSupport}>Retry</Button>
       </section>
     {/if}

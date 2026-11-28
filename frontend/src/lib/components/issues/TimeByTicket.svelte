@@ -88,7 +88,7 @@
           <button
             type="button"
             role="cell"
-            class="flex flex-wrap items-center justify-center gap-x-1 border-l tabular-nums text-fg hover:bg-surface-2 compact:select-none {drafted.length > 0 ? 'border-dashed border-accent/50 bg-accent/5' : 'border-border-subtle'}"
+            class="group/cell flex flex-wrap items-center justify-center gap-x-1 border-l tabular-nums text-fg hover:bg-surface-2 compact:select-none {drafted.length > 0 ? 'border-dashed border-accent/50 bg-accent/5' : 'border-border-subtle'}"
             title={entries.length === 0 && drafted.length === 0 ? 'Log time' : entries.length + drafted.length === 1 ? 'Change' : 'Entries'}
             data-testid="time-cell"
             data-day={shape.days[i].day}
@@ -98,7 +98,11 @@
             oncontextmenu={(event) => onCellMenu(t, i, event)}
           >
             {#if entries.length === 0 && drafted.length === 0}
-              <Icon icon={Plus} size={12} strokeWidth={2} class="text-fg-muted opacity-40" />
+              <!-- An empty cell shows its "+" under the pointer or the
+                   keyboard, and always where there is no hover. -->
+              <span class="inline-flex opacity-0 group-hover/cell:opacity-100 group-focus-visible/cell:opacity-100 compact:opacity-60" data-testid="time-cell-add">
+                <Icon icon={Plus} size={12} strokeWidth={2} class="text-fg-muted" />
+              </span>
             {:else}
               {#if entries.length > 0}<span>{formatTimeSpent(spent)}</span>{/if}
               {#if drafted.length > 0}<span class="text-accent" data-testid="time-cell-drafted">{entries.length > 0 ? '+' : ''}{formatTimeSpent(draftTotal(drafted))}</span>{/if}

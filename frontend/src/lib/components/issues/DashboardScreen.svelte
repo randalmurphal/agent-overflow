@@ -294,27 +294,32 @@
   {:else}
     {@const d = store.dashboard}
     <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1.5 text-[0.75rem]" data-testid="dashboard-toolbar">
-      <span class="inline-flex min-w-0" bind:this={pickerAnchor}>
-        <button
-          type="button"
-          class="inline-flex h-6 min-w-0 items-center gap-1 rounded-[var(--radius-control)] px-1.5 text-[0.8125rem] font-medium text-fg hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:h-8 compact:select-none"
-          aria-haspopup="menu"
-          aria-expanded={pickerOpen}
-          aria-label="Dashboard: {d.title}"
-          data-testid="dashboard-picker"
-          onclick={() => { pickerOpen = !pickerOpen; }}
-        >
-          <h2 class="truncate" data-testid="dashboard-title">{d.title}</h2>
-          <Icon icon={ChevronDown} size={12} strokeWidth={2} />
-        </button>
-      </span>
-      <Popover anchor={pickerAnchor} open={pickerOpen} onClose={closePicker} placement="bottom-start" ariaLabel="Dashboards">
-        <Menu ariaLabel="Dashboards" onClose={closePicker} minWidthClass="min-w-[180px]">
-          {#each listed as option (option.id)}
-            <MenuItem label={option.title} checkbox checked={option.id === d.id} testId="dashboard-pick-{option.id}" onSelect={() => { store.pick(option.id); closePicker(); }} />
-          {/each}
-        </Menu>
-      </Popover>
+      {#if listed.length > 1}
+        <span class="inline-flex min-w-0" bind:this={pickerAnchor}>
+          <button
+            type="button"
+            class="inline-flex h-6 min-w-0 items-center gap-1 rounded-[var(--radius-control)] px-1.5 text-[0.8125rem] font-medium text-fg hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:h-8 compact:select-none"
+            aria-haspopup="menu"
+            aria-expanded={pickerOpen}
+            aria-label="Dashboard: {d.title}"
+            data-testid="dashboard-picker"
+            onclick={() => { pickerOpen = !pickerOpen; }}
+          >
+            <h2 class="truncate" data-testid="dashboard-title">{d.title}</h2>
+            <Icon icon={ChevronDown} size={12} strokeWidth={2} />
+          </button>
+        </span>
+        <Popover anchor={pickerAnchor} open={pickerOpen} onClose={closePicker} placement="bottom-start" ariaLabel="Dashboards">
+          <Menu ariaLabel="Dashboards" onClose={closePicker} minWidthClass="min-w-[180px]">
+            {#each listed as option (option.id)}
+              <MenuItem label={option.title} checkbox checked={option.id === d.id} testId="dashboard-pick-{option.id}" onSelect={() => { store.pick(option.id); closePicker(); }} />
+            {/each}
+          </Menu>
+        </Popover>
+      {:else}
+        <!-- One dashboard is a title: a menu of one choice picks nothing. -->
+        <h2 class="min-w-0 truncate px-1.5 text-[0.8125rem] font-medium text-fg" data-testid="dashboard-title">{d.title}</h2>
+      {/if}
       <span class="inline-flex" bind:this={rangeAnchor}>
         <button
           type="button"

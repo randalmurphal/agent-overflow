@@ -400,6 +400,7 @@
                 open={item.row.card.id === openIssue}
                 carried={carrying?.row.card.id === item.row.card.id}
                 editing={editing?.issue === item.row.card.id ? editing.field : null}
+                words={filter.words}
                 onOpen={onOpenCard}
                 onMenu={onRowMenu}
                 onEdit={onEditRow}

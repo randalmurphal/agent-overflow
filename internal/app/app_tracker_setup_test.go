@@ -76,7 +76,7 @@ func TestATrackerSetupReachesItsClient(t *testing.T) {
 	f := newTrackerBoardFixture(t)
 	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
 	sub := f.subscribe(t, ctx)
-	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	sprint := []trackerapp.Section{{Kind: trackerapp.SectionSprint, Sprint: "1"}}
 	before, err := f.a.TrackerBoard(ctx, sub.ID, sprint)
 	if err != nil || before.Sprints[0].Total.Rows != 2 || before.Groups != "" {

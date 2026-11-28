@@ -14,6 +14,7 @@
   import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
   import CardEditor from './CardEditor.svelte';
   import CardMarks from './CardMarks.svelte';
+  import MatchText from './MatchText.svelte';
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -41,12 +42,14 @@
     carried: boolean;
     /** The field whose editor is open on this row; null for none. */
     editing: CardEditField | null;
+    /** The search's words, marked in the title and the key. */
+    words: readonly string[];
     onOpen: (row: RowView, ownPane: boolean) => void;
     onMenu: (row: RowView, event: MouseEvent) => void;
     onEdit: (row: RowView, field: CardEditField | null) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, open, carried, editing, onOpen, onMenu, onEdit }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, typed, compact, open, carried, editing, words, onOpen, onMenu, onEdit }: Props = $props();
 
   const card = $derived(row.card);
   const ticketKey = $derived(trackerTicketKey({ backend: boardRef.backend, connection: boardRef.connection, issue: card.id }));
@@ -105,7 +108,7 @@
   {#if compact}
     <div class="flex flex-col gap-1 py-2">
       <div class="flex min-w-0 items-start gap-2">
-        <span class="min-w-0 flex-1 leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title">{card.title}</span>
+        <span class="min-w-0 flex-1 leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title"><MatchText text={card.title} {words} /></span>
         <button
           type="button"
           class="relative z-[1] -my-1 inline-flex shrink-0 items-center justify-center rounded-[var(--radius-control)] text-fg-muted compact:min-h-9 compact:min-w-9 compact:select-none"
@@ -117,7 +120,7 @@
       </div>
       <div class="flex min-w-0 items-center gap-1.5 text-[0.75rem] text-fg-muted">
         <CardMarks {row} fields={['type']} {hidden} {unit} {typed} editable={false} {writes} bind:els={markEls} onEdit={() => {}} />
-        {#if !hidden.has('key')}<span class="shrink-0 tabular-nums" data-testid="issues-card-key">{card.key}</span>{/if}
+        {#if !hidden.has('key')}<span class="shrink-0 tabular-nums" data-testid="issues-card-key"><MatchText text={card.key} {words} /></span>{/if}
         {@render parent()}
         <span class="flex-1"></span>
         <CardMarks {row} fields={['priority', 'points', 'assignee']} {hidden} {unit} {typed} editable={false} {writes} bind:els={markEls} onEdit={() => {}} />
@@ -127,8 +130,8 @@
     <div class="flex h-9 min-w-0 items-center gap-2 text-[0.75rem] text-fg-muted">
       <StatusMark group={mark} />
       <CardMarks {row} fields={['type']} {hidden} {unit} {typed} editable {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />
-      {#if !hidden.has('key')}<span class="w-16 shrink-0 truncate tabular-nums" data-testid="issues-card-key">{card.key}</span>{/if}
-      <span class="min-w-0 flex-1 truncate text-sm text-fg" title={card.title} data-testid="issues-card-title">{card.title}</span>
+      {#if !hidden.has('key')}<span class="w-16 shrink-0 truncate tabular-nums" data-testid="issues-card-key"><MatchText text={card.key} {words} /></span>{/if}
+      <span class="min-w-0 flex-1 truncate text-sm text-fg" title={card.title} data-testid="issues-card-title"><MatchText text={card.title} {words} /></span>
       {#if card.labels?.length && !hidden.has('labels')}
         <span class="flex shrink-0 gap-1" data-testid="issues-card-labels">
           {#each card.labels.slice(0, 2) as label (label.id)}

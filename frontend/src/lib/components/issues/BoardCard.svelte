@@ -20,6 +20,7 @@
   // card, as on the ticket screen, which shows the same write.
   import CardEditor from './CardEditor.svelte';
   import CardMarks from './CardMarks.svelte';
+  import MatchText from './MatchText.svelte';
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
@@ -52,6 +53,8 @@
     carried: boolean;
     /** The field whose editor is open on this card; null for none. */
     editing: CardEditField | null;
+    /** The search's words, marked in the title and the key. */
+    words: readonly string[];
     /** Opens its ticket: over or beside the board, or in its own pane. */
     onOpen: (row: RowView, ownPane: boolean) => void;
     onMenu: (row: RowView, event: MouseEvent) => void;
@@ -60,7 +63,7 @@
     onMove: (row: RowView, anchor: HTMLElement) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, now, open, carried, editing, onOpen, onMenu, onEdit, onMove }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, typed, compact, now, open, carried, editing, words, onOpen, onMenu, onEdit, onMove }: Props = $props();
 
   const card = $derived(row.card);
   // The ticket's writes, one read for every target the card draws; under
@@ -123,7 +126,7 @@
   {#if parentText && !hidden.has('parent')}
     <span class="max-w-full self-start truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent">{parentText}</span>
   {/if}
-  <span class="leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title">{card.title}</span>
+  <span class="leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title"><MatchText text={card.title} {words} /></span>
   {#if card.labels?.length && !hidden.has('labels')}
     <div class="flex flex-wrap gap-1" data-testid="issues-card-labels">
       {#each card.labels as label (label.id)}
@@ -145,7 +148,7 @@
     {/if}
     <CardMarks {row} fields={['type', 'priority']} {hidden} {unit} {typed} editable={marks} {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />
     {#if !hidden.has('key')}
-      <span class="truncate tabular-nums" data-testid="issues-card-key">{card.key}</span>
+      <span class="truncate tabular-nums" data-testid="issues-card-key"><MatchText text={card.key} {words} /></span>
     {/if}
     <span class="flex-1"></span>
     <CardMarks {row} fields={['points', 'assignee']} {hidden} {unit} {typed} editable={marks} {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />

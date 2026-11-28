@@ -469,6 +469,7 @@
           count={counts[picked]}
           {filtered}
           {firstRead}
+          words={filter.words}
           {unit}
           {hidden}
           {now}
@@ -505,6 +506,7 @@
           count={counts[i]}
           {filtered}
           {firstRead}
+          words={filter.words}
           {unit}
           {hidden}
           {now}

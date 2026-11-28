@@ -217,7 +217,7 @@ func runEveryMirrorAccessor(t *testing.T, s *Store, jira TrackerConnection, root
 		func() error { _, err := s.MirrorForgeFailures(root); return err },
 		func() error { _, _, err := s.GetMirrorSync(root, "10", testNow); return err },
 		func() error { _, _, err := s.GetMirrorSync(root, "", testNow); return err },
-		func() error { _, _, err := s.ListMirrorHistoryDue(root, testNow); return err },
+		func() error { _, _, err := s.ListMirrorHistoryDue(root, testNow, ""); return err },
 		func() error {
 			_, _, err := s.ListMirrorActsDue(root, []MirrorActsBoard{{BoardID: "10"}, {BoardID: "11"}}, 0, testNow)
 			return err

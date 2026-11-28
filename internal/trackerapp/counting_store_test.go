@@ -120,9 +120,9 @@ func (c *countingStore) ReplaceMirrorHistories(root, sweep int64, hs []store.Mir
 	return c.Store.ReplaceMirrorHistories(root, sweep, hs, catalog, read)
 }
 
-func (c *countingStore) ListMirrorHistoryDue(root int64, now int64, first ...string) ([]store.MirrorHistoryDue, bool, error) {
+func (c *countingStore) ListMirrorHistoryDue(root int64, now int64, board string, first ...string) ([]store.MirrorHistoryDue, bool, error) {
 	c.count("ListMirrorHistoryDue")
-	return c.Store.ListMirrorHistoryDue(root, now, first...)
+	return c.Store.ListMirrorHistoryDue(root, now, board, first...)
 }
 
 func (c *countingStore) StoreMirrorTickets(root, sweep int64, tickets []store.MirrorTicket, catalog store.MirrorCatalog, opened, read store.MirrorRead) (store.MirrorTicketsWrite, error) {

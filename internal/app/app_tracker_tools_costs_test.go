@@ -66,7 +66,7 @@ func readBoard(t *testing.T, f *trackerBoardFixture, connection, board string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.boardEvent(t, "for the board's first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	f.boardEvent(t, "for the board's first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	state.RunCleanups()
 }
 

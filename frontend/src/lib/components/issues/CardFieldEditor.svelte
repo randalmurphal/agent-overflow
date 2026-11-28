@@ -37,7 +37,9 @@
 {#if editor?.kind === 'pick'}
   <TicketPicker {anchor} open {label} load={editor.load} checked={editor.checked} clearLabel={editor.clearLabel} multi={editor.multi} onPick={editor.onPick} {onClose} />
 {:else if editor?.kind === 'type'}
-  <Popover {anchor} open {onClose} placement="bottom-start" ariaLabel={label} panel>
+  <!-- The typed value's mark ends a card or a row: the box ends where
+       the mark does, so it opens over its own card. -->
+  <Popover {anchor} open {onClose} placement="bottom-end" ariaLabel={label} panel>
     <div class="flex w-48 flex-col gap-1 p-1.5" data-testid="issues-card-typed">
       <TicketTypedValue {label} input={editor.input} text={editor.text} onSave={editor.onSave} onDone={onClose} bind:invalid />
       {#if invalid}

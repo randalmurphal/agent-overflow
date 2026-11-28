@@ -479,6 +479,50 @@ export function cardMatches(card: CardView, filter: CardFilter): boolean {
   return filter.words.every((w) => text.includes(w));
 }
 
+/** A piece of a text a search matched in: `hit` for a part a word of the
+ * search is found in. */
+export interface MatchPart {
+  readonly text: string;
+  readonly hit: boolean;
+}
+
+/** `text` in parts, those a word of `words` (lower case, as a filter
+ * holds them) is found in marked, as `cardMatches` finds them: anywhere,
+ * whatever the case. Words that overlap mark one part. A text whose lower
+ * case has another length is not marked: its places would not line up. */
+export function matchParts(text: string, words: readonly string[]): readonly MatchPart[] {
+  const lower = text.toLowerCase();
+  if (words.length === 0 || lower.length !== text.length) return [{ text, hit: false }];
+  const spans: [number, number][] = [];
+  for (const w of words) {
+    if (!w) continue;
+    for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + w.length)) spans.push([at, at + w.length]);
+  }
+  if (spans.length === 0) return [{ text, hit: false }];
+  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const parts: MatchPart[] = [];
+  let end = 0;
+  let from = spans[0][0];
+  let to = spans[0][1];
+  const close = () => {
+    if (from > end) parts.push({ text: text.slice(end, from), hit: false });
+    parts.push({ text: text.slice(from, to), hit: true });
+    end = to;
+  };
+  for (const [a, b] of spans.slice(1)) {
+    if (a <= to) {
+      to = Math.max(to, b);
+    } else {
+      close();
+      from = a;
+      to = b;
+    }
+  }
+  close();
+  if (end < text.length) parts.push({ text: text.slice(end), hit: false });
+  return parts;
+}
+
 /** A column's cards as the Board screen shows them: those that pass the
  * filter, and how many of them a total counts (`counts`). */
 export interface ShownColumn {

@@ -14,7 +14,7 @@ import (
 // due are the issues whose history is due, the first page.
 func (m *mirrorFixture) due() []string {
 	m.t.Helper()
-	due, _, err := m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli())
+	due, _, err := m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli(), "")
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -23,6 +23,37 @@ func (m *mirrorFixture) due() []string {
 		out[i] = d.IssueID
 	}
 	return out
+}
+
+// A board's tick reads the history of the issues in its active sprints
+// first, the cards its screen shows, whatever their place in the rule's
+// order: its first read names them ahead of the other due issues.
+func TestHistoryOfABoardReadsItsActiveSprintFirst(t *testing.T) {
+	t.Parallel()
+	m := newMirrorFixture(t)
+	var rows []tracker.Row
+	for i := range historyBatch + 5 {
+		rows = append(rows, row(fmt.Sprintf("1%04d", i), 1_799_000_000_000, fmt.Sprintf("a%04d", i)))
+	}
+	for _, id := range []string{"20001", "20002"} {
+		in := row(id, 1_799_000_000_000, "b"+id)
+		in.Card.Sprints = []tracker.SprintID{"1"}
+		rows = append(rows, in)
+	}
+	m.p.changedRows = pagedDelta(t, rows)
+	must[Outcome](t)(m.svc.tickDelta(t.Context(), m.scope(), Background))
+	var asked [][]tracker.IssueID
+	m.p.history = func(q tracker.HistoryQuery) (tracker.History, error) {
+		asked = append(asked, q.Issues)
+		return tracker.History{}, nil
+	}
+	if out := must[Outcome](t)(m.svc.tickHistory(t.Context(), m.scope(), Background)); out.Failure != nil {
+		t.Fatalf("history %+v", out)
+	}
+	if len(asked) != 2 || len(asked[0]) != historyBatch || !slices.Equal(asked[0][:3], ids("20001", "20002", "10000")) ||
+		slices.Contains(asked[1], tracker.IssueID("20001")) {
+		t.Fatalf("the board's history reads asked for %d reads, the first from %v; want the sprint's issues first, once", len(asked), asked[0][:3])
+	}
 }
 
 func TestHistoryReadsDueIssuesWithTheirBoards(t *testing.T) {

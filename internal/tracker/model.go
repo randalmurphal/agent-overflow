@@ -328,7 +328,8 @@ type Move struct {
 
 // Event is one recorded change of an issue as the ticket's history shows
 // it: who changed which field when, from what to what, as a person reads
-// it.
+// it. A change of the labels names those taken off in From and those put
+// on in To.
 type Event struct {
 	At     time.Time
 	Author UserID // empty for a change the tracker made itself

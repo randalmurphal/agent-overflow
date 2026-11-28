@@ -564,3 +564,61 @@ func TestBoardHandlesAreUntiedByEveryRemoval(t *testing.T) {
 		}
 	})
 }
+
+// The walk of a board never read asks for the front page, and a front
+// page is told as soon as it is stored: the board's subscribers are sent
+// its structure and those rows while the tick reads on, and the tick's
+// own event after. A board read before asks for none.
+func TestAFrontPageIsToldAheadOfTheWalk(t *testing.T) {
+	t.Parallel()
+	m := newMirrorFixtureWith(t, Cadence{Delta: time.Hour})
+	rows := []tracker.Row{row("10001", 1_799_000_000_000, "a"), row("10002", 1_799_000_000_001, "b")}
+	m.tracks(rows)
+	start, end := cursorAfter("start"), cursorAfter("end")
+	var mu sync.Mutex
+	var fronts []bool
+	walk := make(chan struct{})
+	release := sync.OnceFunc(func() { close(walk) })
+	t.Cleanup(release)
+	m.p.set(func(p *scripted) {
+		p.changedRows = func(q tracker.DeltaQuery) (tracker.RowPage, error) {
+			mu.Lock()
+			fronts = append(fronts, q.Front)
+			mu.Unlock()
+			catalog := tracker.Catalog{Users: []tracker.User{user1}}
+			switch {
+			case q.From == nil && q.Front:
+				return tracker.RowPage{Rows: rows[:1], Next: start, More: true, Front: true, Catalog: catalog}, nil
+			case bytes.Equal(q.From, end):
+				return tracker.RowPage{Next: end}, nil
+			}
+			<-walk
+			return tracker.RowPage{Rows: rows, Next: end, Catalog: catalog}, nil
+		}
+	})
+	sub := m.subscribe(t, testBoard)
+	if sub.Loaded {
+		t.Fatal("the board was read before its first tick")
+	}
+	// The walk's page is held: the front page's event has arrived.
+	front := m.events.boardEvents(t, 1)[0]
+	if !front.ReadAgain || !slices.Equal(front.Changed, ids("10001")) || front.Sync.ReadAt != 0 || front.Sync.Failure != nil {
+		t.Fatalf("the front page's event %+v; want the structure and its row, no read recorded", front)
+	}
+	view := must[BoardView](t)(m.svc.Board(m.scope(), StatusGroups{}, []Section{{Kind: SectionBacklog}}))
+	if !hasRow(&view, "10001") || hasRow(&view, "10002") || view.Sync.ReadAt != 0 {
+		t.Fatalf("the board while its walk is out: %+v", view)
+	}
+	release()
+	last := m.events.boardEvents(t, 2)[1]
+	if last.Seq <= front.Seq || !slices.Contains(last.Changed, tracker.IssueID("10002")) || last.Sync.ReadAt == 0 {
+		t.Fatalf("the tick's event %+v after the front page's %d", last, front.Seq)
+	}
+	// The board is read: its next walk asks for no front page.
+	must[Outcome](t)(m.svc.tickDelta(t.Context(), m.scope(), Background))
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(fronts, []bool{true, true, false}) {
+		t.Fatalf("the walks asked for a front page %v; want only the first walk's two pages to", fronts)
+	}
+}

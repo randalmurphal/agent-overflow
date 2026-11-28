@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -432,7 +433,8 @@ func attachmentOf(a jira.Attachment, cat *catalog) tracker.Attachment {
 	return out
 }
 
-// events is a changelog as history events, oldest first.
+// events is a changelog as history events, oldest first. A change of
+// the labels names those taken off and those put on (labelsChanged).
 func events(log jira.Changelog, cat *catalog) []tracker.Event {
 	var out []tracker.Event
 	for _, e := range log.Entries {
@@ -442,10 +444,37 @@ func events(log jira.Changelog, cat *catalog) []tracker.Event {
 			cat.user(e.Author)
 		}
 		for _, it := range e.Items {
-			out = append(out, tracker.Event{At: e.Created, Author: author, Field: it.Field, From: it.FromText, To: it.ToText})
+			from, to := it.FromText, it.ToText
+			if it.FieldID == labelsField {
+				from, to = labelsChanged(from, to)
+			}
+			out = append(out, tracker.Event{At: e.Created, Author: author, Field: it.Field, From: from, To: to})
 		}
 	}
 	return out
+}
+
+// labelsField is the ID of Jira's labels field.
+const labelsField = "labels"
+
+// labelsChanged is a labels change as an event says it (tracker.Event):
+// the labels taken off and those put on, each list in the order Jira
+// gave, joined by ", ". Jira's changelog holds the whole set before and
+// after, the labels separated by spaces (observed on Jira Cloud, not
+// documented by Atlassian; a label holds no space), so a set of ten with
+// one added read as twenty labels.
+func labelsChanged(from, to string) (removed, added string) {
+	before, after := strings.Fields(from), strings.Fields(to)
+	only := func(of, not []string) string {
+		var out []string
+		for _, l := range of {
+			if !slices.Contains(not, l) {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	return only(before, after), only(after, before)
 }
 
 // latestStatusChange is the latest change of the status field in log,

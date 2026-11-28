@@ -73,6 +73,8 @@
     carriedIssue: string | null;
     /** The card whose field editor is open, and the field. */
     editing: { readonly issue: string; readonly field: CardEditField } | null;
+    /** The search's words, which the cards mark. */
+    words: readonly string[];
     /** What the column says while a card is carried over it; null for
      * nothing. */
     dropNote: string | null;
@@ -87,7 +89,7 @@
 
   let {
     column, list, rows, count, filtered, firstRead, unit, hidden, now, paging, failed, onNearEnd, shown, wide = false, openIssue,
-    boardRef, regroups, typed, compact, carriedIssue, editing, dropNote, slot, onOpenCard, onCardMenu, onEditCard, onMoveCard,
+    boardRef, regroups, typed, compact, carriedIssue, editing, words, dropNote, slot, onOpenCard, onCardMenu, onEditCard, onMoveCard,
   }: Props = $props();
 
   const estimate: RowEstimate = { at: () => CARD_ESTIMATE_PX, isExact: () => false };
@@ -225,6 +227,7 @@
             open={row.card.id === openIssue}
             carried={row.card.id === carriedIssue}
             editing={editing?.issue === row.card.id ? editing.field : null}
+            {words}
             onOpen={onOpenCard}
             onMenu={onCardMenu}
             onEdit={onEditCard}

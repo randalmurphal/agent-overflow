@@ -35,18 +35,21 @@ const (
 // by a write that did, so the next tick's listing reaches the issues
 // behind them. The issues of first that are due are listed before the
 // others (the shown tickets' issues whose status times no final read
-// decided, roundHistory).
-func (r *run) history(first ...string) (UnitResult, error) {
+// decided, roundHistory), then those in the active sprints of board, the
+// board a tick is for ("" for none): the cards its screen shows have
+// their status times decided before the rest of a board read for the
+// first time.
+func (r *run) history(board tracker.BoardID, first ...string) (UnitResult, error) {
 	var log changeLog
-	more, err := r.historyReads(&log, first)
+	more, err := r.historyReads(&log, board, first)
 	return UnitResult{Changes: log.changes(), More: more}, err
 }
 
 // historyReads makes the reads of the history unit, first's due issues
-// first, adding what each stored to log, and reports whether due issues
-// are left.
-func (r *run) historyReads(log *changeLog, first []string) (more bool, _ error) {
-	due, more, err := r.s.store.ListMirrorHistoryDue(r.root, r.steadyAt(), first...)
+// first, then those of board's active sprints, adding what each stored to
+// log, and reports whether due issues are left.
+func (r *run) historyReads(log *changeLog, board tracker.BoardID, first []string) (more bool, _ error) {
+	due, more, err := r.s.store.ListMirrorHistoryDue(r.root, r.steadyAt(), string(board), first...)
 	if err != nil {
 		return false, fmt.Errorf("trackerapp: list the issues whose history is due: %w", err)
 	}

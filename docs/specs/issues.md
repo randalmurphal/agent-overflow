@@ -263,10 +263,12 @@ Widths are CSS pixels of the pane, not the window.
   on its own. While the board's computer is not connected, the pane says so
   and shows the board when it connects. While the computer reads a board
   for the first time the pane says "Reading this board for the first
-  time. It appears here once it is read."; a board that shows before that
-  read has finished says "Reading this board for the first time. Tickets
-  show as they are read." above it, and an empty column says "Reading…".
-  A failure of that read shows in place of either.
+  time. It appears here once it is read."; a Jira board that plans
+  sprints shows with the cards of its open sprints as soon as they are
+  read, ahead of the rest. A board that shows before that read has
+  finished says "Reading this board for the first time. Tickets show as
+  they are read." above it, and an empty column says "Reading…". A
+  failure of that read shows in place of either.
   Each open pane keeps its board and Only mine; a pick and Only mine are
   what the next pane opens with. A board that ended because its connection
   was turned off opens again once the connection is turned back on. A board
@@ -345,7 +347,8 @@ the dashboards, or ask the agent, whose proposal Keep pins while the row
 has room); a board that pins nothing shows Add a tile and reads nothing
 for the row until it is pressed. A sprint on the board is read whole, and while Only mine,
 Search or a tile's filter is on every column is read whole, so a board of thousands of
-cards holds them all. A card's state line shows days in the status but not a
+cards holds them all. A card and a Backlog row mark the words Search
+found in their title and key. A card's state line shows days in the status but not a
 running thread or what blocks it; its parent shows as a chip but is not
 known to be an epic; its type and priority marks are picked by name, not
 the tracker's icons; its assignee shows as initials, not the tracker's
@@ -451,10 +454,12 @@ typed values is shown, not edited); each long text field as a
 section that folds and is edited as Markdown, an image or attachment in
 its text shown as that attachment (an image up to 16 MB in place while
 it is near the view, any other file with its size and Save), else as a
-chip naming the file;
+chip naming the file, and a person its text names (`@[Name]` as the
+tracker's text reaches the app) as a chip reading `@Name`;
 comments in either order
 with the control and the comment box, edited, deleted and copied from a
-comment's menu; history; linked tickets grouped by relation, each
+comment's menu; history, a change of the labels naming those taken off
+and those put on; linked tickets grouped by relation, each
 opening in the ticket's place, added through a form that finds the other
 ticket by key or words, and keeps the relation picked when its list is
 read again or says it is no longer offered, and removed from their row; attachments, attached
@@ -642,7 +647,8 @@ sidebar and the thread header, on desktop and on a phone.
 
 ### Dashboards
 
-Status: built: Overview, the dashboards a project keeps and the picker,
+Status: built: Overview, the dashboards a project keeps and the picker
+(a title alone while the board has one dashboard),
 Team or Mine, the range, Ask your agent, edit mode, which removes
 widgets and removes the dashboard with its last one (there is no
 Delete), and the widget an agent proposes, which the person keeps or

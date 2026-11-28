@@ -18,6 +18,7 @@ import {
   appendPage,
   applyBoardPatch,
   cardMatches,
+  matchParts,
   filtering,
   cardURL,
   columnWith,
@@ -210,6 +211,17 @@ describe('Only mine and Search', () => {
     expect(cardMatches(card, { mine: null, words: searchWords('  EXPORT   reliability ') })).toBe(true);
     expect(cardMatches(card, { mine: null, words: searchWords('web-1 bug user') })).toBe(true);
     expect(cardMatches(card, { mine: null, words: searchWords('export missing') })).toBe(false);
+  });
+
+  it('marks in a text the parts a search word is found in, overlapping words as one part', () => {
+    const texts = (text: string, words: string[]) => matchParts(text, words).map((p) => (p.hit ? `[${p.text}]` : p.text)).join('');
+    expect(texts('Export reliability', [])).toBe('Export reliability');
+    expect(texts('Export reliability', ['port', 'rel'])).toBe('Ex[port] [rel]iability');
+    expect(texts('Export export', ['export'])).toBe('[Export] [export]');
+    expect(texts('reliability', ['relia', 'liab', 'ty'])).toBe('[reliab]ili[ty]');
+    expect(texts('Export', ['none'])).toBe('Export');
+    // A text whose lower case is longer is left as it is.
+    expect(texts('İstanbul', ['i'])).toBe('İstanbul');
   });
 
   it("keeps only a tile's tickets while a tile filters the board, with Only mine and Search on top", () => {

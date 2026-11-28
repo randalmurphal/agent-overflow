@@ -22,6 +22,12 @@ type DeltaQuery struct {
 	// Start is where a walk with no cursor begins: the rows of issues
 	// updated at or after it. Ignored when From is set.
 	Start time.Time
+	// Front asks a walk with no cursor to open with the rows a person
+	// sees first on the board, in a page of their own ahead of the walk
+	// (RowPage). The caller sets it for a board it holds no rows of. A
+	// provider or a board with no such page starts the walk. Ignored when
+	// From is set.
+	Front bool
 }
 
 // DeltaOverlap bounds how late a tracker may first show an update: a
@@ -57,11 +63,15 @@ func DeltaResume(newest, walkStart time.Time) (restart time.Time, exact bool) {
 // page delivered, within DeltaOverlap of a change; a walk of a board
 // nobody changed since delivers none. Next is the cursor to store with the
 // page; More reports that another page follows now, and when it is false
-// Next is where the next tick's walk starts.
+// Next is where the next tick's walk starts. Front marks the page a
+// DeltaQuery's Front opened a walk with: its rows are in the board's own
+// order, each as its issue is now, and the walk that follows delivers
+// them again when its window holds them.
 type RowPage struct {
-	Rows []Row
-	Next Cursor
-	More bool
+	Rows  []Row
+	Next  Cursor
+	More  bool
+	Front bool
 	Catalog
 }
 

@@ -263,6 +263,12 @@ Other:
   and `aggregateprogress` (type `progress`, whose issue value is an
   object of counts with no name), and the epic link as a custom field of
   type `com.pyxis.greenhopper.jira:gh-epic-link`, schema type `any`.
+- Measured the same day, read-only: the board issue list of a scrum
+  board takes `jql=sprint in openSprints()` with no `ORDER BY` and
+  answers 200 with the issues of the board's open sprints, `isLast`
+  true and no page token when they fit the page, in 0.6 to 0.9 s where a
+  page of 500 of the same board's issues took 1.0 to 2.3 s. It takes the
+  clause joined to a time clause with `AND` too.
 - Measured on 2026-11-19, read-only: `GET /rest/api/3/issue/{A}/comment/{id}`
   and `GET /rest/api/3/issue/{A}/worklog/{id}` return the record when it
   is A's and answer not found when it is another issue's. Whether the
