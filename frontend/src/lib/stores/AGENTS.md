@@ -75,7 +75,8 @@ pane's slot to the thread; do not pass `getFocusedPaneOrNull() ?? ensureMainPane
 target, which bypasses it. A tool's open that answers after an await goes
 through `mountThreadForToolPane` with the tool pane, or null once the
 surface that asked is gone, so it never lands in a pane that gained focus
-meanwhile.
+meanwhile. The Pull requests page keeps its pane: a thread it opens goes
+through `openThreadBesidePane`, a new pane right of the page.
 
 ## Events and convergence
 

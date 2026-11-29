@@ -1,14 +1,15 @@
 // "Open with agent" on the page's selected PR (docs/specs/pull-requests.md,
 // "The page"): the threads already on it, a new thread in a linked
 // worktree on its head, the project's threads, and sending the pinned
-// review's drafts to one of them. Every call is pinned to the computer
-// the page lists.
+// review's drafts to one of them. A thread it opens goes in a new pane
+// beside the page, which stays. Every call is pinned to the computer the
+// page lists.
 
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { GetThread, ListThreadsOnPR, OpenPRThread } from './bindings';
 import type { PRThread } from './bindings';
-import { mountThreadForToolPane, syncThreadReply } from './panes.svelte';
+import { openThreadBesidePane, syncThreadReply } from './panes.svelte';
 import { listedPR, onPullsPageDetached, pullsPageAttachment, pullsPageBackend, selectedPR, type PullsSelection } from './pullsPage.svelte';
 import { currentPinnedReviewState, reviewSubjectForPR } from './reviewPanePinned.svelte';
 import { revealProject } from './sidebarEntryContinuity.svelte';
@@ -114,10 +115,10 @@ export function threadsOnPRError(paneId: string, key?: string): string | null {
 }
 
 /**
- * The thread whose worktree already has the selected PR's head branch
- * checked out: git refuses a second worktree on it, so "New thread on
- * BRANCH" names this thread instead. A fork's head is the local pr/N
- * branch the backend fetches, which it refuses on its own terms.
+ * The thread already on the selected PR's head branch: "New thread on
+ * BRANCH" names this thread instead of starting a second one in its
+ * checkout. A fork's head, the local pr/N branch the backend fetches, is
+ * not matched: a new thread on it joins the checkout that has pr/N.
  */
 export function newThreadCheckedOutBy(paneId: string, key?: string): AgentThreadChoice | null {
   const held = heldThreads(paneId, key);
@@ -139,24 +140,16 @@ export function prThreadSeed(selection: PullsSelection): string {
   return `Reviewing ${pullNumberLabel(selection.pr.forge, selection.pr.number)}: ${selection.row.title}\n${selection.row.url}`;
 }
 
-// Mounts a thread the page asked for in the page's slot while the page
-// that asked is still attached (`attachment`, taken before the await), else
-// in a new pane: never in a pane that gained focus while the call waited.
-function mountForPage(thread: Thread, paneId: string, attachment: number | null): Promise<unknown> {
-  const pageThere = attachment !== null && pullsPageAttachment(paneId) === attachment;
-  return mountThreadForToolPane(thread, pageThere ? paneId : null);
-}
-
 /**
- * Opens a thread in a linked worktree on the head of the PR (`key`, else
- * the selected one) with the PR recorded for it, seeds its draft, and
- * mounts it where the page is (the tool pane's slot goes to the thread). A failure after the thread
- * exists removes it and its worktree. Answers whether the thread opened.
+ * Opens a thread on the head of the PR (`key`, else the selected one), in
+ * the checkout that already has its branch or else a new linked worktree,
+ * with the PR recorded for it, seeds its draft, and opens it in a new pane
+ * beside the page. A failure after the thread exists removes it and a
+ * worktree the call cut. Answers whether the thread opened.
  */
 export async function openPRThread(paneId: string, key?: string): Promise<boolean> {
   const selection = targetPR(paneId, key);
   if (!selection) return false;
-  const attachment = pullsPageAttachment(paneId);
   const { backend, pr, row } = selection;
   const label = pullNumberLabel(pr.forge, pr.number);
   const mark = threadRowFrameMark();
@@ -176,7 +169,7 @@ export async function openPRThread(paneId: string, key?: string): Promise<boolea
     let thread = (await withBackendTarget(backend, () => GetThread(opened.threadId))) as Thread;
     thread = prependThreadReply(thread, mark);
     if (thread.projectId) revealProject(thread.projectId);
-    await mountForPage(thread, paneId, attachment);
+    await openThreadBesidePane(thread, paneId);
     return true;
   } catch (err) {
     addErrorToast(`Could not open a thread on ${label}: ${errString(err)}`, err);
@@ -184,15 +177,14 @@ export async function openPRThread(paneId: string, key?: string): Promise<boolea
   }
 }
 
-/** Mounts a thread already on the PR where the page is. */
+/** Opens a thread already on the PR in a new pane beside the page. */
 export async function openThread(paneId: string, threadId: string): Promise<boolean> {
   const backend = pullsPageBackend(paneId);
-  const attachment = pullsPageAttachment(paneId);
   try {
     const listed = getThreads().find((thread) => thread.id === threadId);
     const thread = listed ?? (backend === null ? null : ((await withBackendTarget(backend, () => GetThread(threadId))) as Thread));
     if (!thread) return false;
-    await mountForPage(thread, paneId, attachment);
+    await openThreadBesidePane(thread, paneId);
     return true;
   } catch (err) {
     addErrorToast(`Could not open the thread: ${errString(err)}`, err);

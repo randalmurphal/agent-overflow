@@ -19,8 +19,10 @@
 // the forge refuses fails alone with its sentence, Details and a Retry; a
 // row's menu acts on its MR without opening it; Open with agent starts a
 // thread in a worktree with the MR's branch checked out at its head and
-// the seeded draft, and afterwards lists it on the MR and refuses a second
-// worktree; the Pipelines tab lists the repositories' pipelines with their
+// the seeded draft, in a new pane right of the page, which keeps its own,
+// and afterwards lists it on the MR and names it in place of a second
+// thread; when a worktree made outside the app already has the branch, the
+// thread runs in that worktree and none is added; the Pipelines tab lists the repositories' pipelines with their
 // refs, filters by ref kind, project and status (the last two survive a
 // reload), and opens a GitLab and a GitHub pipeline's stages and a job's
 // log beside the list (on compact the header's Back is the only Back and
@@ -28,6 +30,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 
@@ -42,7 +45,7 @@ import {
   seedForge,
   type ForgeRepo,
 } from './forge-helpers.js';
-import { harnessGit } from './worktree-removal-helpers.js';
+import { errorToasts, harnessGit } from './worktree-removal-helpers.js';
 import { screenshot, screenshotsOn } from '../src/screenshot.js';
 
 export interface PullsSurface {
@@ -370,7 +373,8 @@ export function registerPullsPageFlow({ compact }: PullsSurface): void {
       await expect(rowMenuPopover).toHaveCount(0);
 
       // Open with agent on !101: a thread in a linked worktree on its
-      // branch, with the seeded draft, takes the page's slot.
+      // branch, with the seeded draft, opens in a new pane right of the
+      // page, which keeps its own.
       await row(page, 101).getByRole('button').first().click();
       await expect(page.getByTestId('review-pane')).toBeVisible();
       await page.getByTestId('pulls-open-with-agent').click();
@@ -381,7 +385,13 @@ export function registerPullsPageFlow({ compact }: PullsSurface): void {
       await menu.getByTestId('open-with-agent-new-thread').click();
       const input = page.getByRole('textbox', { name: 'Message Input', exact: true });
       await expect(input).toHaveValue(/^Reviewing !101: Queue: retry a failed delivery once\n/, { timeout: 30_000 });
-      await expect(page.getByTestId('pulls-pane')).toHaveCount(0);
+      await expect(page.getByTestId('pulls-pane')).toHaveCount(1);
+      if (!compact) await expect(page.getByTestId('pulls-pane')).toBeVisible();
+      const strip = await page.locator('[data-pane-id]').evaluateAll((panes) => panes.map((pane) => {
+        if (pane.querySelector('[data-testid="pulls-pane"]')) return 'pulls';
+        return pane.querySelector('[aria-label="Message Input"]') ? 'thread' : 'other';
+      }));
+      expect(strip.slice(strip.indexOf('pulls'), strip.indexOf('pulls') + 2)).toEqual(['pulls', 'thread']);
       // The thread's linked worktree has the MR's branch checked out at its head.
       const threads = await harness.rpc<Array<{ projectId: string; worktreePath?: string }>>('HarnessListThreadRows');
       const worktrees = threads.filter((thread) => thread.worktreePath).map((thread) => thread.worktreePath!);
@@ -407,15 +417,60 @@ export function registerPullsPageFlow({ compact }: PullsSurface): void {
         await expect(page.getByTestId('chat-header-pr-badge')).toBeVisible({ timeout: 30_000 });
       }
 
-      // Back on the page, the MR lists the thread and refuses a second worktree.
+      // Back on the page, which kept the MR open: it lists the thread and
+      // names it in place of a second one.
       if (compact) await page.getByTestId('compact-back').click();
       await page.getByTestId('sidebar-tool-pulls').click();
       await expect(page.getByTestId('pulls-pane')).toBeVisible();
-      await row(page, 101).getByRole('button').first().click();
+      await expect(page.getByTestId('review-pane')).toBeVisible();
       await page.getByTestId('pulls-open-with-agent').click();
       await expect(menu.getByTestId('open-with-agent-thread')).toHaveCount(1);
       await expect(menu.getByTestId('open-with-agent-new-thread')).toHaveAttribute('aria-disabled', 'true');
       await page.keyboard.press('Escape');
+
+      await expectEveryForgeCallHandled(harness);
+    } finally {
+      await page.close();
+      await harness.close();
+    }
+  });
+
+  test('Open with agent runs in a worktree that already has the branch', async ({ page }) => {
+    test.setTimeout(120_000);
+    const harness = await launchPullsHarness();
+    try {
+      const seeded = await seedProjects(harness);
+      // A worktree made outside the app has !101's branch checked out.
+      const outside = path.join(harness.bootstrap.dataRoot, 'made-outside');
+      harnessGit(harness, seeded.gitlabPath, 'worktree', 'add', '--quiet', outside, 'feature');
+      await harness.open(page);
+      await openPage(page);
+
+      // From the row's menu, which leaves the MR unopened.
+      await row(page, 101).getByTestId('pull-row-menu').click();
+      const newThread = page.locator('[data-popover]').getByTestId('open-with-agent-new-thread');
+      await expect(newThread).toContainText('New thread on feature');
+      await expect(newThread).not.toHaveAttribute('aria-disabled', 'true');
+      await newThread.click();
+      const input = page.getByRole('textbox', { name: 'Message Input', exact: true });
+      await expect(input).toHaveValue(/^Reviewing !101: Queue: retry a failed delivery once\n/, { timeout: 30_000 });
+      await expect(errorToasts(page)).toHaveCount(0);
+
+      // The thread runs in that worktree, and git has no third checkout.
+      const threads = await harness.rpc<Array<{ worktreePath?: string }>>('HarnessListThreadRows');
+      const worktrees = threads.filter((thread) => thread.worktreePath).map((thread) => realpathSync(thread.worktreePath!));
+      expect(worktrees).toEqual([realpathSync(outside)]);
+      const checkouts = harnessGit(harness, seeded.gitlabPath, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree '));
+      expect(checkouts).toHaveLength(2);
+
+      // The page keeps its pane and the thread's pane is the next one.
+      await expect(page.getByTestId('pulls-pane')).toHaveCount(1);
+      if (!compact) await expect(page.getByTestId('pulls-pane')).toBeVisible();
+      const strip = await page.locator('[data-pane-id]').evaluateAll((panes) => panes.map((pane) => {
+        if (pane.querySelector('[data-testid="pulls-pane"]')) return 'pulls';
+        return pane.querySelector('[aria-label="Message Input"]') ? 'thread' : 'other';
+      }));
+      expect(strip.slice(strip.indexOf('pulls'), strip.indexOf('pulls') + 2)).toEqual(['pulls', 'thread']);
 
       await expectEveryForgeCallHandled(harness);
     } finally {

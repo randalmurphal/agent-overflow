@@ -4037,7 +4037,8 @@ export class OpenPRThreadRequest {
 }
 
 /**
- * OpenPRThreadResult is the new thread, its worktree and its branch.
+ * OpenPRThreadResult is the new thread, its worktree ("" when it runs in
+ * the project's own checkout) and its branch.
  */
 export class OpenPRThreadResult {
     "threadId": string;

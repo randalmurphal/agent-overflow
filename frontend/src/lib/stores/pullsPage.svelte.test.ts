@@ -638,68 +638,39 @@ describe('open with agent', () => {
     expect(newThreadCheckedOutBy(PANE)).toBeNull();
   });
 
-  it('opens a thread on the PR head, seeds its draft, and mounts it', async () => {
+  it('opens a thread on the PR head, seeds its draft, and opens it beside the page', async () => {
     await selected();
     const open = setBindingMock('OpenPRThread', async () => ({ threadId: 't9', worktreePath: '/wt', branch: 'feature-1' }));
     setBindingMock('GetThread', async () => ({ id: 't9', projectId: 'p1', title: '', updatedAt: 1 }));
     const panes = await import('./panes.svelte');
-    const mount = vi.spyOn(panes, 'mountThreadForToolPane').mockImplementation(async () => ({}) as never);
+    const beside = vi.spyOn(panes, 'openThreadBesidePane').mockImplementation(async () => ({}) as never);
+    const inSlot = vi.spyOn(panes, 'mountThreadForToolPane').mockImplementation(async () => ({}) as never);
     expect(await openPRThread(PANE)).toBe(true);
-    // In the page's slot.
-    expect(mount).toHaveBeenCalledWith(expect.objectContaining({ id: 't9' }), PANE);
+    // Beside the page, which keeps its pane.
+    expect(beside).toHaveBeenCalledWith(expect.objectContaining({ id: 't9' }), PANE);
+    expect(inSlot).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledWith({
       projectId: 'p1', pr: { Forge: 'github', Host: 'github.com', Namespace: 'owner', Repo: 'repo', Number: 1 },
       headRefName: 'feature-1', crossRepository: false, url: 'https://github.com/owner/repo/pull/1', nodeId: 'node-1', title: 'PR 1',
       seed: 'Reviewing #1: PR 1\nhttps://github.com/owner/repo/pull/1',
     });
     expect(prThreadSeed(selectedPR(PANE)!)).toBe('Reviewing #1: PR 1\nhttps://github.com/owner/repo/pull/1');
-    mount.mockRestore();
+    beside.mockRestore();
+    inSlot.mockRestore();
   });
 
-  it('mounts a late answer in a new pane once the page that asked has gone, even when it reopened', async () => {
+  it('opens a thread already on the PR beside the page, read from the backend when the sidebar lacks it', async () => {
     await selected();
-    let opened!: (value: unknown) => void;
-    setBindingMock('OpenPRThread', () => new Promise((resolve) => {
-      opened = resolve;
-    }));
-    setBindingMock('GetThread', async (id: string) => ({ id, projectId: 'p1', title: '', updatedAt: 1 }));
+    const read = setBindingMock('GetThread', async (id: string) => ({ id, projectId: 'p1', title: '', updatedAt: 1 }));
     const panes = await import('./panes.svelte');
-    const mount = vi.spyOn(panes, 'mountThreadForToolPane').mockImplementation(async () => ({}) as never);
-    const opening = openPRThread(PANE);
-    await flush();
-    detachPullsPage(PANE);
-    attachPullsPage(PANE, HOME_BACKEND);
-    opened({ threadId: 't9', worktreePath: '/wt', branch: 'feature-1' });
-    expect(await opening).toBe(true);
-    expect(mount).toHaveBeenCalledWith(expect.objectContaining({ id: 't9' }), null);
-
-    // The same for a thread already on the PR read from the backend.
-    let read!: (value: unknown) => void;
-    setBindingMock('GetThread', () => new Promise((resolve) => {
-      read = resolve;
-    }));
-    await flush();
-    const reopening = openThread(PANE, 't4');
-    detachPullsPage(PANE);
-    read({ id: 't4', projectId: 'p1', title: '', updatedAt: 1 });
-    expect(await reopening).toBe(true);
-    expect(mount).toHaveBeenLastCalledWith(expect.objectContaining({ id: 't4' }), null);
-    mount.mockRestore();
-  });
-
-  it('mounts a late answer in the page\'s slot while the page is still there', async () => {
-    await selected();
-    let read!: (value: unknown) => void;
-    setBindingMock('GetThread', () => new Promise((resolve) => {
-      read = resolve;
-    }));
-    const panes = await import('./panes.svelte');
-    const mount = vi.spyOn(panes, 'mountThreadForToolPane').mockImplementation(async () => ({}) as never);
-    const opening = openThread(PANE, 't4');
-    read({ id: 't4', projectId: 'p1', title: '', updatedAt: 1 });
-    expect(await opening).toBe(true);
-    expect(mount).toHaveBeenCalledWith(expect.objectContaining({ id: 't4' }), PANE);
-    mount.mockRestore();
+    const beside = vi.spyOn(panes, 'openThreadBesidePane').mockImplementation(async () => ({}) as never);
+    const inSlot = vi.spyOn(panes, 'mountThreadForToolPane').mockImplementation(async () => ({}) as never);
+    expect(await openThread(PANE, 't4')).toBe(true);
+    expect(read).toHaveBeenCalledWith('t4');
+    expect(beside).toHaveBeenCalledWith(expect.objectContaining({ id: 't4' }), PANE);
+    expect(inSlot).not.toHaveBeenCalled();
+    beside.mockRestore();
+    inSlot.mockRestore();
   });
 
   it('touches nothing when the backend refuses the thread', async () => {

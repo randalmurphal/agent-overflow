@@ -576,13 +576,19 @@ nothing.
 row's menu on that row's MR, which stays unselected): "New
 thread on BRANCH" creates a linked worktree on the MR's source branch,
 which must exist on origin; a fork's head is fetched into the local
-branch `pr/N` instead. The thread opens with a draft seeded "Reviewing
+branch `pr/N` instead. When a checkout already has that branch, a
+worktree made outside the app included, the thread runs there and no
+worktree is created; in the project's own checkout it records no PR,
+since the merge cleanup removes only linked worktrees. The thread opens
+with a draft seeded "Reviewing
 !N: TITLE URL" and records the PR (`thread_pull_requests`) so the badge
 and the merge cleanup see it, every step rolled back if a later one
 fails;
 "Threads on this MR" lists threads already tracking it, and a failed read
 of them says so with a Retry and keeps "New thread" off until it
 succeeds; "Send review comments to a thread…" is the existing send flow.
+A thread opened from the menu, new or already on the MR, takes a new pane
+directly right of the page, which keeps its own.
 A failed refresh shows under the page header with "Details".
 
 ### Tools row (phase 2)

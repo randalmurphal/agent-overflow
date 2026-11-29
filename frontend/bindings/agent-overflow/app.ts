@@ -4375,15 +4375,18 @@ export function OpenPRDiff(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: g
 }
 
 /**
- * OpenPRThread creates a thread in a new worktree on req.PR's head and
- * records the PR for it. A head in this repository is checked out as its
- * branch, fetched from origin when only origin has it; a fork's head is
- * fetched from the forge's head ref into the local branch pr/N, which is
- * refused when pr/N exists at another commit. A failure at any step,
- * creating the thread included, removes the thread and takes back its
- * worktree and a local branch this call created (pr/N, or the local
- * branch of a head only origin had) as far as they are still the call's
- * own, and returns the cause. The frontend seeds the thread's draft.
+ * OpenPRThread creates a thread on req.PR's head and records the PR for
+ * it. A head in this repository is checked out as its branch, fetched from
+ * origin when only origin has it; a fork's head is fetched from the forge's
+ * head ref into the local branch pr/N, which is refused when pr/N exists at
+ * another commit. The thread runs in a new worktree on that branch, or,
+ * when a checkout already has the branch, in that checkout as it stands
+ * (prHeadCheckout): git checks a branch out in one place at a time. A
+ * failure at any step, creating the thread included, removes the thread and
+ * takes back the worktree it cut and a local branch this call created
+ * (pr/N, or the local branch of a head only origin had) as far as they are
+ * still the call's own, and returns the cause; a checkout the call found is
+ * never touched. The frontend seeds the thread's draft.
  */
 export function OpenPRThread(req: app$0.OpenPRThreadRequest): $CancellablePromise<app$0.OpenPRThreadResult> {
     return $Call.ByID(2660387675, req).then(($result: any) => {
