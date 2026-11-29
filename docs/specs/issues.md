@@ -490,7 +490,8 @@ holding the template text.
 - At 720 or wider the content is on the left and a rail on the right holds
   Fields, then Work. Narrower, the ticket shows the content only, with one
   row of status, assignee, priority and points, each changed in place, and
-  a Details control that slides the rail over the content.
+  a Details control that slides the rail over the content; the parent's
+  chip sits beside Details, where its key shows whole.
 - The ticket's points, its Estimate and planning poker's estimate are
   those of the board it was opened from when that board has estimates,
   else of the first board it is on that has them, the board an agent's

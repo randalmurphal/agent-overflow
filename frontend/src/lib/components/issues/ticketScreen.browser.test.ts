@@ -12,7 +12,8 @@
 // the rail's control, no field pin on Linear, and none with no project.
 // And Work on a narrow ticket reads the ticket's pull requests only when
 // Details opens, not for the wide layout the screen has before it is
-// measured.
+// measured. And the parent's chip: beside the key on a wide ticket, beside
+// Details on a narrow one, where its key shows whole.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
@@ -63,9 +64,10 @@ function mountTicket(width: number, ask?: { detail: DetailView | null }) {
   return mountWith(width, { detail: ask ? ask.detail : DETAIL, asked: ask !== undefined, project: ask ? 'p1' : null });
 }
 
-function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number }) {
+function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number; compact?: boolean }) {
   const host = document.createElement('div');
   host.style.cssText = `position: fixed; top: 0; left: ${opts.left ?? 0}px; width: ${width}px; height: 700px; display: flex; flex-direction: column;`;
+  if (opts.compact) host.classList.add('layout-compact');
   document.body.appendChild(host);
   const held = new SvelteMap<string, TrackerTicketState | boolean>([['state', state(opts.detail)], ['asked', opts.asked ?? false]]);
   const opened: { issue: string; key: string; ownPane: boolean }[] = [];
@@ -79,7 +81,7 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
     target: host,
     props: {
       attachment, seed: { key: 'WEB-1', title: 'Issue 1', card: null }, board: '1', computerName: 'This computer',
-      project: opts.project, onProject: () => {}, offline: false, compact: false, shown: true, trail: 0,
+      project: opts.project, onProject: () => {}, offline: false, compact: opts.compact ?? false, shown: true, trail: 0,
       focusAsked: false, onFocusTaken: () => {}, scrollAt: opts.scrollAt,
       get startWorkAsked() { return held.get('asked') as boolean; },
       onStartWorkEnded: () => { held.set('asked', false); },
@@ -106,6 +108,42 @@ describe('the narrow ticket', () => {
       expect(fields.map((f) => f.querySelector('[data-testid="ticket-field-value"]')?.textContent?.trim())).toEqual(['In Progress', 'User 1', 'High', '3 pts']);
     });
   }
+});
+
+describe('the parent\'s chip', () => {
+  const CHILD = { ...DETAIL, card: { ...DETAIL.card, parent: { id: '30', key: 'WEB-30', title: 'A parent whose title is far longer than a phone is wide, so it is cut' } } } as unknown as DetailView;
+  const chip = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="ticket-parent"]');
+  /** The right edge of the chip's key as laid out, cut or not. */
+  function keyRight(el: HTMLElement): number {
+    const range = document.createRange();
+    range.setStart(el.firstChild!, 0);
+    range.setEnd(el.firstChild!, 'WEB-30'.length);
+    return range.getBoundingClientRect().right;
+  }
+
+  it('shows its key whole beside Details on a phone, where the header\'s row has no room for it', async () => {
+    const { host } = mountWith(360, { detail: CHILD, project: null, compact: true });
+    const details = () => host.querySelector<HTMLElement>('[data-testid="ticket-details"]');
+    await waitFor(() => details() !== null && chip(host) !== null, 'the Details row');
+    const box = chip(host)!.getBoundingClientRect();
+    const beside = details()!.getBoundingClientRect();
+    expect(Math.abs((box.top + box.bottom) / 2 - (beside.top + beside.bottom) / 2)).toBeLessThan(2);
+    expect(box.left).toBeGreaterThanOrEqual(beside.right);
+    expect(box.right).toBeLessThanOrEqual(360);
+    // The title is what is cut: the key ends well inside the chip.
+    expect(chip(host)!.scrollWidth).toBeGreaterThan(chip(host)!.clientWidth);
+    expect(keyRight(chip(host)!)).toBeLessThan(box.right - 24);
+    expect(host.querySelectorAll('[data-testid="ticket-parent"]').length).toBe(1);
+  });
+
+  it('sits beside the key on a wide ticket', async () => {
+    const { host } = mountWith(900, { detail: CHILD, project: null });
+    await waitFor(() => chip(host) !== null && host.querySelector('[data-testid="ticket-rail"]') !== null, 'the wide ticket');
+    const box = chip(host)!.getBoundingClientRect();
+    const key = host.querySelector<HTMLElement>('[data-testid="ticket-key"]')!.getBoundingClientRect();
+    expect(Math.abs((box.top + box.bottom) / 2 - (key.top + key.bottom) / 2)).toBeLessThan(2);
+    expect(keyRight(chip(host)!)).toBeLessThan(box.right);
+  });
 });
 
 describe('the ticket\'s sprints', () => {

@@ -25,8 +25,8 @@
   // pressed with Ctrl or Cmd opens in a pane of its own, and the menu's
   // "In its own pane" moves the ticket into one. At 720 or wider the content is on the left and
   // the rail of fields on the right; narrower, one row of status,
-  // assignee, priority and points sits over the content and Details
-  // slides the rail over it. The content is the description, the other
+  // assignee, priority and points sits over the content, Details
+  // slides the rail over it and the parent sits beside Details. The content is the description, the other
   // long text fields in one line that names them until opened, the linked
   // tickets by relation, each opening in this ticket's place, the
   // attachments, planning poker on a Jira site that has it (folded until
@@ -1046,7 +1046,7 @@
         {/if}
       {/if}
   {/snippet}
-  {#snippet headerControls()}
+  {#snippet parentChip()}
       {#if card?.parent}
         {@const parent = card.parent}
         <button
@@ -1058,6 +1058,9 @@
           oncontextmenu={(event) => openParentMenu(event, parent)}
         >{parent.key ? `${parent.key} ${parent.title ?? ''}` : parent.title}</button>
       {/if}
+  {/snippet}
+  {#snippet headerControls()}
+      {#if !narrow}{@render parentChip()}{/if}
       <span class="flex-1"></span>
       {#if placement}
         <Segmented
@@ -1139,10 +1142,15 @@
       target={fieldTarget('title')}
       {fieldName}
     />
-    {#if narrow && detail}
-      <button type="button" class="inline-flex items-center gap-1 self-start rounded-[var(--radius-control)] px-1.5 text-xs text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none" aria-expanded={railOpen} data-testid="ticket-details" onclick={() => { if (railOpen) closeDetails(); else railOpen = true; }}>
-        <Icon icon={PanelRight} size={12} strokeWidth={2} />Details
-      </button>
+    {#if narrow && (detail || card?.parent)}
+      <div class="flex min-w-0 items-center gap-2">
+        {#if detail}
+          <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-control)] px-1.5 text-xs text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none" aria-expanded={railOpen} data-testid="ticket-details" onclick={() => { if (railOpen) closeDetails(); else railOpen = true; }}>
+            <Icon icon={PanelRight} size={12} strokeWidth={2} />Details
+          </button>
+        {/if}
+        {@render parentChip()}
+      </div>
     {/if}
   </header>
 
