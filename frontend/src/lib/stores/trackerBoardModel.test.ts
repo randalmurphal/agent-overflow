@@ -5,6 +5,7 @@
 // sides write (heldCanon in internal/trackerapp/patch_model_test.go), so
 // a step this port applies differently fails here with its index.
 import { describe, expect, it } from 'vitest';
+import { columnCount } from '../components/issues/boardFormat';
 import cases from '../../../../internal/trackerapp/testdata/board_patch_cases.json';
 import type {
   BoardPatch,
@@ -304,6 +305,22 @@ describe('a moved card on the Board screen', () => {
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, cols.map((col) => shownColumn(held, col, words)), [{ issue: '1', list: columnList(1) }], words).map(ids)).toEqual([[], ['3'], []]);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '9', list: columnList(1) }], all)).toBe(shown);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '1', list: columnList(5) }], all)).toBe(shown);
+  });
+
+  it('sums the estimates of the cards a filter leaves, which a header says, and of a card carried in or out', () => {
+    const held = kanban();
+    const cols = screenColumns(held);
+    const words = { mine: null, words: ['issue 2'] };
+    const found = shownColumn(held, cols[0], words);
+    expect([found.counted, found.estimate]).toEqual([1, 2]);
+    expect(columnCount(cols[0], found, true, 'points')).toBe('1 · 2 pts');
+    expect(columnCount(cols[0], shownColumn(held, cols[0], { mine: null, words: [] }), false, 'points')).toBe('2 · 4 pts');
+    const card = held.sections[1].rows[0];
+    const into = columnWith(held, cols[0], found, card, 1, ['s1'], true);
+    expect(columnCount(into.col, into.shown, true, 'points')).toBe('2 · 4 pts');
+    // A status left out of counts adds nothing to the sum.
+    const leftOut = kanban(['s1']);
+    expect(shownColumn(leftOut, screenColumns(leftOut)[0], words).estimate).toBe(0);
   });
 
   it('counts a card into a column by the statuses it may have there and out of another by its own, unless one is left out of counts', () => {

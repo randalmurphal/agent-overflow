@@ -81,7 +81,7 @@
 
 {#snippet parent()}
   {#if parentText && !hidden.has('parent')}
-    <span class="min-w-0 max-w-[12rem] shrink truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent">{parentText}</span>
+    <span class="min-w-0 max-w-[12rem] shrink truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent"><MatchText text={parentText} {words} /></span>
   {/if}
 {/snippet}
 
@@ -135,7 +135,7 @@
       {#if card.labels?.length && !hidden.has('labels')}
         <span class="flex shrink-0 gap-1" data-testid="issues-card-labels">
           {#each card.labels.slice(0, 2) as label (label.id)}
-            <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted">{label.name || label.id}</span>
+            <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted"><MatchText text={label.name || label.id} {words} /></span>
           {/each}
           {#if card.labels.length > 2}<span class="text-[0.6875rem]" title={card.labels.slice(2).map((l) => l.name || l.id).join(', ')}>+{card.labels.length - 2}</span>{/if}
         </span>

@@ -38,7 +38,11 @@ const COLUMNS = 7;
 function row(i: number, column: number, title: string): RowView {
   return {
     order: `k${String(i).padStart(5, '0')}`,
-    card: { id: String(i), key: `WEB-${i}`, title, status: { id: `s${column}`, name: `Status ${column}` }, created: 0, updated: 0 },
+    card: {
+      id: String(i), key: `WEB-${i}`, title, status: { id: `s${column}`, name: `Status ${column}` }, created: 0, updated: 0,
+      // The first card names its epic and a label, which a search finds too.
+      ...(i === 1 ? { parent: { id: '100', key: 'WEB-100', title: 'Checkout' }, labels: [{ id: 'l1', name: 'billing' }] } : {}),
+    },
   } as RowView;
 }
 
@@ -109,6 +113,13 @@ describe('a filtered board', () => {
     expect(columns.querySelector('[data-testid="issues-card-title"]')!.textContent).toBe('near');
     filter(['web-1']);
     await waitFor(() => marks().join() === 'WEB-1', 'the key marked');
+    // A card found by its epic or a label marks the word there.
+    filter(['checkout']);
+    await waitFor(() => marks().join() === 'Checkout', 'the epic marked');
+    expect(columns.querySelector('[data-testid="issues-card-parent"] [data-testid="issues-match"]')).not.toBeNull();
+    filter(['billing']);
+    await waitFor(() => marks().join() === 'billing', 'the label marked');
+    expect(columns.querySelector('[data-testid="issues-card-labels"] [data-testid="issues-match"]')).not.toBeNull();
     filter([]);
     await waitFor(() => marks().length === 0, 'the marks gone');
   });

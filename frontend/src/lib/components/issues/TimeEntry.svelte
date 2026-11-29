@@ -45,7 +45,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <article
   class="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-[var(--radius-field)] border bg-surface-1 px-2 py-1.5 {open ? 'border-accent' : 'border-border-subtle hover:border-border'} {write?.pending ? 'opacity-60' : ''}"
   data-testid="time-entry"

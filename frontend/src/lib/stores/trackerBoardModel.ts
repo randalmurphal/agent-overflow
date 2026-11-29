@@ -524,16 +524,20 @@ export function matchParts(text: string, words: readonly string[]): readonly Mat
 }
 
 /** A column's cards as the Board screen shows them: those that pass the
- * filter, and how many of them a total counts (`counts`). */
+ * filter, how many of them a total counts (`counts`) and, under a filter,
+ * the sum of those rows' estimates (with no filter the header reads the
+ * column's own total, and this is 0). */
 export interface ShownColumn {
   readonly rows: readonly RowView[];
   readonly counted: number;
+  readonly estimate: number;
 }
 
 export function shownColumn(held: HeldBoard, col: ScreenColumn, filter: CardFilter): ShownColumn {
-  if (!filtering(filter)) return { rows: col.rows, counted: col.counted };
+  if (!filtering(filter)) return { rows: col.rows, counted: col.counted, estimate: 0 };
   const rows = col.rows.filter((r) => cardMatches(r.card, filter));
-  return { rows, counted: countedOf(held, rows) };
+  const sum = sumOf(held, rows);
+  return { rows, counted: sum.rows, estimate: sum.estimate };
 }
 
 /**
@@ -626,13 +630,13 @@ export function withWaiting(
     if (!at) continue;
     out ??= shown.slice();
     for (let i = 0; i < out.length; i += 1) {
-      if (out[i].rows.some((r) => r.card.id === w.issue)) out[i] = { rows: out[i].rows.filter((r) => r.card.id !== w.issue), counted: out[i].counted };
+      if (out[i].rows.some((r) => r.card.id === w.issue)) out[i] = { ...out[i], rows: out[i].rows.filter((r) => r.card.id !== w.issue) };
     }
     if (!cardMatches(at.row.card, filter)) continue;
     const rows = out[into].rows.slice();
     const k = w.before === undefined ? insertionIndex(rows, at.row) : w.before === null ? -1 : rows.findIndex((r) => r.card.id === w.before);
     rows.splice(k < 0 ? rows.length : k, 0, at.row);
-    out[into] = { rows, counted: out[into].counted };
+    out[into] = { ...out[into], rows };
   }
   return out ?? shown;
 }
@@ -649,7 +653,7 @@ export function columnWith(
 ): { col: ScreenColumn; shown: ShownColumn } {
   if (statuses.some((id) => held.leftOut.has(id))) return { col, shown };
   const total = col.total && withRow(col.total, row, sign);
-  return { col: { ...col, total, counted: col.counted + sign }, shown: inShown ? { rows: shown.rows, counted: shown.counted + sign } : shown };
+  return { col: { ...col, total, counted: col.counted + sign }, shown: inShown ? { rows: shown.rows, counted: shown.counted + sign, estimate: shown.estimate + sign * (row.estimate ?? 0) } : shown };
 }
 
 /** A total with `row` added (1) or taken out (-1): the one rule for what a

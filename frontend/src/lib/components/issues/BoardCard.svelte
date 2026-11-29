@@ -124,13 +124,13 @@
     ><span class="h-1 w-7 rounded-full bg-fg-muted"></span></span>
   {/if}
   {#if parentText && !hidden.has('parent')}
-    <span class="max-w-full self-start truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent">{parentText}</span>
+    <span class="max-w-full self-start truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent"><MatchText text={parentText} {words} /></span>
   {/if}
   <span class="leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title"><MatchText text={card.title} {words} /></span>
   {#if card.labels?.length && !hidden.has('labels')}
     <div class="flex flex-wrap gap-1" data-testid="issues-card-labels">
       {#each card.labels as label (label.id)}
-        <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted">{label.name || label.id}</span>
+        <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted"><MatchText text={label.name || label.id} {words} /></span>
       {/each}
     </div>
   {/if}

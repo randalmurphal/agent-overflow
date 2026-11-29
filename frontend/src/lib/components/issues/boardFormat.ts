@@ -75,11 +75,11 @@ function formatTotal(total: SectionTotal, unit: string): string {
 
 /** A column's header count, every number of it a count of the rows a
  * total counts: its total, or the held rows while it has none; under a
- * filter the matching rows (`shown`), or how much of the column has loaded
- * while it has more. */
+ * filter the matching rows (`shown`) with their sum, or how much of the
+ * column has loaded while it has more. */
 export function columnCount(col: ScreenColumn, shown: ShownColumn, filtered: boolean, unit: string): string {
   if (filtered) {
-    if (col.moreFrom === null) return String(shown.counted);
+    if (col.moreFrom === null) return formatTotal({ rows: shown.counted, estimate: shown.estimate }, unit);
     return col.total ? `${col.counted} of ${col.total.rows} loaded` : `${col.counted} loaded`;
   }
   return col.total ? formatTotal(col.total, unit) : String(col.counted);

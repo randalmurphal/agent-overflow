@@ -65,7 +65,7 @@ export function backlogSections(held: HeldBoard): BacklogSection[] {
  * filter, with each waiting row drawn where it waits. */
 export function shownSections(sections: readonly BacklogSection[], waiting: Iterable<WaitingCard>, filter: CardFilter): readonly (readonly RowView[])[] {
   const on = filtering(filter);
-  const shown = sections.map((s) => ({ rows: on ? s.rows.filter((r) => cardMatches(r.card, filter)) : s.rows, counted: 0 }));
+  const shown = sections.map((s) => ({ rows: on ? s.rows.filter((r) => cardMatches(r.card, filter)) : s.rows, counted: 0, estimate: 0 }));
   return withWaiting(sections.map((s) => s.list), sections, shown, waiting, filter).map((s) => s.rows);
 }
 
