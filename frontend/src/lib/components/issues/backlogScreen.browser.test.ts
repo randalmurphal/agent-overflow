@@ -17,6 +17,7 @@ import BacklogScreen from './BacklogScreen.svelte';
 import BoardScreen from './BoardScreen.svelte';
 import type { BoardPatch, BoardView, RowView, WriteView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { CardField } from '../../stores/issuesPane.svelte';
+import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { attachTrackerBoard, holdTrackerBoardPlan } from '../../stores/trackerBoard.svelte';
 import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -36,6 +37,7 @@ afterEach(() => {
     host.remove();
   }
   for (const release of releases.splice(0)) release();
+  setCompactLayoutForTest(false);
 });
 
 const REF = { backend: HOME_BACKEND, projectId: 'p1', connection: 'c1', board: '1' };
@@ -363,6 +365,22 @@ describe('the Backlog screen over 2,000 rows', () => {
     await waitFor(() => moved.mock.calls.length === 1, 'the move');
     expect(moved.mock.calls[0]).toEqual(['c1', { board: '1', sprint: '8', issues: ['0'], prev: '5001', next: '5002' }]);
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the copy gone');
+  });
+
+  it('lays a sprint\'s header out in two rows on a phone: its name with its numbers, then its dates with its actions', async () => {
+    setCompactLayoutForTest(true);
+    const dated = { ...backlogBoard(), sprints: [{ id: '8', name: 'Sprint 8', state: 'active', start: Date.now() - 86_400_000, end: Date.now() + 6 * 86_400_000, total: { rows: 3, estimate: 6 } }] } as unknown as BoardView;
+    const { host } = await mountBacklog('jira', dated);
+    host.style.width = '390px';
+    const head = host.querySelector<HTMLElement>('[data-testid="issues-backlog-section"][data-list="sprint:8"]')!;
+    await waitFor(() => head.querySelector('[data-testid="issues-backlog-sprint-controls"]') !== null, 'the actions');
+    const top = (testId: string) => Math.round(head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect().top);
+    const center = (testId: string) => { const r = head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    expect(Math.abs(center('issues-backlog-fold') - center('issues-backlog-numbers'))).toBeLessThan(2);
+    expect(top('issues-backlog-sprint-controls')).toBeGreaterThan(top('issues-backlog-fold') + 20);
+    expect(Math.abs(center('issues-backlog-note') - center('issues-backlog-sprint-controls'))).toBeLessThan(2);
+    expect(head.getBoundingClientRect().height).toBeLessThan(110);
+    expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
   });
 
   it.each([['linear', 'Move to cycle…'], ['jira', 'Move to sprint…']])('names a move between sprints by what %s calls them', async (kind, label) => {

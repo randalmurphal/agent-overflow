@@ -64,21 +64,23 @@ describe('comments', () => {
 });
 
 describe('the status list', () => {
-  const move = (id: string, name: string, to: string, toName: string) => ({ id, name, to: { id: to, name: toName, group: '' } }) as never;
+  const move = (id: string, name: string, to: string, toName: string, group = '') => ({ id, name, to: { id: to, name: toName, group } }) as never;
+  const group = (status: { group?: string }) => status.group || undefined;
 
-  it('names a move for where it goes, with the move\'s own name beneath when it differs', () => {
-    expect(moveItems([move('1', 'Start', 's2', 'In Progress'), move('2', 'Done', 's3', 'Done')], 's1')).toEqual([
-      { id: '1', name: 'In Progress', description: 'Start' },
-      { id: '2', name: 'Done', description: undefined },
+  it('names a move for where it goes, with the move\'s own name beneath when it differs, and the mark of that status', () => {
+    expect(moveItems([move('1', 'Start', 's2', 'In Progress', 'in_progress'), move('2', 'Done', 's3', 'Done', 'done')], 's1', group)).toEqual([
+      { id: '1', name: 'In Progress', description: 'Start', status: { group: 'in_progress' } },
+      { id: '2', name: 'Done', description: undefined, status: { group: 'done' } },
     ]);
   });
 
   it('names two moves into one status, and a move that stays in the status, for the move itself', () => {
-    expect(moveItems([move('1', 'Done', 's3', 'Done'), move('2', 'Resolve', 's3', 'Done'), move('3', 'Update', 's1', 'To Do'), move('4', 'To Do', 's1', 'To Do')], 's1')).toEqual([
-      { id: '1', name: 'Done', description: undefined },
-      { id: '2', name: 'Resolve', description: 'To Done' },
-      { id: '3', name: 'Update', description: 'Stays in To Do' },
-      { id: '4', name: 'To Do', description: 'Stays in To Do' },
+    const none = { group: undefined };
+    expect(moveItems([move('1', 'Done', 's3', 'Done'), move('2', 'Resolve', 's3', 'Done'), move('3', 'Update', 's1', 'To Do'), move('4', 'To Do', 's1', 'To Do')], 's1', group)).toEqual([
+      { id: '1', name: 'Done', description: undefined, status: none },
+      { id: '2', name: 'Resolve', description: 'To Done', status: none },
+      { id: '3', name: 'Update', description: 'Stays in To Do', status: none },
+      { id: '4', name: 'To Do', description: 'Stays in To Do', status: none },
     ]);
   });
 });

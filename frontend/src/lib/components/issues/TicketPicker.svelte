@@ -4,6 +4,9 @@
     readonly id: string;
     readonly name: string;
     readonly description?: string;
+    /** A status the item names: it shows the mark of this group
+     * (`stores/statusMarkGroup.ts#markGroup`). */
+    readonly status?: { readonly group: string | undefined };
   }
 
   /** What a picker's read answered: the values, and whether the tracker
@@ -43,6 +46,7 @@
   import { untrack } from 'svelte';
   import Menu from '../primitives/Menu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
+  import StatusMark from './StatusMark.svelte';
   import Popover from '../primitives/Popover.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
@@ -200,7 +204,14 @@
         {/if}
         {#each shown as item (item.id)}
           {@const last = multi && !clearLabel && checked.size === 1 && checked.has(item.id)}
-          <MenuItem label={item.name} description={item.description} checked={checked.has(item.id)} checkbox={multi} disabled={last} title={last ? 'The field must hold a value' : undefined} onSelect={() => pick(item)} testId="ticket-picker-item" />
+          {@const row = { label: item.name, description: item.description, checked: checked.has(item.id), checkbox: multi, disabled: last, title: last ? 'The field must hold a value' : undefined, onSelect: () => pick(item), testId: 'ticket-picker-item' }}
+          {#if item.status}
+            <MenuItem {...row}>
+              {#snippet icon()}<StatusMark group={item.status?.group} />{/snippet}
+            </MenuItem>
+          {:else}
+            <MenuItem {...row} />
+          {/if}
         {/each}
       </Menu>
       {#each answer?.failed ?? [] as sentence, i (i)}

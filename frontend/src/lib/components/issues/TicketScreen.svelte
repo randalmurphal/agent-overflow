@@ -343,7 +343,7 @@
   const statusEditor: FieldEditor | null = $derived(detail ? {
     kind: 'pick',
     checked: new Set<string>(),
-    load: async () => ({ items: moveItems(detail.moves, detail.card.status.id), more: false }),
+    load: async () => ({ items: moveItems(detail.moves, detail.card.status.id, (status) => markGroup(regroups, status)), more: false }),
     onPick: (item: PickItem | null) => {
       const move = item && detail.moves.find((m) => m.id === item.id);
       if (!move) return;
@@ -381,6 +381,9 @@
   const pointsName = $derived(pointsLabel(row?.unit ?? ''));
   const pointsEditor: FieldEditor | null = $derived(detail && estimateRow ? cardEditor(ctx, detail.card, 'points', estimateRow, jira) : null);
   const pointsText = $derived(row ? formatEstimate(row.estimate, row.unit) ?? '' : '');
+  // The narrow ticket's one row shows values with no names, so points
+  // say their unit there as a column's header does.
+  const pointsInRow = $derived(pointsText && row?.unit === 'points' ? `${pointsText} pts` : pointsText);
   const pointsPending = $derived(ticketWrite(ctx.key, 'points')?.pending ?? false);
 
   // Open in the tracker and Copy link take a web page's address only.
@@ -699,7 +702,7 @@
     {#snippet mark()}<PriorityIcon priority={card?.priority} testId="ticket-priority-mark" />{/snippet}
   </TicketField>
   {#if row && row.unit !== 'none'}
-    <TicketField bind:this={() => (rail ? pointsField : pointsRow), (v) => { if (rail) pointsField = v; else pointsRow = v; }} label={pointsName} field="points" value={pointsText} editor={pointsEditor} ticketKey={ctx.key} target="points" {fieldName} inline={!rail} />
+    <TicketField bind:this={() => (rail ? pointsField : pointsRow), (v) => { if (rail) pointsField = v; else pointsRow = v; }} label={pointsName} field="points" value={rail ? pointsText : pointsInRow} editor={pointsEditor} ticketKey={ctx.key} target="points" {fieldName} inline={!rail} />
   {/if}
 {/snippet}
 

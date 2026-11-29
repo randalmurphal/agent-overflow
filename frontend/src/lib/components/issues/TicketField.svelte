@@ -49,6 +49,7 @@
   // it takes no change, and an open picker or typed value closes, so what
   // the form shows is what was sent.
   import { untrack, type Snippet } from 'svelte';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Icon from '../primitives/Icon.svelte';
   import TicketPicker from './TicketPicker.svelte';
@@ -73,6 +74,10 @@
     target: string;
     fieldName: (id: string) => string;
     inline?: boolean;
+    /** A field of a form: its control is drawn as one, with a border and,
+     * on a pick list, a caret. In the rail a value is pressed in place and
+     * carries neither. */
+    form?: boolean;
     disabled?: boolean;
     /** The field's pin for the ticket's project; absent where it takes none. */
     pin?: PinControl;
@@ -84,7 +89,7 @@
     warning?: string;
   }
 
-  let { label, field, value, emptyText = 'None', mark, editor, ticketKey, target, fieldName, inline = false, disabled = false, pin, href = null, warning = '' }: Props = $props();
+  let { label, field, value, emptyText = 'None', mark, editor, ticketKey, target, fieldName, inline = false, form = false, disabled = false, pin, href = null, warning = '' }: Props = $props();
   const empty = $derived(inline ? label : emptyText);
   // A rail row shows its whole name and value, on as many lines as they
   // take; the narrow ticket's one row cuts each value to its share.
@@ -138,7 +143,7 @@
       <button
         bind:this={trigger}
         type="button"
-        class="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 py-0.5 text-left text-fg hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 compact:min-h-9 compact:select-none"
+        class="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 py-0.5 text-left text-fg hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 compact:min-h-9 compact:select-none {form ? 'border border-border bg-surface-0' : ''}"
         aria-haspopup={editor.kind === 'pick' ? 'menu' : undefined}
         aria-label="{label}: {value || emptyText}"
         disabled={pending}
@@ -146,8 +151,9 @@
         onclick={edit}
       >
         {@render mark?.()}
-        <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        <span class="min-w-0 {form ? 'flex-1' : ''} {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
         {@render warned()}
+        {#if form && editor.kind === 'pick'}<Icon icon={ChevronDown} size={12} strokeWidth={2} class="text-fg-muted" />{/if}
       </button>
       {#if href}
         <a {href} class="shrink-0 rounded-[var(--radius-control)] p-1 text-fg-muted hover:bg-surface-1 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:flex compact:min-h-9 compact:min-w-9 compact:items-center compact:justify-center" aria-label="Open the link in {label}" title="Open the link" data-testid="ticket-field-link">

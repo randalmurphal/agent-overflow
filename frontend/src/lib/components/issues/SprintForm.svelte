@@ -65,7 +65,7 @@
   });
   const changed = $derived(name.trim() !== from.name || goal !== from.goal || start !== from.start || end !== from.end);
 
-  const title = $derived(mode === 'create' ? 'New sprint' : mode === 'start' ? `Start ${sprint?.name ?? 'the sprint'}` : `Change ${sprint?.name ?? 'the sprint'}`);
+  const title = $derived(mode === 'create' ? 'New sprint' : mode === 'start' ? `Start ${sprint?.name ?? 'the sprint'}` : `Edit ${sprint?.name ?? 'the sprint'}`);
   const submitLabel = $derived(mode === 'create' ? (pending ? 'Creating…' : 'Create') : mode === 'start' ? (pending ? 'Starting…' : 'Start') : (pending ? 'Saving…' : 'Save'));
 
   async function submit(): Promise<void> {

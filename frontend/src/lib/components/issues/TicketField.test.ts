@@ -10,7 +10,7 @@ import { ticketWriteSurfaceContext } from './ticketWriteSurface';
 const URL = 'https://example.com/runbook';
 const typed: FieldEditor = { kind: 'type', text: URL, input: 'text', onSave: () => {} };
 
-function field(props: { value?: string; href?: string | null; warning?: string; editor?: FieldEditor | null }) {
+function field(props: { value?: string; href?: string | null; warning?: string; editor?: FieldEditor | null; form?: boolean; emptyText?: string }) {
   const { container } = render(TicketField, {
     context: ticketWriteSurfaceContext(() => true),
     props: { label: 'Runbook', field: 'customfield_10080', value: URL, editor: null, ticketKey: 'ticket', target: 'field:customfield_10080', fieldName: (id: string) => id, ...props },
@@ -44,5 +44,28 @@ describe('a field with a warning', () => {
   it('says it after the value, and not on an empty value', () => {
     expect(field({ value: 'Nov 27, 2026', warning: 'Past due' }).warning?.textContent).toBe('Past due');
     expect(field({ value: '', warning: 'Past due' }).warning).toBeNull();
+  });
+});
+
+describe('a field of a form', () => {
+  const pick: FieldEditor = { kind: 'pick', checked: new Set<string>(), load: async () => ({ items: [], more: false }), onPick: () => {} };
+
+  it('draws its pick list as a control: a border and a caret', () => {
+    const { value } = field({ value: '', emptyText: 'Required', editor: pick, form: true });
+    expect(value.textContent?.trim()).toBe('Required');
+    expect(value.className).toContain('border');
+    expect(value.querySelector('.lucide-chevron-down')).not.toBeNull();
+  });
+
+  it('draws a rail field with neither', () => {
+    const { value } = field({ value: '', editor: pick });
+    expect(value.className).not.toContain('border');
+    expect(value.querySelector('.lucide-chevron-down')).toBeNull();
+  });
+
+  it('draws a typed field with a border and no caret', () => {
+    const { value } = field({ value: 'x', editor: typed, form: true });
+    expect(value.className).toContain('border');
+    expect(value.querySelector('.lucide-chevron-down')).toBeNull();
   });
 });

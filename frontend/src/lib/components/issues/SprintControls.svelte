@@ -1,7 +1,7 @@
 <script lang="ts">
   // A Backlog section's sprint actions, on a board whose tracker takes
   // sprint writes (Jira; Linear runs its cycles from the team's settings):
-  // Complete sprint and Change on an active sprint, Start sprint and Change
+  // Complete sprint and Edit on an active sprint, Start sprint and Edit
   // on a future one, New sprint on the backlog. Each opens its form at the
   // button, and waits while that sprint's write is out.
   import Button from '../primitives/Button.svelte';
@@ -41,10 +41,10 @@
 
 <span class="flex shrink-0 items-center gap-1" data-testid="issues-backlog-sprint-controls">
   {#if sec.kind === 'active'}
-    <Button size="xs" variant="ghost" disabled={pending} testId="issues-backlog-sprint-edit" onclick={(e) => show('edit', e)}>Change</Button>
+    <Button size="xs" variant="ghost" disabled={pending} testId="issues-backlog-sprint-edit" onclick={(e) => show('edit', e)}>Edit</Button>
     <Button size="xs" variant="secondary" disabled={pending} testId="issues-backlog-sprint-complete" onclick={(e) => show('complete', e)}>Complete sprint</Button>
   {:else if sec.kind === 'future'}
-    <Button size="xs" variant="ghost" disabled={pending} testId="issues-backlog-sprint-edit" onclick={(e) => show('edit', e)}>Change</Button>
+    <Button size="xs" variant="ghost" disabled={pending} testId="issues-backlog-sprint-edit" onclick={(e) => show('edit', e)}>Edit</Button>
     <Button size="xs" variant="secondary" disabled={pending} testId="issues-backlog-sprint-start" onclick={(e) => show('start', e)}>Start sprint</Button>
   {:else}
     <Button size="xs" variant="secondary" disabled={pending} testId="issues-backlog-sprint-new" onclick={(e) => show('create', e)}>New sprint</Button>

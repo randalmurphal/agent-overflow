@@ -109,7 +109,7 @@
         ></textarea>
       </label>
     {:else}
-      <TicketField label={f.name} field={f.id} value={shown(f)} emptyText={mustSupply(f) ? 'Required' : 'None'} {editor} ticketKey={ctx.key} target="move-form" {fieldName} disabled={pending} />
+      <TicketField label={f.name} field={f.id} value={shown(f)} emptyText={mustSupply(f) ? 'Required' : 'None'} {editor} ticketKey={ctx.key} target="move-form" {fieldName} form disabled={pending} />
     {/if}
   {/each}
   {#if unsettable.length > 0}

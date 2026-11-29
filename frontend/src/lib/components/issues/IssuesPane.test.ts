@@ -1968,6 +1968,8 @@ describe('the ticket in the pane', () => {
     const status = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'status')!;
     await fireEvent.click(within(status).getByTestId('ticket-field-value'));
     const item = await waitFor(() => within(menu()).getAllByTestId('ticket-picker-item').find((i) => i.textContent?.includes('Done'))!);
+    // A move shows the mark of the status it goes to.
+    expect(item.querySelector('svg[data-status-group]')).not.toBeNull();
     await fireEvent.click(item);
     await waitFor(() => expect(move).toHaveBeenLastCalledWith('c1', expect.objectContaining({ move: '22' })));
     await waitFor(() => expect(within(status).getByTestId('ticket-write-pending')).toBeInTheDocument());

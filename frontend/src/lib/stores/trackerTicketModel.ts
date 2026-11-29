@@ -343,15 +343,17 @@ export function pastDue(id: string, value: FieldValueView, now: Date): boolean {
  * goes. Two moves into one status, and a move that stays in the ticket's
  * status, cannot be told apart by that name, so they are named for the
  * move itself with where it goes beneath. Any other move whose own name
- * differs carries it beneath. */
-export function moveItems(moves: readonly MoveView[], current: string): { id: string; name: string; description?: string }[] {
+ * differs carries it beneath. Each carries the mark of the status it
+ * goes to, in the group `group` puts that status in. */
+export function moveItems(moves: readonly MoveView[], current: string, group: (status: MoveView['to']) => string | undefined): { id: string; name: string; description?: string; status: { group: string | undefined } }[] {
   const into = new Map<string, number>();
   for (const m of moves) into.set(m.to.id, (into.get(m.to.id) ?? 0) + 1);
   return moves.map((m) => {
     const to = m.to.name || m.name;
-    if (m.to.id === current) return { id: m.id, name: m.name || to, description: `Stays in ${to}` };
-    if (m.name && m.name !== to && (into.get(m.to.id) ?? 0) > 1) return { id: m.id, name: m.name, description: `To ${to}` };
-    return { id: m.id, name: to, description: m.name && m.name !== to ? m.name : undefined };
+    const status = { group: group(m.to) };
+    if (m.to.id === current) return { id: m.id, name: m.name || to, description: `Stays in ${to}`, status };
+    if (m.name && m.name !== to && (into.get(m.to.id) ?? 0) > 1) return { id: m.id, name: m.name, description: `To ${to}`, status };
+    return { id: m.id, name: to, description: m.name && m.name !== to ? m.name : undefined, status };
   });
 }
 

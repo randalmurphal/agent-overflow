@@ -103,7 +103,7 @@ describe('the narrow ticket', () => {
       const rects = fields.map((f) => f.getBoundingClientRect());
       expect(new Set(rects.map((r) => Math.round(r.top))).size).toBe(1);
       for (const r of rects) expect(r.right).toBeLessThanOrEqual(width);
-      expect(fields.map((f) => f.querySelector('[data-testid="ticket-field-value"]')?.textContent?.trim())).toEqual(['In Progress', 'User 1', 'High', '3']);
+      expect(fields.map((f) => f.querySelector('[data-testid="ticket-field-value"]')?.textContent?.trim())).toEqual(['In Progress', 'User 1', 'High', '3 pts']);
     });
   }
 });
