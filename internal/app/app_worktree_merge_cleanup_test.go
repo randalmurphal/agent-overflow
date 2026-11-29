@@ -776,10 +776,17 @@ func TestMergedPRPollRecordsEachPassThatRanToItsEnd(t *testing.T) {
 		t.Fatalf("polled = %v, want the pass's start %v", at, began)
 	}
 
-	// A pass cancelled inside its read does not run to its end.
+	// A pass cancelled inside its read does not run to its end. The forge
+	// answers only once the pass has returned: an answer written at once
+	// can reach the reader before the cancel does, and that read succeeds.
 	ctx, cancel := context.WithCancel(context.Background())
-	m.during(cancel)
+	answer := make(chan struct{})
+	m.during(func() {
+		cancel()
+		<-answer
+	})
 	m.app.mergedPRPoll(ctx, began.Add(time.Hour))
+	close(answer)
 	if at := m.app.mergedPRPolled(); !at.Equal(began) {
 		t.Fatalf("polled = %v after a cancelled pass, want %v", at, began)
 	}
