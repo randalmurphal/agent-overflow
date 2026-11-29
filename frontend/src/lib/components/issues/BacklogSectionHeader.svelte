@@ -12,7 +12,7 @@
   import Icon from '../primitives/Icon.svelte';
   import ReviewAvatar from '../review/ReviewAvatar.svelte';
   import type { BacklogSection, SectionNumbers } from '../../stores/trackerBacklogModel';
-  import { measureOf } from '../../stores/trackerBacklogModel';
+  import { measureOf, sectionName } from '../../stores/trackerBacklogModel';
   import { formatEstimateSum, paceCreditWords, sectionLine } from './boardFormat';
 
   interface Props {
@@ -35,7 +35,7 @@
 
   const DAY_MS = 86_400_000;
   const estimated = $derived(unit === 'points' || unit === 'time');
-  const name = $derived(sec.sprint?.name || (sec.kind === 'backlog' ? 'Backlog' : 'Sprint'));
+  const name = $derived(sectionName(sec));
 
   function day(ms: number): string {
     return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

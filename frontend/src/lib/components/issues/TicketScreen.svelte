@@ -80,7 +80,7 @@
   import TypeIcon from './TypeIcon.svelte';
   import TicketMoveForm from './TicketMoveForm.svelte';
   import TicketPicker, { type PickItem } from './TicketPicker.svelte';
-  import { cardEditor, cardFieldName, fieldEditor, pointsLabel, saveEstimate, ticketTarget, type EditorTarget } from './ticketEditors';
+  import { cardEditor, cardFieldName, fieldEditor, labelsEditor, pointsLabel, saveEstimate, ticketTarget, type EditorTarget } from './ticketEditors';
   import { formatEstimate } from './boardFormat';
   import type {
     CardView,
@@ -319,6 +319,9 @@
   const assigneeEditor: FieldEditor | null = $derived(detail ? cardEditor(ctx, detail.card, 'assignee', null, jira) : null);
   const priorityEditor: FieldEditor | null = $derived(detail ? cardEditor(ctx, detail.card, 'priority', null, jira) : null);
   const typeEditor: FieldEditor | null = $derived(detail ? cardEditor(ctx, detail.card, 'type', null, jira) : null);
+  // Linear's labels are its own list to pick from. Jira's are typed
+  // values, several to a field, which no editor in place takes.
+  const labelEditor: FieldEditor | null = $derived(detail && tracker?.kind === 'linear' ? labelsEditor(ctx, detail.card) : null);
   // The header's type mark opens the same picker as the rail's Type row.
   let typeMarkButton: HTMLButtonElement | undefined = $state();
   let typeMarkPicking = $state(false);
@@ -709,8 +712,8 @@
     {#if card?.parent}
       <TicketField label="Parent" field="parent" value={card.parent.key ? `${card.parent.key} ${card.parent.title ?? ''}` : card.parent.title ?? ''} editor={null} ticketKey={ctx.key} target="parent" {fieldName} />
     {/if}
-    {#if card?.labels?.length}
-      <TicketField label="Labels" field="labels" value={card.labels.map((l) => l.name || l.id).join(', ')} editor={null} ticketKey={ctx.key} target="labels" {fieldName} />
+    {#if card?.labels?.length || labelEditor}
+      <TicketField label="Labels" field="labels" value={(card?.labels ?? []).map((l) => l.name || l.id).join(', ')} editor={labelEditor} ticketKey={ctx.key} target={fieldTarget('labels')} {fieldName} />
     {/if}
     {#each rail?.pinned ?? [] as f (f.id)}
       <TicketField label={f.name} field={f.id} value={fieldText(f.value)} editor={editorOf(f)} ticketKey={ctx.key} target={fieldTarget(f.id)} {fieldName} pin={pinOf('fields', f.id, f.name, true)} />

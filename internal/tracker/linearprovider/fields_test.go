@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/tracker"
+	"agent-overflow/internal/tracker/linear"
 	"agent-overflow/internal/tracker/linear/lineartest"
 )
 
@@ -149,5 +150,14 @@ func TestPickListLimit(t *testing.T) {
 	}
 	if cs, err := p.Choices(ctx, onCreate, tracker.FieldLabels, ""); err != nil || len(cs.Choices) != pickLimit || !cs.More {
 		t.Errorf("labels over the limit: %d, more %t, %v", len(cs.Choices), cs.More, err)
+	}
+}
+
+// An issue with no sub-issues lists no field for them.
+func TestDetailFieldsListNoSubIssuesFieldForNone(t *testing.T) {
+	t.Parallel()
+	fs := detailFields(&linear.IssueDetail{}, names{})
+	if len(fs) != 2 || fs[0].ID != FieldDueDate || fs[1].ID != FieldProject {
+		t.Errorf("fields %+v", fs)
 	}
 }

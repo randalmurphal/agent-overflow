@@ -390,13 +390,16 @@
     }
     return best?.id ?? null;
   });
-  // No project lists a board: the project the pane was opened from, else
-  // the first by name.
-  const emptyTarget = $derived.by(() => {
-    if (board || pending || !allAnswered || anyListed) return null;
+  // The Boards page with no board to name its project: the project the
+  // pane was opened from, else the first by name.
+  const firstTarget = $derived.by(() => {
     const projectId = (openedFrom && getProject(openedFrom) ? openedFrom : firstProjectByName) ?? null;
     return boardsSettingsFor(projectId, projectId ? projectBackend(projectId) : undefined);
   });
+  // No project lists a board.
+  const emptyTarget = $derived(board || pending || !allAnswered || anyListed ? null : firstTarget);
+  // The picker's Choose boards: the shown board's project, else as above.
+  const manageTarget = $derived((board ? boardsSettingsFor(board.projectId, board.backend) : null) ?? firstTarget);
   const endedTarget = $derived(boardState?.ended && board ? boardsSettingsFor(board.projectId, board.backend) : null);
 
   function refresh(): void {
@@ -476,6 +479,7 @@
         emptyText={pending ? 'Listing boards…' : allAnswered ? 'No project lists a board yet.' : 'The boards could not all be listed; see the notice under the header.'}
         onPick={(ref) => selection.pick(ref)}
         onOpen={readTrackerBoardChoices}
+        onManage={manageTarget ? () => openTrackerBoardsSettings(manageTarget.projectId, manageTarget.backend) : null}
       />
       <IssuesTabs current={screen} time={!noTime} folded={compact || paneWidth < TABS_MIN_PX} onPick={(next) => selection.setScreen(next)} />
       <span class="flex-1"></span>

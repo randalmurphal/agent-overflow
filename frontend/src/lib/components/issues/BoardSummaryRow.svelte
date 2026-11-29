@@ -91,6 +91,8 @@
   // Expanded as the person left it, and always while edited.
   let open = $state(readFrontendValue(OPEN_KEY) === true);
   const expanded = $derived(open || editing);
+  // Edited with no tile on it yet.
+  const bare = $derived(editing && pinned.length === 0);
   function toggle(): void {
     open = !expanded;
     addOpen = false;
@@ -216,7 +218,10 @@
   });
 </script>
 
-<div class="flex items-start gap-2 border-b border-border-subtle px-3 py-2" data-testid="board-row" data-open={expanded} data-editing={editing}>
+<!-- A row edited with no tile yet is as tall as the pane's Add a tile
+     line it took the place of, with its Add where that button was, so the
+     board under it stays put until a tile is there. -->
+<div class="flex items-start gap-2 border-b border-border-subtle px-3 {bare ? 'py-1' : 'py-2'}" data-testid="board-row" data-open={expanded} data-editing={editing}>
   <div class="min-w-0 flex-1">
     {#if evalFailure}
       <ErrorNotice message="{store.answer ? 'Not counted again' : 'Could not count the summary row'}: {evalFailure.report.reason}" captured={evalFailure} testId="board-row-error" />
@@ -323,24 +328,24 @@
           <span class="inline-flex" bind:this={addAnchor}>
             <button
               type="button"
-              class="flex h-full min-h-14 w-32 flex-col items-center justify-center gap-1 rounded-[var(--radius-card)] border border-dashed border-border-subtle text-[0.75rem] text-fg-muted hover:border-accent hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              class="flex items-center justify-center gap-1 text-[0.75rem] text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 {bare ? 'h-6 rounded-[var(--radius-control)] px-1.5 hover:bg-surface-1 compact:h-8 compact:select-none' : 'h-full min-h-14 w-32 flex-col rounded-[var(--radius-card)] border border-dashed border-border-subtle hover:border-accent'}"
               aria-haspopup="menu"
               aria-expanded={addOpen}
               data-testid="board-row-add"
               onclick={() => { addOpen = !addOpen; }}
             >
-              <Icon icon={Plus} size={14} strokeWidth={2} />
-              Add
+              <Icon icon={Plus} size={bare ? 13 : 14} strokeWidth={2} />
+              {bare ? 'Add a tile' : 'Add'}
             </button>
           </span>
         {/if}
       </div>
     {/if}
   </div>
-  <div class="flex shrink-0 flex-col gap-1">
+  <div class="flex shrink-0 gap-1 {bare ? '' : 'flex-col'}">
     <button
       type="button"
-      class="inline-flex size-7 items-center justify-center rounded-[var(--radius-control)] text-fg-muted hover:bg-surface-1 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8"
+      class="inline-flex {bare ? 'size-6' : 'size-7'} items-center justify-center rounded-[var(--radius-control)] text-fg-muted hover:bg-surface-1 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8"
       title={expanded ? 'Shrink to one line' : 'Show tiles'}
       aria-label={expanded ? 'Shrink to one line' : 'Show tiles'}
       aria-expanded={expanded}
@@ -352,7 +357,7 @@
     {#if expanded}
       <button
         type="button"
-        class="inline-flex size-7 items-center justify-center rounded-[var(--radius-control)] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8 {editing ? 'bg-accent text-accent-fg' : 'text-fg-muted hover:bg-surface-1 hover:text-fg'}"
+        class="inline-flex {bare ? 'size-6' : 'size-7'} items-center justify-center rounded-[var(--radius-control)] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8 {editing ? 'bg-accent text-accent-fg' : 'text-fg-muted hover:bg-surface-1 hover:text-fg'}"
         title="Choose what shows here"
         aria-label="Choose what shows here"
         aria-pressed={editing}

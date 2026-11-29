@@ -523,6 +523,30 @@ describe('the Issues pane', () => {
     expect(picked()?.board).toBe('2');
   });
 
+  it('opens the Boards page of the shown board\'s project from the picker\'s last row', async () => {
+    install();
+    project('p0', 'a first project', 0);
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    await fireEvent.click(view.getByTestId('issues-board-picker'));
+    await fireEvent.click(within(menu()).getByTestId('issues-board-manage'));
+    expect(isSettingsOpen()).toBe(true);
+    expect(getSettingsSection()).toBe('tracker-boards');
+    expect(requestedTrackerBoardsProject()).toBe('p1');
+    expect(view.getByTestId('issues-board-picker')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('has no Choose boards row in the picker of a window that may not change a project\'s boards', async () => {
+    await pairWithScopes(['threads:read', 'tracker:read']);
+    install({ choices: [] });
+    project('p1', 'widgets', 0);
+    const view = mount();
+    await waitFor(() => expect(view.getByTestId('issues-empty')).toHaveTextContent('No project lists a board yet.'));
+    await fireEvent.click(view.getByTestId('issues-board-picker'));
+    expect(within(menu()).queryByTestId('issues-board-manage')).toBeNull();
+    resetToLocalPage();
+  });
+
   it("lists the boards again when the computer's connections change", async () => {
     const mocks = install();
     const view = mount();

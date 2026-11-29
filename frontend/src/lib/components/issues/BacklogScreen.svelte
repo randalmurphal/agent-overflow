@@ -7,7 +7,9 @@
   // starts folded. One virtualizer holds every section's items, so the DOM
   // holds the rows near the viewport whatever the sections hold. A sprint is
   // read whole once held; the backlog reads its next page as its foot nears
-  // the viewport, and whole while Only mine or Search is on.
+  // the viewport, and whole while Only mine or Search is on. While a
+  // section's header is scrolled past, a bar at the top names the section
+  // and goes to its header.
   //
   // Changing a row. Its marks and menu are the card's (BacklogRow,
   // BoardCardMenu). A mouse or pen carries it level (listCarry.ts): within
@@ -22,6 +24,8 @@
   // write settles. Under compact there is no carry: the menu moves a row
   // between the sprints and the backlog.
   import { tick, untrack } from 'svelte';
+  import ChevronUp from '@lucide/svelte/icons/chevron-up';
+  import Icon from '../primitives/Icon.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import BacklogCreate, { type CreateDraft } from './BacklogCreate.svelte';
@@ -47,6 +51,7 @@
     backlogItems,
     backlogSections,
     gapItem,
+    sectionName,
     sectionNumbers,
     shownSections,
     spotAt,
@@ -199,15 +204,31 @@
       check();
     });
   });
+  // The section whose header is scrolled past: the one the item at the
+  // top is of, unless that item is its header. -1 for none.
+  let pinned = $state(-1);
+  function pin(): void {
+    const ref = listRef;
+    const top = ref && items.length > 0 ? items[Math.min(ref.findItemIndex(ref.getScrollOffset()), items.length - 1)] : undefined;
+    pinned = !top || top.kind === 'head' ? -1 : top.section;
+  }
+  function onScroll(): void {
+    pin();
+    check();
+  }
+  function toPinnedHead(): void {
+    const head = items.findIndex((it) => it.section === pinned && it.kind === 'head');
+    if (head >= 0) listRef?.scrollToIndex(head, { align: 'start' });
+  }
   $effect(() => {
     void items;
     void paging;
-    untrack(check);
+    untrack(onScroll);
   });
   $effect(() => {
     const ref = listRef;
     if (!ref) return;
-    return ref.subscribeContentGeometry(() => untrack(check));
+    return ref.subscribeContentGeometry(() => untrack(onScroll));
   });
 
   // The row whose field editor is open, and the field.
@@ -357,6 +378,23 @@
   {#if sections.length === 0}
     <p class="px-3 py-2 text-sm text-fg-muted" data-testid="issues-backlog-none">This board has no backlog.</p>
   {:else}
+    <!-- No height of its own, so the list's origin stays the scroller's
+         top. Not shown under a carry, which reads the rows at the top. -->
+    {#if pinned >= 0 && sections[pinned] && !carrying}
+      <div class="sticky top-0 z-[1] h-0">
+        <button
+          type="button"
+          class="absolute inset-x-0 top-0 flex min-w-0 items-center gap-1.5 border-b border-border-subtle bg-surface-0 px-4 py-1 text-left text-xs text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 compact:min-h-9 compact:select-none"
+          title="Go to the top of {sectionName(sections[pinned])}"
+          data-testid="issues-backlog-pinned"
+          data-list={sections[pinned].list}
+          onclick={toPinnedHead}
+        >
+          <Icon icon={ChevronUp} size={12} strokeWidth={2} />
+          <span class="truncate font-medium text-fg">{sectionName(sections[pinned])}</span>
+        </button>
+      </div>
+    {/if}
     <LongListVirtualizer
       bind:this={listRef}
       data={items}
@@ -365,7 +403,7 @@
       {estimate}
       renderAll={IS_TEST}
       {applyScrollTarget}
-      onscroll={check}
+      onscroll={onScroll}
     >
       {#snippet children(item: BacklogItem)}
         {@const sec = sections[item.section]}

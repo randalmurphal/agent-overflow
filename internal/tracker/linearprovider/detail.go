@@ -13,7 +13,8 @@ import (
 
 // Detail is one issue as its ticket shows it: the issue with its first 50
 // comments, every relation each way, its team's states as moves, its due
-// date and project as fields, and its whole history with every ID named.
+// date, project and sub-issues as fields, and its whole history with every
+// ID named.
 // Its catalog holds its team's states and the users it shows (assignee,
 // comment authors, history actors), each read whole with what names it.
 // Linear's attachments are links, not files, so there are none. The
@@ -154,7 +155,7 @@ func currentOf(read tracker.IssueRead, issue tracker.IssueID) *currentRead {
 func (n names) detail(d *linear.IssueDetail, states []linear.WorkflowState, older []linear.HistoryEntry, cardLabels map[string]string) tracker.Detail {
 	out := tracker.Detail{
 		Card: card(d.Issue, cardLabels), Description: d.Description,
-		Fields:      detailFields(d.Issue, n),
+		Fields:      detailFields(d, n),
 		Comments:    commentPage(d.Comments),
 		HistoryFrom: d.CreatedAt.Add(creationFold),
 		Moves:       moves(states, d.StateID),

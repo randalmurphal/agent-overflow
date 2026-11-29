@@ -508,3 +508,51 @@ describe('the Backlog screen over 2,000 rows', () => {
     expect(boardCosts.rowsMounted).toBeLessThan(80);
   });
 });
+
+describe('a Backlog section scrolled past its header', () => {
+  it('is named in a bar at the top that goes to its header, with no bar at a header or under a carry', async () => {
+    const { host } = await mountBacklog();
+    await waitFor(() => rowEl(host, '5003') !== null && rowEl(host, '0') !== null, 'the first rows');
+    const scroller = host.querySelector<HTMLElement>('[data-testid="issues-backlog"]')!;
+    const bar = () => host.querySelector<HTMLElement>('[data-testid="issues-backlog-pinned"]');
+    const head = (list: string) => host.querySelector<HTMLElement>(`[data-testid="issues-backlog-section"][data-list="${list}"]`);
+    const scrollTo = (top: number) => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event('scroll'));
+    };
+    expect(bar(), 'the first header is at the top').toBeNull();
+
+    // Inside Sprint 8, past its header.
+    const firstRow = rowEl(host, '5001')!.getBoundingClientRect();
+    scrollTo(firstRow.top - scroller.getBoundingClientRect().top + 4);
+    await waitFor(() => bar()?.dataset.list === 'sprint:8', 'the bar naming Sprint 8');
+    expect(bar()!.textContent!.trim()).toBe('Sprint 8');
+    // The bar takes no room: the list under it is where it was.
+    expect(bar()!.parentElement!.getBoundingClientRect().height).toBe(0);
+    expect(bar()!.getBoundingClientRect().top).toBe(scroller.getBoundingClientRect().top);
+
+    // Deep in the backlog.
+    scrollTo(20_000);
+    await waitFor(() => bar()?.dataset.list === 'backlog', 'the bar naming the backlog');
+    expect(bar()!.textContent!.trim()).toBe('Backlog');
+    bar()!.click();
+    await waitFor(() => bar() === null && head('backlog') !== null, 'the backlog\'s header at the top');
+    expect(Math.abs(head('backlog')!.getBoundingClientRect().top - scroller.getBoundingClientRect().top)).toBeLessThan(2);
+
+    // Under a carry the rows at the top are read, so the bar goes.
+    scrollTo(20_000);
+    await waitFor(() => bar() !== null, 'the bar again');
+    await frames(2);
+    const box = scroller.getBoundingClientRect();
+    const carried = [...host.querySelectorAll<HTMLElement>('[data-testid="issues-backlog-row"]')].find((el) => el.getBoundingClientRect().top > box.top + 200)!;
+    const r = carried.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    pointer('pointerdown', carried.querySelector('[data-testid="issues-card-title"]')!, x, r.top + 10);
+    pointer('pointermove', window, x + 10, r.top + 14);
+    await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') !== null, 'the carried copy');
+    expect(bar()).toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the carry cancelled');
+    await waitFor(() => bar() !== null, 'the bar back');
+  });
+});

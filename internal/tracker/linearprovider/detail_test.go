@@ -109,6 +109,7 @@ func TestDetail(t *testing.T) {
 		RelationCursor:   "r1",
 		InverseRelations: []string{lineartest.RelationJSON("rel-2", "similar", other, self)},
 		History:          history[:1], HistoryCursor: "h-c1",
+		Children: []string{other.JSON(), third.JSON()}, MoreChildren: true,
 		States: []string{lineartest.State{ID: "s-todo", Name: "Todo", Type: "unstarted", Team: web}.JSON(),
 			lineartest.State{ID: "s-done", Name: "Done", Type: "completed", Team: web}.JSON()},
 	})
@@ -165,9 +166,15 @@ func checkDetail(t *testing.T, d tracker.Detail) {
 		d.Links[2].Outward || d.Links[2].Issue.ID != tracker.IssueID(issueID(2)) || d.Links[2].Type.Outward != "similar to" {
 		t.Errorf("links %+v", d.Links)
 	}
-	if len(d.Fields) != 2 || d.Fields[0].ID != FieldDueDate || d.Fields[0].Value.Dates()[0].String() != "2026-12-01" ||
+	if len(d.Fields) != 3 || d.Fields[0].ID != FieldDueDate || d.Fields[0].Value.Dates()[0].String() != "2026-12-01" ||
 		d.Fields[1].Value.Choices()[0] != (tracker.Choice{ID: "project-1", Name: "Launch"}) || !d.Fields[1].Editable {
 		t.Errorf("fields %+v", d.Fields)
+	}
+	// The sub-issues by key, saying there are more than the read listed;
+	// no edit takes them.
+	if sub := d.Fields[len(d.Fields)-1]; sub.ID != FieldChildren || sub.Name != "Sub-issues" || sub.Editable || sub.Kind != tracker.KindReadOnly ||
+		!reflect.DeepEqual(sub.Value.Texts(), []string{"WEB-2, WEB-3, and more"}) {
+		t.Errorf("sub-issues %+v", sub)
 	}
 	if len(d.Moves) != 1 || !reflect.DeepEqual(d.Moves[0], tracker.Move{ID: "s-done", Name: "Done", To: "s-done"}) || len(d.Statuses) != 2 {
 		t.Errorf("moves %+v statuses %+v", d.Moves, d.Statuses)

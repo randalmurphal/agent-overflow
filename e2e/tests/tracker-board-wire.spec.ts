@@ -51,7 +51,7 @@ test('a tracker board reaches its client and follows a change made in Jira', asy
 
   const sub = await harness.rpc<BoardSubscription>('SubscribeTrackerBoard', board.projectId, board.connectionId, BOARD_ID, sprint, true);
   expect(sub.loaded, 'a board this computer never read is not loaded at its first subscribe').toBe(false);
-  await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && firstRead(e) && e.seq > sub.seq);
+  const first = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && firstRead(e) && e.seq > sub.seq);
 
   const view = await harness.rpc<BoardView>('TrackerBoard', sub.id, sprint);
   expect(view.name).toBe('WEB board');
@@ -61,7 +61,9 @@ test('a tracker board reaches its client and follows a change made in Jira', asy
 
   await renameJiraIssue(board, 'WEB-2', 'Second task, renamed in Jira');
   await harness.rpc('RefreshTrackerSubscription', sub.id);
-  const changed = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && (e.changed ?? []).includes('10102'));
+  // The first read's event names the sprint's issues too: the change is
+  // an event after it.
+  const changed = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && e.seq > first.seq && (e.changed ?? []).includes('10102'));
   const patch = await harness.rpc<BoardPatch>('TrackerBoardPatch', sub.id, sprint, changed.changed, {
     lifetime: view.lifetime, revision: view.totals_revision,
   });

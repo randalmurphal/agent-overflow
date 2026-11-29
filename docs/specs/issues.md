@@ -258,7 +258,9 @@ Widths are CSS pixels of the pane, not the window.
   the order the app lists them, once each computer has answered or could
   not be read. An archived project's board opens this way only when no
   other project lists one; the picker lists it, and a pick of it opens. With no board listed, its way to Settings is the project it
-  was opened from, else the first project by name. A board whose connection is turned
+  was opened from, else the first project by name. The picker's last row, Choose boards…, opens the Boards page of the
+  shown board's project, else of that one, for a window that may change a
+  project's boards. A board whose connection is turned
   off is listed in the picker but not offered, and the pane never opens it
   on its own. While the board's computer is not connected, the pane says so
   and shows the board when it connects. While the computer reads a board
@@ -345,7 +347,8 @@ and following the tile's count, and any other tile opens its dashboard
 at that widget; the row edited in place (take a tile off, add one from
 the dashboards, or ask the agent, whose proposal Keep pins while the row
 has room); a board that pins nothing shows Add a tile and reads nothing
-for the row until it is pressed. A sprint on the board is read whole, and while Only mine,
+for the row until it is pressed, and the row is that line's height until
+a tile is on it. A sprint on the board is read whole, and while Only mine,
 Search or a tile's filter is on every column is read whole, so a board of thousands of
 cards holds them all. A card and a Backlog row mark the words Search
 found in their title and key. A card's state line shows days in the status but not a
@@ -374,7 +377,9 @@ avatar.
 
 Status: built: the board's open sprints, the active ones first, then the
 backlog, each a header and its rows, the folds remembered per board on
-the device with the active sprint folded at first; a row's type,
+the device with the active sprint folded at first; while a section's
+header is scrolled past, a bar at the top naming the section, which goes
+to its header; a row's type,
 priority, points and assignee from its marks (from its menu under
 compact), through the ticket's own editors and writes; the row's menu,
 the card's; carrying a row with a mouse or pen, level, the rows under it
@@ -536,7 +541,8 @@ holding the template text.
   or pasting), linked tickets grouped by relation, and a control that opens
   it in the tracker. Jira tickets offer Estimate and Log time.
 - A Linear ticket has no type mark, a fixed field list, and no time or
-  poker controls. Until the ticket's computer answers its opening, it offers
+  poker controls. Its labels are picked from the team's, one more or one
+  fewer a pick, and its sub-issues are listed by key among its fields. Until the ticket's computer answers its opening, it offers
   neither tracker's own controls. They stay while the computer reconnects.
   An open Log time keeps what was typed and logs once the computer confirms
   the person's account again; it closes if the computer answers that it

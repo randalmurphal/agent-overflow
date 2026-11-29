@@ -149,8 +149,10 @@
       </span>
       <span class="text-[0.71875rem] text-fg-hint" data-testid="tracker-status-own">{tracker}: {groupName(own)}</span>
     </div>
+    <!-- One width for every row: a select is as wide as its longest
+         option, and each row leaves its own group out of the list. -->
     <select
-      class={SELECT_CLASS}
+      class="{SELECT_CLASS} {compact ? '' : 'w-48'}"
       aria-label="Group of {status.name || status.id}"
       value={shown}
       disabled={page.lockReason !== ''}
