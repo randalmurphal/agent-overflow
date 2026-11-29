@@ -5243,6 +5243,35 @@ describe("the board's summary row", () => {
     kept_.unmount();
   });
 
+  it('ends choosing the row\'s tiles with Done or Escape, after which a tile takes a press again', async () => {
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['stuck'] } as Partial<BoardView>) });
+    setBindingMock('TrackerDashboards', async () => listing());
+    setBindingMock('EvaluateTrackerDashboard', async () => answer());
+    const view = mount();
+    await view.findByTestId('board-row-chip');
+    await fireEvent.click(view.getByTestId('board-row-toggle'));
+    const rowEl = () => view.getByTestId('board-row');
+    const press = () => view.getByTestId('board-row-tile-press') as HTMLButtonElement;
+    for (const end of ['done', 'escape'] as const) {
+      await fireEvent.click(view.getByTestId('board-row-edit'));
+      await waitFor(() => expect(rowEl().dataset.editing).toBe('true'));
+      expect(view.getByTestId('board-row-edit')).toHaveTextContent('Done');
+      expect(press()).toBeDisabled();
+      if (end === 'done') await fireEvent.click(view.getByTestId('board-row-edit'));
+      else await fireEvent.keyDown(view.getByTestId('board-row-add'), { key: 'Escape' });
+      await waitFor(() => expect(rowEl().dataset.editing).toBe('false'));
+      expect(press()).not.toBeDisabled();
+      expect(view.queryByTestId('board-row-remove')).toBeNull();
+    }
+    // The Add menu takes its own Escape and leaves the choosing on.
+    await fireEvent.click(view.getByTestId('board-row-edit'));
+    await fireEvent.click(view.getByTestId('board-row-add'));
+    await within(document.body).findAllByTestId(/^board-row-offer-/);
+    await fireEvent.keyDown(view.getByTestId('board-row-add'), { key: 'Escape' });
+    expect(rowEl().dataset.editing).toBe('true');
+    view.unmount();
+  });
+
   it('takes a tile off, adds one from a dashboard, says a full row is full, and asks the agent for a new one', async () => {
     install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['stuck'] } as Partial<BoardView>) });
     setBindingMock('TrackerDashboards', async () => listing());
