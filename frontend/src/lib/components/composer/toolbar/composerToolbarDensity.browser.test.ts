@@ -1,0 +1,146 @@
+// The toolbar's density in a real engine: the rung on screen follows the
+// layout the browser paints, not a width that existed only between frames.
+import { expect, it } from 'vitest';
+import { render } from '@testing-library/svelte';
+import '../../../../app.css';
+import ComposerToolbar from './ComposerToolbar.svelte';
+import { createThreadPane } from '../../../stores/thread.svelte';
+import { setBindingMock } from '../../../../test/mocks/bindings-app';
+import { modelCatalog } from '../../../../test/helpers/modelCatalog';
+import { makeThread } from '../../../../test/helpers/chat';
+import { raf } from '../../../../test/helpers/browserFrames';
+
+const WIDE_PX = 880;
+const NARROW_PX = 120;
+
+async function frames(count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await raf();
+}
+
+// Resolves in the first task after the next frame's layout, resize
+// observations and paint. Code after it runs between two frames, so a
+// style it writes is first laid out by the frame that follows.
+function afterFrame(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    });
+  });
+}
+
+function mountToolbar(widthPx: number) {
+  setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
+  const target = document.createElement('div');
+  target.style.width = `${widthPx}px`;
+  document.body.append(target);
+  const pane = createThreadPane();
+  pane.replaceThread(makeThread({ provider: 'claude', mode: 'chat', runtimeMode: 'full-access' }));
+  const view = render(ComposerToolbar, {
+    target,
+    props: { pane, canSend: false, isTurnActive: false, onSend: () => {}, onInterrupt: () => {} },
+  });
+  return { target, toolbar: view.getByTestId('composer-toolbar') };
+}
+
+it('expands again when a narrow width existed only between two painted wide frames', async () => {
+  const { target, toolbar } = mountToolbar(NARROW_PX);
+  try {
+    await frames(4);
+    const dense = toolbar.dataset.density;
+    expect(dense).not.toBe('full');
+
+    const painted: number[] = [];
+    const observer = new ResizeObserver((entries) => {
+      painted.push(Math.round(entries[entries.length - 1].contentRect.width));
+    });
+    observer.observe(toolbar);
+    await afterFrame();
+    painted.length = 0;
+
+    // Frame A paints the toolbar wide. Its density still shows the narrow
+    // rung: the new one lands in frame B.
+    target.style.width = `${WIDE_PX}px`;
+    await afterFrame();
+    expect(painted.length, 'frame A reported the wide toolbar').toBe(1);
+    expect(painted[0]).toBeGreaterThan(NARROW_PX);
+    expect(toolbar).toHaveAttribute('data-density', dense);
+
+    // Before frame B the toolbar is narrow; a frame callback registered
+    // after every callback frame A requested widens it again, so frame B
+    // paints the same wide toolbar and reports no resize.
+    target.style.width = `${NARROW_PX}px`;
+    requestAnimationFrame(() => {
+      target.style.width = `${WIDE_PX}px`;
+    });
+    await afterFrame();
+    expect(painted, 'the narrow width was never painted').toHaveLength(1);
+
+    await frames(4);
+    observer.disconnect();
+    expect(toolbar.clientWidth).toBe(WIDE_PX);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+  } finally {
+    target.remove();
+  }
+});
+
+it('holds the roomiest rung through a narrow width no frame painted', async () => {
+  const { target, toolbar } = mountToolbar(WIDE_PX);
+  try {
+    await frames(4);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+
+    const seen: string[] = [];
+    const attributes = new MutationObserver(() => seen.push(toolbar.dataset.density ?? ''));
+    attributes.observe(toolbar, { attributes: true, attributeFilter: ['data-density'] });
+
+    // Frame A paints a width change, so a measurement is due in frame B.
+    await afterFrame();
+    target.style.width = `${WIDE_PX - 40}px`;
+    await afterFrame();
+    target.style.width = `${NARROW_PX}px`;
+    requestAnimationFrame(() => {
+      target.style.width = `${WIDE_PX - 40}px`;
+    });
+    await afterFrame();
+    await frames(4);
+    attributes.disconnect();
+    expect(seen.filter((density) => density !== 'full')).toEqual([]);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+  } finally {
+    target.remove();
+  }
+});
+
+it('keeps its rung while its container has no width, and reads again when it has one', async () => {
+  const { target, toolbar } = mountToolbar(WIDE_PX);
+  try {
+    await frames(4);
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+
+    const seen: string[] = [];
+    const attributes = new MutationObserver(() => seen.push(toolbar.dataset.density ?? ''));
+    attributes.observe(toolbar, { attributes: true, attributeFilter: ['data-density'] });
+
+    // The container is laid out with no width; the toolbar is still as
+    // wide as its own padding.
+    target.style.width = '0px';
+    await frames(4);
+    expect(toolbar.clientWidth).toBeGreaterThan(0);
+    expect(seen.filter((density) => density !== 'full')).toEqual([]);
+
+    target.style.width = `${NARROW_PX}px`;
+    await frames(4);
+    expect(toolbar).not.toHaveAttribute('data-density', 'full');
+    target.style.width = '0px';
+    await frames(4);
+    target.style.width = `${WIDE_PX}px`;
+    await frames(4);
+    attributes.disconnect();
+    expect(toolbar).toHaveAttribute('data-density', 'full');
+  } finally {
+    target.remove();
+  }
+});

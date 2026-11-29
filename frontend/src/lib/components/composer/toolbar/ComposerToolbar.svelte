@@ -153,16 +153,19 @@
   // fast path instead of forcing 3 style-recalc layout probes on every mount.
   let toolbarDensity = $state<ComposerToolbarDensity>('full');
 
-  // Measured density (densityLadder.ts): the width read and the
-  // data-density write are frame-queued, and only a width move can
-  // re-measure — never a streaming text beat.
+  // Measured density (densityLadder.ts): only a width move can re-measure,
+  // never a streaming text beat, and the data-density write is
+  // frame-queued.
   onMount(() => {
     const el = toolbarEl;
     if (!el) return;
-    return watchDensity(el, () => {
-      if (toolbarEl !== el) return;
-      toolbarDensity = measureComposerToolbarDensity(el);
-    });
+    return watchDensity(
+      el,
+      () => measureComposerToolbarDensity(el),
+      (density) => {
+        if (toolbarEl === el) toolbarDensity = density;
+      },
+    );
   });
 </script>
 

@@ -12,12 +12,19 @@ const densityFrameBatcher = createAnimationFrameBatcher('density-ladder', 'befor
 
 export function measureDensity<T extends string>(el: HTMLElement, rungs: readonly T[]): T {
   const previous = el.dataset.density;
+  const kept = (rungs as readonly string[]).includes(previous ?? '') ? (previous as T) : rungs[0];
   const availableWidth = el.clientWidth;
-  if (availableWidth <= 0) {
-    return (rungs as readonly string[]).includes(previous ?? '') ? (previous as T) : rungs[0];
-  }
+  // No layout: nothing to measure.
+  if (availableWidth <= 0) return kept;
+  // clientWidth includes the element's own padding, so a strip in a
+  // container with no width still reads as wide as its padding. No rung
+  // fits there and none is on screen. clientWidth is rounded and the
+  // padding is not, so under a pixel of room is none.
+  const style = getComputedStyle(el);
+  const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  if (availableWidth - padding < OVERFLOW_EPSILON_PX) return kept;
   // Outer box and trailing chrome padding/border are uniform across non-final
-  // density rungs; compute them once outside the rung probe loop.
+  // density rungs; compute them once, at the first rung probed.
   let boxMeasured = false;
   let hasLayout = false;
   let boxLeft = 0;
@@ -31,7 +38,6 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
       hasLayout = box.width > 0;
       if (hasLayout) {
         boxLeft = box.left;
-        const style = getComputedStyle(el);
         contentEnd = box.right
           - (parseFloat(style.paddingRight) || 0)
           - (parseFloat(style.borderRightWidth) || 0);
@@ -76,36 +82,61 @@ export function measureDensity<T extends string>(el: HTMLElement, rungs: readonl
 }
 
 /**
- * Re-measure only when a width can have moved. The read and the
- * data-density write are queued for the next frame rather than run from
- * inside the ResizeObserver delivery: a pane transition otherwise changes
- * the strip's height while ancestor observers are being delivered and
- * WebView2 drops the remaining notifications as a ResizeObserver loop.
- * The element's own box covers container resizes; one observed entry per
- * direct child covers every control whose rendered width moves (a meter
- * growing a digit, a count ticking up), and a text beat that moves no
- * width delivers nothing at all. Children mount and unmount with state
- * changes, not streaming beats: a new child gets observed (its initial
- * delivery then measures), a removal delivers nothing, so the mutation
- * observer measures directly.
+ * Keeps a strip's rung current. `read` picks the rung; `apply` hands it to
+ * the owner that writes `data-density`.
  *
- * Returns the disposer. `measure` runs once immediately (next frame).
+ * The read runs inside the ResizeObserver delivery, on the layout the
+ * browser is about to paint. A frame callback reads the layout between two
+ * frames, and a width that exists only there (a pane changing its place in
+ * the strip inside the frame) is never reported as a resize, so a rung read
+ * from it would stay. The element's own box covers container resizes; one
+ * observed entry per direct child covers every control whose rendered
+ * width moves (a meter growing a digit, a count ticking up). A text beat
+ * that moves no width delivers nothing.
+ *
+ * The write is queued for the next frame. A write inside the delivery
+ * changes the strip's height while ancestor observers are being delivered,
+ * and WebView2 drops the remaining notifications as a ResizeObserver loop.
+ *
+ * The first read, and the read after a child mounts or unmounts, have no
+ * delivery to run in. They run in the frame callback so the next paint has
+ * their rung, and a delivery in the same frame reads again: the element's
+ * first observation, or the one a child list change asks for by observing
+ * the element again.
+ *
+ * Returns the disposer.
  */
-export function watchDensity(el: HTMLElement, measure: () => void): () => void {
+export function watchDensity<T extends string>(
+  el: HTMLElement,
+  read: () => T,
+  apply: (value: T) => void,
+): () => void {
   let frame = 0;
+  // The rung of the last delivered layout, until its frame applies it.
+  let delivered: T | undefined;
+  const run = (): void => {
+    const next = delivered ?? read();
+    delivered = undefined;
+    apply(next);
+  };
   const schedule = (): void => {
     if (typeof requestAnimationFrame === 'undefined') {
-      measure();
+      run();
       return;
     }
     if (frame) return;
     frame = densityFrameBatcher.request(() => {
       frame = 0;
-      measure();
+      run();
     });
   };
   schedule();
-  const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+  const sizes = typeof ResizeObserver === 'undefined'
+    ? undefined
+    : new ResizeObserver(() => {
+        delivered = read();
+        schedule();
+      });
   const observeChildren = (): void => {
     if (!sizes) return;
     sizes.observe(el);
@@ -115,6 +146,12 @@ export function watchDensity(el: HTMLElement, measure: () => void): () => void {
   const mutations = typeof MutationObserver === 'undefined'
     ? undefined
     : new MutationObserver(() => {
+        // The delivered rung was read with the old children. Observing an
+        // element a second time delivers nothing in Chromium, so drop the
+        // observation first: the frame that reads the new children then
+        // ends with a delivery even when a removal resized nothing.
+        delivered = undefined;
+        sizes?.unobserve(el);
         observeChildren();
         schedule();
       });

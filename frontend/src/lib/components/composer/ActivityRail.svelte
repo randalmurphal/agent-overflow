@@ -177,10 +177,13 @@
   onMount(() => {
     const el = rowEl;
     if (!el) return;
-    return watchDensity(el, () => {
-      if (rowEl !== el) return;
-      density = measureActivityRailDensity(el);
-    });
+    return watchDensity(
+      el,
+      () => measureActivityRailDensity(el),
+      (next) => {
+        if (rowEl === el) density = next;
+      },
+    );
   });
 </script>
 
