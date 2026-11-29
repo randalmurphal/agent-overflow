@@ -168,6 +168,9 @@ export interface PointsRow {
   /** points, time (seconds) or none. */
   readonly unit: string;
   readonly estimate?: number | null;
+  /** The values the estimate is picked from, when the board's tracker
+   * fixes them (a Linear team's scale); absent, it is typed. */
+  readonly choices?: readonly { readonly value: number; readonly label?: string }[] | null;
 }
 
 /** The label of an estimate in `unit`. */
@@ -206,7 +209,8 @@ export function labelsEditor(ctx: TicketWriteContext, card: CardView): FieldEdit
  * card make it, each edit saved at once: the assignee from the people who
  * may be assigned (Unassigned clears it), the priority and the type from
  * the values the ticket allows, and the estimate typed, in hours on a
- * board that estimates time. None for the type on a tracker without
+ * board that estimates time, or picked from the board's scale when its
+ * tracker fixes one (No estimate clears it). None for the type on a tracker without
  * types (`typed`), or for the estimate on a board without one.
  */
 export function cardEditor(ctx: TicketWriteContext, card: CardView, field: CardEditField, points: PointsRow | null, typed: boolean): FieldEditor | null {
@@ -226,6 +230,22 @@ export function cardEditor(ctx: TicketWriteContext, card: CardView, field: CardE
     case 'points': {
       if (!points || points.unit === 'none' || points.unit === '') return null;
       const row = points;
+      if (row.choices?.length) {
+        const scale = row.choices.map((c) => ({ id: String(c.value), name: c.label || String(c.value) }));
+        return {
+          kind: 'pick',
+          clearLabel: 'No estimate',
+          checked: new Set(row.estimate == null ? [] : [String(row.estimate)]),
+          load: async (text) => {
+            const find = text.trim().toLowerCase();
+            return { items: scale.filter((c) => c.name.toLowerCase().startsWith(find)), more: false };
+          },
+          onPick: (item) => {
+            const value = item ? Number(item.id) : null;
+            if (value !== (row.estimate ?? null)) saveEstimate(ctx, row, value);
+          },
+        };
+      }
       return {
         kind: 'type',
         input: 'number',

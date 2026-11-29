@@ -87,6 +87,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type {
   ChoiceListView,
+  SprintChoiceView,
   CreateRequest,
   DetailView,
   FieldEditInput,
@@ -122,6 +123,7 @@ import {
   StartTrackerSprint,
   TrackerAssignableUsers,
   TrackerChoices,
+  TrackerSprintChoices,
   TrackerCreateFields,
   TrackerIssueTypes,
   TrackerProjectIssueTypes,
@@ -991,6 +993,13 @@ export function assignableUsers(t: TicketWriteContext, text: string): Promise<Us
 export function fieldChoices(t: TicketWriteContext, field: string, text: string, move?: string): Promise<ChoiceListView> {
   const scope = move ? { issue: t.ref.issue, move } : { issue: t.ref.issue };
   return withBackendTarget(t.ref.backend, () => TrackerChoices(t.ref.connection, scope, field, text));
+}
+
+/** The active and future sprints the ticket can be moved to, each with
+ * the board a move to it names, as the ticket's computer holds those
+ * boards (TrackerSprintChoices): what the ticket's Sprint field offers. */
+export function sprintChoices(t: TicketWriteContext): Promise<SprintChoiceView[]> {
+  return withBackendTarget(t.ref.backend, () => TrackerSprintChoices(t.ref.connection, t.ref.issue));
 }
 
 /** The moves the ticket's workflow allows now, read from the tracker

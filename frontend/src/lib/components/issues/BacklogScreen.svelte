@@ -447,6 +447,7 @@
                 {boardRef}
                 {hidden}
                 {unit}
+                scale={held.shape.scale}
                 {typed}
                 {compact}
                 open={item.row.card.id === openIssue}

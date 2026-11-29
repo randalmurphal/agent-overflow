@@ -27,6 +27,7 @@ var mirrorPoolReads = map[string]int{
 	"ListMirrorIssueRows":     1, // a page of one issue's rows
 	"ListMirrorTicketRows":    1, // the rows of at most MirrorMaxBodies issues, each by key
 	"ListMirrorSprintNames":   1, // at most mirrorMaxLookup sprints on as many boards, each pair by key
+	"ListMirrorOpenSprints":   1, // at most mirrorMaxLookup open sprints of the boards holding one issue
 	"ListMirrorIssueWorklogs": 1, // a page of one issue's worklogs
 	"GetMirrorSync":           1, // one board's state
 	// One board's column statuses, at most mirrorMaxColumnStatuses.

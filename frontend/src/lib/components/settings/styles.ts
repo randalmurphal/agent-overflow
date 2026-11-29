@@ -78,10 +78,13 @@ export const CHIP_EMPTY_PROSE_CLASS = 'text-[0.75rem] text-fg-muted';
 const GHOST_BUTTON_BASE =
   'rounded-[var(--radius-field)] px-2 py-1 compact:py-2 text-[0.71875rem] ' +
   'hover:bg-surface-2/40 cursor-pointer transition-colors ' +
+  'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent ' +
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
 
-/** A short action, kept on one line. */
-export const GHOST_BUTTON_CLASS = `whitespace-nowrap text-fg-hint hover:text-fg-muted ${GHOST_BUTTON_BASE}`;
+/** A short action, kept on one line. It is body-copy color, a tier above
+ * the hints beside it, so it reads as something to press, and dims only
+ * when it cannot be. */
+export const GHOST_BUTTON_CLASS = `whitespace-nowrap text-fg-muted hover:text-fg ${GHOST_BUTTON_BASE}`;
 
 /**
  * One choice of a list whose text comes from elsewhere (a tracker's

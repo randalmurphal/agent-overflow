@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -386,19 +387,24 @@ func (s *Store) ListMirrorIssueRows(rootID int64, issueID, afterBoard string) (r
 
 // MirrorTicketRow is an issue's row on a board the mirror shows, with the
 // board's estimate unit (MirrorEstimateNone, Points or Time) and field
-// (tracker.Estimate.Field): what an open ticket shows of its estimates.
+// (tracker.Estimate.Field), whether the board plans sprints, and the
+// board's own data (MirrorBoard.Data, which holds a fixed estimate scale):
+// what an open ticket shows of its estimates and whether it offers a
+// sprint.
 type MirrorTicketRow struct {
 	IssueID, BoardID string
 	Estimate         *float64
 	EstimateUnit     int
 	EstimateField    string
+	PlansSprints     bool
+	BoardData        []byte
 }
 
 // mirrorTicketRowsSQL reads the rows of the issues of the JSON list ?2 on
 // the boards the mirror shows, by issue and then board: each issue a seek
 // of the primary key, each row its board by its unique key. A row read no
 // later than its board's estimate definition last changed has no estimate.
-var mirrorTicketRowsSQL = `SELECT b.issue_id, b.board_id, ` + mirrorRowEstimate("r.estimate_reset_at") + `, r.estimate_unit, r.estimate_field
+var mirrorTicketRowsSQL = `SELECT b.issue_id, b.board_id, ` + mirrorRowEstimate("r.estimate_reset_at") + `, r.estimate_unit, r.estimate_field, r.plans_sprints, r.data
 	FROM tracker_cache_board_issues b
 	JOIN tracker_cache_boards r ON r.root_id = b.root_id AND r.board_id = b.board_id
 	WHERE b.root_id = ` + intParam("?1") + ` AND b.issue_id IN (SELECT value FROM json_each(?2)) AND ` + mirrorBoardShown("b.root_id", "b.board_id") + `
@@ -423,7 +429,7 @@ func (s *Store) ListMirrorTicketRows(rootID int64, issueIDs []string) ([]MirrorT
 	var rows []MirrorTicketRow
 	err = scanMirrorRows(s.reader(), mirrorTicketRowsSQL, []any{rootID, encoded}, func(r rowScanner) error {
 		var row MirrorTicketRow
-		err := r.Scan(&row.IssueID, &row.BoardID, &row.Estimate, &row.EstimateUnit, &row.EstimateField)
+		err := r.Scan(&row.IssueID, &row.BoardID, &row.Estimate, &row.EstimateUnit, &row.EstimateField, &row.PlansSprints, &row.BoardData)
 		rows = append(rows, row)
 		return err
 	})
@@ -483,6 +489,54 @@ func (s *Store) ListMirrorSprintNames(rootID int64, boardIDs, sprintIDs []string
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: read tracker mirror %d names of %d sprints: %w", rootID, len(sprintIDs), err)
+	}
+	return out, nil
+}
+
+// MirrorOpenSprint is a sprint an issue can be moved to: one of a board
+// holding the issue that is active or not yet started.
+type MirrorOpenSprint struct {
+	BoardID, SprintID, Name string
+	State                   int
+}
+
+// mirrorOpenSprintsSQL reads the active and future sprints of the boards
+// the mirror shows that hold issue ?2 of root ?1: the issue's rows by the
+// primary key, then each board's sprints by theirs, in the keys' order.
+var mirrorOpenSprintsSQL = `SELECT b.board_id, sp.sprint_id, sp.name, sp.state, sp.position
+	FROM tracker_cache_board_issues b
+	CROSS JOIN tracker_cache_sprints sp ON sp.root_id = b.root_id AND sp.board_id = b.board_id
+	WHERE b.root_id = ` + intParam("?1") + ` AND b.issue_id = ?2 AND ` + mirrorBoardShown("b.root_id", "b.board_id") + `
+	  AND sp.state IN (` + strconv.Itoa(MirrorSprintFuture) + `, ` + strconv.Itoa(MirrorSprintActive) + `)
+	ORDER BY b.board_id, sp.sprint_id LIMIT ` + strconv.Itoa(mirrorMaxLookup)
+
+// ListMirrorOpenSprints reads, in one statement, the sprints issueID of
+// rootID can be moved to (mirrorOpenSprintsSQL), at most mirrorMaxLookup:
+// what an open ticket's sprint picker offers. They are by board, the
+// active before the future, each kind in the board's order. A sprint
+// several boards hold has a row per board.
+func (s *Store) ListMirrorOpenSprints(rootID int64, issueID string) ([]MirrorOpenSprint, error) {
+	type placed struct {
+		MirrorOpenSprint
+		position int
+	}
+	var read []placed
+	err := scanMirrorRows(s.reader(), mirrorOpenSprintsSQL, []any{rootID, issueID}, func(r rowScanner) error {
+		var sp placed
+		err := r.Scan(&sp.BoardID, &sp.SprintID, &sp.Name, &sp.State, &sp.position)
+		read = append(read, sp)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: read tracker mirror %d open sprints of issue %s: %w", rootID, issueID, err)
+	}
+	// The read is by board, so the sort only orders each board's own.
+	slices.SortStableFunc(read, func(a, b placed) int {
+		return cmp.Or(cmp.Compare(a.BoardID, b.BoardID), cmp.Compare(b.State, a.State), cmp.Compare(a.position, b.position))
+	})
+	out := make([]MirrorOpenSprint, len(read))
+	for i, sp := range read {
+		out[i] = sp.MirrorOpenSprint
 	}
 	return out, nil
 }

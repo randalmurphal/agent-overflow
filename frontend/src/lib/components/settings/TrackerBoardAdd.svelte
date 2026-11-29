@@ -1,9 +1,10 @@
 <script lang="ts">
   // Adding a board to a project's list: a connection, then one of the
   // tracker projects (Linear teams) its user can see, then one of that
-  // project's boards. Both lists are asked of the tracker while the
-  // picker is open and dropped when it closes. A failed or too-slow list
-  // shows the computer's sentence with Try again.
+  // project's boards. A Linear team has one board, so picking the team
+  // adds it. Both lists are asked of the tracker while the picker is open
+  // and dropped when it closes. A failed or too-slow list shows the
+  // computer's sentence with Try again.
   import {
     TrackerBoards,
     TrackerProjects,
@@ -81,7 +82,13 @@
     boards = { state: 'loading' };
     try {
       const value = await withBackendTarget(backend, () => TrackerBoards(connection, chosen.id));
-      if (mine === generation) boards = { state: 'done', value };
+      if (mine !== generation) return;
+      boards = { state: 'done', value };
+      // A Linear team's one board needs no second pick. A save that fails
+      // leaves the board listed here to press again.
+      const only = value.length === 1 ? value[0] : null;
+      const linear = connections.find((c) => c.id === connection)?.kind === 'linear';
+      if (only && linear && !disabled && !listed.has(`${connection}\u0000${only.id}`)) await add(only);
     } catch (error) {
       if (mine === generation) boards = { state: 'failed', error };
     }

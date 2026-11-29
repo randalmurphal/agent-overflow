@@ -54,6 +54,7 @@ func TestTrackerTicketMethodsCarryTheirScopeAndRoute(t *testing.T) {
 		"TrackerAssignableUsers":              form,
 		"TrackerChoices":                      form,
 		"TrackerLinkTypes":                    form,
+		"TrackerSprintChoices":                form,
 		"TrackerLookup":                       form,
 		"TrackerSearch":                       form,
 		"TrackerComments":                     form,

@@ -36,6 +36,7 @@
     tokenExpiry,
     trackerConnectionName,
     trackerConnectionStatus,
+    trackerConnectionWhere,
     trackerKindName,
   } from './trackerConnectionStatus';
 
@@ -60,13 +61,7 @@
   // Read with the row: a new answer (every read makes new rows) or a
   // return to the window moves it.
   let expiry = $derived(tokenExpiry(connection.tokenExpiresAt, Date.now()));
-  let where = $derived(
-    connection.kind === 'jira'
-      ? `${connection.site.replace(/^https:\/\//, '')} · ${connection.account}`
-      : connection.kind === 'linear'
-        ? `linear.app/${connection.site}`
-        : '',
-  );
+  let where = $derived(trackerConnectionWhere(connection));
   let locked = $derived(operateReason !== '');
 
   let busy = $state<string | null>(null);
@@ -164,7 +159,7 @@
         <span class="text-[0.6875rem] text-fg-hint">{trackerKindName(connection.kind)}</span>
       </div>
       {#if where}
-        <span class="truncate text-[0.71875rem] text-fg-hint">{where}</span>
+        <span class="truncate text-[0.71875rem] text-fg-hint" data-testid="tracker-connection-where">{where}</span>
       {/if}
       <span class="text-[0.75rem] {TONE_CLASS[status.tone]}" data-testid="tracker-connection-status" data-tone={status.tone}>
         {status.label}{#if status.tone === 'ok' && connection.verifiedAt > 0}<span class="text-fg-hint">{` · checked ${relativeTime(connection.verifiedAt, 'locale', backend)}`}</span>{/if}

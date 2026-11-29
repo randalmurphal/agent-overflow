@@ -28,7 +28,7 @@ const (
 	cardBlobVersion  = 2
 	userBlobVersion  = 1
 	boardBlobVersion = 1
-	bodyBlobVersion  = 3
+	bodyBlobVersion  = 4
 )
 
 // millis is t in Unix milliseconds, 0 for the zero time.
@@ -282,6 +282,21 @@ type boardBlob struct {
 	V       int                  `json:"v"`
 	Choices []estimateChoiceBlob `json:"choices,omitempty"`
 	Limits  []columnLimitBlob    `json:"limits,omitempty"`
+}
+
+// estimateChoices are the values of a fixed estimate scale a board's data
+// holds, as a view lists them; none for a board without one, or whose
+// data is a miss.
+func estimateChoices(data []byte) []EstimateChoiceView {
+	var blob boardBlob
+	if !decodeBlob(data, boardBlobVersion, &blob, &blob.V) || len(blob.Choices) == 0 {
+		return nil
+	}
+	out := make([]EstimateChoiceView, len(blob.Choices))
+	for i, ch := range blob.Choices {
+		out[i] = EstimateChoiceView(ch)
+	}
+	return out
 }
 
 // mirrorStructure is st, read from read, as the store holds it.

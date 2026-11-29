@@ -149,15 +149,6 @@ func valueOf(is *jira.Issue, id string, kind tracker.Kind, list bool, cat *catal
 		}
 		d, err := tracker.NewDate(is.DueDate.Year, is.DueDate.Month, is.DueDate.Day)
 		return tracker.DateValue(d), err == nil
-	case "subtasks":
-		keys := make([]string, len(is.Subtasks))
-		for i, st := range is.Subtasks {
-			keys[i] = st.Key
-		}
-		if len(keys) == 0 {
-			return tracker.Value{}, true
-		}
-		return tracker.ReadOnlyValue(strings.Join(keys, ", ")), true
 	}
 	raw := is.Field(id)
 	if raw.Null() {

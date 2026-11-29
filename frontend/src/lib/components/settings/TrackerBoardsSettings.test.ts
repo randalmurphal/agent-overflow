@@ -107,6 +107,24 @@ describe('<TrackerBoardsSettings>', () => {
     expect(targets).toEqual([HOME_BACKEND, HOME_BACKEND]);
   });
 
+  it('adds a Linear team\'s one board when the team is picked, and lists it instead when the project has it', async () => {
+    setBindingMock('TrackerConnections', async () => [trackerConnection({ id: 'lin-1', kind: 'linear', site: 'example', account: '' })]);
+    setBindingMock('TrackerProjects', async () => [{ id: 'team-1', key: 'ENG', name: 'Engineering' }]);
+    setBindingMock('TrackerBoards', async () => [{ id: 'team-1', name: 'Engineering', plans_sprints: true }]);
+    await renderOnP1();
+    await fireEvent.click(await screen.findByTestId('tracker-board-add-open'));
+    await fireEvent.click(await screen.findByTestId('tracker-board-add-project'));
+    await waitFor(() => expect(saves).toEqual([[{ connection: 'lin-1', board: 'team-1', name: 'Engineering', tracker_project: 'ENG', opens_first: true }]]));
+    await waitFor(() => expect(screen.queryByTestId('tracker-board-picker')).toBeNull());
+
+    // Picked again, the team's board is shown as listed and nothing is saved.
+    await fireEvent.click(screen.getByTestId('tracker-board-add-open'));
+    await fireEvent.click(await screen.findByTestId('tracker-board-add-project'));
+    const offered = await screen.findByTestId('tracker-board-add-board');
+    expect([offered.textContent?.trim(), (offered as HTMLButtonElement).disabled]).toEqual(['Engineering · listed', true]);
+    expect(saves).toHaveLength(1);
+  });
+
   it('marks a board the project lists already, and does not offer it again', async () => {
     stored.p1 = [trackerBoardChoice({ opens_first: true })];
     setBindingMock('TrackerProjects', async () => [{ id: '10000', key: 'WEB', name: 'Web' }]);
@@ -147,6 +165,15 @@ describe('<TrackerBoardsSettings>', () => {
     await fireEvent.click(screen.getByTestId('tracker-board-add-projects-retry'));
     await screen.findByTestId('tracker-board-add-project');
     expect(projects).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no reorder arrows to a list of one board', async () => {
+    stored.p1 = [trackerBoardChoice({ board: '1', name: 'A', opens_first: true })];
+    await renderOnP1();
+    await waitFor(() => expect(names()).toEqual(['A']));
+    expect(screen.queryByTestId('tracker-board-up')).toBeNull();
+    expect(screen.queryByTestId('tracker-board-down')).toBeNull();
+    expect(screen.getByTestId('tracker-board-remove')).toBeTruthy();
   });
 
   it('reorders, chooses which board opens first and removes, saving the whole list each time', async () => {

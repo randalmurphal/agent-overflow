@@ -6,6 +6,7 @@ import {
   tokenExpiry,
   trackerConnectionName,
   trackerConnectionStatus,
+  trackerConnectionWhere,
 } from './trackerConnectionStatus';
 import { KeyFileState, trackerConnection, trackerProblem } from '../../../test/helpers/trackerConnections';
 import { FailureKind } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
@@ -16,12 +17,22 @@ describe('a connection row’s status', () => {
   it('names who a verified connection is signed in as', () => {
     expect(trackerConnectionStatus(trackerConnection())).toEqual({
       tone: 'ok',
-      label: 'Signed in as User 1 (user1@example.com)',
+      label: 'Signed in as User 1',
       detail: '',
       needsSetup: false,
     });
     const linear = trackerConnection({ kind: 'linear', site: 'example', account: '' });
     expect(trackerConnectionStatus(linear).label).toBe('Signed in as User 1');
+  });
+
+  it('says under the name only what the name does not: the account, and the site of a labeled connection', () => {
+    const jira = trackerConnection();
+    expect([trackerConnectionName(jira), trackerConnectionWhere(jira)]).toEqual(['example.atlassian.net', 'user1@example.com']);
+    const labeled = { ...jira, label: 'Work' };
+    expect([trackerConnectionName(labeled), trackerConnectionWhere(labeled)]).toEqual(['Work', 'example.atlassian.net · user1@example.com']);
+    const linear = trackerConnection({ kind: 'linear', site: 'example', account: '' });
+    expect([trackerConnectionName(linear), trackerConnectionWhere(linear)]).toEqual(['Linear example', '']);
+    expect(trackerConnectionWhere({ ...linear, label: 'Side project' })).toBe('linear.app/example');
   });
 
   it('says a check that names nobody (Tempo’s) checked the token, and never who it was signed in as', () => {
@@ -53,7 +64,7 @@ describe('a connection row’s status', () => {
     expect(trackerConnectionStatus(trackerConnection({ checkedTokenInFile: false }))).toEqual({
       tone: 'muted',
       label: 'Check needed',
-      detail: 'It was last checked as User 1 (user1@example.com). Check the connection to confirm the token in the key file.',
+      detail: 'It was last checked as User 1. Check the connection to confirm the token in the key file.',
       needsSetup: true,
     });
     const tempo = trackerConnection({ kind: 'tempo', account: '', verifiedAccountId: '', verifiedName: '', checkedTokenInFile: false });
@@ -68,12 +79,12 @@ describe('a connection row’s status', () => {
     expect(trackerConnectionStatus(refused)).toEqual({
       tone: 'error',
       label: 'Needs setup',
-      detail: 'Jira refused the token; make a new one. It was last checked as User 1 (user1@example.com).',
+      detail: 'Jira refused the token; make a new one. It was last checked as User 1.',
       needsSetup: true,
     });
     // The steps follow the token, not the failure: one no check verified keeps them.
     const slow = trackerConnection({ problem: trackerProblem(FailureKind.FailureTransient, 'Jira did not answer.') });
-    expect(trackerConnectionStatus(slow)).toMatchObject({ tone: 'warning', label: 'Cannot reach the tracker', detail: 'Jira did not answer. It was last checked as User 1 (user1@example.com).', needsSetup: false });
+    expect(trackerConnectionStatus(slow)).toMatchObject({ tone: 'warning', label: 'Cannot reach the tracker', detail: 'Jira did not answer. It was last checked as User 1.', needsSetup: false });
     expect(trackerConnectionStatus({ ...slow, verifiedAt: 0, checkedTokenInFile: false })).toMatchObject({ label: 'Cannot reach the tracker', detail: 'Jira did not answer.', needsSetup: true });
   });
 
@@ -86,13 +97,13 @@ describe('a connection row’s status', () => {
       tone: 'muted',
       label: 'Key file changed since the last failure',
       detail:
-        'Check the connection to confirm the token in the key file. Before the change: Jira refused the token in the key file; put a valid token in it. It was last checked as User 1 (user1@example.com).',
+        'Check the connection to confirm the token in the key file. Before the change: Jira refused the token in the key file; put a valid token in it. It was last checked as User 1.',
       needsSetup: true,
     });
     const empty = trackerConnection({ verifiedAt: 0, verifiedName: '', verifiedAccountId: '', checkedTokenInFile: false, problem: trackerProblem(FailureKind.FailureSetup, 'the Jira API token file is empty', false) });
     expect(trackerConnectionStatus(empty).detail).toBe('Check the connection to confirm the token in the key file. Before the change: the Jira API token file is empty.');
     // The checked token back in the file: signed in, whatever failed for another token.
-    expect(trackerConnectionStatus({ ...edited, checkedTokenInFile: true }).label).toBe('Signed in as User 1 (user1@example.com)');
+    expect(trackerConnectionStatus({ ...edited, checkedTokenInFile: true }).label).toBe('Signed in as User 1');
   });
 
   // No token is the fact to act on, whatever the last failure was.

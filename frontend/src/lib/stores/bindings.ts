@@ -652,6 +652,7 @@ export {
   TrackerComments,
   TrackerAssignableUsers,
   TrackerChoices,
+  TrackerSprintChoices,
   EditTrackerIssue,
   MoveTrackerIssue,
   SetTrackerEstimate,

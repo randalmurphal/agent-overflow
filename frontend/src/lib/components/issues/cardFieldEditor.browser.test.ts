@@ -7,10 +7,11 @@ import { page, userEvent } from 'vitest/browser';
 import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
 import CardFieldEditor from './CardFieldEditor.svelte';
-import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+import type { RowView, WriteView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import { cardWriteContext } from '../../stores/trackerBoardCarry.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { waitFor } from '../../../test/helpers/browserFrames';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 const mounted: object[] = [];
 
@@ -38,7 +39,7 @@ describe("a card's estimate editor", () => {
     made.push(card);
     mounted.push(mount(CardFieldEditor, {
       target: document.body,
-      props: { ctx: cardWriteContext(REF, ROW), row: ROW, field: 'points', unit: 'points', board: '1', typed: true, anchor: mark, onClose: () => {} },
+      props: { ctx: cardWriteContext(REF, ROW), row: ROW, field: 'points', unit: 'points', scale: [], board: '1', typed: true, anchor: mark, onClose: () => {} },
     }));
     flushSync();
     const panel = () => document.querySelector<HTMLElement>('[data-testid="issues-card-typed"]')?.closest<HTMLElement>('[data-popover]') ?? null;
@@ -58,12 +59,36 @@ describe("a card's estimate editor", () => {
     mark.focus();
     mounted.push(mount(CardFieldEditor, {
       target: document.body,
-      props: { ctx: cardWriteContext(REF, ROW), row: ROW, field: 'points', unit: 'points', board: '1', typed: true, anchor: mark, onClose: () => {} },
+      props: { ctx: cardWriteContext(REF, ROW), row: ROW, field: 'points', unit: 'points', scale: [], board: '1', typed: true, anchor: mark, onClose: () => {} },
     }));
     flushSync();
     const input = () => document.querySelector<HTMLInputElement>('[data-testid="issues-card-typed"] [data-testid="ticket-field-input"]');
     await waitFor(() => input() !== null && document.activeElement === input(), 'the points field focused');
     await userEvent.keyboard('8');
     expect(input()!.value).toBe('38');
+  });
+
+  it('lists the board\'s fixed scale to pick from, the estimate it has checked, and sets the one picked', async () => {
+    const mark = document.createElement('button');
+    mark.style.cssText = 'position: fixed; top: 120px; left: 400px; width: 24px; height: 20px;';
+    document.body.appendChild(mark);
+    made.push(mark);
+    const set = setBindingMock('SetTrackerEstimate', async () => ({ parts: [{ step: 'estimate', state: 'applied', issue: ROW.card.id }] }) as WriteView);
+    const scale = [1, 2, 3, 5, 8].map((value) => ({ value, label: String(value) }));
+    mounted.push(mount(CardFieldEditor, {
+      target: document.body,
+      props: { ctx: cardWriteContext(REF, ROW), row: { ...ROW, estimate: 3 }, field: 'points', unit: 'points', scale, board: '1', typed: true, anchor: mark, onClose: () => {} },
+    }));
+    flushSync();
+    const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid="ticket-picker-item"]')];
+    await waitFor(() => items().length === 5, 'the scale listed');
+    expect(document.querySelector('[data-testid="ticket-field-input"]')).toBeNull();
+    expect(items().map((i) => i.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['1', '2', '3 ✓', '5', '8']);
+    expect(document.querySelector('[data-testid="ticket-picker-clear"]')?.textContent).toContain('No estimate');
+    // The one it has sends nothing; another sends that value.
+    items()[2].click();
+    items()[3].click();
+    await waitFor(() => set.mock.calls.length === 1, 'the estimate set');
+    expect(set.mock.calls[0].slice(0, 2)).toEqual([REF.connection, { board: '1', issue: ROW.card.id, value: 5 }]);
   });
 });

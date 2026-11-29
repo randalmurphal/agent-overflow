@@ -2011,6 +2011,96 @@ describe('the ticket in the pane', () => {
     expect(within(priority).getByTestId('ticket-field-value')).toHaveTextContent('None');
   });
 
+  it('picks the points of a ticket from its board\'s fixed scale', async () => {
+    install();
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', choices: [1, 2, 3, 5].map((value) => ({ value, label: String(value) })) }],
+    }) as unknown as DetailView);
+    const set = setBindingMock('SetTrackerEstimate', async (): Promise<WriteView> => ({ parts: [{ step: 'estimate', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const points = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'points')!;
+    await fireEvent.click(within(points).getByTestId('ticket-field-value'));
+    const items = await waitFor(() => {
+      const found = within(menu()).getAllByTestId('ticket-picker-item');
+      expect(found).toHaveLength(4);
+      return found;
+    });
+    expect(within(points).queryByTestId('ticket-field-input')).toBeNull();
+    await fireEvent.click(items[3]);
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', { board: '1', issue: '1', value: 5 }));
+  });
+
+  it('moves the ticket to a sprint picked in its Sprint field, and to the backlog from the sprint it is in', async () => {
+    install();
+    const sprint = (id: string, state: string) => ({ id, name: `WEB Sprint ${id}`, state });
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', plans_sprints: true }],
+      // Ticket 1 is in the active sprint, ticket 2 in none.
+      sprints: issue === '1' ? [sprint('21', 'active'), sprint('20', 'closed')] : [],
+    }) as unknown as DetailView);
+    const choices = setBindingMock('TrackerSprintChoices', async () => [
+      { board: '7', id: '21', name: 'WEB Sprint 21', state: 'active' },
+      { board: '7', id: '22', name: 'WEB Sprint 22', state: 'future' },
+    ]);
+    const moved = setBindingMock('MoveTrackerIssuesToSprint', async (): Promise<WriteView> => ({ parts: [{ step: 'sprint_move', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const field = (): HTMLElement => within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')!;
+    const openList = async (): Promise<HTMLElement[]> => {
+      await fireEvent.click(within(field()).getByTestId('ticket-field-value'));
+      return waitFor(() => {
+        const found = within(menu()).getAllByTestId('ticket-picker-item');
+        expect(found).toHaveLength(2);
+        return found;
+      });
+    };
+    expect(within(field()).getByTestId('ticket-field-value')).toHaveTextContent('WEB Sprint 21, WEB Sprint 20');
+    let items = await openList();
+    expect(choices).toHaveBeenCalledWith('c1', '1');
+    expect(items.map((i) => i.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['WEB Sprint 21 Active ✓', 'WEB Sprint 22 Planned']);
+
+    // The sprint it is in moves nothing; another one names that sprint's board.
+    await fireEvent.click(items[0]);
+    expect(moved).not.toHaveBeenCalled();
+    items = await openList();
+    await fireEvent.click(items[1]);
+    await waitFor(() => expect(moved).toHaveBeenCalledWith('c1', { board: '7', sprint: '22', issues: ['1'], prev: undefined, next: undefined }));
+
+    // Backlog takes it out of the open sprint it is in, on that sprint's board.
+    await waitFor(() => expect(within(field()).getByTestId('ticket-field-value')).toBeEnabled());
+    await openList();
+    await fireEvent.click(within(menu()).getByTestId('ticket-picker-clear'));
+    await waitFor(() => expect(moved).toHaveBeenLastCalledWith('c1', { board: '7', sprint: undefined, issues: ['1'], prev: undefined, next: undefined }));
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a sprint to a ticket in none on a board that plans sprints, and no field on one that does not', async () => {
+    install();
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', plans_sprints: issue === '1' }],
+    }) as unknown as DetailView);
+    setBindingMock('TrackerSprintChoices', async () => [{ board: '7', id: '22', name: 'WEB Sprint 22', state: 'future' }]);
+    const moved = setBindingMock('MoveTrackerIssuesToSprint', async (): Promise<WriteView> => ({ parts: [{ step: 'sprint_move', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    let screen = await openCard(view, '1');
+    const field = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')!;
+    expect(within(field).getByTestId('ticket-field-value')).toHaveTextContent('Backlog');
+    await fireEvent.click(within(field).getByTestId('ticket-field-value'));
+    await waitFor(() => expect(within(menu()).getAllByTestId('ticket-picker-item')).toHaveLength(1));
+    // Backlog, where it already is, moves nothing.
+    await fireEvent.click(within(menu()).getByTestId('ticket-picker-clear'));
+    expect(moved).not.toHaveBeenCalled();
+    await fireEvent.click(view.getByTestId('ticket-close'));
+    await waitFor(() => expect(view.queryByTestId('ticket-screen')).toBeNull());
+    screen = await openCard(view, '2');
+    await within(screen).findAllByTestId('ticket-field');
+    expect(within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')).toBeUndefined();
+  });
+
   it('sets and clears the points typed in their field', async () => {
     install();
     installTicket();
@@ -2910,6 +3000,47 @@ describe('the ticket in the pane', () => {
     ]);
     await fireEvent.click(within(groups[1]).getByTestId('ticket-link'));
     await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('3'));
+    await fireEvent.click(view.getByTestId('ticket-back'));
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+  });
+
+  it('lists the tickets under a ticket as rows that open them, with no Remove, and its web links as links', async () => {
+    install();
+    const part = (id: string) => ({ id, key: `WEB-${id}`, title: `Part ${id}`, status: { id: 's3', name: 'Done', group: 'done' } });
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      children: issue === '1' ? [part('2'), part('3')] : [],
+      more_children: issue === '1',
+      web_links: issue === '1'
+        ? [
+          { id: 'w1', title: 'Fix the login', url: 'https://example.com/web/merge_requests/7' },
+          { id: 'w2', title: '', url: 'https://example.com/design' },
+          { id: 'w3', title: 'A script', url: 'javascript:alert(1)' },
+        ]
+        : [],
+    }) as unknown as DetailView);
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const parts = await within(screen).findByTestId('ticket-parts');
+    expect(within(parts).getByTestId('ticket-parts-name').textContent).toBe('Subtasks');
+    expect(within(parts).getAllByTestId('ticket-part').map((l) => l.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['WEB-2 Part 2', 'WEB-3 Part 3']);
+    expect(within(parts).queryByTestId('ticket-link-remove')).toBeNull();
+    expect(within(parts).getByTestId('ticket-parts-more').textContent).toContain('more than these 2');
+    expect(within(screen).queryByTestId('ticket-links-none')).toBeNull();
+
+    // A web link opens only as an http or https page; one named by nothing
+    // is named by its address.
+    const pages = within(within(screen).getByTestId('ticket-web-links')).getAllByTestId('ticket-web-link');
+    expect(pages.map((p) => [p.tagName, p.getAttribute('href'), p.textContent?.replace(/\s+/g, ' ').trim()])).toEqual([
+      ['A', 'https://example.com/web/merge_requests/7', 'Fix the login example.com'],
+      ['A', 'https://example.com/design', 'https://example.com/design'],
+      ['SPAN', null, 'A script'],
+    ]);
+
+    await fireEvent.click(within(parts).getAllByTestId('ticket-part')[1]);
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('3'));
+    // A ticket with none of the three says so.
+    expect(await within(view.getByTestId('ticket-screen')).findByTestId('ticket-links-none')).toBeTruthy();
     await fireEvent.click(view.getByTestId('ticket-back'));
     await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
   });

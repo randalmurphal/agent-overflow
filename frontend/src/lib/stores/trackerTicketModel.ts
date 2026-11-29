@@ -23,8 +23,10 @@ import type {
   PokerVoteView,
   Setup,
   SitePins,
+  SprintChoiceView,
   TicketRowView,
   TicketSprintView,
+  WebLinkView,
 } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 
 /** Comments shown on open, and how many more each press of the control
@@ -102,6 +104,40 @@ export function linkGroups(links: readonly LinkView[]): readonly { readonly rela
     else groups.set(l.relation, [l]);
   }
   return [...groups].map(([relation, of]) => ({ relation, links: of }));
+}
+
+/** A page outside the tracker as the ticket lists it: `href` only for an
+ * http or https address, the one kind a row opens; `host` beside a title
+ * that does not already say where the page is. */
+export interface WebLinkRow {
+  readonly id: string;
+  readonly title: string;
+  readonly href: string | null;
+  readonly host: string;
+}
+
+/** The ticket's web links as rows, in the tracker's order. A link with no
+ * title is named by its address. */
+export function webLinkRows(links: readonly WebLinkView[]): readonly WebLinkRow[] {
+  return links.map((l) => {
+    const page = webPage(l.url);
+    const title = l.title.trim() || l.url;
+    const host = page?.host ?? '';
+    return { id: l.id, title, href: page?.href ?? null, host: title.includes(host) ? '' : host };
+  });
+}
+
+/** An http or https address with a host, the test `fieldLink` makes of a
+ * field's text, or null. */
+function webPage(raw: string): URL | null {
+  const value = raw.trim();
+  if (!WEB_ADDRESS.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.host ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One way the ticket can relate to another: a link type's phrase from
@@ -320,12 +356,15 @@ function shownDay(day: string): string {
   return dayOf(day)?.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) ?? day;
 }
 
+/** An http or https address and nothing else. */
+const WEB_ADDRESS = /^https?:\/\/[^\s/]\S*$/;
+
 /** The web address a field's value is, when it is one address and
  * nothing else: its row links it. */
 export function fieldLink(value: FieldValueView): string | null {
   if (value.kind !== 'text' && value.kind !== 'read_only') return null;
   const texts = value.texts ?? [];
-  return texts.length === 1 && /^https?:\/\/[^\s/]\S*$/.test(texts[0]) ? texts[0] : null;
+  return texts.length === 1 && WEB_ADDRESS.test(texts[0]) ? texts[0] : null;
 }
 
 /** The due date fields: Jira's and Linear's. */
@@ -368,6 +407,25 @@ export function ticketRow(rows: readonly TicketRowView[] | null | undefined, boa
   const opened = rows.find((r) => r.board === board);
   if (opened && estimates(opened)) return opened;
   return rows.find(estimates) ?? rows[0];
+}
+
+/** Whether a board the ticket is on plans sprints: its Sprint field then
+ * shows with none set and takes a pick. */
+export function plansSprints(rows: readonly TicketRowView[]): boolean {
+  return rows.some((r) => r.plans_sprints);
+}
+
+/** The open sprints the ticket is in: what its Sprint picker checks. */
+export function openSprints(sprints: readonly TicketSprintView[]): ReadonlySet<string> {
+  return new Set(sprints.filter((sp) => sp.state === 'active' || sp.state === 'future').map((sp) => sp.id));
+}
+
+/** The board a move of the ticket out of its sprint names: the board of
+ * the open sprint it is in, as `choices` lists it; null when it is in
+ * none of them, so there is nothing to leave. */
+export function backlogBoard(sprints: readonly TicketSprintView[], choices: readonly SprintChoiceView[]): string | null {
+  const within = openSprints(sprints);
+  return choices.find((c) => within.has(c.id))?.board ?? null;
 }
 
 /** The ticket's sprints as its Sprint field says them: each by name, in

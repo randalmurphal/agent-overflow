@@ -29,7 +29,7 @@
   import TicketFinder, { type FinderSource, type FoundTicket } from '../issues/TicketFinder.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import type { TrackerProjectPage } from './TrackerProjectSettings.svelte';
-  import { GHOST_BUTTON_CLASS } from './styles';
+  import { GHOST_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { trackerConnectionName } from './trackerConnectionStatus';
 
   let { page, backend }: { page: TrackerProjectPage; backend: BackendKey } = $props();
@@ -147,7 +147,7 @@
         <div class="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            class={GHOST_BUTTON_CLASS}
+            class={ticket ? GHOST_BUTTON_CLASS : SECONDARY_BUTTON_CLASS}
             bind:this={anchors[row.role]}
             disabled={page.lockReason !== '' || sources.length === 0}
             title={page.lockReason || (sources.length === 0 ? 'No Jira board of this project has a connection turned on.' : undefined)}

@@ -23,7 +23,7 @@
   import MatchText from './MatchText.svelte';
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import { cardWriteContext, movePending } from '../../stores/trackerBoardCarry.svelte';
@@ -42,6 +42,8 @@
     hidden: ReadonlySet<CardField>;
     /** The board's estimate unit. */
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     /** The tracker has issue types (not Linear). */
     typed: boolean;
     compact: boolean;
@@ -63,7 +65,7 @@
     onMove: (row: RowView, anchor: HTMLElement) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, now, open, carried, editing, words, onOpen, onMenu, onEdit, onMove }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, scale, typed, compact, now, open, carried, editing, words, onOpen, onMenu, onEdit, onMove }: Props = $props();
 
   const card = $derived(row.card);
   // The ticket's writes, one read for every target the card draws; under
@@ -172,5 +174,5 @@
   {/if}
 </article>
 {#if editing && anchor}
-  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
+  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} {scale} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
 {/if}

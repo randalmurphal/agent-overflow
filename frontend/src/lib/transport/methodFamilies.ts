@@ -116,6 +116,7 @@ export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: Id
   3346989894: 'trackerConnection', // TrackerAssignableUsers
   1109598697: 'trackerConnection', // TrackerChoices
   2754714292: 'trackerConnection', // TrackerLinkTypes
+  3363724501: 'trackerConnection', // TrackerSprintChoices
   2194444141: 'trackerConnection', // TrackerLookup
   1584024747: 'trackerConnection', // TrackerSearch
   1808895141: 'trackerConnection', // TrackerComments

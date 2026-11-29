@@ -57,6 +57,7 @@ function mountColumn(rows: RowView[], more: boolean) {
     filtered: false,
     firstRead: false,
     unit: 'points',
+    scale: [],
     hidden: new Set<CardField>() as ReadonlySet<CardField>,
     now: Date.now(),
     paging: false,

@@ -18,7 +18,7 @@
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import Icon from '../primitives/Icon.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import { cardWriteContext, movePending } from '../../stores/trackerBoardCarry.svelte';
@@ -34,6 +34,8 @@
     boardRef: TrackerBoardRef;
     hidden: ReadonlySet<CardField>;
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     typed: boolean;
     compact: boolean;
     /** Its ticket is the one open. */
@@ -49,7 +51,7 @@
     onEdit: (row: RowView, field: CardEditField | null) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, open, carried, editing, words, onOpen, onMenu, onEdit }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, scale, typed, compact, open, carried, editing, words, onOpen, onMenu, onEdit }: Props = $props();
 
   const card = $derived(row.card);
   const ticketKey = $derived(trackerTicketKey({ backend: boardRef.backend, connection: boardRef.connection, issue: card.id }));
@@ -153,5 +155,5 @@
   {/if}
 </div>
 {#if editing && anchor}
-  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
+  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} {scale} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
 {/if}

@@ -86,6 +86,7 @@ type MirrorStore interface {
 	ListMirrorIssueRows(rootID int64, issueID, afterBoard string) ([]store.MirrorIssueRow, bool, error)
 	ListMirrorTicketRows(rootID int64, issueIDs []string) ([]store.MirrorTicketRow, error)
 	ListMirrorSprintNames(rootID int64, boardIDs, sprintIDs []string) ([]store.MirrorSprintName, error)
+	ListMirrorOpenSprints(rootID int64, issueID string) ([]store.MirrorOpenSprint, error)
 	ListMirrorOffBoardLinkedIssues(rootID int64, after string, polled []string) ([]string, bool, error)
 	ListMirrorSection(rootID int64, boardID string, regroup store.MirrorRegroup, section store.MirrorSection, after store.MirrorRowKey) (store.MirrorSectionPage, error)
 	ListMirrorSupport(rootID int64, boardID string, regroup store.MirrorRegroup, issueIDs []string) (store.MirrorSupportOf, bool, error)

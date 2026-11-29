@@ -53,6 +53,7 @@
   import { errString } from '../../utils/errors';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { isImeComposingEvent } from '../../utils/imeComposition';
+  import { isLocalEnter } from '../../utils/localEnter';
 
   interface Props {
     anchor: HTMLElement | undefined;
@@ -178,7 +179,7 @@
       return;
     }
     // The first row is the answer only once the text in the box chose it.
-    if (event.key !== 'Enter' || !query || !answer) return;
+    if (!isLocalEnter(event) || !query || !answer) return;
     event.preventDefault();
     const top = shown[0];
     if (top) pick(top);

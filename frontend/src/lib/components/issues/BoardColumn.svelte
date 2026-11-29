@@ -20,7 +20,7 @@
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import BoardCard from './BoardCard.svelte';
   import StatusMark from './StatusMark.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import { columnLimitNote, type ScreenColumn } from '../../stores/trackerBoardModel';
   import { markGroup, type Regroups } from '../../stores/statusMarkGroup';
   import type { CardField } from '../../stores/issuesPane.svelte';
@@ -49,6 +49,8 @@
      * (`TrackerBoardState.firstRead`): an empty column may only be unread. */
     firstRead: boolean;
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     hidden: ReadonlySet<CardField>;
     now: number;
     /** A page of this column is being read. */
@@ -89,7 +91,7 @@
   }
 
   let {
-    column, list, rows, count, filtered, firstRead, unit, hidden, now, paging, failed, onNearEnd, shown, wide = false, openIssue,
+    column, list, rows, count, filtered, firstRead, unit, scale, hidden, now, paging, failed, onNearEnd, shown, wide = false, openIssue,
     boardRef, regroups, typed, compact, carriedIssue, editing, words, dropNote, slot, onOpenCard, onCardMenu, onEditCard, onMoveCard,
   }: Props = $props();
 
@@ -242,6 +244,7 @@
             {boardRef}
             {hidden}
             {unit}
+            {scale}
             {typed}
             {compact}
             {now}

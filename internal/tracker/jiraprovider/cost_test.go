@@ -266,7 +266,7 @@ func TestRequestCost(t *testing.T) {
 		"ChangedRows walk of 500": 2, "ChangedRows idle tick 1": 1, "ChangedRows idle tick 2": 1, "ChangedRows idle tick 3": 1,
 		"BoardIssues (500)": 1, "BoardRows (100)": 1, "BoardRows (500)": 1, "Cards (100)": 1, "Cards (250)": 1, "Cards (500)": 1, "Cards (501)": 2,
 		"History (20 x 100 changes)": 2, "History (100, 80 unchanged)": 3,
-		"Detail (60 comments)": 2, "Comments (next page)": 1, "Moves": 1, "CreateFields": 1,
+		"Detail (60 comments)": 3, "Comments (next page)": 1, "Moves": 1, "CreateFields": 1,
 		"AssignableUsers": 1, "Choices (priority)": 1, "Lookup (10 keys, 3 missing)": 4, "Search": 1,
 		"ChangedRows board 2 (cold)": 2, "Structure board 1 (warm 2)": 3, "ChangedRows board 2 (after)": 1,
 		"NewRows (2 boards)": 2, "BoardRows (100, 1 not on the board)": 2,

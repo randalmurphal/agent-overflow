@@ -51,6 +51,21 @@ export function trackerConnectionName(connection: Pick<TrackerConnection, 'label
   }
 }
 
+/** What a row says under its name that the name does not: the site of a
+ * connection named by its label, and the account a Jira token is for. */
+export function trackerConnectionWhere(connection: Pick<TrackerConnection, 'label' | 'kind' | 'site' | 'account'>): string {
+  switch (connection.kind) {
+    case 'jira': {
+      const site = connection.site.replace(/^https:\/\//, '');
+      return connection.label ? `${site} · ${connection.account}` : connection.account;
+    }
+    case 'linear':
+      return connection.label ? `linear.app/${connection.site}` : '';
+    default:
+      return '';
+  }
+}
+
 const PROBLEM_LABELS: Record<string, { label: string; tone: StatusTone }> = {
   setup: { label: 'Needs setup', tone: 'error' },
   forbidden: { label: 'Not allowed', tone: 'error' },
@@ -77,14 +92,11 @@ export function keyFileSentence(connection: TrackerConnection): string {
   }
 }
 
-/** Who the last check found the token belongs to; '' for a check that names nobody (Tempo's). */
+/** Who the last check found the token belongs to; '' for a check that
+ * names nobody (Tempo's). The account is on the row's line above
+ * (trackerConnectionWhere), so it is not said again here. */
 function signedInAs(connection: TrackerConnection): string {
-  const name = connection.verifiedName || connection.verifiedAccountId;
-  if (!name) return '';
-  if (connection.kind === 'jira' && connection.account && connection.account !== name) {
-    return `${name} (${connection.account})`;
-  }
-  return name;
+  return connection.verifiedName || connection.verifiedAccountId;
 }
 
 /**

@@ -89,6 +89,7 @@
     FieldEditInput,
     FieldValueView,
     FieldView,
+    SprintChoiceView,
   } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
   import {
@@ -117,11 +118,14 @@
     type TrackerTicketAttachment,
   } from '../../stores/trackerTicket.svelte';
   import {
+    backlogBoard,
     fieldLink,
     fieldShown,
     pastDue,
     isFilled,
     moveItems,
+    openSprints,
+    plansSprints,
     pokerEstimateChoice,
     pokerResult,
     railFields,
@@ -140,6 +144,8 @@
     fieldChoices,
     fieldTarget,
     moveTicket,
+    moveTicketToSprint,
+    sprintChoices,
     openTicketMove,
     refreshFormReads,
     revealTicketPoker,
@@ -352,6 +358,36 @@
         return;
       }
       openTicketMove(ctx.key, move);
+    },
+  } : null);
+
+  // The sprint (Linear's cycle): the open sprints of the boards the
+  // ticket is on, read from its computer when the list opens, so a sprint
+  // made or started since is offered. A pick moves it there; Backlog takes
+  // it out of the open sprint it is in.
+  let sprintsOffered: readonly SprintChoiceView[] = [];
+  const sprintEditor: FieldEditor | null = $derived(detail && plansSprints(detail.rows) ? {
+    kind: 'pick',
+    checked: openSprints(detail.sprints),
+    clearLabel: 'Backlog',
+    load: async (text: string) => {
+      sprintsOffered = await sprintChoices(ctx);
+      const find = text.trim().toLowerCase();
+      return {
+        items: sprintsOffered
+          .filter((sp) => sp.name.toLowerCase().includes(find))
+          .map((sp) => ({ id: sp.id, name: sp.name, description: sp.state === 'active' ? 'Active' : 'Planned' })),
+        more: false,
+      };
+    },
+    onPick: (item: PickItem | null) => {
+      if (item) {
+        const to = sprintsOffered.find((sp) => sp.id === item.id);
+        if (to && !openSprints(detail.sprints).has(to.id)) void moveTicketToSprint(ctx, to.board, to.id);
+        return;
+      }
+      const board = backlogBoard(detail.sprints, sprintsOffered);
+      if (board) void moveTicketToSprint(ctx, board, null);
     },
   } : null);
 
@@ -724,7 +760,18 @@
         {pin}
       />
     {:else if id === 'links'}
-      <TicketLinks bind:this={linksSection} {ctx} links={detail.links ?? []} {regroups} {onOpenIssue} {pin} />
+      <TicketLinks
+        bind:this={linksSection}
+        {ctx}
+        links={detail.links ?? []}
+        parts={detail.children ?? []}
+        moreParts={detail.more_children ?? false}
+        partsName={tracker?.kind === 'linear' ? 'Sub-issues' : 'Subtasks'}
+        webLinks={detail.web_links ?? []}
+        {regroups}
+        {onOpenIssue}
+        {pin}
+      />
     {:else if id === 'attachments'}
       <TicketAttachments
         bind:this={attachmentsSection}
@@ -797,8 +844,8 @@
       </TicketField>
     {/if}
     {@render cardFields(true)}
-    {#if detail?.sprints.length}
-      <TicketField label={tracker?.kind === 'linear' ? 'Cycle' : 'Sprint'} field="sprint" value={sprintNames(detail.sprints)} editor={null} ticketKey={ctx.key} target="sprint" {fieldName} />
+    {#if detail?.sprints.length || sprintEditor}
+      <TicketField label={tracker?.kind === 'linear' ? 'Cycle' : 'Sprint'} field="sprint" value={sprintNames(detail?.sprints ?? [])} emptyText="Backlog" editor={sprintEditor} ticketKey={ctx.key} target="sprint" {fieldName} />
     {/if}
     {#if card?.parent}
       <TicketField label="Parent" field="parent" value={card.parent.key ? `${card.parent.key} ${card.parent.title ?? ''}` : card.parent.title ?? ''} editor={null} ticketKey={ctx.key} target="parent" {fieldName} />

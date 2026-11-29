@@ -127,15 +127,21 @@ func (s *Service) readDetails(ctx context.Context, id string, reads []*ticketRea
 }
 
 // showsOf are the other issues d's view shows from the mirror's cards: the
-// issues it links, d's card being the card the view rendered
-// (detailViews). Its parent is shown from the parent's name, which no
-// card holds.
+// issues it links and its sub-issues, d's card being the card the view
+// rendered (detailViews). Its parent is shown from the parent's name,
+// which no card holds.
 func showsOf(d tracker.Detail) []tracker.IssueID {
 	var out []tracker.IssueID
-	for _, l := range d.Links {
-		if l.Issue.ID != "" && !slices.Contains(out, l.Issue.ID) {
-			out = append(out, l.Issue.ID)
+	add := func(id tracker.IssueID) {
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
 		}
+	}
+	for _, l := range d.Links {
+		add(l.Issue.ID)
+	}
+	for _, c := range d.Children {
+		add(c.ID)
 	}
 	return out
 }

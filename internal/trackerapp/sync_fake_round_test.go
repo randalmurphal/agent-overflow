@@ -102,10 +102,11 @@ func TestFakeRoundRequests(t *testing.T) {
 			rd := s.svc.roundOf(conn.ID)
 			routes := s.requestsOf(t, func() { s.svc.roundTick(rd) })
 			t.Logf("one changed: %d requests: %s", total(routes), describe(routes))
-			// Jira: the cards read, then the issue and its comments. Linear:
+			// Jira: the cards read, then the issue, its comments and its web
+			// links. Linear:
 			// the details reads alone, which read the changed one in full and
 			// store its card with its body.
-			wantChanged := want[fakeRoundIssues] + 2
+			wantChanged := want[fakeRoundIssues] + 3
 			if kind == "linear" {
 				wantChanged = want[fakeRoundIssues]
 			}
@@ -119,7 +120,7 @@ func TestFakeRoundRequests(t *testing.T) {
 			s.clock.advance(10 * time.Second)
 			routes = s.requestsOf(t, func() { s.svc.roundTick(rd) })
 			t.Logf("ten changed: %d requests: %s", total(routes), describe(routes))
-			wantTen := want[fakeRoundIssues] + 2*10
+			wantTen := want[fakeRoundIssues] + 3*10
 			if kind == "linear" {
 				wantTen = want[fakeRoundIssues]
 			}
@@ -133,7 +134,7 @@ func TestFakeRoundRequests(t *testing.T) {
 			s.editTitles(t, conn.ID, issues[12:13])
 			routes = s.requestsOf(t, func() { s.svc.roundTick(rd) })
 			t.Logf("one changed, read as it changes: %d requests: %s", total(routes), describe(routes))
-			wantNow := want[fakeRoundIssues] + 3
+			wantNow := want[fakeRoundIssues] + 4
 			if kind == "linear" {
 				wantNow = want[fakeRoundIssues]
 			}

@@ -635,6 +635,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "TrackerProjects", ID: 2816087609, Scope: "tracker:read", Route: "home"},                                                          // main.App.TrackerProjects
 	{Name: "TrackerSearch", ID: 1584024747, Scope: "tracker:read", Route: "home"},                                                            // main.App.TrackerSearch
 	{Name: "TrackerSectionRows", ID: 4150293291, Scope: "tracker:read", Route: "home"},                                                       // main.App.TrackerSectionRows
+	{Name: "TrackerSprintChoices", ID: 3363724501, Scope: "tracker:read", Route: "home"},                                                     // main.App.TrackerSprintChoices
 	{Name: "TrackerTicket", ID: 105684651, Scope: "tracker:read", Route: "home"},                                                             // main.App.TrackerTicket
 	{Name: "TrackerWorklogs", ID: 1862710581, Scope: "tracker:read", Route: "home"},                                                          // main.App.TrackerWorklogs
 	{Name: "TriggerMcpAuth", ID: 1291217507, Scope: "settings:write", Route: "thread", Budget: 90 * time.Second},                             // main.App.TriggerMcpAuth

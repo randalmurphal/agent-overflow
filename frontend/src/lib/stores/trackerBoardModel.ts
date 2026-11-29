@@ -17,6 +17,7 @@ import type {
   BoardView,
   CardView,
   ColumnView,
+  EstimateChoiceView,
   MoveView,
   PaceView,
   RowView,
@@ -61,6 +62,9 @@ export interface BoardShape {
   readonly plansSprints: boolean;
   /** A card's own estimate: none, points, or time (seconds). */
   readonly unit: string;
+  /** The values a card's estimate is picked from when the tracker fixes
+   * them (a Linear team's scale); empty when it is typed. */
+  readonly scale: readonly EstimateChoiceView[];
   /** The unit the project sums the board's work in (`BoardView.counts`):
    * `unit`, or none when the project counts tickets. Every total, the
    * pace and a person's load read it; a card's estimate reads `unit`. */
@@ -125,6 +129,7 @@ export function heldFromView(view: BoardView, intern: (row: RowView) => RowView,
       project: view.project ?? '',
       plansSprints: view.plans_sprints,
       unit: view.estimate.unit,
+      scale: view.estimate.choices ?? [],
       counts: view.counts,
       columns: view.columns,
       sprints: view.sprints,

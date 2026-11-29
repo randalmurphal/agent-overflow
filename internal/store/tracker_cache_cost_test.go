@@ -510,12 +510,14 @@ func TestMirrorReadsUseTheirIndexes(t *testing.T) {
 		"linked issues":    {mirrorOffBoardLinkedSQL, "idx_thread_tickets_issue (kind=? AND site=? AND issue_id>?)"},
 		"linked issues' walk of their rows": {mirrorOffBoardLinkedSQL,
 			"SEARCH on_board USING PRIMARY KEY (root_id=? AND issue_id=?)\nLIST SUBQUERY"},
-		"card read":     {mirrorCardReadSQL, "(root_id=? AND issue_id=?)\nLIST SUBQUERY"},
-		"card states":   {mirrorCardStatesSQL, "SEARCH i USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
-		"ticket move":   {mirrorTicketMoveSQL.full, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
-		"ticket reads":  {mirrorTicketMoveSQL.reads, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
-		"history times": {mirrorHistoryTimesSQL, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
-		"issue rows":    {mirrorIssueRowsSQL, "PRIMARY KEY (root_id=? AND issue_id=? AND board_id>?)"},
+		"card read":                       {mirrorCardReadSQL, "(root_id=? AND issue_id=?)\nLIST SUBQUERY"},
+		"card states":                     {mirrorCardStatesSQL, "SEARCH i USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
+		"ticket move":                     {mirrorTicketMoveSQL.full, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
+		"ticket reads":                    {mirrorTicketMoveSQL.reads, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
+		"history times":                   {mirrorHistoryTimesSQL, "SCAN h\nSEARCH tracker_cache_issues USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)"},
+		"issue rows":                      {mirrorIssueRowsSQL, "PRIMARY KEY (root_id=? AND issue_id=? AND board_id>?)"},
+		"open sprints":                    {mirrorOpenSprintsSQL, "SEARCH b USING PRIMARY KEY (root_id=? AND issue_id=?)"},
+		"open sprints' walk of a board's": {mirrorOpenSprintsSQL, "SEARCH sp USING PRIMARY KEY (root_id=? AND board_id=?)"},
 		"ticket rows": {mirrorTicketRowsSQL, "SEARCH b USING PRIMARY KEY (root_id=? AND issue_id=?)\nLIST SUBQUERY 1\n" +
 			"SCAN json_each VIRTUAL TABLE INDEX 1:\nCORRELATED SCALAR SUBQUERY 2\n" +
 			"SEARCH shown_board USING INDEX sqlite_autoindex_tracker_cache_boards_1 (root_id=? AND board_id=?)\n" +

@@ -192,24 +192,26 @@
                   {#if board.tracker_project}{`${board.tracker_project} · `}{/if}{connectionNameOf(board)}
                 </span>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <IconButton
-                    label="Move {board.name || 'board'} up"
-                    size="sm"
-                    disabled={locked || index === 0}
-                    testId="tracker-board-up"
-                    onClick={() => void save((held) => withBoardMoved(held, index, -1))}
-                  >
-                    {#snippet children()}<Icon icon={ArrowUp} size={14} />{/snippet}
-                  </IconButton>
-                  <IconButton
-                    label="Move {board.name || 'board'} down"
-                    size="sm"
-                    disabled={locked || index === list.length - 1}
-                    testId="tracker-board-down"
-                    onClick={() => void save((held) => withBoardMoved(held, index, 1))}
-                  >
-                    {#snippet children()}<Icon icon={ArrowDown} size={14} />{/snippet}
-                  </IconButton>
+                  {#if list.length > 1}
+                    <IconButton
+                      label="Move {board.name || 'board'} up"
+                      size="sm"
+                      disabled={locked || index === 0}
+                      testId="tracker-board-up"
+                      onClick={() => void save((held) => withBoardMoved(held, index, -1))}
+                    >
+                      {#snippet children()}<Icon icon={ArrowUp} size={14} />{/snippet}
+                    </IconButton>
+                    <IconButton
+                      label="Move {board.name || 'board'} down"
+                      size="sm"
+                      disabled={locked || index === list.length - 1}
+                      testId="tracker-board-down"
+                      onClick={() => void save((held) => withBoardMoved(held, index, 1))}
+                    >
+                      {#snippet children()}<Icon icon={ArrowDown} size={14} />{/snippet}
+                    </IconButton>
+                  {/if}
                   {#if !board.opens_first}
                     <button
                       type="button"

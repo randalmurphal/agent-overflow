@@ -247,6 +247,46 @@ func (s *Service) Choices(ctx context.Context, id string, scope FieldScopeInput,
 	})
 }
 
+// SprintChoiceView is a sprint a ticket can be moved to, active or
+// future, and the board a move to it names.
+type SprintChoiceView struct {
+	Board string `json:"board"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// SprintChoices are the sprints issue of connection id can be moved to:
+// the active and future ones of the boards the mirror shows it on, by
+// board, the active first and then the board's order, from the mirror. A
+// sprint several of those boards hold is listed once, of the first. The
+// sprint the issue is in is among them: its board is the one a move to
+// the backlog names.
+func (s *Service) SprintChoices(id string, issue tracker.IssueID) ([]SprintChoiceView, error) {
+	if issue == "" {
+		return nil, fmt.Errorf("%w: no issue named", ErrInvalidRequest)
+	}
+	root, err := s.readRoot(id)
+	if err != nil {
+		return nil, err
+	}
+	defer s.leave()
+	open, err := s.store.ListMirrorOpenSprints(root, string(issue))
+	if err != nil {
+		return nil, fmt.Errorf("trackerapp: read the open sprints of issue %s from the mirror: %w", issue, err)
+	}
+	out := make([]SprintChoiceView, 0, len(open))
+	seen := make(map[string]bool, len(open))
+	for _, sp := range open {
+		if seen[sp.SprintID] {
+			continue
+		}
+		seen[sp.SprintID] = true
+		out = append(out, SprintChoiceView{Board: sp.BoardID, ID: sp.SprintID, Name: sp.Name, State: nameOf(sprintNames[:], tracker.SprintState(sp.State))})
+	}
+	return out, nil
+}
+
 // LinkTypeView is a kind of link: the outward issue relates to the inward
 // one by Outward ("blocks"), the inward to the outward by Inward.
 type LinkTypeView struct {

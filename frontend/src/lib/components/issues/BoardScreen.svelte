@@ -472,6 +472,7 @@
           {firstRead}
           words={filter.words}
           {unit}
+          scale={held.shape.scale}
           {hidden}
           {now}
           paging={pagingOf(columns[picked])}
@@ -509,6 +510,7 @@
           {firstRead}
           words={filter.words}
           {unit}
+          scale={held.shape.scale}
           {hidden}
           {now}
           paging={pagingOf(col)}
