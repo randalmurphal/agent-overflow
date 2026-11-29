@@ -74,6 +74,7 @@
     timeOfflineText,
     weekLabel,
     weekQuestions,
+    unreadWeek,
     weekLoading,
     weekShape,
     weekTotalNote,
@@ -193,11 +194,15 @@
   });
 
   const weekState = $derived(week?.current ?? null);
-  const shape = $derived(weekState?.days ? weekShape(monday, weekState.days) : null);
+  const shape = $derived(weekState?.days ? weekShape(monday, weekState.days, today) : null);
   const reading = $derived(weekState?.refreshing ?? false);
-  // A week with nothing read yet shows that it is being read, not seven
-  // days of nothing.
+  // A week with nothing read yet has no total to say.
   const loading = $derived(shape !== null && weekLoading(shape, reading));
+  // What the body draws: the week, and before its first answer the same
+  // days with each saying it is being read, so a change of week keeps the
+  // days where they are.
+  const drawn = $derived(shape ?? weekShape(monday, unreadWeek(monday), today));
+  const drawnReading = $derived(reading || shape === null);
   // Read by By ticket and the log form only, so By day builds none.
   const tickets = $derived(shape ? weekTickets(shape) : []);
   const questions = $derived(shape ? weekQuestions(shape) : []);
@@ -270,8 +275,7 @@
 
   // The compact day: the one picked, else today in this week, else Monday.
   const shownDay = $derived.by(() => {
-    if (!shape) return null;
-    const days = shape.days.map((d) => d.day);
+    const days = drawn.days.map((d) => d.day);
     if (compactDay && days.includes(compactDay)) return compactDay;
     return days.includes(today) ? today : days[0];
   });
@@ -523,21 +527,19 @@
         </div>
       {/if}
       <div class="min-h-0 flex-1 overflow-auto px-3 py-2" data-testid="time-body">
-        {#if !shape || loading}
-          <p class="py-4 text-sm text-fg-muted" data-testid="time-reading">Reading your time…</p>
-        {:else if layout === 'day'}
+        {#if layout === 'day'}
           {#if compact && shownDay}
             <div class="mb-2">
-              <TimeDayStrip days={shape.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
+              <TimeDayStrip days={drawn.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
             </div>
           {/if}
           <TimeByDay
             ctx={writeCtx}
-            {shape}
+            shape={drawn}
             {worth}
             {today}
             onlyDay={compact ? shownDay : null}
-            {reading}
+            reading={drawnReading}
             {openIssue}
             onOpenTicket={(w) => openTicket(ticketOf(w))}
             onChange={(w, anchor) => openForm({ anchor, ticket: ticketOf(w), day: w.day, worklog: w })}
@@ -550,19 +552,19 @@
           />
         {:else}
           <TimeByTicket
-            {shape}
+            shape={drawn}
             {worth}
             {tickets}
             {today}
             {compact}
-            {reading}
+            reading={drawnReading}
             {openIssue}
             onOpenTicket={openTicket}
             {onCell}
             {onCellMenu}
             onLogOther={(anchor) => openForm({ anchor, ticket: null, day: null })}
             {questions}
-            onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: shape.days[i].day }; }}
+            onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: drawn.days[i].day }; }}
           />
         {/if}
       </div>

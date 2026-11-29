@@ -185,8 +185,15 @@ function byKey(a: WeekTicket, b: WeekTicket): number {
   return KEY_ORDER.compare(a.key || a.issue, b.key || b.issue);
 }
 
-/** The week that starts on `monday` from an answer for its seven days. */
-export function weekShape(monday: string, answer: WorklogDays): WeekShape {
+/** A week no answer has come for yet: every day unread, nothing held. */
+export function unreadWeek(monday: string): WorklogDays {
+  return { worklogs: [], unread: [...weekDays(monday)] } as unknown as WorklogDays;
+}
+
+/** The week that starts on `monday` from an answer for its seven days:
+ * the weekdays, and a weekend day that holds time or a draft or is
+ * `today`, so today always has a column to log on. */
+export function weekShape(monday: string, answer: WorklogDays, today = ''): WeekShape {
   const all = weekDays(monday);
   const unread = new Set(answer.unread ?? []);
   const logs = answer.worklogs ?? [];
@@ -215,7 +222,7 @@ export function weekShape(monday: string, answer: WorklogDays): WeekShape {
     if (list) list.push(e);
     else draftByDay.set(e.day, [e]);
   }
-  const shownDays = all.filter((d) => !isWeekend(d) || byDay.has(d) || draftByDay.has(d));
+  const shownDays = all.filter((d) => !isWeekend(d) || d === today || byDay.has(d) || draftByDay.has(d));
   const threads = new Set<string>();
   const days: WeekDay[] = shownDays.map((day) => {
     const entries = byDay.get(day) ?? [];
