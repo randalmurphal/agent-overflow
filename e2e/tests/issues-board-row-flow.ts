@@ -124,8 +124,14 @@ export function registerBoardRowFlow({ compact }: BoardRowSurface): void {
     await press(pane.getByTestId('board-row-edit'), compact);
     await expect(pane.getByTestId('board-row')).toHaveCount(0);
 
-    // The empty board adds its tiles in place, up to the row's five.
+    // The empty board adds its tiles in place, up to the row's five. The
+    // row takes the Add a tile line's place at its height, so the board
+    // under it does not move before a tile is there.
+    const line = (await pane.getByTestId('board-row-empty').boundingBox())!;
     await press(pane.getByTestId('board-row-start'), compact);
+    await expect(pane.getByTestId('board-row-add')).toBeVisible();
+    const bare = (await pane.getByTestId('board-row').boundingBox())!;
+    expect([bare.y, bare.height]).toEqual([line.y, line.height]);
     const five = ['pace', 'start_to_done', 'finished', 'carrying', 'start_to_done_line'];
     for (const [i, id] of five.entries()) {
       if (i > 0) await press(pane.getByTestId('board-row-add'), compact);

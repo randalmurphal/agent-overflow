@@ -207,6 +207,44 @@ describe('a description emptied in its editor', () => {
   });
 });
 
+describe('a ticket\'s labels', () => {
+  const labelsRow = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="labels"]');
+  const withLabels = (labels: { id: string; name: string }[]): DetailView => ({ ...DETAIL, card: { ...DETAIL.card, labels } } as unknown as DetailView);
+
+  it('are picked on a Linear ticket, one more or one fewer a pick, and offered with none yet', async () => {
+    const sent: unknown[] = [];
+    setBindingMock('EditTrackerIssue', async (connection: string, request: unknown) => {
+      sent.push([connection, request]);
+      return { parts: [{ issue: '1', step: 'edit', state: 'applied' }] };
+    });
+    const asked = setBindingMock('TrackerChoices', async () => ({ choices: [{ id: 'l1', name: 'Bug' }, { id: 'l2', name: 'Feature' }], more: false }));
+    const { host } = mountWith(900, { detail: withLabels([{ id: 'l1', name: 'Bug' }]), project: null, kind: 'linear' });
+    await waitFor(() => labelsRow(host)?.querySelector('button[data-testid="ticket-field-value"]') != null, 'the labels\' editor');
+    const value = labelsRow(host)!.querySelector<HTMLElement>('[data-testid="ticket-field-value"]')!;
+    expect(value.textContent!.trim()).toBe('Bug');
+    value.click();
+    const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid="ticket-picker-item"]')];
+    await waitFor(() => items().length === 2, 'the labels to pick from');
+    expect(asked.mock.calls[0]).toEqual(['c1', { issue: '1' }, 'labels', '']);
+    items().find((el) => el.textContent!.includes('Feature'))!.click();
+    await waitFor(() => sent.length === 1, 'the edit sent');
+    expect(sent[0]).toEqual(['c1', { issue: '1', fields: [{ field: 'labels', value: { kind: 'option', choices: [{ id: 'l1' }, { id: 'l2' }] } }], accept_loss: false }]);
+
+    const none = mountWith(900, { detail: withLabels([]), project: null, kind: 'linear', key: 't2', left: 900 });
+    await waitFor(() => labelsRow(none.host)?.querySelector('button[data-testid="ticket-field-value"]') != null, 'the editor with no label yet');
+  });
+
+  it('are shown, with no editor, on a Jira ticket, and not listed when it has none', async () => {
+    const { host } = mountWith(900, { detail: withLabels([{ id: 'bug', name: 'bug' }]), project: null });
+    await waitFor(() => labelsRow(host) !== null, 'the labels');
+    expect(labelsRow(host)!.querySelector('button[data-testid="ticket-field-value"]')).toBeNull();
+    expect(labelsRow(host)!.querySelector('[data-testid="ticket-field-value"]')!.textContent!.trim()).toBe('bug');
+    const none = mountWith(900, { detail: DETAIL, project: null, key: 't2', left: 900 });
+    await waitFor(() => none.host.querySelector('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="assignee"]') !== null, 'the rail');
+    expect(labelsRow(none.host)).toBeNull();
+  });
+});
+
 describe('the project\'s pins', () => {
   const FIELDS = [
     { id: 'customfield_1', name: 'Tier', kind: 'option', value: { kind: 'option', choices: [{ id: 'g', name: 'Gold' }] } },

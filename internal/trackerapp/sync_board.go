@@ -63,7 +63,12 @@ func (r *run) deltaPages(board tracker.BoardID, log *changeLog) (more bool, _ er
 		if pages == deltaPages {
 			return true, nil
 		}
-		q := tracker.DeltaQuery{Board: board, From: cursor, Start: r.window()}
+		// A board never read holds no rows: its walk opens with those a
+		// person sees first, when the tick is a pump's, which a person's
+		// subscription keeps. A read for a caller with no pump shows
+		// nobody its rows before it ends.
+		front := r.origin != nil && r.origin.board != nil && (!r.stored || r.state.ReadAt == 0)
+		q := tracker.DeltaQuery{Board: board, From: cursor, Start: r.window(), Front: front}
 		read, err := r.beginRead()
 		if err != nil {
 			return false, err
@@ -97,6 +102,11 @@ func (r *run) deltaPages(board tracker.BoardID, log *changeLog) (more bool, _ er
 			w := changesOf(stored)
 			r.told(board, w)
 			log.add(w.Changes)
+			if page.Front {
+				// The rows a person sees first are sent now, not with the
+				// walk they are read ahead of.
+				r.s.tellOwn(r.origin)
+			}
 			if stored.CursorRefused {
 				return true, nil
 			}

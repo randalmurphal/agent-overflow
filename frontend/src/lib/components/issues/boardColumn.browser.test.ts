@@ -72,6 +72,7 @@ function mountColumn(rows: RowView[], more: boolean) {
     editing: null,
     list: 'column:0',
     dropNote: null as string | null,
+    words: [] as readonly string[],
     slot: null as number | null,
     onOpenCard: () => {},
     onCardMenu: () => {},

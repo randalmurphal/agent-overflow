@@ -222,11 +222,52 @@ func keyParts(key string) (project string, num int64, err error) {
 	return key[:i], num, nil
 }
 
+// frontJQL selects the issues of a board's open sprints: what a scrum
+// board's screen shows. It names no order, so the board list answers in
+// rank order.
+const frontJQL = "sprint in openSprints()"
+
+// frontRows is the page a walk of a scrum board with no cursor opens
+// with when q asks for one (tracker.DeltaQuery.Front): the rows of the
+// board's open sprints, one request, with the cursor the walk starts
+// from. A first walk reads a board's issues oldest update first, so the
+// sprint a person opens the board to see would arrive in its last pages;
+// measured, this page answers in under 1 s
+// (docs/references/tracker-api-measurements.md). ok is false when there
+// is no such page: Jira refused the query, or no open sprint holds an
+// issue. Then the walk starts in the same call.
+func (p *Provider) frontRows(ctx context.Context, q tracker.DeltaQuery, b board, s site, start cursor) (_ tracker.RowPage, ok bool, _ error) {
+	page, err := p.jira.ListIssues(ctx, jira.ListQuery{
+		List: jira.BoardIssues(b.cfg.BoardID), JQL: frontJQL, Fields: b.rowFields(s), MaxResults: deltaPage,
+	})
+	switch {
+	case queryRefused(err):
+		return tracker.RowPage{}, false, nil
+	case err != nil:
+		return tracker.RowPage{}, false, fmt.Errorf("jiraprovider: the open sprints of board %s: %w", q.Board, err)
+	case len(page.Issues) == 0:
+		return tracker.RowPage{}, false, nil
+	}
+	cat := newCatalog()
+	out := tracker.RowPage{Next: start.bytes(), More: true, Front: true}
+	for _, is := range page.Issues {
+		row, err := b.rowOf(s, is, cat)
+		if err != nil {
+			return tracker.RowPage{}, false, err
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	out.Catalog = cat.out
+	return out, true, nil
+}
+
 // ChangedRows is the next page of board's rows updated since q's cursor,
-// oldest update first. A page after a row whose query Jira refuses (the
-// row's issue or one of its projects is gone since the page before) is
-// read again from that row's millisecond, which delivers the rows of
-// that millisecond once more and names nothing that can be gone.
+// oldest update first, after the page of a scrum board's open sprints
+// when q asks a walk with no cursor for it (frontRows). A page after a
+// row whose query Jira refuses (the row's issue or one of its projects is
+// gone since the page before) is read again from that row's millisecond,
+// which delivers the rows of that millisecond once more and names nothing
+// that can be gone.
 func (p *Provider) ChangedRows(ctx context.Context, q tracker.DeltaQuery) (tracker.RowPage, error) {
 	cur, err := readCursor(q)
 	if err != nil {
@@ -239,6 +280,11 @@ func (p *Provider) ChangedRows(ctx context.Context, q tracker.DeltaQuery) (track
 	s, err := p.site(ctx)
 	if err != nil {
 		return tracker.RowPage{}, err
+	}
+	if q.From == nil && q.Front && b.cfg.Type == jira.BoardScrum {
+		if page, ok, err := p.frontRows(ctx, q, b, s, cur); err != nil || ok {
+			return page, err
+		}
 	}
 	list := func() (jira.SearchPage, error) {
 		return p.jira.ListIssues(ctx, jira.ListQuery{

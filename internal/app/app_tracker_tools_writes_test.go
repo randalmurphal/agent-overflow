@@ -287,7 +287,7 @@ func TestTrackerWriteConfirmedCreateWhoseReadFails(t *testing.T) {
 	thread, endpoint := trackerWriteThread(t, f, provider.RuntimeAuto)
 	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
 	sub := f.subscribe(t, ctx)
-	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	if err := f.e.AddFault(trackerfake.Fault{Origin: trackerBoardOrigin, Route: "GET rest/api/3/issue/{issue}", Kind: trackerfake.FaultRefuse,
 		Status: 500, Body: json.RawMessage(`{"errorMessages":["down"]}`)}); err != nil {
 		t.Fatal(err)
@@ -360,7 +360,9 @@ func TestTrackerWriteCreatesThroughAReadBoardAfterAnUnreadOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.boardEvent(t, "for board 2's first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq && e.Scope.Board == "2" })
+	f.boardEvent(t, "for board 2's first read", func(e trackerapp.BoardEvent) bool {
+		return e.Sync.ReadAt != 0 && e.Seq > sub.Seq && e.Scope.Board == "2"
+	})
 	text, isError := trackerMCPStreamedCall(t, f.a, endpoint, "ticket_create", map[string]any{"project": "WEB", "title": "Login fails on Safari"})
 	if isError || !strings.HasPrefix(text, `{"key":"WEB-`) {
 		t.Fatalf("ticket_create = %s (error %v)", text, isError)

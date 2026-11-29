@@ -99,6 +99,20 @@ describe('a filtered board', () => {
     expect(columns.scrollLeft).toBeGreaterThan(0);
   });
 
+  it('marks the words the search found in a card, and nothing once the search ends', async () => {
+    const { columns, filter } = await mountBoard();
+    const marks = () => [...columns.querySelectorAll('[data-testid="issues-match"]')].map((el) => el.textContent);
+    expect(marks()).toEqual([]);
+    filter(['ea']);
+    await waitFor(() => marks().length > 0, 'the match marked');
+    expect(marks()).toEqual(['ea']);
+    expect(columns.querySelector('[data-testid="issues-card-title"]')!.textContent).toBe('near');
+    filter(['web-1']);
+    await waitFor(() => marks().join() === 'WEB-1', 'the key marked');
+    filter([]);
+    await waitFor(() => marks().length === 0, 'the marks gone');
+  });
+
   it('moves nothing when a column in view holds a match', async () => {
     const { columns, filter } = await mountBoard();
     filter(['near']);

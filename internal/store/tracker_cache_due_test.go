@@ -14,7 +14,7 @@ import (
 // agrees, the same rule read the other way.
 func mirrorDue(t *testing.T, s *Store, root int64) string {
 	t.Helper()
-	due, _, err := s.ListMirrorHistoryDue(root, testNow)
+	due, _, err := s.ListMirrorHistoryDue(root, testNow, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestMirrorLongHistoryRecordsItsBoards(t *testing.T) {
 	staged.Wait = 60_000
 	mustReplaceHistory(t, s, root, staged, MirrorWrite{Changed: true})
 	for now, want := range map[int64]int{long.AnsweredAt + 59_999: 0, long.AnsweredAt + 60_000: 2} {
-		if due, _, err := s.ListMirrorHistoryDue(root, now); err != nil || len(due) != want {
+		if due, _, err := s.ListMirrorHistoryDue(root, now, ""); err != nil || len(due) != want {
 			t.Fatalf("due at %d after long histories that are not final = %+v, %v; want %d", now, due, err, want)
 		}
 	}
@@ -154,7 +154,7 @@ func TestMirrorHistoryWaitsUntilAReadCanBeFinal(t *testing.T) {
 	writeMirrorBoard(t, s, root, "10", []MirrorRow{webRow("10001", 100_000, "a")})
 	due := func(now int64) string {
 		t.Helper()
-		list, _, err := s.ListMirrorHistoryDue(root, now)
+		list, _, err := s.ListMirrorHistoryDue(root, now, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -243,7 +243,7 @@ func seedHistoryDue(t *testing.T, w, d int) (*Store, int64) {
 func historyDueCosts(t *testing.T, w, d int, now int64) (probe, list int) {
 	t.Helper()
 	s, root := seedHistoryDue(t, w, d)
-	return statementVMSteps(t, s, mirrorSyncStateSQL, root, "10", now), statementVMSteps(t, s, mirrorHistoryDueSQL, root, now, "[]")
+	return statementVMSteps(t, s, mirrorSyncStateSQL, root, "10", now), statementVMSteps(t, s, mirrorHistoryDueSQL, root, now, "[]", "10")
 }
 
 // Neither read of the due rule grows with the issues waiting out their
@@ -293,6 +293,10 @@ func TestMirrorHistoryDueReadsCostAPage(t *testing.T) {
 		indexes []string
 	}{
 		"listing": {mirrorHistoryDueSQL, []string{"SCAN f VIRTUAL TABLE INDEX 1:\nSEARCH i USING INDEX sqlite_autoindex_tracker_cache_issues_1 (root_id=? AND issue_id=?)",
+			// The board's active sprints, their members, and each member by key.
+			"SEARCH shown_sp USING PRIMARY KEY (root_id=? AND board_id=?)",
+			"SEARCH shown_m USING COVERING INDEX idx_tracker_cache_issue_sprints_sprint (root_id=? AND sprint_id=?)",
+			"SEARCH i USING INDEX idx_tracker_cache_issues_status (root_id=? AND issue_id=?)",
 			"SEARCH i USING INDEX idx_tracker_cache_issues_history_waiting (root_id=? AND <expr><?)",
 			"SEARCH i USING INDEX idx_tracker_cache_issues_history_answered (root_id=? AND history_answered_at>?)",
 			"SEARCH i USING INDEX idx_tracker_cache_issues_history_due (root_id=?)"}},
@@ -318,7 +322,7 @@ func TestMirrorHistoryDueListsThePageInArmOrder(t *testing.T) {
 	t.Parallel()
 	s, root := seedHistoryDue(t, mirrorHistoryDuePage, 2)
 	for _, now := range []int64{dueAnswered - 1, dueAnswered, dueAnswered + dueWait - 1, dueAnswered + dueWait, dueAnswered + dueWait + 1} {
-		list, more, err := s.ListMirrorHistoryDue(root, now)
+		list, more, err := s.ListMirrorHistoryDue(root, now, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -338,7 +342,7 @@ func TestMirrorHistoryDueListsThePageInArmOrder(t *testing.T) {
 	mustExec(t, s.db, `UPDATE tracker_cache_issues SET updated_at = 100001 WHERE issue_id = 'w00003'`)
 	mustExec(t, s.db, `DELETE FROM tracker_cache_issues WHERE issue_id > 'w00004' AND issue_id LIKE 'w%'`)
 	now := dueAnswered + dueWait + 1
-	list, more, err := s.ListMirrorHistoryDue(root, now)
+	list, more, err := s.ListMirrorHistoryDue(root, now, "")
 	ids := make([]string, len(list))
 	for i, d := range list {
 		ids[i] = d.IssueID
@@ -358,7 +362,7 @@ func TestMirrorHistoryDueListsThePageInArmOrder(t *testing.T) {
 	if results, _, err := s.ReplaceMirrorHistories(root, currentSweep(s, root), histories, MirrorCatalog{}, nextMirrorRead(s, root)); err != nil || !results[0].Superseded {
 		t.Fatalf("the listed issues' reads: %+v, %v; want the first superseded", results, err)
 	}
-	if list, more, err := s.ListMirrorHistoryDue(root, now); err != nil || more || len(list) != 0 {
+	if list, more, err := s.ListMirrorHistoryDue(root, now, ""); err != nil || more || len(list) != 0 {
 		t.Fatalf("after the listed issues' reads: %+v, %v, %v; want none", list, more, err)
 	}
 }
@@ -379,18 +383,18 @@ func TestListMirrorHistoryDue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, more, err := s.ListMirrorHistoryDue(root, testNow)
+	first, more, err := s.ListMirrorHistoryDue(root, testNow, "")
 	if err != nil || !more || len(first) != mirrorHistoryDuePage || first[0].IssueID != "10001" || first[1].IssueID != "10003" {
 		t.Fatalf("first page = %d IDs from %v, more %v, %v; want %d from 10001, 10003", len(first), first[:2], more, err, mirrorHistoryDuePage)
 	}
 	// Issues asked first lead the page when due, each once; one not due is
 	// not listed.
-	asked, more, err := s.ListMirrorHistoryDue(root, testNow, "10201", "10000", "10202")
+	asked, more, err := s.ListMirrorHistoryDue(root, testNow, "", "10201", "10000", "10202")
 	if err != nil || !more || len(asked) != mirrorHistoryDuePage || asked[0].IssueID != "10201" || asked[1].IssueID != "10202" ||
 		asked[2].IssueID != "10001" || slices.ContainsFunc(asked[2:], func(d MirrorHistoryDue) bool { return d.IssueID > "10200" }) {
 		t.Fatalf("asked first = %d IDs from %v, more %v, %v; want 10201, 10202 then 10001", len(asked), asked[:3], more, err)
 	}
-	if _, _, err := s.ListMirrorHistoryDue(root, testNow, make([]string, mirrorHistoryDuePage+1)...); !errors.Is(err, ErrInvalidTrackerCache) {
+	if _, _, err := s.ListMirrorHistoryDue(root, testNow, "", make([]string, mirrorHistoryDuePage+1)...); !errors.Is(err, ErrInvalidTrackerCache) {
 		t.Fatalf("over a page asked first: %v", err)
 	}
 	for batch := range slices.Chunk(first, mirrorHistoryBatch) {
@@ -402,7 +406,7 @@ func TestListMirrorHistoryDue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rest, more, err := s.ListMirrorHistoryDue(root, testNow)
+	rest, more, err := s.ListMirrorHistoryDue(root, testNow, "")
 	if err != nil || more || !reflect.DeepEqual(rest, []MirrorHistoryDue{{IssueID: "10202", Boards: []string{"10"}, BoardsRev: 1, UpdatedAt: 9}}) {
 		t.Fatalf("second page = %v, %v, %v", rest, more, err)
 	}
@@ -410,12 +414,59 @@ func TestListMirrorHistoryDue(t *testing.T) {
 	if _, err := s.WriteMirrorRows(root, currentPage(s, root, MirrorRowPage{BoardID: "10", Missing: []string{"10202"}, ReadAt: mirrorReadAt(2)})); err != nil {
 		t.Fatal(err)
 	}
-	if due, more, err := s.ListMirrorHistoryDue(root, testNow); err != nil || more || len(due) != 0 {
+	if due, more, err := s.ListMirrorHistoryDue(root, testNow, ""); err != nil || more || len(due) != 0 {
 		t.Fatalf("after 10202 became unkept = %v, %v, %v", due, more, err)
 	}
 	mustWriteRowPage(t, s, root, webPage("10", webRow("10000", 10, "a")), nil)
-	if due, _, err := s.ListMirrorHistoryDue(root, testNow); err != nil || len(due) != 1 || due[0].IssueID != "10000" {
+	if due, _, err := s.ListMirrorHistoryDue(root, testNow, ""); err != nil || len(due) != 1 || due[0].IssueID != "10000" {
 		t.Fatalf("after an update = %v, %v", due, err)
+	}
+}
+
+// The due issues in the active sprints of the board a listing names lead
+// it, after those asked first: the cards that board's screen shows. A
+// future or closed sprint's members, and every issue when no board or
+// another is named, keep the rule's order. Each issue is listed once, and
+// a sprint member that is not due is not listed.
+func TestMirrorHistoryDueListsTheBoardsActiveSprintFirst(t *testing.T) {
+	t.Parallel()
+	s, _, root := newMirror(t)
+	writeMirrorBoard(t, s, root, "10", []MirrorRow{
+		webRow("10001", 9, "a"), webRow("10002", 9, "b"), webRow("10003", 9, "c"),
+		webRow("10201", 9, "d", "21"), webRow("10202", 9, "e", "21"), webRow("10203", 9, "f", "21"),
+		webRow("10300", 9, "g", "22"), webRow("10301", 9, "h", "20"),
+	})
+	if _, err := replaceHistory(s, root, MirrorHistory{IssueID: "10203", For: 9}); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(board string, first ...string) string {
+		t.Helper()
+		due, more, err := s.ListMirrorHistoryDue(root, testNow, board, first...)
+		if err != nil || more {
+			t.Fatalf("due of board %q first %v: more %v, %v", board, first, more, err)
+		}
+		ids := make([]string, len(due))
+		for i, d := range due {
+			ids[i] = d.IssueID
+		}
+		return strings.Join(ids, " ")
+	}
+	const byID = "10001 10002 10003 10201 10202 10300 10301"
+	for name, tc := range map[string]struct {
+		board string
+		first []string
+		want  string
+	}{
+		"no board":                   {"", nil, byID},
+		"a board the mirror lacks":   {"11", nil, byID},
+		"the board":                  {"10", nil, "10201 10202 10001 10002 10003 10300 10301"},
+		"after those asked first":    {"10", []string{"10003"}, "10003 10201 10202 10001 10002 10300 10301"},
+		"a member asked first, once": {"10", []string{"10202"}, "10202 10201 10001 10002 10003 10300 10301"},
+		"asked first with no board":  {"", []string{"10301"}, "10301 10001 10002 10003 10201 10202 10300"},
+	} {
+		if got := listed(tc.board, tc.first...); got != tc.want {
+			t.Errorf("%s: due = %s\nwant %s", name, got, tc.want)
+		}
 	}
 }
 
@@ -432,7 +483,7 @@ func TestMirrorHistoryDueCarriesItsBoards(t *testing.T) {
 	if _, err := s.UpsertMirrorCards(root, currentSweep(s, root), []MirrorCard{webCard("10005", 9)}, MirrorCatalog{}, mirrorReadAt(1)); err != nil {
 		t.Fatal(err)
 	}
-	due, more, err := s.ListMirrorHistoryDue(root, testNow)
+	due, more, err := s.ListMirrorHistoryDue(root, testNow, "")
 	if want := []MirrorHistoryDue{{IssueID: "10001", Boards: []string{"10", "12"}, BoardsRev: 3, UpdatedAt: 9}, {IssueID: "10005", UpdatedAt: 9}}; err != nil || more || !reflect.DeepEqual(due, want) {
 		t.Fatalf("due = %+v, %v, %v\nwant %+v", due, more, err, want)
 	}

@@ -299,7 +299,7 @@ func (h *historyScript) dueAgree(t *testing.T, at time.Duration) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	due, _, err := h.m.st.ListMirrorHistoryDue(h.m.root(), now)
+	due, _, err := h.m.st.ListMirrorHistoryDue(h.m.root(), now, "")
 	if err != nil {
 		t.Fatal(err)
 	}

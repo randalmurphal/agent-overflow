@@ -37,6 +37,7 @@ import type { ForgeAttachmentSource } from '../../../utils/forgeAttachments';
 import { CHAT_IMAGE_PREFIXES, CHAT_LINK_PREFIXES } from './chatLinkPrefixes';
 import { forgeEmojiGeneration, forgeEmojiSlot, resolveForgeEmoji } from '../../../utils/forgeEmoji.svelte';
 import { trackerMediaExtension } from '../../../utils/trackerMedia';
+import { trackerMentionExtension } from '../../../utils/trackerMention';
 
 // Each forge's own Markdown syntax: its bare URL autolinks, GFM's `~text~`
 // strikethrough and its color chips on both, and GitLab's inline diff, `>>>` quotes, front
@@ -137,8 +138,9 @@ export function chatMarkdownForgeOptions(source: ForgeAttachmentSource | null | 
 }
 
 // A ticket's text claims its tracker media (utils/trackerMedia.ts), in
-// Markdown and, through the same hook, inside embedded HTML.
-const TRACKER_EXTENSIONS: readonly Extension[] = [trackerMediaExtension];
+// Markdown and, through the same hook, inside embedded HTML, and draws a
+// person it names as a chip (utils/trackerMention.ts).
+const TRACKER_EXTENSIONS: readonly Extension[] = [trackerMediaExtension, trackerMentionExtension];
 
 /** What a ticket's text adds to the parse and the sanitizer, in the shape
  * a PR's forge options take (a ticket is no PR, so it reads no forge

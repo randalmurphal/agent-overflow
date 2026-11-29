@@ -268,7 +268,7 @@ func TestTrackerWriteCreatesThroughTheProjectsBoard(t *testing.T) {
 	}
 	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
 	sub := f.subscribe(t, ctx)
-	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	text, isError = trackerMCPStreamedCall(t, f.a, endpoint, "ticket_create", map[string]any{"project": "web", "title": "Login fails on Safari"})
 	if isError || !strings.HasPrefix(text, `{"key":"WEB-`) {
 		t.Fatalf("ticket_create = %s (error %v)", text, isError)

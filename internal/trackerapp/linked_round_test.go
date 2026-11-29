@@ -40,7 +40,7 @@ func historyDueFixture(t *testing.T, n int) *mirrorFixture {
 // historyBatch*historyBatches at most, and whether more are due.
 func (m *mirrorFixture) historyDue(t *testing.T) (int, bool) {
 	t.Helper()
-	due, more, err := m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli())
+	due, more, err := m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

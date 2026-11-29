@@ -434,7 +434,7 @@ func TestATrackerBoardReachesItsClient(t *testing.T) {
 		t.Fatalf("TrackerBoard before the first read = %v", err)
 	}
 	f.e.ClearFaults(trackerBoardOrigin, "")
-	first := f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	first := f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	if first.Scope.Board != "1" || first.Sync.ReadAt == 0 {
 		t.Fatalf("the first read's event %+v", first)
 	}
@@ -629,7 +629,7 @@ func TestARefreshCutAtItsBudgetSaysWhetherItRan(t *testing.T) {
 		t.Fatalf("a refresh the busy pump never took = %v, want tracker_refresh_not_run", err)
 	}
 	f.e.ClearFaults(trackerBoardOrigin, "")
-	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.ReadAgain && e.Seq > sub.Seq })
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 
 	// The pump is idle: it takes the refresh, whose read is held.
 	for len(held) > 0 {

@@ -642,7 +642,7 @@ func TestAStatusLeftAndReturnedToBetweenCardReads(t *testing.T) {
 	if r := m.recordOf(t, "10001"); r.StatusSince != statusBegan.UnixMilli() || r.StatusFinal {
 		t.Fatalf("after the second card read the record holds since %d final %v; want the time it showed, not final", r.StatusSince, r.StatusFinal)
 	}
-	due, _ := must2[[]store.MirrorHistoryDue, bool](t)(m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli()))
+	due, _ := must2[[]store.MirrorHistoryDue, bool](t)(m.st.ListMirrorHistoryDue(m.root(), m.svc.steady().UnixMilli(), ""))
 	if !slices.ContainsFunc(due, func(d store.MirrorHistoryDue) bool { return d.IssueID == "10001" }) {
 		t.Fatalf("the issue is not due a history read: %+v", due)
 	}

@@ -26,6 +26,7 @@ interface BoardEvent {
   changed?: string[];
   read_again?: boolean;
   ended?: boolean;
+  sync?: { read_at?: number };
 }
 interface RowView { card: { id: string; key: string; title: string } }
 interface SectionPage { rows: RowView[] }
@@ -40,13 +41,17 @@ interface BoardPatch { sections: SectionPage[] }
 
 const sprint = [{ kind: 'sprint', sprint: SPRINT_ID }];
 
+/** The event that ends a board's first read. The open sprint's rows are
+ * sent ahead of it, in an event that records no read. */
+const firstRead = (e: BoardEvent) => (e.sync?.read_at ?? 0) > 0;
+
 test('a tracker board reaches its client and follows a change made in Jira', async ({ harness }) => {
   const board = await connectFakeJiraBoard(harness, 'tracker-board-wire');
   const ofBoard = (e: BoardEvent) => e.scope.connection === board.connectionId && e.scope.board === BOARD_ID;
 
   const sub = await harness.rpc<BoardSubscription>('SubscribeTrackerBoard', board.projectId, board.connectionId, BOARD_ID, sprint, true);
   expect(sub.loaded, 'a board this computer never read is not loaded at its first subscribe').toBe(false);
-  await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && e.read_again === true && e.seq > sub.seq);
+  const first = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && firstRead(e) && e.seq > sub.seq);
 
   const view = await harness.rpc<BoardView>('TrackerBoard', sub.id, sprint);
   expect(view.name).toBe('WEB board');
@@ -56,7 +61,9 @@ test('a tracker board reaches its client and follows a change made in Jira', asy
 
   await renameJiraIssue(board, 'WEB-2', 'Second task, renamed in Jira');
   await harness.rpc('RefreshTrackerSubscription', sub.id);
-  const changed = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && (e.changed ?? []).includes('10102'));
+  // The first read's event names the sprint's issues too: the change is
+  // an event after it.
+  const changed = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && e.seq > first.seq && (e.changed ?? []).includes('10102'));
   const patch = await harness.rpc<BoardPatch>('TrackerBoardPatch', sub.id, sprint, changed.changed, {
     lifetime: view.lifetime, revision: view.totals_revision,
   });
@@ -90,7 +97,7 @@ test("a project's status groups reach its open board over the wire", async ({ ha
   const board = await connectFakeJiraBoard(harness, 'tracker-setup-wire');
   const ofBoard = (e: BoardEvent) => e.scope.connection === board.connectionId && e.scope.board === BOARD_ID;
   const sub = await harness.rpc<BoardSubscription>('SubscribeTrackerBoard', board.projectId, board.connectionId, BOARD_ID, sprint, true);
-  const first = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && e.read_again === true && e.seq > sub.seq);
+  const first = await harness.waitForEvent<BoardEvent>('tracker:board_updated', (e) => ofBoard(e) && firstRead(e) && e.seq > sub.seq);
   const before = await harness.rpc<BoardView>('TrackerBoard', sub.id, sprint);
   expect(before.sprints[0].total.rows).toBe(2);
   expect(before.groups ?? '').toBe('');

@@ -29,7 +29,7 @@ export type CardEditField = 'type' | 'priority' | 'points' | 'assignee';
 
 // The names the card's fields go by, for a refusal naming them.
 const CARD_FIELD_NAMES: Readonly<Record<string, string>> = {
-  status: 'Status', assignee: 'Assignee', priority: 'Priority', type: 'Type', points: 'Points', description: 'Description', title: 'Title',
+  status: 'Status', assignee: 'Assignee', priority: 'Priority', type: 'Type', points: 'Points', description: 'Description', title: 'Title', labels: 'Labels',
 };
 
 /** A card field's name as a person reads it; the ID for another field. */
@@ -191,6 +191,14 @@ function savedTarget(ctx: TicketWriteContext, field: string, value: FieldValueVi
   return ticketTarget(value, (text) => fieldChoices(ctx, field, text), (edit) => {
     void editTicketFields(ctx, fieldTarget(field), [edit]);
   });
+}
+
+/** The editor of a ticket's labels on a tracker whose labels are picked
+ * from its own list (Linear): a pick adds the label, or takes it off when
+ * the ticket has it, each saved at once. */
+export function labelsEditor(ctx: TicketWriteContext, card: CardView): FieldEditor {
+  const value = (card.labels?.length ? { kind: 'option', choices: card.labels } : {}) as FieldValueView;
+  return pickEditor('labels', 'option', savedTarget(ctx, 'labels', value), { multi: true, clear: 'None' });
 }
 
 /**

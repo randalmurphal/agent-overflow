@@ -253,7 +253,7 @@ func scalePaths(t *testing.T, s *Store, root int64, size benchMirrorSize, rec *m
 	// only the issues it makes due.
 	settle := func() {
 		for {
-			listed, _, err := s.ListMirrorHistoryDue(root, testNow)
+			listed, _, err := s.ListMirrorHistoryDue(root, testNow, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -360,7 +360,7 @@ func scalePaths(t *testing.T, s *Store, root int64, size benchMirrorSize, rec *m
 		}
 		mustExec(t, s.db, `UPDATE tracker_cache_issues SET history_for = 0 WHERE root_id = ? AND issue_id IN (SELECT value FROM json_each(?))`, root, list)
 	}, func(rep int) error {
-		listed, _, err := s.ListMirrorHistoryDue(root, testNow)
+		listed, _, err := s.ListMirrorHistoryDue(root, testNow, "")
 		if err != nil {
 			return err
 		}

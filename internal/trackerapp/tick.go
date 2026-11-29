@@ -116,7 +116,7 @@ func boardSteps(b tracker.BoardID, due BoardDue) []step {
 			records: true, reconcile: true})
 	}
 	if due.History {
-		steps = append(steps, step{unit: UnitHistory, body: func(r *run) (UnitResult, error) { return r.history() }, history: true})
+		steps = append(steps, step{unit: UnitHistory, body: func(r *run) (UnitResult, error) { return r.history(b) }, history: true})
 	}
 	return steps
 }
@@ -163,7 +163,7 @@ func (s *Service) syncLinked(ctx context.Context, id string, due LinkedDue, u Ur
 		steps = append(steps, step{unit: UnitNames, body: (*run).unnamedParents})
 	}
 	if due.History {
-		steps = append(steps, step{unit: UnitHistory, body: func(r *run) (UnitResult, error) { return r.history(first...) }, history: true})
+		steps = append(steps, step{unit: UnitHistory, body: func(r *run) (UnitResult, error) { return r.history("", first...) }, history: true})
 	}
 	if due.Evidence {
 		steps = append(steps, step{unit: UnitEvidence, body: (*run).evidence})
@@ -291,6 +291,18 @@ type tickOrigin struct {
 	// recorded.
 	sync     SyncView
 	recorded bool
+}
+
+// tellOwn sends the board o's tick runs for what the tick has left
+// pending for it so far: the tick ends with another event, which carries
+// its failure and what it stored after.
+func (s *Service) tellOwn(o *tickOrigin) {
+	if o == nil || o.board == nil {
+		return
+	}
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	s.flushBoardLocked(o.board)
 }
 
 // flushOthers sends the events o's tick left pending for boards other

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/linear"
@@ -15,6 +16,9 @@ import (
 const (
 	FieldDueDate tracker.FieldID = "dueDate"
 	FieldProject tracker.FieldID = "project"
+	// FieldChildren is an issue's sub-issues, which a ticket shows and no
+	// edit takes: a sub-issue is made or moved by its own Parent.
+	FieldChildren tracker.FieldID = "children"
 )
 
 // fieldSpec is one field an edit can set.
@@ -52,8 +56,11 @@ func (f fieldSpec) field(v tracker.Value) tracker.Field {
 }
 
 // detailFields are the issue's fields that are not the card's: its due
-// date and its project.
-func detailFields(is linear.Issue, n names) []tracker.Field {
+// date, its project and, when it has any, its sub-issues by key in the
+// order Linear lists them, saying so when there are more than the detail
+// read (its first 50).
+func detailFields(d *linear.IssueDetail, n names) []tracker.Field {
+	is := d.Issue
 	due, _ := spec(FieldDueDate)
 	project, _ := spec(FieldProject)
 	var dueValue, projectValue tracker.Value
@@ -63,7 +70,18 @@ func detailFields(is linear.Issue, n names) []tracker.Field {
 	if is.ProjectID != "" {
 		projectValue = tracker.OptionValue(tracker.Choice{ID: is.ProjectID, Name: n.name(n.projects, is.ProjectID)})
 	}
-	return []tracker.Field{due.field(dueValue), project.field(projectValue)}
+	out := []tracker.Field{due.field(dueValue), project.field(projectValue)}
+	if len(d.Children) > 0 {
+		keys := make([]string, len(d.Children), len(d.Children)+1)
+		for i, c := range d.Children {
+			keys[i] = c.Identifier
+		}
+		if d.MoreChildren {
+			keys = append(keys, "and more")
+		}
+		out = append(out, tracker.Field{ID: FieldChildren, Name: "Sub-issues", Kind: tracker.KindReadOnly, Value: tracker.ReadOnlyValue(strings.Join(keys, ", "))})
+	}
+	return out
 }
 
 // CreateFields are the fields a create takes besides the title, none

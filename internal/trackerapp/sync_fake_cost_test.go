@@ -262,7 +262,9 @@ func TestFakeJiraRequestCosts(t *testing.T) {
 		applied(t, "edit", s.provider(conn.ID).Edit(t.Context(), tracker.EditInput{Issue: "10102", Fields: []tracker.FieldEdit{{Field: tracker.FieldTitle, Value: tracker.TypedValues("Second task, renamed")}}}))
 	}
 	s.costs(t, conn, scope, edit, "10102", func() { s.deleteIssue(t, "10103") }, map[string]int{
-		"structure": 3, "structure again": 3, "reconcile missing": 3, "delta first": 1, "history batch": 2,
+		// The first walk of a scrum board opens with the page of its open
+		// sprints (tracker.DeltaQuery.Front): one request more.
+		"structure": 3, "structure again": 3, "reconcile missing": 3, "delta first": 2, "history batch": 2,
 		"delta none": 1, "reconcile held": 1, "delta one": 1, "history one": 2, "reconcile gone": 3,
 	})
 	// Jira's update time moves with its detail: a check is one card read
@@ -458,7 +460,7 @@ func TestFakeJiraLargeBoardCosts(t *testing.T) {
 		edited = append(edited, tracker.IssueID(fmt.Sprint(20000+i*7)))
 	}
 	s.largeCosts(t, Scope{Connection: conn.ID, Board: "1"}, func() { s.editTitles(t, conn.ID, edited) }, map[string][2]int{
-		"first sync": {6, 8}, "history backfill": {8, 6}, "idle tick": {1, 2}, "10 changed rows": {1, 3}, "board open": {0, 3},
+		"first sync": {7, 8}, "history backfill": {8, 6}, "idle tick": {1, 2}, "10 changed rows": {1, 3}, "board open": {0, 3},
 	})
 }
 

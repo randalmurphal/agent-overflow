@@ -4,11 +4,13 @@
   // boards, then by project with its tracker; the board shown is checked.
   // Opening it reads the boards again (`onOpen`). A board that cannot be
   // opened (`isBoardChoiceOpenable`: its connection is turned off) is
-  // listed, not offered.
+  // listed, not offered. Its last row opens the Boards page of Settings,
+  // for a window that may change a project's boards (`onManage`).
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Kanban from '@lucide/svelte/icons/kanban';
   import Icon from '../primitives/Icon.svelte';
   import Menu from '../primitives/Menu.svelte';
+  import MenuDivider from '../primitives/MenuDivider.svelte';
   import MenuSectionHeader from '../primitives/MenuSectionHeader.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import Popover from '../primitives/Popover.svelte';
@@ -34,9 +36,12 @@
     emptyText: string;
     onPick: (ref: TrackerBoardRef) => void;
     onOpen: () => void;
+    /** Opens the page where a project's boards are chosen; null when this
+     * window may change no project's. */
+    onManage: (() => void) | null;
   }
 
-  let { choices, current, computerName, projectName, currentName, emptyLabel, emptyText, onPick, onOpen }: Props = $props();
+  let { choices, current, computerName, projectName, currentName, emptyLabel, emptyText, onPick, onOpen, onManage }: Props = $props();
 
   const KIND_NAMES: Readonly<Record<string, string>> = { jira: 'Jira', linear: 'Linear' };
 
@@ -130,5 +135,10 @@
     {:else}
       <p class="px-3 py-2 text-sm text-fg-muted">{emptyText}</p>
     {/each}
+    {#if onManage}
+      {@const manage = onManage}
+      <MenuDivider />
+      <MenuItem label="Choose boards…" onSelect={() => { close(); manage(); }} testId="issues-board-manage" />
+    {/if}
   </Menu>
 </Popover>

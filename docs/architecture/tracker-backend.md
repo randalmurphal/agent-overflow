@@ -1007,7 +1007,10 @@ between two card reads shows the earlier stay's time until a read of the
 new version decides it; one that finds another status shows unknown. An
 issue whose record holds no final time for its update is due a history
 read, and a round's history read takes the shown tickets' issues first
-(`ListMirrorHistoryDue`). An issue the mirror does not keep shows the
+(`ListMirrorHistoryDue`). A board's tick takes next the due issues in that
+board's active sprints, the cards its screen shows, so a board read for
+the first time shows their status times before it has read the history
+of the rest. An issue the mirror does not keep shows the
 result of its read's own evidence. Status evidence discharges no sprint,
 estimate or assignee history.
 
@@ -1050,7 +1053,14 @@ and writes share:
   that returned the stored cursor is not written: the tick's recorded read
   admits the cursor. A page with a new row the board's latest removal
   refused stores no cursor, and the delta stops there with More, so the
-  next tick reads the page again after the removal.
+  next tick reads the page again after the removal. The walk of a board
+  never read asks the provider to open with the rows a person sees first
+  (`tracker.DeltaQuery.Front`): Jira answers a scrum board's with the
+  rows of its open sprints, one request, ahead of a walk that reads
+  oldest update first and would deliver them last. The board's
+  subscribers are sent that page as soon as it is stored (`tellOwn`), so
+  the board shows with its structure and those rows while the tick reads
+  on.
 - **Reconcile.** A delta sees only issues whose update time moved. An
   issue enters or leaves a board without that: the board's filter is
   edited, an issue is deleted, a board is newly listed while its issues are
@@ -2020,8 +2030,8 @@ funnel (`trackerapp/funnel.go`):
   A shown board adds one lookup of the changed cards' boards per write
   that changed any (`ListMirrorIssueBoards`). An open ticket is told at
   each write. The tick's own board is sent one event, with the tick's
-  failure, and every other board one event as the tick ends
-  (`tickOrigin.others`). Another sender of a board's event during the
+  failure, after the one a front page sends, and every other board one
+  event as the tick ends (`tickOrigin.others`). Another sender of a board's event during the
   tick sends what the tick left pending for it sooner: a write's
   refresh, the board's own tick, or a setup change that has the board
   read again (`readBoardsAgain`). An event names at most 100 rows. The

@@ -35,6 +35,11 @@ export interface BacklogSection {
   readonly total: SectionTotal;
 }
 
+/** The name a section's header says. */
+export function sectionName(sec: BacklogSection): string {
+  return sec.sprint?.name || (sec.kind === 'backlog' ? 'Backlog' : 'Sprint');
+}
+
 /** The Backlog screen's sections, in the board's order (`plan`): each
  * open sprint, then the backlog. A plan section the board does not hold
  * (no pane on Backlog held it yet) is unread. */

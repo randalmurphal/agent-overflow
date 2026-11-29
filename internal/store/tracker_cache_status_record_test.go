@@ -19,7 +19,7 @@ func statusRecord(t *testing.T, u int64) (*Store, int64) {
 // dueFor reports whether issue is due a history read at testNow.
 func dueFor(t *testing.T, s *Store, root int64, issue string) bool {
 	t.Helper()
-	due, _, err := s.ListMirrorHistoryDue(root, testNow)
+	due, _, err := s.ListMirrorHistoryDue(root, testNow, "")
 	if err != nil {
 		t.Fatal(err)
 	}

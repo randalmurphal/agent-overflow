@@ -73,6 +73,20 @@ describe('the list of dashboards', () => {
   });
 });
 
+describe('the dashboard picker', () => {
+  it('is a menu only when the board has more than one dashboard', async () => {
+    setBindingMock('EvaluateTrackerDashboard', () => new Promise<Answer>(() => {}));
+    for (const [dashboards, picker] of [[[VIEW], false], [[VIEW, KEPT], true]] as const) {
+      setBindingMock('TrackerDashboards', async () => listed([...dashboards]));
+      const screen = render(DashboardScreen, { props: { source: SOURCE, boardName: 'WEB board', shown: true, compact: false, computerName: 'Laptop', onOpenTicket: () => {}, pins: [] } });
+      await flush();
+      expect(screen.getByTestId('dashboard-title').textContent).toBe('Overview');
+      expect(screen.queryByTestId('dashboard-picker') !== null).toBe(picker);
+      screen.unmount();
+    }
+  });
+});
+
 describe('a count that fails', () => {
   // The board is a paired computer's whose session grants changing its
   // dashboards and starting threads.

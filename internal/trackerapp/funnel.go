@@ -51,7 +51,9 @@ func ownOf(scope Scope, ch Changes) []boardChanges {
 //     (tellTicketLocked): its view is built again from the record.
 //
 // What changes the origin pump's own scope is left pending for that pump,
-// which sends it with its failure in one event; every other board's is
+// which sends it with its failure in one event, after one sent as soon as
+// a walk's front page is stored (tellOwn: the board's structure and the
+// rows a person sees first, ahead of the walk); every other board's is
 // sent as the tick ends (tickOrigin.others), or before a write would pass
 // an event's bound (boardPending.overflows), so another board is sent no
 // more rows than a patch per write reads; a write's refresh, which no

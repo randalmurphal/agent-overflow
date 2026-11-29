@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import { userEvent } from 'vitest/browser';
 import type { Setup, SetupView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+import '../../../app.css';
 import TrackerStatusesSettings from './TrackerStatusesSettings.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
@@ -54,6 +55,16 @@ async function shown(): Promise<void> {
   await waitFor(() => expect(screen.getAllByTestId('tracker-status-row')).toHaveLength(3));
   await waitFor(() => expect(select('10000').disabled).toBe(false));
 }
+
+it('draws every status\'s select at one width, whatever its own group is named', async () => {
+  await shown();
+  const widths = ['10000', '10001', '10002'].map((id) => select(id).getBoundingClientRect().width);
+  expect(widths[0]).toBeGreaterThan(0);
+  expect(new Set(widths).size, `widths ${widths.join(', ')}`).toBe(1);
+  // The longest option fits.
+  const longest = select('10001');
+  expect(longest.scrollWidth).toBeLessThanOrEqual(longest.clientWidth);
+});
 
 it('keeps the focus on a select while its change saves and after, and changes the next from there', async () => {
   await shown();
