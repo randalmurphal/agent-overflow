@@ -12,7 +12,7 @@ var ErrNotUnsentDraft = errors.New("Only an unsent draft can change projects.")
 
 // ErrAssistantNextThread refuses a move of an assistant's next thread: it
 // lives in the assistant's home, and the assistant moves to it there.
-var ErrAssistantNextThread = errors.New("This is an assistant's new thread; it stays in the assistant's home on this computer.")
+var ErrAssistantNextThread = errors.New("This is an assistant's new thread; it stays in the assistant's home on this computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // The transfer journal carries this private snapshot until destination
 // activation. Consuming it and marking completion share the durable transaction.

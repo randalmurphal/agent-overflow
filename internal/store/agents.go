@@ -213,7 +213,7 @@ func (s *Store) CreateStandingAgent(agent StandingAgent, projectIDs ...string) (
 
 // ErrAssistantThreadArchived refuses an archived thread as an assistant's
 // current or next thread.
-var ErrAssistantThreadArchived = errors.New("This thread is archived. Use New Thread, Same Assistant again for a new one.")
+var ErrAssistantThreadArchived = errors.New("This thread is archived. Use New Thread, Same Assistant again for a new one.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // errAssistantThreadTaken refuses, as an assistant's current thread, a
 // thread that is already an assistant's, current or past, or a helper.
