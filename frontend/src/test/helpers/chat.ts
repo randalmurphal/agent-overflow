@@ -1,6 +1,6 @@
 import { refreshWatchedThreads } from '../../lib/stores/watchedThreads';
 import { registerPaneForTest } from '../../lib/stores/panes.svelte';
-import { AGENT_MESSAGE_RUN_MEMBERS_CAPABILITY } from '../../lib/stores/activityRunRule';
+import { RUN_MEMBERS_ON_SIGHT_CAPABILITY } from '../../lib/stores/activityRunRule';
 import { upsertProposedPlanForTests } from '../../lib/stores/proposedPlans.svelte';
 import { getQueueForThread } from '../../lib/stores/sendQueue.svelte';
 import { createThreadPane, type ThreadPane } from '../../lib/stores/thread.svelte';
@@ -109,13 +109,13 @@ export function installTimelineScopeCapability(): void {
 }
 
 /**
- * A home backend that groups agent messages as activity-run members on
- * sight. Without it a pane groups by the absorbed rule of a backend that
+ * A home backend that groups agent messages and notifications as
+ * activity-run members on sight. Without it a pane groups by the absorbed rule of a backend that
  * sent no hello. Undo with `__setTransportHelloForTest(null)`.
  */
-export function installAgentMessageRunMembersCapability(): void {
+export function installRunMembersOnSightCapability(): void {
   __setTransportHelloForTest({ protocolVersion: 1,
-    capabilities: ['timeline.scopes.v1', 'timeline.digests.v1', AGENT_MESSAGE_RUN_MEMBERS_CAPABILITY],
+    capabilities: ['timeline.scopes.v1', 'timeline.digests.v1', RUN_MEMBERS_ON_SIGHT_CAPABILITY],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: '', bundleVersion: '', minShellBuild: 0 });
 }

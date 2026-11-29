@@ -27,7 +27,7 @@ type activityRunVector struct {
 
 // activityRunVectorRules maps a vector's rule names to the store's rules.
 var activityRunVectorRules = map[string]ActivityRunRule{
-	"agent-message-members":   AgentMessagesAreMembers,
+	"members-on-sight":        MembersOnSight,
 	"agent-messages-absorbed": AgentMessagesAbsorbed,
 }
 

@@ -139,17 +139,17 @@ func TestServer_HelloIsTheFirstFrameOnEveryConnection(t *testing.T) {
 	}
 }
 
-// Config.OmitAgentMessageRunMembers reaches the hello a connection reads:
+// Config.OmitRunMembersOnSight reaches the hello a connection reads:
 // a backend standing in for an older build does not advertise the rule.
-func TestServer_HelloOmitsAgentMessageRunMembersWhenConfigured(t *testing.T) {
+func TestServer_HelloOmitsRunMembersOnSightWhenConfigured(t *testing.T) {
 	for _, omit := range []bool{false, true} {
-		f := newServerFixtureWith(t, func(cfg *Config) { cfg.OmitAgentMessageRunMembers = omit })
+		f := newServerFixtureWith(t, func(cfg *Config) { cfg.OmitRunMembersOnSight = omit })
 		var hello helloFrame
 		if err := json.Unmarshal(readFirstFrame(t, f.dial(t)), &hello); err != nil {
 			t.Fatalf("decode hello: %v", err)
 		}
-		if got := slices.Contains(hello.Capabilities, CapabilityAgentMessageRunMembers); got == omit {
-			t.Fatalf("omit=%v: hello advertises %s = %v", omit, CapabilityAgentMessageRunMembers, got)
+		if got := slices.Contains(hello.Capabilities, CapabilityRunMembersOnSight); got == omit {
+			t.Fatalf("omit=%v: hello advertises %s = %v", omit, CapabilityRunMembersOnSight, got)
 		}
 	}
 }
@@ -222,7 +222,7 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 		"pr-comment-actions.v1",
 		"pr-suggestions-reactions.v1",
 		"git-tags.v1",
-		"activity-runs.agent-message-members.v1",
+		"activity-runs.members-on-sight.v1",
 	}
 	assertCapabilities(t, serverCapabilities, want)
 	assertCapabilities(t, serverCapabilitiesWithBrowser, append(append([]string{}, want...), "browser"))
@@ -265,8 +265,8 @@ func TestCapabilitiesCanBeOmittedForAnOlderBuildStandIn(t *testing.T) {
 	}{
 		{"thread tools v1", "", CapabilityThreadTools, false, []string{CapabilityThreadTools, CapabilityThreadToolsV2}},
 		{"thread tools v2", "", CapabilityThreadToolsV2, false, []string{CapabilityThreadToolsV2}},
-		{"agent-message members", "", "", true, []string{CapabilityAgentMessageRunMembers}},
-		{"agent-message members beside thread tools v2", CapabilityThreadToolsV2, CapabilityThreadToolsV2, true, []string{CapabilityAgentMessageRunMembers}},
+		{"agent-message members", "", "", true, []string{CapabilityRunMembersOnSight}},
+		{"agent-message members beside thread tools v2", CapabilityThreadToolsV2, CapabilityThreadToolsV2, true, []string{CapabilityRunMembersOnSight}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, browser := range []bool{false, true} {

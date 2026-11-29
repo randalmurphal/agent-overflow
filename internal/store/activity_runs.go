@@ -44,72 +44,82 @@ const (
 	toolCompletionKind = "tool_completion"
 )
 
-// ActivityRunRule is how a classifying read groups agent messages into
-// runs. Every read that classifies takes it from its caller, because the
-// client that asks groups the rows it receives by its own rule and the two
-// must agree (docs/architecture/timeline-window-pages.md §1). The zero
-// value is no rule: a read refuses it.
+// ActivityRunRule is how a classifying read groups agent messages and
+// notifications into runs. Every read that classifies takes it from its
+// caller, because the client that asks groups the rows it receives by its
+// own rule and the two must agree
+// (docs/architecture/timeline-window-pages.md §1). The zero value is no
+// rule: a read refuses it.
 type ActivityRunRule uint8
 
 const (
-	// AgentMessagesAreMembers makes an agent message a run member on
-	// sight, wherever it lands: alone it is a run of one, and a member on
-	// either side shares its run.
-	AgentMessagesAreMembers ActivityRunRule = iota + 1
-	// AgentMessagesAbsorbed is the v0.0.19 rule: an agent message joins a
-	// run only when a member immediately precedes it, as a notification
-	// does, and stands alone otherwise. It exists for clients that do not
-	// ask for AgentMessagesAreMembers, which predate the
-	// activity-runs.agent-message-members.v1 capability.
+	// MembersOnSight makes an agent message or a notification a run member
+	// on sight, wherever it lands: alone it is a run of one, and a member
+	// on either side shares its run.
+	MembersOnSight ActivityRunRule = iota + 1
+	// AgentMessagesAbsorbed is the v0.0.19 rule: an agent message or a
+	// notification joins a run only when a member immediately precedes it,
+	// and stands alone otherwise. It exists for clients that do not ask
+	// for MembersOnSight, which predate the
+	// activity-runs.members-on-sight.v1 capability.
 	AgentMessagesAbsorbed
 )
 
-// ActivityRunRuleFor is the rule a request names: AgentMessagesAreMembers
+// ActivityRunRuleFor is the rule a request names: MembersOnSight
 // when it asks for it, AgentMessagesAbsorbed when it does not, which is
 // what an older client's request means.
-func ActivityRunRuleFor(agentMessageMembers bool) ActivityRunRule {
-	if agentMessageMembers {
-		return AgentMessagesAreMembers
+func ActivityRunRuleFor(membersOnSight bool) ActivityRunRule {
+	if membersOnSight {
+		return MembersOnSight
 	}
 	return AgentMessagesAbsorbed
 }
 
 func (rule ActivityRunRule) validate() error {
 	switch rule {
-	case AgentMessagesAreMembers, AgentMessagesAbsorbed:
+	case MembersOnSight, AgentMessagesAbsorbed:
 		return nil
 	default:
 		return fmt.Errorf("store: activity run rule %d is not a rule", rule)
 	}
 }
 
-// isMember reports a row that is a run member on sight, wherever it lands:
-// a rail row, or under AgentMessagesAreMembers an agent message
-// (AgentMessage, a message the app wrote into the thread for an agent). An
-// agent message is the thread tools' traffic, so it groups exactly as a
-// tool row does; the person's own messages end a run. The client's twin is
-// isActivityRunMemberRow (frontend/src/lib/utils/activityRunSpans.ts).
-func (r activityScanRow) isMember(rule ActivityRunRule) bool {
-	if r.AgentMessage {
-		return rule == AgentMessagesAreMembers
-	}
+// isRail reports a rail row: a kind that sits on the timeline rail whose
+// payload does not take it off (railExemptPayloadKind).
+func (r activityScanRow) isRail() bool {
 	if _, ok := railRowKinds[r.Kind]; !ok {
 		return false
 	}
 	return r.PayloadKind != railExemptPayloadKind
 }
 
+// groupsByRule reports the two row classes the rule decides: an agent
+// message (AgentMessage, a message the app wrote into the thread for an
+// agent) and a notification. The person's own messages are neither, and
+// end a run.
+func (r activityScanRow) groupsByRule() bool {
+	return r.AgentMessage || r.Kind == notificationKind
+}
+
+// isMember reports a row that is a run member on sight, wherever it lands:
+// a rail row, or under MembersOnSight an agent message or a notification.
+// Both are activity the reader did not write and the model did not say, so
+// they group exactly as a tool row does. The client's twin is
+// isActivityRunMemberRow (frontend/src/lib/utils/activityRunSpans.ts).
+func (r activityScanRow) isMember(rule ActivityRunRule) bool {
+	if r.groupsByRule() {
+		return rule == MembersOnSight
+	}
+	return r.isRail()
+}
+
 // isAbsorbed reports a row an activity run absorbs when a member
-// immediately precedes it, and that stands alone otherwise: a
-// notification, and under AgentMessagesAbsorbed an agent message. The
-// client's twin is isActivityRunAbsorbedRow.
-//
-// The abandoned-blocks record (discarded_rows.go) is a notification: it
-// lands right after the rows it names, so it joins the run of discarded
-// thinking or tool rows and stands alone after discarded prose, which has
-// already ended the run.
+// immediately precedes it, and that stands alone otherwise: an agent
+// message or a notification under AgentMessagesAbsorbed. No row is
+// absorbed under MembersOnSight. The client's twin is
+// isActivityRunAbsorbedRow.
 func (r activityScanRow) isAbsorbed(rule ActivityRunRule) bool {
-	return r.Kind == notificationKind || (r.AgentMessage && rule == AgentMessagesAbsorbed)
+	return rule == AgentMessagesAbsorbed && r.groupsByRule()
 }
 
 // isFailedStatus and isRunningStatus are §4's status rules.
@@ -173,7 +183,7 @@ type ActivityRunStub struct {
 	// FirstItemID and LastItemID are the run's physical edges. A run is
 	// identified by FirstItemID. Runs grow at their newer end; the one
 	// row that can join ahead of the first member is an agent message
-	// placed at the head of its turn under AgentMessagesAreMembers, after
+	// placed at the head of its turn under MembersOnSight, after
 	// which a call naming the old first member is refused as stale
 	// (ErrActivityRunStale).
 	FirstItemID string `json:"firstItemId"`

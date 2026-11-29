@@ -42,8 +42,8 @@ const (
 	// computer archiving or deleting a spawner whose worker is here names
 	// this one as running an older version, its hello advertises
 	// thread-tools.v1 without thread-tools.v2 and without
-	// activity-runs.agent-message-members.v1, and it groups agent messages
-	// by the absorbed rule whatever a request asks. Test isolation only:
+	// activity-runs.members-on-sight.v1, and it groups agent messages
+	// and notifications by the absorbed rule whatever a request asks. Test isolation only:
 	// honored solely by a harness boot, and the only way an end-to-end test
 	// can stand up such a computer.
 	HarnessOlderComputer = "AO_HARNESS_OLDER_COMPUTER"

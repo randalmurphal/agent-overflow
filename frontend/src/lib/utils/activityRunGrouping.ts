@@ -14,10 +14,11 @@
 // runs and the node is where collapse state lives.
 //
 // Membership is rail participation (`timelineRail.ts`) and, under the
-// thread's rule, agent messages (`isActivityRunMemberRow`), read against
-// the CURRENT item so a late-arriving payloadKind is honored, plus the rows
-// an open run absorbs (`isAbsorbedRow`). Prose, the person's messages,
-// errors, and every other kind break runs.
+// thread's rule, agent messages and notifications
+// (`isActivityRunMemberRow`), read against the CURRENT item so a
+// late-arriving payloadKind is honored, plus the rows an open run absorbs
+// (`isAbsorbedRow`). Prose, the person's messages, errors, and every other
+// kind break runs.
 //
 // That read needs no reactivity gate of its own: rail participation and
 // whether a user row is an agent's are part of `itemTimelineStructureKey`, so
@@ -197,7 +198,7 @@ export interface GroupActivityRunsOptions {
    */
   windowReachesTail: boolean;
   /**
-   * How agent messages group: the rule of the backend that owns the
+   * How agent messages and notifications group: the rule of the backend that owns the
    * thread (`threadActivityRunRule`), so the runs this pass builds are the
    * runs that backend's stubs describe.
    */
@@ -215,8 +216,8 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
   if (node.kind === 'activity_run') return false;
   const item = currentLeafItem(node, options.getItem);
   // A group container sits on the rail; a leaf is a member by its row
-  // (`isActivityRunMemberRow`: a rail row, or an agent message under the
-  // member rule).
+  // (`isActivityRunMemberRow`: a rail row, or an agent message or a
+  // notification under the member rule).
   if (item === null) return timelineNodeHasRail(node, null);
   if (isActivityRunMemberRow(item, options.rule)) return true;
   // A leading absorbed row whose member predecessor a history page did not
@@ -225,30 +226,24 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
 }
 
 /**
- * A notification bell is ABSORBED into a run that is already open
- * (`isActivityRunAbsorbedRow`): it joins the run when a member precedes it,
- * and stays standalone otherwise. So is an agent message under
- * `AGENT_MESSAGES_ABSORBED_RULE`, the rule of a backend without the
- * member capability.
+ * A row an open run ABSORBS (`isActivityRunAbsorbedRow`): it joins the run
+ * when a member precedes it, and stays standalone otherwise. That is an
+ * agent message or a notification under `AGENT_MESSAGES_ABSORBED_RULE`,
+ * the rule of a backend without the member capability. Under
+ * `MEMBERS_ON_SIGHT_RULE` both are members and nothing is absorbed.
  *
- * A bell is activity-shaped interim history (a Monitor ping, a background
- * launch) that lands at the CURRENT WRITE HEAD (`internal/triage/
- * tool_lifecycle.go` `backgroundCompletionTurnIndex`), which during a turn
- * is inside the live run. Breaking there cut the stretch of work the reader
- * was following: the head kept the id, the rows after minted a fresh one
- * and restarted from a one-row unfaded clip on every ping. Absorbed bells
- * keep the run whole and its identity, controller, and scroll state intact.
+ * Under either rule a notification that lands at the write head mid-turn
+ * (a Monitor event, a background launch;
+ * `internal/triage/tool_lifecycle.go` `backgroundCompletionTurnIndex`)
+ * stays inside the live run. Breaking there cut the stretch of work the
+ * reader was following: the head kept the id, the rows after minted a
+ * fresh one and restarted from a one-row unfaded clip on every event.
  *
- * Absorption is one-directional and stable: a TRAILING bell (nothing after
- * it yet, the live-tail case) stays absorbed even once prose settles the
- * run, so membership never churns when the next node arrives. A bell with
- * no member before it (an idle-time ping after prose) is not a run and
- * renders standalone.
- *
- * The abandoned-blocks record is a bell too: it lands right after the rows
- * Claude discarded, so it joins the run of discarded thinking or tool rows
- * and stands alone after discarded prose. The store applies the same rule
- * (`isAbsorbed`, internal/store/activity_runs.go).
+ * Absorption is one-directional and stable: a TRAILING absorbed row
+ * (nothing after it yet, the live-tail case) stays absorbed even once
+ * prose settles the run, so membership never churns when the next node
+ * arrives. The store applies the same rule (`isAbsorbed`,
+ * internal/store/activity_runs.go).
  */
 function isAbsorbedRow(node: TimelineNode, options: GroupActivityRunsOptions): boolean {
   const item = currentLeafItem(node, options.getItem);

@@ -460,7 +460,45 @@ describe('attention state', () => {
       hasFailure: false,
       runningLabel: null,
       loneAgentMessageId: null,
+      loneNotificationId: null,
     });
+  });
+});
+
+describe('a run of one notification', () => {
+  const bell = (id: string, itemIndex: number) => makeItem({
+    id,
+    itemIndex,
+    kind: 'notification',
+    role: 'system',
+    toolName: 'background_wake',
+    summary: 'Monitor event: "shards"',
+  });
+
+  it('names the notification when it is the only member and loaded', () => {
+    const summary = activityRunSummary([bell('n1', 1)], 'claude');
+    expect(summary.loneNotificationId).toBe('n1');
+    expect(summary.loneAgentMessageId).toBeNull();
+  });
+
+  it('names none beside another member, for two notifications, or when the page did not ship it', () => {
+    const bash = makeItem({ id: 'b', itemIndex: 2, kind: 'tool_call', toolName: 'Bash' });
+    expect(activityRunSummary([bell('n1', 1), bash], 'claude').loneNotificationId).toBeNull();
+    expect(activityRunSummary([bell('n1', 1), bell('n2', 2)], 'claude').loneNotificationId).toBeNull();
+    expect(activityRunSummary([], 'claude', {
+      memberCount: 1,
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedGroups: [{ kind: 'notification', toolName: 'background_wake', mcp: '', rows: 1 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+      shed: [],
+      loadedFirstItemId: '',
+      loadedLastItemId: '',
+    }).loneNotificationId).toBeNull();
   });
 });
 

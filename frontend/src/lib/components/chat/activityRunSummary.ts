@@ -56,6 +56,12 @@ export interface ActivityRunSummary {
    * header instead of counting it (`ActivityRunHeader`).
    */
   loneAgentMessageId: string | null;
+  /**
+   * The id of the run's only member when that member is a loaded
+   * notification, or null. A collapsed run of one notification shows its
+   * line in the header instead of counting it (`ActivityRunHeader`).
+   */
+  loneNotificationId: string | null;
 }
 
 interface ActivityRunPresentation {
@@ -79,9 +85,9 @@ const WAIT_PRESENTATION: ActivityRunPresentation = {
   isThinking: false,
 };
 
-// Notification bells absorbed into a run (`activityRunGrouping.ts`
-// `isAbsorbedRow`): a Monitor ping or background-task bell that
-// landed mid-run. Label pluralized in the entry post-pass — "2 notification"
+// Notifications, which are run members (`isActivityRunMemberRow`): a
+// Monitor event, a background-task bell, a hook, a notice the app wrote.
+// Label pluralized in the entry post-pass — "2 notification"
 // reads as a typo where "12 thinking" does not.
 const NOTIFICATION_PRESENTATION: ActivityRunPresentation = {
   key: 'notification',
@@ -377,9 +383,14 @@ export function activityRunSummary(
   }
 
   let loneAgentMessageId: string | null = null;
-  if (total === 1 && entries.length === 1 && entries[0].key === AGENT_MESSAGE_PRESENTATION.key) {
-    loneAgentMessageId = items.find((item) => item.kind === 'user_text')?.id ?? null;
+  let loneNotificationId: string | null = null;
+  if (total === 1 && entries.length === 1) {
+    if (entries[0].key === AGENT_MESSAGE_PRESENTATION.key) {
+      loneAgentMessageId = items.find((item) => item.kind === 'user_text')?.id ?? null;
+    } else if (entries[0].key === NOTIFICATION_PRESENTATION.key) {
+      loneNotificationId = items.find((item) => item.kind === 'notification')?.id ?? null;
+    }
   }
 
-  return { counts: { entries, total }, hasFailure, runningLabel, loneAgentMessageId };
+  return { counts: { entries, total }, hasFailure, runningLabel, loneAgentMessageId, loneNotificationId };
 }

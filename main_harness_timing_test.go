@@ -141,7 +141,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`HarnessTiming:\s+timing,`,
 			`config := opts\.Timing\.Isolation`,
 			`config\.OmitOwnerOps = opts\.OlderComputer`,
-			`config\.OmitAgentMessageRunMembers = opts\.OlderComputer`,
+			`config\.OmitRunMembersOnSight = opts\.OlderComputer`,
 			`isolation\.OlderComputer = envTruthy\(os\.Getenv\(diagenv\.HarnessOlderComputer\)\)`,
 			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,
 		},
@@ -151,7 +151,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`bootAttachedBackends\(opts\.HarnessTiming\.PairingProbe\)`,
 			`manager\.SetActivationProbe\(activationProbe\)`,
 			`if opts\.HarnessOlderComputer \{\s+appOptions\.Skip, appOptions\.Reshape = olderComputerSurface\(\)`,
-			`OmitAgentMessageRunMembers:\s+opts\.HarnessReceiver != nil && opts\.HarnessOlderComputer,`,
+			`OmitRunMembersOnSight:\s+opts\.HarnessReceiver != nil && opts\.HarnessOlderComputer,`,
 		},
 	} {
 		source := readRootSource(t, file)

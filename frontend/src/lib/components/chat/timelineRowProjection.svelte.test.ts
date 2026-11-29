@@ -19,7 +19,7 @@ import { flushSync, tick } from 'svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import {
-  installAgentMessageRunMembersCapability,
+  installRunMembersOnSightCapability,
   installTimelineScopeCapability,
   buildPane,
   installPaneMocks,
@@ -309,7 +309,7 @@ it('shows a dispatched agent message at once and keeps its entry until the echo'
   const agent = makeItem({ id: 'user:0:flush:wake', kind: 'user_text', role: 'user', itemIndex: 1,
     meta: '{"pendingFlush":true,"origin":"agent-thread","originThread":{"threadId":"t-w","kind":"wake"}}' });
   const person = makeItem({ id: 'user:0:flush:mine', kind: 'user_text', role: 'user', itemIndex: 2, meta: '{"pendingFlush":true}' });
-  installAgentMessageRunMembersCapability();
+  installRunMembersOnSightCapability();
   const pane = await buildPane(undefined, [agent, person]);
   markItemsFlushed(pane.threadId!, [
     { queueItemId: 'q-wake', userItemId: agent.id, message: agent.summary, agentMessage: true },
@@ -329,6 +329,28 @@ it('shows a dispatched agent message at once and keeps its entry until the echo'
   } finally {
     view.dispose();
     clearForThread(pane.threadId!);
+    installTimelineScopeCapability();
+  }
+});
+
+// A command's bell is hidden when its completed lifecycle row renders
+// (utils/notificationFilter.ts). The bell is still a physical run member, so
+// one with prose on both sides is a run the pane renders no row of.
+it('renders no run for a notification the bell filter hides', async () => {
+  const task = JSON.stringify({ task_id: 'T1' });
+  installRunMembersOnSightCapability();
+  const pane = await buildPane(undefined, [
+    makeItem({ id: 'bash', itemIndex: 1, kind: 'tool_call', toolName: 'Bash', status: 'completed', meta: task }),
+    makeItem({ id: 'p1', itemIndex: 2, kind: 'assistant_text', summary: 'meanwhile' }),
+    makeItem({ id: 'bell', itemIndex: 3, kind: 'notification', role: 'system', toolName: 'Bash', meta: task }),
+    makeItem({ id: 'p2', itemIndex: 4, kind: 'assistant_text', summary: 'done' }),
+    makeItem({ id: 'wake', itemIndex: 5, kind: 'notification', role: 'system', toolName: 'background_wake' }),
+  ]);
+  const view = mountProjection(pane);
+  try {
+    expect(view.nodes.map(runOrLeafId)).toEqual(['run:bash', 'p1', 'p2', 'run:wake']);
+  } finally {
+    view.dispose();
     installTimelineScopeCapability();
   }
 });

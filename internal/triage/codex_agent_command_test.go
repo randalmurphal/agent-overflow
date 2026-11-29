@@ -428,7 +428,7 @@ func TestCodexAgentCommandFromAnEarlierExecutionIsNotCountedByALaterOne(t *testi
 
 	slice := func(selection store.TimelineSelection) []string {
 		t.Helper()
-		page, err := st.ListThreadSliceAround(context.Background(), "t1", "", 40, 30, selection, store.AgentMessagesAreMembers)
+		page, err := st.ListThreadSliceAround(context.Background(), "t1", "", 40, 30, selection, store.MembersOnSight)
 		if err != nil {
 			t.Fatalf("read %+v: %v", selection, err)
 		}

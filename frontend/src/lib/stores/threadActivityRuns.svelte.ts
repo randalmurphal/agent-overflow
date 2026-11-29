@@ -228,7 +228,7 @@ export interface ThreadActivityRunsOptions {
   /** The pane's thread, or null while it holds none. */
   threadId(): string | null;
   /**
-   * How the thread's agent messages group (`threadActivityRunRule`): the
+   * How the thread's agent messages and notifications group (`threadActivityRunRule`): the
    * rule of the backend that owns it, whose stubs and members answers
    * describe runs by it. Read per call, so a hello that changes it applies
    * to the next span sync.

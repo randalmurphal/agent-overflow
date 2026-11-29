@@ -149,7 +149,7 @@ func TestSharedImportHistoryPagingUsesLogicalTimeline(t *testing.T) {
 		t.Fatalf("apply import: %v", err)
 	}
 
-	page, err := s.ListThreadSliceAround(context.Background(), "shared-window", "", 200, testRunWindowRows, TimelineSelection{}, AgentMessagesAreMembers)
+	page, err := s.ListThreadSliceAround(context.Background(), "shared-window", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}

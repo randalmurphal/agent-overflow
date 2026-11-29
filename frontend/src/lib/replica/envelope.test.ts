@@ -11,7 +11,7 @@ import {
   type ReplicaBody,
 } from './envelope';
 import type { Item } from '../types/models';
-import { AGENT_MESSAGES_ABSORBED_RULE, AGENT_MESSAGE_MEMBERS_RULE } from '../utils/activityRunSpans';
+import { AGENT_MESSAGES_ABSORBED_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 function item(overrides: Partial<Item> = {}): Item {
   return {
@@ -118,8 +118,8 @@ describe('replica envelope', () => {
   });
 
   it('keeps the activity-run rule and drops a body that names none', () => {
-    expect(readEnvelope(wrapEnvelope(normalizeBody(body({ activityRunRule: AGENT_MESSAGE_MEMBERS_RULE }))))?.activityRunRule)
-      .toBe(AGENT_MESSAGE_MEMBERS_RULE);
+    expect(readEnvelope(wrapEnvelope(normalizeBody(body({ activityRunRule: MEMBERS_ON_SIGHT_RULE }))))?.activityRunRule)
+      .toBe(MEMBERS_ON_SIGHT_RULE);
     const unnamed = normalizeBody(body()) as unknown as { activityRunRule?: unknown };
     delete unnamed.activityRunRule;
     expect(readEnvelope({ v: 1, cipher: 'none', body: unnamed })).toBeNull();

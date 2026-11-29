@@ -2,9 +2,8 @@
 
 An **activity run** is one maximal stretch of consecutive activity rows:
 tool calls, completions, terminal interactions, thinking, and the group cards
-that sit on the same rail, and agent messages, plus the notifications that
-land inside such a stretch. It renders as a single timeline row that scrolls
-in place and collapses to one line.
+that sit on the same rail, agent messages, and notifications. It renders as
+a single timeline row that scrolls in place and collapses to one line.
 
 Designed 2026-07-20, shipped 2026-07-25/26. This document describes what is
 in the tree; where the original design and the implementation disagree, the
@@ -43,51 +42,62 @@ size priors, paging, window anchoring, restore, diagnostics, row-UI pruning,
 no second array and no index skew.
 
 Membership is `timelineNodeHasRail` verbatim, `RAIL_EXEMPT_PAYLOAD_KINDS`
-(`proposed_plan`) included, plus agent messages (`isActivityRunMemberRow`
-in `utils/activityRunSpans.ts`). Rail continuity and run continuity are the
-same property for the rail kinds, which is what makes the rail coherent as
-the run's collapse control. Because the predicate reads live item state, a
-late-arriving `payloadKind` can **split** a run mid-stream; the registry's
-membership rule below is what keeps state attached across that.
+(`proposed_plan`) included, plus agent messages and notifications
+(`isActivityRunMemberRow` in `utils/activityRunSpans.ts`). Rail continuity
+and run continuity are the same property for the rail kinds, which is what
+makes the rail coherent as the run's collapse control. Because the
+predicate reads live item state, a late-arriving `payloadKind` can
+**split** a run mid-stream; the registry's membership rule below is what
+keeps state attached across that.
 
 An agent message is a `user_text` row the timeline renders as an agent
 message rather than as the person's message (`isAgentMessageItem`):
 another thread's reply or request, a wake, a reminder, a loop or a watch, a
-provider agent's message. It is the thread tools' traffic, so it is a member
-exactly as a tool row is, wherever it lands: alone (after prose, after the
-person's message, opening or closing the window) it is a run of one, a
-member on either side shares its run, and two in a row are one run. It does
-not sit on the rail. The person's own messages end a run.
+provider agent's message. A notification is a `notification` row: a
+Monitor event, a background-task bell, a hook, a permission notice, a
+notice the app wrote. Neither is prose and neither is the person's, so
+each is a member exactly as a tool row is, wherever it lands: alone (after
+prose, after the person's message, opening or closing the window) it is a
+run of one, a member on either side shares its run, and two in a row are
+one run. Neither sits on the rail. The person's own messages end a run.
+
+An idle session's Monitor event is the case that shows the rule: the wake
+notice lands after the last reply and the woken turn's reply follows it,
+so the notice is a run of one between two prose rows. A notification that
+lands mid-turn sits at the current write head
+(`backgroundCompletionTurnIndex`), inside the live run, and stays in it;
+breaking there minted a fresh tail id on every Monitor event and remounted
+its rows from a one-row unfaded clip.
 
 That is the member rule, the rule of a backend with the
-`activity-runs.agent-message-members.v1` capability. A thread whose backend
-lacks it is grouped by that backend's absorbed rule, under which an agent
-message joins a run only when a member sits right before it, as a bell
-does. Every grouping pass takes the thread's rule explicitly
-(`ActivityRunRule`, from `threadActivityRunRule`); how the rule is chosen
-per connection is in
+`activity-runs.members-on-sight.v1` capability. A thread whose backend
+lacks it is grouped by that backend's absorbed rule (v0.0.19), under which
+an agent message or a notification joins a run only when a member sits
+right before it (`isActivityRunAbsorbedRow`, applied by `isAbsorbedRow` in
+`activityRunGrouping.ts`) and renders standalone otherwise. An absorbed
+row that trails a run stays in it, so settling never pops it out. Every
+grouping pass takes the thread's rule explicitly (`ActivityRunRule`, from
+`threadActivityRunRule`); how the rule is chosen per connection is in
 [timeline-window-pages.md §1](timeline-window-pages.md#1-run-membership-on-the-server).
 
-One absorption rides on top of the predicate: a `notification` leaf with a
-run member before it joins the open run (`isActivityRunAbsorbedRow`,
-applied by `isAbsorbedRow` in `activityRunGrouping.ts`). Bells land at the
-current write head (`backgroundCompletionTurnIndex`), which during a turn
-is inside the live run; breaking there minted a fresh tail id on every
-Monitor ping and remounted its rows from a one-row unfaded clip. A trailing
-bell stays absorbed so settling never pops it out; one with no member
-before it (after prose, or opening the window) renders standalone.
+The header line counts agent messages as `N agent message(s)` and
+notifications as `N notification(s)`, ranked in that order after tools and
+before thinking. The agent messages share one term rather than one per row
+label (`Reply`, `Alarm`) because a history page counts the members it does
+not ship by row kind (`ActivityRunGroupKey`), and both halves of a
+half-loaded run's header must agree. A collapsed run whose only member is
+an agent message names it instead, as its row's folded line does: kind
+label, sender and first line (`loneAgentMessageId`,
+`ActivityRunHeader.svelte`). A collapsed run whose only member is a
+notification shows that notification's line, in the warning color for a
+warning kind (`loneNotificationId`, `notificationKind.ts`). The store
+applies the same membership (`activityScanRow.isMember` and `isAbsorbed`,
+with `agentMessageRowExpr` the SQL reading of `isAgentMessageItem`), held
+to the client by the shared activity-run vectors.
 
-The header line counts agent messages as `N agent message(s)` and bells as
-`N notification(s)`, ranked in that order after tools and before thinking.
-The agent messages share one term rather than one per row label (`Reply`,
-`Alarm`) because a history page counts the members it does not ship by row
-kind (`ActivityRunGroupKey`), and both halves of a half-loaded run's header
-must agree. A collapsed run whose only member is an agent message names it
-instead, as its row's folded line does: kind label, sender and first line
-(`loneAgentMessageId`, `ActivityRunHeader.svelte`). The store applies the
-same membership (`activityScanRow.isMember` and `isAbsorbed`, with
-`agentMessageRowExpr` the SQL reading of `isAgentMessageItem`), held to the
-client by the shared activity-run vectors.
+The bell filter (`utils/notificationFilter.ts`) runs before grouping, so a
+command's bell it hides is a physical member the pane renders no row for.
+A run whose every loaded member is hidden renders nothing.
 
 So a run can hold rows of more than one provider turn. Two things read
 turns around a run and stay correct: the response divider and pill
@@ -1151,8 +1161,8 @@ them through `stores/activityRunPrefs.svelte.ts`; the UI is
 ## Verification
 
 Unit (`pnpm test`): `activityRunGrouping.test.ts` (boundary rules, the
-`proposed_plan` exemption splitting a run, agent messages as members, bell
-absorption, composition with
+`proposed_plan` exemption splitting a run, agent messages and notifications
+as members under the member rule and absorbed under the other, composition with
 read/subagent/wait groups, identity migration across backfill / prune /
 split / merge, window resolution in row space),
 `activityRunVectors.test.ts` and Go's `TestActivityRunVectors` (the shared

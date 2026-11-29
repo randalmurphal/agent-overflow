@@ -244,7 +244,7 @@ func (s *Store) ThreadHistoryStamp(threadID string) (HistoryStamp, bool, error) 
 // serializes with flush writes like any other read there.
 // `runWindowRows` sizes the page exactly as it sizes ListThreadSliceAround's:
 // the two return the same window and must therefore compose it identically,
-// and `rule` groups its agent messages as the caller does.
+// and `rule` groups its agent messages and notifications as the caller does.
 //
 // `held` describes the rows the caller already has, and is nil when it has
 // none. It is the second way to earn `fresh`: when the stamps do not match

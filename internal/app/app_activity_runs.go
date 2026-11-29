@@ -48,7 +48,7 @@ type ActivityRunMembersRequest struct {
 	// stub for the span the caller already holds.
 	Limit int `json:"limit,omitempty"`
 	// Shape applies as it does to a page: InlinePreviews projects the
-	// rows, MaxBytes bounds them, AgentMessageMembers names the rule the
+	// rows, MaxBytes bounds them, MembersOnSight names the rule the
 	// run is found by. RunWindowRows has no meaning here — the caller
 	// names the count it wants with Limit.
 	Shape PageShape `json:"shape"`

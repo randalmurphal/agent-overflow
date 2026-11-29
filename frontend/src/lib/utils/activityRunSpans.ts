@@ -28,50 +28,59 @@ export function isActivityRailRow(item: Item): boolean {
 }
 
 /**
- * How agent messages group into activity runs. It is the rule of the
- * backend that owns the thread's history, because that backend's stubs and
- * members answers describe runs by it (`threadActivityRunRule`); the
- * store's twin is `store.ActivityRunRule`.
+ * How agent messages and notifications group into activity runs. It is the
+ * rule of the backend that owns the thread's history, because that
+ * backend's stubs and members answers describe runs by it
+ * (`threadActivityRunRule`); the store's twin is `store.ActivityRunRule`.
  */
-export type ActivityRunRule = typeof AGENT_MESSAGE_MEMBERS_RULE | typeof AGENT_MESSAGES_ABSORBED_RULE;
+export type ActivityRunRule = typeof MEMBERS_ON_SIGHT_RULE | typeof AGENT_MESSAGES_ABSORBED_RULE;
 
 /**
- * An agent message is a run member on sight, wherever it lands: alone it
- * is a run of one, and a member on either side shares its run.
+ * An agent message or a notification is a run member on sight, wherever
+ * it lands: alone it is a run of one, and a member on either side shares
+ * its run.
  */
-export const AGENT_MESSAGE_MEMBERS_RULE = 'agent-message-members' as const;
+export const MEMBERS_ON_SIGHT_RULE = 'members-on-sight' as const;
 
 /**
- * The v0.0.19 rule: an agent message joins a run only when a member sits
- * right before it, as a notification does, and stands alone otherwise. It
- * exists for backends without the `activity-runs.agent-message-members.v1`
+ * The v0.0.19 rule: an agent message or a notification joins a run only
+ * when a member sits right before it, and stands alone otherwise. It
+ * exists for backends without the `activity-runs.members-on-sight.v1`
  * capability, which classify their history this way.
  */
 export const AGENT_MESSAGES_ABSORBED_RULE = 'agent-messages-absorbed' as const;
 
 /**
- * A row that is a run member on sight, wherever it lands: a rail row, or
- * under `AGENT_MESSAGE_MEMBERS_RULE` an agent message
+ * The two row classes the rule decides: an agent message
  * (`isAgentMessageItem`: a message the app wrote into the thread for an
  * agent, such as another thread's reply or request, a wake, a reminder, a
- * loop or a watch). An agent message is the thread tools' traffic, so it
- * groups exactly as a tool row does. It does not sit on the rail
- * (`timelineRail.ts`). The person's own messages end a run. The store's
- * twin is `activityScanRow.isMember`.
+ * loop or a watch) and a `notification`. The person's own messages are
+ * neither, and end a run.
+ */
+function groupsByRule(item: Item): boolean {
+  return item.kind === 'notification' || isAgentMessageItem(item);
+}
+
+/**
+ * A row that is a run member on sight, wherever it lands: a rail row, or
+ * under `MEMBERS_ON_SIGHT_RULE` an agent message or a notification. Both
+ * are activity the reader did not write and the model did not say, so they
+ * group exactly as a tool row does. Neither sits on the rail
+ * (`timelineRail.ts`). The store's twin is `activityScanRow.isMember`.
  */
 export function isActivityRunMemberRow(item: Item, rule: ActivityRunRule): boolean {
-  return isActivityRailRow(item) || (rule === AGENT_MESSAGE_MEMBERS_RULE && isAgentMessageItem(item));
+  return isActivityRailRow(item) || (rule === MEMBERS_ON_SIGHT_RULE && groupsByRule(item));
 }
 
 /**
  * A row an open run absorbs: it joins the run when a member sits right
- * before it, and stands alone otherwise. A `notification` bell, and under
- * `AGENT_MESSAGES_ABSORBED_RULE` an agent message. The store's twin is
+ * before it, and stands alone otherwise. An agent message or a
+ * notification under `AGENT_MESSAGES_ABSORBED_RULE`; no row under
+ * `MEMBERS_ON_SIGHT_RULE`. The store's twin is
  * `activityScanRow.isAbsorbed`.
  */
 export function isActivityRunAbsorbedRow(item: Item, rule: ActivityRunRule): boolean {
-  return item.kind === 'notification'
-    || (rule === AGENT_MESSAGES_ABSORBED_RULE && isAgentMessageItem(item));
+  return rule === AGENT_MESSAGES_ABSORBED_RULE && groupsByRule(item);
 }
 
 /**

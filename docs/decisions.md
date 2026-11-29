@@ -158,9 +158,17 @@ Mechanism in
   (ruling 2026-10-16). The rows are not rewritten: the note is its own row
   naming them, and a read of a row it names serves the row marked
   (`Item.discardedBy`) whether or not the note is in the loaded window.
-  The note joins the activity run of discarded reasoning or tool rows like
-  any notification, and stands alone after discarded prose (ruling
-  2026-10-21).
+  The note is an activity-run member like any notification: it joins the
+  run of discarded reasoning or tool rows, and after discarded prose it
+  opens the run the retry continues (ruling 2026-11-29, replacing the
+  2026-10-21 ruling that it stands alone there).
+- Every notification row is an activity-run member wherever it lands, as
+  a tool row is: after prose or the person's message it is a run of one,
+  and a collapsed run of one notification shows that notification's line.
+  Only prose and the person's messages stand outside runs (ruling
+  2026-11-29). A thread on a computer without the
+  `activity-runs.members-on-sight.v1` capability keeps the earlier
+  grouping, where a notification joins only the run before it.
 
 ## Sidebar, threads, drafts
 

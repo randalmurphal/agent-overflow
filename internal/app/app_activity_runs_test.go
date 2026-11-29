@@ -325,8 +325,8 @@ func TestListActivityRunMembers_ReportsAStaleRun(t *testing.T) {
 	}
 }
 
-// Every history read that classifies runs groups agent messages by the
-// rule its request names: AgentMessageMembers set (a client that read
+// Every history read that classifies runs groups agent messages and notifications by the
+// rule its request names: MembersOnSight set (a client that read
 // the capability) makes the message a member on sight, and a request
 // without it, which is an older client's, gets the absorbed rule that
 // client groups by.
@@ -336,12 +336,12 @@ func TestHistoryReadsGroupAgentMessagesByTheRequestedRule(t *testing.T) {
 }
 
 // A computer standing in for a build before the rule
-// (IsolationConfig.OmitAgentMessageRunMembers) reads no field: every read
+// (IsolationConfig.OmitRunMembersOnSight) reads no field: every read
 // groups by the absorbed rule, a request asking for members included.
 func TestHistoryReadsOfAnOlderBuildStandInAreAbsorbed(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	ConfigureIsolation(app, IsolationConfig{OmitAgentMessageRunMembers: true})
+	ConfigureIsolation(app, IsolationConfig{OmitRunMembersOnSight: true})
 	checkHistoryReadsRule(t, app, true)
 }
 
@@ -378,7 +378,7 @@ func checkHistoryReadsRule(t *testing.T, app *App, omitted bool) {
 			// the request says.
 			tc.wantFirst, tc.wantCount = "t2", 1
 		}
-		shape := PageShape{AgentMessageMembers: tc.members}
+		shape := PageShape{MembersOnSight: tc.members}
 		checkRuns := func(read string, runs []store.ActivityRunStub) {
 			t.Helper()
 			if len(runs) != 1 || runs[0].FirstItemID != tc.wantFirst || runs[0].MemberCount != tc.wantCount {
@@ -401,7 +401,7 @@ func checkHistoryReadsRule(t *testing.T, app *App, omitted bool) {
 		}
 		checkRuns("after cursor", after.Runs)
 		synced, err := app.SyncThreadWindow(ctx, thread.ID, SyncThreadWindowRequest{
-			ItemBudget: 50, HaveEpoch: -1, HaveRev: -1, AgentMessageMembers: tc.members,
+			ItemBudget: 50, HaveEpoch: -1, HaveRev: -1, MembersOnSight: tc.members,
 		})
 		if err != nil {
 			t.Fatalf("sync: %v", err)
@@ -426,7 +426,7 @@ func checkHistoryReadsRule(t *testing.T, app *App, omitted bool) {
 	}
 }
 
-// An older client's request carries no agentMessageMembers at all; it
+// An older client's request carries no membersOnSight at all; it
 // must decode to the absorbed rule that client groups by.
 func TestPageShapeWithoutTheRuleFieldIsTheAbsorbedRule(t *testing.T) {
 	t.Parallel()
@@ -444,10 +444,10 @@ func TestPageShapeWithoutTheRuleFieldIsTheAbsorbedRule(t *testing.T) {
 	if got := sync.shape().activityRunRule(); got != store.AgentMessagesAbsorbed {
 		t.Errorf("sync request without the field = rule %d, want AgentMessagesAbsorbed", got)
 	}
-	if err := json.Unmarshal([]byte(`{"agentMessageMembers":true}`), &options); err != nil {
+	if err := json.Unmarshal([]byte(`{"membersOnSight":true}`), &options); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got := options.PageShape.normalize().activityRunRule(); got != store.AgentMessagesAreMembers {
-		t.Errorf("page options with the field = rule %d, want AgentMessagesAreMembers", got)
+	if got := options.PageShape.normalize().activityRunRule(); got != store.MembersOnSight {
+		t.Errorf("page options with the field = rule %d, want MembersOnSight", got)
 	}
 }

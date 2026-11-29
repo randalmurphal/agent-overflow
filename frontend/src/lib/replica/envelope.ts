@@ -25,7 +25,7 @@ import type {
 import type { TimelineCursorLike } from '../stores/threadItems';
 import {
   AGENT_MESSAGES_ABSORBED_RULE,
-  AGENT_MESSAGE_MEMBERS_RULE,
+  MEMBERS_ON_SIGHT_RULE,
   type ActivityRunRule,
 } from '../utils/activityRunSpans';
 import type { SettledTurn } from '../stores/threadTurnProjection';
@@ -57,7 +57,7 @@ export const REPLICA_ENVELOPE_VERSION = 1;
 // exist, and a window holding only one side of the old split would never
 // be corrected.
 // Schema 9 names the activity-run rule the body's stubs were read under
-// (`activityRunRule`): agent messages group differently under each, so
+// (`activityRunRule`): agent messages and notifications group differently under each, so
 // stubs of one rule describe runs the other does not have.
 export const REPLICA_SCHEMA_VERSION = 9;
 
@@ -285,7 +285,7 @@ export function readEnvelope(raw: unknown): ReplicaBody | null {
     if (!Array.isArray((run as ActivityRunStub).unshippedPairedLaunchIds)) return null;
     if (!Array.isArray((run as ActivityRunStub).shippedSupersededLaunchIds)) return null;
   }
-  if (body.activityRunRule !== AGENT_MESSAGE_MEMBERS_RULE && body.activityRunRule !== AGENT_MESSAGES_ABSORBED_RULE) {
+  if (body.activityRunRule !== MEMBERS_ON_SIGHT_RULE && body.activityRunRule !== AGENT_MESSAGES_ABSORBED_RULE) {
     return null;
   }
   return {

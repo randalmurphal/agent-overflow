@@ -26,6 +26,7 @@
   import { threadMachine } from '../../stores/attachedBackends.svelte';
   import { activityRunSummary } from './activityRunSummary';
   import { agentSenderLabel } from './agentThreadOrigin';
+  import { isWarningNotificationKind, notificationKindOf } from './notificationKind';
   import { TOOL_KIND_COLOR_CLASS } from './toolCardHeader';
   import Indicator from './Indicator.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
@@ -135,9 +136,22 @@
     const sender = agentSenderLabel(message.sender, message.senderThread, threadMachine(item.threadId, null));
     return { kindLabel: message.kindLabel, kindTitle: message.kindTitle, sender, firstLine: message.firstLine };
   });
+  // A collapsed run of one notification shows the notification's own line
+  // for the same reason: "1 notification" would hide the one thing it says.
+  let loneNotification = $derived.by(() => {
+    if (expanded || summary.loneNotificationId === null) return null;
+    const item = pane.getItemById(summary.loneNotificationId);
+    if (!item) return null;
+    return {
+      text: item.summary || 'Provider notification',
+      isWarning: isWarningNotificationKind(notificationKindOf(item)),
+    };
+  });
   let ariaLabel = $derived(
     loneMessage
       ? `Expand ${loneMessage.kindTitle} from ${loneMessage.sender}`
+      : loneNotification
+      ? `Expand notification: ${loneNotification.text}`
       : `${expanded ? 'Collapse' : 'Expand'} ${summary.counts.total} activity `
         + `${summary.counts.total === 1 ? 'row' : 'rows'}`,
   );
@@ -158,6 +172,11 @@
         <span class="max-w-[45%] shrink-0 truncate font-medium text-fg-muted" data-testid="activity-run-header-message-sender">{loneMessage.sender}</span>
         <span class="min-w-0 flex-1 truncate text-fg-muted/75" data-testid="activity-run-header-message-first-line">{loneMessage.firstLine}</span>
       </span>
+    {:else if loneNotification}
+      <span
+        class="min-w-0 flex-1 truncate text-[0.75rem] {loneNotification.isWarning ? 'text-warning' : 'text-fg-muted'}"
+        data-testid="activity-run-header-notification"
+      >{loneNotification.text}</span>
     {:else}
       <!-- One text run, no gaps: the separators are literal text so the line
            truncates mid-term like the plain string it replaced. -->

@@ -11,7 +11,7 @@ import {
   SearchTimelineItems as SearchTimelineItemsRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import { requireThreadFindSupport, requireTimelineSelectionSupport } from './timelineSelectionSupport';
-import { agentMessageMembersField, requestActivityRunRule } from './activityRunRule';
+import { membersOnSightField, requestActivityRunRule } from './activityRunRule';
 import type { ActivityRunRule } from '../utils/activityRunSpans';
 
 /**
@@ -1271,7 +1271,7 @@ export function SyncThreadWindow(
   const evidence = heldRule === rule ? {} : { haveEpoch: -1, haveRev: -1, haveWindow: undefined };
   return (SyncThreadWindowRaw(
     threadId,
-    new SyncThreadWindowRequestClass({ ...request, ...evidence, ...agentMessageMembersField(rule) }),
+    new SyncThreadWindowRequestClass({ ...request, ...evidence, ...membersOnSightField(rule) }),
   ) as unknown as Promise<SyncThreadWindowResult>).then(response => ({
     ...response,
     page: response.page ? { ...response.page, activityRunRule: rule } : response.page,
@@ -1327,15 +1327,15 @@ export function ListActivityRunMembers(
     threadId,
     new ActivityRunMembersRequestClass({
       ...req,
-      shape: { ...req.shape, ...agentMessageMembersField(rule) },
+      shape: { ...req.shape, ...membersOnSightField(rule) },
     }),
   ) as unknown as Promise<ActivityRunMembers>).then(answer => ({ ...answer, activityRunRule: rule }));
 }
 
 /** A page of history, read under the rule its request asked for. */
-function ruledPage(threadId: string, read: (field: { agentMessageMembers?: true }) => Promise<PagedItems>): Promise<RuledRead<PagedItems>> {
+function ruledPage(threadId: string, read: (field: { membersOnSight?: true }) => Promise<PagedItems>): Promise<RuledRead<PagedItems>> {
   const rule = requestActivityRunRule(threadId);
-  return read(agentMessageMembersField(rule)).then(page => ({ ...page, activityRunRule: rule }));
+  return read(membersOnSightField(rule)).then(page => ({ ...page, activityRunRule: rule }));
 }
 
 export function ListThreadSliceAround(threadId: string, anchor: string, budget: number, shape: PageShape, selection: TimelineSelection = {}) {
