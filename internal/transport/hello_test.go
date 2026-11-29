@@ -252,7 +252,7 @@ func TestFilePreviewCapabilityRequiresExecutionHostSupport(t *testing.T) {
 // isolated boot standing in for an older build, so an end-to-end test can
 // reach what an older destination answers. One that predates a thread peer
 // protocol generation takes that generation and every later one; one that
-// predates the agent-message membership rule takes that capability, also
+// predates the members-on-sight rule takes that capability, also
 // beside an older thread peer protocol. Each takes nothing else, in every
 // deployment shape.
 func TestCapabilitiesCanBeOmittedForAnOlderBuildStandIn(t *testing.T) {
@@ -260,13 +260,13 @@ func TestCapabilitiesCanBeOmittedForAnOlderBuildStandIn(t *testing.T) {
 		name     string
 		base     string // the thread peer generation of the backend compared against
 		standIn  string // the stand-in's thread peer generation
-		omitRule bool   // whether the stand-in omits the agent-message membership rule
+		omitRule bool   // whether the stand-in omits the members-on-sight rule
 		dropped  []string
 	}{
 		{"thread tools v1", "", CapabilityThreadTools, false, []string{CapabilityThreadTools, CapabilityThreadToolsV2}},
 		{"thread tools v2", "", CapabilityThreadToolsV2, false, []string{CapabilityThreadToolsV2}},
-		{"agent-message members", "", "", true, []string{CapabilityRunMembersOnSight}},
-		{"agent-message members beside thread tools v2", CapabilityThreadToolsV2, CapabilityThreadToolsV2, true, []string{CapabilityRunMembersOnSight}},
+		{"members on sight", "", "", true, []string{CapabilityRunMembersOnSight}},
+		{"members on sight beside thread tools v2", CapabilityThreadToolsV2, CapabilityThreadToolsV2, true, []string{CapabilityRunMembersOnSight}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, browser := range []bool{false, true} {

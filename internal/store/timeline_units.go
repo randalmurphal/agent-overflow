@@ -16,7 +16,7 @@ import (
 // are about. A member (activityScanRow.isMember: a rail row, or an agent
 // message or a notification under MembersOnSight) is one on sight. An
 // absorbed row (activityScanRow.isAbsorbed: an agent message or a
-// notification under AgentMessagesAbsorbed) is a member only when the row
+// notification under AbsorbedAfterMember) is a member only when the row
 // IMMEDIATELY BEFORE it is one, so walking backward means holding a chain
 // of undecided absorbed rows until a member admits them or a prose row
 // refuses them, while walking forward can decide every row as it arrives.

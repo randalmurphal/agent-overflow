@@ -5332,7 +5332,7 @@ export class PageShape {
      * exactly when this backend advertised
      * transport.CapabilityRunMembersOnSight; a request without it,
      * which is every older client's, is grouped by
-     * store.AgentMessagesAbsorbed, the rule that client applies.
+     * store.AbsorbedAfterMember, the rule that client applies.
      */
     "membersOnSight"?: boolean;
 
@@ -10737,7 +10737,7 @@ export class TimelinePageOptions {
      * exactly when this backend advertised
      * transport.CapabilityRunMembersOnSight; a request without it,
      * which is every older client's, is grouped by
-     * store.AgentMessagesAbsorbed, the rule that client applies.
+     * store.AbsorbedAfterMember, the rule that client applies.
      */
     "membersOnSight"?: boolean;
     "selection"?: store$0.TimelineSelection;

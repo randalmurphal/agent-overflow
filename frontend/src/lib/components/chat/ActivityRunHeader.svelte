@@ -121,32 +121,31 @@
       colorClass: TOOL_KIND_COLOR_CLASS[entry.icon],
     })),
   );
-  // A collapsed run of one agent message names it the way its row's folded
-  // line does (kind, sender, first line), so the reader learns who wrote
-  // and what without opening the run; a count would say neither. Opened,
-  // the row itself shows that line, and the header counts like any run's.
-  // Read reactively: the message's facts can be served again by a meta
-  // patch, which moves none of the summary's inputs.
+  // A collapsed run of one agent message or notification shows that row's
+  // own line, so the reader learns what it says without opening the run; a
+  // count would not say. Opened, the row itself shows that line, and the
+  // header counts like any run's. Read reactively: the row's facts can be
+  // served again by a meta patch, which moves none of the summary's inputs.
+  let loneMember = $derived.by(() => {
+    if (expanded || summary.loneMemberId === null) return null;
+    return pane.getItemById(summary.loneMemberId) ?? null;
+  });
+  // An agent message reads as its row's folded line does: kind, sender and
+  // first line.
   let loneMessage = $derived.by(() => {
-    if (expanded || summary.loneAgentMessageId === null) return null;
-    const item = pane.getItemById(summary.loneAgentMessageId);
-    if (!item) return null;
-    const message = agentMessageFromItem(item);
-    if (!message) return null;
-    const sender = agentSenderLabel(message.sender, message.senderThread, threadMachine(item.threadId, null));
+    const message = loneMember ? agentMessageFromItem(loneMember) : null;
+    if (!loneMember || !message) return null;
+    const sender = agentSenderLabel(message.sender, message.senderThread, threadMachine(loneMember.threadId, null));
     return { kindLabel: message.kindLabel, kindTitle: message.kindTitle, sender, firstLine: message.firstLine };
   });
-  // A collapsed run of one notification shows the notification's own line
-  // for the same reason: "1 notification" would hide the one thing it says.
-  let loneNotification = $derived.by(() => {
-    if (expanded || summary.loneNotificationId === null) return null;
-    const item = pane.getItemById(summary.loneNotificationId);
-    if (!item) return null;
-    return {
-      text: item.summary || 'Provider notification',
-      isWarning: isWarningNotificationKind(notificationKindOf(item)),
-    };
-  });
+  let loneNotification = $derived(
+    loneMember?.kind === 'notification'
+      ? {
+          text: loneMember.summary || 'Provider notification',
+          isWarning: isWarningNotificationKind(notificationKindOf(loneMember)),
+        }
+      : null,
+  );
   let ariaLabel = $derived(
     loneMessage
       ? `Expand ${loneMessage.kindTitle} from ${loneMessage.sender}`

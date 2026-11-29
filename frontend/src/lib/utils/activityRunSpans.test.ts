@@ -4,7 +4,7 @@
 // rows a history page would never return, which must not split a run.
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_MESSAGES_ABSORBED_RULE,
+  ABSORBED_AFTER_MEMBER_RULE,
   MEMBERS_ON_SIGHT_RULE,
   groupActivityRunSpans,
   isActivityRailRow,
@@ -48,7 +48,7 @@ describe('groupActivityRunSpans', () => {
 
   it('under the absorbed rule does not absorb a bell with no member before it', () => {
     const items = [prose('p0'), row('n0', { kind: 'notification' }), row('t0'), prose('p1'), row('n1', { kind: 'notification' }), prose('p2')];
-    expect(groupActivityRunSpans(items, AGENT_MESSAGES_ABSORBED_RULE).map((span) => span.items.map((item) => item.id)))
+    expect(groupActivityRunSpans(items, ABSORBED_AFTER_MEMBER_RULE).map((span) => span.items.map((item) => item.id)))
       .toEqual([['t0']]);
   });
 

@@ -57,7 +57,7 @@ type PageShape struct {
 	// exactly when this backend advertised
 	// transport.CapabilityRunMembersOnSight; a request without it,
 	// which is every older client's, is grouped by
-	// store.AgentMessagesAbsorbed, the rule that client applies.
+	// store.AbsorbedAfterMember, the rule that client applies.
 	MembersOnSight bool `json:"membersOnSight,omitempty"`
 }
 
@@ -72,7 +72,7 @@ func (s PageShape) activityRunRule() store.ActivityRunRule {
 // (IsolationConfig.OmitRunMembersOnSight).
 func (a *App) activityRunRule(shape PageShape) store.ActivityRunRule {
 	if a.runMembersOnSightOmitted {
-		return store.AgentMessagesAbsorbed
+		return store.AbsorbedAfterMember
 	}
 	return shape.activityRunRule()
 }

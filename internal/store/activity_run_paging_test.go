@@ -353,11 +353,11 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 // TestAbandonedBlocksRecordJoinsTheRunItFollows: the abandoned-blocks
 // record groups like any notification. After discarded thinking it joins
 // that run and the retry continues it, under either rule. After discarded
-// prose it stands alone under AgentMessagesAbsorbed, because the prose
+// prose it stands alone under AbsorbedAfterMember, because the prose
 // already ended the run; under MembersOnSight it is a run of its own
 // (TestAgentMessagesAndNotificationsPageByTheCallersRule, "pkpap").
 func TestAbandonedBlocksRecordJoinsTheRunItFollows(t *testing.T) {
-	both := []ActivityRunRule{MembersOnSight, AgentMessagesAbsorbed}
+	both := []ActivityRunRule{MembersOnSight, AbsorbedAfterMember}
 	for _, tc := range []struct {
 		spec        string
 		rules       []ActivityRunRule
@@ -365,7 +365,7 @@ func TestAbandonedBlocksRecordJoinsTheRunItFollows(t *testing.T) {
 	}{
 		{spec: "pknp", rules: both, wantMembers: 2},
 		{spec: "pkakp", rules: both, wantMembers: 3},
-		{spec: "pkpap", rules: []ActivityRunRule{AgentMessagesAbsorbed}, wantMembers: 1},
+		{spec: "pkpap", rules: []ActivityRunRule{AbsorbedAfterMember}, wantMembers: 1},
 	} {
 		for _, rule := range tc.rules {
 			s := newTestStore(t)
@@ -394,7 +394,7 @@ func TestAbandonedBlocksRecordJoinsTheRunItFollows(t *testing.T) {
 // classifying read agrees under each: a page read backward from the tail,
 // forward from before the first row, centered on each such row and on the
 // tail, the sync's page, and the members read of every run. Under
-// MembersOnSight either is a member on sight; under AgentMessagesAbsorbed
+// MembersOnSight either is a member on sight; under AbsorbedAfterMember
 // it joins only the run before it.
 func TestAgentMessagesAndNotificationsPageByTheCallersRule(t *testing.T) {
 	type run struct {
@@ -432,9 +432,9 @@ func TestAgentMessagesAndNotificationsPageByTheCallersRule(t *testing.T) {
 		{spec: "pnmp", want: want{members: []run{{"n1", "m2", 2}}, absorbed: []run{}}},
 		{spec: "pkpap", want: want{members: []run{{"k1", "k1", 1}, {"a3", "a3", 1}}, absorbed: []run{{"k1", "k1", 1}}}},
 	} {
-		for _, rule := range []ActivityRunRule{MembersOnSight, AgentMessagesAbsorbed} {
+		for _, rule := range []ActivityRunRule{MembersOnSight, AbsorbedAfterMember} {
 			wantRuns := tc.want.members
-			if rule == AgentMessagesAbsorbed {
+			if rule == AbsorbedAfterMember {
 				wantRuns = tc.want.absorbed
 			}
 			name := fmt.Sprintf("%s rule %d", tc.spec, rule)
@@ -509,7 +509,7 @@ func TestAgentMessagesAndNotificationsPageByTheCallersRule(t *testing.T) {
 // TestActivityRunMembersRefuseARunOfTheOtherRule: a run the other rule
 // found is not this caller's run. A message that opens a run only under
 // MembersOnSight names no run to a caller grouping by
-// AgentMessagesAbsorbed, and the run a member-rule caller holds from the
+// AbsorbedAfterMember, and the run a member-rule caller holds from the
 // message is not a span of the absorbed rule's run, so both are refused as
 // stale instead of answered with a stub the caller would fold into a
 // different span.
@@ -519,12 +519,12 @@ func TestActivityRunMembersRefuseARunOfTheOtherRule(t *testing.T) {
 	ctx := context.Background()
 	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
 		RunFirstItemID: "m1", Direction: ActivityRunMembersBefore,
-	}, AgentMessagesAbsorbed); !errors.Is(err, ErrActivityRunStale) {
+	}, AbsorbedAfterMember); !errors.Is(err, ErrActivityRunStale) {
 		t.Fatalf("absorbed members of the message's run: err = %v, want ErrActivityRunStale", err)
 	}
 	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
 		RunFirstItemID: "t2", LoadedFirstItemID: "m1", LoadedLastItemID: "t2", Direction: ActivityRunMembersBefore,
-	}, AgentMessagesAbsorbed); !errors.Is(err, ErrActivityRunStale) {
+	}, AbsorbedAfterMember); !errors.Is(err, ErrActivityRunStale) {
 		t.Fatalf("absorbed members over a member-rule span: err = %v, want ErrActivityRunStale", err)
 	}
 	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{

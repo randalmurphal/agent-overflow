@@ -35,7 +35,7 @@ import {
 import type { HeldWindow, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { windowDigest } from './threadWindowDigest';
 import { TransportError } from '../transport/wsClient';
-import { AGENT_MESSAGES_ABSORBED_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
+import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 import { RUN_MEMBERS_ON_SIGHT_CAPABILITY } from './activityRunRule';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 
@@ -141,7 +141,7 @@ function replicaBody(items: Item[], epoch: number, rev: number) {
     },
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: AGENT_MESSAGES_ABSORBED_RULE,
+    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
     runs: [],
   };
 }
@@ -228,7 +228,7 @@ describe('cold-open window sync', () => {
     installSync((_request, id) => ({ page: page(id === THREAD_ID ? [row('i0'), row('i1')] : []) }));
     await pane.switchThread(thread);
     await pane.switchThread(makeThread({ id: 'away' }));
-    expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(AGENT_MESSAGES_ABSORBED_RULE);
+    expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(ABSORBED_AFTER_MEMBER_RULE);
 
     __setTransportHelloForTest({ protocolVersion: 1, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,

@@ -148,7 +148,7 @@ type IsolationConfig struct {
 	// Only a harness boot sets it (diagenv.HarnessOlderComputer).
 	OmitOwnerOps bool
 	// OmitRunMembersOnSight makes this computer group every history
-	// read by store.AgentMessagesAbsorbed whatever the request asks, as a
+	// read by store.AbsorbedAfterMember whatever the request asks, as a
 	// build before transport.CapabilityRunMembersOnSight does; its
 	// transport leaves that capability out of the hello
 	// (transport.Config.OmitRunMembersOnSight). Only a harness boot

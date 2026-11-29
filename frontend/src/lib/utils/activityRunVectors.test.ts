@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest';
 import vectors from '../../test/fixtures/activityRunVectors.json';
 import {
-  AGENT_MESSAGES_ABSORBED_RULE,
+  ABSORBED_AFTER_MEMBER_RULE,
   MEMBERS_ON_SIGHT_RULE,
   groupActivityRunSpans,
   type ActivityRunRule,
@@ -76,7 +76,7 @@ interface VectorCase {
 }
 
 const cases = vectors.cases as unknown as VectorCase[];
-const RULES: readonly ActivityRunRule[] = [MEMBERS_ON_SIGHT_RULE, AGENT_MESSAGES_ABSORBED_RULE];
+const RULES: readonly ActivityRunRule[] = [MEMBERS_ON_SIGHT_RULE, ABSORBED_AFTER_MEMBER_RULE];
 
 /** One fixture row as the pane holds it: a visible top-level item. */
 function itemOf(row: VectorItem, index: number): Item {

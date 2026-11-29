@@ -325,8 +325,8 @@ func TestListActivityRunMembers_ReportsAStaleRun(t *testing.T) {
 	}
 }
 
-// Every history read that classifies runs groups agent messages and notifications by the
-// rule its request names: MembersOnSight set (a client that read
+// Every history read that classifies runs groups agent messages and
+// notifications by the rule its request names: MembersOnSight set (a client that read
 // the capability) makes the message a member on sight, and a request
 // without it, which is an older client's, gets the absorbed rule that
 // client groups by.
@@ -434,15 +434,15 @@ func TestPageShapeWithoutTheRuleFieldIsTheAbsorbedRule(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"inlinePreviews":true,"runWindowRows":30,"maxBytes":1024}`), &options); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got := options.PageShape.normalize().activityRunRule(); got != store.AgentMessagesAbsorbed {
-		t.Errorf("page options without the field = rule %d, want AgentMessagesAbsorbed", got)
+	if got := options.PageShape.normalize().activityRunRule(); got != store.AbsorbedAfterMember {
+		t.Errorf("page options without the field = rule %d, want AbsorbedAfterMember", got)
 	}
 	var sync SyncThreadWindowRequest
 	if err := json.Unmarshal([]byte(`{"anchorItemId":"","itemBudget":50,"haveEpoch":-1,"haveRev":-1}`), &sync); err != nil {
 		t.Fatalf("decode sync: %v", err)
 	}
-	if got := sync.shape().activityRunRule(); got != store.AgentMessagesAbsorbed {
-		t.Errorf("sync request without the field = rule %d, want AgentMessagesAbsorbed", got)
+	if got := sync.shape().activityRunRule(); got != store.AbsorbedAfterMember {
+		t.Errorf("sync request without the field = rule %d, want AbsorbedAfterMember", got)
 	}
 	if err := json.Unmarshal([]byte(`{"membersOnSight":true}`), &options); err != nil {
 		t.Fatalf("decode: %v", err)

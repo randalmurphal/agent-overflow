@@ -57,27 +57,27 @@ const (
 	// on sight, wherever it lands: alone it is a run of one, and a member
 	// on either side shares its run.
 	MembersOnSight ActivityRunRule = iota + 1
-	// AgentMessagesAbsorbed is the v0.0.19 rule: an agent message or a
+	// AbsorbedAfterMember is the v0.0.19 rule: an agent message or a
 	// notification joins a run only when a member immediately precedes it,
 	// and stands alone otherwise. It exists for clients that do not ask
 	// for MembersOnSight, which predate the
 	// activity-runs.members-on-sight.v1 capability.
-	AgentMessagesAbsorbed
+	AbsorbedAfterMember
 )
 
 // ActivityRunRuleFor is the rule a request names: MembersOnSight
-// when it asks for it, AgentMessagesAbsorbed when it does not, which is
+// when it asks for it, AbsorbedAfterMember when it does not, which is
 // what an older client's request means.
 func ActivityRunRuleFor(membersOnSight bool) ActivityRunRule {
 	if membersOnSight {
 		return MembersOnSight
 	}
-	return AgentMessagesAbsorbed
+	return AbsorbedAfterMember
 }
 
 func (rule ActivityRunRule) validate() error {
 	switch rule {
-	case MembersOnSight, AgentMessagesAbsorbed:
+	case MembersOnSight, AbsorbedAfterMember:
 		return nil
 	default:
 		return fmt.Errorf("store: activity run rule %d is not a rule", rule)
@@ -115,11 +115,11 @@ func (r activityScanRow) isMember(rule ActivityRunRule) bool {
 
 // isAbsorbed reports a row an activity run absorbs when a member
 // immediately precedes it, and that stands alone otherwise: an agent
-// message or a notification under AgentMessagesAbsorbed. No row is
+// message or a notification under AbsorbedAfterMember. No row is
 // absorbed under MembersOnSight. The client's twin is
 // isActivityRunAbsorbedRow.
 func (r activityScanRow) isAbsorbed(rule ActivityRunRule) bool {
-	return rule == AgentMessagesAbsorbed && r.groupsByRule()
+	return rule == AbsorbedAfterMember && r.groupsByRule()
 }
 
 // isFailedStatus and isRunningStatus are §4's status rules.

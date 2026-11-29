@@ -11,7 +11,7 @@ import {
   type ReplicaBody,
 } from './envelope';
 import type { Item } from '../types/models';
-import { AGENT_MESSAGES_ABSORBED_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
+import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 function item(overrides: Partial<Item> = {}): Item {
   return {
@@ -40,7 +40,7 @@ function body(overrides: Partial<ReplicaBody> = {}): ReplicaBody {
     newestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'i-1' },
     hasMoreOlder: true,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: AGENT_MESSAGES_ABSORBED_RULE,
+    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
     runs: [],
     ...overrides,
   };

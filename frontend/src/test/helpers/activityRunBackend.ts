@@ -25,7 +25,7 @@ const RAIL_KINDS = new Set(['tool_call', 'tool_completion', 'terminal_interactio
  * request: a fixed answer, or one read off the request (its page shape or
  * members request).
  */
-export type AgentMessageRuleOf = (request: Record<string, unknown>) => boolean;
+export type MembersOnSightOf = (request: Record<string, unknown>) => boolean;
 
 function railRow(row: Item): boolean {
   return RAIL_KINDS.has(row.kind) && row.payloadKind !== 'proposed_plan';
@@ -96,9 +96,9 @@ export interface ClassifyingBackend {
  */
 export function serveClassifiedHistory(
   history: () => readonly Item[],
-  membersOnSight: boolean | AgentMessageRuleOf,
+  membersOnSight: boolean | MembersOnSightOf,
 ): ClassifyingBackend {
-  const ruleOf: AgentMessageRuleOf = typeof membersOnSight === 'function'
+  const ruleOf: MembersOnSightOf = typeof membersOnSight === 'function'
     ? membersOnSight
     : () => membersOnSight;
   const page = (options: Record<string, unknown>) => {
@@ -173,7 +173,7 @@ export interface WindowedBackend extends ClassifyingBackend {
  */
 export function serveWindowedHistory(
   history: WindowedHistory,
-  membersOnSight: AgentMessageRuleOf,
+  membersOnSight: MembersOnSightOf,
 ): WindowedBackend {
   const selectionOf = (request: Record<string, unknown>) =>
     (request.selection ?? {}) as { scopeRootId?: string; digestItemId?: string };

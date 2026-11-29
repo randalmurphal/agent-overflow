@@ -220,7 +220,8 @@ func pageEdgeCursor(edge Item, runs []ActivityRunStub, oldestSide bool) Timeline
 // The page's newest unit is expanded whole, so its range can reach back
 // across `before` when the row immediately older than the cursor belongs
 // to a run that continues past it. Those rows are counted by the run's
-// stub, never re-shipped. `rule` is how the caller groups agent messages and notifications.
+// stub, never re-shipped. `rule` is how the caller groups agent messages
+// and notifications.
 func (s *Store) ListItemsBeforeCursor(ctx context.Context, threadID string, before TimelineCursor, itemBudget, runWindowRows int, selection TimelineSelection, rule ActivityRunRule) (PagedItems, error) {
 	if err := rule.validate(); err != nil {
 		return PagedItems{}, err

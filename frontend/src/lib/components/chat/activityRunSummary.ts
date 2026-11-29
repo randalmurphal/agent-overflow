@@ -52,16 +52,11 @@ export interface ActivityRunSummary {
   runningLabel: string | null;
   /**
    * The id of the run's only member when that member is a loaded agent
-   * message, or null. A collapsed run of one message names it in its
-   * header instead of counting it (`ActivityRunHeader`).
+   * message or notification, or null. A collapsed run of one such row
+   * shows the row's own line in its header instead of counting it
+   * (`ActivityRunHeader`).
    */
-  loneAgentMessageId: string | null;
-  /**
-   * The id of the run's only member when that member is a loaded
-   * notification, or null. A collapsed run of one notification shows its
-   * line in the header instead of counting it (`ActivityRunHeader`).
-   */
-  loneNotificationId: string | null;
+  loneMemberId: string | null;
 }
 
 interface ActivityRunPresentation {
@@ -109,6 +104,12 @@ const AGENT_MESSAGE_PRESENTATION: ActivityRunPresentation = {
   label: 'agent message',
   icon: 'generic',
   isThinking: false,
+};
+
+/** The row kind behind each bucket whose lone member names its run. */
+const LONE_MEMBER_KIND: Record<string, Item['kind'] | undefined> = {
+  [AGENT_MESSAGE_PRESENTATION.key]: 'user_text',
+  [NOTIFICATION_PRESENTATION.key]: 'notification',
 };
 
 function capitalizedHeaderLabel(label: string): string {
@@ -382,15 +383,11 @@ export function activityRunSummary(
     else if (entry.key === AGENT_MESSAGE_PRESENTATION.key) entry.label = 'agent messages';
   }
 
-  let loneAgentMessageId: string | null = null;
-  let loneNotificationId: string | null = null;
+  let loneMemberId: string | null = null;
   if (total === 1 && entries.length === 1) {
-    if (entries[0].key === AGENT_MESSAGE_PRESENTATION.key) {
-      loneAgentMessageId = items.find((item) => item.kind === 'user_text')?.id ?? null;
-    } else if (entries[0].key === NOTIFICATION_PRESENTATION.key) {
-      loneNotificationId = items.find((item) => item.kind === 'notification')?.id ?? null;
-    }
+    const kind = LONE_MEMBER_KIND[entries[0].key];
+    if (kind) loneMemberId = items.find((item) => item.kind === kind)?.id ?? null;
   }
 
-  return { counts: { entries, total }, hasFailure, runningLabel, loneAgentMessageId, loneNotificationId };
+  return { counts: { entries, total }, hasFailure, runningLabel, loneMemberId };
 }

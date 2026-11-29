@@ -9,7 +9,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { getPinnedBackend } from '../transport/backends';
 import { threadBackend } from '../transport/entityIndex';
 import {
-  AGENT_MESSAGES_ABSORBED_RULE,
+  ABSORBED_AFTER_MEMBER_RULE,
   MEMBERS_ON_SIGHT_RULE,
   type ActivityRunRule,
 } from '../utils/activityRunSpans';
@@ -26,7 +26,7 @@ export const RUN_MEMBERS_ON_SIGHT_CAPABILITY = 'activity-runs.members-on-sight.v
 export function backendActivityRunRule(backend: BackendKey): ActivityRunRule {
   return getTransportHelloFor(backend)?.capabilities?.includes(RUN_MEMBERS_ON_SIGHT_CAPABILITY)
     ? MEMBERS_ON_SIGHT_RULE
-    : AGENT_MESSAGES_ABSORBED_RULE;
+    : ABSORBED_AFTER_MEMBER_RULE;
 }
 
 /** The rule a thread's history is grouped by: its owning backend's. */

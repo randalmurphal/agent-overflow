@@ -33,7 +33,7 @@ export function isActivityRailRow(item: Item): boolean {
  * backend's stubs and members answers describe runs by it
  * (`threadActivityRunRule`); the store's twin is `store.ActivityRunRule`.
  */
-export type ActivityRunRule = typeof MEMBERS_ON_SIGHT_RULE | typeof AGENT_MESSAGES_ABSORBED_RULE;
+export type ActivityRunRule = typeof MEMBERS_ON_SIGHT_RULE | typeof ABSORBED_AFTER_MEMBER_RULE;
 
 /**
  * An agent message or a notification is a run member on sight, wherever
@@ -48,7 +48,7 @@ export const MEMBERS_ON_SIGHT_RULE = 'members-on-sight' as const;
  * exists for backends without the `activity-runs.members-on-sight.v1`
  * capability, which classify their history this way.
  */
-export const AGENT_MESSAGES_ABSORBED_RULE = 'agent-messages-absorbed' as const;
+export const ABSORBED_AFTER_MEMBER_RULE = 'absorbed-after-member' as const;
 
 /**
  * The two row classes the rule decides: an agent message
@@ -75,12 +75,12 @@ export function isActivityRunMemberRow(item: Item, rule: ActivityRunRule): boole
 /**
  * A row an open run absorbs: it joins the run when a member sits right
  * before it, and stands alone otherwise. An agent message or a
- * notification under `AGENT_MESSAGES_ABSORBED_RULE`; no row under
+ * notification under `ABSORBED_AFTER_MEMBER_RULE`; no row under
  * `MEMBERS_ON_SIGHT_RULE`. The store's twin is
  * `activityScanRow.isAbsorbed`.
  */
 export function isActivityRunAbsorbedRow(item: Item, rule: ActivityRunRule): boolean {
-  return rule === AGENT_MESSAGES_ABSORBED_RULE && groupsByRule(item);
+  return rule === ABSORBED_AFTER_MEMBER_RULE && groupsByRule(item);
 }
 
 /**

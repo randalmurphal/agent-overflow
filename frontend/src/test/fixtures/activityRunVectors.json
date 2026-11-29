@@ -1,12 +1,12 @@
 {
-  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order, and `rules` names the membership rules it holds under. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan) or, under `members-on-sight`, an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`) or a notification; under `agent-messages-absorbed` (the v0.0.19 rule, for a backend or client without the activity-runs.members-on-sight.v1 capability) an agent message or a notification is a member only when a member is immediately before it. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
+  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order, and `rules` names the membership rules it holds under. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan) or, under `members-on-sight`, an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`) or a notification; under `absorbed-after-member` (the v0.0.19 rule, for a backend or client without the activity-runs.members-on-sight.v1 capability) an agent message or a notification is a member only when a member is immediately before it. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
   "cases": [
     {
       "name": "a proposed plan breaks the run",
       "why": "A tool_call whose payload is a proposed_plan renders as a full-width card, so it leaves the rail and ends the run it sits in rather than joining it.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -179,7 +179,7 @@
       "name": "under the absorbed rule a bell joins only the run it follows",
       "why": "Under the absorbed rule a notification with a run member immediately before it joins the run and stays joined once prose settles it; one after prose is a standalone row and no run at all.",
       "rules": [
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -639,7 +639,7 @@
       "why": "A completion in the same run covers the launch's status and counts zero rows of its own; the launch still counts its rows, is not reported failed, and is named so a client holding only the completion can apply the same rule.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -769,7 +769,7 @@
       "why": "A completion whose launch is not a member of the run counts under its own identity, and a launch nothing completed reports its failure.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -878,7 +878,7 @@
       "why": "inlineDiff.totalFiles wins, then inlineDiff.files, then the non-empty string paths of meta.input.files, then one row. A zero totalFiles does not stop the next source, and a tool that is not a file-change tool is always one row.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -1032,7 +1032,7 @@
       "why": "meta.mcp is part of the group identity because the client builds an MCP tool's label from it; the newest running member on each side of the shipped span is reported separately.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -1214,7 +1214,7 @@
       "why": "A detached launch is persisted running forever, so a run that holds it reports running; the run that holds its completion supersedes it, exactly as the client's own classification does.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -1312,7 +1312,7 @@
       "why": "A background agent's parked stop (status parked) is a completion of its launch that pauses the agent's run rather than ending it. It pairs with the launch and counts zero rows like any completion, but it does not supersede the launch's status: while the agent is parked or running again after a wake, the run's running member is the launch.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -1488,7 +1488,7 @@
       "why": "A launch with parked stops and an ending completion is superseded by the ending one alone: a page that ships the launch and a parked stop but not the ending completion names the launch as superseded, and one that ships a parked stop but not the launch names the launch as paired.",
       "rules": [
         "members-on-sight",
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -1630,7 +1630,7 @@
       "name": "under the absorbed rule a discard record joins only the run of the rows it names",
       "why": "The abandoned-blocks record lands right after the rows Claude discarded. After discarded thinking or tool rows it has a member before it and joins that run like any notification, and the retry continues the same run; under the absorbed rule, after discarded prose it follows a row that already ended the run and stands alone.",
       "rules": [
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {
@@ -3079,7 +3079,7 @@
       "name": "under the absorbed rule an agent message joins the run it follows",
       "why": "A message the app wrote into the thread for an agent (another thread's reply, a wake, a Claude peer session's or a Codex collab agent's message) lands at the write head like a notification: with a member before it, it joins that run, so the work before and after it is one run, and the header counts it by its row kind. After prose or the person's own message it stands alone. A row that holds the person's composer message is the person's and ends the run.",
       "rules": [
-        "agent-messages-absorbed"
+        "absorbed-after-member"
       ],
       "items": [
         {

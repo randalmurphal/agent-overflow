@@ -10,7 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activityRunProse, activityRunRow } from '../../test/helpers/activityRuns';
-import { serveClassifiedHistory, serveWindowedHistory, type AgentMessageRuleOf } from '../../test/helpers/activityRunBackend';
+import { serveClassifiedHistory, serveWindowedHistory, type MembersOnSightOf } from '../../test/helpers/activityRunBackend';
 import { stageBackend } from '../../test/helpers/backends';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { makeThread } from '../../test/helpers/chat';
@@ -27,7 +27,7 @@ import { registerPaneForTest } from './panes.svelte';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { createAgentScopeView, type AgentScopeView } from './agentScopeView.svelte';
 import { timelinePageShape } from './threadPaneShared';
-import { MEMBERS_ON_SIGHT_RULE, AGENT_MESSAGES_ABSORBED_RULE } from '../utils/activityRunSpans';
+import { MEMBERS_ON_SIGHT_RULE, ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 import { getToasts } from './toast.svelte';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 
@@ -75,7 +75,7 @@ const HISTORIES: Record<string, History> = {
 };
 
 /** The rule a backend that honors the request field reads off each call. */
-const requestedRule: AgentMessageRuleOf = request =>
+const requestedRule: MembersOnSightOf = request =>
   Boolean(request.membersOnSight ?? (request.shape as { membersOnSight?: boolean } | undefined)?.membersOnSight);
 
 /** What each call asked for: the page options' or members shape's field. */
@@ -445,7 +445,7 @@ describe('a rule change over a partial window', () => {
   // A read sent under one rule whose answer lands after the hello moved to
   // the other: whatever it installs is labeled with the rule it asked for.
   describe('a read in flight across the change', () => {
-    const ruleOf = (members: boolean) => members ? MEMBERS_ON_SIGHT_RULE : AGENT_MESSAGES_ABSORBED_RULE;
+    const ruleOf = (members: boolean) => members ? MEMBERS_ON_SIGHT_RULE : ABSORBED_AFTER_MEMBER_RULE;
     type Backend = ReturnType<typeof serveWindowedHistory>;
     type Mock = ReturnType<typeof vi.fn>;
     const scoped = (options: unknown) =>

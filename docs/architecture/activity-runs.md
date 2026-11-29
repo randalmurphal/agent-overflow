@@ -87,10 +87,10 @@ label (`Reply`, `Alarm`) because a history page counts the members it does
 not ship by row kind (`ActivityRunGroupKey`), and both halves of a
 half-loaded run's header must agree. A collapsed run whose only member is
 an agent message names it instead, as its row's folded line does: kind
-label, sender and first line (`loneAgentMessageId`,
-`ActivityRunHeader.svelte`). A collapsed run whose only member is a
+label, sender and first line. A collapsed run whose only member is a
 notification shows that notification's line, in the warning color for a
-warning kind (`loneNotificationId`, `notificationKind.ts`). The store
+warning kind (`notificationKind.ts`). Both come from the summary's
+`loneMemberId`, read by `ActivityRunHeader.svelte`. The store
 applies the same membership (`activityScanRow.isMember` and `isAbsorbed`,
 with `agentMessageRowExpr` the SQL reading of `isAgentMessageItem`), held
 to the client by the shared activity-run vectors.

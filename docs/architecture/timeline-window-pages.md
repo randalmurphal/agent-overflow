@@ -46,7 +46,7 @@ classifying read takes explicitly:
 
 - `MembersOnSight`: a rail row, an agent message or a notification is a
   member. No row is absorbed.
-- `AgentMessagesAbsorbed`: only a rail row is; an agent message or a
+- `AbsorbedAfterMember`: only a rail row is; an agent message or a
   notification is absorbed. This is the rule of a backend or client from
   before the `activity-runs.members-on-sight.v1` capability.
 

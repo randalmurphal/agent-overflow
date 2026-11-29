@@ -459,8 +459,7 @@ describe('attention state', () => {
       counts: { entries: [], total: 0 },
       hasFailure: false,
       runningLabel: null,
-      loneAgentMessageId: null,
-      loneNotificationId: null,
+      loneMemberId: null,
     });
   });
 });
@@ -476,15 +475,13 @@ describe('a run of one notification', () => {
   });
 
   it('names the notification when it is the only member and loaded', () => {
-    const summary = activityRunSummary([bell('n1', 1)], 'claude');
-    expect(summary.loneNotificationId).toBe('n1');
-    expect(summary.loneAgentMessageId).toBeNull();
+    expect(activityRunSummary([bell('n1', 1)], 'claude').loneMemberId).toBe('n1');
   });
 
   it('names none beside another member, for two notifications, or when the page did not ship it', () => {
     const bash = makeItem({ id: 'b', itemIndex: 2, kind: 'tool_call', toolName: 'Bash' });
-    expect(activityRunSummary([bell('n1', 1), bash], 'claude').loneNotificationId).toBeNull();
-    expect(activityRunSummary([bell('n1', 1), bell('n2', 2)], 'claude').loneNotificationId).toBeNull();
+    expect(activityRunSummary([bell('n1', 1), bash], 'claude').loneMemberId).toBeNull();
+    expect(activityRunSummary([bell('n1', 1), bell('n2', 2)], 'claude').loneMemberId).toBeNull();
     expect(activityRunSummary([], 'claude', {
       memberCount: 1,
       unshippedBefore: 1,
@@ -498,7 +495,7 @@ describe('a run of one notification', () => {
       shed: [],
       loadedFirstItemId: '',
       loadedLastItemId: '',
-    }).loneNotificationId).toBeNull();
+    }).loneMemberId).toBeNull();
   });
 });
 
@@ -512,13 +509,13 @@ describe('a run of one agent message', () => {
   });
 
   it('names the message when it is the only member and loaded', () => {
-    expect(activityRunSummary([agent('r1', 1)], 'claude').loneAgentMessageId).toBe('r1');
+    expect(activityRunSummary([agent('r1', 1)], 'claude').loneMemberId).toBe('r1');
   });
 
   it('names none beside another member, for two messages, or when the page did not ship it', () => {
     const bash = makeItem({ id: 'b', itemIndex: 2, kind: 'tool_call', toolName: 'Bash' });
-    expect(activityRunSummary([agent('r1', 1), bash], 'claude').loneAgentMessageId).toBeNull();
-    expect(activityRunSummary([agent('r1', 1), agent('r2', 2)], 'claude').loneAgentMessageId).toBeNull();
+    expect(activityRunSummary([agent('r1', 1), bash], 'claude').loneMemberId).toBeNull();
+    expect(activityRunSummary([agent('r1', 1), agent('r2', 2)], 'claude').loneMemberId).toBeNull();
     expect(activityRunSummary([], 'claude', {
       memberCount: 1,
       unshippedBefore: 1,
@@ -532,6 +529,6 @@ describe('a run of one agent message', () => {
       shed: [],
       loadedFirstItemId: '',
       loadedLastItemId: '',
-    }).loneAgentMessageId).toBeNull();
+    }).loneMemberId).toBeNull();
   });
 });

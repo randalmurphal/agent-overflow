@@ -7,7 +7,7 @@ import {
 import type { ActivityRunNode, TimelineNode } from './subagentGrouping';
 import type { Item } from '../../lib/types/models';
 import { makeItem } from '../../test/helpers/chat';
-import { AGENT_MESSAGES_ABSORBED_RULE, MEMBERS_ON_SIGHT_RULE, type ActivityRunRule } from './activityRunSpans';
+import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE, type ActivityRunRule } from './activityRunSpans';
 
 // The real per-pane registry, not a stand-in: identity migration is the
 // subtlest part of this pass, and a fake would only prove the fake works.
@@ -259,7 +259,7 @@ describe('run boundaries', () => {
     // A backend without the member capability classifies its history by
     // the v0.0.19 rule, so the pane groups that thread the same way.
     describe('under the absorbed rule', () => {
-      const absorbed = { rule: AGENT_MESSAGES_ABSORBED_RULE };
+      const absorbed = { rule: ABSORBED_AFTER_MEMBER_RULE };
 
       it('a bell joins only the run it follows', () => {
         const nodes = project([tool('t1', 'Bash'), bell('bell'), tool('t2', 'Bash')], absorbed);

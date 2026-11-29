@@ -198,9 +198,9 @@ export interface GroupActivityRunsOptions {
    */
   windowReachesTail: boolean;
   /**
-   * How agent messages and notifications group: the rule of the backend that owns the
-   * thread (`threadActivityRunRule`), so the runs this pass builds are the
-   * runs that backend's stubs describe.
+   * How agent messages and notifications group: the rule of the backend
+   * that owns the thread (`threadActivityRunRule`), so the runs this pass
+   * builds are the runs that backend's stubs describe.
    */
   rule: ActivityRunRule;
 }
@@ -228,7 +228,7 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
 /**
  * A row an open run ABSORBS (`isActivityRunAbsorbedRow`): it joins the run
  * when a member precedes it, and stays standalone otherwise. That is an
- * agent message or a notification under `AGENT_MESSAGES_ABSORBED_RULE`,
+ * agent message or a notification under `ABSORBED_AFTER_MEMBER_RULE`,
  * the rule of a backend without the member capability. Under
  * `MEMBERS_ON_SIGHT_RULE` both are members and nothing is absorbed.
  *

@@ -24,7 +24,7 @@ import type {
 } from '../../../bindings/agent-overflow/internal/store/models';
 import type { TimelineCursorLike } from '../stores/threadItems';
 import {
-  AGENT_MESSAGES_ABSORBED_RULE,
+  ABSORBED_AFTER_MEMBER_RULE,
   MEMBERS_ON_SIGHT_RULE,
   type ActivityRunRule,
 } from '../utils/activityRunSpans';
@@ -57,8 +57,8 @@ export const REPLICA_ENVELOPE_VERSION = 1;
 // exist, and a window holding only one side of the old split would never
 // be corrected.
 // Schema 9 names the activity-run rule the body's stubs were read under
-// (`activityRunRule`): agent messages and notifications group differently under each, so
-// stubs of one rule describe runs the other does not have.
+// (`activityRunRule`): agent messages and notifications group differently
+// under each, so stubs of one rule describe runs the other does not have.
 export const REPLICA_SCHEMA_VERSION = 9;
 
 /**
@@ -285,7 +285,7 @@ export function readEnvelope(raw: unknown): ReplicaBody | null {
     if (!Array.isArray((run as ActivityRunStub).unshippedPairedLaunchIds)) return null;
     if (!Array.isArray((run as ActivityRunStub).shippedSupersededLaunchIds)) return null;
   }
-  if (body.activityRunRule !== MEMBERS_ON_SIGHT_RULE && body.activityRunRule !== AGENT_MESSAGES_ABSORBED_RULE) {
+  if (body.activityRunRule !== MEMBERS_ON_SIGHT_RULE && body.activityRunRule !== ABSORBED_AFTER_MEMBER_RULE) {
     return null;
   }
   return {
