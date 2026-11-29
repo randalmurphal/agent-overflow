@@ -1290,7 +1290,7 @@ describe('the selection against its computer, its listing and the sidebar', () =
  * `parent`, and `comments` comments, the newest first. */
 function ticketDetail(id: string, opts: { parent?: string; comments?: number; more?: string; status?: string } = {}): DetailView {
   const comments: CommentView[] = Array.from({ length: opts.comments ?? 0 }, (_, i) => ({
-    id: `c${opts.comments! - i}`, author: { id: 'u1', name: 'User 1' }, body: `Comment ${opts.comments! - i}`, created: 1_000 + opts.comments! - i,
+    id: `c${opts.comments! - i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Comment ${opts.comments! - i}`, created: 1_000 + opts.comments! - i,
   }) as CommentView);
   return {
     card: {
@@ -2615,7 +2615,7 @@ describe('the ticket in the pane', () => {
 
   it('keeps every comment loaded once a posted comment moves the first page past an older page', async () => {
     install();
-    const comment = (n: number) => ({ id: `c${n}`, author: { id: 'u1', name: 'User 1' }, body: `Comment ${n}`, created: 1_000 + n }) as CommentView;
+    const comment = (n: number) => ({ id: `c${n}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Comment ${n}`, created: 1_000 + n }) as CommentView;
     // Jira's pages: the newest 50, and the token T reads comments 1 to T.
     const newest = (last: number) => ({ ...ticketDetail('1'), comments: Array.from({ length: 50 }, (_, i) => comment(last - i)), more_comments: String(last - 50) }) as DetailView;
     installTicket(() => newest(51));
@@ -2890,7 +2890,7 @@ describe('the ticket in the pane', () => {
     const view = mount();
     const screen = await openCard(view, '1');
     await fireEvent.click(within(screen).getByRole('radio', { name: 'History' }));
-    const fields = () => within(screen).queryAllByTestId('ticket-history-event').map((e) => e.textContent?.match(/changed (f\d+)/)?.[1]);
+    const fields = () => within(screen).queryAllByTestId('ticket-history-event').map((e) => e.textContent?.match(/set (f\d+)/)?.[1]);
     await waitFor(() => expect(fields()).toHaveLength(20));
     expect(fields().slice(0, 2)).toEqual(['f49', 'f48']);
     const sort = vi.spyOn(Array.prototype, 'sort');
@@ -2913,7 +2913,7 @@ describe('the ticket in the pane', () => {
     // past it or takes one from it.
     setBindingMock('TrackerTicket', async () => ({ loaded: true, detail: ticketDetail('1', { comments: 50, more: '50' }) }));
     // The tracker's older page: what it holds changes with the writes.
-    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
+    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
     const page = setBindingMock('TrackerComments', async (_c: string, _i: string, token: string) => {
       expect(token).toBe('50');
       return { comments: older.map((c) => ({ ...c })), next: '' };
@@ -2968,7 +2968,7 @@ describe('the ticket in the pane', () => {
   it('drops an older page whose re-read after an edit failed, and reads it again from the control', async () => {
     install();
     installTicket((issue) => ticketDetail(issue, { comments: 50, more: '50' }));
-    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
+    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
     let fail = false;
     const page = setBindingMock('TrackerComments', async () => {
       if (fail) throw new TransportError('timeout', 'Jira did not answer in time');
@@ -3130,7 +3130,7 @@ describe('the ticket in the pane', () => {
     install();
     installTicket((issue) => ticketDetail(issue, { comments: 30, more: 'page-2' }));
     const page = setBindingMock('TrackerComments', async () => ({
-      comments: Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i })),
+      comments: Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i })),
       next: '',
     }));
     const view = mount();

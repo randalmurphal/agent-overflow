@@ -178,6 +178,21 @@ describe('the attachments section', () => {
     held.release();
   });
 
+  it('saves a file that is not an image when its name is pressed', async () => {
+    setBindingMock('SubscribeTrackerTicket', async () => ({ id: 'sub-1', seq: 1, loaded: true, read_at: 1 }));
+    setBindingMock('SetTrackerSubscriptionVisible', async () => {});
+    setBindingMock('ReleaseTrackerSubscription', async () => {});
+    const save = setBindingMock('SaveTrackerAttachment', async () => '/home/user/Downloads/new.pdf');
+    const held = attachTrackerTicket(REF, true);
+    await flush();
+    const { getAllByTestId } = render(TicketAttachments, {
+      context: ticketWriteSurfaceContext(() => true), props: { ctx: { ...CTX, key: held.key }, ticket: { ...TICKET, key: held.key }, attachments: [file('a1', 'old.pdf', 1), file('a2', 'new.pdf', 2)], canAttach: true, open: true, onFold: () => {} },
+    });
+    await fireEvent.click(getAllByTestId('ticket-attachment-name')[1]);
+    await waitFor(() => expect(save).toHaveBeenCalledWith('sub-1', 'a1'));
+    held.release();
+  });
+
   it('offers Open only for an image small enough to preview here, and Save or the tracker for a larger one', async () => {
     const { getAllByTestId } = render(TicketAttachments, {
       context: ticketWriteSurfaceContext(() => true), props: {

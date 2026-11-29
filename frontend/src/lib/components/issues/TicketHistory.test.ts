@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import TicketHistory from './TicketHistory.svelte';
 import { DetailView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 
@@ -16,5 +16,39 @@ describe('<TicketHistory>', () => {
     const { getAllByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
     const marks = getAllByTestId('ticket-history-event').map((e) => e.querySelector('[data-testid="ticket-history-agent"]')?.textContent?.trim() ?? '');
     expect(marks).toEqual(['Agent · Fix the Safari login', '', 'Agent · a deleted thread']);
+  });
+
+  it('says whether a change set, cleared or changed its field', () => {
+    const detail = DetailView.createFrom({
+      card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari' },
+      history: [
+        { at: 3_000, field: 'Status', from: 'To Do', to: 'In Progress' },
+        { at: 2_000, field: 'Assignee', to: 'User 1' },
+        { at: 1_000, field: 'Link', from: 'This issue blocks WEB-17' },
+      ],
+    });
+    const { getAllByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
+    const said = getAllByTestId('ticket-history-event').map((e) => e.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+    expect(said[0]).toContain('changed Status To Do In Progress');
+    expect(said[1]).toContain('set Assignee User 1');
+    expect(said[2]).toContain('cleared Link This issue blocks WEB-17');
+  });
+
+  it('folds a change of long text to one line until its change is asked for', async () => {
+    const before = `h2. Background\n\n${'Old text. '.repeat(40)}`;
+    const after = `h2. Background\n\n${'New text. '.repeat(40)}`;
+    const detail = DetailView.createFrom({
+      card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari' },
+      history: [{ at: 2_000, field: 'description', from: before, to: after, author: { id: 'acc-user1', name: 'User 1' } }],
+    });
+    const { getByTestId, queryByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
+    const event = getByTestId('ticket-history-event');
+    expect(event.textContent).not.toContain('Old text.');
+    expect(queryByTestId('ticket-history-change')).toBeNull();
+    await fireEvent.click(getByTestId('ticket-history-show'));
+    expect(getByTestId('ticket-history-change').textContent).toContain('Old text.');
+    expect(getByTestId('ticket-history-change').textContent).toContain('New text.');
+    await fireEvent.click(getByTestId('ticket-history-show'));
+    expect(queryByTestId('ticket-history-change')).toBeNull();
   });
 });

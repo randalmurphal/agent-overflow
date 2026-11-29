@@ -3,7 +3,8 @@
   // section with its name, folded or open (`open`, remembered by the
   // pane), the text rendered as Markdown, and an Edit control on its
   // header, so a link in the text still opens on a click. The editor is
-  // the Markdown as the ticket holds it; Save sends it with the text it
+  // the Markdown as the ticket holds it, as tall as that text
+  // (`fitTextarea`); Save sends it with the text it
   // was edited from, so the tracker refuses an edit that would lose a
   // change made since. Ctrl or Cmd+Enter saves and Escape cancels. The
   // text and its base are the ticket's draft (`ticketDraft`), so the
@@ -16,6 +17,7 @@
   import TicketMarkdown from './TicketMarkdown.svelte';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
+  import { fitTextarea } from '../../utils/fitTextarea';
   import { isEnterKey } from '../../utils/localEnter';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { dropTicketDraft, setTicketDraft, ticketDraft, ticketWrite } from '../../stores/trackerTicketWrites.svelte';
@@ -103,6 +105,7 @@
       <div class="flex flex-col gap-1.5" onkeydown={onKeydown}>
         <textarea
           bind:this={textarea}
+          use:fitTextarea
           value={draft.text}
           oninput={(event) => setTicketDraft(ticketKey, target, event.currentTarget.value, draft.from)}
           rows="8"

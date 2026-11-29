@@ -10,6 +10,7 @@
   // comment's edit are the ticket's drafts (`ticketDraft`), so they come
   // back with this section after a switch to History or a reconnect; a
   // comment's editor is open while its draft is held.
+  import { tick } from 'svelte';
   import Button from '../primitives/Button.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
@@ -38,6 +39,7 @@
   import { copyToClipboard } from '../../utils/clipboard';
   import { errString } from '../../utils/errors';
   import { relativeTime } from '../../utils/format';
+  import { fitTextarea } from '../../utils/fitTextarea';
   import { isEnterKey } from '../../utils/localEnter';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { isMacPlatform } from '../../utils/platform';
@@ -50,9 +52,11 @@
     order: CommentOrder;
     onOrder: (order: CommentOrder) => void;
     fieldName: (id: string) => string;
+    /** The person's account on the connection; null when it is not known. */
+    me: string | null;
   }
 
-  let { ctx, detail, earlier, order, onOrder, fieldName }: Props = $props();
+  let { ctx, detail, earlier, order, onOrder, fieldName, me }: Props = $props();
 
   let shown = $state(COMMENTS_FIRST);
   const held = $derived(heldComments(detail, earlier.pages));
@@ -75,11 +79,48 @@
     box?.focus();
   }
 
+  let list: HTMLOListElement | undefined = $state();
+  let boxFrame: HTMLElement | undefined = $state();
+  const newest = $derived(order === 'oldest' ? view.comments.at(-1)?.id : view.comments[0]?.id);
+  // The newest comment when one was sent and its own has not shown yet.
+  let sentAfter = $state<{ readonly id: string | undefined } | null>(null);
+  const SENT_GAP = 8;
+
+  // A sent comment is brought beside the box it was typed in. The box
+  // stays at the list's end over the scrolled comments, so the comment
+  // would otherwise land behind it or out of view. The write has ended
+  // by then, so the box is the size it stays.
+  $effect(() => {
+    if (!sentAfter || newest === sentAfter.id || boxPending) return;
+    sentAfter = null;
+    const from = order;
+    void tick().then(() => {
+      const row = from === 'oldest' ? list?.lastElementChild : list?.firstElementChild;
+      const scroller = list?.closest<HTMLElement>('[data-pane-scroller]');
+      if (!row || !boxFrame || !scroller) return;
+      // Against the edge the box sticks to, not where the box is now: it
+      // is off that edge while its section's start is in view.
+      const r = row.getBoundingClientRect();
+      const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+      const box = boxFrame.offsetHeight;
+      const by = from === 'oldest' ? r.bottom + SENT_GAP - (top + scroller.clientHeight - box) : r.top - SENT_GAP - (top + box);
+      if (from === 'oldest' ? by > 0 : by < 0) scroller.scrollTop += by;
+    });
+  });
+
   // An applied comment drops the box's draft.
   async function send(): Promise<void> {
     const text = draft.trim();
     if (!text || boxPending) return;
-    await addTicketComment(ctx, text);
+    sentAfter = { id: newest };
+    const outcome = await addTicketComment(ctx, text);
+    if (outcome?.kind !== 'applied') sentAfter = null;
+  }
+
+  /** Edit and Delete are a person's own comment's: the tracker refuses
+   * them on another's. With no known account every comment offers them. */
+  function mine(c: CommentView): boolean {
+    return me === null || c.author.id === me;
   }
 
   function onBoxInput(text: string): void {
@@ -156,7 +197,7 @@
 </script>
 
 {#snippet commentBox()}
-  <div class="sticky z-[1] flex flex-col gap-1.5 bg-surface-0 py-2 {order === 'oldest' ? 'bottom-0' : 'top-0'}" data-testid="ticket-comment-box">
+  <div bind:this={boxFrame} class="sticky z-[1] flex flex-col gap-1.5 bg-surface-0 py-2 {order === 'oldest' ? 'bottom-0' : 'top-0'}" data-testid="ticket-comment-box">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <textarea
       bind:this={box}
@@ -207,7 +248,7 @@
     />
   </div>
   {#if order === 'newest'}{@render commentBox()}{:else}{@render reveal()}{/if}
-  <ol class="flex flex-col gap-3" data-testid="ticket-comment-list">
+  <ol bind:this={list} class="flex flex-col gap-3" data-testid="ticket-comment-list">
     {#each view.comments as c (c.id)}
       {@const editDraft = ticketDraft(ctx.key, commentTarget(c.id))}
       <li
@@ -238,7 +279,7 @@
           {@const from = editDraft.from}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="flex flex-col gap-1.5" onkeydown={(event) => onEditKeydown(event, c.id)}>
-            <textarea value={editDraft.text} oninput={(event) => setTicketDraft(ctx.key, commentTarget(c.id), event.currentTarget.value, from)} rows="4" class="w-full resize-y rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1.5 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40" aria-label="Comment, as Markdown" data-testid="ticket-comment-editor" disabled={pending}></textarea>
+            <textarea use:fitTextarea value={editDraft.text} oninput={(event) => setTicketDraft(ctx.key, commentTarget(c.id), event.currentTarget.value, from)} rows="4" class="w-full resize-y rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1.5 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40" aria-label="Comment, as Markdown" data-testid="ticket-comment-editor" disabled={pending}></textarea>
             <div class="flex items-center gap-1.5">
               <Button size="sm" variant="primary" disabled={pending} testId="ticket-comment-save" onclick={() => { void saveEdit(c.id); }}>Save</Button>
               <Button size="sm" variant="ghost" disabled={pending} testId="ticket-comment-cancel" onclick={() => closeEdit(c.id)}>Cancel</Button>
@@ -267,9 +308,11 @@
 
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} ariaLabel="Comment actions" onDismiss={() => { menu = null; }}>
-    <MenuItem label="Edit" disabled={menuPending} testId="ticket-comment-menu-edit" onSelect={() => fromMenu(startEdit)} />
-    <MenuItem label="Delete" variant="danger" disabled={menuPending} testId="ticket-comment-menu-delete" onSelect={() => fromMenu((c) => { confirming = c.id; })} />
-    <MenuDivider />
+    {#if mine(menu.comment)}
+      <MenuItem label="Edit" disabled={menuPending} testId="ticket-comment-menu-edit" onSelect={() => fromMenu(startEdit)} />
+      <MenuItem label="Delete" variant="danger" disabled={menuPending} testId="ticket-comment-menu-delete" onSelect={() => fromMenu((c) => { confirming = c.id; })} />
+      <MenuDivider />
+    {/if}
     <MenuItem label="Copy text" testId="ticket-comment-menu-copy" onSelect={() => fromMenu((c) => { void copy(c); })} />
   </ContextMenu>
 {/if}

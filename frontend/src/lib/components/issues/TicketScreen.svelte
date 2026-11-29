@@ -852,7 +852,7 @@
         />
       </div>
       {#if activity === 'comments'}
-        <TicketComments bind:this={comments} {ctx} {detail} earlier={ticketState!.earlier} {order} onOrder={setTicketCommentOrder} {fieldName} />
+        <TicketComments bind:this={comments} {ctx} {detail} earlier={ticketState!.earlier} {order} onOrder={setTicketCommentOrder} {fieldName} me={account} />
       {:else}
         <TicketHistory {detail} backend={attachment.ref.backend} />
       {/if}
