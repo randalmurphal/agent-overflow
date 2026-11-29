@@ -269,10 +269,19 @@ type estimateChoiceBlob struct {
 	Label string  `json:"label,omitempty"`
 }
 
-// boardBlob is the part of a board no column holds.
+// columnLimitBlob is a board column's limits (tracker.Column's).
+type columnLimitBlob struct {
+	Min          int  `json:"min,omitempty"`
+	Max          int  `json:"max,omitempty"`
+	SkipSubtasks bool `json:"skip_subtasks,omitempty"`
+}
+
+// boardBlob is the part of a board no column holds. Limits is each
+// column's limits by position, absent when no column has one.
 type boardBlob struct {
 	V       int                  `json:"v"`
 	Choices []estimateChoiceBlob `json:"choices,omitempty"`
+	Limits  []columnLimitBlob    `json:"limits,omitempty"`
 }
 
 // mirrorStructure is st, read from read, as the store holds it.
@@ -280,6 +289,11 @@ func mirrorStructure(st tracker.Structure, read store.MirrorRead) (store.MirrorS
 	blob := boardBlob{V: boardBlobVersion}
 	for _, ch := range st.Estimate.Choices {
 		blob.Choices = append(blob.Choices, estimateChoiceBlob(ch))
+	}
+	if slices.ContainsFunc(st.Columns, func(c tracker.Column) bool { return c.Min > 0 || c.Max > 0 }) {
+		for _, c := range st.Columns {
+			blob.Limits = append(blob.Limits, columnLimitBlob{Min: c.Min, Max: c.Max, SkipSubtasks: c.LimitSkipsSubtasks})
+		}
 	}
 	data, err := encodeBlob("board", blob)
 	if err != nil {
@@ -333,9 +347,16 @@ func structureOf(m store.MirrorStructure, catalog tracker.Catalog) tracker.Struc
 		for _, ch := range blob.Choices {
 			st.Estimate.Choices = append(st.Estimate.Choices, tracker.EstimateChoice(ch))
 		}
+	} else {
+		blob = boardBlob{}
 	}
-	for _, col := range m.Columns {
+	for i, col := range m.Columns {
 		c := tracker.Column{Name: col.Name}
+		// The limits were written with the columns they are of, so a list of
+		// another length is of another structure and limits none.
+		if len(blob.Limits) == len(m.Columns) {
+			c.Min, c.Max, c.LimitSkipsSubtasks = blob.Limits[i].Min, blob.Limits[i].Max, blob.Limits[i].SkipSubtasks
+		}
 		for _, s := range col.Statuses {
 			c.Statuses = append(c.Statuses, tracker.StatusID(s))
 		}

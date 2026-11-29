@@ -333,6 +333,41 @@ export interface ScreenColumn {
   readonly counted: number;
   /** No page of the column has been read yet. */
   readonly unread: boolean;
+  /** The limits the tracker sets on how many tickets the column holds
+   * (`ColumnView.min`, `max`); absent when it sets none. */
+  readonly limit?: ColumnLimit;
+}
+
+/** A column's limits, 0 for a side with none, and whether they count no
+ * subtask. */
+export interface ColumnLimit {
+  readonly min: number;
+  readonly max: number;
+  readonly skipsSubtasks: boolean;
+}
+
+function limitOf(col: ColumnView): ColumnLimit | undefined {
+  const min = col.min ?? 0;
+  const max = col.max ?? 0;
+  return min > 0 || max > 0 ? { min, max, skipsSubtasks: col.limit_skips_subtasks === true } : undefined;
+}
+
+/** What a column's header says of its limits: the limits in words, and
+ * whether the column is over its most or under its least. The tracker
+ * counts every ticket of the column (no subtask when the limits skip
+ * them), so the column is judged only once every row of it is held; null
+ * for a column with no limit. */
+export function columnLimitNote(col: ScreenColumn): { readonly text: string; readonly state: 'over' | 'under' | 'within' | 'unknown'; readonly title: string } | null {
+  const limit = col.limit;
+  if (!limit) return null;
+  const text = [limit.min > 0 ? `min ${limit.min}` : '', limit.max > 0 ? `max ${limit.max}` : ''].filter(Boolean).join(' · ');
+  const what = `${(limit.max || limit.min) === 1 ? 'ticket' : 'tickets'}${limit.skipsSubtasks ? ', subtasks not counted' : ''}`;
+  const set = `The tracker limits this column to ${[limit.min > 0 ? `at least ${limit.min}` : '', limit.max > 0 ? `at most ${limit.max}` : ''].filter(Boolean).join(' and ')} ${what}.`;
+  if (col.moreFrom !== null || col.unread) return { text, state: 'unknown', title: set };
+  const n = limit.skipsSubtasks ? col.rows.filter((r) => (r.card.type?.level ?? 0) >= 0).length : col.rows.length;
+  if (limit.max > 0 && n > limit.max) return { text, state: 'over', title: `${set} It holds ${n}.` };
+  if (limit.min > 0 && n < limit.min) return { text, state: 'under', title: `${set} It holds ${n}.` };
+  return { text, state: 'within', title: set };
 }
 
 /** The group a count puts `row` in: the one the project's status groups
@@ -398,6 +433,7 @@ export function screenColumns(held: HeldBoard, previous: readonly ScreenColumn[]
         total: totalOf(held.totals.columns, i),
         counted: countedOf(held, sec?.rows ?? []),
         unread: sec?.unread === true,
+        limit: limitOf(col),
       };
     });
   }
@@ -432,6 +468,7 @@ export function screenColumns(held: HeldBoard, previous: readonly ScreenColumn[]
       total: unfinished >= 0 ? null : sumOf(held, rows),
       counted: countedOf(held, rows),
       unread,
+      limit: limitOf(col),
     };
   });
 }

@@ -101,6 +101,20 @@ async function settle(scrollEl: HTMLElement): Promise<void> {
 }
 
 describe('BoardColumn', () => {
+  it('says the tracker\'s limit beside the column\'s name, marked once the column is over it', async () => {
+    const rows = Array.from({ length: 3 }, (_, i) => card(i));
+    const { props } = mountColumn(rows, false);
+    const chip = () => document.querySelector<HTMLElement>('[data-testid="issues-column-limit"]');
+    expect(chip()).toBeNull();
+    props.column = { ...column(rows, false), limit: { min: 0, max: 2, skipsSubtasks: false } };
+    await waitFor(() => chip() !== null, 'the limit');
+    expect(chip()!.textContent).toBe('max 2');
+    expect(chip()!.dataset.state).toBe('over');
+    expect(chip()!.title).toBe('The tracker limits this column to at most 2 tickets. It holds 3.');
+    props.column = { ...column(rows, false), limit: { min: 0, max: 3, skipsSubtasks: false } };
+    await waitFor(() => chip()!.dataset.state === 'within', 'the column within its limit');
+  });
+
   it('mounts the cards near the viewport of a 2,000-card column, at the top and at the end', async () => {
     const rows = Array.from({ length: 2_000 }, (_, i) => card(i));
     const { scrollEl } = mountColumn(rows, false);

@@ -1,6 +1,7 @@
 package trackerapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -714,5 +715,33 @@ func TestIssueView(t *testing.T) {
 	}
 	if _, err := m.svc.Issue(m.conn.ID, ""); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("no issue: %v", err)
+	}
+}
+
+// A column's limits reach the board's view from the stored structure, and
+// a board with none stores and shows none.
+func TestBoardViewCarriesColumnLimits(t *testing.T) {
+	t.Parallel()
+	st := tracker.Structure{Board: tracker.Board{ID: "1", Name: "WEB board"}, Columns: []tracker.Column{
+		{Name: "To Do", Statuses: []tracker.StatusID{"s1"}},
+		{Name: "Doing", Statuses: []tracker.StatusID{"s2"}, Min: 1, Max: 3, LimitSkipsSubtasks: true},
+	}}
+	m := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	v := boardViewOf(m, store.MirrorSectionCounts{}, catalogNames{}, StatusGroups{})
+	if got := v.Columns[0]; got.Min != 0 || got.Max != 0 || got.LimitSkipsSubtasks {
+		t.Errorf("a column with no limit shows %+v", got)
+	}
+	if got := v.Columns[1]; got.Min != 1 || got.Max != 3 || !got.LimitSkipsSubtasks {
+		t.Errorf("limits shown %+v, want 1 to 3 with no subtasks", got)
+	}
+	st.Columns[1] = tracker.Column{Name: "Doing", Statuses: []tracker.StatusID{"s2"}}
+	none := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	if bytes.Contains(none.Board.Data, []byte("limits")) {
+		t.Errorf("a board with no limits stores %s", none.Board.Data)
+	}
+	// Limits written with other columns limit none.
+	m.Columns = m.Columns[:1]
+	if got := boardViewOf(m, store.MirrorSectionCounts{}, catalogNames{}, StatusGroups{}).Columns[0]; got.Min != 0 || got.Max != 0 {
+		t.Errorf("limits of another structure shown: %+v", got)
 	}
 }

@@ -38,6 +38,12 @@ func (p *Provider) Structure(ctx context.Context, id tracker.BoardID, window tim
 	out := tracker.Structure{Board: configBoard(cfg), Estimate: estimateOf(cfg)}
 	for _, col := range cfg.Columns {
 		c := tracker.Column{Name: col.Name}
+		// A board whose constraint is none (or unnamed) limits no column,
+		// whatever numbers its configuration still carries.
+		if cfg.Constraint == jira.ConstraintIssueCount || cfg.Constraint == jira.ConstraintIssueCountSubs {
+			c.Min, c.Max = max(col.Min, 0), max(col.Max, 0)
+			c.LimitSkipsSubtasks = cfg.Constraint == jira.ConstraintIssueCountSubs && (c.Min > 0 || c.Max > 0)
+		}
 		for _, s := range col.StatusIDs {
 			c.Statuses = append(c.Statuses, tracker.StatusID(s))
 		}

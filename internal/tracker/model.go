@@ -121,10 +121,15 @@ type Board struct {
 }
 
 // Column is a board column and the statuses that put an issue in it, in
-// board order. A Linear board has one column per workflow state.
+// board order. A Linear board has one column per workflow state. Min and
+// Max are the limits the tracker sets on how many issues it holds (a Jira
+// board's column constraint), zero for none, and LimitSkipsSubtasks is
+// whether they count no subtask.
 type Column struct {
-	Name     string
-	Statuses []StatusID
+	Name               string
+	Statuses           []StatusID
+	Min, Max           int
+	LimitSkipsSubtasks bool
 }
 
 // EstimateUnit is what a board's estimates count.

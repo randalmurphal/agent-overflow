@@ -819,12 +819,17 @@ export class ColumnTotal {
 }
 
 /**
- * ColumnView is a board column, its statuses and its rows' total.
+ * ColumnView is a board column, its statuses and its rows' total. Min and
+ * Max are the tracker's limits on how many issues it holds, 0 for none,
+ * and LimitSkipsSubtasks is whether they count no subtask.
  */
 export class ColumnView {
     "name": string;
     "statuses": StatusView[];
     "total": SectionTotal;
+    "min"?: number;
+    "max"?: number;
+    "limit_skips_subtasks"?: boolean;
 
     /** Creates a new ColumnView instance. */
     constructor($$source: Partial<ColumnView> = {}) {

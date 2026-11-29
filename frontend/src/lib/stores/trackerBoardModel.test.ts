@@ -22,6 +22,7 @@ import {
   matchParts,
   filtering,
   cardURL,
+  columnLimitNote,
   columnWith,
   columnsReached,
   withWaiting,
@@ -40,6 +41,7 @@ import {
   searchWords,
   shownColumn,
   type HeldBoard,
+  type ScreenColumn,
 } from './trackerBoardModel';
 
 interface Step {
@@ -305,6 +307,27 @@ describe('a moved card on the Board screen', () => {
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, cols.map((col) => shownColumn(held, col, words)), [{ issue: '1', list: columnList(1) }], words).map(ids)).toEqual([[], ['3'], []]);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '9', list: columnList(1) }], all)).toBe(shown);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '1', list: columnList(5) }], all)).toBe(shown);
+  });
+
+  it('says a column\'s limits, and whether it is over or under them once every row of it is held', () => {
+    const base = screenColumns(kanban())[0];
+    const sub = row('9', 'z', 's1', { type: { id: 't5', name: 'Sub-task', level: -1 } } as never);
+    const note = (limit: ScreenColumn['limit'], over: Partial<ScreenColumn> = {}) => columnLimitNote({ ...base, limit, ...over });
+    expect(note(undefined)).toBeNull();
+    expect(note({ min: 0, max: 3, skipsSubtasks: false })).toMatchObject({ text: 'max 3', state: 'within' });
+    expect(note({ min: 0, max: 1, skipsSubtasks: false })).toMatchObject({ text: 'max 1', state: 'over', title: 'The tracker limits this column to at most 1 ticket. It holds 2.' });
+    expect(note({ min: 3, max: 5, skipsSubtasks: false })).toMatchObject({ text: 'min 3 · max 5', state: 'under' });
+    // Subtasks do not count against limits that skip them.
+    expect(note({ min: 0, max: 2, skipsSubtasks: true }, { rows: [...base.rows, sub] })).toMatchObject({ state: 'within' });
+    expect(note({ min: 0, max: 2, skipsSubtasks: false }, { rows: [...base.rows, sub] })).toMatchObject({ state: 'over' });
+    // A column with rows still to read is not judged.
+    expect(note({ min: 0, max: 1, skipsSubtasks: false }, { moreFrom: 0 })).toMatchObject({ text: 'max 1', state: 'unknown' });
+  });
+
+  it('reads a column\'s limits from the board, none for a column without one', () => {
+    const held = kanban();
+    const limited = { ...held, shape: { ...held.shape, columns: held.shape.columns.map((c, i) => (i === 1 ? { ...c, min: 1, max: 3, limit_skips_subtasks: true } : c)) } } as HeldBoard;
+    expect(screenColumns(limited).map((c) => c.limit)).toEqual([undefined, { min: 1, max: 3, skipsSubtasks: true }, undefined]);
   });
 
   it('sums the estimates of the cards a filter leaves, which a header says, and of a card carried in or out', () => {

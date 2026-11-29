@@ -21,7 +21,7 @@
   import BoardCard from './BoardCard.svelte';
   import StatusMark from './StatusMark.svelte';
   import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
-  import type { ScreenColumn } from '../../stores/trackerBoardModel';
+  import { columnLimitNote, type ScreenColumn } from '../../stores/trackerBoardModel';
   import { markGroup, type Regroups } from '../../stores/statusMarkGroup';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
@@ -102,6 +102,7 @@
   // (how many cards pass it is not known before they are read), after a
   // failed read, or where the column's total is not known.
   type Item = RowView | { readonly place: number };
+  const limit = $derived(columnLimitNote(column));
   const places = $derived(column.moreFrom !== null && !filtered && !failed && column.total ? Math.max(0, column.total.rows - column.counted) : 0);
   const items = $derived<readonly Item[]>(places === 0 ? rows : [...rows, ...Array.from({ length: places }, (_, i) => ({ place: rows.length + i }))]);
   const getKey = (item: Item) => ('card' in item ? item.card.id : `place:${item.place}`);
@@ -202,6 +203,14 @@
     <header class="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-sm">
       <StatusMark group={column.statusGroups[0]} />
       <span class="truncate font-medium text-fg">{column.name}</span>
+      {#if limit}
+        <span
+          class="shrink-0 rounded-sm px-1 text-[0.6875rem] tabular-nums {limit.state === 'over' || limit.state === 'under' ? 'bg-warning/15 text-warning' : 'text-fg-muted'}"
+          title={limit.title}
+          data-testid="issues-column-limit"
+          data-state={limit.state}
+        >{limit.text}</span>
+      {/if}
       <span class="ml-auto shrink-0 tabular-nums text-fg-muted" data-testid="issues-column-count">{count}</span>
     </header>
   {/if}
