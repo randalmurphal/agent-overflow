@@ -76,6 +76,7 @@
   import Popover from '../primitives/Popover.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
+  import TicketTitle from './TicketTitle.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
   import { setTicketWriteSurface } from './ticketWriteSurface';
@@ -656,6 +657,7 @@
   let pointsRow: TicketField | undefined = $state();
   let typeField: TicketField | undefined = $state();
   let descriptionText: TicketText | undefined = $state();
+  let titleText: TicketTitle | undefined = $state();
   let comments: TicketComments | undefined = $state();
   let linksSection: TicketLinks | undefined = $state();
 
@@ -1128,7 +1130,15 @@
         {/if}
       </div>
     {/if}
-    <h2 class="text-base font-medium leading-snug text-fg [overflow-wrap:anywhere]" data-testid="ticket-title">{card?.title || seed.title}</h2>
+    <TicketTitle
+      bind:this={titleText}
+      title={card?.title || seed.title}
+      editable={!!detail}
+      onSave={(title) => editTicketFields(ctx, fieldTarget('title'), [{ field: 'title', typed: [title] }])}
+      ticketKey={ctx.key}
+      target={fieldTarget('title')}
+      {fieldName}
+    />
     {#if narrow && detail}
       <button type="button" class="inline-flex items-center gap-1 self-start rounded-[var(--radius-control)] px-1.5 text-xs text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none" aria-expanded={railOpen} data-testid="ticket-details" onclick={() => { if (railOpen) closeDetails(); else railOpen = true; }}>
         <Icon icon={PanelRight} size={12} strokeWidth={2} />Details
@@ -1217,6 +1227,7 @@
   <ContextMenu x={menu.x} y={menu.y} ariaLabel="Ticket actions" onDismiss={() => { menu = null; }}>
     {#if detail}
       <MenuSectionHeader label="Change" />
+      <MenuItem label="Title…" disabled={ticketWrite(ctx.key, fieldTarget('title'))?.pending ?? false} testId="ticket-menu-title" onSelect={() => run(() => titleText?.edit())} />
       <MenuItem label="Status…" disabled={ticketWrite(ctx.key, 'status')?.pending ?? false} testId="ticket-menu-status" onSelect={() => run(() => change('status'))} />
       <MenuItem label="Assignee…" testId="ticket-menu-assignee" onSelect={() => run(() => change('assignee'))} />
       <MenuItem label="Priority…" testId="ticket-menu-priority" onSelect={() => run(() => change('priority'))} />

@@ -107,7 +107,7 @@
       {#each line as part, i (i)}{#if part.tone === 'to'}<span class="text-accent" data-testid="issues-backlog-to">{part.text}</span>{:else if part.tone === 'warn'}<span class="text-warning" data-testid="issues-backlog-warn">{part.text}</span>{:else}{part.text}{/if}{/each}
     {/if}
   </span>
-  {#if controls}<span class="flex shrink-0 compact:order-6 compact:ml-auto">{@render controls()}</span>{/if}
+  {#if controls}<span class="ml-auto flex shrink-0 compact:order-6">{@render controls()}</span>{/if}
   {#if sec.kind === 'future' && pace}
     <div class="h-[3px] w-full overflow-hidden rounded-full bg-surface-2 compact:order-7" data-testid="issues-backlog-cap" data-over={numbers.over > 0 ? '' : undefined}>
       <div class="h-full rounded-full {numbers.over > 0 ? 'bg-warning' : 'bg-accent'}" style:width="{fill}%"></div>

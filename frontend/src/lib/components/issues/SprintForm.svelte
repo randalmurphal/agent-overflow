@@ -12,7 +12,7 @@
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import { INPUT_CLASS } from '../settings/styles';
   import type { SprintView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
-  import { dayAt, dayValue } from '../../stores/trackerBacklogModel';
+  import { dayAt, dayValue, startedSprintEnd } from '../../stores/trackerBacklogModel';
   import { createSprint, editSprint, sprintTarget, startSprint, ticketWrite, type BoardWriteContext } from '../../stores/trackerTicketWrites.svelte';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { cardFieldName } from './ticketEditors';
@@ -30,21 +30,18 @@
 
   let { b, mode, sprint, suggested, anchor, onClose }: Props = $props();
 
-  const DAY_MS = 86_400_000;
   const target = $derived(sprintTarget(sprint?.id ?? 'new'));
   const pending = $derived(ticketWrite(b.key, target)?.pending ?? false);
 
   // What the form opened with, which a change is told from. A sprint
-  // started now runs from today for as long as it was planned, else two
-  // weeks.
-  // svelte-ignore state_referenced_locally
-  const planned = sprint?.start && sprint.end ? sprint.end - sprint.start : 14 * DAY_MS;
+  // started now runs from today for as many days as it was planned, else
+  // two weeks (startedSprintEnd).
   // svelte-ignore state_referenced_locally
   const from = {
     name: sprint?.name ?? suggested,
     goal: sprint?.goal ?? '',
     start: mode === 'start' ? dayValue(Date.now()) : sprint?.start ? dayValue(sprint.start) : '',
-    end: mode === 'start' ? dayValue(Date.now() + planned) : sprint?.end ? dayValue(sprint.end) : '',
+    end: mode === 'start' ? startedSprintEnd(Date.now(), sprint?.start, sprint?.end) : sprint?.end ? dayValue(sprint.end) : '',
   };
   let name = $state(from.name);
   let goal = $state(from.goal);

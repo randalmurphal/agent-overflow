@@ -28,6 +28,11 @@
   const long = (e: Event): boolean => (e.from?.length ?? 0) + (e.to?.length ?? 0) > LONG || /\n/.test(`${e.from ?? ''}${e.to ?? ''}`);
   /** What happened to the field, by which of its values the change names. */
   const verb = (e: Event): string => (!e.from && e.to ? 'set' : e.from && !e.to ? 'cleared' : 'changed');
+  // The day the tracker keeps the history from, when changes before it
+  // could be missing: a tracker that keeps it from the ticket's first
+  // minutes has it whole, and the day the ticket was made says nothing.
+  const day = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  const keptFrom = $derived(detail.history_from && day(detail.history_from) !== day(detail.card.created) ? day(detail.history_from) : '');
   let opened = $state.raw<ReadonlySet<string>>(new Set());
   function toggle(key: string): void {
     const next = new Set(opened);
@@ -37,8 +42,8 @@
 </script>
 
 <section class="flex flex-col gap-1.5" data-testid="ticket-history">
-  {#if detail.history_from}
-    <p class="text-xs text-fg-muted">The tracker keeps this ticket's history from <span data-testid="ticket-history-from">{new Date(detail.history_from).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</span>.</p>
+  {#if keptFrom}
+    <p class="text-xs text-fg-muted">The tracker keeps this ticket's history from <span data-testid="ticket-history-from">{keptFrom}</span>.</p>
   {/if}
   <ol class="flex flex-col gap-1">
     {#each view.events as e, i (keyOf(e, i))}

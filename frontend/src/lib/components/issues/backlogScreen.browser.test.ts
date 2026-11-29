@@ -271,6 +271,34 @@ describe('a ticket made at a sprint\'s foot', () => {
     expect(document.querySelector('[data-testid="sprint-complete-summary"]')!.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/^0 of 3 tickets done\./);
   });
 
+  it('opens its form whole in view at the list\'s bottom edge, and keeps it there when the tracker\'s fields arrive', async () => {
+    // A sprint of twelve rows, so the list that ends at its foot is taller
+    // than the form.
+    const base = backlogBoard();
+    const view = { ...base, project: '10000', sections: [{ section: { kind: 'sprint', sprint: '8' }, rows: MANY.slice(0, 12), next: null }, { section: { kind: 'backlog' }, rows: MANY.slice(12), next: null }] } as unknown as BoardView;
+    setBindingMock('TrackerBoardProjects', async () => [{ id: '10000', key: 'WEB', name: 'Web' }]);
+    setBindingMock('TrackerIssueTypes', async () => [{ id: '6', name: 'Task', level: 0 }]);
+    let answer: (fields: unknown[]) => void = () => {};
+    setBindingMock('TrackerCreateFields', () => new Promise<unknown[]>((resolve) => { answer = resolve; }));
+    const { host } = await mountBacklog('jira', view);
+    const scroller = host.querySelector<HTMLElement>('[data-testid="issues-backlog"]')!;
+    const foot = () => host.querySelector<HTMLElement>('[data-testid="issues-backlog-foot"][data-list="sprint:8"]')!;
+    await waitFor(() => foot()?.querySelector('[data-testid="issues-backlog-new"]') != null, 'the sprint\'s New ticket');
+    // The sprint's foot at the bottom edge of the list.
+    const button = foot().querySelector<HTMLElement>('[data-testid="issues-backlog-new"]')!;
+    host.style.height = `${Math.ceil(button.getBoundingClientRect().bottom - host.getBoundingClientRect().top) + 2}px`;
+    await waitFor(() => Math.abs(scroller.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1 && button.checkVisibility({ visibilityProperty: true }), 'the shorter list, its foot drawn');
+    foot().querySelector<HTMLElement>('[data-testid="issues-backlog-new"]')!.click();
+    const form = () => foot().querySelector<HTMLElement>('[data-testid="issues-backlog-create"]');
+    const whole = () => form() !== null && form()!.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().bottom + 1 && form()!.getBoundingClientRect().height > 60;
+    await waitFor(whole, 'the form whole in view');
+    expect(document.activeElement).toBe(form()!.querySelector('[data-testid="issues-backlog-create-title"]'));
+    const before = form()!.getBoundingClientRect().height;
+    answer([{ id: 'priority', name: 'Priority', kind: 'option', required: true, allowed: [{ id: '2', name: 'High' }] }]);
+    await waitFor(() => form()!.getBoundingClientRect().height > before + 10, 'the field\'s row');
+    await waitFor(whole, 'the taller form whole in view');
+  });
+
   it('is offered its move into the sprint until the board shows it there, and the row\'s menu placing it ends the offer', async () => {
     const made = { order: 'k00003', estimate: 0, card: { id: '9001', key: 'WEB-9001', title: 'Made here', status: { id: 's1', name: 's1', group: 'todo' }, created: 0, updated: 0 } } as RowView;
     const view = backlogBoard();
@@ -381,6 +409,18 @@ describe('the Backlog screen over 2,000 rows', () => {
     expect(Math.abs(center('issues-backlog-note') - center('issues-backlog-sprint-controls'))).toBeLessThan(2);
     expect(head.getBoundingClientRect().height).toBeLessThan(110);
     expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
+  });
+
+  it('keeps a sprint\'s actions at the right when a narrow list wraps them under its header', async () => {
+    const dated = { ...backlogBoard(), sprints: [{ id: '8', name: 'Sprint 8', state: 'active', start: Date.now() - 86_400_000, end: Date.now() + 6 * 86_400_000, total: { rows: 3, estimate: 6 } }] } as unknown as BoardView;
+    const { host } = await mountBacklog('jira', dated);
+    host.style.width = '330px';
+    const head = host.querySelector<HTMLElement>('[data-testid="issues-backlog-section"][data-list="sprint:8"]')!;
+    await waitFor(() => head.querySelector('[data-testid="issues-backlog-sprint-controls"]') !== null, 'the actions');
+    const box = (testId: string) => head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect();
+    expect(box('issues-backlog-sprint-controls').top).toBeGreaterThan(box('issues-backlog-fold').bottom - 4);
+    const inner = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
+    expect(Math.abs(box('issues-backlog-sprint-controls').right - inner)).toBeLessThan(2);
   });
 
   it.each([['linear', 'Move to cycle…'], ['jira', 'Move to sprint…']])('names a move between sprints by what %s calls them', async (kind, label) => {

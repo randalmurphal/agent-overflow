@@ -8,7 +8,8 @@
 // comment sent from the box reaches Jira and shows; a description edit
 // that would lose a column layout is refused with what it would lose,
 // typing more withdraws Save anyway until the changed text is refused
-// again, and Save anyway sends what the editor holds; closing the ticket
+// again, and Save anyway sends what the editor holds; the title changed
+// from the control beside it reaches Jira and its card; closing the ticket
 // shows the board, which reads at
 // once and holds the moved card; Escape (the phone's Back on compact)
 // closes a ticket too. On desktop a ticket placed beside the board leaves
@@ -316,6 +317,18 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     await expect(outcome).toHaveCount(0);
     expect((await trackerRequests(harness, 'PUT rest/api/3/issue/{issue}')).map((r) => r.status)).toEqual([200]);
 
+    // The title is changed from the control beside it: Enter sends it to
+    // Jira, and the ticket and its card show it.
+    await press(ticket.getByTestId('ticket-title-edit'), compact);
+    const titleEditor = ticket.getByTestId('ticket-title-editor');
+    await expect(titleEditor).toHaveValue('Ticket with comments');
+    await expect(titleEditor).toBeFocused();
+    await retype(titleEditor, 'Ticket with comments, renamed');
+    await titleEditor.press('Enter');
+    await expect(ticket.getByTestId('ticket-title')).toHaveText('Ticket with comments, renamed', { timeout: 15_000 });
+    await expect(titleEditor).toHaveCount(0);
+    expect((await trackerRequests(harness, 'PUT rest/api/3/issue/{issue}')).map((r) => r.status)).toEqual([200, 200]);
+
     // Closing the ticket shows the board again: it votes shown and reads at
     // its next poll, or at once when a poll came due while it was covered.
     await press(pane.getByTestId(compact ? 'issues-back' : 'ticket-close'), compact);
@@ -333,11 +346,11 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     // board shows the moved card under Done.
     if (compact) await press(pane.getByTestId('issues-column-tab').filter({ hasText: 'Done' }), compact);
     const reopened = await openTicket(pane, ISSUE_ID, compact);
-    await expect(reopened.getByTestId('ticket-title')).toHaveText('Ticket with comments');
+    await expect(reopened.getByTestId('ticket-title')).toHaveText('Ticket with comments, renamed');
     if (compact) await page.goBack();
     else await page.keyboard.press('Escape');
     await expect(reopened).toHaveCount(0);
-    await expect(card(pane, ISSUE_ID)).toBeVisible();
+    await expect(card(pane, ISSUE_ID)).toContainText('Ticket with comments, renamed');
     if (compact) await expect(page.locator('html')).toHaveAttribute('data-compact-screen', 'thread');
   });
 
@@ -746,8 +759,11 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
 
     // A delete there takes it out. Jira's first page now starts one
     // comment earlier, so the page held is read again from there, once.
+    // The comment's button opens the menu the right click opened.
     const deleted = ticket.locator('[data-testid="ticket-comment"][data-comment="50003"]');
-    menu = await commentMenu(page, deleted, compact);
+    await deleted.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await press(deleted.getByTestId('ticket-comment-menu'), compact);
+    menu = page.getByRole('menu', { name: 'Comment actions' });
     await press(menu.getByTestId('ticket-comment-menu-delete'), compact);
     await press(deleted.getByTestId('ticket-comment-delete'), compact);
     await expect(deleted).toHaveCount(0, { timeout: 15_000 });
