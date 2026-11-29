@@ -54,7 +54,7 @@
   import { openPullOnForge } from './ticketPullOnForge';
   import type TicketScreen from './TicketScreen.svelte';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
-  import type { TicketPlacement, TicketPullRequestOpen, TicketSeed, TicketTrail } from '../../stores/issuesPane.svelte';
+  import type { OpenTicket, TicketPlacement, TicketPullRequestOpen, TicketSeed, TicketTrail } from '../../stores/issuesPane.svelte';
   import { stepPaneBack } from '../../stores/paneBackSteps';
   import { hasPaneFindProvider, paneFindRegionKey } from '../../stores/paneFind.svelte';
   import { openTicketPane } from '../../stores/ticketPanes.svelte';
@@ -94,15 +94,25 @@
   });
   const offline = $derived(backend !== null && isTransportOutage(getTransportStatusFor(backend).status));
 
+  let screen: TicketScreen | undefined = $state();
+
+  // Where each open of the trail was scrolled to when the person left it
+  // for a ticket it names: Back, which shows that same open, mounts it
+  // scrolled there. An open from a list is another open, so it starts at
+  // its top.
+  const leftAt = new WeakMap<OpenTicket, number>();
+
   function openIssue(issue: string, seed: TicketSeed, ownPane: boolean): void {
     const shown = trail.ticket;
     if (!shown) return;
     const ref = { backend: shown.ref.backend, connection: shown.ref.connection, issue };
-    if (ownPane) openTicketPane({ ref, seed, project: null }, { board });
-    else trail.open(ref, seed, 'ticket');
+    if (ownPane) {
+      openTicketPane({ ref, seed, project: null }, { board });
+      return;
+    }
+    if (view && screen) leftAt.set(view.open, screen.scrollPosition());
+    trail.open(ref, seed, 'ticket');
   }
-
-  let screen: TicketScreen | undefined = $state();
 
   // The review takes the keyboard once, when a person opens it from a
   // Work row: its body, once its code has loaded, as a deferred focus
@@ -224,6 +234,7 @@
           {onOwnPane}
           onOpenIssue={openIssue}
           onOpenPullRequest={openPullRequest}
+          scrollAt={leftAt.get(shown.open)}
         />
       {/key}
     {:catch err}

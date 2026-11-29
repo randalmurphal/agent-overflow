@@ -63,7 +63,7 @@ function mountTicket(width: number, ask?: { detail: DetailView | null }) {
   return mountWith(width, { detail: ask ? ask.detail : DETAIL, asked: ask !== undefined, project: ask ? 'p1' : null });
 }
 
-function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number }) {
+function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number }) {
   const host = document.createElement('div');
   host.style.cssText = `position: fixed; top: 0; left: ${opts.left ?? 0}px; width: ${width}px; height: 700px; display: flex; flex-direction: column;`;
   document.body.appendChild(host);
@@ -80,14 +80,14 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
     props: {
       attachment, seed: { key: 'WEB-1', title: 'Issue 1', card: null }, board: '1', computerName: 'This computer',
       project: opts.project, onProject: () => {}, offline: false, compact: false, shown: true, trail: 0,
-      focusAsked: false, onFocusTaken: () => {},
+      focusAsked: false, onFocusTaken: () => {}, scrollAt: opts.scrollAt,
       get startWorkAsked() { return held.get('asked') as boolean; },
       onStartWorkEnded: () => { held.set('asked', false); },
       onBack: () => {}, onClose: () => {}, onOpenIssue: (issue: string, seed: { key: string }, ownPane: boolean) => { opened.push({ issue, key: seed.key, ownPane }); }, onOpenPullRequest: () => {},
     },
   });
   mounted.push({ app, host });
-  return { host, opened, land: () => held.set('state', state(DETAIL)), asked: () => held.get('asked') as boolean };
+  return { host, opened, land: (detail: DetailView = DETAIL) => held.set('state', state(detail)), asked: () => held.get('asked') as boolean };
 }
 
 const SITE = 'https://example.atlassian.net';
@@ -118,6 +118,38 @@ describe('the ticket\'s sprints', () => {
     const field = () => host.querySelector<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="sprint"] [data-testid="ticket-field-value"]');
     await waitFor(() => !!field()?.textContent?.trim(), 'the Sprint field');
     expect(field()!.textContent?.trim()).toBe('Sprint 8, 2 sprints on other boards');
+  });
+});
+
+describe('a ticket returned to with Back', () => {
+  const LONG = { ...DETAIL, description: Array.from({ length: 80 }, (_, i) => `Paragraph ${i}`).join('\n\n') } as unknown as DetailView;
+  const content = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="ticket-content"]')!;
+
+  it('is scrolled to where it was left', async () => {
+    const { host } = mountWith(900, { detail: LONG, project: null, scrollAt: 600 });
+    await waitFor(() => content(host).scrollTop === 600, 'the content where it was left');
+  });
+
+  it('reaches the place once its text arrives, and stops seeking it when the person scrolls', async () => {
+    const { host, land } = mountWith(900, { detail: null, project: null, scrollAt: 600 });
+    await waitFor(() => content(host) !== null, 'the content');
+    expect(content(host).scrollTop).toBe(0);
+    land(LONG);
+    await waitFor(() => content(host).scrollTop === 600, 'the content where it was left');
+
+    const other = mountWith(900, { detail: null, project: null, scrollAt: 600, key: 'other', left: 900 });
+    await waitFor(() => content(other.host) !== null, 'the other content');
+    content(other.host).dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    other.land(LONG);
+    await waitFor(() => content(other.host).scrollHeight > 1500, 'the other text');
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(content(other.host).scrollTop).toBe(0);
+  });
+
+  it('starts at its top when it was not left scrolled', async () => {
+    const { host } = mountWith(900, { detail: LONG, project: null });
+    await waitFor(() => content(host).scrollHeight > 1500, 'the text');
+    expect(content(host).scrollTop).toBe(0);
   });
 });
 

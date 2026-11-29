@@ -2808,6 +2808,37 @@ describe('the ticket in the pane', () => {
     expect(edit).toHaveBeenCalledTimes(2);
   });
 
+  it('returns Back to where the ticket was scrolled when it was left for a ticket it names', async () => {
+    install();
+    installTicket((issue) => ticketDetail(issue, { parent: String(Number(issue) + 1) }));
+    const view = mount();
+    const first = await openCard(view, '1');
+    const content = within(first).getByTestId('ticket-content');
+    Object.defineProperty(content, 'scrollTop', { value: 300, configurable: true });
+    await fireEvent.click(await view.findByTestId('ticket-parent'));
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('2'));
+    const sought: [string | undefined, number][] = [];
+    const scrolled = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, to: number) {
+      sought.push([(this as HTMLElement).dataset.testid, to]);
+    });
+    try {
+      await fireEvent.click(view.getByTestId('ticket-back'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+      await waitFor(() => expect(sought).toContainEqual(['ticket-content', 300]));
+      // A ticket opened from the list starts where it starts.
+      sought.length = 0;
+      await fireEvent.click(view.getByTestId('ticket-close'));
+      await openCard(view, '1');
+      await fireEvent.click(await view.findByTestId('ticket-parent'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('2'));
+      await fireEvent.click(view.getByTestId('ticket-back'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+      expect(sought.filter(([id]) => id === 'ticket-content')).toEqual([]);
+    } finally {
+      scrolled.mockRestore();
+    }
+  });
+
   it('steps back through the tickets opened from one another, at most 20, then closes; Close and a board pick leave at once', async () => {
     install();
     // Each ticket's parent is the next issue.
