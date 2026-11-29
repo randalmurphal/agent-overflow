@@ -33,6 +33,12 @@
      * other content such as a find field: it paints no surface of its own.
      */
     embedded?: boolean;
+    /**
+     * False when a field beside the menu holds the keyboard (a find field
+     * that moves into the rows with `focusFirst`): the first row is the tab
+     * stop and takes no focus on mount. Default true.
+     */
+    takeFocus?: boolean;
   }
 
   let {
@@ -42,6 +48,7 @@
     minWidthClass = 'min-w-[200px]',
     maxHeight,
     embedded = false,
+    takeFocus = true,
   }: Props = $props();
 
   let containerEl: HTMLDivElement | undefined = $state(undefined);
@@ -65,6 +72,13 @@
       el.tabIndex = i === clamped ? 0 : -1;
     }
     items[clamped].focus();
+  }
+
+  /** Moves the keyboard to the first enabled row; false when there is none. */
+  export function focusFirst(): boolean {
+    const items = getItems();
+    setFocus(0, items);
+    return items.length > 0;
   }
 
   function currentIndex(items: HTMLElement[]): number {
@@ -147,8 +161,9 @@
       if (focusInitialized) return;
       const items = getItems();
       if (items.length === 0) return;
-      setFocus(0, items);
-      focusInitialized = true;
+      if (takeFocus) setFocus(0, items);
+      else if (!container.contains(document.activeElement)) for (const [i, el] of items.entries()) el.tabIndex = i === 0 ? 0 : -1;
+      focusInitialized = takeFocus;
     };
 
     queueMicrotask(tryFocus);

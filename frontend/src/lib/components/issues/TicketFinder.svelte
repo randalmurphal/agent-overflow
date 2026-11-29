@@ -56,9 +56,11 @@
     limit?: number;
     onPick: (ticket: FoundTicket) => void;
     onClose: () => void;
+    /** Where the list opens from its control (TicketPicker). */
+    placement?: 'bottom-start' | 'bottom-end';
   }
 
-  let { anchor, open, sources, before = [], limit = 10, onPick, onClose }: Props = $props();
+  let { anchor, open, sources, before = [], limit = 10, onPick, onClose, placement }: Props = $props();
 
   // The tickets the list shows now, by the ID of their row.
   const byItem = new Map<string, FoundTicket>();
@@ -104,4 +106,4 @@
   }
 </script>
 
-<TicketPicker {anchor} {open} label="Ticket" {load} checked={NONE} onPick={pick} {onClose} />
+<TicketPicker {anchor} {open} label="Ticket" {load} checked={NONE} onPick={pick} {onClose} {placement} />

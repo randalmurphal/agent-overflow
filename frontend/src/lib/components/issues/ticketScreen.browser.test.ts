@@ -63,11 +63,12 @@ function mountTicket(width: number, ask?: { detail: DetailView | null }) {
   return mountWith(width, { detail: ask ? ask.detail : DETAIL, asked: ask !== undefined, project: ask ? 'p1' : null });
 }
 
-function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number }) {
+function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number }) {
   const host = document.createElement('div');
   host.style.cssText = `position: fixed; top: 0; left: ${opts.left ?? 0}px; width: ${width}px; height: 700px; display: flex; flex-direction: column;`;
   document.body.appendChild(host);
   const held = new SvelteMap<string, TrackerTicketState | boolean>([['state', state(opts.detail)], ['asked', opts.asked ?? false]]);
+  const opened: { issue: string; key: string; ownPane: boolean }[] = [];
   const ref = { backend: HOME_BACKEND, connection: 'c1', issue: opts.detail?.card.id ?? '1' };
   const kind = opts.kind ?? 'jira';
   const attachment: TrackerTicketAttachment = {
@@ -79,14 +80,14 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
     props: {
       attachment, seed: { key: 'WEB-1', title: 'Issue 1', card: null }, board: '1', computerName: 'This computer',
       project: opts.project, onProject: () => {}, offline: false, compact: false, shown: true, trail: 0,
-      focusAsked: false, onFocusTaken: () => {},
+      focusAsked: false, onFocusTaken: () => {}, scrollAt: opts.scrollAt,
       get startWorkAsked() { return held.get('asked') as boolean; },
       onStartWorkEnded: () => { held.set('asked', false); },
-      onBack: () => {}, onClose: () => {}, onOpenIssue: () => {}, onOpenPullRequest: () => {},
+      onBack: () => {}, onClose: () => {}, onOpenIssue: (issue: string, seed: { key: string }, ownPane: boolean) => { opened.push({ issue, key: seed.key, ownPane }); }, onOpenPullRequest: () => {},
     },
   });
   mounted.push({ app, host });
-  return { host, land: () => held.set('state', state(DETAIL)), asked: () => held.get('asked') as boolean };
+  return { host, opened, land: (detail: DetailView = DETAIL) => held.set('state', state(detail)), asked: () => held.get('asked') as boolean };
 }
 
 const SITE = 'https://example.atlassian.net';
@@ -102,7 +103,7 @@ describe('the narrow ticket', () => {
       const rects = fields.map((f) => f.getBoundingClientRect());
       expect(new Set(rects.map((r) => Math.round(r.top))).size).toBe(1);
       for (const r of rects) expect(r.right).toBeLessThanOrEqual(width);
-      expect(fields.map((f) => f.querySelector('[data-testid="ticket-field-value"]')?.textContent?.trim())).toEqual(['In Progress', 'User 1', 'High', '3']);
+      expect(fields.map((f) => f.querySelector('[data-testid="ticket-field-value"]')?.textContent?.trim())).toEqual(['In Progress', 'User 1', 'High', '3 pts']);
     });
   }
 });
@@ -117,6 +118,98 @@ describe('the ticket\'s sprints', () => {
     const field = () => host.querySelector<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="sprint"] [data-testid="ticket-field-value"]');
     await waitFor(() => !!field()?.textContent?.trim(), 'the Sprint field');
     expect(field()!.textContent?.trim()).toBe('Sprint 8, 2 sprints on other boards');
+  });
+});
+
+describe('a ticket returned to with Back', () => {
+  const LONG = { ...DETAIL, description: Array.from({ length: 80 }, (_, i) => `Paragraph ${i}`).join('\n\n') } as unknown as DetailView;
+  const content = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="ticket-content"]')!;
+
+  it('is scrolled to where it was left', async () => {
+    const { host } = mountWith(900, { detail: LONG, project: null, scrollAt: 600 });
+    await waitFor(() => content(host).scrollTop === 600, 'the content where it was left');
+  });
+
+  it('reaches the place once its text arrives, and stops seeking it when the person scrolls', async () => {
+    const { host, land } = mountWith(900, { detail: null, project: null, scrollAt: 600 });
+    await waitFor(() => content(host) !== null, 'the content');
+    expect(content(host).scrollTop).toBe(0);
+    land(LONG);
+    await waitFor(() => content(host).scrollTop === 600, 'the content where it was left');
+
+    const other = mountWith(900, { detail: null, project: null, scrollAt: 600, key: 'other', left: 900 });
+    await waitFor(() => content(other.host) !== null, 'the other content');
+    content(other.host).dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    other.land(LONG);
+    await waitFor(() => content(other.host).scrollHeight > 1500, 'the other text');
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(content(other.host).scrollTop).toBe(0);
+  });
+
+  it('starts at its top when it was not left scrolled', async () => {
+    const { host } = mountWith(900, { detail: LONG, project: null });
+    await waitFor(() => content(host).scrollHeight > 1500, 'the text');
+    expect(content(host).scrollTop).toBe(0);
+  });
+});
+
+describe('a ticket named in the ticket\'s text', () => {
+  const linking = (description: string) => ({ ...DETAIL, description }) as unknown as DetailView;
+  const anchor = (host: HTMLElement, text: string) => [...host.querySelectorAll<HTMLAnchorElement>('[data-testid="ticket-content"] a[href]')].find((a) => a.textContent === text);
+
+  it('opens in place, found by its key, when it is a ticket of the same tracker', async () => {
+    const lookup = setBindingMock('TrackerLookup', async (_connection: string, keys: string[]) => ({ found: keys.map((key) => ({ key, card: { id: '20', key, title: 'Issue 20' } })) }));
+    const { host, opened } = mountWith(900, { detail: linking(`After <${SITE}/browse/WEB-20#icft=WEB-20>.`), project: null });
+    await waitFor(() => anchor(host, 'WEB-20') !== undefined, 'the link reading the key');
+    anchor(host, 'WEB-20')!.click();
+    await waitFor(() => opened.length === 1, 'the ticket opened');
+    expect(lookup.mock.calls).toEqual([['c1', ['WEB-20']]]);
+    expect(opened).toEqual([{ issue: '20', key: 'WEB-20', ownPane: false }]);
+  });
+
+  it('says a key its tracker does not hold, and leaves a link to the ticket itself where it is', async () => {
+    const lookup = setBindingMock('TrackerLookup', async () => ({ found: [] }));
+    const { host, opened } = mountWith(900, { detail: linking(`Not <${SITE}/browse/WEB-404> but <${SITE}/browse/WEB-1>.`), project: null });
+    await waitFor(() => anchor(host, 'WEB-404') !== undefined, 'the links');
+    anchor(host, 'WEB-1')!.click();
+    anchor(host, 'WEB-404')!.click();
+    await waitFor(() => getToasts().length > 0, 'the toast');
+    expect(getToasts()[0].message).toBe('WEB-404 cannot open: its tracker has no ticket with that key.');
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('the ticket\'s other fields', () => {
+  const fields = (status: object) => ({
+    ...DETAIL,
+    card: { ...DETAIL.card, status },
+    fields: [
+      { id: 'duedate', name: 'Due date', kind: 'date', value: { kind: 'date', dates: ['2020-01-15'] } },
+      { id: 'customfield_10080', name: 'Runbook', kind: 'text', value: { kind: 'text', texts: ['https://example.com/runbook'] } },
+    ],
+  }) as unknown as DetailView;
+  const row = (host: HTMLElement, id: string) => host.querySelector<HTMLElement>(`[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="${id}"]`);
+
+  async function open(status: object): Promise<HTMLElement> {
+    const { host } = mountWith(900, { detail: fields(status), project: null });
+    await waitFor(() => host.querySelector('[data-testid="ticket-more-fields"]') !== null, 'the more fields control');
+    host.querySelector<HTMLElement>('[data-testid="ticket-more-fields"]')!.click();
+    await waitFor(() => row(host, 'duedate') !== null, 'the fields');
+    return host;
+  }
+
+  it('writes a due date as a day, says one that has passed, and links a web address', async () => {
+    const host = await open({ id: 's2', name: 'In Progress', group: 'in_progress' });
+    const due = row(host, 'duedate')!;
+    expect(due.querySelector('[data-testid="ticket-field-value"]')!.textContent).toContain(new Date(2020, 0, 15).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(due.querySelector('[data-testid="ticket-field-warning"]')?.textContent).toBe('Past due');
+    expect(row(host, 'customfield_10080')!.querySelector('[data-testid="ticket-field-link"]')?.getAttribute('href')).toBe('https://example.com/runbook');
+  });
+
+  it('says nothing of a passed due date on a ticket that is done', async () => {
+    const host = await open({ id: 's3', name: 'Done', group: 'done' });
+    expect(row(host, 'duedate')!.querySelector('[data-testid="ticket-field-warning"]')).toBeNull();
   });
 });
 
@@ -204,6 +297,37 @@ describe('a description emptied in its editor', () => {
     expect(sent[0]).toEqual(['c1', { issue: '1', fields: [{ field: 'description', markdown: { markdown: '', from: 'The description' } }], accept_loss: false }]);
     await waitFor(() => section()?.textContent?.includes('changed since the write was planned') === true, 'the stale refusal');
     expect(section()!.querySelector('[data-testid="ticket-section-editor"]')).not.toBeNull();
+  });
+});
+
+describe('a ticket\'s other fields', () => {
+  const many = (n: number): DetailView => ({
+    ...DETAIL,
+    fields: Array.from({ length: n }, (_, i) => ({ id: `customfield_${i}`, name: i === 3 ? 'Runbook' : `Field ${i}`, kind: 'text', value: { kind: 'text', texts: ['x'] } })),
+  }) as unknown as DetailView;
+  const rows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field^="customfield_"]')].map((el) => el.dataset.field);
+
+  async function open(n: number, key: string): Promise<HTMLElement> {
+    const { host } = mountWith(900, { detail: many(n), project: null, key });
+    await waitFor(() => host.querySelector('[data-testid="ticket-more-fields"]') !== null, 'the more fields control');
+    // The fold is remembered for the ticket, which both mounts are of.
+    const more = host.querySelector<HTMLElement>('[data-testid="ticket-more-fields"]')!;
+    if (more.getAttribute('aria-expanded') !== 'true') more.click();
+    await waitFor(() => rows(host).length === n, 'the fields');
+    return host;
+  }
+
+  it('are found by name once the list is long, and only listed while it is short', async () => {
+    const short = await open(7, 'short');
+    expect(short.querySelector('[data-testid="ticket-field-find"]')).toBeNull();
+
+    const long = await open(8, 'long');
+    const find = long.querySelector<HTMLInputElement>('[data-testid="ticket-field-find"]')!;
+    expect(find).not.toBeNull();
+    find.value = 'runb';
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => rows(long).length === 1, 'the list narrowed');
+    expect(rows(long)).toEqual(['customfield_3']);
   });
 });
 
@@ -416,6 +540,17 @@ describe('the project\'s pins', () => {
     q(host, '[data-testid="ticket-more-fields"]')!.click();
     await waitFor(() => fieldRow(host, 'due_date') !== null, 'the field behind the control');
     expect(q(host, '[data-testid="ticket-field-pin"]')).toBeNull();
+  });
+
+  it('names a Linear ticket\'s sprint its cycle', async () => {
+    project();
+    const label = (host: HTMLElement) => fieldRow(host, 'sprint')?.querySelector('[data-testid="ticket-field-label"]')?.textContent;
+    const linear = mountWith(900, { detail: ticket('1', 'ENG-1'), project: 'p1', kind: 'linear' });
+    await waitFor(() => fieldRow(linear.host, 'sprint') !== null, 'the cycle');
+    expect(label(linear.host)).toBe('Cycle');
+    const jira = mountWith(900, { detail: ticket('2', 'WEB-2'), project: 'p1', key: 't2', left: 900 });
+    await waitFor(() => fieldRow(jira.host, 'sprint') !== null, 'the sprint');
+    expect(label(jira.host)).toBe('Sprint');
   });
 
   it('offers no pin to a ticket with no project, and says pins that cannot be read', async () => {

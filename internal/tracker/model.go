@@ -121,10 +121,15 @@ type Board struct {
 }
 
 // Column is a board column and the statuses that put an issue in it, in
-// board order. A Linear board has one column per workflow state.
+// board order. A Linear board has one column per workflow state. Min and
+// Max are the limits the tracker sets on how many issues it holds (a Jira
+// board's column constraint), zero for none, and LimitSkipsSubtasks is
+// whether they count no subtask.
 type Column struct {
-	Name     string
-	Statuses []StatusID
+	Name               string
+	Statuses           []StatusID
+	Min, Max           int
+	LimitSkipsSubtasks bool
 }
 
 // EstimateUnit is what a board's estimates count.
@@ -263,6 +268,14 @@ type IssueRef struct {
 	Status StatusID
 }
 
+// WebLink is a page outside the tracker an issue links to: a Jira remote
+// link, a Linear attachment (which is a link, never a file).
+type WebLink struct {
+	ID    string
+	Title string
+	URL   string
+}
+
 // LinkType is a kind of link between two issues: the outward issue
 // relates to the inward one by Outward ("blocks"), the inward to the
 // outward by Inward ("is blocked by").
@@ -348,6 +361,13 @@ type Detail struct {
 	Fields      []Field
 	Comments    CommentPage
 	Links       []Link
+	// Children are the issue's sub-issues (a Jira issue's subtasks), in
+	// the tracker's order, and MoreChildren reports that the tracker
+	// holds more than the read listed.
+	Children     []IssueRef
+	MoreChildren bool
+	// WebLinks are the pages outside the tracker the issue links to.
+	WebLinks    []WebLink
 	Attachments []Attachment
 	History     []Event
 	HistoryFrom time.Time

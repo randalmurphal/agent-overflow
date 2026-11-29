@@ -3,7 +3,8 @@
   // section, newest first, each row its name, size, author and date, and a
   // menu (also on a right-click or long press of the row): Open for an
   // image the app previews (`previewsInApp`), Save, Open in the tracker
-  // and Copy name. No thumbnail is read.
+  // and Copy name. A press on a file's name does the first of them. No
+  // thumbnail is read.
   // Attach on the header picks files; while files go, one line says which
   // one and its place ("Uploading report.pdf (4.1 MB)… 2 of 3"), and each
   // file that was not attached plainly keeps what became of it until
@@ -186,7 +187,15 @@
           data-name={a.name}
           oncontextmenu={(event) => openMenu(event, a)}
         >
-          <span class="min-w-0 flex-1 truncate text-fg" title={a.name}>{a.name}</span>
+          <span class="flex min-w-0 flex-1">
+            <button
+              type="button"
+              class="min-w-0 truncate rounded-sm text-left text-fg hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:select-none"
+              title={previewsInApp(a) ? `Open ${a.name}` : `${trackerAttachmentSaveLabel(trackerAttachmentSave(ticket, a))}: ${a.name}`}
+              data-testid="ticket-attachment-name"
+              onclick={() => { void (previewsInApp(a) ? openImage(a) : saveTrackerAttachment(ticket, a)); }}
+            >{a.name}</button>
+          </span>
           <span class="shrink-0 text-xs tabular-nums text-fg-muted">{formatBytes(a.size)}</span>
           <span class="min-w-0 max-w-[40%] shrink truncate text-xs text-fg-muted" data-testid="ticket-attachment-author">{a.author?.name || 'Unknown user'}</span>
           <span class="shrink-0 text-xs text-fg-muted" title={new Date(a.created).toLocaleString()}>{relativeTime(a.created, 'locale', ctx.ref.backend)}</span>

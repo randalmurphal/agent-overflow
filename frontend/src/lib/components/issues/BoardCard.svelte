@@ -23,7 +23,7 @@
   import MatchText from './MatchText.svelte';
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import { cardWriteContext, movePending } from '../../stores/trackerBoardCarry.svelte';
@@ -42,6 +42,8 @@
     hidden: ReadonlySet<CardField>;
     /** The board's estimate unit. */
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     /** The tracker has issue types (not Linear). */
     typed: boolean;
     compact: boolean;
@@ -63,7 +65,7 @@
     onMove: (row: RowView, anchor: HTMLElement) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, now, open, carried, editing, words, onOpen, onMenu, onEdit, onMove }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, scale, typed, compact, now, open, carried, editing, words, onOpen, onMenu, onEdit, onMove }: Props = $props();
 
   const card = $derived(row.card);
   // The ticket's writes, one read for every target the card draws; under
@@ -124,13 +126,13 @@
     ><span class="h-1 w-7 rounded-full bg-fg-muted"></span></span>
   {/if}
   {#if parentText && !hidden.has('parent')}
-    <span class="max-w-full self-start truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent">{parentText}</span>
+    <span class="max-w-full self-start truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent"><MatchText text={parentText} {words} /></span>
   {/if}
   <span class="leading-snug text-fg [overflow-wrap:anywhere]" data-testid="issues-card-title"><MatchText text={card.title} {words} /></span>
   {#if card.labels?.length && !hidden.has('labels')}
     <div class="flex flex-wrap gap-1" data-testid="issues-card-labels">
       {#each card.labels as label (label.id)}
-        <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted">{label.name || label.id}</span>
+        <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted"><MatchText text={label.name || label.id} {words} /></span>
       {/each}
     </div>
   {/if}
@@ -153,8 +155,15 @@
     <span class="flex-1"></span>
     <CardMarks {row} fields={['points', 'assignee']} {hidden} {unit} {typed} editable={marks} {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />
   </div>
-  {#if days !== null && !hidden.has('days')}
-    <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days}</span>
+  {#if !hidden.has('days')}
+    <!-- The line keeps its place while the time is unknown: it is read
+         after the card (the ticket's history), and a card that grew when
+         it arrived would move every card under it. -->
+    {#if days !== null}
+      <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days}</span>
+    {:else}
+      <span class="text-[0.6875rem]" aria-hidden="true" data-testid="issues-card-days-unknown">&nbsp;</span>
+    {/if}
   {/if}
   {#if notes.length > 0}
     <div class="relative z-[1] flex flex-col gap-0.5" data-card-mark data-testid="issues-card-notes">
@@ -165,5 +174,5 @@
   {/if}
 </article>
 {#if editing && anchor}
-  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
+  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} {scale} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
 {/if}

@@ -33,6 +33,7 @@
   import BacklogSectionHeader from './BacklogSectionHeader.svelte';
   import BoardCardMenu from './BoardCardMenu.svelte';
   import SprintControls from './SprintControls.svelte';
+  import { planWord } from './boardFormat';
   import { setTicketWriteSurface } from './ticketWriteSurface';
   import type { Carry, CarryHost, CarryLayout, CarrySpot } from './listCarry';
   import { createListPress, type ListPress } from './listPress';
@@ -121,7 +122,7 @@
   const rowsShown = $derived(shownSections(sections, waiting, filter));
   // An active sprint starts folded.
   const isOpen = (sec: BacklogSection) => backlogSectionOpen(boardRef, sec.list, sec.kind !== 'active');
-  const items = $derived(backlogItems(sections, rowsShown, isOpen));
+  const items = $derived(backlogItems(sections, rowsShown, isOpen, (sec) => !filtered && !sectionErrors.has(sectionKey(sec.section))));
 
   // A filter reads the rest of every section while it is on.
   $effect(() => {
@@ -164,10 +165,12 @@
   }
 
   const ESTIMATE = { head: 44, row: 37, rowCompact: 62, foot: 34 } as const;
+  // A row's height as estimated, which a row still to read is drawn at.
+  const rowHeight = $derived(compact ? ESTIMATE.rowCompact : ESTIMATE.row);
   const estimate = $derived({
     at: (i: number) => {
       const kind = items[i]?.kind ?? 'row';
-      return kind === 'head' ? ESTIMATE.head : kind === 'foot' ? ESTIMATE.foot : compact ? ESTIMATE.rowCompact : ESTIMATE.row;
+      return kind === 'head' ? ESTIMATE.head : kind === 'foot' ? ESTIMATE.foot : rowHeight;
     },
     isExact: () => false,
   });
@@ -180,8 +183,9 @@
     if (scrollEl) scrollEl.scrollTop = top;
   }
 
-  // A section with more to read asks for its next page as its foot nears
-  // the viewport; never while a filter reads it whole.
+  // A section with more to read asks for its next page as the end of
+  // its read rows nears the viewport, or lies above it (a jump into the
+  // rows still to read); never while a filter reads it whole.
   function check(): void {
     if (filtered || !shown) return;
     const ref = listRef;
@@ -191,10 +195,19 @@
     const last = ref.findItemIndex(ref.getScrollOffset() + viewport - 1);
     sections.forEach((sec, i) => {
       if (!sec.more || paging.has(sectionKey(sec.section))) return;
-      const foot = items.findIndex((it) => it.section === i && it.kind === 'foot');
-      if (foot >= 0 && foot - NEAR_END_ROWS <= last) loadMoreOfSection(boardKey, sec.section);
+      const end = items.findIndex((it) => it.section === i && (it.kind === 'unread' || it.kind === 'foot'));
+      if (end >= 0 && end - NEAR_END_ROWS <= last) loadMoreOfSection(boardKey, sec.section);
     });
   }
+  // A page that arrived may leave rows still to read under the viewport:
+  // the next one is asked for once the list holds this one. A section
+  // whose read failed is not read again from here (the board's store
+  // reads it on its next event or Refresh).
+  $effect(() => {
+    void items;
+    void paging.size;
+    void tick().then(check);
+  });
   $effect(() => {
     const ref = listRef;
     const on = shown;
@@ -419,6 +432,7 @@
               numbers={numbers[item.section]}
               unit={countIn}
               estimates={held.shape.unit}
+              plan={planWord(kind)}
               open={isOpen(sec)}
               {now}
               {target}
@@ -433,6 +447,7 @@
                 {boardRef}
                 {hidden}
                 {unit}
+                scale={held.shape.scale}
                 {typed}
                 {compact}
                 open={item.row.card.id === openIssue}
@@ -443,6 +458,10 @@
                 onMenu={onRowMenu}
                 onEdit={onEditRow}
               />
+            </div>
+          {:else if item.kind === 'unread'}
+            <div class="flex items-center border-b border-border-subtle/60 px-3" style:height="{rowHeight}px" aria-hidden="true" data-testid="issues-backlog-unread">
+              <span class="h-2 w-2/5 rounded-full bg-surface-1"></span>
             </div>
           {:else}
             {@const note = footNote(sec)}

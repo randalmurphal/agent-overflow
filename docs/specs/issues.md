@@ -467,7 +467,12 @@ comment's menu; history, a change of the labels naming those taken off
 and those put on; linked tickets grouped by relation, each
 opening in the ticket's place, added through a form that finds the other
 ticket by key or words, and keeps the relation picked when its list is
-read again or says it is no longer offered, and removed from their row; attachments, attached
+read again or says it is no longer offered, and removed from their row;
+the tickets under it (a Jira ticket's subtasks, a Linear issue's
+sub-issues) as a group of the same rows with no Remove, saying when the
+tracker holds more than it listed; the pages outside the tracker it links
+to (Jira's remote links, Linear's attachments) as links, one opening only
+as an http or https page; attachments, attached
 one at a time by picking, dropping or pasting, each saved or copied from
 its row and an image up to 16 MB opened in the app; on a Jira site that
 has it, planning poker, folded until opened, with the estimate set from
@@ -488,6 +493,9 @@ holding the template text.
   else of the first board it is on that has them, the board an agent's
   `ticket_read` prints and its `estimate` sets. The Jira field that holds
   them is shown there only, not as a field of its own.
+  Points are typed, or picked from the board's scale where its tracker
+  fixes one (a Linear team's), on the ticket, a card and a Backlog row
+  alike.
 - Fields lists what a person can read: a Jira field whose value has no
   text (a progress count, an integration's summary) or is empty is listed
   only when the ticket's edit screen offers it, and the status category
@@ -498,8 +506,9 @@ holding the template text.
   does not remember them.
 - Fields pinned for the project show first on every ticket of that
   project, after the card's own rows (type, status, assignee, priority,
-  points and sprint), which take no pin. The rest sit behind a control
-  with a find box, filled fields first. A field is pinned from its row,
+  points and sprint), which take no pin. The rest sit behind a control,
+  filled fields first, with a find box once there are eight or more. A
+  field is pinned from its row,
   by a pin that shows while it is pinned and on hover or focus of the row
   otherwise (always under compact). A pinned field this ticket lacks is
   listed behind the control, "Pinned for" the project, with its unpin, so
@@ -540,9 +549,14 @@ holding the template text.
 - The ticket also shows history, attachments (attach by picking, dropping
   or pasting), linked tickets grouped by relation, and a control that opens
   it in the tracker. Jira tickets offer Estimate and Log time.
+- On a board that plans sprints, the ticket's Sprint field (Cycle on
+  Linear) shows with none set as "Backlog" and takes a pick: the active
+  and planned sprints of the boards the ticket is on, read from its
+  computer's copy of them when the list opens, and Backlog, which takes
+  the ticket out of the open sprint it is in.
 - A Linear ticket has no type mark, a fixed field list, and no time or
   poker controls. Its labels are picked from the team's, one more or one
-  fewer a pick, and its sub-issues are listed by key among its fields. Until the ticket's computer answers its opening, it offers
+  fewer a pick. Until the ticket's computer answers its opening, it offers
   neither tracker's own controls. They stay while the computer reconnects.
   An open Log time keeps what was typed and logs once the computer confirms
   the person's account again; it closes if the computer answers that it
@@ -767,8 +781,9 @@ the credit rules in How this is counted.
   of its rows alone.
 - A value below 0 (a net change) is a bar or a point on the other side
   of 0's line, on an axis that reaches as far below 0 as the values do.
-- A chart lists the tickets it draws in no bar or point (a finish whose
-  time is not known) in a "not counted" that opens the whole chart. A
+- A chart lists the tickets it does not count, those it draws in no bar
+  or point (a finish whose time is not known) and those a bar or point
+  holds and leaves out, in a "not counted" that opens the whole chart. A
   chart or table that shows only its first 12 bars or 50 rows says how
   many more ("2 more epics"), which opens the tickets of the ones left
   out.
@@ -974,6 +989,10 @@ the worklog's description once posted.
   and how long its token has left, and warns before the token lapses
   (two weeks before the date entered). Adding one walks the credential
   steps in the rulings. Tempo is added from its Jira connection.
+- Boards lists a project's boards in order, with which opens first.
+  Adding one picks a connection, a tracker project and one of its boards;
+  a Linear team has one board, so picking the team adds it. A list of one
+  board shows no reorder arrows.
 - Status groups lists, per tracker site, each status of the project's
   boards as this computer last read them, with the tracker's own group,
   and a pick of another group or left out of counts, saved at once. The
@@ -1116,7 +1135,9 @@ window 640 wide or narrower. On top of those rules:
   with Display and Only mine, and Search. Back closes what is open on the
   page before it leaves for the list.
 - The page never scrolls sideways. Board shows one status at a time, picked
-  from a strip of the statuses with their points. Time by day shows one day
+  from a strip of the statuses with their points; it opens on the first
+  status in progress that holds a card, or the first that holds one when
+  nothing is in progress, and stays on it. Time by day shows one day
   at a time, picked from a strip of the five days with each day's total and
   whether it is logged, drafted or waiting on a question.
 - A card moves by its status mark. A backlog row moves between the sprints

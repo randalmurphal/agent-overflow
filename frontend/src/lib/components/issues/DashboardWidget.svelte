@@ -177,6 +177,9 @@
   function cellLabel(b: BucketValue, s: number): string {
     return `${b.label}, ${named ? `${series[s]}: ` : ''}${formatNum(b.cells[s] as Num, unit, estimates)}`;
   }
+  // A chart with no bucket, or whose every cell holds no number, has
+  // nothing to draw: it says so in place of empty axes.
+  const noValues = $derived((value?.buckets ?? []).every((b) => b.cells.every((c) => numValue(c as Num) === null)));
   const moreWord = $derived(view.bucket === 'person' ? 'people' : view.bucket === 'epic' ? 'epics' : 'more');
 </script>
 
@@ -244,7 +247,7 @@
   {#if showHow}
     <DashboardHow {how} {computer} />
   {:else}
-    <div class="flex min-w-0 flex-col gap-2 transition-opacity {stale ? 'opacity-60' : ''}" inert={stale} data-testid="dashboard-widget-body" data-stale={stale}>
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 transition-opacity {stale ? 'opacity-60' : ''}" inert={stale} data-testid="dashboard-widget-body" data-stale={stale}>
       {#if !value}
         <p class="text-[0.75rem] text-fg-muted" data-testid="dashboard-widget-waiting">{counting ? 'Counting…' : 'Not counted'}</p>
       {:else if value.error}
@@ -299,13 +302,17 @@
           <Sparkline points={value.trend as Num[]} />
         {/if}
       {:else if view.form === 'bars'}
-        {#if (value.buckets ?? []).length === 0}
+        {#if noValues}
           {#if !loggedUnknown}<p class="text-[0.75rem] text-fg-muted" data-testid="dashboard-widget-empty">Nothing to count.</p>{/if}
         {:else}
           <BarChart title={view.title} buckets={value.buckets ?? []} {series} horizontal={!byPeriod} {unit} {estimates} onPick={pick} onLabel={narrow} />
         {/if}
       {:else if view.form === 'line'}
-        <LineChart title={view.title} buckets={value.buckets ?? []} {series} {unit} {estimates} onPick={pick} pace={view.pace ?? false} />
+        {#if noValues}
+          {#if !loggedUnknown}<p class="text-[0.75rem] text-fg-muted" data-testid="dashboard-widget-empty">Nothing to count.</p>{/if}
+        {:else}
+          <LineChart title={view.title} buckets={value.buckets ?? []} {series} {unit} {estimates} onPick={pick} pace={view.pace ?? false} />
+        {/if}
       {:else if view.form === 'table'}
         {#if (value.buckets ?? []).length === 0}
           {#if !loggedUnknown}<p class="text-[0.75rem] text-fg-muted" data-testid="dashboard-widget-empty">Nothing to count.</p>{/if}

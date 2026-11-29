@@ -270,6 +270,22 @@ describe('the Issues pane', () => {
     expect(within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty')).toHaveTextContent('Nothing here');
   });
 
+  it('draws a type mark on a Jira card with no type, and none on a tracker without issue types', async () => {
+    install();
+    const jira = mount();
+    const card = (await jira.findAllByTestId('issues-card'))[0];
+    expect(within(card).getByTestId('issues-card-type')).toHaveAttribute('title', 'No type');
+    jira.unmount();
+
+    install({ choices: [choice('1', { opens_first: true, connection_kind: 'linear' })] });
+    const linear = mount();
+    const plain = (await linear.findAllByTestId('issues-card'))[0];
+    expect(within(plain).getByTestId('issues-card-key')).toHaveTextContent('WEB-1');
+    expect(within(plain).queryByTestId('issues-card-type')).toBeNull();
+    expect(within(plain).queryByTestId('issues-card-type-edit')).toBeNull();
+    linear.unmount();
+  });
+
   it('says a board is still being read for the first time, in its empty columns too, until that read ends', async () => {
     install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { sync: { read_at: Date.now() } } as Partial<BoardView>) });
     const view = mount();
@@ -363,7 +379,7 @@ describe('the Issues pane', () => {
     await waitFor(() => expect(view.getAllByTestId('issues-card')).toHaveLength(3));
     await fireEvent.click(view.getByTestId('issues-only-mine'));
     await waitFor(() => expect(view.getAllByTestId('issues-card').map((c) => c.dataset.issue)).toEqual(['1']));
-    expect(columns(view).map((c) => c.count)).toEqual(['1', '0']);
+    expect(columns(view).map((c) => c.count)).toEqual(['1 · 2 pts', '0 · 0 pts']);
     expect(within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty')).toHaveTextContent('No matching cards');
     expect(view.queryByTestId('issues-only-mine-unknown')).toBeNull();
   });
@@ -394,7 +410,7 @@ describe('the Issues pane', () => {
     expect(columns(view)[1].cards).toEqual(['2']);
     expect(page).toHaveBeenCalledTimes(1);
     answer({ section: { kind: 'column', column: 0 }, rows: [row('200', 'z', 's1', { title: 'Export the rest' })] } as unknown as SectionPage);
-    await waitFor(() => expect(columns(view)[0].count).toBe('1'));
+    await waitFor(() => expect(columns(view)[0].count).toBe('1 · 2 pts'));
     expect(columns(view)[0].cards).toEqual(['200']);
   });
 
@@ -561,6 +577,27 @@ describe('the Issues pane', () => {
     expect(mocks.choices).toHaveBeenCalledTimes(2);
   });
 
+  it('opens under compact on a column that holds a card, and stays there when an earlier one fills', async () => {
+    setCompactLayoutForTest(true);
+    showCompactThread();
+    noteCompactPaneShown(PANE);
+    // Nothing is in progress: the column with the work to pick up shows.
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }) });
+    const first = mount();
+    await first.findAllByTestId('issues-card');
+    expect(first.getAllByTestId('issues-column-tab')[0]).toHaveAttribute('aria-selected', 'true');
+    expect(first.getAllByTestId('issues-card').map((c) => c.dataset.issue)).toEqual(['1']);
+    first.unmount();
+
+    // The board as it stands later, a card now in progress: the column it
+    // opened on is the one shown, as a picked one is.
+    install();
+    const later = mount();
+    await later.findAllByTestId('issues-card');
+    expect(later.getAllByTestId('issues-column-tab')[0]).toHaveAttribute('aria-selected', 'true');
+    later.unmount();
+  });
+
   it('shows one column under compact, picked from a strip, and votes hidden while another screen shows', async () => {
     setCompactLayoutForTest(true);
     showCompactThread();
@@ -631,6 +668,22 @@ describe('changing a card on the board', () => {
     await waitFor(() => expect(estimate).toHaveBeenCalledWith('c1', { board: '1', issue: '1', value: 5 }));
     expect(within(document.body).queryByTestId('issues-card-typed')).toBeNull();
     await waitFor(() => expect(within(card).queryByTestId('ticket-write-pending')).toBeNull());
+  });
+
+  it('sets the priority picked at the card\'s mark, and the board still shows', async () => {
+    install();
+    setBindingMock('TrackerChoices', async () => ({ choices: [{ id: '2', name: 'High' }, { id: '3', name: 'Medium' }], more: false }) as never);
+    const edit = setBindingMock('EditTrackerIssue', async (): Promise<WriteView> => ({ parts: [{ step: 'fields', state: 'applied' }] }) as WriteView);
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    const card = view.getAllByTestId('issues-card').find((c) => c.dataset.issue === '1')!;
+    await fireEvent.click(within(card).getByTestId('issues-card-priority-edit'));
+    const items = await within(document.body).findAllByTestId('ticket-picker-item');
+    await fireEvent.click(items[0]);
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(document.body).queryByTestId('ticket-picker-item')).toBeNull());
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(within(card).getByTestId('issues-card-priority-edit')).toBeInTheDocument();
   });
 
   it('moves a card from its menu\'s Move to…, which reads the moves when it opens', async () => {
@@ -924,7 +977,7 @@ describe("the project's status groups on the Board screen", () => {
     const rest = Array.from({ length: 50 }, (_, i) => row(String(i + 200), `m${String(i).padStart(3, '0')}`, 's1'));
     answer({ section: { kind: 'column', column: 0 }, rows: rest } as unknown as SectionPage);
     await waitFor(() => expect(columns(view)[0].cards).toHaveLength(150));
-    expect(columns(view)[0].count).toBe('140');
+    expect(columns(view)[0].count).toBe('140 · 280 pts');
     view.unmount();
   });
 
@@ -934,7 +987,7 @@ describe("the project's status groups on the Board screen", () => {
     await waitFor(() => expect(columns(view)[0]?.count).toBe('3 · 9 pts'));
     openPaneFind(PANE);
     setPaneFindQuery(PANE, 'issue');
-    await waitFor(() => expect(columns(view)[0].count).toBe('3'));
+    await waitFor(() => expect(columns(view)[0].count).toBe('3 · 9 pts'));
     expect(columns(view)[0].cards).toEqual(['1', '2', '3', '4']);
     view.unmount();
   });
@@ -959,7 +1012,7 @@ describe("the project's status groups on the Board screen", () => {
       await waitFor(() => expect(tab()).toEqual(['To Do 3 · 9 pts']));
       openPaneFind(PANE);
       setPaneFindQuery(PANE, 'issue');
-      await waitFor(() => expect(tab()).toEqual(['To Do 3']));
+      await waitFor(() => expect(tab()).toEqual(['To Do 3 · 9 pts']));
       expect(view.getAllByTestId('issues-card')).toHaveLength(4);
       view.unmount();
     } finally {
@@ -1290,7 +1343,7 @@ describe('the selection against its computer, its listing and the sidebar', () =
  * `parent`, and `comments` comments, the newest first. */
 function ticketDetail(id: string, opts: { parent?: string; comments?: number; more?: string; status?: string } = {}): DetailView {
   const comments: CommentView[] = Array.from({ length: opts.comments ?? 0 }, (_, i) => ({
-    id: `c${opts.comments! - i}`, author: { id: 'u1', name: 'User 1' }, body: `Comment ${opts.comments! - i}`, created: 1_000 + opts.comments! - i,
+    id: `c${opts.comments! - i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Comment ${opts.comments! - i}`, created: 1_000 + opts.comments! - i,
   }) as CommentView);
   return {
     card: {
@@ -1968,6 +2021,8 @@ describe('the ticket in the pane', () => {
     const status = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'status')!;
     await fireEvent.click(within(status).getByTestId('ticket-field-value'));
     const item = await waitFor(() => within(menu()).getAllByTestId('ticket-picker-item').find((i) => i.textContent?.includes('Done'))!);
+    // A move shows the mark of the status it goes to.
+    expect(item.querySelector('svg[data-status-group]')).not.toBeNull();
     await fireEvent.click(item);
     await waitFor(() => expect(move).toHaveBeenLastCalledWith('c1', expect.objectContaining({ move: '22' })));
     await waitFor(() => expect(within(status).getByTestId('ticket-write-pending')).toBeInTheDocument());
@@ -2007,6 +2062,96 @@ describe('the ticket in the pane', () => {
     await waitFor(() => expect(within(priority).getByTestId('ticket-write-outcome')).toHaveTextContent('Priority is not on the edit screen of this issue'));
     expect(within(priority).getByTestId('ticket-write-outcome')).toHaveAttribute('data-kind', 'refused');
     expect(within(priority).getByTestId('ticket-field-value')).toHaveTextContent('None');
+  });
+
+  it('picks the points of a ticket from its board\'s fixed scale', async () => {
+    install();
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', choices: [1, 2, 3, 5].map((value) => ({ value, label: String(value) })) }],
+    }) as unknown as DetailView);
+    const set = setBindingMock('SetTrackerEstimate', async (): Promise<WriteView> => ({ parts: [{ step: 'estimate', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const points = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'points')!;
+    await fireEvent.click(within(points).getByTestId('ticket-field-value'));
+    const items = await waitFor(() => {
+      const found = within(menu()).getAllByTestId('ticket-picker-item');
+      expect(found).toHaveLength(4);
+      return found;
+    });
+    expect(within(points).queryByTestId('ticket-field-input')).toBeNull();
+    await fireEvent.click(items[3]);
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', { board: '1', issue: '1', value: 5 }));
+  });
+
+  it('moves the ticket to a sprint picked in its Sprint field, and to the backlog from the sprint it is in', async () => {
+    install();
+    const sprint = (id: string, state: string) => ({ id, name: `WEB Sprint ${id}`, state });
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', plans_sprints: true }],
+      // Ticket 1 is in the active sprint, ticket 2 in none.
+      sprints: issue === '1' ? [sprint('21', 'active'), sprint('20', 'closed')] : [],
+    }) as unknown as DetailView);
+    const choices = setBindingMock('TrackerSprintChoices', async () => [
+      { board: '7', id: '21', name: 'WEB Sprint 21', state: 'active' },
+      { board: '7', id: '22', name: 'WEB Sprint 22', state: 'future' },
+    ]);
+    const moved = setBindingMock('MoveTrackerIssuesToSprint', async (): Promise<WriteView> => ({ parts: [{ step: 'sprint_move', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const field = (): HTMLElement => within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')!;
+    const openList = async (): Promise<HTMLElement[]> => {
+      await fireEvent.click(within(field()).getByTestId('ticket-field-value'));
+      return waitFor(() => {
+        const found = within(menu()).getAllByTestId('ticket-picker-item');
+        expect(found).toHaveLength(2);
+        return found;
+      });
+    };
+    expect(within(field()).getByTestId('ticket-field-value')).toHaveTextContent('WEB Sprint 21, WEB Sprint 20');
+    let items = await openList();
+    expect(choices).toHaveBeenCalledWith('c1', '1');
+    expect(items.map((i) => i.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['WEB Sprint 21 Active ✓', 'WEB Sprint 22 Planned']);
+
+    // The sprint it is in moves nothing; another one names that sprint's board.
+    await fireEvent.click(items[0]);
+    expect(moved).not.toHaveBeenCalled();
+    items = await openList();
+    await fireEvent.click(items[1]);
+    await waitFor(() => expect(moved).toHaveBeenCalledWith('c1', { board: '7', sprint: '22', issues: ['1'], prev: undefined, next: undefined }));
+
+    // Backlog takes it out of the open sprint it is in, on that sprint's board.
+    await waitFor(() => expect(within(field()).getByTestId('ticket-field-value')).toBeEnabled());
+    await openList();
+    await fireEvent.click(within(menu()).getByTestId('ticket-picker-clear'));
+    await waitFor(() => expect(moved).toHaveBeenLastCalledWith('c1', { board: '7', sprint: undefined, issues: ['1'], prev: undefined, next: undefined }));
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a sprint to a ticket in none on a board that plans sprints, and no field on one that does not', async () => {
+    install();
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      rows: [{ board: '1', estimate: 2, unit: 'points', plans_sprints: issue === '1' }],
+    }) as unknown as DetailView);
+    setBindingMock('TrackerSprintChoices', async () => [{ board: '7', id: '22', name: 'WEB Sprint 22', state: 'future' }]);
+    const moved = setBindingMock('MoveTrackerIssuesToSprint', async (): Promise<WriteView> => ({ parts: [{ step: 'sprint_move', state: 'applied', issue: '1' }] } as WriteView));
+    const view = mount();
+    let screen = await openCard(view, '1');
+    const field = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')!;
+    expect(within(field).getByTestId('ticket-field-value')).toHaveTextContent('Backlog');
+    await fireEvent.click(within(field).getByTestId('ticket-field-value'));
+    await waitFor(() => expect(within(menu()).getAllByTestId('ticket-picker-item')).toHaveLength(1));
+    // Backlog, where it already is, moves nothing.
+    await fireEvent.click(within(menu()).getByTestId('ticket-picker-clear'));
+    expect(moved).not.toHaveBeenCalled();
+    await fireEvent.click(view.getByTestId('ticket-close'));
+    await waitFor(() => expect(view.queryByTestId('ticket-screen')).toBeNull());
+    screen = await openCard(view, '2');
+    await within(screen).findAllByTestId('ticket-field');
+    expect(within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'sprint')).toBeUndefined();
   });
 
   it('sets and clears the points typed in their field', async () => {
@@ -2615,7 +2760,7 @@ describe('the ticket in the pane', () => {
 
   it('keeps every comment loaded once a posted comment moves the first page past an older page', async () => {
     install();
-    const comment = (n: number) => ({ id: `c${n}`, author: { id: 'u1', name: 'User 1' }, body: `Comment ${n}`, created: 1_000 + n }) as CommentView;
+    const comment = (n: number) => ({ id: `c${n}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Comment ${n}`, created: 1_000 + n }) as CommentView;
     // Jira's pages: the newest 50, and the token T reads comments 1 to T.
     const newest = (last: number) => ({ ...ticketDetail('1'), comments: Array.from({ length: 50 }, (_, i) => comment(last - i)), more_comments: String(last - 50) }) as DetailView;
     installTicket(() => newest(51));
@@ -2808,6 +2953,37 @@ describe('the ticket in the pane', () => {
     expect(edit).toHaveBeenCalledTimes(2);
   });
 
+  it('returns Back to where the ticket was scrolled when it was left for a ticket it names', async () => {
+    install();
+    installTicket((issue) => ticketDetail(issue, { parent: String(Number(issue) + 1) }));
+    const view = mount();
+    const first = await openCard(view, '1');
+    const content = within(first).getByTestId('ticket-content');
+    Object.defineProperty(content, 'scrollTop', { value: 300, configurable: true });
+    await fireEvent.click(await view.findByTestId('ticket-parent'));
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('2'));
+    const sought: [string | undefined, number][] = [];
+    const scrolled = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, to: number) {
+      sought.push([(this as HTMLElement).dataset.testid, to]);
+    });
+    try {
+      await fireEvent.click(view.getByTestId('ticket-back'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+      await waitFor(() => expect(sought).toContainEqual(['ticket-content', 300]));
+      // A ticket opened from the list starts where it starts.
+      sought.length = 0;
+      await fireEvent.click(view.getByTestId('ticket-close'));
+      await openCard(view, '1');
+      await fireEvent.click(await view.findByTestId('ticket-parent'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('2'));
+      await fireEvent.click(view.getByTestId('ticket-back'));
+      await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+      expect(sought.filter(([id]) => id === 'ticket-content')).toEqual([]);
+    } finally {
+      scrolled.mockRestore();
+    }
+  });
+
   it('steps back through the tickets opened from one another, at most 20, then closes; Close and a board pick leave at once', async () => {
     install();
     // Each ticket's parent is the next issue.
@@ -2881,6 +3057,47 @@ describe('the ticket in the pane', () => {
     await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
   });
 
+  it('lists the tickets under a ticket as rows that open them, with no Remove, and its web links as links', async () => {
+    install();
+    const part = (id: string) => ({ id, key: `WEB-${id}`, title: `Part ${id}`, status: { id: 's3', name: 'Done', group: 'done' } });
+    installTicket((issue) => ({
+      ...ticketDetail(issue),
+      children: issue === '1' ? [part('2'), part('3')] : [],
+      more_children: issue === '1',
+      web_links: issue === '1'
+        ? [
+          { id: 'w1', title: 'Fix the login', url: 'https://example.com/web/merge_requests/7' },
+          { id: 'w2', title: '', url: 'https://example.com/design' },
+          { id: 'w3', title: 'A script', url: 'javascript:alert(1)' },
+        ]
+        : [],
+    }) as unknown as DetailView);
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const parts = await within(screen).findByTestId('ticket-parts');
+    expect(within(parts).getByTestId('ticket-parts-name').textContent).toBe('Subtasks');
+    expect(within(parts).getAllByTestId('ticket-part').map((l) => l.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['WEB-2 Part 2', 'WEB-3 Part 3']);
+    expect(within(parts).queryByTestId('ticket-link-remove')).toBeNull();
+    expect(within(parts).getByTestId('ticket-parts-more').textContent).toContain('more than these 2');
+    expect(within(screen).queryByTestId('ticket-links-none')).toBeNull();
+
+    // A web link opens only as an http or https page; one named by nothing
+    // is named by its address.
+    const pages = within(within(screen).getByTestId('ticket-web-links')).getAllByTestId('ticket-web-link');
+    expect(pages.map((p) => [p.tagName, p.getAttribute('href'), p.textContent?.replace(/\s+/g, ' ').trim()])).toEqual([
+      ['A', 'https://example.com/web/merge_requests/7', 'Fix the login example.com'],
+      ['A', 'https://example.com/design', 'https://example.com/design'],
+      ['SPAN', null, 'A script'],
+    ]);
+
+    await fireEvent.click(within(parts).getAllByTestId('ticket-part')[1]);
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('3'));
+    // A ticket with none of the three says so.
+    expect(await within(view.getByTestId('ticket-screen')).findByTestId('ticket-links-none')).toBeTruthy();
+    await fireEvent.click(view.getByTestId('ticket-back'));
+    await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('1'));
+  });
+
   it('mounts the newest 20 changes of the history and 20 more a press, ordering them once', async () => {
     install();
     // Oldest first, as a changelog lists them, with two out of order.
@@ -2890,7 +3107,7 @@ describe('the ticket in the pane', () => {
     const view = mount();
     const screen = await openCard(view, '1');
     await fireEvent.click(within(screen).getByRole('radio', { name: 'History' }));
-    const fields = () => within(screen).queryAllByTestId('ticket-history-event').map((e) => e.textContent?.match(/changed (f\d+)/)?.[1]);
+    const fields = () => within(screen).queryAllByTestId('ticket-history-event').map((e) => e.textContent?.match(/set (f\d+)/)?.[1]);
     await waitFor(() => expect(fields()).toHaveLength(20));
     expect(fields().slice(0, 2)).toEqual(['f49', 'f48']);
     const sort = vi.spyOn(Array.prototype, 'sort');
@@ -2913,7 +3130,7 @@ describe('the ticket in the pane', () => {
     // past it or takes one from it.
     setBindingMock('TrackerTicket', async () => ({ loaded: true, detail: ticketDetail('1', { comments: 50, more: '50' }) }));
     // The tracker's older page: what it holds changes with the writes.
-    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
+    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
     const page = setBindingMock('TrackerComments', async (_c: string, _i: string, token: string) => {
       expect(token).toBe('50');
       return { comments: older.map((c) => ({ ...c })), next: '' };
@@ -2968,7 +3185,7 @@ describe('the ticket in the pane', () => {
   it('drops an older page whose re-read after an edit failed, and reads it again from the control', async () => {
     install();
     installTicket((issue) => ticketDetail(issue, { comments: 50, more: '50' }));
-    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
+    const older = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i }));
     let fail = false;
     const page = setBindingMock('TrackerComments', async () => {
       if (fail) throw new TransportError('timeout', 'Jira did not answer in time');
@@ -3130,7 +3347,7 @@ describe('the ticket in the pane', () => {
     install();
     installTicket((issue) => ticketDetail(issue, { comments: 30, more: 'page-2' }));
     const page = setBindingMock('TrackerComments', async () => ({
-      comments: Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'u1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i })),
+      comments: Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, author: { id: 'acc-user1', name: 'User 1' }, body: `Older ${i}`, created: 900 - i })),
       next: '',
     }));
     const view = mount();
@@ -5210,6 +5427,35 @@ describe("the board's summary row", () => {
     expect(kept_.getByTestId('board-row-tiles').textContent).not.toContain('Nothing to count.');
     expect(kept_.getByTestId('board-row-tiles').textContent).not.toContain('No tickets.');
     kept_.unmount();
+  });
+
+  it('ends choosing the row\'s tiles with Done or Escape, after which a tile takes a press again', async () => {
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['stuck'] } as Partial<BoardView>) });
+    setBindingMock('TrackerDashboards', async () => listing());
+    setBindingMock('EvaluateTrackerDashboard', async () => answer());
+    const view = mount();
+    await view.findByTestId('board-row-chip');
+    await fireEvent.click(view.getByTestId('board-row-toggle'));
+    const rowEl = () => view.getByTestId('board-row');
+    const press = () => view.getByTestId('board-row-tile-press') as HTMLButtonElement;
+    for (const end of ['done', 'escape'] as const) {
+      await fireEvent.click(view.getByTestId('board-row-edit'));
+      await waitFor(() => expect(rowEl().dataset.editing).toBe('true'));
+      expect(view.getByTestId('board-row-edit')).toHaveTextContent('Done');
+      expect(press()).toBeDisabled();
+      if (end === 'done') await fireEvent.click(view.getByTestId('board-row-edit'));
+      else await fireEvent.keyDown(view.getByTestId('board-row-add'), { key: 'Escape' });
+      await waitFor(() => expect(rowEl().dataset.editing).toBe('false'));
+      expect(press()).not.toBeDisabled();
+      expect(view.queryByTestId('board-row-remove')).toBeNull();
+    }
+    // The Add menu takes its own Escape and leaves the choosing on.
+    await fireEvent.click(view.getByTestId('board-row-edit'));
+    await fireEvent.click(view.getByTestId('board-row-add'));
+    await within(document.body).findAllByTestId(/^board-row-offer-/);
+    await fireEvent.keyDown(view.getByTestId('board-row-add'), { key: 'Escape' });
+    expect(rowEl().dataset.editing).toBe('true');
+    view.unmount();
   });
 
   it('takes a tile off, adds one from a dashboard, says a full row is full, and asks the agent for a new one', async () => {

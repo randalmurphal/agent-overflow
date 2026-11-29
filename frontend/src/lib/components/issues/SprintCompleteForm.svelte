@@ -81,7 +81,7 @@
     </p>
     <label class="flex flex-col gap-1" for="{id}-into">
       <span class="text-xs text-fg-muted">The tracker moves every ticket of the sprint it counts as unfinished to</span>
-      <select id="{id}-into" class={SELECT_CLASS} bind:value={moveTo} disabled={pending} data-testid="sprint-complete-into">
+      <select id="{id}-into" class={SELECT_CLASS} bind:value={moveTo} disabled={pending} data-autofocus data-testid="sprint-complete-into">
         {#each into as sp (sp.id)}
           <option value={sp.id}>{sp.name}</option>
         {/each}

@@ -57,6 +57,7 @@ function mountColumn(rows: RowView[], more: boolean) {
     filtered: false,
     firstRead: false,
     unit: 'points',
+    scale: [],
     hidden: new Set<CardField>() as ReadonlySet<CardField>,
     now: Date.now(),
     paging: false,
@@ -101,6 +102,20 @@ async function settle(scrollEl: HTMLElement): Promise<void> {
 }
 
 describe('BoardColumn', () => {
+  it('says the tracker\'s limit beside the column\'s name, marked once the column is over it', async () => {
+    const rows = Array.from({ length: 3 }, (_, i) => card(i));
+    const { props } = mountColumn(rows, false);
+    const chip = () => document.querySelector<HTMLElement>('[data-testid="issues-column-limit"]');
+    expect(chip()).toBeNull();
+    props.column = { ...column(rows, false), limit: { min: 0, max: 2, skipsSubtasks: false } };
+    await waitFor(() => chip() !== null, 'the limit');
+    expect(chip()!.textContent).toBe('max 2');
+    expect(chip()!.dataset.state).toBe('over');
+    expect(chip()!.title).toBe('The tracker limits this column to at most 2 tickets. It holds 3.');
+    props.column = { ...column(rows, false), limit: { min: 0, max: 3, skipsSubtasks: false } };
+    await waitFor(() => chip()!.dataset.state === 'within', 'the column within its limit');
+  });
+
   it('mounts the cards near the viewport of a 2,000-card column, at the top and at the end', async () => {
     const rows = Array.from({ length: 2_000 }, (_, i) => card(i));
     const { scrollEl } = mountColumn(rows, false);
@@ -122,11 +137,20 @@ describe('BoardColumn', () => {
     const { props, asks, scrollEl } = mountColumn(rows, true);
     await settle(scrollEl);
     expect(asks).toHaveLength(0);
+    const held = () => scrollEl.querySelector<HTMLElement>('[data-issue="99"]');
+    const toEndOfHeld = async () => {
+      // The last card held, at the foot of the viewport.
+      for (let i = 0; i < 20 && !held(); i += 1) {
+        scrollEl.scrollTop += VIEWPORT_PX;
+        await settle(scrollEl);
+      }
+      scrollEl.scrollTop += held()!.getBoundingClientRect().bottom - scrollEl.getBoundingClientRect().bottom;
+      await settle(scrollEl);
+    };
 
     // A page in flight holds the ask back.
     props.paging = true;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-    await settle(scrollEl);
+    await toEndOfHeld();
     expect(asks).toHaveLength(0);
     props.paging = false;
     await waitFor(() => asks.length === 1, 'the next page asked for');
@@ -145,5 +169,50 @@ describe('BoardColumn', () => {
     scrollEl.scrollTop = scrollEl.scrollHeight;
     await settle(scrollEl);
     expect(asks).toHaveLength(1);
+  });
+
+  it('is as long as the column is, and a jump to its end reads every page and lands on the last card', async () => {
+    const all = Array.from({ length: 400 }, (_, i) => card(i));
+    const part = (n: number): ScreenColumn => ({ ...column(all.slice(0, n), n < all.length), total: { rows: all.length, estimate: 0 } });
+    const { props, asks, scrollEl } = mountColumn(all.slice(0, 100), true);
+    props.column = part(100);
+    await settle(scrollEl);
+    const places = () => scrollEl.querySelectorAll('[data-testid="issues-column-place"]').length;
+    // 400 cards of at least 70 px before any page is read.
+    expect(scrollEl.scrollHeight).toBeGreaterThan(400 * 70);
+    expect(asks).toHaveLength(0);
+
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    for (let held = 100; held < all.length; held += 100) {
+      const asked = asks.length;
+      await waitFor(() => asks.length > asked, `the page after ${held} asked for`);
+      props.paging = true;
+      props.column = part(held + 100);
+      props.rows = all.slice(0, held + 100);
+      props.paging = false;
+    }
+    await settle(scrollEl);
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    await settle(scrollEl);
+    await waitFor(() => mountedCards(scrollEl).includes('399') && places() === 0, 'the last card');
+    // Whole: nothing more is asked for.
+    const asked = asks.length;
+    scrollEl.scrollTop = 0;
+    await settle(scrollEl);
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    await settle(scrollEl);
+    expect(asks).toHaveLength(asked);
+
+    // No places under a filter or after a failed read.
+    const again = mountColumn(all.slice(0, 100), true);
+    again.props.column = part(100);
+    await settle(again.scrollEl);
+    const long = again.scrollEl.scrollHeight;
+    again.props.failed = true;
+    await waitFor(() => again.scrollEl.scrollHeight < long / 2, 'the places gone after a failed read');
+    again.props.failed = false;
+    again.props.filtered = true;
+    await settle(again.scrollEl);
+    expect(again.scrollEl.scrollHeight).toBeLessThan(long / 2);
   });
 });

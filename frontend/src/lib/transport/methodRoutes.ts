@@ -583,6 +583,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2816087609: 'home', // TrackerProjects
 	1584024747: 'home', // TrackerSearch
 	4150293291: 'home', // TrackerSectionRows
+	3363724501: 'home', // TrackerSprintChoices
 	105684651: 'home', // TrackerTicket
 	1862710581: 'home', // TrackerWorklogs
 	1291217507: 'thread', // TriggerMcpAuth

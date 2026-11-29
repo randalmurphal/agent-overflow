@@ -65,7 +65,7 @@ export function backlogSections(held: HeldBoard): BacklogSection[] {
  * filter, with each waiting row drawn where it waits. */
 export function shownSections(sections: readonly BacklogSection[], waiting: Iterable<WaitingCard>, filter: CardFilter): readonly (readonly RowView[])[] {
   const on = filtering(filter);
-  const shown = sections.map((s) => ({ rows: on ? s.rows.filter((r) => cardMatches(r.card, filter)) : s.rows, counted: 0 }));
+  const shown = sections.map((s) => ({ rows: on ? s.rows.filter((r) => cardMatches(r.card, filter)) : s.rows, counted: 0, estimate: 0 }));
   return withWaiting(sections.map((s) => s.list), sections, shown, waiting, filter).map((s) => s.rows);
 }
 
@@ -224,22 +224,32 @@ function loadOf(held: HeldBoard, rows: readonly RowView[]): PersonLoad[] {
 }
 
 /** One item of the screen's one list, at `at` in it: a section's header,
- * one of its rows (`index` among its shown rows), or its foot (where a
- * ticket is made, or the empty section's drop place). A folded section is
- * its header alone. */
+ * one of its rows (`index` among its shown rows), the place of a row no
+ * page has read yet (`unread`), or its foot (where a ticket is made, or
+ * the empty section's drop place). A folded section is its header alone. */
 export type BacklogItem =
   | { readonly kind: 'head'; readonly key: string; readonly at: number; readonly section: number }
   | { readonly kind: 'row'; readonly key: string; readonly at: number; readonly section: number; readonly index: number; readonly row: RowView }
+  | { readonly kind: 'unread'; readonly key: string; readonly at: number; readonly section: number }
   | { readonly kind: 'foot'; readonly key: string; readonly at: number; readonly section: number };
 
 /** The list the screen shows: each section's header, then, when it is
- * open, its shown rows and its foot. */
-export function backlogItems(sections: readonly BacklogSection[], shown: readonly (readonly RowView[])[], open: (sec: BacklogSection) => boolean): BacklogItem[] {
+ * open, its shown rows, a place for each row of it still to read, and its
+ * foot. The places make the list as long as the section is, so a jump to
+ * any part of it lands there; each is keyed by its position, so the
+ * places past a page that arrives stay where they are. A section
+ * `places` refuses has none: under a filter, which reads every section
+ * to its end and whose count of passing rows is not known before, and
+ * after a failed read, whose foot says so. */
+export function backlogItems(sections: readonly BacklogSection[], shown: readonly (readonly RowView[])[], open: (sec: BacklogSection) => boolean, places: (sec: BacklogSection) => boolean): BacklogItem[] {
   const items: BacklogItem[] = [];
   sections.forEach((sec, i) => {
     items.push({ kind: 'head', key: `h:${sec.list}`, at: items.length, section: i });
     if (!open(sec)) return;
     shown[i].forEach((row, index) => items.push({ kind: 'row', key: `r:${row.card.id}`, at: items.length, section: i, index, row }));
+    if (sec.more && places(sec)) {
+      for (let n = sec.rows.length; n < sec.total.rows; n += 1) items.push({ kind: 'unread', key: `u:${sec.list}:${n}`, at: items.length, section: i });
+    }
     items.push({ kind: 'foot', key: `f:${sec.list}`, at: items.length, section: i });
   });
   return items;
@@ -254,19 +264,19 @@ export function spotAt(items: readonly BacklogItem[], shown: readonly (readonly 
   if (!item) return null;
   const list = sections[item.section].list;
   if (item.kind === 'head') return { list, slot: 0 };
-  if (item.kind === 'foot') return { list, slot: shown[item.section].length };
+  if (item.kind === 'foot' || item.kind === 'unread') return { list, slot: shown[item.section].length };
   return { list, slot: item.index + (below ? 1 : 0) };
 }
 
 /** The item index a slot of `list` opens its gap at: the row it goes
- * before, else the section's foot; -1 when the section shows no item for
- * it (folded). */
+ * before, else what follows the section's rows (its first place still to
+ * read, or its foot); -1 when the section shows no item for it (folded). */
 export function gapItem(items: readonly BacklogItem[], sections: readonly BacklogSection[], list: string, slot: number): number {
   const section = sections.findIndex((s) => s.list === list);
   if (section < 0) return -1;
   const row = items.findIndex((it) => it.section === section && it.kind === 'row' && it.index === slot);
   if (row >= 0) return row;
-  return items.findIndex((it) => it.section === section && it.kind === 'foot');
+  return items.findIndex((it) => it.section === section && (it.kind === 'unread' || it.kind === 'foot'));
 }
 
 /** The name a new sprint is offered: the last sprint's with its trailing

@@ -193,6 +193,19 @@
   function closeAdd(): void {
     addOpen = false;
   }
+  function endEditing(): void {
+    addOpen = false;
+    onEditing(false);
+  }
+  // Escape from the row ends the choosing, once the Add menu (which takes
+  // its own Escape) is closed. The key stops here, so it does not also
+  // step the pane back.
+  function onRowKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !editing || addOpen || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    endEditing();
+  }
   async function make(): Promise<void> {
     const text = askText.trim();
     if (!text || asking) return;
@@ -221,7 +234,8 @@
 <!-- A row edited with no tile yet is as tall as the pane's Add a tile
      line it took the place of, with its Add where that button was, so the
      board under it stays put until a tile is there. -->
-<div class="flex items-start gap-2 border-b border-border-subtle px-3 {bare ? 'py-1' : 'py-2'}" data-testid="board-row" data-open={expanded} data-editing={editing}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="flex items-start gap-2 border-b border-border-subtle px-3 {bare ? 'py-1' : 'py-2'}" data-testid="board-row" data-open={expanded} data-editing={editing} onkeydown={onRowKeydown}>
   <div class="min-w-0 flex-1">
     {#if evalFailure}
       <ErrorNotice message="{store.answer ? 'Not counted again' : 'Could not count the summary row'}: {evalFailure.report.reason}" captured={evalFailure} testId="board-row-error" />
@@ -354,15 +368,25 @@
     >
       <Icon icon={expanded ? ChevronUp : ChevronDown} size={14} strokeWidth={2} />
     </button>
-    {#if expanded}
+    {#if editing}
+      <!-- The way out of choosing says so: the tiles take no press until then. -->
       <button
         type="button"
-        class="inline-flex {bare ? 'size-6' : 'size-7'} items-center justify-center rounded-[var(--radius-control)] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8 {editing ? 'bg-accent text-accent-fg' : 'text-fg-muted hover:bg-surface-1 hover:text-fg'}"
+        class="inline-flex {bare ? 'h-6' : 'h-7'} items-center justify-center rounded-[var(--radius-control)] bg-accent px-2 text-[0.75rem] font-medium text-accent-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:h-8 compact:select-none"
+        title="Finish choosing what shows here"
+        aria-pressed="true"
+        data-testid="board-row-edit"
+        onclick={endEditing}
+      >Done</button>
+    {:else if expanded}
+      <button
+        type="button"
+        class="inline-flex size-7 items-center justify-center rounded-[var(--radius-control)] text-fg-muted hover:bg-surface-1 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:size-8"
         title="Choose what shows here"
         aria-label="Choose what shows here"
-        aria-pressed={editing}
+        aria-pressed="false"
         data-testid="board-row-edit"
-        onclick={() => { onEditing(!editing); addOpen = false; }}
+        onclick={() => onEditing(true)}
       >
         <Icon icon={SlidersHorizontal} size={14} strokeWidth={2} />
       </button>

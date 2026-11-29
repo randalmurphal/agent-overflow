@@ -234,5 +234,6 @@
     checked={new Set(at.account.person ? [at.account.person.id] : [])}
     onPick={pick}
     onClose={() => { pickerOpen = false; }}
+    placement="bottom-end"
   />
 {/if}

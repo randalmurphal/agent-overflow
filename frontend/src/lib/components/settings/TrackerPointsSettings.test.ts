@@ -631,6 +631,7 @@ describe('the Forge accounts item', () => {
     await screen.findAllByTestId('tracker-forge-account');
     await fireEvent.click(within(row('ghost')).getByTestId('tracker-forge-account-pick'));
     const find = await screen.findByTestId('ticket-picker-find');
+    expect(find.closest('[data-popover]')).toHaveAttribute('data-placement', 'bottom-end');
     expect(find.getAttribute('aria-label')).toBe('Find who ghost is');
     await fireEvent.input(find, { target: { value: 'use' } });
     const items = await screen.findAllByTestId('ticket-picker-item');

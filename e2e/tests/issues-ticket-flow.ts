@@ -216,6 +216,11 @@ function cardField(ticket: Locator, id: string): Locator {
   return field(ticket.locator('[data-testid="ticket-narrow-row"], [data-testid="ticket-rail"]').first(), id);
 }
 
+/** Points as their field shows them: the narrow row names the unit. */
+function pointsShown(value: string, compact: boolean): string {
+  return compact ? `${value} pts` : value;
+}
+
 /** Opens a comment's menu: a right click, a long press on the phone. */
 async function commentMenu(page: Page, comment: Locator, compact: boolean): Promise<Locator> {
   const menu = page.getByRole('menu', { name: 'Comment actions' });
@@ -397,7 +402,7 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
       await editJiraIssue(board, 'WEB-5', { customfield_10016: 1.25 });
 
       const ticket = await openTicket(pane, '10105', compact);
-      await expect(cardField(ticket, 'points').getByTestId('ticket-field-value')).toHaveText('1.25', { timeout: 30_000 });
+      await expect(cardField(ticket, 'points').getByTestId('ticket-field-value')).toHaveText(pointsShown('1.25', compact), { timeout: 30_000 });
       const shown = await rail(ticket, compact);
       await press(shown.getByTestId('ticket-more-fields'), compact);
       await expect(shown.getByTestId('ticket-field').first()).toBeVisible();
@@ -432,13 +437,13 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
 
     const ticket = await openTicket(pane, '10108', compact);
     const points = cardField(ticket, 'points');
-    await expect(points.getByTestId('ticket-field-value')).toHaveText('3', { timeout: 30_000 });
+    await expect(points.getByTestId('ticket-field-value')).toHaveText(pointsShown('3', compact), { timeout: 30_000 });
     await expect(ticket.getByTestId('ticket-estimate')).toContainText('3');
     await press(points.getByTestId('ticket-field-value'), compact);
     const input = points.getByTestId('ticket-field-input');
     await retype(input, '5');
     await input.press('Enter');
-    await expect(points.getByTestId('ticket-field-value')).toHaveText('5', { timeout: 15_000 });
+    await expect(points.getByTestId('ticket-field-value')).toHaveText(pointsShown('5', compact), { timeout: 15_000 });
     const sent = await trackerRequests(harness, 'PUT rest/agile/1.0/issue/{issue}/estimation', ['WEB-8', '10108']);
     expect(sent.map((r) => [r.status, r.query?.boardId, r.body]), 'set on WEB points').toEqual([[200, ['2'], { value: '5' }]]);
   });
@@ -451,7 +456,7 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     await expect(card(pane, '10105')).toContainText('Edited in place', { timeout: 30_000 });
     const ticket = await openTicket(pane, '10105', compact);
     const points = cardField(ticket, 'points');
-    await expect(points.getByTestId('ticket-field-value')).toHaveText('3', { timeout: 30_000 });
+    await expect(points.getByTestId('ticket-field-value')).toHaveText(pointsShown('3', compact), { timeout: 30_000 });
 
     // The narrow ticket's status, assignee, priority and points are one row.
     if (compact) {
@@ -467,7 +472,7 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     const pointsInput = points.getByTestId('ticket-field-input');
     await retype(pointsInput, '8');
     await pointsInput.press('Enter');
-    await expect(points.getByTestId('ticket-field-value')).toHaveText('8', { timeout: 15_000 });
+    await expect(points.getByTestId('ticket-field-value')).toHaveText(pointsShown('8', compact), { timeout: 15_000 });
     await press(points.getByTestId('ticket-field-value'), compact);
     await retype(pointsInput, '');
     await pointsInput.press('Enter');
@@ -489,11 +494,11 @@ export function registerIssuesTicketFlow({ compact }: TicketSurface): void {
     await expect(tags.getByTestId('ticket-field-value')).toHaveText('A, B');
     await expect(tags.locator('button:not([data-testid="ticket-field-pin"]), input')).toHaveCount(0);
     const due = field(fields, 'duedate');
-    await expect(due.getByTestId('ticket-field-value')).toHaveText('2026-01-02');
+    await expect(due.getByTestId('ticket-field-value')).toContainText('Jan 2, 2026');
     await press(due.getByTestId('ticket-field-value'), compact);
     await due.getByTestId('ticket-field-input').fill('2026-03-04');
     await due.getByTestId('ticket-field-input').press('Enter');
-    await expect(due.getByTestId('ticket-field-value')).toHaveText('2026-03-04', { timeout: 15_000 });
+    await expect(due.getByTestId('ticket-field-value')).toContainText('Mar 4, 2026', { timeout: 15_000 });
     const edits = () => trackerRequests(harness, 'PUT rest/api/3/issue/{issue}', ['WEB-5', '10105']);
     expect((await edits()).map((r) => r.body)).toEqual([{ fields: { duedate: '2026-03-04' } }]);
 

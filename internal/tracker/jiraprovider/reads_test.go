@@ -408,3 +408,31 @@ func TestCards(t *testing.T) {
 		t.Error("a card without its status")
 	}
 }
+
+// A column's limits are the board's while its constraint counts issues,
+// with or without subtasks, and none under no constraint, whatever
+// numbers the configuration still carries.
+func TestStructureReadsColumnLimits(t *testing.T) {
+	for constraint, want := range map[string]tracker.Column{
+		"issueCount":         {Min: 1, Max: 3},
+		"issueCountExclSubs": {Min: 1, Max: 3, LimitSkipsSubtasks: true},
+		"none":               {},
+	} {
+		f, p := newSite(t)
+		f.On("GET", board4Config, jiratest.Reply(200, `{"id":4,"name":"Board 4","type":"kanban","location":{"type":"user","id":"acc-user1","name":"User 1"},
+"estimation":{"type":"field","field":{"fieldId":"timeoriginalestimate"}},
+"columnConfig":{"constraintType":"`+constraint+`","columns":[{"name":"Open","statuses":[{"id":"10000"}]},{"name":"Doing","min":1,"max":3,"statuses":[{"id":"10001"}]}]}}`))
+		f.On("GET", "/rest/api/3/status", jiratest.Reply(200, `[{"id":"10000","name":"To Do","statusCategory":{"key":"new"}},{"id":"10001","name":"In Progress","statusCategory":{"key":"indeterminate"}}]`))
+		s, err := p.Structure(t.Context(), "4", time.Time{})
+		if err != nil {
+			t.Fatalf("%s: %v", constraint, err)
+		}
+		open, doing := s.Columns[0], s.Columns[1]
+		if open.Min != 0 || open.Max != 0 || open.LimitSkipsSubtasks {
+			t.Errorf("%s: a column with no limit reads %+v", constraint, open)
+		}
+		if doing.Min != want.Min || doing.Max != want.Max || doing.LimitSkipsSubtasks != want.LimitSkipsSubtasks {
+			t.Errorf("%s: limits %d to %d, skipping subtasks %v; want %+v", constraint, doing.Min, doing.Max, doing.LimitSkipsSubtasks, want)
+		}
+	}
+}

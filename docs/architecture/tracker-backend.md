@@ -131,6 +131,12 @@ this is its shape.
   clock on it (the `Date` header, less the request's duration) is 5 s or
   more past the issue's update; otherwise it reads the comments again
   after the issue.
+  A detail also names the issues under it (`Children`: Jira's subtasks,
+  the first page of Linear's sub-issues, `MoreChildren` when Linear holds
+  more) and the pages outside the tracker it links to (`WebLinks`: Jira's
+  remote links, read beside the issue in one more request, where a 403 or
+  404 of that request alone means none; Linear's attachments, in the
+  issue's own query).
 - Evidence: who commented on and logged time on up to 100 issues
   (`Evidence`, for credit), each issue asking for its comments, its
   worklogs from `WorklogsFrom`, or both: per issue and source, each act's
@@ -1695,6 +1701,7 @@ selected computer.
 | `MintTrackerAttachmentUploadTicket(connectionID, issue, filename, size)` | `AttachmentCeiling`, then the upload route's `Attach` | operate | connection |
 | `MintTrackerAttachmentDownloadTicket(subscriptionID, attachmentID)` | `TicketAttachment`, then the download route's `Download` | read | home |
 | `TrackerIssueTypes`, `TrackerCreateFields`, `TrackerBoardProjects`, `TrackerMoves`, `TrackerAssignableUsers`, `TrackerChoices`, `TrackerLinkTypes`, `TrackerLookup`, `TrackerSearch`, `TrackerComments` | the form reads of the same names | read | connection |
+| `TrackerSprintChoices(connectionID, issue)` | `SprintChoices`: the active and future sprints of the boards the mirror shows the issue on, each with the board a move to it names, from the mirror (`store.ListMirrorOpenSprints`, one statement) | read | connection |
 | `CreateTrackerIssue`, `EditTrackerIssue`, `MoveTrackerIssue`, `SetTrackerEstimate`, `RankTrackerIssues`, `MoveTrackerIssuesToSprint`, `CreateTrackerSprint`, `StartTrackerSprint`, `CompleteTrackerSprint`, `EditTrackerSprint`, `AddTrackerComment`, `EditTrackerComment`, `DeleteTrackerComment`, `LinkTrackerIssues`, `UnlinkTrackerIssues`, `AddTrackerWorklog`, `EditTrackerWorklog`, `DeleteTrackerWorklog` | `Create`, `Edit`, `Move`, `SetEstimate`, `Rank`, `MoveToSprint`, `CreateSprint`, `StartSprint`, `CompleteSprint`, `EditSprint`, `AddComment`, `EditComment`, `DeleteComment`, `Link`, `Unlink`, `AddWorklog`, `EditWorklog`, `DeleteWorklog` | operate | connection, budget 3m |
 | `TrackerForgeAccounts(connectionID)` | `ForgeAccounts` | read | connection |
 | `SetTrackerForgeAccount(connectionID, account)` | `SetForgeAccount` | operate | connection |
@@ -4066,7 +4073,7 @@ subscription's methods, `TrackerComments`, the issue and comment writes,
 `TrackerAssignableUsers` and `TrackerChoices`, and
 `tracker:issue_updated`'s TypeScript type, and the ticket's attachments,
 links, planning poker and Log time, with the wrappers of the attachment
-mints, `SaveTrackerAttachment`, `TrackerLinkTypes`, `LinkTrackerIssues`,
+mints, `SaveTrackerAttachment`, `TrackerLinkTypes`, `TrackerSprintChoices`, `LinkTrackerIssues`,
 `UnlinkTrackerIssues` and the planning poker methods, the Board
 screen's changes to a card (its fields, the carry, Move to… and Move to
 sprint…), with the wrappers of `TrackerMoves`, `RankTrackerIssues` and

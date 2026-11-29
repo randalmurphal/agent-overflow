@@ -91,11 +91,16 @@ type SectionTotal struct {
 // totalOf is t as a view.
 func totalOf(t store.MirrorSectionTotal) SectionTotal { return SectionTotal(t) }
 
-// ColumnView is a board column, its statuses and its rows' total.
+// ColumnView is a board column, its statuses and its rows' total. Min and
+// Max are the tracker's limits on how many issues it holds, 0 for none,
+// and LimitSkipsSubtasks is whether they count no subtask.
 type ColumnView struct {
-	Name     string       `json:"name"`
-	Statuses []StatusView `json:"statuses"`
-	Total    SectionTotal `json:"total"`
+	Name               string       `json:"name"`
+	Statuses           []StatusView `json:"statuses"`
+	Total              SectionTotal `json:"total"`
+	Min                int          `json:"min,omitempty"`
+	Max                int          `json:"max,omitempty"`
+	LimitSkipsSubtasks bool         `json:"limit_skips_subtasks,omitempty"`
 }
 
 // SprintView is a sprint of a board and the total of the board's rows in
@@ -398,7 +403,7 @@ func boardViewOf(m store.MirrorStructure, counts store.MirrorSectionCounts, name
 		v.Estimate.Choices = append(v.Estimate.Choices, EstimateChoiceView(ch))
 	}
 	for i, col := range st.Columns {
-		cv := ColumnView{Name: col.Name, Statuses: []StatusView{}, Total: totalOf(counts.Columns[i])}
+		cv := ColumnView{Name: col.Name, Statuses: []StatusView{}, Total: totalOf(counts.Columns[i]), Min: col.Min, Max: col.Max, LimitSkipsSubtasks: col.LimitSkipsSubtasks}
 		for _, id := range col.Statuses {
 			cv.Statuses = append(cv.Statuses, names.status(string(id)))
 		}

@@ -187,6 +187,35 @@ func TestATicketNamesItsSprints(t *testing.T) {
 	}
 }
 
+// A ticket's rows say whether their board plans sprints, and its sprint
+// choices are that board's active and future sprints with the board a
+// move names; a ticket on no board has none.
+func TestATicketOffersItsBoardsOpenSprints(t *testing.T) {
+	t.Parallel()
+	m := newMirrorFixture(t)
+	m.seedBoard(t)
+	c := seededCard()
+	m.p.detail = func(id tracker.IssueID) (tracker.Detail, error) { return detailOfCard(c), nil }
+	v, _, err := m.svc.IssueDetail(t.Context(), m.conn.ID, "10001", Interactive)
+	if err != nil || len(v.Rows) != 1 || !v.Rows[0].PlansSprints {
+		t.Fatalf("rows %+v, %v; want one on a board that plans sprints", v.Rows, err)
+	}
+	got, err := m.svc.SprintChoices(m.conn.ID, "10001")
+	want := []SprintChoiceView{
+		{Board: v.Rows[0].Board, ID: "1", Name: "Sprint 1", State: "active"},
+		{Board: v.Rows[0].Board, ID: "2", Name: "Sprint 2", State: "future"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("choices %+v, %v; want %+v", got, err, want)
+	}
+	if got, err := m.svc.SprintChoices(m.conn.ID, "10009"); err != nil || len(got) != 0 {
+		t.Fatalf("a ticket on no board: choices %+v, %v", got, err)
+	}
+	if _, err := m.svc.SprintChoices(m.conn.ID, ""); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("no issue named: %v", err)
+	}
+}
+
 // On a tracker whose update time does not move with its detail (Linear: a
 // comment leaves it), every open reads the detail: a comment added since
 // the last open shows though the card did not move, and an identical

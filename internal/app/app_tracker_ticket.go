@@ -300,6 +300,21 @@ func (a *App) TrackerChoices(ctx context.Context, connectionID string, scope tra
 	})
 }
 
+// TrackerSprintChoices lists the active and future sprints the ticket
+// can be moved to, each with the board a move to it names, as this
+// computer's copy of those boards holds them.
+//
+//ao:scope tracker:read
+//ao:route home
+func (a *App) TrackerSprintChoices(ctx context.Context, connectionID, issue string) ([]trackerapp.SprintChoiceView, error) {
+	svc, err := a.trackerService()
+	if err != nil {
+		return nil, err
+	}
+	out, err := svc.SprintChoices(connectionID, tracker.IssueID(issue))
+	return out, trackerError(err)
+}
+
 // TrackerLinkTypes lists the tracker's link types.
 //
 //ao:scope tracker:read

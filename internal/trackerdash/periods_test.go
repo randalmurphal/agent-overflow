@@ -20,7 +20,7 @@ func TestSprintRangesFollowCompletion(t *testing.T) {
 		{id: "d", name: "D", state: "active", startAt: 290, position: 5},
 		{id: "e", name: "E", state: "future", position: 6},
 	}
-	sp, err := resolveSpan(RangeSprints3, true, sprints, time.UnixMilli(400), time.UTC)
+	sp, err := resolveSpan(RangeSprints3, planning{sprints: true}, sprints, time.UnixMilli(400), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestSprintRangesFollowCompletion(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"A", "B", "C"}) || sp.periods[0].from != 10 || sp.periods[1].from != 100 || sp.periods[2].to != 300 || sp.previousGap == "" {
 		t.Fatalf("last 3 = %+v, previous gap %v", sp.periods, sp.previousGap)
 	}
-	sp, err = resolveSpan(RangeThisSprint, true, sprints, time.UnixMilli(400), time.UTC)
+	sp, err = resolveSpan(RangeThisSprint, planning{sprints: true}, sprints, time.UnixMilli(400), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,10 +39,10 @@ func TestSprintRangesFollowCompletion(t *testing.T) {
 		len(sp.previous) != 1 || sp.previous[0].label != "C" || sp.previousGap != "" {
 		t.Fatalf("this sprint = %+v against %+v", sp.periods, sp.previous)
 	}
-	if _, err := resolveSpan(RangeWeeks4, true, sprints, time.UnixMilli(400), time.UTC); err == nil {
+	if _, err := resolveSpan(RangeWeeks4, planning{sprints: true}, sprints, time.UnixMilli(400), time.UTC); err == nil {
 		t.Fatal("a sprint board counted by week")
 	}
-	sp, err = resolveSpan(RangeThisSprint, true, sprints[:3], time.UnixMilli(400), time.UTC)
+	sp, err = resolveSpan(RangeThisSprint, planning{sprints: true}, sprints[:3], time.UnixMilli(400), time.UTC)
 	if err != nil || len(sp.periods) != 0 || sp.note == "" {
 		t.Fatalf("this sprint with none active = %+v, %v; want a note", sp, err)
 	}

@@ -61,7 +61,7 @@
   //    `restorePickerFocus` decides where focus should GO on a close,
   //    gated by the close reason.
 
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
   import { viewportSize } from '../../utils/viewportSize';
   import {
@@ -579,6 +579,37 @@
     // viewport to it.
     if (focusInside) restoreFocusTo?.focus({ preventScroll: true });
     focusInside = false;
+  });
+
+  // Content names the field the keyboard starts in with `data-autofocus`,
+  // the marker Modal's focus trap reads. A field cannot take focus while
+  // the floating element is hidden, and content loaded on demand arrives
+  // after the first position, so the field is focused once the element is
+  // positioned and holds one. Focus already inside (a Menu's first row)
+  // stays where it is, and the first focus that lands ends the watch.
+  $effect(() => {
+    if (!open || !takesKeyboard || !floatingEl || resolvedPlacement === null) return;
+    const floating = floatingEl;
+    const take = (): boolean => {
+      if (floating.contains(document.activeElement)) return true;
+      const field = floating.querySelector<HTMLElement>('[data-autofocus]');
+      if (!field) return false;
+      field.focus({ preventScroll: true });
+      return floating.contains(document.activeElement);
+    };
+    const observer = new MutationObserver(() => {
+      if (take()) observer.disconnect();
+    });
+    // After the tick, so the style that shows the element has landed.
+    let live = true;
+    void tick().then(() => {
+      if (!live || take()) return;
+      observer.observe(floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
   });
 
   // If the `anchor` prop changes while open (e.g. parent re-creates the

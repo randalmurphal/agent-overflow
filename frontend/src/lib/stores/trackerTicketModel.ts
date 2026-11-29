@@ -23,8 +23,10 @@ import type {
   PokerVoteView,
   Setup,
   SitePins,
+  SprintChoiceView,
   TicketRowView,
   TicketSprintView,
+  WebLinkView,
 } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 
 /** Comments shown on open, and how many more each press of the control
@@ -102,6 +104,40 @@ export function linkGroups(links: readonly LinkView[]): readonly { readonly rela
     else groups.set(l.relation, [l]);
   }
   return [...groups].map(([relation, of]) => ({ relation, links: of }));
+}
+
+/** A page outside the tracker as the ticket lists it: `href` only for an
+ * http or https address, the one kind a row opens; `host` beside a title
+ * that does not already say where the page is. */
+export interface WebLinkRow {
+  readonly id: string;
+  readonly title: string;
+  readonly href: string | null;
+  readonly host: string;
+}
+
+/** The ticket's web links as rows, in the tracker's order. A link with no
+ * title is named by its address. */
+export function webLinkRows(links: readonly WebLinkView[]): readonly WebLinkRow[] {
+  return links.map((l) => {
+    const page = webPage(l.url);
+    const title = l.title.trim() || l.url;
+    const host = page?.host ?? '';
+    return { id: l.id, title, href: page?.href ?? null, host: title.includes(host) ? '' : host };
+  });
+}
+
+/** An http or https address with a host, the test `fieldLink` makes of a
+ * field's text, or null. */
+function webPage(raw: string): URL | null {
+  const value = raw.trim();
+  if (!WEB_ADDRESS.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.host ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One way the ticket can relate to another: a link type's phrase from
@@ -304,19 +340,59 @@ export function fieldText(value: FieldValueView): string {
   }
 }
 
+/** A field's value as its row shows it: `fieldText`, with a day as the
+ * reader's locale writes one (an editor types the day as `fieldText`
+ * gives it). */
+export function fieldShown(value: FieldValueView): string {
+  return value.kind === 'date' ? (value.dates ?? []).map(shownDay).join(', ') : fieldText(value);
+}
+
+function dayOf(day: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+function shownDay(day: string): string {
+  return dayOf(day)?.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) ?? day;
+}
+
+/** An http or https address and nothing else. */
+const WEB_ADDRESS = /^https?:\/\/[^\s/]\S*$/;
+
+/** The web address a field's value is, when it is one address and
+ * nothing else: its row links it. */
+export function fieldLink(value: FieldValueView): string | null {
+  if (value.kind !== 'text' && value.kind !== 'read_only') return null;
+  const texts = value.texts ?? [];
+  return texts.length === 1 && WEB_ADDRESS.test(texts[0]) ? texts[0] : null;
+}
+
+/** The due date fields: Jira's and Linear's. */
+const DUE_FIELDS: ReadonlySet<string> = new Set(['duedate', 'dueDate']);
+
+/** Whether field `id` is a due date whose day is before `now`'s. The
+ * ticket says so while it is not done. */
+export function pastDue(id: string, value: FieldValueView, now: Date): boolean {
+  if (!DUE_FIELDS.has(id) || value.kind !== 'date') return false;
+  const due = dayOf(value.dates?.[0] ?? '');
+  return due !== null && due.getTime() < new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
 /** The moves a ticket's status list offers, each named for where it
  * goes. Two moves into one status, and a move that stays in the ticket's
  * status, cannot be told apart by that name, so they are named for the
  * move itself with where it goes beneath. Any other move whose own name
- * differs carries it beneath. */
-export function moveItems(moves: readonly MoveView[], current: string): { id: string; name: string; description?: string }[] {
+ * differs carries it beneath. Each carries the mark of the status it
+ * goes to, in the group `group` puts that status in. */
+export function moveItems(moves: readonly MoveView[], current: string, group: (status: MoveView['to']) => string | undefined): { id: string; name: string; description?: string; status: { group: string | undefined } }[] {
   const into = new Map<string, number>();
   for (const m of moves) into.set(m.to.id, (into.get(m.to.id) ?? 0) + 1);
   return moves.map((m) => {
     const to = m.to.name || m.name;
-    if (m.to.id === current) return { id: m.id, name: m.name || to, description: `Stays in ${to}` };
-    if (m.name && m.name !== to && (into.get(m.to.id) ?? 0) > 1) return { id: m.id, name: m.name, description: `To ${to}` };
-    return { id: m.id, name: to, description: m.name && m.name !== to ? m.name : undefined };
+    const status = { group: group(m.to) };
+    if (m.to.id === current) return { id: m.id, name: m.name || to, description: `Stays in ${to}`, status };
+    if (m.name && m.name !== to && (into.get(m.to.id) ?? 0) > 1) return { id: m.id, name: m.name, description: `To ${to}`, status };
+    return { id: m.id, name: to, description: m.name && m.name !== to ? m.name : undefined, status };
   });
 }
 
@@ -331,6 +407,25 @@ export function ticketRow(rows: readonly TicketRowView[] | null | undefined, boa
   const opened = rows.find((r) => r.board === board);
   if (opened && estimates(opened)) return opened;
   return rows.find(estimates) ?? rows[0];
+}
+
+/** Whether a board the ticket is on plans sprints: its Sprint field then
+ * shows with none set and takes a pick. */
+export function plansSprints(rows: readonly TicketRowView[]): boolean {
+  return rows.some((r) => r.plans_sprints);
+}
+
+/** The open sprints the ticket is in: what its Sprint picker checks. */
+export function openSprints(sprints: readonly TicketSprintView[]): ReadonlySet<string> {
+  return new Set(sprints.filter((sp) => sp.state === 'active' || sp.state === 'future').map((sp) => sp.id));
+}
+
+/** The board a move of the ticket out of its sprint names: the board of
+ * the open sprint it is in, as `choices` lists it; null when it is in
+ * none of them, so there is nothing to leave. */
+export function backlogBoard(sprints: readonly TicketSprintView[], choices: readonly SprintChoiceView[]): string | null {
+  const within = openSprints(sprints);
+  return choices.find((c) => within.has(c.id))?.board ?? null;
 }
 
 /** The ticket's sprints as its Sprint field says them: each by name, in

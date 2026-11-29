@@ -4,6 +4,9 @@
     readonly id: string;
     readonly name: string;
     readonly description?: string;
+    /** A status the item names: it shows the mark of this group
+     * (`stores/statusMarkGroup.ts#markGroup`). */
+    readonly status?: { readonly group: string | undefined };
   }
 
   /** What a picker's read answered: the values, and whether the tracker
@@ -35,13 +38,22 @@
   // never that nothing matches. A search's answer or failure lands only
   // while the box holds the text it was asked for; the opening read's
   // lands while the list is open.
+  //
+  // Keyboard. The find field holds the keyboard from the opening, so
+  // typing narrows the list at once: Down moves into the rows, and Enter
+  // picks the first row the typed text leaves. Under compact the rows hold
+  // it instead, so opening a list does not raise the on-screen keyboard.
   import { untrack } from 'svelte';
   import Menu from '../primitives/Menu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
+  import StatusMark from './StatusMark.svelte';
   import Popover from '../primitives/Popover.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { errString } from '../../utils/errors';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { isImeComposingEvent } from '../../utils/imeComposition';
+  import { isLocalEnter } from '../../utils/localEnter';
 
   interface Props {
     anchor: HTMLElement | undefined;
@@ -63,9 +75,12 @@
      * is outside the dialog's focus trap, so Tab closes it and focus goes
      * back to this control (Popover's `claimTab`). */
     dialogTrigger?: HTMLElement;
+    /** Where the list opens from its control: at its start, or at its end
+     * for a control that ends its row. */
+    placement?: 'bottom-start' | 'bottom-end';
   }
 
-  let { anchor, open, label, load, checked, clearLabel, multi = false, onPick, onClose, dialogTrigger }: Props = $props();
+  let { anchor, open, label, load, checked, clearLabel, multi = false, onPick, onClose, dialogTrigger, placement = 'bottom-start' }: Props = $props();
 
   const PAUSE_MS = 250;
 
@@ -156,9 +171,25 @@
     onPick(item);
     if (!multi) close();
   }
+
+  let menu: Menu | undefined = $state();
+  const typing = $derived(!isCompactLayout());
+
+  function onFindKeydown(event: KeyboardEvent): void {
+    if (isImeComposingEvent(event)) return;
+    if (event.key === 'ArrowDown') {
+      if (menu?.focusFirst()) event.preventDefault();
+      return;
+    }
+    // The first row is the answer only once the text in the box chose it.
+    if (!isLocalEnter(event) || !query || !answer) return;
+    event.preventDefault();
+    const top = shown[0];
+    if (top) pick(top);
+  }
 </script>
 
-<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
+<Popover {anchor} {open} onClose={close} {placement} ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
   <div class="flex max-h-80 w-64 flex-col">
     <input
       class="m-1.5 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
@@ -167,15 +198,18 @@
       data-testid="ticket-picker-find"
       bind:value={text}
       oninput={onInput}
+      onkeydown={onFindKeydown}
+      data-autofocus={typing ? '' : undefined}
     />
     <div class="min-h-0 overflow-y-auto">
-      <Menu ariaLabel={label} onClose={close} minWidthClass="min-w-0" embedded>
+      <Menu bind:this={menu} ariaLabel={label} onClose={close} minWidthClass="min-w-0" embedded takeFocus={!typing}>
         {#if clearLabel}
           <MenuItem label={clearLabel} checked={checked.size === 0} onSelect={() => pick(null)} testId="ticket-picker-clear" />
         {/if}
         {#each shown as item (item.id)}
           {@const last = multi && !clearLabel && checked.size === 1 && checked.has(item.id)}
-          <MenuItem label={item.name} description={item.description} checked={checked.has(item.id)} checkbox={multi} disabled={last} title={last ? 'The field must hold a value' : undefined} onSelect={() => pick(item)} testId="ticket-picker-item" />
+          {#snippet mark()}<StatusMark group={item.status?.group} />{/snippet}
+          <MenuItem label={item.name} description={item.description} checked={checked.has(item.id)} checkbox={multi} disabled={last} title={last ? 'The field must hold a value' : undefined} onSelect={() => pick(item)} icon={item.status ? mark : undefined} testId="ticket-picker-item" />
         {/each}
       </Menu>
       {#each answer?.failed ?? [] as sentence, i (i)}

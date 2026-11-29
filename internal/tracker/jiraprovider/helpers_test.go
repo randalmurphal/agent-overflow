@@ -60,6 +60,8 @@ const fieldsJSON = `[
 {"id":"description","name":"Description","schema":{"type":"string","system":"description"}},
 {"id":"duedate","name":"Due date","schema":{"type":"date","system":"duedate"}},
 {"id":"components","name":"Components","schema":{"type":"array","items":"component","system":"components"}},
+{"id":"issuelinks","name":"Linked Issues","schema":{"type":"array","items":"issuelinks","system":"issuelinks"}},
+{"id":"subtasks","name":"Sub-tasks","schema":{"type":"array","items":"issuelinks","system":"subtasks"}},
 {"id":"timeoriginalestimate","name":"Original estimate","schema":{"type":"number","system":"timeoriginalestimate"}},
 {"id":"statusCategory","name":"Status category","schema":{"type":"statusCategory","system":"statusCategory"}},
 {"id":"progress","name":"Progress","schema":{"type":"progress","system":"progress"}},

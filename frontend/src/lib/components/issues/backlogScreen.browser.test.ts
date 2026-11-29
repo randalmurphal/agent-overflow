@@ -17,6 +17,7 @@ import BacklogScreen from './BacklogScreen.svelte';
 import BoardScreen from './BoardScreen.svelte';
 import type { BoardPatch, BoardView, RowView, WriteView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { CardField } from '../../stores/issuesPane.svelte';
+import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { attachTrackerBoard, holdTrackerBoardPlan } from '../../stores/trackerBoard.svelte';
 import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -36,6 +37,7 @@ afterEach(() => {
     host.remove();
   }
   for (const release of releases.splice(0)) release();
+  setCompactLayoutForTest(false);
 });
 
 const REF = { backend: HOME_BACKEND, projectId: 'p1', connection: 'c1', board: '1' };
@@ -110,14 +112,17 @@ const COMMON = {
   onOpenCard: () => {}, onMoveWithFields: () => {}, ticketProject: () => null, onStartWork: () => {},
 };
 
-async function mountBacklog(kind = 'jira', view = backlogBoard()): Promise<{ host: HTMLElement; mountMs: number }> {
+async function mountBacklog(kind = 'jira', view = backlogBoard()): Promise<{ host: HTMLElement; mountMs: number; board: Awaited<ReturnType<typeof holdBoard>> }> {
   const held = await holdBoard(view, true);
   await waitFor(() => held.current!.held!.sections.length === 2, 'the backlog held');
   const host = hostEl();
   const t0 = performance.now();
   const app = mount(BacklogScreen, {
     target: host,
-    props: { ...COMMON, boardKey: held.key, boardRef: REF, get held() { return held.current!.held!; }, kind },
+    props: {
+      ...COMMON, boardKey: held.key, boardRef: REF, get held() { return held.current!.held!; }, kind,
+      get paging() { return held.current!.paging; }, get sectionErrors() { return held.current!.sectionErrors; },
+    },
   });
   flushSync();
   void host.offsetHeight;
@@ -126,7 +131,7 @@ async function mountBacklog(kind = 'jira', view = backlogBoard()): Promise<{ hos
   // The active sprint starts folded: unfold it.
   const head = host.querySelector<HTMLElement>('[data-testid="issues-backlog-section"][data-list="sprint:8"]')!;
   if (!head.hasAttribute('data-open')) head.querySelector<HTMLElement>('[data-testid="issues-backlog-fold"]')!.click();
-  return { host, mountMs };
+  return { host, mountMs, board: held };
 }
 
 async function mountBoard(): Promise<{ host: HTMLElement; mountMs: number }> {
@@ -362,11 +367,40 @@ describe('the Backlog screen over 2,000 rows', () => {
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the copy gone');
   });
 
+  it('lays a sprint\'s header out in two rows on a phone: its name with its numbers, then its dates with its actions', async () => {
+    setCompactLayoutForTest(true);
+    const dated = { ...backlogBoard(), sprints: [{ id: '8', name: 'Sprint 8', state: 'active', start: Date.now() - 86_400_000, end: Date.now() + 6 * 86_400_000, total: { rows: 3, estimate: 6 } }] } as unknown as BoardView;
+    const { host } = await mountBacklog('jira', dated);
+    host.style.width = '390px';
+    const head = host.querySelector<HTMLElement>('[data-testid="issues-backlog-section"][data-list="sprint:8"]')!;
+    await waitFor(() => head.querySelector('[data-testid="issues-backlog-sprint-controls"]') !== null, 'the actions');
+    const top = (testId: string) => Math.round(head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect().top);
+    const center = (testId: string) => { const r = head.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    expect(Math.abs(center('issues-backlog-fold') - center('issues-backlog-numbers'))).toBeLessThan(2);
+    expect(top('issues-backlog-sprint-controls')).toBeGreaterThan(top('issues-backlog-fold') + 20);
+    expect(Math.abs(center('issues-backlog-note') - center('issues-backlog-sprint-controls'))).toBeLessThan(2);
+    expect(head.getBoundingClientRect().height).toBeLessThan(110);
+    expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
+  });
+
+  it.each([['linear', 'Move to cycle…'], ['jira', 'Move to sprint…']])('names a move between sprints by what %s calls them', async (kind, label) => {
+    const { host } = await mountBacklog(kind);
+    await waitFor(() => rowEl(host, '0') !== null, 'the rows');
+    const r = rowEl(host, '0')!.getBoundingClientRect();
+    rowEl(host, '0')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 }));
+    await waitFor(() => document.querySelector('[data-testid="issues-card-menu-sprint"]') !== null || document.querySelector('[data-testid="action-menu-more"]') !== null, 'the menu');
+    document.querySelector<HTMLElement>('[data-testid="action-menu-more"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="issues-card-menu-sprint"]') !== null, 'the entry');
+    expect(document.querySelector('[data-testid="issues-card-menu-sprint"]')!.textContent!.trim()).toBe(label);
+  });
+
   it('on Linear, under the cycles notice, places a drop by the half of the row the pointer is in', async () => {
     const moved = setBindingMock('MoveTrackerIssuesToSprint', async () => ({ parts: [{ step: 'sprint', state: 'applied' }] }));
     const { host } = await mountBacklog('linear');
     expect(host.querySelector('[data-testid="issues-backlog-cycles"]')).not.toBeNull();
     await waitFor(() => rowEl(host, '5003') !== null && rowEl(host, '0') !== null, 'the rows');
+    // Linear has no issue types: a row draws no type mark.
+    expect(host.querySelector('[data-testid="issues-card-type"]')).toBeNull();
     // A drop at `dy` below the top of row 5002, which is `h` high.
     const dropAt = async (dy: (h: number) => number) => {
       const r = rowEl(host, '0')!.getBoundingClientRect();
@@ -554,5 +588,81 @@ describe('a Backlog section scrolled past its header', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the carry cancelled');
     await waitFor(() => bar() !== null, 'the bar back');
+  });
+});
+
+describe('a backlog read by the page', () => {
+  const PAGE = 100;
+  const TOTAL = 500;
+  /** The backlog holds its first 100 of 500 rows; each read answers the next 100. */
+  function pagedBoard(): BoardView {
+    const view = backlogBoard();
+    return {
+      ...view,
+      all: { rows: TOTAL + 3, estimate: 0 }, backlog: { rows: TOTAL, estimate: 0 },
+      sections: [view.sections![0], { section: { kind: 'backlog' }, rows: MANY.slice(0, PAGE), next: { after: String(PAGE) } }],
+    } as unknown as BoardView;
+  }
+  function answerPages(fail?: () => boolean) {
+    return setBindingMock('TrackerSectionRows', async (_id: string, section: unknown, cursor: { after: string }) => {
+      if (fail?.()) throw new Error('the read failed');
+      const from = Number(cursor.after);
+      const to = Math.min(from + PAGE, TOTAL);
+      return { section, rows: MANY.slice(from, to), next: to < TOTAL ? { after: String(to) } : null };
+    });
+  }
+  const scrollerOf = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="issues-backlog"]')!;
+  const places = (host: HTMLElement) => host.querySelectorAll('[data-testid="issues-backlog-unread"]').length;
+
+  it('is as long as the backlog is, and a jump to its end lands on its last rows with every page read', async () => {
+    const pages = answerPages();
+    const { host, board } = await mountBacklog('jira', pagedBoard());
+    await waitFor(() => rowEl(host, '0') !== null, 'the first rows');
+    const scroller = scrollerOf(host);
+    // 500 rows of 37 px under two headers: the list is that long before any page is read.
+    const whole = scroller.scrollHeight;
+    expect(whole).toBeGreaterThan(TOTAL * 37);
+    expect(pages).not.toHaveBeenCalled();
+
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event('scroll'));
+    await waitFor(() => rowEl(host, String(TOTAL - 1)) !== null && places(host) === 0, 'the last row read and drawn');
+    expect(pages).toHaveBeenCalledTimes(4);
+    expect(board.current!.held!.sections[1].rows).toHaveLength(TOTAL);
+    // The end stayed the end: the last row is in view and the list kept its length.
+    const last = rowEl(host, String(TOTAL - 1))!.getBoundingClientRect();
+    expect(last.bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().bottom);
+    expect(Math.abs(scroller.scrollHeight - whole)).toBeLessThan(TOTAL);
+  });
+
+  it('reads on to a jump into the middle and no further', async () => {
+    const pages = answerPages();
+    const { host, board } = await mountBacklog('jira', pagedBoard());
+    await waitFor(() => rowEl(host, '0') !== null, 'the first rows');
+    const scroller = scrollerOf(host);
+    // Row 250 at the top.
+    scroller.scrollTop = 250 * 37;
+    scroller.dispatchEvent(new Event('scroll'));
+    await waitFor(() => rowEl(host, '250') !== null && places(host) === 0, 'rows under the viewport');
+    // Nothing more is read once the viewport holds rows.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const held = board.current!.held!.sections[1].rows.length;
+    expect(held).toBeGreaterThanOrEqual(300);
+    expect(held).toBeLessThan(TOTAL);
+    expect(pages.mock.calls.length).toBe(held / PAGE - 1);
+    const top = [...host.querySelectorAll<HTMLElement>('[data-testid="issues-backlog-row"]')].find((el) => el.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)!;
+    expect(Math.abs(Number(top.dataset.issue) - 250)).toBeLessThan(15);
+  });
+
+  it('holds no places after a page fails, and says so at the foot', async () => {
+    answerPages(() => true);
+    const { host, board } = await mountBacklog('jira', pagedBoard());
+    await waitFor(() => rowEl(host, '0') !== null, 'the first rows');
+    const scroller = scrollerOf(host);
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event('scroll'));
+    await waitFor(() => board.current!.sectionErrors.size === 1, 'the failed read');
+    await waitFor(() => places(host) === 0 && host.querySelector('[data-testid="issues-backlog-foot-note"]') !== null, 'the foot saying so');
+    expect(host.querySelector('[data-testid="issues-backlog-foot-note"]')!.textContent).toBe('Could not read more of this section.');
   });
 });

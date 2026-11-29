@@ -35,7 +35,7 @@ test('a token moved over the checked one, with an older time, is not signed in',
   const row = page.locator('li[data-kind="jira"]');
   await expect(row.getByTestId('tracker-connection-status')).toHaveText('Check needed');
   await expect(row.getByTestId('tracker-connection-detail')).toHaveText(
-    'It was last checked as User 1 (user1@example.com). Check the connection to confirm the token in the key file.',
+    'It was last checked as User 1. Check the connection to confirm the token in the key file.',
   );
   await expect(row.getByTestId('tracker-connection-setup')).toBeVisible();
 });

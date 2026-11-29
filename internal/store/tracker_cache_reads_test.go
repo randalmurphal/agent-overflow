@@ -376,10 +376,11 @@ func TestListMirrorTicketRows(t *testing.T) {
 	writeMirrorBoard(t, s, root, "12", []MirrorRow{webRow("10001", 5, "a")})
 	listMirrorBoards(t, s, defaultTestProjectID, jira.ID, "10", "11")
 	rows, err := s.ListMirrorTicketRows(root, []string{"10002", "10001", "10009"})
+	data := webStructure().Board.Data
 	want := []MirrorTicketRow{
-		{IssueID: "10001", BoardID: "10", Estimate: &five, EstimateUnit: MirrorEstimatePoints, EstimateField: "customfield_10016"},
-		{IssueID: "10001", BoardID: "11", EstimateUnit: MirrorEstimatePoints},
-		{IssueID: "10002", BoardID: "10", EstimateUnit: MirrorEstimatePoints, EstimateField: "customfield_10016"},
+		{IssueID: "10001", BoardID: "10", Estimate: &five, EstimateUnit: MirrorEstimatePoints, EstimateField: "customfield_10016", PlansSprints: true, BoardData: data},
+		{IssueID: "10001", BoardID: "11", EstimateUnit: MirrorEstimatePoints, PlansSprints: true, BoardData: data},
+		{IssueID: "10002", BoardID: "10", EstimateUnit: MirrorEstimatePoints, EstimateField: "customfield_10016", PlansSprints: true, BoardData: data},
 	}
 	if err != nil || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("rows = %+v, %v", rows, err)
@@ -423,6 +424,47 @@ func TestListMirrorSprintNames(t *testing.T) {
 	}
 	if _, err := s.ListMirrorSprintNames(root, []string{"10"}, make([]string, mirrorMaxLookup+1)); !errors.Is(err, ErrInvalidTrackerCache) {
 		t.Fatalf("a read of more sprints than a lookup takes: %v", err)
+	}
+}
+
+// An issue's open sprints are the active and future ones of each shown
+// board holding it, by board, the active first and then the board's
+// order; a closed sprint, a board that does not hold the issue and one no
+// project lists give none.
+func TestListMirrorOpenSprints(t *testing.T) {
+	t.Parallel()
+	s, jira, root := newMirror(t)
+	listMirrorBoards(t, s, defaultTestProjectID, jira.ID, "10", "11", "12", "13")
+	board := func(id string, holds bool, sprints ...MirrorSprint) {
+		st := webStructure()
+		st.Board.ID = id
+		st.Sprints = sprints
+		mustReplaceStructure(t, s, root, st, true)
+		if holds {
+			mustWriteRowPage(t, s, root, webPage(id, webRow("10001", 5, "a")), nil)
+		}
+	}
+	board("10", true,
+		MirrorSprint{ID: "22", OriginBoardID: "10", Name: "WEB Sprint 3", State: MirrorSprintFuture},
+		MirrorSprint{ID: "20", OriginBoardID: "10", Name: "WEB Sprint 1", State: MirrorSprintClosed, StartAt: 100, EndAt: 900, CompletedAt: 950},
+		MirrorSprint{ID: "23", OriginBoardID: "10", Name: "WEB Sprint 4", State: MirrorSprintFuture},
+		MirrorSprint{ID: "21", OriginBoardID: "10", Name: "WEB Sprint 2", State: MirrorSprintActive, StartAt: 1000, EndAt: 2000})
+	board("11", true, MirrorSprint{ID: "31", OriginBoardID: "11", Name: "APP Sprint 1", State: MirrorSprintActive, StartAt: 1000, EndAt: 2000})
+	board("12", false, MirrorSprint{ID: "41", OriginBoardID: "12", Name: "Other Sprint", State: MirrorSprintActive, StartAt: 1000, EndAt: 2000})
+	board("13", true, MirrorSprint{ID: "51", OriginBoardID: "13", Name: "Unlisted Sprint", State: MirrorSprintActive, StartAt: 1000, EndAt: 2000})
+	listMirrorBoards(t, s, defaultTestProjectID, jira.ID, "10", "11", "12")
+	got, err := s.ListMirrorOpenSprints(root, "10001")
+	want := []MirrorOpenSprint{
+		{BoardID: "10", SprintID: "21", Name: "WEB Sprint 2", State: MirrorSprintActive},
+		{BoardID: "10", SprintID: "22", Name: "WEB Sprint 3", State: MirrorSprintFuture},
+		{BoardID: "10", SprintID: "23", Name: "WEB Sprint 4", State: MirrorSprintFuture},
+		{BoardID: "11", SprintID: "31", Name: "APP Sprint 1", State: MirrorSprintActive},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("open sprints = %+v, %v\nwant %+v", got, err, want)
+	}
+	if got, err := s.ListMirrorOpenSprints(root, "10002"); err != nil || len(got) != 0 {
+		t.Fatalf("an issue no board holds: %+v, %v", got, err)
 	}
 }
 

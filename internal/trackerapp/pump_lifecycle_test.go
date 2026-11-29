@@ -262,7 +262,7 @@ func TestAnOpenTicketShowsItsEstimatesPerBoard(t *testing.T) {
 		}
 		return v.Detail.Rows
 	}
-	if got := rows(); !reflect.DeepEqual(got, []TicketRowView{{Board: string(testBoard), Estimate: &three, Unit: "points"}}) {
+	if got := rows(); !reflect.DeepEqual(got, []TicketRowView{{Board: string(testBoard), Estimate: &three, Unit: "points", PlansSprints: true}}) {
 		t.Fatalf("the ticket's rows %+v", got)
 	}
 	reads := m.p.count("Details")
@@ -321,7 +321,7 @@ func TestAnOpenTicketShowsTheEstimateItsReadFound(t *testing.T) {
 				}
 				return v.Detail.Rows
 			}
-			if got := rows(); !reflect.DeepEqual(got, []TicketRowView{{Board: string(testBoard), Estimate: c.want, Unit: "points"}}) {
+			if got := rows(); !reflect.DeepEqual(got, []TicketRowView{{Board: string(testBoard), Estimate: c.want, Unit: "points", PlansSprints: true}}) {
 				t.Fatalf("the ticket's rows %+v; want the estimate %v", got, describeNumber(c.want))
 			}
 			newer := card("10001", 1_799_000_060_000)

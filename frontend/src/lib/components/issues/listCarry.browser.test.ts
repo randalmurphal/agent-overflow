@@ -14,6 +14,7 @@ import BoardScreen from './BoardScreen.svelte';
 import type { BoardView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { CardField } from '../../stores/issuesPane.svelte';
 import { attachTrackerBoard } from '../../stores/trackerBoard.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
@@ -202,6 +203,8 @@ describe('carrying a Board card', () => {
     pointer('pointerup', window, done.left + done.width / 2, done.top + 200);
     await frames(2);
     expect(document.querySelectorAll('[data-testid="issues-card-carried"]')).toHaveLength(1);
+    // The note went with the carry, so the drop says why nothing moved.
+    await waitFor(() => getToasts().some((t) => t.message === 'No move of WEB-5003 reaches Done.'), 'the refused drop said');
     // Another card picked up while that copy is on its way stays carried
     // after the copy lands.
     await pickUp('5001');

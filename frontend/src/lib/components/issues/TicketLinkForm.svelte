@@ -114,6 +114,7 @@
       class="shrink-0 text-xs text-accent hover:underline disabled:opacity-60"
       disabled={pending}
       bind:this={findAnchor}
+      data-autofocus
       data-testid="ticket-link-form-find"
       onclick={() => { finding = true; }}
     >{other ? 'Another ticket' : 'Pick a ticket'}</button>
@@ -130,7 +131,7 @@
   {/if}
   <TicketWriteNote ticketKey={ctx.key} target="new-link" fieldName={(id) => id} />
   <div class="flex items-center gap-1.5">
-    <Button type="submit" size="sm" variant="primary" disabled={pending || !relation} testId="ticket-link-form-save">{pending ? 'Linking…' : 'Link'}</Button>
+    <Button type="submit" size="sm" variant="primary" disabled={pending || !relation || !other} testId="ticket-link-form-save">{pending ? 'Linking…' : 'Link'}</Button>
     <Button size="sm" variant="ghost" testId="ticket-link-form-cancel" onclick={onDone}>Cancel</Button>
   </div>
 </form>

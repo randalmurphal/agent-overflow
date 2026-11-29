@@ -130,7 +130,8 @@ board methods, events and the patch read in
   first two also for Settings' Credit group's support types), read
   on a person's act and read again by one once it is older than
   `FORM_READ_AGE_MS`, after the screen's Refresh, or after its computer
-  connects again. New
+  connects again. The sprints a ticket can move to (`sprintChoices`) are
+  read each time its Sprint field's list opens and held nowhere. New
   ticket's draft, one per section, is held by the Backlog screen
   (`BacklogScreen.svelte` `createDrafts`), so it outlives the form.
 - `stores/trackerSetup.svelte.ts` holds a project's tracker setup, its
@@ -147,7 +148,9 @@ board methods, events and the patch read in
   history windows, the rail's order and the sections' by the project's
   pins (`railFields`, `ticketSections`, `withTicketPin`), the side a new link sends, a poker
   round's result, the attachment a file in the text names, the board
-  row a ticket shows its points from and how its sprints are named.
+  row a ticket shows its points from, how its sprints are named, which of
+  them are open and the board a move to the backlog names, and its web
+  links as rows (`webLinkRows`, the one rule for which address opens).
 - `stores/trackerWriteOutcome.ts` is what a tracker write's answer means
   for the person (`writeOutcome`, worded per subject), the one runner
   of a write (`sendWrite`) and the loss consent rule (`LossConsent`,

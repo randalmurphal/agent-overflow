@@ -19,6 +19,8 @@
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import TimeDraftApprove from './TimeDraftApprove.svelte';
   import TimeDraftDiscard from './TimeDraftDiscard.svelte';
   import TimeDraftEntry from './TimeDraftEntry.svelte';
@@ -66,6 +68,10 @@
   const callScope = $derived(`call:${thread}:${call}`);
 
   let editing = $state.raw<{ readonly anchor: HTMLElement; readonly entry: TimeEntryView } | null>(null);
+  function closeEdit(anchor: HTMLElement, reason?: PopoverCloseReason): void {
+    editing = null;
+    restorePickerFocus(reason, { triggerEl: anchor });
+  }
   const editingNow = $derived.by(() => {
     const opened = editing?.entry;
     if (!opened) return null;
@@ -165,8 +171,8 @@
   {@const opened = editing}
   <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
   {#key opened}
-    <Popover anchor={opened.anchor} open={true} role="dialog" ariaLabel="Drafted time" onClose={() => { editing = null; }} panel>
-      <TimeDraftForm {ctx} entry={editingNow} onDone={() => { editing = null; }} />
+    <Popover anchor={opened.anchor} open={true} role="dialog" ariaLabel="Drafted time" onClose={(reason) => closeEdit(opened.anchor, reason)} panel>
+      <TimeDraftForm {ctx} entry={editingNow} onDone={() => closeEdit(opened.anchor)} />
     </Popover>
   {/key}
 {/if}

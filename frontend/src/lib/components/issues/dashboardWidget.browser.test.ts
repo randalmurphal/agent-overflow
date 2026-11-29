@@ -57,4 +57,46 @@ describe('a dashboard widget\'s box', () => {
     expect(long.height).toBeLessThan(480);
     expect(short.height, 'the widget beside it ends on the same line').toBeCloseTo(long.height, 0);
   });
+
+  it('gives a chart of periods the height its tile has left over, and its own height in a tile of its own', async () => {
+    const buckets = [1, 2, 3].map((n) => ({ key: `sprint:${n}`, label: `Sprint ${n}`, cells: [{ v: n * 3 }], total: { v: n * 3 } }));
+    const chart = (target: HTMLElement) => widget(target, { id: 'done', title: 'Finished per sprint', form: 'bars', bucket: 'sprint', unit: 'estimate' }, { id: 'done', series: [''], buckets });
+    const tall = document.createElement('div');
+    tall.style.cssText = 'width: 440px; height: 420px;';
+    const own = document.createElement('div');
+    own.style.cssText = 'width: 440px;';
+    document.body.append(tall, own);
+    chart(tall);
+    chart(own);
+    await raf();
+    await raf();
+    const plot = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="dashboard-plot"]')!;
+    const tile = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="dashboard-widget"]')!.getBoundingClientRect();
+    expect(tile(tall).height).toBe(420);
+    expect(plot(tall).clientHeight).toBeGreaterThan(300);
+    expect(plot(tall).querySelector('svg')!.getAttribute('height')).toBe(String(plot(tall).clientHeight));
+    expect(plot(tall).getBoundingClientRect().bottom).toBeLessThanOrEqual(tile(tall).bottom);
+    expect(plot(own).clientHeight).toBe(168);
+  });
+
+  it('gives each row of a chart of names its whole total on one line, inside the tile, and a long name its room', async () => {
+    const names = ['Checkout and payments rework for the web', 'Search', 'Mobile'];
+    const buckets = names.map((label, i) => ({ key: `epic:${i}`, label, cells: [{ v: 54 - i * 20 }], total: { v: 54 - i * 20 } }));
+    const host = document.createElement('div');
+    host.style.cssText = 'width: 640px;';
+    document.body.append(host);
+    widget(host, { id: 'epics', title: 'Open work by epic', form: 'bars', bucket: 'epic', unit: 'estimate' }, { id: 'epics', series: [''], buckets });
+    await raf();
+    await raf();
+    const box = host.querySelector<HTMLElement>('[data-testid="dashboard-bars"]')!.getBoundingClientRect();
+    const totals = [...host.querySelectorAll<HTMLElement>('[data-testid="dashboard-bar-total"]')];
+    expect(totals.map((t) => t.textContent)).toEqual(['54 points', '34 points', '14 points']);
+    for (const t of totals) {
+      expect(t.scrollWidth, 'the total is not cut').toBeLessThanOrEqual(t.clientWidth);
+      expect(t.getBoundingClientRect().height, 'on one line').toBeLessThan(20);
+      expect(t.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 0.5);
+    }
+    const label = host.querySelector<HTMLElement>('[data-testid="dashboard-bar-label"]')!;
+    expect(label.scrollWidth, 'the long name is whole').toBeLessThanOrEqual(label.clientWidth);
+  });
 });

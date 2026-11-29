@@ -9,10 +9,11 @@ import { mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
 import BoardScreen from './BoardScreen.svelte';
-import type { BoardView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+import type { BoardPatch, BoardView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { CardField } from '../../stores/issuesPane.svelte';
 import type { CardFilter } from '../../stores/trackerBoardModel';
 import { attachTrackerBoard } from '../../stores/trackerBoard.svelte';
+import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -38,7 +39,11 @@ const COLUMNS = 7;
 function row(i: number, column: number, title: string): RowView {
   return {
     order: `k${String(i).padStart(5, '0')}`,
-    card: { id: String(i), key: `WEB-${i}`, title, status: { id: `s${column}`, name: `Status ${column}` }, created: 0, updated: 0 },
+    card: {
+      id: String(i), key: `WEB-${i}`, title, status: { id: `s${column}`, name: `Status ${column}` }, created: 0, updated: 0,
+      // The first card names its epic and a label, which a search finds too.
+      ...(i === 1 ? { parent: { id: '100', key: 'WEB-100', title: 'Checkout' }, labels: [{ id: 'l1', name: 'billing' }] } : {}),
+    },
   } as RowView;
 }
 
@@ -109,8 +114,33 @@ describe('a filtered board', () => {
     expect(columns.querySelector('[data-testid="issues-card-title"]')!.textContent).toBe('near');
     filter(['web-1']);
     await waitFor(() => marks().join() === 'WEB-1', 'the key marked');
+    // A card found by its epic or a label marks the word there.
+    filter(['checkout']);
+    await waitFor(() => marks().join() === 'Checkout', 'the epic marked');
+    expect(columns.querySelector('[data-testid="issues-card-parent"] [data-testid="issues-match"]')).not.toBeNull();
+    filter(['billing']);
+    await waitFor(() => marks().join() === 'billing', 'the label marked');
+    expect(columns.querySelector('[data-testid="issues-card-labels"] [data-testid="issues-match"]')).not.toBeNull();
     filter([]);
     await waitFor(() => marks().length === 0, 'the marks gone');
+  });
+
+  it('keeps a card\'s height when its time in its status arrives after the card', async () => {
+    const patches: ((p: BoardPatch) => void)[] = [];
+    setBindingMock('TrackerBoardPatch', () => new Promise<BoardPatch>((resolve) => { patches.push(resolve); }));
+    const { columns } = await mountBoard();
+    const card = () => columns.querySelector<HTMLElement>('[data-testid="issues-card"][data-issue="2"]')!;
+    expect(card().querySelector('[data-testid="issues-card-days"]')).toBeNull();
+    const before = card().getBoundingClientRect().height;
+    // The ticket's history is read: the board's next patch carries the time.
+    const timed = { ...row(2, 1, 'Issue 1') };
+    timed.card = { ...timed.card, status_since: Date.now() - 3.5 * 86_400_000 };
+    trackerBoardUpdated({ scope: { connection: 'c1', board: '1' }, seq: 11, changed: ['2'] }, HOME_BACKEND);
+    await waitFor(() => patches.length === 1, 'the patch read');
+    patches[0]({ lifetime: 1, revision: 2, sections: Array.from({ length: COLUMNS }, (_, c) => ({ rows: c === 1 ? [timed] : [] })) } as unknown as BoardPatch);
+    await waitFor(() => card().querySelector('[data-testid="issues-card-days"]') !== null, 'the time shown');
+    expect(card().querySelector('[data-testid="issues-card-days"]')!.textContent).toBe('3 days in Status 1');
+    expect(card().getBoundingClientRect().height).toBe(before);
   });
 
   it('moves nothing when a column in view holds a match', async () => {

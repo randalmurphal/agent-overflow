@@ -123,7 +123,7 @@
       <p class="text-xs text-fg-muted" data-testid="ticket-poker-reading">Reading the votes…</p>
     {/if}
   {:else}
-    <ul class="flex flex-col gap-0.5" data-testid="ticket-poker-votes">
+    <ul class="flex max-w-xs flex-col gap-0.5" data-testid="ticket-poker-votes">
       {#each view.votes ?? [] as v (v.voter.id)}
         <li class="flex items-center gap-2 text-sm" data-testid="ticket-poker-vote" data-mine={v.mine ? '' : undefined}>
           <span class="min-w-0 flex-1 truncate text-fg">{v.voter.name || 'Unknown user'}{v.mine ? ' (you)' : ''}</span>

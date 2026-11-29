@@ -81,8 +81,8 @@ func days(w WidgetValue) []string {
 // end of each working day, each ticket by its estimate then: done and
 // canceled work leaves it, added work joins it from its day, a removed
 // ticket leaves it, a ticket whose history is not read or whose status is
-// not known is listed and not counted, today is so far, and the days to
-// come have no value, the last one marked. On a board without estimates
+// not known is listed and not counted, the widget saying how many now,
+// today is so far, and the days to come have no value, the last one marked. On a board without estimates
 // it counts tickets. A day's point opens its tickets.
 func TestTheBurndownCountsTheOpenWorkOfEachDay(t *testing.T) {
 	t.Parallel()
@@ -100,6 +100,11 @@ func TestTheBurndownCountsTheOpenWorkOfEachDay(t *testing.T) {
 	}
 	if !strings.Contains(w.RangeWords, "WEB Sprint 9") {
 		t.Fatalf("How this is counted = %q; want the sprint named", w.RangeWords)
+	}
+	// The tile says what the line leaves out now, which a point says only
+	// under the pointer.
+	if w.NotCounted != 2 {
+		t.Fatalf("the burndown says %d not counted; want E and F, which today's point leaves out", w.NotCounted)
 	}
 	tickets := mustEvaluate(t, evaluator(), burnBoard("none").board(), Request{Dashboard: builtinSprintsID, TimeZone: "UTC"})
 	if got := days(widgetOf(t, tickets, "burndown"))[:3]; !reflect.DeepEqual(got, []string{"Start 6, 1 not counted", "Nov 23 4, 2 not counted", "Nov 24 4, 2 not counted"}) {
@@ -178,12 +183,12 @@ func TestSprintDaysFollowTheZoneAndTheEnd(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	// Ending on a Sunday: Friday is the last working day.
-	ps, _, note := sprintDays(sprint(utc(11, 23, 9), utc(11, 29, 12)), testNow, time.UTC)
+	ps, _, note := sprintDays(sprint(utc(11, 23, 9), utc(11, 29, 12)), testNow, time.UTC, planning{sprints: true})
 	if got := labels(ps); note != "" || got != "Start Nov 23 Nov 24 Nov 25 Nov 26 Nov 27|" {
 		t.Fatalf("days = %q, %q", got, note)
 	}
 	// Past its end: the days run to today, the end's day still the last.
-	ps, _, _ = sprintDays(sprint(utc(11, 16, 9), utc(11, 20, 17)), testNow, time.UTC)
+	ps, _, _ = sprintDays(sprint(utc(11, 16, 9), utc(11, 20, 17)), testNow, time.UTC, planning{sprints: true})
 	if got := labels(ps); got != "Start Nov 16 Nov 17 Nov 18 Nov 19 Nov 20| Nov 23 Nov 24 Nov 25" || !ps[len(ps)-1].partial {
 		t.Fatalf("days past the end = %q", got)
 	}
@@ -192,11 +197,11 @@ func TestSprintDaysFollowTheZoneAndTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, _, _ = sprintDays(sprint(utc(11, 23, 9), utc(11, 27, 2)), testNow, auckland)
+	ps, _, _ = sprintDays(sprint(utc(11, 23, 9), utc(11, 27, 2)), testNow, auckland, planning{sprints: true})
 	if got := labels(ps); got != "Start Nov 23 Nov 24 Nov 25 Nov 26 Nov 27|" || !ps[4].partial || !ps[5].future {
 		t.Fatalf("days in Auckland = %q", got)
 	}
-	if _, _, note := sprintDays(sprint(utc(1, 5, 9), utc(1, 16, 17)), testNow, time.UTC); !strings.Contains(note, "runs past 64 working days") {
+	if _, _, note := sprintDays(sprint(utc(1, 5, 9), utc(1, 16, 17)), testNow, time.UTC, planning{sprints: true}); !strings.Contains(note, "runs past 64 working days") {
 		t.Fatalf("a sprint far past its end: %q", note)
 	}
 }

@@ -74,6 +74,8 @@
   import TicketText from './TicketText.svelte';
   import TicketWork from './TicketWork.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
   import { setTicketWriteSurface } from './ticketWriteSurface';
@@ -87,6 +89,7 @@
     FieldEditInput,
     FieldValueView,
     FieldView,
+    SprintChoiceView,
   } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
   import {
@@ -115,9 +118,14 @@
     type TrackerTicketAttachment,
   } from '../../stores/trackerTicket.svelte';
   import {
-    fieldText,
+    backlogBoard,
+    fieldLink,
+    fieldShown,
+    pastDue,
     isFilled,
     moveItems,
+    openSprints,
+    plansSprints,
     pokerEstimateChoice,
     pokerResult,
     railFields,
@@ -136,6 +144,8 @@
     fieldChoices,
     fieldTarget,
     moveTicket,
+    moveTicketToSprint,
+    sprintChoices,
     openTicketMove,
     refreshFormReads,
     revealTicketPoker,
@@ -144,10 +154,17 @@
     type TicketWriteContext,
   } from '../../stores/trackerTicketWrites.svelte';
   import { copyToClipboard } from '../../utils/clipboard';
+  import { ticketLinkOf } from '../../utils/trackerTicketLink';
+  import { setTicketTextLink } from './ticketTextLink';
+  import { TrackerLookup } from '../../stores/bindings';
+  import { withBackendTarget } from '../../transport/backends';
   import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
   import { clipboardFiles, hasFilePayload } from '../../utils/filePayload';
   import { relativeTime } from '../../utils/format';
   import { trackerMediaReader, type TrackerAttachmentTicket } from '../../utils/trackerAttachments';
+
+  /** A person's own scroll or press in the content. */
+  const TAKES_SCROLL = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
   interface Props {
     attachment: TrackerTicketAttachment;
@@ -191,12 +208,46 @@
     /** Opens another issue of the connection from this ticket: here, or in
      * a pane of its own. */
     onOpenIssue: (issue: string, seed: TicketSeed, ownPane: boolean) => void;
+    /** Where the content was scrolled to when the person left this ticket
+     * for one it names (`scrollPosition`): Back returns there. */
+    scrollAt?: number;
     /** Shows a pull request of the ticket's Work in the ticket's place
      * (`TicketTrail.openPullRequest`). */
     onOpenPullRequest: (pr: TicketPullRequestOpen) => void;
   }
 
-  let { attachment, seed, board, computerName, project, onProject, offline, compact, shown, trail, placement, pane, focusAsked, onFocusTaken, startWorkAsked, onStartWorkEnded, onBack, onClose, onOwnPane, onOpenIssue, onOpenPullRequest }: Props = $props();
+  let { attachment, seed, board, computerName, project, onProject, offline, compact, shown, trail, placement, pane, focusAsked, onFocusTaken, startWorkAsked, onStartWorkEnded, onBack, onClose, onOwnPane, onOpenIssue, onOpenPullRequest, scrollAt = 0 }: Props = $props();
+
+  let contentEl: HTMLElement | undefined = $state();
+
+  /** How far the ticket's content is scrolled. */
+  export function scrollPosition(): number {
+    return contentEl?.scrollTop ?? 0;
+  }
+
+  // Back to a ticket returns to where it was left. Its text lays out
+  // over several frames (Markdown, images in place), so the place is
+  // sought again as the content grows, until it is reached or the person
+  // scrolls or presses.
+  $effect(() => {
+    const scroller = contentEl;
+    const inner = scroller?.firstElementChild;
+    const target = scrollAt;
+    if (!scroller || !inner || target <= 0) return;
+    const seek = (): boolean => {
+      scroller.scrollTop = target;
+      return scroller.scrollTop >= target - 1;
+    };
+    if (seek()) return;
+    const observer = new ResizeObserver(() => { if (seek()) end(); });
+    const end = (): void => {
+      observer.disconnect();
+      for (const type of TAKES_SCROLL) scroller.removeEventListener(type, end);
+    };
+    observer.observe(inner);
+    for (const type of TAKES_SCROLL) scroller.addEventListener(type, end, { passive: true });
+    return end;
+  });
   setTicketWriteSurface(() => shown);
 
   // The ticket a person opened takes the focus, so a key or a paste of
@@ -298,7 +349,7 @@
   const statusEditor: FieldEditor | null = $derived(detail ? {
     kind: 'pick',
     checked: new Set<string>(),
-    load: async () => ({ items: moveItems(detail.moves, detail.card.status.id), more: false }),
+    load: async () => ({ items: moveItems(detail.moves, detail.card.status.id, (status) => markGroup(regroups, status)), more: false }),
     onPick: (item: PickItem | null) => {
       const move = item && detail.moves.find((m) => m.id === item.id);
       if (!move) return;
@@ -307,6 +358,36 @@
         return;
       }
       openTicketMove(ctx.key, move);
+    },
+  } : null);
+
+  // The sprint (Linear's cycle): the open sprints of the boards the
+  // ticket is on, read from its computer when the list opens, so a sprint
+  // made or started since is offered. A pick moves it there; Backlog takes
+  // it out of the open sprint it is in.
+  let sprintsOffered: readonly SprintChoiceView[] = [];
+  const sprintEditor: FieldEditor | null = $derived(detail && plansSprints(detail.rows) ? {
+    kind: 'pick',
+    checked: openSprints(detail.sprints),
+    clearLabel: 'Backlog',
+    load: async (text: string) => {
+      sprintsOffered = await sprintChoices(ctx);
+      const find = text.trim().toLowerCase();
+      return {
+        items: sprintsOffered
+          .filter((sp) => sp.name.toLowerCase().includes(find))
+          .map((sp) => ({ id: sp.id, name: sp.name, description: sp.state === 'active' ? 'Active' : 'Planned' })),
+        more: false,
+      };
+    },
+    onPick: (item: PickItem | null) => {
+      if (item) {
+        const to = sprintsOffered.find((sp) => sp.id === item.id);
+        if (to && !openSprints(detail.sprints).has(to.id)) void moveTicketToSprint(ctx, to.board, to.id);
+        return;
+      }
+      const board = backlogBoard(detail.sprints, sprintsOffered);
+      if (board) void moveTicketToSprint(ctx, board, null);
     },
   } : null);
 
@@ -336,6 +417,9 @@
   const pointsName = $derived(pointsLabel(row?.unit ?? ''));
   const pointsEditor: FieldEditor | null = $derived(detail && estimateRow ? cardEditor(ctx, detail.card, 'points', estimateRow, jira) : null);
   const pointsText = $derived(row ? formatEstimate(row.estimate, row.unit) ?? '' : '');
+  // The narrow ticket's one row shows values with no names, so points
+  // say their unit there as a column's header does.
+  const pointsInRow = $derived(pointsText && row?.unit === 'points' ? `${pointsText} pts` : pointsText);
   const pointsPending = $derived(ticketWrite(ctx.key, 'points')?.pending ?? false);
 
   // Open in the tracker and Copy link take a web page's address only.
@@ -343,6 +427,28 @@
   const mediaTicket: TrackerAttachmentTicket = $derived({ key: attachment.key, ref: attachment.ref, url: trackerURL ?? '' });
   // The files the ticket's text names show as its attachments.
   setContext(TRACKER_MEDIA_CONTEXT, trackerMediaReader(() => (detail ? { ticket: mediaTicket, attachments: detail.attachments ?? [] } : null)));
+
+  // A link in the ticket's text to another ticket of its tracker (an
+  // address that differs from this ticket's only from the key on) opens
+  // that ticket here, found by its key.
+  setTicketTextLink((href, ownPane) => {
+    const named = ticketLinkOf(href);
+    const own = trackerURL ? ticketLinkOf(trackerURL) : null;
+    if (!named || !own || named.base !== own.base) return false;
+    if (named.key !== own.key) void openByKey(named.key, ownPane);
+    return true;
+  });
+
+  async function openByKey(key: string, ownPane: boolean): Promise<void> {
+    try {
+      const view = await withBackendTarget(attachment.ref.backend, () => TrackerLookup(attachment.ref.connection, [key]));
+      const found = view.found?.find((m) => m.key === key)?.card;
+      if (found) onOpenIssue(found.id, { key: found.key, title: found.title, card: null }, ownPane);
+      else addToast('error', `${key} cannot open: its tracker has no ticket with that key.`);
+    } catch (err) {
+      addErrorToast(`${key} cannot open: ${userFacingError(err)}`, err);
+    }
+  }
 
   // A tracker that stores files takes them: a pick, a drop or a paste.
   const canAttach = $derived(jira && !!detail);
@@ -433,6 +539,10 @@
   // not confirmed that account, the form stays with what was typed and
   // sends nothing; an answer with no account closes it for good.
   let logging = $state(false);
+  function closeLogTime(reason?: PopoverCloseReason): void {
+    logging = false;
+    restorePickerFocus(reason, { triggerEl: menuButton?.querySelector('button') ?? undefined });
+  }
   const account = $derived(tracker?.account ?? null);
   const timeCtx = $derived(account ? { backend: attachment.ref.backend, connection: attachment.ref.connection, author: account, computer: computerName } : null);
   const timeWaiting = $derived(tracker && !tracker.confirmed ? `Waiting for ${computerName} to confirm your account.` : undefined);
@@ -460,6 +570,8 @@
   // The statuses' marks draw the project's status groups; a ticket with
   // no project draws the tracker's.
   const regroups = $derived(project && tracker ? trackerRegroupsOf(project, tracker.kind, tracker.site) : undefined);
+  // A due date that has passed is said on a ticket that is not done.
+  const done = $derived(card ? markGroup(regroups, card.status) === 'done' : false);
   const pinsUnreadable = $derived(setupState && setupState.view === null && setupState.error !== null ? userFacingError(setupState.error) : null);
   // Why a pin takes no press now: undefined when it does, null when no pin
   // is offered.
@@ -514,11 +626,14 @@
   }
   const fieldsOpen = $derived(ticketSectionOpen(section('more-fields'), false));
   let fieldFind = $state('');
+  // A list this long is searched; a shorter one is read at a glance.
+  const FIND_FIELDS_FROM = 8;
   // The field the points row shows is not a row of its own.
   const pointsFieldId = $derived(row && row.unit !== 'none' ? row.field ?? '' : '');
-  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, fieldFind, pointsFieldId) : null);
   const railAll = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, '', pointsFieldId) : null);
   const otherCount = $derived(railAll?.more.length ?? 0);
+  const finds = $derived(otherCount >= FIND_FIELDS_FROM);
+  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, finds ? fieldFind : '', pointsFieldId) : null);
   const filledCount = $derived(railAll?.more.filter((f) => isFilled(f.value)).length ?? 0);
   const missingFields = $derived(pinBlocked === null ? [] : railAll?.missing ?? []);
   const missingSections = $derived(pinBlocked === null ? [] : layout?.missing ?? []);
@@ -626,7 +741,7 @@
     {#snippet mark()}<PriorityIcon priority={card?.priority} testId="ticket-priority-mark" />{/snippet}
   </TicketField>
   {#if row && row.unit !== 'none'}
-    <TicketField bind:this={() => (rail ? pointsField : pointsRow), (v) => { if (rail) pointsField = v; else pointsRow = v; }} label={pointsName} field="points" value={pointsText} editor={pointsEditor} ticketKey={ctx.key} target="points" {fieldName} inline={!rail} />
+    <TicketField bind:this={() => (rail ? pointsField : pointsRow), (v) => { if (rail) pointsField = v; else pointsRow = v; }} label={pointsName} field="points" value={rail ? pointsText : pointsInRow} editor={pointsEditor} ticketKey={ctx.key} target="points" {fieldName} inline={!rail} />
   {/if}
 {/snippet}
 
@@ -648,7 +763,18 @@
         {pin}
       />
     {:else if id === 'links'}
-      <TicketLinks bind:this={linksSection} {ctx} links={detail.links ?? []} {regroups} {onOpenIssue} {pin} />
+      <TicketLinks
+        bind:this={linksSection}
+        {ctx}
+        links={detail.links ?? []}
+        parts={detail.children ?? []}
+        moreParts={detail.more_children ?? false}
+        partsName={tracker?.kind === 'linear' ? 'Sub-issues' : 'Subtasks'}
+        webLinks={detail.web_links ?? []}
+        {regroups}
+        {onOpenIssue}
+        {pin}
+      />
     {:else if id === 'attachments'}
       <TicketAttachments
         bind:this={attachmentsSection}
@@ -693,6 +819,21 @@
   {/if}
 {/snippet}
 
+{#snippet otherField(f: FieldView, pinned: boolean)}
+  <TicketField
+    label={f.name}
+    field={f.id}
+    value={fieldShown(f.value)}
+    href={fieldLink(f.value)}
+    warning={!done && pastDue(f.id, f.value, new Date()) ? 'Past due' : ''}
+    editor={editorOf(f)}
+    ticketKey={ctx.key}
+    target={fieldTarget(f.id)}
+    {fieldName}
+    pin={pinOf('fields', f.id, f.name, pinned)}
+  />
+{/snippet}
+
 {#snippet railBody()}
   {#if pinsUnreadable}
     <p class="mb-1 text-xs text-error" role="alert" data-testid="ticket-pins-error">The pins of {projectName} cannot be read: {pinsUnreadable}</p>
@@ -706,8 +847,8 @@
       </TicketField>
     {/if}
     {@render cardFields(true)}
-    {#if detail?.sprints.length}
-      <TicketField label="Sprint" field="sprint" value={sprintNames(detail.sprints)} editor={null} ticketKey={ctx.key} target="sprint" {fieldName} />
+    {#if detail?.sprints.length || sprintEditor}
+      <TicketField label={tracker?.kind === 'linear' ? 'Cycle' : 'Sprint'} field="sprint" value={sprintNames(detail?.sprints ?? [])} emptyText="Backlog" editor={sprintEditor} ticketKey={ctx.key} target="sprint" {fieldName} />
     {/if}
     {#if card?.parent}
       <TicketField label="Parent" field="parent" value={card.parent.key ? `${card.parent.key} ${card.parent.title ?? ''}` : card.parent.title ?? ''} editor={null} ticketKey={ctx.key} target="parent" {fieldName} />
@@ -716,7 +857,7 @@
       <TicketField label="Labels" field="labels" value={(card?.labels ?? []).map((l) => l.name || l.id).join(', ')} editor={labelEditor} ticketKey={ctx.key} target={fieldTarget('labels')} {fieldName} />
     {/if}
     {#each rail?.pinned ?? [] as f (f.id)}
-      <TicketField label={f.name} field={f.id} value={fieldText(f.value)} editor={editorOf(f)} ticketKey={ctx.key} target={fieldTarget(f.id)} {fieldName} pin={pinOf('fields', f.id, f.name, true)} />
+      {@render otherField(f, true)}
     {/each}
     {#if detail && (otherCount > 0 || missingFields.length > 0)}
       <button
@@ -730,15 +871,17 @@
         {#if otherCount > 0}{otherCount} more {otherCount === 1 ? 'field' : 'fields'}, {filledCount} filled{:else}{missingFields.length} pinned, not on this ticket{/if}
       </button>
       {#if fieldsOpen}
-        <input
-          class="my-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          placeholder="Find a field"
-          aria-label="Find a field"
-          data-testid="ticket-field-find"
-          bind:value={fieldFind}
-        />
+        {#if finds}
+          <input
+            class="my-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            placeholder="Find a field"
+            aria-label="Find a field"
+            data-testid="ticket-field-find"
+            bind:value={fieldFind}
+          />
+        {/if}
         {#each rail?.more ?? [] as f (f.id)}
-          <TicketField label={f.name} field={f.id} value={fieldText(f.value)} editor={editorOf(f)} ticketKey={ctx.key} target={fieldTarget(f.id)} {fieldName} pin={pinOf('fields', f.id, f.name, false)} />
+          {@render otherField(f, false)}
         {:else}
           <p class="text-xs text-fg-muted">No field matches.</p>
         {/each}
@@ -846,7 +989,7 @@
         />
       </div>
       {#if activity === 'comments'}
-        <TicketComments bind:this={comments} {ctx} {detail} earlier={ticketState!.earlier} {order} onOrder={setTicketCommentOrder} {fieldName} />
+        <TicketComments bind:this={comments} {ctx} {detail} earlier={ticketState!.earlier} {order} onOrder={setTicketCommentOrder} {fieldName} me={account} />
       {:else}
         <TicketHistory {detail} backend={attachment.ref.backend} />
       {/if}
@@ -1020,7 +1163,7 @@
   {/if}
 
   <div class="relative flex min-h-0 flex-1">
-    <div class="pane-scroll-surface min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none" tabindex="-1" data-pane-scroller data-testid="ticket-content">
+    <div bind:this={contentEl} class="pane-scroll-surface min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none" tabindex="-1" data-pane-scroller data-testid="ticket-content">
       <RenderBoundary label="The ticket" testId="ticket-render-error">
         <div class="flex flex-col gap-4 px-3 py-3">
           {#if !detail && notFound}
@@ -1155,7 +1298,7 @@
 {/if}
 
 {#if logging && timeCtx}
-  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={() => { logging = false; }} panel>
+  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={closeLogTime} panel>
     {#await loadWorklogForm()}
       <p class="p-3 text-xs text-fg-muted" data-testid="ticket-log-time-loading">Opening Log time…</p>
     {:then mod}
@@ -1164,7 +1307,7 @@
         ticket={{ issue: attachment.ref.issue, key: ticketKey, title: card?.title || seed.title }}
         day={localDay(new Date())}
         waiting={timeWaiting}
-        onDone={() => { logging = false; }}
+        onDone={() => closeLogTime()}
       />
     {:catch err}
       <p class="p-3 text-xs text-error" role="alert" data-testid="ticket-log-time-load-error">Log time could not load: {errString(err)}. Reload the window to try again.</p>

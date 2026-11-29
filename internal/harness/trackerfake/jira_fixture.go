@@ -2,6 +2,7 @@ package trackerfake
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -189,6 +190,21 @@ type JiraBoard struct {
 	// SubQuery is a kanban board's sub-filter, JQL in the forms the fake
 	// reads; its list holds only the issues it matches (unverified).
 	SubQuery string `json:"subQuery,omitempty"`
+	// Constraint is what the columns' limits count, as the configuration
+	// names it ("none", "issueCount", "issueCountExclSubs"). Left out, it
+	// is issueCount for a board with a column that has a limit, else none.
+	Constraint string `json:"constraint,omitempty"`
+}
+
+// constraint is the board's constraintType.
+func (b *JiraBoard) constraint() string {
+	switch {
+	case b.Constraint != "":
+		return b.Constraint
+	case slices.ContainsFunc(b.Columns, func(c JiraColumn) bool { return c.Min > 0 || c.Max > 0 }):
+		return "issueCount"
+	}
+	return "none"
 }
 
 // JiraColumn is a board column and the statuses it maps.

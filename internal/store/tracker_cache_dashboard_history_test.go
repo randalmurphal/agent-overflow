@@ -18,7 +18,7 @@ import (
 const oldStuckSQL = `SELECT t.id AS ticket,
   iif(coalesce(t.status_since, 0) > 0, days(t.status_since, :now), NULL) AS value,
   iif(coalesce(t.status_since, 0) > 0,
-      'in ' || coalesce(s.name, t.status) || ' for ' || CAST(days(t.status_since, :now) AS INTEGER) || ' days',
+      CAST(days(t.status_since, :now) AS INTEGER) || ' days in ' || coalesce(s.name, t.status),
       'how long it has been in ' || coalesce(s.name, t.status) || ' is not known') AS note
 FROM tickets t LEFT JOIN statuses s ON s.id = t.status
 WHERE t.status_group = 'in_progress' AND (coalesce(t.status_since, 0) = 0 OR days(t.status_since, :now) > 3)`

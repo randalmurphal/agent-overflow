@@ -45,6 +45,8 @@
   import MenuDivider from '../primitives/MenuDivider.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import Segmented from '../primitives/Segmented.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import TimeByDay from './TimeByDay.svelte';
@@ -72,6 +74,7 @@
     timeOfflineText,
     weekLabel,
     weekQuestions,
+    unreadWeek,
     weekLoading,
     weekShape,
     weekTotalNote,
@@ -191,11 +194,15 @@
   });
 
   const weekState = $derived(week?.current ?? null);
-  const shape = $derived(weekState?.days ? weekShape(monday, weekState.days) : null);
+  const shape = $derived(weekState?.days ? weekShape(monday, weekState.days, today) : null);
   const reading = $derived(weekState?.refreshing ?? false);
-  // A week with nothing read yet shows that it is being read, not seven
-  // days of nothing.
+  // A week with nothing read yet has no total to say.
   const loading = $derived(shape !== null && weekLoading(shape, reading));
+  // What the body draws: the week, and before its first answer the same
+  // days with each saying it is being read, so a change of week keeps the
+  // days where they are.
+  const drawn = $derived(shape ?? weekShape(monday, unreadWeek(monday), today));
+  const drawnReading = $derived(reading || shape === null);
   // Read by By ticket and the log form only, so By day builds none.
   const tickets = $derived(shape ? weekTickets(shape) : []);
   const questions = $derived(shape ? weekQuestions(shape) : []);
@@ -268,8 +275,7 @@
 
   // The compact day: the one picked, else today in this week, else Monday.
   const shownDay = $derived.by(() => {
-    if (!shape) return null;
-    const days = shape.days.map((d) => d.day);
+    const days = drawn.days.map((d) => d.day);
     if (compactDay && days.includes(compactDay)) return compactDay;
     return days.includes(today) ? today : days[0];
   });
@@ -307,6 +313,10 @@
   function openForm(open: FormOpen): void {
     form = open;
   }
+  function closeForm(anchor: HTMLElement, reason?: PopoverCloseReason): void {
+    form = null;
+    restorePickerFocus(reason, { triggerEl: anchor });
+  }
   // The entry the form changes, as the week shows it now; the one it was
   // opened on once the week no longer holds it.
   const formWorklog = $derived.by(() => {
@@ -326,6 +336,10 @@
     | { readonly kind: 'entry'; readonly anchor: HTMLElement; readonly entry: TimeEntryView }
     | { readonly kind: 'questions'; readonly anchor: HTMLElement; readonly day: string };
   let draft = $derived.by((): DraftOpen | null => (void board, null));
+  function closeDraft(anchor: HTMLElement, reason?: PopoverCloseReason): void {
+    draft = null;
+    restorePickerFocus(reason, { triggerEl: anchor });
+  }
   const draftEntry = $derived.by(() => {
     if (draft?.kind !== 'entry') return null;
     const opened = draft.entry;
@@ -513,21 +527,19 @@
         </div>
       {/if}
       <div class="min-h-0 flex-1 overflow-auto px-3 py-2" data-testid="time-body">
-        {#if !shape || loading}
-          <p class="py-4 text-sm text-fg-muted" data-testid="time-reading">Reading your time…</p>
-        {:else if layout === 'day'}
+        {#if layout === 'day'}
           {#if compact && shownDay}
             <div class="mb-2">
-              <TimeDayStrip days={shape.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
+              <TimeDayStrip days={drawn.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
             </div>
           {/if}
           <TimeByDay
             ctx={writeCtx}
-            {shape}
+            shape={drawn}
             {worth}
             {today}
             onlyDay={compact ? shownDay : null}
-            {reading}
+            reading={drawnReading}
             {openIssue}
             onOpenTicket={(w) => openTicket(ticketOf(w))}
             onChange={(w, anchor) => openForm({ anchor, ticket: ticketOf(w), day: w.day, worklog: w })}
@@ -540,19 +552,19 @@
           />
         {:else}
           <TimeByTicket
-            {shape}
+            shape={drawn}
             {worth}
             {tickets}
             {today}
             {compact}
-            {reading}
+            reading={drawnReading}
             {openIssue}
             onOpenTicket={openTicket}
             {onCell}
             {onCellMenu}
             onLogOther={(anchor) => openForm({ anchor, ticket: null, day: null })}
             {questions}
-            onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: shape.days[i].day }; }}
+            onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: drawn.days[i].day }; }}
           />
         {/if}
       </div>
@@ -561,7 +573,7 @@
         {@const open = form}
         <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
         {#key open}
-          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={() => { form = null; }} panel>
+          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={(reason) => closeForm(open.anchor, reason)} panel>
             <WorklogForm
               ctx={writeCtx}
               ticket={open.ticket}
@@ -572,7 +584,7 @@
               candidates={tickets}
               waiting={unknownSettled ? UNKNOWN_SETTLED : undefined}
               {onSaved}
-              onDone={() => { form = null; }}
+              onDone={() => closeForm(open.anchor)}
             />
           </Popover>
         {/key}
@@ -582,7 +594,7 @@
         {@const d = draft}
         <!-- One popover per opening, as the form's. -->
         {#key d}
-          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={() => { draft = null; }} panel>
+          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={(reason) => closeDraft(d.anchor, reason)} panel>
             {#if d.kind === 'questions'}
               <div class="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 p-3" data-testid="time-draft-questions">
                 {#each draftQuestions as q (q.id)}
@@ -590,7 +602,7 @@
                 {/each}
               </div>
             {:else if draftEntry && draftEntry.state === 'drafted'}
-              <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => { draft = null; }} />
+              <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => closeDraft(d.anchor)} />
             {:else if draftEntry}
               <div class="w-[min(20rem,calc(100vw-2rem))] p-3">
                 <TimeDraftEntry ctx={writeCtx} entry={draftEntry} onEdit={() => {}} onLogByHand={(e) => { draft = null; logByHand(e, d.anchor); }} />

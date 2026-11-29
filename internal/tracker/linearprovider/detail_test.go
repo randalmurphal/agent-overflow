@@ -110,6 +110,7 @@ func TestDetail(t *testing.T) {
 		InverseRelations: []string{lineartest.RelationJSON("rel-2", "similar", other, self)},
 		History:          history[:1], HistoryCursor: "h-c1",
 		Children: []string{other.JSON(), third.JSON()}, MoreChildren: true,
+		Attachments: []string{`{"id":"att-1","title":"Design","url":"https://example.com/design","createdAt":"2026-11-01T09:00:00.000Z","updatedAt":"2026-11-01T09:00:00.000Z"}`},
 		States: []string{lineartest.State{ID: "s-todo", Name: "Todo", Type: "unstarted", Team: web}.JSON(),
 			lineartest.State{ID: "s-done", Name: "Done", Type: "completed", Team: web}.JSON()},
 	})
@@ -166,15 +167,20 @@ func checkDetail(t *testing.T, d tracker.Detail) {
 		d.Links[2].Outward || d.Links[2].Issue.ID != tracker.IssueID(issueID(2)) || d.Links[2].Type.Outward != "similar to" {
 		t.Errorf("links %+v", d.Links)
 	}
-	if len(d.Fields) != 3 || d.Fields[0].ID != FieldDueDate || d.Fields[0].Value.Dates()[0].String() != "2026-12-01" ||
+	if len(d.Fields) != 2 || d.Fields[0].ID != FieldDueDate || d.Fields[0].Value.Dates()[0].String() != "2026-12-01" ||
 		d.Fields[1].Value.Choices()[0] != (tracker.Choice{ID: "project-1", Name: "Launch"}) || !d.Fields[1].Editable {
 		t.Errorf("fields %+v", d.Fields)
 	}
-	// The sub-issues by key, saying there are more than the read listed;
-	// no edit takes them.
-	if sub := d.Fields[len(d.Fields)-1]; sub.ID != FieldChildren || sub.Name != "Sub-issues" || sub.Editable || sub.Kind != tracker.KindReadOnly ||
-		!reflect.DeepEqual(sub.Value.Texts(), []string{"WEB-2, WEB-3, and more"}) {
-		t.Errorf("sub-issues %+v", sub)
+	// The sub-issues as Linear lists them, saying there are more than the
+	// read listed, and its attachments as web links.
+	if !reflect.DeepEqual(d.Children, []tracker.IssueRef{
+		{ID: tracker.IssueID(issueID(2)), Key: "WEB-2", Title: "Other", Status: "s-done"},
+		{ID: tracker.IssueID(issueID(3)), Key: "WEB-3", Title: "Third", Status: "s-todo"},
+	}) || !d.MoreChildren {
+		t.Errorf("sub-issues %+v, more %v", d.Children, d.MoreChildren)
+	}
+	if !reflect.DeepEqual(d.WebLinks, []tracker.WebLink{{ID: "att-1", Title: "Design", URL: "https://example.com/design"}}) || len(d.Attachments) != 0 {
+		t.Errorf("web links %+v, attachments %+v", d.WebLinks, d.Attachments)
 	}
 	if len(d.Moves) != 1 || !reflect.DeepEqual(d.Moves[0], tracker.Move{ID: "s-done", Name: "Done", To: "s-done"}) || len(d.Statuses) != 2 {
 		t.Errorf("moves %+v statuses %+v", d.Moves, d.Statuses)

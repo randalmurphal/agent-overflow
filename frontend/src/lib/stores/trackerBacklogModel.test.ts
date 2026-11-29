@@ -122,6 +122,9 @@ describe('a header\'s numbers', () => {
     const level = sectionNumbers(one, backlogSections(one)[1], []);
     expect(level.over).toBe(0);
     expect(sectionLine('future', level, 'points', 'points').map((p) => p.text).join('')).toBe('7 of about 7.3 points, the last sprint');
+    // A Linear team plans cycles.
+    expect(sectionLine('future', level, 'points', 'points', 'cycle').map((p) => p.text).join('')).toBe('7 of about 7.3 points, the last cycle');
+    expect(sectionLine('future', n, 'points', 'points', 'cycle').map((p) => p.text).join('')).toBe('7 of about 6 points, the last 2 cycles\' average · 1 over');
   });
 
   it('say a pace counted with credit, what it is made of, and how many tickets\' credit it leaves out', () => {
@@ -227,7 +230,7 @@ describe('the one list and a carry\'s place in it', () => {
   const held = board(ROWS);
   const sections = backlogSections(held);
   const shown = sections.map((s) => s.rows);
-  const items = backlogItems(sections, shown, (s) => s.kind !== 'active');
+  const items = backlogItems(sections, shown, (s) => s.kind !== 'active', () => true);
 
   it('is each header, then an open section\'s rows and its foot; a folded section is its header', () => {
     expect(items.map((it) => it.key)).toEqual([
@@ -236,6 +239,21 @@ describe('the one list and a carry\'s place in it', () => {
       'h:backlog', 'r:10', 'r:11', 'f:backlog',
     ]);
     expect(items.every((it, i) => it.at === i)).toBe(true);
+  });
+
+  it('holds a place for each row of a section still to read, keyed by its position, unless the section takes none', () => {
+    // The backlog holds 2 of its 5 rows.
+    const paged = sections.map((s) => (s.kind === 'backlog' ? { ...s, more: true, total: { ...s.total, rows: 5 } } : s));
+    const keys = (places: boolean) => backlogItems(paged, shown, (s) => s.kind !== 'active', () => places).map((it) => it.key).slice(7);
+    expect(keys(true)).toEqual(['h:backlog', 'r:10', 'r:11', 'u:backlog:2', 'u:backlog:3', 'u:backlog:4', 'f:backlog']);
+    expect(keys(false)).toEqual(['h:backlog', 'r:10', 'r:11', 'f:backlog']);
+    // A section read whole has none, whatever its total says.
+    const whole = sections.map((s) => (s.kind === 'backlog' ? { ...s, total: { ...s.total, rows: 5 } } : s));
+    expect(backlogItems(whole, shown, (s) => s.kind !== 'active', () => true).map((it) => it.key).slice(7)).toEqual(['h:backlog', 'r:10', 'r:11', 'f:backlog']);
+    // A carry over a place goes to the end of the rows read, where its gap opens.
+    const withPlaces = backlogItems(paged, shown, (s) => s.kind !== 'active', () => true);
+    expect(spotAt(withPlaces, shown, paged, 11, true)).toEqual({ list: 'backlog', slot: 2 });
+    expect(gapItem(withPlaces, paged, 'backlog', 2)).toBe(10);
   });
 
   it('places a carried row at a header\'s top, a row\'s upper or lower half, or a foot\'s end', () => {

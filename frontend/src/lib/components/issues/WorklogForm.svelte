@@ -227,6 +227,7 @@
         class="shrink-0 text-xs text-accent hover:underline disabled:opacity-60"
         disabled={pending}
         bind:this={findAnchor}
+        data-autofocus={picked ? undefined : ''}
         data-testid="worklog-form-find"
         onclick={() => { finding = true; }}
       >{picked ? 'Another ticket' : 'Pick a ticket'}</button>
@@ -246,7 +247,7 @@
   </label>
   <label class="flex flex-col gap-1 text-xs text-fg-muted">
     Time spent
-    <input type="text" class={inputClass} bind:value={timeText} disabled={pending} placeholder="1h 30m" autocomplete="off" data-testid="worklog-form-time" />
+    <input type="text" class={inputClass} bind:value={timeText} disabled={pending} placeholder="1h 30m" autocomplete="off" data-autofocus={picked || !findable ? '' : undefined} data-testid="worklog-form-time" />
   </label>
   <label class="flex flex-col gap-1 text-xs text-fg-muted">
     What you did

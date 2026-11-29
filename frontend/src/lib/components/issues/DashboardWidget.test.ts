@@ -281,6 +281,21 @@ describe('a chart of the sprint\'s days', () => {
     expect(none.queryByTestId('dashboard-line')).toBeNull();
   });
 
+  it('says a chart whose periods hold no number has nothing to count, in place of empty axes', () => {
+    const empty = [day('sprint:1', 'Sprint 1', {}), day('sprint:2', 'Sprint 2', { gap: true })];
+    const line = draw(view({ id: 'cycle', title: 'Days from start to done, by sprint', form: 'line', bucket: 'sprint', unit: 'days', width: 6 }), { id: 'cycle', series: [''], buckets: empty } as unknown as WidgetValue);
+    expect(line.getByTestId('dashboard-widget-empty').textContent).toBe('Nothing to count.');
+    expect(line.queryByTestId('dashboard-line')).toBeNull();
+    line.unmount();
+    const bars = draw(view({ id: 'done', title: 'Finished per sprint', form: 'bars', bucket: 'sprint', unit: 'estimate', width: 6 }), { id: 'done', series: [''], buckets: empty } as unknown as WidgetValue);
+    expect(bars.getByTestId('dashboard-widget-empty').textContent).toBe('Nothing to count.');
+    bars.unmount();
+    // A period that counts zero is a number.
+    const zero = draw(view({ id: 'done', title: 'Finished per sprint', form: 'bars', bucket: 'sprint', unit: 'estimate', width: 6 }), { id: 'done', series: [''], buckets: [day('sprint:1', 'Sprint 1', { v: 0 })] } as unknown as WidgetValue);
+    expect(zero.queryByTestId('dashboard-widget-empty')).toBeNull();
+    expect(zero.getByTestId('dashboard-bars')).toBeInTheDocument();
+  });
+
   it('draws an even pace for the burndown alone, not for any line of days', () => {
     const value = { id: 'burndown', series: [''], buckets } as unknown as WidgetValue;
     const paced = draw(burn, value);

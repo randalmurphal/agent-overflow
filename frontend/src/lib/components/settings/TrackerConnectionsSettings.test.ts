@@ -96,7 +96,7 @@ describe('<TrackerConnectionsSettings>', () => {
     const row = await screen.findByTestId('tracker-connection-jira-1');
     expect(within(row).getByTestId('tracker-connection-status').textContent).toBe('Not checked');
     await fireEvent.click(within(row).getByTestId('tracker-connection-setup-check'));
-    await waitFor(() => expect(within(row).getByTestId('tracker-connection-status').textContent).toContain('Signed in as User 1 (user1@example.com)'));
+    await waitFor(() => expect(within(row).getByTestId('tracker-connection-status').textContent).toContain('Signed in as User 1'));
     expect(verify).toHaveBeenCalledWith('jira-1');
     expect(within(row).queryByTestId('tracker-connection-setup')).toBeNull();
   });
@@ -186,7 +186,7 @@ describe('<TrackerConnectionsSettings>', () => {
     const row = await screen.findByTestId('tracker-connection-jira-1');
     expect(within(row).getByTestId('tracker-connection-status').textContent).toBe('Check needed');
     expect(within(row).getByTestId('tracker-connection-detail').textContent).toBe(
-      'It was last checked as User 1 (user1@example.com). Check the connection to confirm the token in the key file.',
+      'It was last checked as User 1. Check the connection to confirm the token in the key file.',
     );
     await fireEvent.click(within(row).getByTestId('tracker-connection-setup-check'));
     await waitFor(() => expect(verify).toHaveBeenCalledWith('jira-1'));

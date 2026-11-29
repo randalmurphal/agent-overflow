@@ -269,17 +269,18 @@ func TestFakeJiraRequestCosts(t *testing.T) {
 	})
 	// Jira's update time moves with its detail: a check is one card read
 	// (an issue bulk fetch, the linked issues' cards in it), and a moved
-	// card adds the detail's two reads (the issue and its comments), with
+	// card adds the detail's three reads (the issue, its comments and its
+	// web links), with
 	// the comments read once more for a detail read as the issue changes
 	// (after a comment). A
 	// mirror card already newer, the age bound and a refresh read the
 	// detail with no check. The issue is in a sprint, whose name each view
 	// reads.
 	s.detailCosts(t, conn, scope, "10102", "10000", "10002", "10000", map[string][2]int{
-		"detail, none stored": {2, 7}, "detail, verified unchanged": {1, 7},
+		"detail, none stored": {3, 7}, "detail, verified unchanged": {1, 7},
 		"detail, the mirror's copy": {0, 5}, "detail, verified unchanged with 3 links": {1, 7},
-		"detail, after a comment": {4, 8}, "detail, the mirror already newer": {2, 7},
-		"detail, older than the age bound": {2, 7}, "detail, forced refresh": {2, 6},
+		"detail, after a comment": {5, 8}, "detail, the mirror already newer": {3, 7},
+		"detail, older than the age bound": {3, 7}, "detail, forced refresh": {3, 6},
 	})
 }
 

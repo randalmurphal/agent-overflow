@@ -7462,13 +7462,24 @@ export function TrackerSectionRows(subscriptionID: string, section: trackerapp$0
 }
 
 /**
+ * TrackerSprintChoices lists the active and future sprints the ticket
+ * can be moved to, each with the board a move to it names, as this
+ * computer's copy of those boards holds them.
+ */
+export function TrackerSprintChoices(connectionID: string, issue: string): $CancellablePromise<trackerapp$0.SprintChoiceView[]> {
+    return $Call.ByID(3363724501, connectionID, issue).then(($result: any) => {
+        return $$createType308($result);
+    });
+}
+
+/**
  * TrackerTicket reads a subscribed ticket as its subscribers were last
  * told of it, from memory: after an event that says it changed, a
  * reconnect, or a gap.
  */
 export function TrackerTicket(subscriptionID: string): $CancellablePromise<trackerapp$0.TicketView> {
     return $Call.ByID(105684651, subscriptionID).then(($result: any) => {
-        return $$createType307($result);
+        return $$createType309($result);
     });
 }
 
@@ -7492,7 +7503,7 @@ export function TrackerWorklogs(connectionID: string, author: string, $from: str
  */
 export function TriggerMcpAuth(threadID: string, name: string): $CancellablePromise<app$0.MCPAuthInitResult> {
     return $Call.ByID(1291217507, threadID, name).then(($result: any) => {
-        return $$createType308($result);
+        return $$createType310($result);
     });
 }
 
@@ -7504,7 +7515,7 @@ export function TriggerMcpAuth(threadID: string, name: string): $CancellableProm
  */
 export function TriggerWorkspaceMcpAuth(providerName: string, workspacePath: string, serverName: string): $CancellablePromise<app$0.MCPAuthInitResult> {
     return $Call.ByID(417766274, providerName, workspacePath, serverName).then(($result: any) => {
-        return $$createType308($result);
+        return $$createType310($result);
     });
 }
 
@@ -7866,7 +7877,7 @@ export function VerifyBrowserUnlock(ceremonyID: string, response: json$0.RawMess
  */
 export function VerifyEditDiffs(threadID: string, req: app$0.VerifyEditDiffsRequest): $CancellablePromise<app$0.VerifyEditDiffsResult> {
     return $Call.ByID(3907724148, threadID, req).then(($result: any) => {
-        return $$createType309($result);
+        return $$createType311($result);
     });
 }
 
@@ -7931,7 +7942,7 @@ export function WakeThreadWakeNow(threadID: string, kind: string, id: string): $
  */
 export function WatchBackgroundTaskOutput(threadID: string, launchItemID: string): $CancellablePromise<tasktail$0.Snapshot> {
     return $Call.ByID(2263729048, threadID, launchItemID).then(($result: any) => {
-        return $$createType310($result);
+        return $$createType312($result);
     });
 }
 
@@ -7959,7 +7970,7 @@ export function WorkflowAnswerQuestion(itemID: string, answer: string): $Cancell
  */
 export function WorkflowBindThread(itemID: string, threadID: string): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(1931806823, itemID, threadID).then(($result: any) => {
-        return $$createType311($result);
+        return $$createType313($result);
     });
 }
 
@@ -7981,7 +7992,7 @@ export function WorkflowCompleteTakeover(itemID: string): $CancellablePromise<vo
  */
 export function WorkflowCreateItemPR(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(1792283305, itemID).then(($result: any) => {
-        return $$createType312($result);
+        return $$createType314($result);
     });
 }
 
@@ -7991,7 +8002,7 @@ export function WorkflowCreateItemPR(itemID: string): $CancellablePromise<app$0.
  */
 export function WorkflowDiscardItem(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(2163033761, itemID).then(($result: any) => {
-        return $$createType312($result);
+        return $$createType314($result);
     });
 }
 
@@ -8004,7 +8015,7 @@ export function WorkflowDiscardItem(itemID: string): $CancellablePromise<app$0.W
  */
 export function WorkflowDiscardPreview(itemID: string): $CancellablePromise<app$0.WorkflowDiscardPreview> {
     return $Call.ByID(2659721862, itemID).then(($result: any) => {
-        return $$createType313($result);
+        return $$createType315($result);
     });
 }
 
@@ -8035,7 +8046,7 @@ export function WorkflowDropUnit(itemID: string, unitID: string, note: string): 
  */
 export function WorkflowFetchPRReviewComments(itemID: string): $CancellablePromise<app$0.WorkflowPRReviewComments> {
     return $Call.ByID(819019128, itemID).then(($result: any) => {
-        return $$createType314($result);
+        return $$createType316($result);
     });
 }
 
@@ -8045,13 +8056,13 @@ export function WorkflowFetchPRReviewComments(itemID: string): $CancellablePromi
  */
 export function WorkflowGetEngineState(): $CancellablePromise<engine$0.EngineState> {
     return $Call.ByID(2130001947).then(($result: any) => {
-        return $$createType315($result);
+        return $$createType317($result);
     });
 }
 
 export function WorkflowGetItem(itemID: string): $CancellablePromise<app$0.WorkflowItemDetailView> {
     return $Call.ByID(70120675, itemID).then(($result: any) => {
-        return $$createType316($result);
+        return $$createType318($result);
     });
 }
 
@@ -8068,7 +8079,7 @@ export function WorkflowGetItem(itemID: string): $CancellablePromise<app$0.Workf
  */
 export function WorkflowGetRunMap(itemID: string): $CancellablePromise<app$0.WorkflowRunMapView> {
     return $Call.ByID(4156752389, itemID).then(($result: any) => {
-        return $$createType317($result);
+        return $$createType319($result);
     });
 }
 
@@ -8078,7 +8089,7 @@ export function WorkflowGetRunMap(itemID: string): $CancellablePromise<app$0.Wor
  */
 export function WorkflowListDefinitions(projectID: string): $CancellablePromise<app$0.WorkflowDefinitionCatalog> {
     return $Call.ByID(2064216126, projectID).then(($result: any) => {
-        return $$createType318($result);
+        return $$createType320($result);
     });
 }
 
@@ -8101,13 +8112,13 @@ export function WorkflowListDefinitions(projectID: string): $CancellablePromise<
  */
 export function WorkflowListItemCosts(projectID: string): $CancellablePromise<{ [_ in string]?: number }> {
     return $Call.ByID(1544440599, projectID).then(($result: any) => {
-        return $$createType319($result);
+        return $$createType321($result);
     });
 }
 
 export function WorkflowListItems(projectID: string): $CancellablePromise<store$0.WorkItem[]> {
     return $Call.ByID(3037887964, projectID).then(($result: any) => {
-        return $$createType320($result);
+        return $$createType322($result);
     });
 }
 
@@ -8118,7 +8129,7 @@ export function WorkflowListItems(projectID: string): $CancellablePromise<store$
  */
 export function WorkflowListUnresolvedItems(projectID: string): $CancellablePromise<store$0.WorkItem[]> {
     return $Call.ByID(3613211765, projectID).then(($result: any) => {
-        return $$createType320($result);
+        return $$createType322($result);
     });
 }
 
@@ -8128,7 +8139,7 @@ export function WorkflowListUnresolvedItems(projectID: string): $CancellableProm
  */
 export function WorkflowMergeItem(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(3006532931, itemID).then(($result: any) => {
-        return $$createType312($result);
+        return $$createType314($result);
     });
 }
 
@@ -8281,7 +8292,7 @@ export function WorkflowSetGlobalPause(paused: boolean): $CancellablePromise<voi
  */
 export function WorkflowStartRun(projectID: string, workflowID: string, workflowScope: string, goal: string, seeds: json$0.RawMessage, budget: profile$0.Budget | null, baseBranch: string, stepMode: boolean): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(1009082601, projectID, workflowID, workflowScope, goal, seeds, budget, baseBranch, stepMode).then(($result: any) => {
-        return $$createType311($result);
+        return $$createType313($result);
     });
 }
 
@@ -8303,7 +8314,7 @@ export function WorkflowTakeOverUnit(itemID: string, unitID: string): $Cancellab
  */
 export function WorkflowUnbindThread(itemID: string): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(2006703348, itemID).then(($result: any) => {
-        return $$createType311($result);
+        return $$createType313($result);
     });
 }
 
@@ -8637,17 +8648,19 @@ const $$createType303 = $Create.Array($$createType302);
 const $$createType304 = trackerapp$0.PokerSupport.createFrom;
 const $$createType305 = trackerapp$0.SearchPageView.createFrom;
 const $$createType306 = trackerapp$0.SectionPage.createFrom;
-const $$createType307 = trackerapp$0.TicketView.createFrom;
-const $$createType308 = app$0.MCPAuthInitResult.createFrom;
-const $$createType309 = app$0.VerifyEditDiffsResult.createFrom;
-const $$createType310 = tasktail$0.Snapshot.createFrom;
-const $$createType311 = store$0.WorkItem.createFrom;
-const $$createType312 = app$0.WorkflowDispositionReceipt.createFrom;
-const $$createType313 = app$0.WorkflowDiscardPreview.createFrom;
-const $$createType314 = app$0.WorkflowPRReviewComments.createFrom;
-const $$createType315 = engine$0.EngineState.createFrom;
-const $$createType316 = app$0.WorkflowItemDetailView.createFrom;
-const $$createType317 = app$0.WorkflowRunMapView.createFrom;
-const $$createType318 = app$0.WorkflowDefinitionCatalog.createFrom;
-const $$createType319 = $Create.Map($Create.Any, $Create.Any);
-const $$createType320 = $Create.Array($$createType311);
+const $$createType307 = trackerapp$0.SprintChoiceView.createFrom;
+const $$createType308 = $Create.Array($$createType307);
+const $$createType309 = trackerapp$0.TicketView.createFrom;
+const $$createType310 = app$0.MCPAuthInitResult.createFrom;
+const $$createType311 = app$0.VerifyEditDiffsResult.createFrom;
+const $$createType312 = tasktail$0.Snapshot.createFrom;
+const $$createType313 = store$0.WorkItem.createFrom;
+const $$createType314 = app$0.WorkflowDispositionReceipt.createFrom;
+const $$createType315 = app$0.WorkflowDiscardPreview.createFrom;
+const $$createType316 = app$0.WorkflowPRReviewComments.createFrom;
+const $$createType317 = engine$0.EngineState.createFrom;
+const $$createType318 = app$0.WorkflowItemDetailView.createFrom;
+const $$createType319 = app$0.WorkflowRunMapView.createFrom;
+const $$createType320 = app$0.WorkflowDefinitionCatalog.createFrom;
+const $$createType321 = $Create.Map($Create.Any, $Create.Any);
+const $$createType322 = $Create.Array($$createType313);

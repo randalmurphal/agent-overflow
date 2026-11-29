@@ -17,6 +17,7 @@ import type {
   BoardView,
   CardView,
   ColumnView,
+  EstimateChoiceView,
   MoveView,
   PaceView,
   RowView,
@@ -61,6 +62,9 @@ export interface BoardShape {
   readonly plansSprints: boolean;
   /** A card's own estimate: none, points, or time (seconds). */
   readonly unit: string;
+  /** The values a card's estimate is picked from when the tracker fixes
+   * them (a Linear team's scale); empty when it is typed. */
+  readonly scale: readonly EstimateChoiceView[];
   /** The unit the project sums the board's work in (`BoardView.counts`):
    * `unit`, or none when the project counts tickets. Every total, the
    * pace and a person's load read it; a card's estimate reads `unit`. */
@@ -125,6 +129,7 @@ export function heldFromView(view: BoardView, intern: (row: RowView) => RowView,
       project: view.project ?? '',
       plansSprints: view.plans_sprints,
       unit: view.estimate.unit,
+      scale: view.estimate.choices ?? [],
       counts: view.counts,
       columns: view.columns,
       sprints: view.sprints,
@@ -333,6 +338,41 @@ export interface ScreenColumn {
   readonly counted: number;
   /** No page of the column has been read yet. */
   readonly unread: boolean;
+  /** The limits the tracker sets on how many tickets the column holds
+   * (`ColumnView.min`, `max`); absent when it sets none. */
+  readonly limit?: ColumnLimit;
+}
+
+/** A column's limits, 0 for a side with none, and whether they count no
+ * subtask. */
+export interface ColumnLimit {
+  readonly min: number;
+  readonly max: number;
+  readonly skipsSubtasks: boolean;
+}
+
+function limitOf(col: ColumnView): ColumnLimit | undefined {
+  const min = col.min ?? 0;
+  const max = col.max ?? 0;
+  return min > 0 || max > 0 ? { min, max, skipsSubtasks: col.limit_skips_subtasks === true } : undefined;
+}
+
+/** What a column's header says of its limits: the limits in words, and
+ * whether the column is over its most or under its least. The tracker
+ * counts every ticket of the column (no subtask when the limits skip
+ * them), so the column is judged only once every row of it is held; null
+ * for a column with no limit. */
+export function columnLimitNote(col: ScreenColumn): { readonly text: string; readonly state: 'over' | 'under' | 'within' | 'unknown'; readonly title: string } | null {
+  const limit = col.limit;
+  if (!limit) return null;
+  const text = [limit.min > 0 ? `min ${limit.min}` : '', limit.max > 0 ? `max ${limit.max}` : ''].filter(Boolean).join(' · ');
+  const what = `${(limit.max || limit.min) === 1 ? 'ticket' : 'tickets'}${limit.skipsSubtasks ? ', subtasks not counted' : ''}`;
+  const set = `The tracker limits this column to ${[limit.min > 0 ? `at least ${limit.min}` : '', limit.max > 0 ? `at most ${limit.max}` : ''].filter(Boolean).join(' and ')} ${what}.`;
+  if (col.moreFrom !== null || col.unread) return { text, state: 'unknown', title: set };
+  const n = limit.skipsSubtasks ? col.rows.filter((r) => (r.card.type?.level ?? 0) >= 0).length : col.rows.length;
+  if (limit.max > 0 && n > limit.max) return { text, state: 'over', title: `${set} It holds ${n}.` };
+  if (limit.min > 0 && n < limit.min) return { text, state: 'under', title: `${set} It holds ${n}.` };
+  return { text, state: 'within', title: set };
 }
 
 /** The group a count puts `row` in: the one the project's status groups
@@ -398,6 +438,7 @@ export function screenColumns(held: HeldBoard, previous: readonly ScreenColumn[]
         total: totalOf(held.totals.columns, i),
         counted: countedOf(held, sec?.rows ?? []),
         unread: sec?.unread === true,
+        limit: limitOf(col),
       };
     });
   }
@@ -432,6 +473,7 @@ export function screenColumns(held: HeldBoard, previous: readonly ScreenColumn[]
       total: unfinished >= 0 ? null : sumOf(held, rows),
       counted: countedOf(held, rows),
       unread,
+      limit: limitOf(col),
     };
   });
 }
@@ -524,16 +566,20 @@ export function matchParts(text: string, words: readonly string[]): readonly Mat
 }
 
 /** A column's cards as the Board screen shows them: those that pass the
- * filter, and how many of them a total counts (`counts`). */
+ * filter, how many of them a total counts (`counts`) and, under a filter,
+ * the sum of those rows' estimates (with no filter the header reads the
+ * column's own total, and this is 0). */
 export interface ShownColumn {
   readonly rows: readonly RowView[];
   readonly counted: number;
+  readonly estimate: number;
 }
 
 export function shownColumn(held: HeldBoard, col: ScreenColumn, filter: CardFilter): ShownColumn {
-  if (!filtering(filter)) return { rows: col.rows, counted: col.counted };
+  if (!filtering(filter)) return { rows: col.rows, counted: col.counted, estimate: 0 };
   const rows = col.rows.filter((r) => cardMatches(r.card, filter));
-  return { rows, counted: countedOf(held, rows) };
+  const sum = sumOf(held, rows);
+  return { rows, counted: sum.rows, estimate: sum.estimate };
 }
 
 /**
@@ -626,13 +672,13 @@ export function withWaiting(
     if (!at) continue;
     out ??= shown.slice();
     for (let i = 0; i < out.length; i += 1) {
-      if (out[i].rows.some((r) => r.card.id === w.issue)) out[i] = { rows: out[i].rows.filter((r) => r.card.id !== w.issue), counted: out[i].counted };
+      if (out[i].rows.some((r) => r.card.id === w.issue)) out[i] = { ...out[i], rows: out[i].rows.filter((r) => r.card.id !== w.issue) };
     }
     if (!cardMatches(at.row.card, filter)) continue;
     const rows = out[into].rows.slice();
     const k = w.before === undefined ? insertionIndex(rows, at.row) : w.before === null ? -1 : rows.findIndex((r) => r.card.id === w.before);
     rows.splice(k < 0 ? rows.length : k, 0, at.row);
-    out[into] = { rows, counted: out[into].counted };
+    out[into] = { ...out[into], rows };
   }
   return out ?? shown;
 }
@@ -649,7 +695,7 @@ export function columnWith(
 ): { col: ScreenColumn; shown: ShownColumn } {
   if (statuses.some((id) => held.leftOut.has(id))) return { col, shown };
   const total = col.total && withRow(col.total, row, sign);
-  return { col: { ...col, total, counted: col.counted + sign }, shown: inShown ? { rows: shown.rows, counted: shown.counted + sign } : shown };
+  return { col: { ...col, total, counted: col.counted + sign }, shown: inShown ? { rows: shown.rows, counted: shown.counted + sign, estimate: shown.estimate + sign * (row.estimate ?? 0) } : shown };
 }
 
 /** A total with `row` added (1) or taken out (-1): the one rule for what a

@@ -18,7 +18,7 @@
   import StatusMark from './StatusMark.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import Icon from '../primitives/Icon.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import { cardWriteContext, movePending } from '../../stores/trackerBoardCarry.svelte';
@@ -34,6 +34,8 @@
     boardRef: TrackerBoardRef;
     hidden: ReadonlySet<CardField>;
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     typed: boolean;
     compact: boolean;
     /** Its ticket is the one open. */
@@ -49,7 +51,7 @@
     onEdit: (row: RowView, field: CardEditField | null) => void;
   }
 
-  let { row, mark, boardRef, hidden, unit, typed, compact, open, carried, editing, words, onOpen, onMenu, onEdit }: Props = $props();
+  let { row, mark, boardRef, hidden, unit, scale, typed, compact, open, carried, editing, words, onOpen, onMenu, onEdit }: Props = $props();
 
   const card = $derived(row.card);
   const ticketKey = $derived(trackerTicketKey({ backend: boardRef.backend, connection: boardRef.connection, issue: card.id }));
@@ -81,7 +83,7 @@
 
 {#snippet parent()}
   {#if parentText && !hidden.has('parent')}
-    <span class="min-w-0 max-w-[12rem] shrink truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent">{parentText}</span>
+    <span class="min-w-0 max-w-[12rem] shrink truncate rounded-sm bg-accent/10 px-1.5 text-[0.6875rem] text-accent" title={card.parent?.key ? `${card.parent.key} ${parentText}` : parentText} data-testid="issues-card-parent"><MatchText text={parentText} {words} /></span>
   {/if}
 {/snippet}
 
@@ -135,7 +137,7 @@
       {#if card.labels?.length && !hidden.has('labels')}
         <span class="flex shrink-0 gap-1" data-testid="issues-card-labels">
           {#each card.labels.slice(0, 2) as label (label.id)}
-            <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted">{label.name || label.id}</span>
+            <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted"><MatchText text={label.name || label.id} {words} /></span>
           {/each}
           {#if card.labels.length > 2}<span class="text-[0.6875rem]" title={card.labels.slice(2).map((l) => l.name || l.id).join(', ')}>+{card.labels.length - 2}</span>{/if}
         </span>
@@ -153,5 +155,5 @@
   {/if}
 </div>
 {#if editing && anchor}
-  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
+  <CardEditor ctx={cardWriteContext(boardRef, row)} {row} field={editing} {unit} {scale} board={boardRef.board} {typed} {anchor} onClose={() => onEdit(row, null)} />
 {/if}

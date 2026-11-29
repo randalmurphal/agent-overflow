@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimeEntryView, WorklogDays, WorklogView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
-import { addDays, cardDays, cardState, isWeekend, localDay, mondayOf, uncountedText, weekDays, weekDrafted, weekLoading, weekQuestions, weekShape, weekTickets, weekTotalNote } from './trackerTimeModel';
+import { addDays, cardDays, cardState, isWeekend, localDay, mondayOf, uncountedText, unreadWeek, weekDays, weekDrafted, weekLoading, weekQuestions, weekShape, weekTickets, weekTotalNote } from './trackerTimeModel';
 
 function log(id: string, day: string, spent: number, issue = '10001', key = 'WEB-1', title = 'First story'): WorklogView {
   return { id, issue, key, title, author: 'acct-1', day, spent_seconds: spent, updated: 1 };
@@ -146,6 +146,21 @@ describe('the agent\'s draft in a week', () => {
   it('shows a weekend day that holds a draft', () => {
     const shape = weekShape(MONDAY, answer([], { drafted: [entry(1, '2026-11-14', 60)] }));
     expect(shape.days.map((d) => d.day).at(-1)).toBe('2026-11-14');
+  });
+
+  it('shows a weekend day that is today, so today has a column, and no other empty weekend day', () => {
+    const days = (today: string) => weekShape(MONDAY, answer([]), today).days.map((d) => d.day);
+    expect(days('2026-11-14')).toEqual(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']);
+    expect(days('2026-11-15').at(-1)).toBe('2026-11-15');
+    expect(days('2026-11-11')).toHaveLength(5);
+    // Another week's Saturday is not this week's.
+    expect(days('2026-11-21')).toHaveLength(5);
+  });
+
+  it('draws a week with no answer yet as its days, each unread', () => {
+    const shape = weekShape(MONDAY, unreadWeek(MONDAY), '2026-11-10');
+    expect(shape.days.map((d) => d.uncounted)).toEqual(['unread', 'unread', 'unread', 'unread', 'unread']);
+    expect(weekLoading(shape, true)).toBe(true);
   });
 });
 

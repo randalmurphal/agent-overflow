@@ -1,6 +1,7 @@
 package trackerapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -714,5 +715,93 @@ func TestIssueView(t *testing.T) {
 	}
 	if _, err := m.svc.Issue(m.conn.ID, ""); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("no issue: %v", err)
+	}
+}
+
+// A column's limits reach the board's view from the stored structure, and
+// a board with none stores and shows none.
+func TestBoardViewCarriesColumnLimits(t *testing.T) {
+	t.Parallel()
+	st := tracker.Structure{Board: tracker.Board{ID: "1", Name: "WEB board"}, Columns: []tracker.Column{
+		{Name: "To Do", Statuses: []tracker.StatusID{"s1"}},
+		{Name: "Doing", Statuses: []tracker.StatusID{"s2"}, Min: 1, Max: 3, LimitSkipsSubtasks: true},
+	}}
+	m := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	v := boardViewOf(m, store.MirrorSectionCounts{}, catalogNames{}, StatusGroups{})
+	if got := v.Columns[0]; got.Min != 0 || got.Max != 0 || got.LimitSkipsSubtasks {
+		t.Errorf("a column with no limit shows %+v", got)
+	}
+	if got := v.Columns[1]; got.Min != 1 || got.Max != 3 || !got.LimitSkipsSubtasks {
+		t.Errorf("limits shown %+v, want 1 to 3 with no subtasks", got)
+	}
+	st.Columns[1] = tracker.Column{Name: "Doing", Statuses: []tracker.StatusID{"s2"}}
+	none := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	if bytes.Contains(none.Board.Data, []byte("limits")) {
+		t.Errorf("a board with no limits stores %s", none.Board.Data)
+	}
+	// Limits written with other columns limit none.
+	m.Columns = m.Columns[:1]
+	if got := boardViewOf(m, store.MirrorSectionCounts{}, catalogNames{}, StatusGroups{}).Columns[0]; got.Min != 0 || got.Max != 0 {
+		t.Errorf("limits of another structure shown: %+v", got)
+	}
+}
+
+// A ticket's row lists the values its board's estimate is picked from, as
+// the board's stored data holds them; a board with no fixed scale, and
+// data that is a miss, list none.
+func TestATicketRowListsItsBoardsEstimateScale(t *testing.T) {
+	t.Parallel()
+	st := tracker.Structure{Board: tracker.Board{ID: "1", Name: "ENG"}, Estimate: tracker.Estimate{
+		Unit: tracker.UnitPoints, Choices: []tracker.EstimateChoice{{Value: 1, Label: "1"}, {Value: 2, Label: "2"}, {Value: 3, Label: "3"}},
+	}}
+	m := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	want := []EstimateChoiceView{{Value: 1, Label: "1"}, {Value: 2, Label: "2"}, {Value: 3, Label: "3"}}
+	if got := estimateChoices(m.Board.Data); !slices.Equal(got, want) {
+		t.Errorf("choices %+v, want %+v", got, want)
+	}
+	st.Estimate.Choices = nil
+	free := must[store.MirrorStructure](t)(mirrorStructure(st, store.MirrorRead{}))
+	if got := estimateChoices(free.Board.Data); got != nil {
+		t.Errorf("a board with no fixed scale lists %+v", got)
+	}
+	if got := estimateChoices([]byte(`{"v":0,"choices":[{"value":1}]}`)); got != nil {
+		t.Errorf("data of another version lists %+v", got)
+	}
+}
+
+// A ticket's sub-issues show as its links do: named from the mirror's
+// cards where it keeps them, else as the detail read them, with their
+// statuses named; its web links show as read.
+func TestDetailViewShowsChildrenAndWebLinks(t *testing.T) {
+	t.Parallel()
+	d := tracker.Detail{
+		Card:         tracker.Card{ID: "10001", Key: "WEB-1", Status: "s1"},
+		Children:     []tracker.IssueRef{{ID: "10002", Key: "WEB-2", Title: "Old title", Status: "s1"}, {ID: "10003", Key: "WEB-3", Title: "Unkept", Status: "s2"}},
+		MoreChildren: true,
+		WebLinks:     []tracker.WebLink{{ID: "w1", Title: "Design", URL: "https://example.com/design"}},
+		Catalog:      tracker.Catalog{Statuses: []tracker.Status{{ID: "s1", Name: "To Do", Group: tracker.GroupToDo}, {ID: "s2", Name: "Done", Group: tracker.GroupDone}}},
+	}
+	if got := showsOf(d); !slices.Equal(got, []tracker.IssueID{"10002", "10003"}) {
+		t.Fatalf("the view asks the mirror for %v, want its sub-issues", got)
+	}
+	kept := must[store.MirrorCard](t)(mirrorCard(tracker.Card{ID: "10002", Key: "WEB-2", Title: "Renamed", Status: "s2"}))
+	sd := shownDetailOf(ticketDoc{d: d}, []string{"10002", "10003"}, map[string]store.MirrorCard{"10002": kept})
+	names := func() catalogNames {
+		return catalogNames{users: map[string]tracker.User{}, statuses: map[string]tracker.Status{}}
+	}
+	v := sd.view(names(), store.TrackerConnection{})
+	want := []LinkedIssueView{
+		{ID: "10002", Key: "WEB-2", Title: "Renamed", Status: StatusView{ID: "s2", Name: "Done", Group: "done"}},
+		{ID: "10003", Key: "WEB-3", Title: "Unkept", Status: StatusView{ID: "s2", Name: "Done", Group: "done"}},
+	}
+	if !slices.Equal(v.Children, want) || !v.MoreChildren {
+		t.Errorf("children %+v, more %v; want %+v and more", v.Children, v.MoreChildren, want)
+	}
+	if !slices.Equal(v.WebLinks, []WebLinkView{{ID: "w1", Title: "Design", URL: "https://example.com/design"}}) {
+		t.Errorf("web links %+v", v.WebLinks)
+	}
+	// A ticket with neither sends neither.
+	if none := (shownDetail{d: tracker.Detail{Card: d.Card}}).view(names(), store.TrackerConnection{}); none.Children != nil || none.WebLinks != nil || none.MoreChildren {
+		t.Errorf("a ticket with no sub-issue shows %+v, %+v", none.Children, none.WebLinks)
 	}
 }

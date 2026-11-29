@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,8 +24,8 @@ const commentPage = 50
 
 // detailSkipped are the fields Detail shows elsewhere than in Fields,
 // besides the card's (cardFieldIDs): the description, and the comments,
-// attachments, links and worklogs it lists itself.
-var detailSkipped = []string{"description", "comment", "attachment", "issuelinks", "worklog"}
+// attachments, links, subtasks and worklogs it lists itself.
+var detailSkipped = []string{"description", "comment", "attachment", "issuelinks", "subtasks", "worklog"}
 
 // Detail reads one issue whole: every field with the edit screen's
 // metadata, its links and attachments, the whole changelog and the moves
@@ -82,10 +83,12 @@ func (p *Provider) siteNaming(ctx context.Context, s site, reads ...issueRead) (
 	return s, nil
 }
 
-// issueRead is what the requests on one issue's own paths returned.
+// issueRead is what the requests on one issue's own paths returned: the
+// issue, its newest comments and its remote links.
 type issueRead struct {
 	full     jira.IssueDetail
 	comments tracker.CommentPage
+	links    []jira.RemoteLink
 }
 
 // currentRead is a detail's tracker.IssueRead: what the first write
@@ -129,12 +132,13 @@ const commentsMargin = 5 * time.Second
 // past the issue's update, the comments are no older than the update and
 // stand. Otherwise (an issue changed in the last seconds, or an answer
 // with no Date) they are read again, after the issue's read as a read in
-// turn would.
+// turn would. The issue's web links are asked for beside it too.
 func (p *Provider) readIssue(ctx context.Context, issue tracker.IssueID) (read issueRead, err error) {
 	var (
 		beside    jira.CommentPage
 		besideErr error
 		took      time.Duration
+		linksErr  error
 	)
 	bctx, end := context.WithCancel(ctx)
 	defer end()
@@ -145,17 +149,26 @@ func (p *Provider) readIssue(ctx context.Context, issue tracker.IssueID) (read i
 		beside, besideErr = p.latestComments(bctx, issue)
 		took = time.Since(start)
 	}()
-	read.full, err = p.jira.IssueDetail(ctx, string(issue))
+	linked := make(chan struct{})
+	go func() {
+		defer close(linked)
+		read.links, linksErr = p.webLinks(bctx, issue)
+	}()
+	full, err := p.jira.IssueDetail(ctx, string(issue))
 	if err != nil {
 		end()
 	}
 	<-answered
+	<-linked
 	switch {
 	case err != nil:
 		return issueRead{}, fmt.Errorf("jiraprovider: detail of %s: %w", issue, err)
 	case besideErr != nil:
 		return issueRead{}, besideErr
+	case linksErr != nil:
+		return issueRead{}, linksErr
 	}
+	read.full = full
 	if !commentsCover(beside.Date, took, read.full.Issue.Updated) {
 		if beside, err = p.latestComments(ctx, issue); err != nil {
 			return issueRead{}, err
@@ -169,6 +182,21 @@ func (p *Provider) readIssue(ctx context.Context, issue tracker.IssueID) (read i
 // request that took took, were read commentsMargin or more after updated.
 func commentsCover(date time.Time, took time.Duration, updated time.Time) bool {
 	return !date.IsZero() && !date.Add(-took-commentsMargin).Before(updated)
+}
+
+// webLinks reads issue's remote links, which no field of the issue holds.
+// An answer that refuses the links alone (403, or 404 of an issue whose
+// own read answers) is none: a site may keep them from an account that
+// reads the issue.
+func (p *Provider) webLinks(ctx context.Context, issue tracker.IssueID) ([]jira.RemoteLink, error) {
+	got, err := p.jira.RemoteLinks(ctx, string(issue))
+	if se, ok := errors.AsType[*trackerapi.StatusError](err); ok && (se.Status == http.StatusForbidden || se.Status == http.StatusNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("jiraprovider: web links of %s: %w", issue, err)
+	}
+	return got, nil
 }
 
 // latestComments reads issue's newest page of comments.
@@ -201,12 +229,20 @@ func (p *Provider) detailOf(s site, issue tracker.IssueID, read issueRead) (trac
 	for _, l := range is.Links {
 		d.Links = append(d.Links, linkOf(l, cat))
 	}
+	for _, st := range is.Subtasks {
+		d.Children = append(d.Children, refOf(st, cat))
+	}
+	for _, l := range read.links {
+		if l.URL != "" {
+			d.WebLinks = append(d.WebLinks, tracker.WebLink{ID: l.ID, Title: l.Title, URL: l.URL})
+		}
+	}
 	for _, a := range is.Attachments {
 		d.Attachments = append(d.Attachments, attachmentOf(a, cat))
 	}
 	d.Comments = comments
 	cat.merge(d.Comments.Catalog)
-	d.History = events(full.Changelog, cat)
+	d.History = events(full.Changelog, s, cat)
 	d.StatusChanged = latestStatusChange(full.Changelog)
 	if !full.Date.IsZero() {
 		d.HistoryTo = full.Date.Add(-historySettle)
@@ -315,7 +351,7 @@ func detailFields(s site, is *jira.Issue, screen jira.Screen, cat *catalog) []tr
 	for _, id := range detailFieldIDs(is, screen) {
 		ids[id] = true
 	}
-	for _, id := range []string{"reporter", "components", "fixVersions", "resolution", "duedate", "subtasks"} {
+	for _, id := range []string{"reporter", "components", "fixVersions", "resolution", "duedate"} {
 		if v, ok := valueOf(is, id, tracker.KindReadOnly, false, cat); ok && !v.Empty() {
 			ids[id] = true
 		}
@@ -413,13 +449,19 @@ func screenField(screen jira.Screen, id string) (jira.FieldMeta, bool) {
 }
 
 func linkOf(l jira.IssueLink, cat *catalog) tracker.Link {
-	out := tracker.Link{
+	return tracker.Link{
 		ID: tracker.LinkID(l.ID), Type: linkTypeOf(l.Type), Outward: l.Direction == jira.Outward,
-		Issue: tracker.IssueRef{ID: tracker.IssueID(l.Issue.ID), Key: l.Issue.Key, Title: l.Issue.Summary},
+		Issue: refOf(l.Issue, cat),
 	}
-	if l.Issue.Status != nil {
-		out.Issue.Status = tracker.StatusID(l.Issue.Status.ID)
-		cat.status(l.Issue.Status)
+}
+
+// refOf is another issue as an issue names it (a linked issue, a
+// subtask), its status added to cat.
+func refOf(r jira.IssueRef, cat *catalog) tracker.IssueRef {
+	out := tracker.IssueRef{ID: tracker.IssueID(r.ID), Key: r.Key, Title: r.Summary}
+	if r.Status != nil {
+		out.Status = tracker.StatusID(r.Status.ID)
+		cat.status(r.Status)
 	}
 	return out
 }
@@ -433,9 +475,11 @@ func attachmentOf(a jira.Attachment, cat *catalog) tracker.Attachment {
 	return out
 }
 
-// events is a changelog as history events, oldest first. A change of
-// the labels names those taken off and those put on (labelsChanged).
-func events(log jira.Changelog, cat *catalog) []tracker.Event {
+// events is a changelog as history events, oldest first, each naming its
+// field as a person reads it (eventField). A change of the labels names
+// those taken off and those put on (labelsChanged), and one of a length
+// of time reads as hours and minutes (secondsFields).
+func events(log jira.Changelog, s site, cat *catalog) []tracker.Event {
 	var out []tracker.Event
 	for _, e := range log.Entries {
 		var author tracker.UserID
@@ -444,14 +488,59 @@ func events(log jira.Changelog, cat *catalog) []tracker.Event {
 			cat.user(e.Author)
 		}
 		for _, it := range e.Items {
-			from, to := it.FromText, it.ToText
-			if it.FieldID == labelsField {
-				from, to = labelsChanged(from, to)
+			field := eventField(s, it)
+			if field == "" {
+				continue
 			}
-			out = append(out, tracker.Event{At: e.Created, Author: author, Field: it.Field, From: from, To: to})
+			from, to := it.FromText, it.ToText
+			switch {
+			case it.FieldID == labelsField:
+				from, to = labelsChanged(from, to)
+			case slices.Contains(secondsFields, it.FieldID):
+				from, to = secondsText(from), secondsText(to)
+			}
+			out = append(out, tracker.Event{At: e.Created, Author: author, Field: field, From: from, To: to})
 		}
 	}
 	return out
+}
+
+// changeName is how an event names a change Jira's changelog names by a
+// word of its own, and whether it is one. The ID of a worklog says
+// nothing a person reads, and the time it logged is a change of its own
+// in the same entry: its name is "", no event.
+func changeName(word string) (string, bool) {
+	switch word {
+	case "WorklogId":
+		return "", true
+	case "WorklogTimeSpent":
+		return "logged time", true
+	case "IssueParentAssociation":
+		return "parent", true
+	case "RemoteWorkItemLink":
+		return "web link", true
+	}
+	return "", false
+}
+
+// eventField is how an event names the field of it; "" for a change that
+// is no event (changeName). Jira's changelog names most fields as its
+// own screens do, and some of its own by their ID ("timespent",
+// "issuetype"): those read by the catalog's name, in lower case as the
+// changelog's other names of Jira's own fields do ("status").
+func eventField(s site, it jira.ChangeItem) string {
+	if it.FieldID == "" {
+		if name, ok := changeName(it.Field); ok {
+			return name
+		}
+		return it.Field
+	}
+	if it.Field == it.FieldID {
+		if f, ok := s.field(it.FieldID); ok && f.Name != "" {
+			return strings.ToLower(f.Name)
+		}
+	}
+	return it.Field
 }
 
 // labelsField is the ID of Jira's labels field.

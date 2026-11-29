@@ -1,6 +1,7 @@
 <script lang="ts">
   // One entry of By day: its ticket's key (which opens the ticket), its
-  // hours (which open the form that changes it), the ticket's title and
+  // hours (which open the form that changes it, as a press anywhere else
+  // on the entry does), the ticket's title and
   // the entry's description in two lines. While a write of it is out the
   // entry dims and says so; what became of the write shows under it, with
   // no Save anyway. On a support ticket a line says what its hours are
@@ -35,13 +36,21 @@
   const target = $derived(worklogTarget(worklog.id));
   $effect(() => holdTimeWriteTarget(ctx, target));
   const write = $derived(timeWrite(ctx, target));
+
+  // A press on the entry outside its own controls changes it: the hours
+  // button is the keyboard's way to the same form.
+  function onPress(event: MouseEvent & { currentTarget: HTMLElement }): void {
+    if (write?.pending || (event.target instanceof Element && event.target.closest('button, a'))) return;
+    onChange(worklog, event.currentTarget);
+  }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <article
-  class="flex min-w-0 flex-col gap-0.5 rounded-[var(--radius-field)] border bg-surface-1 px-2 py-1.5 {open ? 'border-accent' : 'border-border-subtle'} {write?.pending ? 'opacity-60' : ''}"
+  class="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-[var(--radius-field)] border bg-surface-1 px-2 py-1.5 {open ? 'border-accent' : 'border-border-subtle hover:border-border'} {write?.pending ? 'opacity-60' : ''}"
   data-testid="time-entry"
   data-worklog={worklog.id}
+  onclick={onPress}
   oncontextmenu={(event) => onMenu(worklog, event)}
 >
   <div class="flex min-w-0 items-center gap-1.5">

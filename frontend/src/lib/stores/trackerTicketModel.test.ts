@@ -7,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 import type { AttachmentView, CommentView, DetailView, EventView, FieldView, PokerVoteView, Setup } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import {
   commentWindow,
+  fieldLink,
+  fieldShown,
+  fieldText,
+  pastDue,
   heldComments,
   historyWindow,
   PREVIEW_MAX_BYTES,
@@ -60,21 +64,23 @@ describe('comments', () => {
 });
 
 describe('the status list', () => {
-  const move = (id: string, name: string, to: string, toName: string) => ({ id, name, to: { id: to, name: toName, group: '' } }) as never;
+  const move = (id: string, name: string, to: string, toName: string, group = '') => ({ id, name, to: { id: to, name: toName, group } }) as never;
+  const group = (status: { group?: string }) => status.group || undefined;
 
-  it('names a move for where it goes, with the move\'s own name beneath when it differs', () => {
-    expect(moveItems([move('1', 'Start', 's2', 'In Progress'), move('2', 'Done', 's3', 'Done')], 's1')).toEqual([
-      { id: '1', name: 'In Progress', description: 'Start' },
-      { id: '2', name: 'Done', description: undefined },
+  it('names a move for where it goes, with the move\'s own name beneath when it differs, and the mark of that status', () => {
+    expect(moveItems([move('1', 'Start', 's2', 'In Progress', 'in_progress'), move('2', 'Done', 's3', 'Done', 'done')], 's1', group)).toEqual([
+      { id: '1', name: 'In Progress', description: 'Start', status: { group: 'in_progress' } },
+      { id: '2', name: 'Done', description: undefined, status: { group: 'done' } },
     ]);
   });
 
   it('names two moves into one status, and a move that stays in the status, for the move itself', () => {
-    expect(moveItems([move('1', 'Done', 's3', 'Done'), move('2', 'Resolve', 's3', 'Done'), move('3', 'Update', 's1', 'To Do'), move('4', 'To Do', 's1', 'To Do')], 's1')).toEqual([
-      { id: '1', name: 'Done', description: undefined },
-      { id: '2', name: 'Resolve', description: 'To Done' },
-      { id: '3', name: 'Update', description: 'Stays in To Do' },
-      { id: '4', name: 'To Do', description: 'Stays in To Do' },
+    const none = { group: undefined };
+    expect(moveItems([move('1', 'Done', 's3', 'Done'), move('2', 'Resolve', 's3', 'Done'), move('3', 'Update', 's1', 'To Do'), move('4', 'To Do', 's1', 'To Do')], 's1', group)).toEqual([
+      { id: '1', name: 'Done', description: undefined, status: none },
+      { id: '2', name: 'Resolve', description: 'To Done', status: none },
+      { id: '3', name: 'Update', description: 'Stays in To Do', status: none },
+      { id: '4', name: 'To Do', description: 'Stays in To Do', status: none },
     ]);
   });
 });
@@ -208,5 +214,34 @@ describe('sprint names', () => {
     expect(sprintNames([{ id: '8', name: 'Sprint 8', state: 'active' }])).toBe('Sprint 8');
     expect(sprintNames([{ id: '8', name: 'Sprint 8', state: 'active' }, { id: '9', name: 'Sprint 9', state: 'future' }, { id: '90' }])).toBe('Sprint 8, Sprint 9, a sprint on another board');
     expect(sprintNames([{ id: '90' }, { id: '91' }])).toBe('2 sprints on other boards');
+  });
+});
+
+describe('a field\'s row', () => {
+  it('writes a day as the locale does and leaves the typed text as the day', () => {
+    const due = { kind: 'date', dates: ['2026-11-27'] };
+    expect(fieldShown(due)).toBe(new Date(2026, 10, 27).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(fieldText(due)).toBe('2026-11-27');
+    expect(fieldShown({ kind: 'text', texts: ['As typed'] })).toBe('As typed');
+  });
+
+  it('links a value that is one web address and nothing else', () => {
+    expect(fieldLink({ kind: 'text', texts: ['https://example.com/runbook?a=1'] })).toBe('https://example.com/runbook?a=1');
+    expect(fieldLink({ kind: 'read_only', texts: ['http://example.com'] })).toBe('http://example.com');
+    for (const texts of [['See https://example.com'], ['https://example.com and more'], ['https://'], ['ftp://example.com'], ['https://a.example', 'https://b.example'], []]) {
+      expect(fieldLink({ kind: 'text', texts })).toBeNull();
+    }
+    expect(fieldLink({ kind: 'option', choices: [{ id: 'https://example.com', name: 'https://example.com' }] })).toBeNull();
+  });
+
+  it('says a due date before today has passed, on either tracker, and no other field', () => {
+    const now = new Date(2026, 10, 28, 9);
+    const day = (d: string) => ({ kind: 'date', dates: [d] });
+    expect(pastDue('duedate', day('2026-11-27'), now)).toBe(true);
+    expect(pastDue('dueDate', day('2026-11-27'), now)).toBe(true);
+    expect(pastDue('duedate', day('2026-11-28'), now)).toBe(false);
+    expect(pastDue('duedate', day('2026-12-01'), now)).toBe(false);
+    expect(pastDue('duedate', { kind: 'date', dates: [] }, now)).toBe(false);
+    expect(pastDue('customfield_10030', day('2026-11-27'), now)).toBe(false);
   });
 });

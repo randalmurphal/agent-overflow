@@ -146,11 +146,15 @@ func (s *timeScenario) spanCount() int {
 func (s *timeScenario) refuseOnce(t *testing.T) {
 	t.Helper()
 	jira := trackerfake.Origin{Tracker: trackerfake.TrackerJira, Site: "example.atlassian.net"}
-	if err := s.e.AddFault(trackerfake.Fault{Origin: jira, Route: "POST rest/api/3/search/jql", Kind: trackerfake.FaultRefuse, Times: 1, Status: 400,
+	if err := s.e.AddFault(trackerfake.Fault{Origin: jira, Route: worklogSearchRoute, Kind: trackerfake.FaultRefuse, Times: 1, Status: 400,
 		Body: json.RawMessage(`{"errorMessages":["refused"],"errors":{}}`)}); err != nil {
 		t.Fatal(err)
 	}
 }
+
+// worklogSearchRoute is the first request of a read of logged time on
+// Jira: the search for the issues the account logged time on.
+const worklogSearchRoute = "POST rest/api/3/search/jql"
 
 // newestSpan is the newest worklogSpan days to today, as a replace
 // records them.
@@ -219,11 +223,20 @@ func TestAnAutomaticReadThatFailedWaitsForAPerson(t *testing.T) {
 	if total(routes) != 0 || s.spanCount() != 0 || s.ends() != 1 {
 		t.Fatalf("after the failure the shows read %v with requests %s", s.spansSince(0), describe(routes))
 	}
+	// The person's read is held at its first request, so the show is
+	// during it however the two are scheduled.
+	jira := trackerfake.Origin{Tracker: trackerfake.TrackerJira, Site: "example.atlassian.net"}
+	if err := s.e.AddFault(trackerfake.Fault{Origin: jira, Route: worklogSearchRoute, Kind: trackerfake.FaultHold, Times: 1}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.svc.ReadWorklogDays(s.conn.ID, "UTC"); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.shown(t, today); !st.Reading || st.Failure != "" {
 		t.Fatalf("a show during the person's read answered %+v; want reading and no failure", st)
+	}
+	if err := s.e.Release(jira, worklogSearchRoute, false); err != nil {
+		t.Fatal(err)
 	}
 	s.told(t, 2)
 	if spans := s.spansSince(0); len(spans) != (n+worklogSpan-1)/worklogSpan || spans[0] != newestSpan(today) {

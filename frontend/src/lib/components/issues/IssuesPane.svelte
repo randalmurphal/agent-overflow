@@ -546,11 +546,6 @@
     </div>
   {:else if boardState?.failure}
     <p class="border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="issues-board-failure">{boardState.failure.message} {lastRead(boardState.readAt)}</p>
-  {:else if boardState?.firstRead && held && showsBoard(screen)}
-    <p class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="issues-first-read">
-      <SteppedSpinner size={12} />
-      Reading this board for the first time. Tickets show as they are read.
-    </p>
   {/if}
   {#if boardState?.refreshNotice && boardState.refreshNotice.kind !== 'failed'}
     <div class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="issues-refresh-notice" data-kind={boardState.refreshNotice.kind}>
@@ -598,6 +593,13 @@
     data-testid="issues-board-region"
     data-screen={screen}
   >
+    {#if boardState?.firstRead && !boardState.ended && !boardState.failure && held && showsBoard(screen)}
+      <!-- Over the board, in no row of its own: nothing moves when the read ends. -->
+      <p class="pointer-events-none absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-subtle bg-surface-1 px-3 py-1 text-xs text-fg-muted shadow-sheet" role="status" data-testid="issues-first-read">
+        <SteppedSpinner size={12} />
+        <span class="min-w-0 truncate">Reading this board for the first time. Tickets show as they are read.</span>
+      </p>
+    {/if}
     <RenderBoundary label={screen === 'time' ? 'Time' : screen === 'backlog' ? 'The backlog' : screen === 'dashboards' ? 'The dashboard' : 'The board'} testId="issues-board-render-error">
       {#if !board}
         <div class="flex flex-col items-start gap-2 px-4 py-6 text-sm text-fg-muted" data-testid="issues-empty">

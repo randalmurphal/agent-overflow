@@ -90,6 +90,7 @@ describe('Jira media in ticket text', () => {
         order: 'oldest',
         onOrder: () => {},
         fieldName: (id: string) => id,
+        me: null,
       },
     });
     await expectChips(container.querySelector<HTMLElement>('[data-testid="ticket-comment-body"]')!);

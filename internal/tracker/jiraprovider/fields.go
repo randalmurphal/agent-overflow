@@ -3,6 +3,7 @@ package jiraprovider
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,8 +19,9 @@ import (
 // a field it writes as Markdown. The parent is an option whose values are
 // issues, picked by ID, as on Linear. A field the app shows and does not
 // edit is KindReadOnly: the sprint and rank fields (MoveToSprint and Rank
-// change them), other issue link pickers, teams, cascading selects, and
-// any type the neutral kinds do not name.
+// change them), the time tracking numbers (secondsFields), other issue
+// link pickers, teams, cascading selects, and any type the neutral kinds
+// do not name.
 func kindOf(s jira.Schema) (tracker.Kind, bool) {
 	custom := s.Custom[strings.LastIndex(s.Custom, ":")+1:]
 	switch {
@@ -27,7 +29,7 @@ func kindOf(s jira.Schema) (tracker.Kind, bool) {
 		return tracker.KindRichText, false
 	case s.System == "parent":
 		return tracker.KindOption, false
-	case s.Custom == sprintType || s.Custom == rankType:
+	case s.Custom == sprintType || s.Custom == rankType, slices.Contains(secondsFields, s.System):
 		return tracker.KindReadOnly, false
 	}
 	switch s.Type {
@@ -57,6 +59,40 @@ func kindOf(s jira.Schema) (tracker.Kind, bool) {
 		}
 	}
 	return tracker.KindReadOnly, false
+}
+
+// secondsFields are the system fields that hold a length of time as a
+// number of seconds: a ticket's time tracking and its sums over subtasks.
+// The app shows each as hours and minutes (spentText) and edits none: a
+// time estimate is set through its board's estimate, and time spent by
+// logging time.
+var secondsFields = []string{
+	"timeoriginalestimate", "timeestimate", "timespent",
+	"aggregatetimeoriginalestimate", "aggregatetimeestimate", "aggregatetimespent",
+}
+
+// spentText is seconds as whole hours and the minutes left: 8h, 1h 30m,
+// 45m. Part of a minute rounds to the nearest.
+func spentText(seconds float64) string {
+	minutes := int64(math.Round(seconds / 60))
+	h, m := minutes/60, minutes%60
+	switch {
+	case h == 0:
+		return strconv.FormatInt(m, 10) + "m"
+	case m == 0:
+		return strconv.FormatInt(h, 10) + "h"
+	}
+	return strconv.FormatInt(h, 10) + "h " + strconv.FormatInt(m, 10) + "m"
+}
+
+// secondsText is a changelog's text of a seconds field as spentText
+// writes it, and the text as it is when it is not a number.
+func secondsText(text string) string {
+	n, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return text
+	}
+	return spentText(n)
 }
 
 // offeredField is a field a screen offers, with no value: a create's or a
@@ -113,19 +149,14 @@ func valueOf(is *jira.Issue, id string, kind tracker.Kind, list bool, cat *catal
 		}
 		d, err := tracker.NewDate(is.DueDate.Year, is.DueDate.Month, is.DueDate.Day)
 		return tracker.DateValue(d), err == nil
-	case "subtasks":
-		keys := make([]string, len(is.Subtasks))
-		for i, st := range is.Subtasks {
-			keys[i] = st.Key
-		}
-		if len(keys) == 0 {
-			return tracker.Value{}, true
-		}
-		return tracker.ReadOnlyValue(strings.Join(keys, ", ")), true
 	}
 	raw := is.Field(id)
 	if raw.Null() {
 		return tracker.Value{}, true
+	}
+	if slices.Contains(secondsFields, id) {
+		n, err := raw.Number()
+		return tracker.ReadOnlyValue(spentText(n)), err == nil
 	}
 	v, err := rawValue(raw, kind, list, cat)
 	return v, err == nil
@@ -225,8 +256,9 @@ func optionValue(raw jira.FieldValue, list bool) (tracker.Value, error) {
 
 // display is a value the app shows read-only, as a person reads it: text
 // as it is, an object by its name, a list joined. An object with no name
-// (a progress count, an integration's summary) has nothing a person
-// reads, so it shows as no value.
+// (a progress count, an integration's summary), and one an integration
+// wrote out as text ({key=value, ...}), has nothing a person reads, so it
+// shows as no value.
 func display(raw json.RawMessage) string {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
@@ -240,6 +272,9 @@ func displayAny(v any) string {
 	case nil:
 		return ""
 	case string:
+		if strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}") {
+			return ""
+		}
 		return v
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)

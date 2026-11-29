@@ -813,6 +813,11 @@ func (sh *sheet) items(part string) ([]any, string) {
 		for _, l := range sh.d.Links {
 			out = append(out, readLink{Relation: name(l.Relation), Key: sh.key(l.Issue.Key), Title: name(l.Issue.Title), Status: name(l.Issue.Status.Name)})
 		}
+		// A sub-issue (a Jira subtask) reads as a link the ticket is the
+		// parent of.
+		for _, c := range sh.d.Children {
+			out = append(out, readLink{Relation: "is parent of", Key: sh.key(c.Key), Title: name(c.Title), Status: name(c.Status.Name)})
+		}
 		return out, "more links"
 	case partAttachments:
 		for _, a := range sh.d.Attachments {

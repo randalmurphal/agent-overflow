@@ -152,6 +152,7 @@ var costRoute = map[string]string{
 	"GET rest/api/3/field":                                        "fields",
 	"GET rest/api/3/issue/{issue}":                                "issue",
 	"GET rest/api/3/issue/{issue}/comment":                        "comments",
+	"GET rest/api/3/issue/{issue}/remotelink":                     "weblinks",
 	"POST rest/api/3/issue/{issue}/comment":                       "comment",
 	"POST rest/api/3/issue/bulkfetch":                             "bulkfetch",
 	"GET rest/api/3/issue/{issue}/transitions":                    "transitions",
@@ -386,14 +387,15 @@ func createdTitles(f *trackerBoardFixture, linear bool) []string {
 // of another ticket on the same client is the two creates. A Jira ticket
 // read as it changes (the create with a status and a sprint) reads its
 // comments twice: beside the issue, and again after it (jiraprovider
-// readIssue).
+// readIssue). Every full read of a Jira ticket reads its web links beside
+// the issue (weblinks).
 var costPins = map[string]string{
 	"jira/comment/cold/1":                  "bulkfetch comment",
 	"jira/comment/cold/3":                  "bulkfetch comment×3",
 	"jira/comment/warm/1":                  "bulkfetch comment",
 	"jira/comment/warm/3":                  "bulkfetch comment×3",
-	"jira/status/cold/1":                   "comments issue transition rows",
-	"jira/status/cold/3":                   "bulkfetch comments×3 issue×3 transition×3 rows",
+	"jira/status/cold/1":                   "comments issue weblinks transition rows",
+	"jira/status/cold/3":                   "bulkfetch comments×3 issue×3 weblinks×3 transition×3 rows",
 	"jira/status/warm/1":                   "bulkfetch transitions transition rows",
 	"jira/status/warm/3":                   "bulkfetch×2 transitions transition transitions transition transitions transition rows",
 	"jira/sprint/cold/1":                   "bulkfetch rows sprints to-sprint rows",
@@ -412,14 +414,14 @@ var costPins = map[string]string{
 	"jira/estimate/cold/3":                 "rows×2 estimate×3 rows",
 	"jira/estimate/warm/1":                 "rows estimate rows",
 	"jira/estimate/warm/3":                 "rows×2 estimate×3 rows",
-	"jira/mixed/cold/1":                    "comments issue transition issue edit rows estimate rows sprints to-sprint bulkfetch comment rows",
-	"jira/mixed/cold/3":                    "comments×3 issue×3 rows transition×3 issue edit issue edit issue edit rows estimate rows estimate rows estimate rows sprints to-sprint bulkfetch comment×3 rows",
+	"jira/mixed/cold/1":                    "comments issue weblinks transition issue edit rows estimate rows sprints to-sprint bulkfetch comment rows",
+	"jira/mixed/cold/3":                    "comments×3 issue×3 rows weblinks×3 transition×3 issue edit issue edit issue edit rows estimate rows estimate rows estimate rows sprints to-sprint bulkfetch comment×3 rows",
 	"jira/mixed/warm/1":                    "bulkfetch transitions transition issue edit rows estimate rows sprints to-sprint bulkfetch comment rows",
 	"jira/mixed/warm/3":                    "bulkfetch rows transitions transition transitions transition transitions transition issue edit issue edit issue edit rows estimate rows estimate rows estimate rows sprints to-sprint bulkfetch comment×3 rows",
 	"jira/create":                          "screen types create bulkfetch match",
 	"jira/create, then another":            "screen types create bulkfetch match | types create bulkfetch match",
-	"jira/create with status and sprint":   "screen types create bulkfetch comments×2 issue match transition rows sprints to-sprint rows",
-	"jira/read":                            "comments issue | bulkfetch",
+	"jira/create with status and sprint":   "screen types create bulkfetch comments×2 issue match weblinks transition rows sprints to-sprint rows",
+	"jira/read":                            "comments issue weblinks | bulkfetch",
 	"jira/find":                            "search",
 	"linear/comment/cold/1":                "CreateComment",
 	"linear/comment/cold/3":                "CreateComment×3",
@@ -506,7 +508,7 @@ func TestTrackerToolUpdatesAsManyTicketsAsItTakes(t *testing.T) {
 		want   string
 	}{
 		{"jira/title", false, map[string]any{"title": "Renamed"}, "bulkfetch×2 edit×20 issue×20 rows"},
-		{"jira/status", false, map[string]any{"status": "Done"}, "bulkfetch comments×20 issue×20 rows transition×20"},
+		{"jira/status", false, map[string]any{"status": "Done"}, "bulkfetch comments×20 issue×20 rows transition×20 weblinks×20"},
 		{"linear/title", true, map[string]any{"title": "Renamed"}, "Issues×3 UpdateIssue×20"},
 		{"linear/status", true, map[string]any{"status": "Backlog"}, "IssueDetails×2 Issues×2 UpdateIssue×20"},
 	} {

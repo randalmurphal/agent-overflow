@@ -62,6 +62,17 @@ type LinkedIssueView struct {
 	Status StatusView `json:"status"`
 }
 
+func linkedIssueView(r tracker.IssueRef, names catalogNames) LinkedIssueView {
+	return LinkedIssueView{ID: string(r.ID), Key: r.Key, Title: r.Title, Status: names.status(string(r.Status))}
+}
+
+// WebLinkView is a page outside the tracker the ticket links to.
+type WebLinkView struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
 // LinkView is a link from the ticket to Issue: Relation is how the ticket
 // relates to it ("blocks", "is blocked by"), from the link type's side
 // the ticket is on.
@@ -99,11 +110,17 @@ type EventView struct {
 // which SetTrackerEstimate changes on that board. Field is the ID of the
 // ticket's field that holds the estimate, when the tracker keeps it in one
 // (Jira); the ticket shows the estimate once, in its points row.
+// Choices are the values the estimate is picked from when the board's
+// tracker fixes them (a Linear team's scale). PlansSprints is whether the
+// board plans sprints, so the ticket can be moved between them there
+// (SprintChoices lists which).
 type TicketRowView struct {
-	Board    string   `json:"board"`
-	Estimate *float64 `json:"estimate,omitempty"`
-	Unit     string   `json:"unit"`
-	Field    string   `json:"field,omitempty"`
+	Board        string               `json:"board"`
+	Estimate     *float64             `json:"estimate,omitempty"`
+	Unit         string               `json:"unit"`
+	Field        string               `json:"field,omitempty"`
+	Choices      []EstimateChoiceView `json:"choices,omitempty"`
+	PlansSprints bool                 `json:"plans_sprints,omitempty"`
 }
 
 // TicketSprintView is a sprint the ticket's card names, with its name and
@@ -144,6 +161,9 @@ type DetailView struct {
 	Comments     []CommentView      `json:"comments"`
 	MoreComments string             `json:"more_comments,omitempty"`
 	Links        []LinkView         `json:"links"`
+	Children     []LinkedIssueView  `json:"children,omitempty"`
+	MoreChildren bool               `json:"more_children,omitempty"`
+	WebLinks     []WebLinkView      `json:"web_links,omitempty"`
 	Attachments  []AttachmentView   `json:"attachments"`
 	History      []EventView        `json:"history"`
 	HistoryFrom  int64              `json:"history_from,omitempty"`
@@ -466,22 +486,26 @@ func (s *Service) issueRows(root int64, ids []string, own map[tracker.IssueID]*t
 					v = e
 				}
 			}
-			out[id] = append(out[id], TicketRowView{Board: r.BoardID, Estimate: v, Unit: nameOf(unitNames[:], unit), Field: r.EstimateField})
+			out[id] = append(out[id], TicketRowView{
+				Board: r.BoardID, Estimate: v, Unit: nameOf(unitNames[:], unit), Field: r.EstimateField,
+				Choices: estimateChoices(r.BoardData), PlansSprints: r.PlansSprints,
+			})
 		}
 	}
 	return out, nil
 }
 
 // shownDetail is a document with what the mirror's cards show of it: its
-// card, the time its status began, its links named from the cards, its
-// parent's name, and whether its body is of an older version than its
-// card (behind).
+// card, the time its status began, its links and sub-issues named from
+// the cards, its parent's name, and whether its body is of an older
+// version than its card (behind).
 type shownDetail struct {
-	d      tracker.Detail
-	since  int64
-	behind bool
-	links  []tracker.Link
-	parent *store.MirrorParentName
+	d        tracker.Detail
+	since    int64
+	behind   bool
+	links    []tracker.Link
+	children []tracker.IssueRef
+	parent   *store.MirrorParentName
 }
 
 // recordCard is the issue record's card of doc when the view shows it:
@@ -503,7 +527,7 @@ func recordCard(doc ticketDoc, mirrored map[string]store.MirrorCard) (store.Mirr
 // than the body.
 func shownDetailOf(doc ticketDoc, want []string, mirrored map[string]store.MirrorCard) shownDetail {
 	d := doc.d
-	out := shownDetail{d: d, links: slices.Clone(d.Links)}
+	out := shownDetail{d: d, links: slices.Clone(d.Links), children: slices.Clone(d.Children)}
 	switch m, ok := recordCard(doc, mirrored); {
 	case doc.record:
 		out.since = doc.since
@@ -524,11 +548,16 @@ func shownDetailOf(doc ticketDoc, want []string, mirrored map[string]store.Mirro
 			}
 		}
 	}
-	for i := range out.links {
-		if c, ok := cards[out.links[i].Issue.ID]; ok {
-			ref := &out.links[i].Issue
+	named := func(ref *tracker.IssueRef) {
+		if c, ok := cards[ref.ID]; ok {
 			ref.Key, ref.Title, ref.Status = c.Key, c.Title, c.Status
 		}
+	}
+	for i := range out.links {
+		named(&out.links[i].Issue)
+	}
+	for i := range out.children {
+		named(&out.children[i])
 	}
 	// Judged from the card rendered, wherever it came from: a body's own
 	// card is the record's at its read (bodyOf), which may be newer than
@@ -560,6 +589,9 @@ func (sd shownDetail) names(users, statuses *idSet) {
 	}
 	for _, l := range sd.links {
 		statuses.add(string(l.Issue.Status))
+	}
+	for _, c := range sd.children {
+		statuses.add(string(c.Status))
 	}
 	for _, m := range d.Moves {
 		statuses.add(string(m.To))
@@ -610,9 +642,14 @@ func (sd shownDetail) view(mirrored catalogNames, row store.TrackerConnection) D
 		if l.Outward {
 			relation = l.Type.Outward
 		}
-		v.Links = append(v.Links, LinkView{ID: string(l.ID), Type: string(l.Type.ID), Relation: relation, Issue: LinkedIssueView{
-			ID: string(l.Issue.ID), Key: l.Issue.Key, Title: l.Issue.Title, Status: names.status(string(l.Issue.Status)),
-		}})
+		v.Links = append(v.Links, LinkView{ID: string(l.ID), Type: string(l.Type.ID), Relation: relation, Issue: linkedIssueView(l.Issue, names)})
+	}
+	for _, c := range sd.children {
+		v.Children = append(v.Children, linkedIssueView(c, names))
+	}
+	v.MoreChildren = d.MoreChildren
+	for _, w := range d.WebLinks {
+		v.WebLinks = append(v.WebLinks, WebLinkView(w))
 	}
 	for _, a := range d.Attachments {
 		v.Attachments = append(v.Attachments, AttachmentView{

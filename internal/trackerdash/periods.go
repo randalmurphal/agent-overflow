@@ -28,15 +28,20 @@ const (
 
 var (
 	sprintRanges = []RangeOption{{RangeThisSprint, "This sprint"}, {RangeSprints3, "Last 3 sprints"}, {RangeSprints5, "Last 5 sprints"}, {RangeSprints10, "Last 10 sprints"}}
+	cycleRanges  = []RangeOption{{RangeThisSprint, "This cycle"}, {RangeSprints3, "Last 3 cycles"}, {RangeSprints5, "Last 5 cycles"}, {RangeSprints10, "Last 10 cycles"}}
 	weekRanges   = []RangeOption{{RangeWeeks2, "Last 2 weeks"}, {RangeWeeks4, "Last 4 weeks"}, {RangeWeeks12, "Last 12 weeks"}}
 )
 
-// rangesOf is the ranges a board offers and the one it opens on.
-func rangesOf(plansSprints bool) ([]RangeOption, string) {
-	if plansSprints {
-		return sprintRanges, RangeSprints5
+// rangesOf is the ranges a board offers, named in its words, and the one
+// it opens on.
+func rangesOf(pl planning) ([]RangeOption, string) {
+	switch {
+	case !pl.sprints:
+		return weekRanges, RangeWeeks4
+	case pl.cycles:
+		return cycleRanges, RangeSprints5
 	}
-	return weekRanges, RangeWeeks4
+	return sprintRanges, RangeSprints5
 }
 
 // period is one bar of a range: a sprint (or the active sprints) or a
@@ -135,8 +140,8 @@ type sprintRow struct {
 }
 
 // resolveSpan resolves range id against the board's sprints at now in loc.
-func resolveSpan(id string, plansSprints bool, sprints []sprintRow, now time.Time, loc *time.Location) (span, error) {
-	options, _ := rangesOf(plansSprints)
+func resolveSpan(id string, pl planning, sprints []sprintRow, now time.Time, loc *time.Location) (span, error) {
+	options, _ := rangesOf(pl)
 	i := slices.IndexFunc(options, func(o RangeOption) bool { return o.ID == id })
 	if i < 0 {
 		ids := make([]string, len(options))
@@ -146,7 +151,7 @@ func resolveSpan(id string, plansSprints bool, sprints []sprintRow, now time.Tim
 		return span{}, fmt.Errorf("this board counts over %s, not %q", strings.Join(ids, ", "), id)
 	}
 	sp := span{id: id, label: options[i].Label, now: now.UnixMilli()}
-	if !plansSprints {
+	if !pl.sprints {
 		sp.daysNote = "This board plans no sprints, so it has no sprint days to count."
 		n := map[string]int{RangeWeeks2: 2, RangeWeeks4: 4, RangeWeeks12: 12}[id]
 		sp.periods, sp.previous = weeks(n, now, loc)
@@ -164,7 +169,7 @@ func resolveSpan(id string, plansSprints bool, sprints []sprintRow, now time.Tim
 	slices.SortFunc(closed, func(a, b sprintRow) int {
 		return cmp.Or(cmp.Compare(b.completedAt, a.completedAt), cmp.Compare(b.position, a.position))
 	})
-	sp.days, sp.daysLabel, sp.daysNote = sprintDays(sprints, now, loc)
+	sp.days, sp.daysLabel, sp.daysNote = sprintDays(sprints, now, loc, pl)
 	window := func(i int) period {
 		s := closed[i]
 		from := s.startAt
@@ -193,7 +198,7 @@ func resolveSpan(id string, plansSprints bool, sprints []sprintRow, now time.Tim
 			}
 		}
 		if len(active.sprints) == 0 {
-			sp.note = "No sprint is active on this board. Pick a range of finished sprints."
+			sp.note = pl.say("No sprint is active on this board. Pick a range of finished sprints.")
 			return sp, nil
 		}
 		if len(closed) > 0 {
@@ -203,20 +208,20 @@ func resolveSpan(id string, plansSprints bool, sprints []sprintRow, now time.Tim
 		sp.periods = []period{active}
 		sp.previous = newestFirst(0, 1)
 		if len(sp.previous) < 1 {
-			sp.previousGap = "This computer keeps no finished sprint to compare with."
+			sp.previousGap = pl.say("This computer keeps no finished sprint to compare with.")
 		}
-		sp.previousLabel = "the last sprint"
+		sp.previousLabel = pl.say("the last sprint")
 		return sp, nil
 	}
 	n := map[string]int{RangeSprints3: 3, RangeSprints5: 5, RangeSprints10: 10}[id]
 	sp.periods = newestFirst(0, n)
 	sp.previous = newestFirst(n, 2*n)
 	if len(sp.previous) < n {
-		sp.previousGap = fmt.Sprintf("This computer keeps fewer than %d finished sprints before these to compare with.", n)
+		sp.previousGap = pl.say(fmt.Sprintf("This computer keeps fewer than %d finished sprints before these to compare with.", n))
 	}
-	sp.previousLabel = fmt.Sprintf("the %d sprints before", n)
+	sp.previousLabel = pl.say(fmt.Sprintf("the %d sprints before", n))
 	if len(sp.periods) == 0 {
-		sp.note = "This board has no finished sprint in the last 180 days."
+		sp.note = pl.say("This board has no finished sprint in the last 180 days.")
 	}
 	return sp, nil
 }
@@ -258,7 +263,7 @@ const maxSprintDays = 64
 // it, a weekend's in the next working day. label names the sprints; note
 // says why there are no days: no active sprint, one with no dates, or
 // more days than maxSprintDays.
-func sprintDays(sprints []sprintRow, now time.Time, loc *time.Location) (days []period, label, note string) {
+func sprintDays(sprints []sprintRow, now time.Time, loc *time.Location, pl planning) (days []period, label, note string) {
 	var start, end int64
 	var names []string
 	dated := true
@@ -279,7 +284,7 @@ func sprintDays(sprints []sprintRow, now time.Time, loc *time.Location) (days []
 	label = strings.Join(names, ", ")
 	switch {
 	case len(names) == 0:
-		return nil, "", "No sprint is active on this board."
+		return nil, "", pl.say("No sprint is active on this board.")
 	case !dated:
 		return nil, label, label + " has no start or end date, so it has no days to count."
 	}

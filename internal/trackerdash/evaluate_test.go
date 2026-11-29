@@ -72,7 +72,7 @@ func TestEvaluateCountsTheBuiltInDashboard(t *testing.T) {
 	}
 	list := widgetOf(t, a, "stuck_list")
 	if len(list.Tickets) != 1 || list.Tickets[0].Key != "WEB-3" || list.Tickets[0].Title != "Title of WEB-3" || list.Tickets[0].Assignee != "User 1" ||
-		list.Tickets[0].Note != "in In Progress for 5 days" || list.NotCounted != 1 {
+		list.Tickets[0].Note != "5 days in In Progress" || list.NotCounted != 1 {
 		t.Fatalf("stuck list = %+v, %d not counted; want WEB-3 in progress for 5 days and WEB-4 not counted", list.Tickets, list.NotCounted)
 	}
 	cycle := widgetOf(t, a, "start_to_done")
@@ -271,7 +271,7 @@ func TestDrillRowsReadAsTheMetricCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := stuck.Rows[0]; r.Key != "WEB-3" || r.Value != nil || r.Note != "in In Progress for 5 days" || r.Title != "Title of WEB-3" || r.Status != "In Progress" || r.Points == nil || *r.Points != 2 {
+	if r := stuck.Rows[0]; r.Key != "WEB-3" || r.Value != nil || r.Note != "5 days in In Progress" || r.Title != "Title of WEB-3" || r.Status != "In Progress" || r.Points == nil || *r.Points != 2 {
 		t.Fatalf("stuck's first row = %+v; want WEB-3, its title, status and points, with its days in the note and no value", r)
 	}
 	pace, err := e.Drill(context.Background(), b, DrillRequest{Request: utcSprints3, Widget: "pace"})

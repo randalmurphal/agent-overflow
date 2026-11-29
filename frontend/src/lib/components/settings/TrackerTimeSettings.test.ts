@@ -73,7 +73,10 @@ const text = (el: Element | null) => el?.textContent?.replace(/\s+/g, ' ').trim(
 /** Opens the row's finder, types `query` and picks the one ticket listed. */
 async function choose(role: 'meetings' | 'time_off', query: string): Promise<void> {
   await fireEvent.click(within(row(role)).getByTestId('tracker-time-ticket-find'));
-  await fireEvent.input(await screen.findByTestId('ticket-picker-find'), { target: { value: query } });
+  const find = await screen.findByTestId('ticket-picker-find');
+  // The control ends its row: the list opens from its end, inside the page.
+  expect(find.closest('[data-popover]')).toHaveAttribute('data-placement', 'bottom-end');
+  await fireEvent.input(find, { target: { value: query } });
   const item = await screen.findByTestId('ticket-picker-item');
   await fireEvent.click(item);
   await waitFor(() => expect(screen.queryByTestId('ticket-picker-find')).toBeNull());

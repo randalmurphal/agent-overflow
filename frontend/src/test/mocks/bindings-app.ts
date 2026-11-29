@@ -1214,6 +1214,7 @@ export const TrackerCreateFields = dispatch('TrackerCreateFields');
 export const TrackerMoves = dispatch('TrackerMoves');
 export const TrackerAssignableUsers = dispatch('TrackerAssignableUsers');
 export const TrackerChoices = dispatch('TrackerChoices');
+export const TrackerSprintChoices = dispatch('TrackerSprintChoices');
 export const TrackerLinkTypes = dispatch('TrackerLinkTypes');
 export const TrackerLookup = dispatch('TrackerLookup');
 export const TrackerSearch = dispatch('TrackerSearch');

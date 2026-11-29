@@ -46,6 +46,8 @@ func TestKindOf(t *testing.T) {
 		{jira.Schema{Type: "any", Custom: rankType}, tracker.KindReadOnly, false},
 		{jira.Schema{Type: "issuelink", System: "parent"}, tracker.KindOption, false},
 		{jira.Schema{Type: "issuelink"}, tracker.KindReadOnly, false},
+		{jira.Schema{Type: "number", System: "timeoriginalestimate"}, tracker.KindReadOnly, false},
+		{jira.Schema{Type: "number", System: "aggregatetimespent"}, tracker.KindReadOnly, false},
 		{custom("option-with-child", "", "cascadingselect"), tracker.KindReadOnly, false},
 		{jira.Schema{Type: "team"}, tracker.KindReadOnly, false},
 		{jira.Schema{}, tracker.KindReadOnly, false},
@@ -82,6 +84,8 @@ func detailIssue() map[string]any {
 			"outwardIssue": map[string]any{"id": "10002", "key": "WEB-2", "fields": map[string]any{
 				"summary": "Other", "status": statusJSON("10002", "Done", "done")}},
 		}},
+		"subtasks": []any{map[string]any{"id": "10003", "key": "WEB-3", "fields": map[string]any{
+			"summary": "A part", "status": statusJSON("10000", "To Do", "new")}}},
 		"attachment": []any{map[string]any{"id": "501", "filename": "a.txt", "mimeType": "text/plain", "size": 5,
 			"created": updatedAt, "author": json.RawMessage(user2JSON)}},
 	})
@@ -133,6 +137,9 @@ func detailSite(t *testing.T, comments int) (*jiratest.Server, *Provider) {
 	}
 	f.On("GET", editMetaPath, jiratest.Reply(200, `{"fields":{`+strings.Join(fields, ",")+`}}`))
 	f.On("GET", "/rest/api/3/issue/10001/comment", commentsJSON(t, comments))
+	f.On("GET", "/rest/api/3/issue/10001/remotelink", jiratest.Reply(200, `[
+		{"id":10900,"application":{"name":"Forge"},"object":{"url":"https://example.com/web/merge_requests/7","title":"Fix the login"}},
+		{"id":10901,"object":{"url":"","title":"No address"}}]`))
 	f.On("GET", "/rest/api/3/issue/10001/changelog", jiratest.Reply(200, `{"startAt":0,"total":1,"isLast":true,"values":[`+detailChange+`]}`))
 	f.On("GET", "/rest/api/3/issue/10001/transitions", jiratest.Reply(200, `{"transitions":[
 		{"id":"31","name":"Resolve","to":{"id":"10002","name":"Done","statusCategory":{"key":"done"}},"isAvailable":true,"fields":{
@@ -157,7 +164,15 @@ func TestDetail(t *testing.T) {
 		byID[f.ID] = f
 		ids = append(ids, string(f.ID))
 	}
-	for _, skipped := range []string{"summary", "status", "priority", "assignee", "labels", "description", "customfield_10019", "customfield_10020", "issuelinks", "attachment", "comment",
+	// Its subtasks are its children, named as its links are, and its remote
+	// links its web links; one with no address is none.
+	if !slices.Equal(d.Children, []tracker.IssueRef{{ID: "10003", Key: "WEB-3", Title: "A part", Status: "10000"}}) || d.MoreChildren {
+		t.Errorf("children %+v, more %v", d.Children, d.MoreChildren)
+	}
+	if !slices.Equal(d.WebLinks, []tracker.WebLink{{ID: "10900", Title: "Fix the login", URL: "https://example.com/web/merge_requests/7"}}) {
+		t.Errorf("web links %+v", d.WebLinks)
+	}
+	for _, skipped := range []string{"summary", "status", "priority", "assignee", "labels", "description", "customfield_10019", "customfield_10020", "issuelinks", "subtasks", "attachment", "comment",
 		"statusCategory", "customfield_10014", "progress", "customfield_10098", "customfield_10097", "customfield_10096"} {
 		if slices.Contains(ids, skipped) {
 			t.Errorf("field %s is listed", skipped)
@@ -193,7 +208,7 @@ func TestDetail(t *testing.T) {
 	check("customfield_10070", tracker.KindReadOnly, false, "North / East")
 	check("customfield_10050", tracker.KindReadOnly, false, "Minor")
 	check("customfield_10099", tracker.KindReadOnly, false, "Team A")
-	check("timeoriginalestimate", tracker.KindNumber, false, "7200")
+	check("timeoriginalestimate", tracker.KindReadOnly, false, "2h")
 	if byID["customfield_10099"].Name != "customfield_10099" || byID["customfield_10070"].Name != "Region" {
 		t.Errorf("names %q %q", byID["customfield_10099"].Name, byID["customfield_10070"].Name)
 	}
@@ -222,7 +237,7 @@ func TestDetail(t *testing.T) {
 	}
 	slices.Sort(users)
 	slices.Sort(statuses)
-	if !slices.Equal(users, []string{"acc-user1", "acc-user2"}) || !slices.Equal(statuses, []string{"10001", "10002"}) {
+	if !slices.Equal(users, []string{"acc-user1", "acc-user2"}) || !slices.Equal(statuses, []string{"10000", "10001", "10002"}) {
 		t.Errorf("catalog users %v statuses %v", users, statuses)
 	}
 }

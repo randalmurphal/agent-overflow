@@ -3,13 +3,13 @@
   // when Display hides the mark), loaded on the first change from a card.
   // The editor is the ticket screen's own (`ticketEditors.ts#cardEditor`):
   // a pick list (TicketPicker) for the type, priority and assignee, the
-  // estimate typed (TicketTypedValue). Each edit is saved at once through
+  // estimate typed (TicketTypedValue) or picked from the board's scale. Each edit is saved at once through
   // the ticket's write store; its pending state and outcome show on the
   // card and on the ticket screen alike. Closing it changes nothing.
   import Popover from '../primitives/Popover.svelte';
   import TicketPicker from './TicketPicker.svelte';
   import TicketTypedValue from './TicketTypedValue.svelte';
-  import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+  import type { EstimateChoiceView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { TicketWriteContext } from '../../stores/trackerTicketWrites.svelte';
   import { cardEditor, cardFieldName, pointsLabel, type CardEditField } from './ticketEditors';
 
@@ -19,6 +19,8 @@
     field: CardEditField;
     /** The board's estimate unit. */
     unit: string;
+    /** The board's fixed estimate scale (`BoardShape.scale`). */
+    scale: readonly EstimateChoiceView[];
     /** The tracker board an estimate is set on. */
     board: string;
     /** The tracker has issue types. */
@@ -27,9 +29,9 @@
     onClose: () => void;
   }
 
-  let { ctx, row, field, unit, board, typed, anchor, onClose }: Props = $props();
+  let { ctx, row, field, unit, scale, board, typed, anchor, onClose }: Props = $props();
 
-  const editor = $derived(cardEditor(ctx, row.card, field, { board, unit, estimate: row.estimate }, typed));
+  const editor = $derived(cardEditor(ctx, row.card, field, { board, unit, estimate: row.estimate, choices: scale }, typed));
   const label = $derived(field === 'points' ? pointsLabel(unit) : cardFieldName(field));
   let invalid = $state('');
 </script>

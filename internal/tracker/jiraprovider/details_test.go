@@ -77,6 +77,7 @@ func TestDetails(t *testing.T) {
 		id := fmt.Sprint(20001 + i)
 		f.On("GET", "/rest/api/3/issue/"+id, missing)
 		f.On("GET", "/rest/api/3/issue/"+id+"/comment", jiratest.Reply(http.StatusNotFound, notFoundJSON))
+		f.On("GET", "/rest/api/3/issue/"+id+"/remotelink", jiratest.Reply(http.StatusNotFound, notFoundJSON))
 		ids = append(ids, tracker.IssueID(id))
 	}
 	all := append(slices.Clone(ids[:3]), append([]tracker.IssueID{"10001"}, ids[3:]...)...)
@@ -119,6 +120,7 @@ func TestDetailsMissingIsTheIssuesOwnNotFound(t *testing.T) {
 		for _, id := range []string{"20001", "20002"} {
 			f.On("GET", "/rest/api/3/issue/"+id, notFound)
 			f.On("GET", "/rest/api/3/issue/"+id+"/comment", notFound)
+			f.On("GET", "/rest/api/3/issue/"+id+"/remotelink", notFound)
 		}
 		catalogs := func(issues ...tracker.IssueID) int {
 			p.jira.ForgetCredential() // drops the cached catalog
@@ -149,6 +151,7 @@ func TestDetailsFailures(t *testing.T) {
 	// The comments asked for beside the issue: their answer never decides
 	// a read whose issue failed.
 	f.On("GET", "/rest/api/3/issue/20001/comment", jiratest.Reply(http.StatusNotFound, notFoundJSON))
+	f.On("GET", "/rest/api/3/issue/20001/remotelink", jiratest.Reply(http.StatusNotFound, notFoundJSON))
 	if _, err := p.Details(t.Context(), []tracker.IssueID{"10001", "20001"}); err == nil || !isStatus(err, http.StatusInternalServerError) {
 		t.Fatalf("a failed read: %v", err)
 	}

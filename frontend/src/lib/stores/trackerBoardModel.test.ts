@@ -5,6 +5,7 @@
 // sides write (heldCanon in internal/trackerapp/patch_model_test.go), so
 // a step this port applies differently fails here with its index.
 import { describe, expect, it } from 'vitest';
+import { columnCount } from '../components/issues/boardFormat';
 import cases from '../../../../internal/trackerapp/testdata/board_patch_cases.json';
 import type {
   BoardPatch,
@@ -21,6 +22,7 @@ import {
   matchParts,
   filtering,
   cardURL,
+  columnLimitNote,
   columnWith,
   columnsReached,
   withWaiting,
@@ -39,6 +41,7 @@ import {
   searchWords,
   shownColumn,
   type HeldBoard,
+  type ScreenColumn,
 } from './trackerBoardModel';
 
 interface Step {
@@ -304,6 +307,43 @@ describe('a moved card on the Board screen', () => {
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, cols.map((col) => shownColumn(held, col, words)), [{ issue: '1', list: columnList(1) }], words).map(ids)).toEqual([[], ['3'], []]);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '9', list: columnList(1) }], all)).toBe(shown);
     expect(withWaiting(cols.map((_, i) => columnList(i)), cols, shown, [{ issue: '1', list: columnList(5) }], all)).toBe(shown);
+  });
+
+  it('says a column\'s limits, and whether it is over or under them once every row of it is held', () => {
+    const base = screenColumns(kanban())[0];
+    const sub = row('9', 'z', 's1', { type: { id: 't5', name: 'Sub-task', level: -1 } } as never);
+    const note = (limit: ScreenColumn['limit'], over: Partial<ScreenColumn> = {}) => columnLimitNote({ ...base, limit, ...over });
+    expect(note(undefined)).toBeNull();
+    expect(note({ min: 0, max: 3, skipsSubtasks: false })).toMatchObject({ text: 'max 3', state: 'within' });
+    expect(note({ min: 0, max: 1, skipsSubtasks: false })).toMatchObject({ text: 'max 1', state: 'over', title: 'The tracker limits this column to at most 1 ticket. It holds 2.' });
+    expect(note({ min: 3, max: 5, skipsSubtasks: false })).toMatchObject({ text: 'min 3 · max 5', state: 'under' });
+    // Subtasks do not count against limits that skip them.
+    expect(note({ min: 0, max: 2, skipsSubtasks: true }, { rows: [...base.rows, sub] })).toMatchObject({ state: 'within' });
+    expect(note({ min: 0, max: 2, skipsSubtasks: false }, { rows: [...base.rows, sub] })).toMatchObject({ state: 'over' });
+    // A column with rows still to read is not judged.
+    expect(note({ min: 0, max: 1, skipsSubtasks: false }, { moreFrom: 0 })).toMatchObject({ text: 'max 1', state: 'unknown' });
+  });
+
+  it('reads a column\'s limits from the board, none for a column without one', () => {
+    const held = kanban();
+    const limited = { ...held, shape: { ...held.shape, columns: held.shape.columns.map((c, i) => (i === 1 ? { ...c, min: 1, max: 3, limit_skips_subtasks: true } : c)) } } as HeldBoard;
+    expect(screenColumns(limited).map((c) => c.limit)).toEqual([undefined, { min: 1, max: 3, skipsSubtasks: true }, undefined]);
+  });
+
+  it('sums the estimates of the cards a filter leaves, which a header says, and of a card carried in or out', () => {
+    const held = kanban();
+    const cols = screenColumns(held);
+    const words = { mine: null, words: ['issue 2'] };
+    const found = shownColumn(held, cols[0], words);
+    expect([found.counted, found.estimate]).toEqual([1, 2]);
+    expect(columnCount(cols[0], found, true, 'points')).toBe('1 · 2 pts');
+    expect(columnCount(cols[0], shownColumn(held, cols[0], { mine: null, words: [] }), false, 'points')).toBe('2 · 4 pts');
+    const card = held.sections[1].rows[0];
+    const into = columnWith(held, cols[0], found, card, 1, ['s1'], true);
+    expect(columnCount(into.col, into.shown, true, 'points')).toBe('2 · 4 pts');
+    // A status left out of counts adds nothing to the sum.
+    const leftOut = kanban(['s1']);
+    expect(shownColumn(leftOut, screenColumns(leftOut)[0], words).estimate).toBe(0);
   });
 
   it('counts a card into a column by the statuses it may have there and out of another by its own, unless one is left out of counts', () => {

@@ -12,12 +12,13 @@ import (
 )
 
 // Detail is one issue as its ticket shows it: the issue with its first 50
-// comments, every relation each way, its team's states as moves, its due
-// date, project and sub-issues as fields, and its whole history with every
-// ID named.
+// comments, every relation each way, its first 50 sub-issues, its team's
+// states as moves, its due date and project as fields, and its whole
+// history with every ID named.
 // Its catalog holds its team's states and the users it shows (assignee,
 // comment authors, history actors), each read whole with what names it.
-// Linear's attachments are links, not files, so there are none. The
+// Linear's attachments are links, not files, so they are its web links
+// and it has no attachment. The
 // project's name, its labels' names, its team's states and its newest
 // 100 history entries, each with the users, cycles, projects, teams,
 // parent issues and labels it names, come with the issue in one request,
@@ -172,6 +173,17 @@ func (n names) detail(d *linear.IssueDetail, states []linear.WorkflowState, olde
 	}
 	for _, r := range d.Relations {
 		out.Links = append(out.Links, link(d.ID, r))
+	}
+	// The sub-issues in the order Linear lists them, its first page (50).
+	for _, c := range d.Children {
+		out.Children = append(out.Children, tracker.IssueRef{ID: tracker.IssueID(c.ID), Key: c.Identifier, Title: c.Title, Status: tracker.StatusID(c.StateID)})
+	}
+	out.MoreChildren = d.MoreChildren
+	// A Linear attachment is a link to a page, never a file.
+	for _, a := range d.Attachments {
+		if a.URL != "" {
+			out.WebLinks = append(out.WebLinks, tracker.WebLink{ID: a.ID, Title: a.Title, URL: a.URL})
+		}
 	}
 	entry := func(e *linear.HistoryEntry) {
 		out.History = append(out.History, n.events(e)...)

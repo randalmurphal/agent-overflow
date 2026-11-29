@@ -6,9 +6,10 @@
 // computer's poll (the `tracker-poll` knob); a column holding more than
 // one page of cards reads its next page as the reader scrolls to its end;
 // Only mine shows the cards assigned to the verified account and Search
-// the cards whose text matches, each from the whole column; a board no
-// project lists any more says so and opens its project's Boards page in
-// Settings; Refresh reads the board from Jira now, with no poll due; a
+// the cards whose text matches, each from the whole column; a column's
+// limit from Jira shows in its header, marked when the column is over it;
+// a board no project lists any more says so and opens its project's
+// Boards page in Settings; Refresh reads the board from Jira now, with no poll due; a
 // board whose connection is turned off ends, a pane opened then does not
 // open it, and the board opens again once the connection is back on; a
 // board being read for the first time shows the cards of its open sprint
@@ -35,11 +36,12 @@ function appIssue(n: number, status: string, extra: { summary?: string; assignee
 
 // A kanban board of project APP: To Do holds 250 cards, two of them
 // assigned to the verified account (one past the first page) and one named
-// for Search past the first page; In Progress holds two.
+// for Search past the first page; In Progress holds two, one over the
+// limit Jira gives the column.
 const APP: ExtraJira = {
   projects: [{ id: '10001', key: 'APP', name: 'App' }],
   boards: [{ id: 2, name: 'APP board', type: 'kanban', project: 'APP', columns: [
-    { name: 'To Do', statuses: ['10000'] }, { name: 'In Progress', statuses: ['10001'] }, { name: 'Done', statuses: ['10002'] },
+    { name: 'To Do', statuses: ['10000'] }, { name: 'In Progress', statuses: ['10001'], max: 1 }, { name: 'Done', statuses: ['10002'] },
   ] }],
   issues: [
     ...Array.from({ length: TO_DO_CARDS }, (_, i) => {
@@ -107,6 +109,11 @@ test('the Board screen follows Jira, pages a long column in, filters it, and end
     const toDo = column(pane, 'To Do');
     await expect(card(toDo, '20001')).toContainText('App task 1', { timeout: 30_000 });
     await expect(column(pane, 'In Progress').getByTestId('issues-card')).toHaveCount(2);
+    // Jira's limit for the column, which its two cards are over.
+    const limit = column(pane, 'In Progress').getByTestId('issues-column-limit');
+    await expect(limit).toHaveText('max 1');
+    await expect(limit).toHaveAttribute('data-state', 'over');
+    await expect(toDo.getByTestId('issues-column-limit')).toHaveCount(0);
 
     // A rename made in Jira arrives on the computer's next poll.
     await renameJiraIssue(board, 'APP-1', 'App task 1, renamed in Jira');

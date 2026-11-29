@@ -84,7 +84,7 @@ describe('where the week would be', () => {
   it('reads nothing while the pane does not show it', async () => {
     answerWeek(WEEK);
     const view = render(TimeScreen, { ...BASE, shown: false });
-    expect(view.getByTestId('time-reading')).toBeInTheDocument();
+    expect(view.queryAllByTestId('time-entry')).toHaveLength(0);
     expect(getBindingMock('TrackerWorklogs')!.mock.calls).toHaveLength(0);
     await view.rerender({ ...BASE, shown: true });
     await view.findAllByTestId('time-entry');
@@ -107,19 +107,34 @@ describe('the week', () => {
     expect(view.getByTestId('time-week-total')).toHaveTextContent('2h, leaving out 1 day with no total');
   });
 
-  it('says a week never read is being read, with no days or total, until its read lands', async () => {
+  it('gives a Saturday that is today a column, where its time is logged', async () => {
+    vi.setSystemTime(new Date(2026, 10, 14, 10, 0));
+    answerWeek(WEEK);
+    const view = render(TimeScreen, BASE);
+    await view.findAllByTestId('time-entry');
+    const days = view.getAllByTestId('time-day');
+    expect(days.map((d) => d.dataset.day)).toEqual(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']);
+    expect(within(days[5]).getByTestId('time-day-log')).toBeInTheDocument();
+  });
+
+  it('keeps a week never read as its days, each saying it is being read, with no total, until its read lands', async () => {
     const all = ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15'];
     let land!: (v: { worklogs: WorklogView[]; unread: string[] }) => void;
     setBindingMock('TrackerWorklogs', async () => ({ worklogs: [], unread: all }));
     setBindingMock('RefreshTrackerWorklogs', () => new Promise((resolve) => { land = resolve; }));
     const view = render(TimeScreen, BASE);
     await vi.waitFor(() => expect(getBindingMock('RefreshTrackerWorklogs')!.mock.calls).toHaveLength(1));
-    expect(view.getByTestId('time-reading')).toHaveTextContent('Reading your time…');
-    expect(view.queryAllByTestId('time-day')).toHaveLength(0);
+    const days = () => view.getAllByTestId('time-day').map((d) => d.dataset.day);
+    const shown = days();
+    expect(shown).toHaveLength(5);
+    expect(view.getAllByTestId('time-day-uncounted').map((d) => d.textContent)).toEqual(Array(5).fill('Reading…'));
+    expect(view.getAllByTestId('time-day-empty').map((d) => d.textContent)).toEqual(Array(5).fill('Reading…'));
     expect(view.queryByTestId('time-week-total')).toBeNull();
     land({ worklogs: WEEK, unread: [] });
     await view.findAllByTestId('time-entry');
-    expect(view.queryByTestId('time-reading')).toBeNull();
+    // The days stayed where they were.
+    expect(days()).toEqual(shown);
+    expect(view.queryAllByTestId('time-day-uncounted')).toHaveLength(0);
     expect(view.getByTestId('time-week-total')).toHaveTextContent('2h');
   });
 
@@ -317,6 +332,17 @@ describe('writes', () => {
     await fireEvent.input(within(form).getByTestId('worklog-form-time'), { target: { value: '45' } });
     await fireEvent.click(within(form).getByTestId('worklog-form-save'));
     await waitFor(() => expect(add).toHaveBeenCalledWith('c1', { issue: '10002', day: '2026-11-13', spent_seconds: 2700, description: undefined }));
+  });
+
+  it('opens the change form from a press on the entry\'s text, and the ticket alone from its key', async () => {
+    answerWeek(WEEK);
+    const view = render(TimeScreen, BASE);
+    const entry = (await view.findAllByTestId('time-entry'))[0];
+    await fireEvent.click(within(entry).getByTestId('time-entry-key'));
+    expect(body().queryByTestId('worklog-form')).toBeNull();
+    await fireEvent.click(within(entry).getByTestId('time-entry-description'));
+    const form = await body().findByTestId('worklog-form');
+    expect(within(form).getByTestId('worklog-form-time')).toHaveValue('1h 30m');
   });
 
   it('changes an entry sending only what changed, and says when it landed outside the week', async () => {

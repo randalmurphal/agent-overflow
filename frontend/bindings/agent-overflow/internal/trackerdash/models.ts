@@ -854,9 +854,9 @@ export class WidgetValue {
     "distinct"?: number;
 
     /**
-     * NotCounted is a list's tickets that its metric could not count, by
-     * the rule every number's NC follows, or the tickets of a chart's or
-     * table's range that it places in no bucket (a row with no instant).
+     * NotCounted is the tickets of a list's rows, or of a chart's or
+     * table's range, in a bucket or in none (a row with no instant), that
+     * its metric could not count, by the rule every number's NC follows.
      */
     "not_counted"?: number;
 

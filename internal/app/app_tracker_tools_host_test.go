@@ -356,13 +356,19 @@ func TestTrackerWriteRequestsOfAMoveAndAComment(t *testing.T) {
 		routes = append(routes, r.Route)
 	}
 	want := []string{
-		"GET rest/api/3/field",                 // the site's field catalog, read once per connection
-		"POST rest/api/3/issue/bulkfetch",      // the key, which no mirror holds
-		"GET rest/api/3/issue/{issue}",         // the ticket as it is now, with its moves, which the move takes
-		"GET rest/api/3/issue/{issue}/comment", // with its latest comments
+		"GET rest/api/3/field",            // the site's field catalog, read once per connection
+		"POST rest/api/3/issue/bulkfetch", // the key, which no mirror holds
+		// The ticket as it is now, with its moves, which the move takes,
+		// its latest comments and its web links: three reads at once.
+		"GET rest/api/3/issue/{issue}",
+		"GET rest/api/3/issue/{issue}/comment",
+		"GET rest/api/3/issue/{issue}/remotelink",
 		"POST rest/api/3/issue/{issue}/transitions",
 		"POST rest/api/3/issue/bulkfetch", // the card after the move, just before the comment: its project
 		"POST rest/api/3/issue/{issue}/comment",
+	}
+	if len(routes) == len(want) {
+		slices.Sort(routes[2:5])
 	}
 	if !slices.Equal(routes, want) {
 		t.Fatalf("requests %q\nwant %q", routes, want)
