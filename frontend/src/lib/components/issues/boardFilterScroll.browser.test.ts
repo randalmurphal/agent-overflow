@@ -9,10 +9,11 @@ import { mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
 import BoardScreen from './BoardScreen.svelte';
-import type { BoardView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
+import type { BoardPatch, BoardView, RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { CardField } from '../../stores/issuesPane.svelte';
 import type { CardFilter } from '../../stores/trackerBoardModel';
 import { attachTrackerBoard } from '../../stores/trackerBoard.svelte';
+import { trackerBoardUpdated } from '../../stores/trackerBoardEvents';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { virtualRowsPlaced, waitFor } from '../../../test/helpers/browserFrames';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -122,6 +123,24 @@ describe('a filtered board', () => {
     expect(columns.querySelector('[data-testid="issues-card-labels"] [data-testid="issues-match"]')).not.toBeNull();
     filter([]);
     await waitFor(() => marks().length === 0, 'the marks gone');
+  });
+
+  it('keeps a card\'s height when its time in its status arrives after the card', async () => {
+    const patches: ((p: BoardPatch) => void)[] = [];
+    setBindingMock('TrackerBoardPatch', () => new Promise<BoardPatch>((resolve) => { patches.push(resolve); }));
+    const { columns } = await mountBoard();
+    const card = () => columns.querySelector<HTMLElement>('[data-testid="issues-card"][data-issue="2"]')!;
+    expect(card().querySelector('[data-testid="issues-card-days"]')).toBeNull();
+    const before = card().getBoundingClientRect().height;
+    // The ticket's history is read: the board's next patch carries the time.
+    const timed = { ...row(2, 1, 'Issue 1') };
+    timed.card = { ...timed.card, status_since: Date.now() - 3.5 * 86_400_000 };
+    trackerBoardUpdated({ scope: { connection: 'c1', board: '1' }, seq: 11, changed: ['2'] }, HOME_BACKEND);
+    await waitFor(() => patches.length === 1, 'the patch read');
+    patches[0]({ lifetime: 1, revision: 2, sections: Array.from({ length: COLUMNS }, (_, c) => ({ rows: c === 1 ? [timed] : [] })) } as unknown as BoardPatch);
+    await waitFor(() => card().querySelector('[data-testid="issues-card-days"]') !== null, 'the time shown');
+    expect(card().querySelector('[data-testid="issues-card-days"]')!.textContent).toBe('3 days in Status 1');
+    expect(card().getBoundingClientRect().height).toBe(before);
   });
 
   it('moves nothing when a column in view holds a match', async () => {

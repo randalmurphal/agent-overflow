@@ -363,7 +363,7 @@ describe('the Issues pane', () => {
     await waitFor(() => expect(view.getAllByTestId('issues-card')).toHaveLength(3));
     await fireEvent.click(view.getByTestId('issues-only-mine'));
     await waitFor(() => expect(view.getAllByTestId('issues-card').map((c) => c.dataset.issue)).toEqual(['1']));
-    expect(columns(view).map((c) => c.count)).toEqual(['1', '0']);
+    expect(columns(view).map((c) => c.count)).toEqual(['1 · 2 pts', '0 · 0 pts']);
     expect(within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty')).toHaveTextContent('No matching cards');
     expect(view.queryByTestId('issues-only-mine-unknown')).toBeNull();
   });
@@ -394,7 +394,7 @@ describe('the Issues pane', () => {
     expect(columns(view)[1].cards).toEqual(['2']);
     expect(page).toHaveBeenCalledTimes(1);
     answer({ section: { kind: 'column', column: 0 }, rows: [row('200', 'z', 's1', { title: 'Export the rest' })] } as unknown as SectionPage);
-    await waitFor(() => expect(columns(view)[0].count).toBe('1'));
+    await waitFor(() => expect(columns(view)[0].count).toBe('1 · 2 pts'));
     expect(columns(view)[0].cards).toEqual(['200']);
   });
 
@@ -924,7 +924,7 @@ describe("the project's status groups on the Board screen", () => {
     const rest = Array.from({ length: 50 }, (_, i) => row(String(i + 200), `m${String(i).padStart(3, '0')}`, 's1'));
     answer({ section: { kind: 'column', column: 0 }, rows: rest } as unknown as SectionPage);
     await waitFor(() => expect(columns(view)[0].cards).toHaveLength(150));
-    expect(columns(view)[0].count).toBe('140');
+    expect(columns(view)[0].count).toBe('140 · 280 pts');
     view.unmount();
   });
 
@@ -934,7 +934,7 @@ describe("the project's status groups on the Board screen", () => {
     await waitFor(() => expect(columns(view)[0]?.count).toBe('3 · 9 pts'));
     openPaneFind(PANE);
     setPaneFindQuery(PANE, 'issue');
-    await waitFor(() => expect(columns(view)[0].count).toBe('3'));
+    await waitFor(() => expect(columns(view)[0].count).toBe('3 · 9 pts'));
     expect(columns(view)[0].cards).toEqual(['1', '2', '3', '4']);
     view.unmount();
   });
@@ -959,7 +959,7 @@ describe("the project's status groups on the Board screen", () => {
       await waitFor(() => expect(tab()).toEqual(['To Do 3 · 9 pts']));
       openPaneFind(PANE);
       setPaneFindQuery(PANE, 'issue');
-      await waitFor(() => expect(tab()).toEqual(['To Do 3']));
+      await waitFor(() => expect(tab()).toEqual(['To Do 3 · 9 pts']));
       expect(view.getAllByTestId('issues-card')).toHaveLength(4);
       view.unmount();
     } finally {

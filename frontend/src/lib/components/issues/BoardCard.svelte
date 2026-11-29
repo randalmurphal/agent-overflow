@@ -153,8 +153,15 @@
     <span class="flex-1"></span>
     <CardMarks {row} fields={['points', 'assignee']} {hidden} {unit} {typed} editable={marks} {writes} bind:els={markEls} onEdit={(field) => onEdit(row, field)} />
   </div>
-  {#if days !== null && !hidden.has('days')}
-    <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days}</span>
+  {#if !hidden.has('days')}
+    <!-- The line keeps its place while the time is unknown: it is read
+         after the card (the ticket's history), and a card that grew when
+         it arrived would move every card under it. -->
+    {#if days !== null}
+      <span class="text-[0.6875rem] text-fg-muted" data-testid="issues-card-days">{days}</span>
+    {:else}
+      <span class="text-[0.6875rem]" aria-hidden="true" data-testid="issues-card-days-unknown">&nbsp;</span>
+    {/if}
   {/if}
   {#if notes.length > 0}
     <div class="relative z-[1] flex flex-col gap-0.5" data-card-mark data-testid="issues-card-notes">
