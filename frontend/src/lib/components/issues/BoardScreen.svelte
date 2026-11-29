@@ -390,19 +390,20 @@
     if (!hold) return shownAt(row.card.id);
     let handed = false;
     try {
-      const known = carrying?.moves?.state === 'read' || carrying?.moves?.state === 'failed';
+      // A drop that moves nothing says why: the column's note goes with the
+      // carry, and the carried card may have covered it.
       let moves: MoveView[];
       try {
         moves = await (movesRead ?? readMoves());
       } catch (err) {
-        if (hold.holds && !known) addErrorToast(`Could not read where ${row.card.key} can move.`, err);
+        if (hold.holds) addErrorToast(`Could not read where ${row.card.key} can move.`, err);
         return shownAt(row.card.id);
       }
       // The screen went, or shows another board: the drop ended with it.
       if (!hold.holds) return shownAt(row.card.id);
       const into = columnsReached(held.shape.columns, moves).get(column) ?? [];
       if (into.length === 0) {
-        if (!known) addToast('info', `No move of ${row.card.key} reaches ${columns[column].name}.`);
+        addToast('info', `No move of ${row.card.key} reaches ${columns[column].name}.`);
         return shownAt(row.card.id);
       }
       if (into.length > 1) {
