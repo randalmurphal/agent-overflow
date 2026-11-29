@@ -633,6 +633,22 @@ describe('changing a card on the board', () => {
     await waitFor(() => expect(within(card).queryByTestId('ticket-write-pending')).toBeNull());
   });
 
+  it('sets the priority picked at the card\'s mark, and the board still shows', async () => {
+    install();
+    setBindingMock('TrackerChoices', async () => ({ choices: [{ id: '2', name: 'High' }, { id: '3', name: 'Medium' }], more: false }) as never);
+    const edit = setBindingMock('EditTrackerIssue', async (): Promise<WriteView> => ({ parts: [{ step: 'fields', state: 'applied' }] }) as WriteView);
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    const card = view.getAllByTestId('issues-card').find((c) => c.dataset.issue === '1')!;
+    await fireEvent.click(within(card).getByTestId('issues-card-priority-edit'));
+    const items = await within(document.body).findAllByTestId('ticket-picker-item');
+    await fireEvent.click(items[0]);
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(document.body).queryByTestId('ticket-picker-item')).toBeNull());
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(within(card).getByTestId('issues-card-priority-edit')).toBeInTheDocument();
+  });
+
   it('moves a card from its menu\'s Move to…, which reads the moves when it opens', async () => {
     install();
     const moves = setBindingMock('TrackerMoves', async () => [{ id: '21', name: 'Start', to: { id: 's2', name: 'In Progress' } }]);

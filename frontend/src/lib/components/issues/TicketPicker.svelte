@@ -205,14 +205,8 @@
         {/if}
         {#each shown as item (item.id)}
           {@const last = multi && !clearLabel && checked.size === 1 && checked.has(item.id)}
-          {@const row = { label: item.name, description: item.description, checked: checked.has(item.id), checkbox: multi, disabled: last, title: last ? 'The field must hold a value' : undefined, onSelect: () => pick(item), testId: 'ticket-picker-item' }}
-          {#if item.status}
-            <MenuItem {...row}>
-              {#snippet icon()}<StatusMark group={item.status?.group} />{/snippet}
-            </MenuItem>
-          {:else}
-            <MenuItem {...row} />
-          {/if}
+          {#snippet mark()}<StatusMark group={item.status?.group} />{/snippet}
+          <MenuItem label={item.name} description={item.description} checked={checked.has(item.id)} checkbox={multi} disabled={last} title={last ? 'The field must hold a value' : undefined} onSelect={() => pick(item)} icon={item.status ? mark : undefined} testId="ticket-picker-item" />
         {/each}
       </Menu>
       {#each answer?.failed ?? [] as sentence, i (i)}
