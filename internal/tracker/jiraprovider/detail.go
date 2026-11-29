@@ -24,8 +24,8 @@ const commentPage = 50
 
 // detailSkipped are the fields Detail shows elsewhere than in Fields,
 // besides the card's (cardFieldIDs): the description, and the comments,
-// attachments, links and worklogs it lists itself.
-var detailSkipped = []string{"description", "comment", "attachment", "issuelinks", "worklog"}
+// attachments, links, subtasks and worklogs it lists itself.
+var detailSkipped = []string{"description", "comment", "attachment", "issuelinks", "subtasks", "worklog"}
 
 // Detail reads one issue whole: every field with the edit screen's
 // metadata, its links and attachments, the whole changelog and the moves
@@ -242,7 +242,7 @@ func (p *Provider) detailOf(s site, issue tracker.IssueID, read issueRead) (trac
 	}
 	d.Comments = comments
 	cat.merge(d.Comments.Catalog)
-	d.History = events(full.Changelog, cat)
+	d.History = events(full.Changelog, s, cat)
 	d.StatusChanged = latestStatusChange(full.Changelog)
 	if !full.Date.IsZero() {
 		d.HistoryTo = full.Date.Add(-historySettle)
@@ -475,10 +475,11 @@ func attachmentOf(a jira.Attachment, cat *catalog) tracker.Attachment {
 	return out
 }
 
-// events is a changelog as history events, oldest first. A change of
-// the labels names those taken off and those put on (labelsChanged), and
-// one of a length of time reads as hours and minutes (secondsFields).
-func events(log jira.Changelog, cat *catalog) []tracker.Event {
+// events is a changelog as history events, oldest first, each naming its
+// field as a person reads it (eventField). A change of the labels names
+// those taken off and those put on (labelsChanged), and one of a length
+// of time reads as hours and minutes (secondsFields).
+func events(log jira.Changelog, s site, cat *catalog) []tracker.Event {
 	var out []tracker.Event
 	for _, e := range log.Entries {
 		var author tracker.UserID
@@ -487,6 +488,10 @@ func events(log jira.Changelog, cat *catalog) []tracker.Event {
 			cat.user(e.Author)
 		}
 		for _, it := range e.Items {
+			field := eventField(s, it)
+			if field == "" {
+				continue
+			}
 			from, to := it.FromText, it.ToText
 			switch {
 			case it.FieldID == labelsField:
@@ -494,10 +499,48 @@ func events(log jira.Changelog, cat *catalog) []tracker.Event {
 			case slices.Contains(secondsFields, it.FieldID):
 				from, to = secondsText(from), secondsText(to)
 			}
-			out = append(out, tracker.Event{At: e.Created, Author: author, Field: it.Field, From: from, To: to})
+			out = append(out, tracker.Event{At: e.Created, Author: author, Field: field, From: from, To: to})
 		}
 	}
 	return out
+}
+
+// changeName is how an event names a change Jira's changelog names by a
+// word of its own, and whether it is one. The ID of a worklog says
+// nothing a person reads, and the time it logged is a change of its own
+// in the same entry: its name is "", no event.
+func changeName(word string) (string, bool) {
+	switch word {
+	case "WorklogId":
+		return "", true
+	case "WorklogTimeSpent":
+		return "logged time", true
+	case "IssueParentAssociation":
+		return "parent", true
+	case "RemoteWorkItemLink":
+		return "web link", true
+	}
+	return "", false
+}
+
+// eventField is how an event names the field of it; "" for a change that
+// is no event (changeName). Jira's changelog names most fields as its
+// own screens do, and some of its own by their ID ("timespent",
+// "issuetype"): those read by the catalog's name, in lower case as the
+// changelog's other names of Jira's own fields do ("status").
+func eventField(s site, it jira.ChangeItem) string {
+	if it.FieldID == "" {
+		if name, ok := changeName(it.Field); ok {
+			return name
+		}
+		return it.Field
+	}
+	if it.Field == it.FieldID {
+		if f, ok := s.field(it.FieldID); ok && f.Name != "" {
+			return strings.ToLower(f.Name)
+		}
+	}
+	return it.Field
 }
 
 // labelsField is the ID of Jira's labels field.

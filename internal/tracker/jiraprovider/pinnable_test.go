@@ -8,8 +8,9 @@ import (
 )
 
 // The fields a project can pin are the catalog's fields a detail lists:
-// none of the card's, the description, the sprint or the rank, each once,
-// by name, a textarea a section; one catalog read serves a second call.
+// none of the card's, the description, the links and subtasks a detail
+// lists itself, the sprint or the rank, each once, by name, a textarea a
+// section; one catalog read serves a second call.
 func TestFieldsAreTheCatalogsFieldsADetailLists(t *testing.T) {
 	f, p := newSite(t)
 	for range 2 {

@@ -200,4 +200,5 @@
   {sources}
   onPick={(found) => { if (finding) pick(finding, found); }}
   onClose={() => { finding = null; }}
+  placement="bottom-end"
 />

@@ -75,9 +75,12 @@
      * is outside the dialog's focus trap, so Tab closes it and focus goes
      * back to this control (Popover's `claimTab`). */
     dialogTrigger?: HTMLElement;
+    /** Where the list opens from its control: at its start, or at its end
+     * for a control that ends its row. */
+    placement?: 'bottom-start' | 'bottom-end';
   }
 
-  let { anchor, open, label, load, checked, clearLabel, multi = false, onPick, onClose, dialogTrigger }: Props = $props();
+  let { anchor, open, label, load, checked, clearLabel, multi = false, onPick, onClose, dialogTrigger, placement = 'bottom-start' }: Props = $props();
 
   const PAUSE_MS = 250;
 
@@ -186,7 +189,7 @@
   }
 </script>
 
-<Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
+<Popover {anchor} {open} onClose={close} {placement} ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
   <div class="flex max-h-80 w-64 flex-col">
     <input
       class="m-1.5 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"

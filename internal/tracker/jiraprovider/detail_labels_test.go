@@ -33,7 +33,8 @@ func TestEventsNameTheLabelsThatChanged(t *testing.T) {
 		{At: at, Field: "labels", From: "last"},
 		{At: at, Field: "summary", From: "api backend", To: "api backend ui"},
 	}
-	got := events(log, newCatalog())
+	s := site{fields: jira.NewCatalog([]jira.Field{{ID: "labels", Name: "Labels"}, {ID: "summary", Name: "Summary"}})}
+	got := events(log, s, newCatalog())
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v", got)
 	}

@@ -46,7 +46,7 @@ func TestValueOfReadsSecondsAsHoursAndMinutes(t *testing.T) {
 }
 
 // A change of a time tracking number reads as hours and minutes on both
-// sides, and a side with no value stays empty.
+// sides, under the field's name, and a side with no value stays empty.
 func TestEventsReadSecondsAsHoursAndMinutes(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
@@ -55,10 +55,11 @@ func TestEventsReadSecondsAsHoursAndMinutes(t *testing.T) {
 		{FieldID: "timespent", Field: "timespent", ToText: "2700"},
 	}}}}
 	want := []tracker.Event{
-		{At: at, Field: "timeestimate", From: "8h", To: "1h 30m"},
-		{At: at, Field: "timespent", To: "45m"},
+		{At: at, Field: "remaining estimate", From: "8h", To: "1h 30m"},
+		{At: at, Field: "time spent", To: "45m"},
 	}
-	got := events(log, newCatalog())
+	s := site{fields: jira.NewCatalog([]jira.Field{{ID: "timeestimate", Name: "Remaining Estimate"}, {ID: "timespent", Name: "Time Spent"}})}
+	got := events(log, s, newCatalog())
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v", got)
 	}
@@ -84,5 +85,38 @@ func TestDisplayDropsAnObjectWrittenOutAsText(t *testing.T) {
 		if got := display(json.RawMessage(raw)); got != want {
 			t.Errorf("display(%s) = %q; want %q", raw, got, want)
 		}
+	}
+}
+
+// An event names its field as a person reads it: one of Jira's own that
+// the changelog names by its ID reads by the catalog's name in lower
+// case, one it names in words keeps them, Jira's own words for a parent,
+// a web link and a worklog's time read as those, and a worklog's ID is no
+// event.
+func TestEventsNameTheirFields(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	s := site{fields: jira.NewCatalog([]jira.Field{
+		{ID: "status", Name: "Status"}, {ID: "issuetype", Name: "Issue Type"}, {ID: "customfield_10016", Name: "Story Points"},
+	})}
+	log := jira.Changelog{Entries: []jira.ChangeEntry{{Created: at, Items: []jira.ChangeItem{
+		{FieldID: "status", Field: "status", ToText: "Done"},
+		{FieldID: "issuetype", Field: "issuetype", ToText: "Bug"},
+		{FieldID: "customfield_10016", Field: "Story Points", ToText: "3"},
+		{FieldID: "fixVersions", Field: "Fix Version", ToText: "1.0"},
+		{FieldID: "unlisted", Field: "unlisted", ToText: "x"},
+		{Field: "Link", ToText: "This issue relates to WEB-2"},
+		{Field: "WorklogId", ToText: "10001"},
+		{Field: "WorklogTimeSpent", FromText: "1 hour, 30 minutes"},
+		{Field: "IssueParentAssociation", ToText: "WEB-9"},
+		{Field: "RemoteWorkItemLink", ToText: "This work item links to \"Runbook\""},
+	}}}}
+	var got []string
+	for _, e := range events(log, s, newCatalog()) {
+		got = append(got, e.Field)
+	}
+	want := []string{"status", "issue type", "Story Points", "Fix Version", "unlisted", "Link", "logged time", "parent", "web link"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("fields\n%q\nwant\n%q", got, want)
 	}
 }
