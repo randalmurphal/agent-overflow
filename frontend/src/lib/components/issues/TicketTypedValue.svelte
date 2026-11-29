@@ -3,7 +3,8 @@
   // changed (empty clears the field), Escape and leaving put it back
   // (`onDone`); going with the field (an unmount) is not leaving, so a
   // holder of the text (`onTyped`) keeps it. It takes focus when a person
-  // opened it; typing resumed with its field (`resumed`) brings the text
+  // opened it (a Popover holding it focuses it once it shows, by
+  // `data-autofocus`); typing resumed with its field (`resumed`) brings the text
   // back and leaves focus where it is. A number or date input whose text is not a number or not a
   // whole date holds an empty value, as a cleared one does; Enter on it
   // saves nothing and says what the field takes (`invalid`), so a typo
@@ -86,6 +87,7 @@
   class="min-w-0 flex-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-1.5 py-0.5 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
   aria-label={label}
   data-testid="ticket-field-input"
+  data-autofocus={opened ? '' : undefined}
   aria-invalid={invalid ? true : undefined}
   oninput={(event) => { draft = event.currentTarget.value; invalid = ''; onTyped?.(draft); }}
   onkeydown={onKeydown}

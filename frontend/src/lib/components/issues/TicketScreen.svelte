@@ -74,6 +74,8 @@
   import TicketText from './TicketText.svelte';
   import TicketWork from './TicketWork.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import TicketWriteNote from './TicketWriteNote.svelte';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
   import { setTicketWriteSurface } from './ticketWriteSurface';
@@ -433,6 +435,10 @@
   // not confirmed that account, the form stays with what was typed and
   // sends nothing; an answer with no account closes it for good.
   let logging = $state(false);
+  function closeLogTime(reason?: PopoverCloseReason): void {
+    logging = false;
+    restorePickerFocus(reason, { triggerEl: menuButton?.querySelector('button') ?? undefined });
+  }
   const account = $derived(tracker?.account ?? null);
   const timeCtx = $derived(account ? { backend: attachment.ref.backend, connection: attachment.ref.connection, author: account, computer: computerName } : null);
   const timeWaiting = $derived(tracker && !tracker.confirmed ? `Waiting for ${computerName} to confirm your account.` : undefined);
@@ -1155,7 +1161,7 @@
 {/if}
 
 {#if logging && timeCtx}
-  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={() => { logging = false; }} panel>
+  <Popover anchor={menuButton} open={true} role="dialog" ariaLabel="Log time" onClose={closeLogTime} panel>
     {#await loadWorklogForm()}
       <p class="p-3 text-xs text-fg-muted" data-testid="ticket-log-time-loading">Opening Log time…</p>
     {:then mod}
@@ -1164,7 +1170,7 @@
         ticket={{ issue: attachment.ref.issue, key: ticketKey, title: card?.title || seed.title }}
         day={localDay(new Date())}
         waiting={timeWaiting}
-        onDone={() => { logging = false; }}
+        onDone={() => closeLogTime()}
       />
     {:catch err}
       <p class="p-3 text-xs text-error" role="alert" data-testid="ticket-log-time-load-error">Log time could not load: {errString(err)}. Reload the window to try again.</p>

@@ -3,7 +3,7 @@
 // card and not past the card's edge.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
 import CardFieldEditor from './CardFieldEditor.svelte';
@@ -48,5 +48,22 @@ describe("a card's estimate editor", () => {
     expect(box.right).toBeLessThanOrEqual(edge.right);
     expect(box.left).toBeGreaterThanOrEqual(edge.left);
     expect(Math.abs(box.right - mark.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+  });
+
+  it('takes the keyboard from the mark that opened it, so a typed number lands in it', async () => {
+    const mark = document.createElement('button');
+    mark.style.cssText = 'position: fixed; top: 120px; left: 400px; width: 24px; height: 20px;';
+    document.body.appendChild(mark);
+    made.push(mark);
+    mark.focus();
+    mounted.push(mount(CardFieldEditor, {
+      target: document.body,
+      props: { ctx: cardWriteContext(REF, ROW), row: ROW, field: 'points', unit: 'points', board: '1', typed: true, anchor: mark, onClose: () => {} },
+    }));
+    flushSync();
+    const input = () => document.querySelector<HTMLInputElement>('[data-testid="issues-card-typed"] [data-testid="ticket-field-input"]');
+    await waitFor(() => input() !== null && document.activeElement === input(), 'the points field focused');
+    await userEvent.keyboard('8');
+    expect(input()!.value).toBe('38');
   });
 });

@@ -35,6 +35,11 @@
   // never that nothing matches. A search's answer or failure lands only
   // while the box holds the text it was asked for; the opening read's
   // lands while the list is open.
+  //
+  // Keyboard. The find field holds the keyboard from the opening, so
+  // typing narrows the list at once: Down moves into the rows, and Enter
+  // picks the first row the typed text leaves. Under compact the rows hold
+  // it instead, so opening a list does not raise the on-screen keyboard.
   import { untrack } from 'svelte';
   import Menu from '../primitives/Menu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
@@ -42,6 +47,8 @@
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { errString } from '../../utils/errors';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { isImeComposingEvent } from '../../utils/imeComposition';
 
   interface Props {
     anchor: HTMLElement | undefined;
@@ -156,6 +163,22 @@
     onPick(item);
     if (!multi) close();
   }
+
+  let menu: Menu | undefined = $state();
+  const typing = $derived(!isCompactLayout());
+
+  function onFindKeydown(event: KeyboardEvent): void {
+    if (isImeComposingEvent(event)) return;
+    if (event.key === 'ArrowDown') {
+      if (menu?.focusFirst()) event.preventDefault();
+      return;
+    }
+    // The first row is the answer only once the text in the box chose it.
+    if (event.key !== 'Enter' || !query || !answer) return;
+    event.preventDefault();
+    const top = shown[0];
+    if (top) pick(top);
+  }
 </script>
 
 <Popover {anchor} {open} onClose={close} placement="bottom-start" ariaLabel={label} claimTab={!!dialogTrigger} restoreFocusTo={dialogTrigger} panel>
@@ -167,9 +190,11 @@
       data-testid="ticket-picker-find"
       bind:value={text}
       oninput={onInput}
+      onkeydown={onFindKeydown}
+      data-autofocus={typing ? '' : undefined}
     />
     <div class="min-h-0 overflow-y-auto">
-      <Menu ariaLabel={label} onClose={close} minWidthClass="min-w-0" embedded>
+      <Menu bind:this={menu} ariaLabel={label} onClose={close} minWidthClass="min-w-0" embedded takeFocus={!typing}>
         {#if clearLabel}
           <MenuItem label={clearLabel} checked={checked.size === 0} onSelect={() => pick(null)} testId="ticket-picker-clear" />
         {/if}

@@ -207,7 +207,7 @@
 
     <div class="flex justify-end gap-2 pt-1">
       <Button size="sm" variant="ghost" testId="start-work-cancel" onclick={() => close()}>Cancel</Button>
-      <Button size="sm" variant="primary" type="submit" disabled={!chosenBranch || !chosenRepository || !defaultsSettled} title={!chosenRepository ? 'Pick the repository the thread runs in' : defaultsSettled ? undefined : 'Waiting for the saved defaults'} testId="start-work-go">Start work</Button>
+      <Button size="sm" variant="primary" type="submit" autofocus disabled={!chosenBranch || !chosenRepository || !defaultsSettled} title={!chosenRepository ? 'Pick the repository the thread runs in' : defaultsSettled ? undefined : 'Waiting for the saved defaults'} testId="start-work-go">Start work</Button>
     </div>
   </form>
 </Popover>

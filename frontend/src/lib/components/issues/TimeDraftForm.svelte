@@ -165,7 +165,7 @@
   />
   <label class="flex flex-col gap-1 text-xs text-fg-muted">
     Time spent
-    <input type="text" class={inputClass} bind:value={timeText} disabled={pending} placeholder="1h 30m" autocomplete="off" data-testid="time-draft-form-time" />
+    <input type="text" class={inputClass} bind:value={timeText} disabled={pending} placeholder="1h 30m" autocomplete="off" data-autofocus data-testid="time-draft-form-time" />
   </label>
   <label class="flex flex-col gap-1 text-xs text-fg-muted">
     Why

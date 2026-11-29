@@ -45,6 +45,8 @@
   import MenuDivider from '../primitives/MenuDivider.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import Segmented from '../primitives/Segmented.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import TimeByDay from './TimeByDay.svelte';
@@ -307,6 +309,10 @@
   function openForm(open: FormOpen): void {
     form = open;
   }
+  function closeForm(anchor: HTMLElement, reason?: PopoverCloseReason): void {
+    form = null;
+    restorePickerFocus(reason, { triggerEl: anchor });
+  }
   // The entry the form changes, as the week shows it now; the one it was
   // opened on once the week no longer holds it.
   const formWorklog = $derived.by(() => {
@@ -326,6 +332,10 @@
     | { readonly kind: 'entry'; readonly anchor: HTMLElement; readonly entry: TimeEntryView }
     | { readonly kind: 'questions'; readonly anchor: HTMLElement; readonly day: string };
   let draft = $derived.by((): DraftOpen | null => (void board, null));
+  function closeDraft(anchor: HTMLElement, reason?: PopoverCloseReason): void {
+    draft = null;
+    restorePickerFocus(reason, { triggerEl: anchor });
+  }
   const draftEntry = $derived.by(() => {
     if (draft?.kind !== 'entry') return null;
     const opened = draft.entry;
@@ -561,7 +571,7 @@
         {@const open = form}
         <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
         {#key open}
-          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={() => { form = null; }} panel>
+          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={(reason) => closeForm(open.anchor, reason)} panel>
             <WorklogForm
               ctx={writeCtx}
               ticket={open.ticket}
@@ -572,7 +582,7 @@
               candidates={tickets}
               waiting={unknownSettled ? UNKNOWN_SETTLED : undefined}
               {onSaved}
-              onDone={() => { form = null; }}
+              onDone={() => closeForm(open.anchor)}
             />
           </Popover>
         {/key}
@@ -582,7 +592,7 @@
         {@const d = draft}
         <!-- One popover per opening, as the form's. -->
         {#key d}
-          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={() => { draft = null; }} panel>
+          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={(reason) => closeDraft(d.anchor, reason)} panel>
             {#if d.kind === 'questions'}
               <div class="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 p-3" data-testid="time-draft-questions">
                 {#each draftQuestions as q (q.id)}
@@ -590,7 +600,7 @@
                 {/each}
               </div>
             {:else if draftEntry && draftEntry.state === 'drafted'}
-              <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => { draft = null; }} />
+              <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => closeDraft(d.anchor)} />
             {:else if draftEntry}
               <div class="w-[min(20rem,calc(100vw-2rem))] p-3">
                 <TimeDraftEntry ctx={writeCtx} entry={draftEntry} onEdit={() => {}} onLogByHand={(e) => { draft = null; logByHand(e, d.anchor); }} />

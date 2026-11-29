@@ -109,7 +109,7 @@
     <p class="font-medium text-fg">{title}</p>
     <label class="flex flex-col gap-1" for="{id}-name">
       <span class="text-xs text-fg-muted">Name</span>
-      <input id="{id}-name" class={INPUT_CLASS} bind:value={name} disabled={pending} autocomplete="off" data-testid="sprint-form-name" />
+      <input id="{id}-name" class={INPUT_CLASS} bind:value={name} disabled={pending} autocomplete="off" data-autofocus data-testid="sprint-form-name" />
     </label>
     <div class="flex gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1" for="{id}-start">

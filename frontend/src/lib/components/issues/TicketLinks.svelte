@@ -25,6 +25,8 @@
   import IconButton from '../primitives/IconButton.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import Popover from '../primitives/Popover.svelte';
+  import { restorePickerFocus } from '../panes/paneComposerFocus';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import StatusMark from './StatusMark.svelte';
   import { markGroup, type Regroups } from '../../stores/statusMarkGroup';
   import TicketRefMenu from './TicketRefMenu.svelte';
@@ -51,6 +53,10 @@
   const groups = $derived(linkGroups(links));
   let addButton = $state<HTMLElement | undefined>();
   let adding = $state(false);
+  function closeForm(reason?: PopoverCloseReason): void {
+    adding = false;
+    restorePickerFocus(reason, { triggerEl: addButton });
+  }
 
   /** Opens the link form, as the ticket's menu does. */
   export function add(): void {
@@ -133,12 +139,12 @@
   {/each}
 </section>
 
-<Popover anchor={addButton} open={adding} role="dialog" ariaLabel="Link {ctx.label} to a ticket" onClose={() => { adding = false; }} panel>
+<Popover anchor={addButton} open={adding} role="dialog" ariaLabel="Link {ctx.label} to a ticket" onClose={closeForm} panel>
   {#if adding}
     {#await loadLinkForm()}
       <p class="p-3 text-xs text-fg-muted" data-testid="ticket-link-form-loading">Opening the link form…</p>
     {:then mod}
-      <mod.default {ctx} onDone={() => { adding = false; }} />
+      <mod.default {ctx} onDone={() => closeForm()} />
     {:catch err}
       <p class="p-3 text-xs text-error" role="alert" data-testid="ticket-link-form-load-error">The link form could not load: {errString(err)}. Reload the window to try again.</p>
     {/await}
