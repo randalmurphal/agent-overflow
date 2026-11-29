@@ -598,6 +598,22 @@ describe('the Issues pane', () => {
     later.unmount();
   });
 
+  it('says a column\'s limit on its tab under compact, marked when the column is over it', async () => {
+    setCompactLayoutForTest(true);
+    showCompactThread();
+    noteCompactPaneShown(PANE);
+    const view = kanban({ rows: [row('1', 'a', 's1')] }, { rows: [row('2', 'b', 's2'), row('3', 'c', 's2')] });
+    (view.columns[1] as { max?: number }).max = 1;
+    install({ view });
+    const pane = mount();
+    await pane.findAllByTestId('issues-card');
+    const [todo, doing] = pane.getAllByTestId('issues-column-tab');
+    expect(within(todo).queryByTestId('issues-column-limit')).toBeNull();
+    expect(within(doing).getByTestId('issues-column-limit')).toHaveTextContent('max 1');
+    expect(within(doing).getByTestId('issues-column-limit')).toHaveAttribute('data-state', 'over');
+    pane.unmount();
+  });
+
   it('shows one column under compact, picked from a strip, and votes hidden while another screen shows', async () => {
     setCompactLayoutForTest(true);
     showCompactThread();

@@ -1135,7 +1135,8 @@ window 640 wide or narrower. On top of those rules:
   with Display and Only mine, and Search. Back closes what is open on the
   page before it leaves for the list.
 - The page never scrolls sideways. Board shows one status at a time, picked
-  from a strip of the statuses with their points; it opens on the first
+  from a strip of the statuses with their points and the tracker's limit
+  for each; it opens on the first
   status in progress that holds a card, or the first that holds one when
   nothing is in progress, and stays on it. Time by day shows one day
   at a time, picked from a strip of the five days with each day's total and
