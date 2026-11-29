@@ -27,7 +27,12 @@
 
   let width = $state(0);
   let hovered = $state<{ b: number; s: number } | null>(null);
-  const HEIGHT = 168;
+  // The plot is as tall as its box, which takes what the tile has left
+  // over, and never shorter than MIN_HEIGHT. The drawing is out of the
+  // box's flow, so its height never feeds back into the tile's.
+  const MIN_HEIGHT = 168;
+  let boxHeight = $state(0);
+  const height = $derived(Math.max(MIN_HEIGHT, boxHeight));
   const LEFT = 36;
   const BOTTOM = 22;
   const TOP = 10;
@@ -35,7 +40,7 @@
   const ends = $derived(valueEnds(buckets.flatMap((b) => b.cells.map((c) => numValue(c as Num)))));
   const scale = $derived(unitScale(ends.top, unit, estimates, ends.bottom));
   const plotW = $derived(Math.max(0, width - LEFT - 12));
-  const plotH = HEIGHT - BOTTOM - TOP;
+  const plotH = $derived(height - BOTTOM - TOP);
   const labels = $derived(categoryLabels(buckets.map((b) => b.label), plotW));
   // The even pace: from Start's value (the first point) to zero on the
   // sprint's last day; none when Start has no value or no day is last.
@@ -99,7 +104,7 @@
   }
 </script>
 
-<div class="relative w-full" bind:clientWidth={width} data-testid="dashboard-line" role="group" aria-label={title}>
+<div class="relative flex min-h-0 w-full flex-1 flex-col" bind:clientWidth={width} data-testid="dashboard-line" role="group" aria-label={title}>
   {#if named}
     <div class="mb-1 flex flex-wrap gap-3 text-[0.6875rem] text-fg-muted" data-testid="dashboard-legend">
       {#each series as name, s (name)}
@@ -113,7 +118,8 @@
     </div>
   {/if}
   {#if width > 0}
-    <svg width={width} height={HEIGHT} class="block overflow-visible">
+    <div class="relative flex-1" style:min-height="{MIN_HEIGHT}px" bind:clientHeight={boxHeight} data-testid="dashboard-plot">
+    <svg width={width} height={height} class="absolute left-0 top-0 block overflow-visible">
       {#each scale.ticks as t (t.value)}
         <line x1={LEFT} x2={width} y1={y(t.value)} y2={y(t.value)} class="stroke-border-subtle" stroke-width="1" />
         <text x={LEFT - 6} y={y(t.value) + 3} text-anchor="end" class="fill-fg-subtle text-[0.625rem]" data-testid="dashboard-axis-tick">{t.label}</text>
@@ -149,10 +155,11 @@
         {/each}
         {#if i % labels.every === 0}
           {@const at = labelPlace(x(i), labels.texts[i], 0, width)}
-          <text x={at.x} y={HEIGHT - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
+          <text x={at.x} y={height - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
         {/if}
       {/each}
     </svg>
+    </div>
     {#if tip}
       <div
         class="pointer-events-none absolute z-[2] -translate-x-1/2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-2 px-2 py-1 text-[0.6875rem] text-fg shadow"

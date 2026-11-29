@@ -479,7 +479,7 @@ export function registerDashboardsFlow({ compact }: DashboardsSurface): void {
     // A count's rows carry no value; the note sits beside the title, and
     // under it on compact. WEB-20's history has reached the copy once the
     // list says when it moved to In Progress.
-    const STUCK_NOTE = 'in In Progress for 6 days';
+    const STUCK_NOTE = '6 days in In Progress';
     await expect(widget(screen, 'stuck_list').getByTestId('dashboard-list-note')).toHaveText(STUCK_NOTE, { timeout: 30_000 });
     await press(widget(screen, 'stuck').getByTestId('dashboard-number'), compact);
     const stuckRow = drill.getByTestId('dashboard-drill-row');

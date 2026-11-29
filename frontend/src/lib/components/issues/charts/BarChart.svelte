@@ -30,16 +30,30 @@
   const ends = $derived(valueEnds(buckets.flatMap((b) => b.cells.map((c) => numValue(c as Num)))));
   const scale = $derived(unitScale(ends.top, unit, estimates, ends.bottom));
 
-  const V_HEIGHT = 168;
+  // The vertical plot is as tall as its box, which takes what the tile
+  // has left over, and never shorter than V_MIN. The drawing is out of
+  // the box's flow, so its height never feeds back into the tile's.
+  const V_MIN = 168;
+  let boxHeight = $state(0);
+  const vHeight = $derived(Math.max(V_MIN, boxHeight));
   const V_LEFT = 36;
   const V_BOTTOM = 22;
   const H_ROW = 24;
 
   const plotW = $derived(Math.max(0, width - V_LEFT));
-  const plotH = V_HEIGHT - V_BOTTOM - 8;
+  const plotH = $derived(vHeight - V_BOTTOM - 8);
   const labels = $derived(categoryLabels(buckets.map((b) => b.label), plotW));
-  const hLabelW = $derived(Math.min(160, Math.floor(width * 0.4)));
-  const hPlotW = $derived(Math.max(0, width - hLabelW - 56));
+  // A horizontal row is its label, its bars and its total. The label and
+  // the total each take the width their longest text needs (estimated from
+  // its length), the label at most 45% of the box, and the bars the rest,
+  // so a long name is not cut while the bars have room, and no total wraps.
+  const H_GAP = 8;
+  const LABEL_CH = 7;
+  const TOTAL_CH = 6.5;
+  const totals = $derived(buckets.map((b) => numWords(b.total as Num, unit, estimates).value));
+  const hLabelW = $derived(Math.min(Math.floor(width * 0.45), Math.max(64, Math.ceil(Math.max(0, ...buckets.map((b) => b.label.length)) * LABEL_CH))));
+  const hTotalW = $derived(Math.ceil(Math.max(3, ...totals.map((t) => t.length)) * TOTAL_CH));
+  const hPlotW = $derived(Math.max(0, width - hLabelW - hTotalW - 2 * H_GAP));
 
   function cellText(b: BucketValue, s: number): string {
     const name = named ? `${series[s]}: ` : '';
@@ -88,7 +102,7 @@
   }
 </script>
 
-<div class="relative w-full" bind:clientWidth={width} data-testid="dashboard-bars" role="group" aria-label={title}>
+<div class="relative flex min-h-0 w-full flex-1 flex-col" bind:clientWidth={width} data-testid="dashboard-bars" role="group" aria-label={title}>
   {#if named}
     <div class="mb-1 flex flex-wrap gap-3 text-[0.6875rem] text-fg-muted" data-testid="dashboard-legend">
       {#each series as name, s (name)}
@@ -97,7 +111,8 @@
     </div>
   {/if}
   {#if width > 0 && !horizontal}
-    <svg width={width} height={V_HEIGHT} class="block overflow-visible" aria-hidden="false">
+    <div class="relative flex-1" style:min-height="{V_MIN}px" bind:clientHeight={boxHeight} data-testid="dashboard-plot">
+    <svg width={width} height={vHeight} class="absolute left-0 top-0 block overflow-visible" aria-hidden="false">
       {#each scale.ticks as t (t.value)}
         {@const y = vAt(t.value)}
         <line x1={V_LEFT} x2={width} y1={y} y2={y} class="stroke-border-subtle" stroke-width="1" />
@@ -136,11 +151,12 @@
           {/each}
           {#if i % labels.every === 0}
             {@const at = labelPlace(outer.start + outer.size / 2, labels.texts[i], -V_LEFT, plotW)}
-            <text x={at.x} y={V_HEIGHT - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
+            <text x={at.x} y={vHeight - 6} text-anchor={at.anchor} class="fill-fg-muted text-[0.625rem]" data-testid="dashboard-axis-label">{labels.texts[i]}</text>
           {/if}
         {/each}
       </g>
     </svg>
+    </div>
     {#if tip}
       <div
         class="pointer-events-none absolute z-[2] -translate-x-1/2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-2 px-2 py-1 text-[0.6875rem] text-fg shadow"
@@ -153,7 +169,7 @@
   {:else if width > 0}
     <div class="flex flex-col gap-1">
       {#each buckets as b, i (b.key)}
-        <div class="flex items-center gap-2" style:height="{H_ROW}px">
+        <div class="flex items-center" style:gap="{H_GAP}px" style:height="{H_ROW}px">
           {#if onLabel && b.key !== ''}
             <button type="button" class="shrink-0 truncate text-left text-[0.75rem] text-fg-muted hover:text-fg hover:underline compact:select-none" style:width="{hLabelW}px" title="Show only {b.label}" data-testid="dashboard-bar-label" onclick={() => onLabel?.(b)}>{b.label}</button>
           {:else}
@@ -188,7 +204,7 @@
               </g>
             {/each}
           </svg>
-          <span class="w-12 shrink-0 text-right text-[0.6875rem] text-fg-muted">{numWords(b.total as Num, unit, estimates).value}</span>
+          <span class="shrink-0 whitespace-nowrap text-right text-[0.6875rem] tabular-nums text-fg-muted" style:width="{hTotalW}px" data-testid="dashboard-bar-total">{totals[i]}</span>
         </div>
       {/each}
       <!-- The hovered bar's value, on a line of its own that is always there,
