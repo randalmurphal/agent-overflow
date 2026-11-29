@@ -230,10 +230,10 @@ it.each([900, NARROWEST_PANE_PX])('leaves a short title its own width, with the 
   expectOneRow(header);
 });
 
-it('gives the cluster a second row in a companion narrower than a thread pane, with nothing cut off', async () => {
-  // A side chat or agent thread may sit under the thread pane minimum. With
-  // the cluster at its fullest the title is at its floor there, so the
-  // cluster wraps whole.
+it('gives the cluster a second row in a header narrower than the pane minimum, with nothing cut off', async () => {
+  // A maximized pane is as wide as the strip, which a small window makes
+  // narrower than the pane minimum. With the cluster at its fullest the
+  // title is at its floor there, so the cluster wraps whole.
   const { header, title, prBadge, more } = await mountHeader(440);
   const titleBox = title.getBoundingClientRect();
   expect(titleBox.width).toBeGreaterThanOrEqual(TITLE_FLOOR_PX);

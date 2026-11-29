@@ -27,9 +27,6 @@ import {
   removePaneLayoutItem,
   type CompanionPaneKind,
 } from './paneLayout.svelte';
-import { getPaneHostWidth } from './layoutMetrics.svelte';
-import { getMinPaneWidth } from './paneDensity.svelte';
-import { normalizePaneWidthPx, paneMinWidthPx } from '../utils/paneWidths';
 import { isCompactLayout, onScreenCompactPaneId } from './layoutMode.svelte';
 import {
   addPaneDestroyedObserver,
@@ -125,9 +122,8 @@ export function companionsForSource(sourcePaneId: string): CompanionPaneState[] 
 
 export interface OpenCompanionOptions {
   /**
-   * Width to open at. Defaults to the source pane's; a side chat or agent
-   * thread companion takes the room left beside the strip when that is at
-   * least its minimum (threadCompanionWidthPx).
+   * The width the companion had when it was put away. Without one it opens
+   * at the width every new pane does (averagePaneWidthPx).
    */
   widthPx?: number;
   /**
@@ -151,14 +147,12 @@ export function openCompanion(
   if (sourceIndex < 0) return null;
 
   const paneId = companionPaneIdFor(sourcePaneId, kind);
-  const sourceWidthPx = layoutItems[sourceIndex].widthPx;
-  const widthPx = options.widthPx ?? (isThreadHostingPaneKind(kind) ? threadCompanionWidthPx(sourceWidthPx) : sourceWidthPx);
   addPaneLayoutItem(
     {
       id: paneId,
       paneId,
       kind,
-      widthPx: widthPx > 0 ? widthPx : averagePaneWidthPx(),
+      widthPx: options.widthPx && options.widthPx > 0 ? options.widthPx : averagePaneWidthPx(),
       sourcePaneId,
     },
     // take-control hugs its source even past open panel companions: the
@@ -176,21 +170,6 @@ export function openCompanion(
   // companion by clicking or pane-navigating into it.
   if (options.reveal ?? true) revealPane(paneId);
   return state;
-}
-
-/**
- * A thread companion opens at the source pane's width, narrowed to the room
- * the strip has left so it fits beside its source rather than pushing the
- * strip into scroll, but never below its minimum: a strip with no room left
- * scrolls as before.
- */
-function threadCompanionWidthPx(sourceWidthPx: number): number {
-  const host = getPaneHostWidth();
-  if (!Number.isFinite(host)) return sourceWidthPx;
-  const used = getPaneLayoutItems().reduce((sum, item) => sum + normalizePaneWidthPx(item.widthPx), 0);
-  const room = host - used;
-  const min = paneMinWidthPx(true, getMinPaneWidth());
-  return room >= min ? Math.min(sourceWidthPx, room) : sourceWidthPx;
 }
 
 /**

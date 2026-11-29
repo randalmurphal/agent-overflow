@@ -23,12 +23,9 @@ import {
   installCompanionPanes,
   isCompanionOpen,
   openCompanion,
-  resetCompanionPanesForTest,
   toggleCompanion,
 } from './companionPanes.svelte';
 import { getThreads, replaceAllThreads } from './threads.svelte';
-import { setPaneHostWidth } from './layoutMetrics.svelte';
-import { equalizePaneWidths } from './paneLayout.svelte';
 import { getToasts } from './toast.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
@@ -55,43 +52,19 @@ afterEach(() => {
 });
 
 describe('companionPanes store', () => {
-  describe('a thread companion beside its source', () => {
-
-    it('opens into the room left on the strip, so a 1280 screen does not scroll', () => {
-      // A 1280 window less the sidebar.
-      setPaneHostWidth(1000);
-      setPaneLayoutItemsForTest([threadItem('main')]);
-      openCompanion('main', 'side-chat');
-      expect(getPaneLayoutItems().map((item) => item.widthPx)).toEqual([560, 440]);
+  describe("a companion's width", () => {
+    it.each(['side-chat', 'agent-thread', 'review', 'plan', 'browser', 'agent', 'take-control'] as const)('opens a %s at the width every new pane opens at', (kind) => {
+      setPaneLayoutItemsForTest([threadItem('main', 900), threadItem('right', 560)]);
+      openCompanion('main', kind);
+      // The mean of the open panes' widths, as for a new thread pane.
+      expect(getPaneLayoutItems().map((item) => item.widthPx)).toEqual([900, 730, 560]);
+      expect(getPaneLayoutItems()[1].kind).toBe(kind);
     });
 
-    it('opens at the source width when there is more room, and when there is too little', () => {
-      setPaneHostWidth(1640);
-      setPaneLayoutItemsForTest([threadItem('main')]);
-      openCompanion('main', 'side-chat');
-      expect(getPaneLayoutItems()[1].widthPx).toBe(560);
-
-      resetCompanionPanesForTest();
-      // The strip already scrolls: no room to fit, so the old width stands.
-      setPaneHostWidth(1000);
-      setPaneLayoutItemsForTest([threadItem('main'), threadItem('right')]);
-      openCompanion('main', 'side-chat');
-      expect(getPaneLayoutItems()[1].widthPx).toBe(560);
-    });
-
-    it('leaves panel companions at the source width', () => {
-      setPaneHostWidth(1000);
-      setPaneLayoutItemsForTest([threadItem('main')]);
-      openCompanion('main', 'review');
-      expect(getPaneLayoutItems()[1].widthPx).toBe(560);
-    });
-
-    it('resets each pane to its own minimum on a double-click', () => {
-      setPaneHostWidth(1000);
-      setPaneLayoutItemsForTest([threadItem('main', 900), threadItem('right', 700)]);
+    it('opens at the width it had when it was put away', () => {
+      setPaneLayoutItemsForTest([threadItem('main', 900), threadItem('right', 560)]);
       openCompanion('main', 'side-chat', { widthPx: 700 });
-      equalizePaneWidths(560);
-      expect(getPaneLayoutItems().map((item) => [item.kind, item.widthPx])).toEqual([['thread', 560], ['side-chat', 440], ['thread', 560]]);
+      expect(getPaneLayoutItems()[1].widthPx).toBe(700);
     });
   });
 
@@ -104,7 +77,6 @@ describe('companionPanes store', () => {
     expect(plan).toEqual({ paneId: 'plan-main', kind: 'plan', sourcePaneId: 'main' });
     expect(review).toEqual({ paneId: 'review-main', kind: 'review', sourcePaneId: 'main' });
     expect(paneIds()).toEqual(['main', 'plan-main', 'review-main', 'right']);
-    expect(getPaneLayoutItems()[1].widthPx).toBe(900);
     expect(isCompanionOpen('main', 'plan')).toBe(true);
     expect(getCompanionPane('plan-main')).toEqual(plan);
   });

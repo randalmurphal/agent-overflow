@@ -73,7 +73,7 @@ const centerY = (b: Box) => b.y + b.height / 2;
 
 /**
  * Waits for the toolbar's density ladder to settle at the current width.
- * The ladder re-measures a frame after a resize (densityLadder.ts
+ * The ladder writes its rung a frame after a resize (densityLadder.ts
  * watchDensity), so until then a narrowed toolbar keeps its roomier rung
  * and its controls run into the end padding. scrollWidth does not see
  * that: at 320px the minimal rung reads 1px of overflow while Send sits

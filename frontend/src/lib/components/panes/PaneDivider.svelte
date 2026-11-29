@@ -8,8 +8,6 @@
     flushPaneLayoutPersistence,
     getPaneLayoutItems,
     minAnchorPaneLayoutWidths,
-    paneItemMinWidthPx,
-    paneLayoutKindOf,
   } from '../../stores/paneLayout.svelte';
   import { getPane } from '../../stores/panes.svelte';
   import { MAX_PANE_WIDTH_PX } from '../../utils/paneWidths';
@@ -37,10 +35,6 @@
   }
 
   let { leftPaneId, rightPaneId, leftPaneWidthPx, getHostEl, onDragEnd }: Props = $props();
-  let leftPaneMinWidthPx = $derived.by(() => {
-    const kind = paneLayoutKindOf(leftPaneId);
-    return kind ? paneItemMinWidthPx({ kind }, getMinPaneWidth()) : getMinPaneWidth();
-  });
 
   // A double-click that was really two fine-tune drags must not nuke
   // the layout the user just built.
@@ -212,7 +206,7 @@
   aria-orientation="vertical"
   aria-label={rightPaneId ? 'Resize Panes' : 'Resize Last Pane'}
   aria-valuenow={Math.round(leftPaneWidthPx)}
-  aria-valuemin={leftPaneMinWidthPx}
+  aria-valuemin={getMinPaneWidth()}
   aria-valuemax={MAX_PANE_WIDTH_PX}
   class="group relative z-20 w-0 shrink-0 cursor-col-resize select-none"
   onpointerdown={onPointerDown}

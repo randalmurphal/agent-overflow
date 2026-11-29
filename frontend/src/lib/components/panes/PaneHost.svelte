@@ -29,7 +29,6 @@
     isCompanionKind,
     isSurfaceKind,
     isToolKind,
-    paneItemMinWidthPx,
     type PaneLayoutItem,
   } from '../../stores/paneLayout.svelte';
   import { setPaneHostWidth } from '../../stores/layoutMetrics.svelte';
@@ -548,7 +547,7 @@
   // squeezing below the stored width.
   function paneSectionStyle(item: PaneLayoutItem): string {
     if (compact) return 'flex:0 0 100%;min-width:100%';
-    return `flex-grow:${item.widthPx};flex-basis:${item.widthPx}px;min-width:${paneItemMinWidthPx(item, minPaneWidth)}px`;
+    return `flex-grow:${item.widthPx};flex-basis:${item.widthPx}px;min-width:${minPaneWidth}px`;
   }
 
   // A promoted section is laid over the strip's visible area: the host's
@@ -652,7 +651,7 @@
           ].join(' ')}
           data-pane-id={item.paneId}
           data-pane-kind={item.kind}
-          data-pane-min-width={paneItemMinWidthPx(item, minPaneWidth)}
+          data-pane-min-width={minPaneWidth}
           data-pane-width={item.widthPx}
           data-pane-focused={focusedPaneId === item.paneId}
           data-pane-promoted={promoted}
