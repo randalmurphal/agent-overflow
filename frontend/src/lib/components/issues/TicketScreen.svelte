@@ -626,11 +626,14 @@
   }
   const fieldsOpen = $derived(ticketSectionOpen(section('more-fields'), false));
   let fieldFind = $state('');
+  // A list this long is searched; a shorter one is read at a glance.
+  const FIND_FIELDS_FROM = 8;
   // The field the points row shows is not a row of its own.
   const pointsFieldId = $derived(row && row.unit !== 'none' ? row.field ?? '' : '');
-  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, fieldFind, pointsFieldId) : null);
   const railAll = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, '', pointsFieldId) : null);
   const otherCount = $derived(railAll?.more.length ?? 0);
+  const finds = $derived(otherCount >= FIND_FIELDS_FROM);
+  const rail = $derived(detail ? railFields(detail.fields, jira ? pins.fields : null, finds ? fieldFind : '', pointsFieldId) : null);
   const filledCount = $derived(railAll?.more.filter((f) => isFilled(f.value)).length ?? 0);
   const missingFields = $derived(pinBlocked === null ? [] : railAll?.missing ?? []);
   const missingSections = $derived(pinBlocked === null ? [] : layout?.missing ?? []);
@@ -868,13 +871,15 @@
         {#if otherCount > 0}{otherCount} more {otherCount === 1 ? 'field' : 'fields'}, {filledCount} filled{:else}{missingFields.length} pinned, not on this ticket{/if}
       </button>
       {#if fieldsOpen}
-        <input
-          class="my-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          placeholder="Find a field"
-          aria-label="Find a field"
-          data-testid="ticket-field-find"
-          bind:value={fieldFind}
-        />
+        {#if finds}
+          <input
+            class="my-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            placeholder="Find a field"
+            aria-label="Find a field"
+            data-testid="ticket-field-find"
+            bind:value={fieldFind}
+          />
+        {/if}
         {#each rail?.more ?? [] as f (f.id)}
           {@render otherField(f, false)}
         {:else}

@@ -388,8 +388,9 @@ func assertDraftMoveFailed(t *testing.T, a *App, oldID, successorID, text string
 }
 
 // A send of the saved draft racing the handoff: the text ends in one place,
-// sent or in a composer. A send that arrives after the handoff committed is
-// refused, naming where the text went.
+// sent or in a composer. A send between the handoff's commit and its move of
+// the composer goes through, and leaves the move nothing to take. A send that
+// arrives after the move is refused, naming where the text went.
 func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 	t.Parallel()
 	for run := range 10 {
@@ -401,12 +402,18 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		}
 		var sendErr error
 		done := make(chan struct{})
-		late := run >= 5
+		between, late := run == 4, run >= 5
+		committed := make(chan struct{})
 		go func() {
 			defer close(done)
+			if between {
+				<-committed
+			}
 			if late {
+				// The move records the text it took (MovedDraftOf), which
+				// is what the refusal reads.
 				for {
-					if cur, found, _ := f.app.store.AssistantCurrentThreadOf(f.caller.ID); found && cur != f.caller.ID {
+					if moved, _, _ := f.app.store.MovedDraftOf(f.caller.ID); moved.Content == "typed note" {
 						break
 					}
 					time.Sleep(50 * time.Microsecond)
@@ -416,6 +423,13 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		}()
 		if run%2 == 1 {
 			time.Sleep(time.Duration(run) * 200 * time.Microsecond)
+		}
+		if between {
+			// The handoff waits, committed, for the send to end.
+			f.app.handOffCommittedForTest = func(string, string) {
+				close(committed)
+				<-done
+			}
 		}
 		successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 		<-done
@@ -438,6 +452,9 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		total := sent + strings.Count(draftContent(t, f.app, f.caller.ID), "typed note") + strings.Count(draftContent(t, f.app, successor.ID), "typed note")
 		if total != 1 {
 			t.Errorf("run %d: send err %v; the text is in %d places", run, sendErr, total)
+		}
+		if between && sendErr != nil {
+			t.Errorf("run %d: a send between the commit and the composer's move = %v, want it sent", run, sendErr)
 		}
 		code, message, _ := errorsx.PublicDetails(sendErr)
 		if (late || sendErr != nil) && (code != transport.ErrCodeAssistantDraftMoved || message != "Your unsent text moved to "+successor.Title+"; send it from there.") {

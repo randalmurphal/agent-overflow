@@ -258,9 +258,9 @@ type WidgetValue struct {
 	// shown, are of, when a ticket is in more than one row; 0 when each
 	// row is its own ticket.
 	Distinct int `json:"distinct,omitempty"`
-	// NotCounted is a list's tickets that its metric could not count, by
-	// the rule every number's NC follows, or the tickets of a chart's or
-	// table's range that it places in no bucket (a row with no instant).
+	// NotCounted is the tickets of a list's rows, or of a chart's or
+	// table's range, in a bucket or in none (a row with no instant), that
+	// its metric could not count, by the rule every number's NC follows.
 	NotCounted int `json:"not_counted,omitempty"`
 	// Unread is the range's working days of the viewer's logged time the
 	// copy holds no read of, for a metric that reads it (worklogs.go).
@@ -1298,9 +1298,6 @@ type ranged struct {
 	// logged is whether the metric reads the viewer's logged time
 	// (needsWindow).
 	logged bool
-	// notCounted is the range's tickets that its rows with no instant
-	// leave not counted (notCounted).
-	notCounted int
 	// held is the range's rows: all of the metric's for one that counts
 	// now, those that hold now for a state, those in the periods for an
 	// event. whole is the rows the range's number counts: an event's in
@@ -1412,7 +1409,7 @@ func (ev *evaluation) inRange(m Metric, c counted, sp span) *ranged {
 		held.cover = from(periods)
 	}
 	return &ranged{
-		periods: periods, events: true, compared: m.Bucket != BucketDay, logged: logged, notCounted: notCounted(unplaced[0]),
+		periods: periods, events: true, compared: m.Bucket != BucketDay, logged: logged,
 		held:    func() taken { return held },
 		whole:   func() taken { return over(periods, unplaced[0]) },
 		earlier: func() taken { return over(previous, unplaced[1]) },
@@ -1700,9 +1697,11 @@ func (ev *evaluation) widget(w Widget, m Metric, c counted, sp span) (out Widget
 			}
 			return b
 		}
-		// The range's rows with no instant are in no bucket; its "not
-		// counted" lists them and opens the whole widget.
-		out.NotCounted = g.notCounted
+		// The tickets no bucket counts: those of the range's rows with no
+		// instant, which are in no bucket, and those a bucket holds and
+		// does not count, which its cells say only one at a time. Its
+		// "not counted" opens the whole widget, which lists them.
+		out.NotCounted = notCounted(g.listed().rows)
 		if !ranks(w, m) {
 			for _, p := range g.periods {
 				t := g.of(p)

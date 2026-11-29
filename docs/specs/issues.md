@@ -506,8 +506,9 @@ holding the template text.
   does not remember them.
 - Fields pinned for the project show first on every ticket of that
   project, after the card's own rows (type, status, assignee, priority,
-  points and sprint), which take no pin. The rest sit behind a control
-  with a find box, filled fields first. A field is pinned from its row,
+  points and sprint), which take no pin. The rest sit behind a control,
+  filled fields first, with a find box once there are eight or more. A
+  field is pinned from its row,
   by a pin that shows while it is pinned and on hover or focus of the row
   otherwise (always under compact). A pinned field this ticket lacks is
   listed behind the control, "Pinned for" the project, with its unpin, so
@@ -780,8 +781,9 @@ the credit rules in How this is counted.
   of its rows alone.
 - A value below 0 (a net change) is a bar or a point on the other side
   of 0's line, on an axis that reaches as far below 0 as the values do.
-- A chart lists the tickets it draws in no bar or point (a finish whose
-  time is not known) in a "not counted" that opens the whole chart. A
+- A chart lists the tickets it does not count, those it draws in no bar
+  or point (a finish whose time is not known) and those a bar or point
+  holds and leaves out, in a "not counted" that opens the whole chart. A
   chart or table that shows only its first 12 bars or 50 rows says how
   many more ("2 more epics"), which opens the tickets of the ones left
   out.

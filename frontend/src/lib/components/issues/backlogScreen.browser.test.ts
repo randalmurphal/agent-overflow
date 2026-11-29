@@ -399,6 +399,8 @@ describe('the Backlog screen over 2,000 rows', () => {
     const { host } = await mountBacklog('linear');
     expect(host.querySelector('[data-testid="issues-backlog-cycles"]')).not.toBeNull();
     await waitFor(() => rowEl(host, '5003') !== null && rowEl(host, '0') !== null, 'the rows');
+    // Linear has no issue types: a row draws no type mark.
+    expect(host.querySelector('[data-testid="issues-card-type"]')).toBeNull();
     // A drop at `dy` below the top of row 5002, which is `h` high.
     const dropAt = async (dy: (h: number) => number) => {
       const r = rowEl(host, '0')!.getBoundingClientRect();

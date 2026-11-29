@@ -238,7 +238,7 @@ func (s *jiraSite) subtasksJSON(is *JiraIssue) []any {
 	out := []any{}
 	for i := range s.Issues {
 		child := &s.Issues[i]
-		if child.Parent != is.ID {
+		if child.Parent == "" || s.issue(child.Parent) != is {
 			continue
 		}
 		if t := s.project(child.Project).issueType(child.Type); t != nil && t.Subtask {

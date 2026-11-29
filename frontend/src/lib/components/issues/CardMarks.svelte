@@ -4,7 +4,8 @@
   // (docs/specs/issues.md, "Board" and "Backlog and sprint planning"). On a
   // pointer screen each opens that field's editor at the mark
   // (`CardEditor`), waiting while its write is out; under compact they only
-  // show, and the menu changes them. Display hides any of them. The marks'
+  // show, and the menu changes them. Display hides any of them, and a
+  // tracker without issue types has no type mark. The marks'
   // elements are bound into `els`, where the editor anchors.
   import PriorityIcon from './PriorityIcon.svelte';
   import TypeIcon from './TypeIcon.svelte';
@@ -58,7 +59,7 @@
         <button bind:this={els.type} type="button" class={markClass} aria-label="Type: {card.type?.name ?? 'None'}" disabled={pending('type')} data-card-mark data-testid="issues-card-type-edit" onclick={() => edit('type')}>
           <TypeIcon type={card.type} testId="issues-card-type" />
         </button>
-      {:else}
+      {:else if typed || card.type}
         <TypeIcon type={card.type} testId="issues-card-type" />
       {/if}
     {:else if field === 'priority'}

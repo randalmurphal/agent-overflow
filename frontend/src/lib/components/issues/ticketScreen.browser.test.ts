@@ -300,6 +300,37 @@ describe('a description emptied in its editor', () => {
   });
 });
 
+describe('a ticket\'s other fields', () => {
+  const many = (n: number): DetailView => ({
+    ...DETAIL,
+    fields: Array.from({ length: n }, (_, i) => ({ id: `customfield_${i}`, name: i === 3 ? 'Runbook' : `Field ${i}`, kind: 'text', value: { kind: 'text', texts: ['x'] } })),
+  }) as unknown as DetailView;
+  const rows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field^="customfield_"]')].map((el) => el.dataset.field);
+
+  async function open(n: number, key: string): Promise<HTMLElement> {
+    const { host } = mountWith(900, { detail: many(n), project: null, key });
+    await waitFor(() => host.querySelector('[data-testid="ticket-more-fields"]') !== null, 'the more fields control');
+    // The fold is remembered for the ticket, which both mounts are of.
+    const more = host.querySelector<HTMLElement>('[data-testid="ticket-more-fields"]')!;
+    if (more.getAttribute('aria-expanded') !== 'true') more.click();
+    await waitFor(() => rows(host).length === n, 'the fields');
+    return host;
+  }
+
+  it('are found by name once the list is long, and only listed while it is short', async () => {
+    const short = await open(7, 'short');
+    expect(short.querySelector('[data-testid="ticket-field-find"]')).toBeNull();
+
+    const long = await open(8, 'long');
+    const find = long.querySelector<HTMLInputElement>('[data-testid="ticket-field-find"]')!;
+    expect(find).not.toBeNull();
+    find.value = 'runb';
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => rows(long).length === 1, 'the list narrowed');
+    expect(rows(long)).toEqual(['customfield_3']);
+  });
+});
+
 describe('a ticket\'s labels', () => {
   const labelsRow = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="labels"]');
   const withLabels = (labels: { id: string; name: string }[]): DetailView => ({ ...DETAIL, card: { ...DETAIL.card, labels } } as unknown as DetailView);

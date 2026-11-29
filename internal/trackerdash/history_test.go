@@ -81,8 +81,8 @@ func days(w WidgetValue) []string {
 // end of each working day, each ticket by its estimate then: done and
 // canceled work leaves it, added work joins it from its day, a removed
 // ticket leaves it, a ticket whose history is not read or whose status is
-// not known is listed and not counted, today is so far, and the days to
-// come have no value, the last one marked. On a board without estimates
+// not known is listed and not counted, the widget saying how many now,
+// today is so far, and the days to come have no value, the last one marked. On a board without estimates
 // it counts tickets. A day's point opens its tickets.
 func TestTheBurndownCountsTheOpenWorkOfEachDay(t *testing.T) {
 	t.Parallel()
@@ -100,6 +100,11 @@ func TestTheBurndownCountsTheOpenWorkOfEachDay(t *testing.T) {
 	}
 	if !strings.Contains(w.RangeWords, "WEB Sprint 9") {
 		t.Fatalf("How this is counted = %q; want the sprint named", w.RangeWords)
+	}
+	// The tile says what the line leaves out now, which a point says only
+	// under the pointer.
+	if w.NotCounted != 2 {
+		t.Fatalf("the burndown says %d not counted; want E and F, which today's point leaves out", w.NotCounted)
 	}
 	tickets := mustEvaluate(t, evaluator(), burnBoard("none").board(), Request{Dashboard: builtinSprintsID, TimeZone: "UTC"})
 	if got := days(widgetOf(t, tickets, "burndown"))[:3]; !reflect.DeepEqual(got, []string{"Start 6, 1 not counted", "Nov 23 4, 2 not counted", "Nov 24 4, 2 not counted"}) {

@@ -881,12 +881,13 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
   const releaseChoices = acquireTrackerBoardChoices();
   // The drafts of the ticket open and those on the Back trail live on.
   const drafts = holdTicketDrafts();
-  let board = $state.raw<TrackerBoardRef | null>(pickedBoard());
+  const picked = pickedBoard();
+  let board = $state.raw<TrackerBoardRef | null>(picked);
   let attachment = $state.raw<TrackerBoardAttachment | null>(null);
-  let choosing = $state(board === null);
+  let choosing = $state(picked === null);
   // The board shown is the one picked last and none of its cards showed
   // yet: a refusal lets it go.
-  let unconfirmed = board !== null;
+  let unconfirmed = picked !== null;
   // The last read of the board's computer started when the end was seen,
   // or when it was last renewed: only an answer read after it renews.
   let renewAfter: number | null = null;

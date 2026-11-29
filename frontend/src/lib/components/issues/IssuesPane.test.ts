@@ -270,6 +270,22 @@ describe('the Issues pane', () => {
     expect(within(view.getAllByTestId('issues-column')[1]).getByTestId('issues-column-empty')).toHaveTextContent('Nothing here');
   });
 
+  it('draws a type mark on a Jira card with no type, and none on a tracker without issue types', async () => {
+    install();
+    const jira = mount();
+    const card = (await jira.findAllByTestId('issues-card'))[0];
+    expect(within(card).getByTestId('issues-card-type')).toHaveAttribute('title', 'No type');
+    jira.unmount();
+
+    install({ choices: [choice('1', { opens_first: true, connection_kind: 'linear' })] });
+    const linear = mount();
+    const plain = (await linear.findAllByTestId('issues-card'))[0];
+    expect(within(plain).getByTestId('issues-card-key')).toHaveTextContent('WEB-1');
+    expect(within(plain).queryByTestId('issues-card-type')).toBeNull();
+    expect(within(plain).queryByTestId('issues-card-type-edit')).toBeNull();
+    linear.unmount();
+  });
+
   it('says a board is still being read for the first time, in its empty columns too, until that read ends', async () => {
     install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { sync: { read_at: Date.now() } } as Partial<BoardView>) });
     const view = mount();
