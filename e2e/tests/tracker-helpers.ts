@@ -94,8 +94,9 @@ export interface ExtraJira {
   /** The field WEB's board estimates in. */
   estimation?: string;
   /** WEB's board's columns in place of the seed's To Do (10000), In
-   * Progress (10001) and Done (10002), each with the statuses it maps. */
-  columns?: Array<{ name: string; statuses: string[] }>;
+   * Progress (10001) and Done (10002), each with the statuses it maps and
+   * the limits Jira holds for it. */
+  columns?: Array<{ name: string; statuses: string[]; min?: number; max?: number }>;
   /** The accounts WEB's issues can be assigned (trackerfake.JiraProject.Assignable). */
   assignable?: string[];
   /** WEB's components (trackerfake.JiraProject.Components). */

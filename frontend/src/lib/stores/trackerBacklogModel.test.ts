@@ -17,6 +17,7 @@ import {
   sectionNumbers,
   shownSections,
   spotAt,
+  startedSprintEnd,
   completionNumbers,
   finishedStatuses,
   waitingMoves,
@@ -293,6 +294,22 @@ describe('the sprint forms', () => {
     expect(dayValue(end)).toBe('2026-03-09');
     expect(dayAt('', false)).toBeNull();
     expect(dayAt('9 March', false)).toBeNull();
+  });
+
+  it('offer a started sprint as many days as it was planned, whatever the time it is started', () => {
+    // Planned as the form plans it: from a day's start to a day's end.
+    const start = dayAt('2026-12-07', false)!;
+    const end = dayAt('2026-12-18', true)!;
+    for (const hour of [0, 10, 23]) {
+      const now = new Date(2026, 10, 30, hour, 30).getTime();
+      expect(startedSprintEnd(now, start, end)).toBe('2026-12-11');
+    }
+    // Planned as a tracker plans it: to the same hour, days later.
+    const noon = new Date(2026, 11, 7, 12).getTime();
+    expect(startedSprintEnd(new Date(2026, 10, 30, 9).getTime(), noon, noon + 14 * 86_400_000)).toBe('2026-12-14');
+    expect(startedSprintEnd(new Date(2026, 10, 30, 18).getTime(), noon, noon + 14 * 86_400_000)).toBe('2026-12-14');
+    // No plan: two weeks.
+    expect(startedSprintEnd(new Date(2026, 10, 30, 9).getTime(), undefined, undefined)).toBe('2026-12-14');
   });
 
 });

@@ -20,10 +20,19 @@ describe('<TicketHistory>', () => {
 
   it('writes out the day the tracker keeps the history from, as a ticket writes its other dates', () => {
     const from = new Date(2026, 10, 12, 12).getTime();
-    const detail = DetailView.createFrom({ card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari' }, history: [], history_from: from });
+    const detail = DetailView.createFrom({ card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari', created: new Date(2026, 8, 1, 9).getTime() }, history: [], history_from: from });
     const { getByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
     expect(getByTestId('ticket-history-from').textContent).toBe(new Date(from).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
     expect(getByTestId('ticket-history-from').textContent).toMatch(/Nov/);
+  });
+
+  it('says no day for a history kept from the day the ticket was made', () => {
+    // A tracker that records no change in a ticket's first minutes
+    // (Linear) keeps the history from just after its creation.
+    const created = new Date(2026, 10, 12, 12).getTime();
+    const detail = DetailView.createFrom({ card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari', created }, history: [], history_from: created + 180_000 });
+    const { queryByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
+    expect(queryByTestId('ticket-history-from')).toBeNull();
   });
 
   it('says whether a change set, cleared or changed its field', () => {

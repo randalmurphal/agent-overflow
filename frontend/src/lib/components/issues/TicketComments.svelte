@@ -5,13 +5,16 @@
   // held ones run out, so a ticket with hundreds of comments mounts a
   // handful. The comment box sits where the order ends and stays in view
   // while the comments are (sticky within this section). A comment's menu
-  // (right-click, or a long press under compact) edits, deletes or copies
-  // it; a delete asks once in place. The comment box's text and each
+  // (its button, a right-click, or a long press under compact) edits,
+  // deletes or copies it; a delete asks once in place. The comment box's text and each
   // comment's edit are the ticket's drafts (`ticketDraft`), so they come
   // back with this section after a switch to History or a reconnect; a
   // comment's editor is open while its draft is held.
   import { tick } from 'svelte';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Button from '../primitives/Button.svelte';
+  import Icon from '../primitives/Icon.svelte';
+  import IconButton from '../primitives/IconButton.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import MenuDivider from '../primitives/MenuDivider.svelte';
@@ -179,6 +182,13 @@
     menu = { x: event.clientX, y: event.clientY, comment };
   }
 
+  // The menu's visible door, for a pointer with no right button and for
+  // a person who would not think to hold or right-click a comment.
+  function openMenuFrom(button: HTMLElement, comment: CommentView): void {
+    const rect = button.getBoundingClientRect();
+    menu = { x: rect.left, y: rect.bottom + 4, comment };
+  }
+
   // A menu row acts on the comment the menu was opened on, taken before
   // the menu closes.
   function fromMenu(action: (comment: CommentView) => void): void {
@@ -272,6 +282,13 @@
             {:else}
               <span class="min-w-0 truncate rounded-sm bg-accent/10 px-1 text-accent" data-testid="ticket-comment-agent">{c.thread.title ? `From thread ${c.thread.title}` : 'From a deleted thread'}</span>
             {/if}
+          {/if}
+          {#if !editDraft}
+            <span class="ml-auto shrink-0">
+              <IconButton label="Actions for the comment by {c.author.name || 'an unknown user'}" size="xs" testId="ticket-comment-menu" ariaHaspopup="menu" onClick={(event) => openMenuFrom(event.currentTarget as HTMLElement, c)}>
+                {#snippet children()}<Icon icon={Ellipsis} size={12} strokeWidth={2} />{/snippet}
+              </IconButton>
+            </span>
           {/if}
         </div>
         {#if editDraft}

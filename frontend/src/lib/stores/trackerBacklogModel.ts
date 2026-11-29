@@ -295,6 +295,18 @@ export function dayValue(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** The end day offered for a sprint started on the day of `now`: as many
+ * calendar days after it as the sprint's planned end is after its planned
+ * start, else two weeks. The plan is counted in days, not hours, so a
+ * sprint planned from one day's start to another's end keeps its days
+ * whatever the time it is started. */
+export function startedSprintEnd(now: number, start: number | undefined, end: number | undefined): string {
+  const day = (ms: number): number => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const days = start && end ? Math.round((day(end) - day(start)) / 86_400_000) : 14;
+  const d = new Date(now);
+  return dayValue(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime());
+}
+
 /** The start (00:00) or the end (23:59) of a date input's day in this
  * computer's zone, in Unix ms; null for no day. */
 export function dayAt(value: string, end: boolean): number | null {

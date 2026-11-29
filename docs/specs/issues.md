@@ -410,13 +410,14 @@ shows what it holds, and the screen's Refresh reads them again too; a
 value given that the tracker no longer offers is said before Add and not
 sent, and a project or type the person picked that it no longer offers
 is said and asked for again before Add. What was typed in the form, a
-field being typed in included, outlives the form scrolling out of view. A ticket the tracker
+field being typed in included, outlives the form scrolling out of view. The form
+opens whole in view and stays so as it grows, while the person is in it. A ticket the tracker
 made stays made: when its move into the sprint failed, or may have, the
 form says so with the ticket's key and offers that move until that move
 applies, the board shows the ticket in that sprint however it got there,
 or the person dismisses it. On Linear a new ticket lands after the section's last row. New
 sprint, a sprint's Change (which cannot clear a sprint's dates, and says
-so), Start sprint (today for as long as it was planned, else two weeks)
+so), Start sprint (today for as many days as it was planned, else two weeks)
 and Complete sprint, which says how many of the sprint's tickets are
 done and how many are not, as Jira's completion counts them (a ticket is
 finished when its status is in the board's last column that has
@@ -452,7 +453,8 @@ first refusal, not how many tickets moved.
 
 Status: built: a ticket opened from a card, from a thread's linked
 ticket or from a pull request's ticket chip, over or beside the board, the choice remembered, with the split between them, or in a pane of its own; the wide and narrow
-layouts with the rail and Details; status, assignee, priority, points and
+layouts with the rail and Details; the title changed from the control
+beside it or the ticket's menu, as one line of text; status, assignee, priority, points and
 type changed in place, a move whose screen takes fields through their form (which asks for those the tracker requires the person to give, and offers no None for a field the tracker requires, a field of several keeping its last value), and the other fields with allowed values or one
 typed value behind the control with its find box (a field of several
 typed values is shown, not edited); each long text field as a
@@ -463,8 +465,9 @@ chip naming the file, and a person its text names (`@[Name]` as the
 tracker's text reaches the app) as a chip reading `@Name`;
 comments in either order
 with the control and the comment box, edited, deleted and copied from a
-comment's menu; history, a change of the labels naming those taken off
-and those put on; linked tickets grouped by relation, each
+comment's menu, which its button, a right-click or a long press opens; history, a change of the labels naming those taken off
+and those put on, with the day the tracker keeps it from when that is
+after the day the ticket was made; linked tickets grouped by relation, each
 opening in the ticket's place, added through a form that finds the other
 ticket by key or words, and keeps the relation picked when its list is
 read again or says it is no longer offered, and removed from their row;
@@ -487,7 +490,8 @@ holding the template text.
 - At 720 or wider the content is on the left and a rail on the right holds
   Fields, then Work. Narrower, the ticket shows the content only, with one
   row of status, assignee, priority and points, each changed in place, and
-  a Details control that slides the rail over the content.
+  a Details control that slides the rail over the content; the parent's
+  chip sits beside Details, where its key shows whole.
 - The ticket's points, its Estimate and planning poker's estimate are
   those of the board it was opened from when that board has estimates,
   else of the first board it is on that has them, the board an agent's
@@ -1135,7 +1139,8 @@ window 640 wide or narrower. On top of those rules:
   with Display and Only mine, and Search. Back closes what is open on the
   page before it leaves for the list.
 - The page never scrolls sideways. Board shows one status at a time, picked
-  from a strip of the statuses with their points; it opens on the first
+  from a strip of the statuses with their points and the tracker's limit
+  for each; it opens on the first
   status in progress that holds a card, or the first that holds one when
   nothing is in progress, and stays on it. Time by day shows one day
   at a time, picked from a strip of the five days with each day's total and

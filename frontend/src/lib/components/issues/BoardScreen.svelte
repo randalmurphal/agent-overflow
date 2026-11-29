@@ -21,6 +21,7 @@
   import { tick, untrack } from 'svelte';
   import BoardCardMenu from './BoardCardMenu.svelte';
   import BoardColumn from './BoardColumn.svelte';
+  import ColumnLimit from './ColumnLimit.svelte';
   import StatusMark from './StatusMark.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
@@ -474,6 +475,7 @@
         >
           <StatusMark group={col.statusGroups[0]} />
           <span class="truncate">{col.name}</span>
+          <ColumnLimit column={col} />
           <span class="shrink-0 tabular-nums text-fg-muted">{counts[i]}</span>
         </button>
       {/each}

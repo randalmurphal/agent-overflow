@@ -2,11 +2,12 @@
 // (docs/specs/issues.md, "Compact layout"), through the shipped UI, the
 // real backend and the fake Jira: the tools row opens the pane full width
 // on the thread screen; the board shows one status at a time, the first
-// in-progress one until another is picked from the strip of statuses with
-// their counts; the header's menu holds Display and Only mine, and Only
-// mine narrows the column and the strip's count to the verified account's
-// cards; the header's Back closes an open Search before it leaves for the
-// list. The desktop screen is issues-board.spec.ts.
+// in-progress one that holds a card until another is picked from the strip
+// of statuses with their counts and Jira's limit for each; the header's
+// menu holds Display and Only mine, and Only mine narrows the column and
+// the strip's count to the verified account's cards; the header's Back
+// closes an open Search before it leaves for the list. The desktop screen
+// is issues-board.spec.ts.
 
 import type { Locator } from '@playwright/test';
 
@@ -19,10 +20,12 @@ function card(pane: Locator, issueId: string): Locator {
 
 test('the compact board shows one status from its strip and keeps Only mine in its menu', async ({ harness, page }) => {
   // The seed's sprint holds WEB-1 (In Progress) and WEB-2 (To Do); WEB-4
-  // joins WEB-1, assigned to the verified account.
+  // joins WEB-1, assigned to the verified account. Jira limits In Progress
+  // to one.
   await connectFakeJiraBoard(harness, 'compact-issues-board', {
     projects: [],
     boards: [],
+    columns: [{ name: 'To Do', statuses: ['10000'] }, { name: 'In Progress', statuses: ['10001'], max: 1 }, { name: 'Done', statuses: ['10002'] }],
     issues: [{ id: '10104', key: 'WEB-4', project: 'WEB', type: '10002', status: '10001', summary: 'Mine in progress', sprints: [1], assignee: 'acc-user1' }],
   });
   await harness.open(page);
@@ -39,6 +42,11 @@ test('the compact board shows one status from its strip and keeps Only mine in i
   await expect(tabs.nth(1)).toContainText('In Progress');
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.nth(1)).toContainText('2');
+  // Jira's limit for the status, which its two cards are over.
+  const limit = tabs.nth(1).getByTestId('issues-column-limit');
+  await expect(limit).toHaveText('max 1');
+  await expect(limit).toHaveAttribute('data-state', 'over');
+  await expect(tabs.nth(0).getByTestId('issues-column-limit')).toHaveCount(0);
   await expect(pane.getByTestId('issues-column')).toHaveCount(1);
   await expect(pane.getByTestId('issues-card')).toHaveCount(2);
   await expect(card(pane, '10101')).toBeVisible();

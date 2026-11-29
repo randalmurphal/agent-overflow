@@ -307,6 +307,18 @@
     drafts.delete(draftKey);
   }
 
+  // The form opens at a section's foot, which can sit at the list's
+  // bottom edge, and grows when the tracker's fields arrive. While the
+  // person is in it, it stays whole in view; one that comes back into
+  // view with the list's scroll is left where the scroll put it.
+  function keepInView(node: HTMLElement): { destroy: () => void } {
+    const watch = new ResizeObserver(() => {
+      if (node.contains(document.activeElement)) node.scrollIntoView({ block: 'nearest' });
+    });
+    watch.observe(node);
+    return { destroy: () => watch.disconnect() };
+  }
+
   // An open form the person sees again (its foot back in the virtual
   // window, or the screen shown again) asks as its open did, and one on
   // screen follows the screen's Refresh.
@@ -478,7 +490,7 @@
     onclick={start}
   ><Icon icon={Plus} size={13} strokeWidth={2} />New ticket</button>
 {:else}
-  <div class="flex flex-col gap-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 p-2" data-testid="issues-backlog-create" data-list={sec.list}>
+  <div use:keepInView class="flex flex-col gap-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 p-2" data-testid="issues-backlog-create" data-list={sec.list}>
     <input
       bind:this={input}
       bind:value={draft.title}

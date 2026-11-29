@@ -598,6 +598,22 @@ describe('the Issues pane', () => {
     later.unmount();
   });
 
+  it('says a column\'s limit on its tab under compact, marked when the column is over it', async () => {
+    setCompactLayoutForTest(true);
+    showCompactThread();
+    noteCompactPaneShown(PANE);
+    const view = kanban({ rows: [row('1', 'a', 's1')] }, { rows: [row('2', 'b', 's2'), row('3', 'c', 's2')] });
+    (view.columns[1] as { max?: number }).max = 1;
+    install({ view });
+    const pane = mount();
+    await pane.findAllByTestId('issues-card');
+    const [todo, doing] = pane.getAllByTestId('issues-column-tab');
+    expect(within(todo).queryByTestId('issues-column-limit')).toBeNull();
+    expect(within(doing).getByTestId('issues-column-limit')).toHaveTextContent('max 1');
+    expect(within(doing).getByTestId('issues-column-limit')).toHaveAttribute('data-state', 'over');
+    pane.unmount();
+  });
+
   it('shows one column under compact, picked from a strip, and votes hidden while another screen shows', async () => {
     setCompactLayoutForTest(true);
     showCompactThread();
@@ -2850,6 +2866,68 @@ describe('the ticket in the pane', () => {
     await fireEvent.contextMenu(card);
     await fireEvent.click(await within(document.body).findByTestId('issues-card-menu-open'));
     await waitFor(() => expect(view.getByTestId('ticket-screen').dataset.issue).toBe('2'));
+  });
+
+  it('changes a ticket\'s title from its control and from the menu: Enter sends one line, and a title left as it was or emptied sends nothing', async () => {
+    install();
+    installTicket((issue) => ticketDetail(issue));
+    const edit = setBindingMock('EditTrackerIssue', async (): Promise<WriteView> => ({ parts: [{ step: 'edit', state: 'applied' }] }) as WriteView);
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const header = within(within(screen).getByTestId('ticket-header'));
+    await waitFor(() => expect(header.queryByTestId('ticket-title-edit')).not.toBeNull());
+    const was = header.getByTestId('ticket-title').textContent!;
+    // Left as it was: Enter closes the editor with no write.
+    await fireEvent.click(header.getByTestId('ticket-title-edit'));
+    expect(header.getByTestId('ticket-title-editor')).toHaveValue(was);
+    await fireEvent.keyDown(header.getByTestId('ticket-title-editor'), { key: 'Enter' });
+    expect(header.queryByTestId('ticket-title-editor')).toBeNull();
+    // Emptied: Save is off and Enter sends nothing; Escape cancels.
+    await fireEvent.click(header.getByTestId('ticket-title-edit'));
+    await fireEvent.input(header.getByTestId('ticket-title-editor'), { target: { value: '  ' } });
+    expect(header.getByTestId('ticket-title-save')).toBeDisabled();
+    await fireEvent.keyDown(header.getByTestId('ticket-title-editor'), { key: 'Enter' });
+    expect(header.getByTestId('ticket-title-editor')).toHaveValue('  ');
+    await fireEvent.keyDown(header.getByTestId('ticket-title-editor'), { key: 'Escape' });
+    expect(header.queryByTestId('ticket-title-editor')).toBeNull();
+    expect(header.getByTestId('ticket-title')).toHaveTextContent(was);
+    expect(edit).not.toHaveBeenCalled();
+    // From the menu: a pasted line break is a space, and Enter sends it.
+    await fireEvent.click(header.getByTestId('ticket-menu-button'));
+    await fireEvent.click(await within(document.body).findByTestId('ticket-menu-title'));
+    await fireEvent.input(header.getByTestId('ticket-title-editor'), { target: { value: ' A better\ntitle ' } });
+    await fireEvent.keyDown(header.getByTestId('ticket-title-editor'), { key: 'Enter' });
+    await waitFor(() => expect(edit).toHaveBeenCalledWith('c1', { issue: '1', fields: [{ field: 'title', typed: ['A better title'] }], accept_loss: false }));
+    await waitFor(() => expect(header.queryByTestId('ticket-title-editor')).toBeNull());
+    expect(edit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a title\'s editor and what was typed when the tracker refuses it, and says why under it', async () => {
+    install();
+    installTicket((issue) => ticketDetail(issue));
+    setBindingMock('EditTrackerIssue', async () => ({ parts: [{ step: 'edit', state: 'refused', refusal: { reason: 'tracker', message: 'Summary is too long' } }] }) as WriteView);
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const header = within(within(screen).getByTestId('ticket-header'));
+    await fireEvent.click(await header.findByTestId('ticket-title-edit'));
+    await fireEvent.input(header.getByTestId('ticket-title-editor'), { target: { value: 'Too long' } });
+    await fireEvent.click(header.getByTestId('ticket-title-save'));
+    await waitFor(() => expect(header.getByTestId('ticket-write-outcome')).toHaveTextContent('Summary is too long'));
+    expect(header.getByTestId('ticket-title-editor')).toHaveValue('Too long');
+  });
+
+  it('opens a comment\'s menu from its button, and shows no button on the comment being edited', async () => {
+    install();
+    installTicket((issue) => ticketDetail(issue, { comments: 1 }));
+    const view = mount();
+    const screen = await openCard(view, '1');
+    const comment = await waitFor(() => within(screen).getByTestId('ticket-comment'));
+    const button = within(comment).getByTestId('ticket-comment-menu');
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    await fireEvent.click(button);
+    await fireEvent.click(await within(document.body).findByTestId('ticket-comment-menu-edit'));
+    expect(within(comment).getByTestId('ticket-comment-editor')).toHaveValue('Comment 1');
+    expect(within(comment).queryByTestId('ticket-comment-menu')).toBeNull();
   });
 
   it('closes a comment\'s editor once Save anyway sends the edit that would lose content', async () => {
