@@ -68,6 +68,7 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
   host.style.cssText = `position: fixed; top: 0; left: ${opts.left ?? 0}px; width: ${width}px; height: 700px; display: flex; flex-direction: column;`;
   document.body.appendChild(host);
   const held = new SvelteMap<string, TrackerTicketState | boolean>([['state', state(opts.detail)], ['asked', opts.asked ?? false]]);
+  const opened: { issue: string; key: string; ownPane: boolean }[] = [];
   const ref = { backend: HOME_BACKEND, connection: 'c1', issue: opts.detail?.card.id ?? '1' };
   const kind = opts.kind ?? 'jira';
   const attachment: TrackerTicketAttachment = {
@@ -82,11 +83,11 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
       focusAsked: false, onFocusTaken: () => {},
       get startWorkAsked() { return held.get('asked') as boolean; },
       onStartWorkEnded: () => { held.set('asked', false); },
-      onBack: () => {}, onClose: () => {}, onOpenIssue: () => {}, onOpenPullRequest: () => {},
+      onBack: () => {}, onClose: () => {}, onOpenIssue: (issue: string, seed: { key: string }, ownPane: boolean) => { opened.push({ issue, key: seed.key, ownPane }); }, onOpenPullRequest: () => {},
     },
   });
   mounted.push({ app, host });
-  return { host, land: () => held.set('state', state(DETAIL)), asked: () => held.get('asked') as boolean };
+  return { host, opened, land: () => held.set('state', state(DETAIL)), asked: () => held.get('asked') as boolean };
 }
 
 const SITE = 'https://example.atlassian.net';
@@ -117,6 +118,33 @@ describe('the ticket\'s sprints', () => {
     const field = () => host.querySelector<HTMLElement>('[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="sprint"] [data-testid="ticket-field-value"]');
     await waitFor(() => !!field()?.textContent?.trim(), 'the Sprint field');
     expect(field()!.textContent?.trim()).toBe('Sprint 8, 2 sprints on other boards');
+  });
+});
+
+describe('a ticket named in the ticket\'s text', () => {
+  const linking = (description: string) => ({ ...DETAIL, description }) as unknown as DetailView;
+  const anchor = (host: HTMLElement, text: string) => [...host.querySelectorAll<HTMLAnchorElement>('[data-testid="ticket-content"] a[href]')].find((a) => a.textContent === text);
+
+  it('opens in place, found by its key, when it is a ticket of the same tracker', async () => {
+    const lookup = setBindingMock('TrackerLookup', async (_connection: string, keys: string[]) => ({ found: keys.map((key) => ({ key, card: { id: '20', key, title: 'Issue 20' } })) }));
+    const { host, opened } = mountWith(900, { detail: linking(`After <${SITE}/browse/WEB-20#icft=WEB-20>.`), project: null });
+    await waitFor(() => anchor(host, 'WEB-20') !== undefined, 'the link reading the key');
+    anchor(host, 'WEB-20')!.click();
+    await waitFor(() => opened.length === 1, 'the ticket opened');
+    expect(lookup.mock.calls).toEqual([['c1', ['WEB-20']]]);
+    expect(opened).toEqual([{ issue: '20', key: 'WEB-20', ownPane: false }]);
+  });
+
+  it('says a key its tracker does not hold, and leaves a link to the ticket itself where it is', async () => {
+    const lookup = setBindingMock('TrackerLookup', async () => ({ found: [] }));
+    const { host, opened } = mountWith(900, { detail: linking(`Not <${SITE}/browse/WEB-404> but <${SITE}/browse/WEB-1>.`), project: null });
+    await waitFor(() => anchor(host, 'WEB-404') !== undefined, 'the links');
+    anchor(host, 'WEB-1')!.click();
+    anchor(host, 'WEB-404')!.click();
+    await waitFor(() => getToasts().length > 0, 'the toast');
+    expect(getToasts()[0].message).toBe('WEB-404 cannot open: its tracker has no ticket with that key.');
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(opened).toEqual([]);
   });
 });
 

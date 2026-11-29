@@ -148,6 +148,10 @@
     type TicketWriteContext,
   } from '../../stores/trackerTicketWrites.svelte';
   import { copyToClipboard } from '../../utils/clipboard';
+  import { ticketLinkOf } from '../../utils/trackerTicketLink';
+  import { setTicketTextLink } from './ticketTextLink';
+  import { TrackerLookup } from '../../stores/bindings';
+  import { withBackendTarget } from '../../transport/backends';
   import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
   import { clipboardFiles, hasFilePayload } from '../../utils/filePayload';
   import { relativeTime } from '../../utils/format';
@@ -347,6 +351,28 @@
   const mediaTicket: TrackerAttachmentTicket = $derived({ key: attachment.key, ref: attachment.ref, url: trackerURL ?? '' });
   // The files the ticket's text names show as its attachments.
   setContext(TRACKER_MEDIA_CONTEXT, trackerMediaReader(() => (detail ? { ticket: mediaTicket, attachments: detail.attachments ?? [] } : null)));
+
+  // A link in the ticket's text to another ticket of its tracker (an
+  // address that differs from this ticket's only from the key on) opens
+  // that ticket here, found by its key.
+  setTicketTextLink((href, ownPane) => {
+    const named = ticketLinkOf(href);
+    const own = trackerURL ? ticketLinkOf(trackerURL) : null;
+    if (!named || !own || named.base !== own.base) return false;
+    if (named.key !== own.key) void openByKey(named.key, ownPane);
+    return true;
+  });
+
+  async function openByKey(key: string, ownPane: boolean): Promise<void> {
+    try {
+      const view = await withBackendTarget(attachment.ref.backend, () => TrackerLookup(attachment.ref.connection, [key]));
+      const found = view.found?.find((m) => m.key === key)?.card;
+      if (found) onOpenIssue(found.id, { key: found.key, title: found.title, card: null }, ownPane);
+      else addToast('error', `${key} cannot open: its tracker has no ticket with that key.`);
+    } catch (err) {
+      addErrorToast(`${key} cannot open: ${userFacingError(err)}`, err);
+    }
+  }
 
   // A tracker that stores files takes them: a pick, a drop or a paste.
   const canAttach = $derived(jira && !!detail);
