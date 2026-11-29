@@ -795,7 +795,7 @@
     {/if}
     {@render cardFields(true)}
     {#if detail?.sprints.length}
-      <TicketField label="Sprint" field="sprint" value={sprintNames(detail.sprints)} editor={null} ticketKey={ctx.key} target="sprint" {fieldName} />
+      <TicketField label={tracker?.kind === 'linear' ? 'Cycle' : 'Sprint'} field="sprint" value={sprintNames(detail.sprints)} editor={null} ticketKey={ctx.key} target="sprint" {fieldName} />
     {/if}
     {#if card?.parent}
       <TicketField label="Parent" field="parent" value={card.parent.key ? `${card.parent.key} ${card.parent.title ?? ''}` : card.parent.title ?? ''} editor={null} ticketKey={ctx.key} target="parent" {fieldName} />

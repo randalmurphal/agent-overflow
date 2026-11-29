@@ -13,7 +13,7 @@
   import ReviewAvatar from '../review/ReviewAvatar.svelte';
   import type { BacklogSection, SectionNumbers } from '../../stores/trackerBacklogModel';
   import { measureOf, sectionName } from '../../stores/trackerBacklogModel';
-  import { formatEstimateSum, paceCreditWords, sectionLine } from './boardFormat';
+  import { formatEstimateSum, paceCreditWords, sectionLine, type PlanWord } from './boardFormat';
 
   interface Props {
     sec: BacklogSection;
@@ -22,6 +22,8 @@
     unit: string;
     /** The board's own estimate unit (`BoardShape.unit`). */
     estimates: string;
+    /** What the board's tracker calls a sprint. */
+    plan: PlanWord;
     open: boolean;
     /** Now, to the minute. */
     now: number;
@@ -31,7 +33,7 @@
     controls?: Snippet;
   }
 
-  let { sec, numbers, unit, estimates, open, now, target, onFold, controls }: Props = $props();
+  let { sec, numbers, unit, estimates, plan, open, now, target, onFold, controls }: Props = $props();
 
   const DAY_MS = 86_400_000;
   const estimated = $derived(unit === 'points' || unit === 'time');
@@ -62,7 +64,7 @@
     return estimated ? (formatEstimateSum(n, unit) ?? '0') : String(n);
   }
 
-  const line = $derived(sectionLine(sec.kind, numbers, unit, estimates));
+  const line = $derived(sectionLine(sec.kind, numbers, unit, estimates, plan));
   const pace = $derived(numbers.pace ? measureOf(numbers.pace, unit) : null);
   const fill = $derived(pace ? Math.min(100, (measureOf(numbers.total, unit) / pace) * 100) : 0);
 </script>
@@ -95,7 +97,7 @@
       {/each}
     </span>
   {/if}
-  <span class="shrink-0 text-[0.75rem] tabular-nums text-fg-muted" title={paceCreditWords(numbers.pace, unit) || undefined} data-testid="issues-backlog-numbers">
+  <span class="shrink-0 text-[0.75rem] tabular-nums text-fg-muted" title={paceCreditWords(numbers.pace, unit, plan) || undefined} data-testid="issues-backlog-numbers">
     {#if sec.unread}
       Not read yet
     {:else}

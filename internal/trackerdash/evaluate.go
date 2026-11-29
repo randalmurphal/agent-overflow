@@ -86,6 +86,9 @@ func (e *Evaluator) acquire(ctx context.Context) (func(), error) {
 // Kind is what decides a board's built-in dashboard.
 type Kind struct {
 	PlansSprints bool
+	// Cycles is whether the board's tracker calls a sprint a cycle
+	// (Linear), which its ranges, titles and sentences then say.
+	Cycles bool
 	// Epics is whether the board's tracker has epics (Jira).
 	Epics bool
 	// Credit is whether the board's project counts credit, which its pace
@@ -94,7 +97,7 @@ type Kind struct {
 }
 
 // Board is the board an evaluation reads: Fill exports it, Epics is as
-// Kind has it, Credit too, TimeTracking is whether its tracker logs time (Jira), and
+// Kind has it, Cycles and Credit too, TimeTracking is whether its tracker logs time (Jira), and
 // Own is what its project keeps and its agents proposed beside the
 // built-in dashboard. The viewer, whom Mine narrows to and whose logged
 // time the copy holds, is the export's (store.MirrorExport.Viewer), read
@@ -108,6 +111,7 @@ type Kind struct {
 type Board struct {
 	Fill            Fill
 	Epics           bool
+	Cycles          bool
 	Credit          bool
 	TimeTracking    bool
 	Own             Own
@@ -313,14 +317,14 @@ func (e *Evaluator) Dashboards(ctx context.Context, k Kind, estimateUnit int, ow
 		}
 		l.Dashboards = append(l.Dashboards, v)
 		for _, d := range own.Dashboards {
-			v, _ := s.view(d, own.Metrics, k.PlansSprints, estimates)
+			v, _ := s.view(d, own.Metrics, k.planning(), estimates)
 			l.Dashboards = append(l.Dashboards, v)
 		}
 		proposed := make([]Widget, 0, len(own.Proposals))
 		for _, p := range own.Proposals {
 			proposed = append(proposed, p.Widget)
 		}
-		pv, _ := s.view(Dashboard{Widgets: proposed}, own.Metrics, k.PlansSprints, estimates)
+		pv, _ := s.view(Dashboard{Widgets: proposed}, own.Metrics, k.planning(), estimates)
 		for i, v := range pv.Widgets {
 			l.Proposals = append(l.Proposals, ProposalView{View: v, Thread: own.Proposals[i].Thread})
 		}
@@ -372,7 +376,7 @@ func onEmpty(ctx context.Context, f func(*session) error) error {
 // prepare is this package's defect.
 func builtinView(s *session, k Kind, estimates string) (DashboardView, error) {
 	d, metrics := builtin(k)
-	v, preps := s.view(d, metrics, k.PlansSprints, estimates)
+	v, preps := s.view(d, metrics, k.planning(), estimates)
 	for name, pr := range preps {
 		if pr.err != nil {
 			return DashboardView{}, fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -395,7 +399,7 @@ func (e *Evaluator) metricReads(ctx context.Context, k Kind) (map[string]asks, e
 	r := map[string]asks{}
 	err := onEmpty(ctx, func(s *session) error {
 		d, metrics := builtin(k)
-		_, preps := s.view(d, metrics, k.PlansSprints, "points")
+		_, preps := s.view(d, metrics, k.planning(), "points")
 		for name, pr := range preps {
 			if pr.err != nil {
 				return fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -452,8 +456,8 @@ type prepResult struct {
 // widget's How and whether it counts now. A metric that fails either, or
 // a widget that cannot draw its metric, is that metric's widgets'
 // failure.
-func (s *session) view(d Dashboard, metrics map[string]Metric, plansSprints bool, estimates string) (DashboardView, map[string]prepResult) {
-	ranges, def := rangesOf(plansSprints)
+func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, estimates string) (DashboardView, map[string]prepResult) {
+	ranges, def := rangesOf(pl)
 	v := DashboardView{ID: d.ID, Title: d.Title, Ranges: ranges, DefaultRange: def}
 	preps := map[string]prepResult{}
 	for _, w := range d.Widgets {
@@ -483,7 +487,7 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, plansSprints bool
 		}
 		v.Widgets = append(v.Widgets, WidgetView{ID: w.ID, Title: cmpOr(w.Title, m.Title), Form: w.Form, Width: w.Width, Bucket: m.Bucket, Unit: m.numbersUnit(), Good: m.Good,
 			Now: pr.err == nil && !pr.p.cols.periodBound(m), State: pr.err == nil && pr.p.cols.state(), Series: m.Series, Pace: m.Pace, Overlap: m.Overlap,
-			How: how(m, pr.p, plansSprints, estimates)})
+			How: how(m, pr.p, pl, estimates)})
 	}
 	return v, preps
 }
@@ -512,14 +516,14 @@ func valueUnit(m Metric, estimates string) string {
 }
 
 // how renders How this is counted from m's definition.
-func how(m Metric, p prepared, plansSprints bool, estimates string) How {
+func how(m Metric, p prepared, pl planning, estimates string) How {
 	unit := map[Unit]string{UnitTickets: "tickets", UnitDays: "days", UnitTime: "hours logged"}[m.Unit]
 	if m.Unit == UnitEstimate {
 		unit = map[string]string{"points": "points", "time": "estimated hours", "none": "tickets"}[estimates]
 	}
 	period, periods := "week", "weeks"
-	if plansSprints {
-		period, periods = "sprint", "sprints"
+	if pl.sprints {
+		period, periods = pl.say("sprint"), pl.say("sprints")
 	}
 	var counts string
 	switch m.Reduce {
@@ -545,7 +549,7 @@ func how(m Metric, p prepared, plansSprints bool, estimates string) How {
 	rng := "It counts what is true now; the range does not change it, and it has no earlier value to compare with."
 	switch {
 	case m.Bucket == BucketDay:
-		rng = dayRangeWords("the active sprint")
+		rng = dayRangeWords(pl.say("the active sprint"))
 	case p.cols.state():
 		rng = "It counts what holds now, compared with what held where the range begins, and what held at the end of each of the range's " + periods + "."
 	case p.cols.periodBound(m):
@@ -962,16 +966,16 @@ func (e *Evaluator) begin(ctx context.Context, b Board, r Request, counts func(w
 }
 
 func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
-	plansSprints := o.ev.export.PlansSprints
-	if o.kind != nil && o.kind.PlansSprints != plansSprints {
+	pl := planning{sprints: o.ev.export.PlansSprints, cycles: b.Cycles}
+	if o.kind != nil && o.kind.PlansSprints != pl.sprints {
 		return unknownDashboard(r.Dashboard)
 	}
 	rng := r.Range
 	if rng == "" {
-		_, rng = rangesOf(plansSprints)
+		_, rng = rangesOf(pl)
 	}
 	var err error
-	if o.sp, err = resolveSpan(rng, plansSprints, o.ev.sprints, o.now, loc); err != nil {
+	if o.sp, err = resolveSpan(rng, pl, o.ev.sprints, o.now, loc); err != nil {
 		return refuse("dashboard_request_invalid", err.Error(), nil)
 	}
 	if !o.ev.export.FirstReadDone {
@@ -981,8 +985,8 @@ func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
 	if o.n, err = o.ev.narrowing(r); err != nil {
 		return err
 	}
-	o.view, o.preps = o.ev.s.view(o.d, o.metrics, plansSprints, o.ev.estimates)
-	_, preps := o.ev.s.view(Dashboard{Widgets: o.proposals}, o.metrics, plansSprints, o.ev.estimates)
+	o.view, o.preps = o.ev.s.view(o.d, o.metrics, pl, o.ev.estimates)
+	_, preps := o.ev.s.view(Dashboard{Widgets: o.proposals}, o.metrics, pl, o.ev.estimates)
 	maps.Copy(o.preps, preps)
 	return nil
 }
@@ -999,7 +1003,7 @@ func dashboardOf(r Request, b Board) (Dashboard, map[string]Metric, *Kind, error
 		metrics = map[string]Metric{}
 	}
 	if r.Dashboard == builtinSprintsID || r.Dashboard == builtinWeeksID {
-		k := Kind{PlansSprints: r.Dashboard == builtinSprintsID, Epics: b.Epics, Credit: b.Credit}
+		k := Kind{PlansSprints: r.Dashboard == builtinSprintsID, Cycles: b.Cycles, Epics: b.Epics, Credit: b.Credit}
 		d, builtins := builtin(k)
 		maps.Copy(metrics, builtins)
 		if r.Widgets != nil {
@@ -1552,7 +1556,7 @@ func (r reads) instants(now int64, bySprint bool) (at []int64, ends []period, wh
 	case n == 1 && len(r.periods) == 1:
 		words = append(words, "at the end of "+r.periods[0].label)
 	case n > 0 && r.day:
-		words = append(words, "at the end of a sprint day")
+		words = append(words, "at the end of a working day")
 	case n > 0:
 		words = append(words, "at the end of a period")
 	}

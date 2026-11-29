@@ -242,7 +242,7 @@ func TestOnlyTheBurndownDrawsAPaceAndOnlyTheSprintTableHasNoTotal(t *testing.T) 
 func TestASaturdayIsNoSprintDay(t *testing.T) {
 	t.Parallel()
 	saturday := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	ps, _, note := sprintDays([]sprintRow{{id: "b1", name: "WEB Sprint 9", state: "active", startAt: utc(11, 23, 9), endAt: utc(12, 4, 17)}}, saturday, time.UTC)
+	ps, _, note := sprintDays([]sprintRow{{id: "b1", name: "WEB Sprint 9", state: "active", startAt: utc(11, 23, 9), endAt: utc(12, 4, 17)}}, saturday, time.UTC, planning{sprints: true})
 	var got []string
 	for _, p := range ps {
 		l := p.label

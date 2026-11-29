@@ -365,6 +365,17 @@ describe('the Backlog screen over 2,000 rows', () => {
     await waitFor(() => document.querySelector('[data-testid="issues-card-carried"]') === null, 'the copy gone');
   });
 
+  it.each([['linear', 'Move to cycle…'], ['jira', 'Move to sprint…']])('names a move between sprints by what %s calls them', async (kind, label) => {
+    const { host } = await mountBacklog(kind);
+    await waitFor(() => rowEl(host, '0') !== null, 'the rows');
+    const r = rowEl(host, '0')!.getBoundingClientRect();
+    rowEl(host, '0')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 }));
+    await waitFor(() => document.querySelector('[data-testid="issues-card-menu-sprint"]') !== null || document.querySelector('[data-testid="action-menu-more"]') !== null, 'the menu');
+    document.querySelector<HTMLElement>('[data-testid="action-menu-more"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="issues-card-menu-sprint"]') !== null, 'the entry');
+    expect(document.querySelector('[data-testid="issues-card-menu-sprint"]')!.textContent!.trim()).toBe(label);
+  });
+
   it('on Linear, under the cycles notice, places a drop by the half of the row the pointer is in', async () => {
     const moved = setBindingMock('MoveTrackerIssuesToSprint', async () => ({ parts: [{ step: 'sprint', state: 'applied' }] }));
     const { host } = await mountBacklog('linear');

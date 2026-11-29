@@ -122,6 +122,9 @@ describe('a header\'s numbers', () => {
     const level = sectionNumbers(one, backlogSections(one)[1], []);
     expect(level.over).toBe(0);
     expect(sectionLine('future', level, 'points', 'points').map((p) => p.text).join('')).toBe('7 of about 7.3 points, the last sprint');
+    // A Linear team plans cycles.
+    expect(sectionLine('future', level, 'points', 'points', 'cycle').map((p) => p.text).join('')).toBe('7 of about 7.3 points, the last cycle');
+    expect(sectionLine('future', n, 'points', 'points', 'cycle').map((p) => p.text).join('')).toBe('7 of about 6 points, the last 2 cycles\' average · 1 over');
   });
 
   it('say a pace counted with credit, what it is made of, and how many tickets\' credit it leaves out', () => {

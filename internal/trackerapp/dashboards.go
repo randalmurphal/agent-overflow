@@ -194,7 +194,7 @@ func (s *Service) dashboardBoard(scope Scope, groups StatusGroups) (trackerdash.
 		export.EstimateUnit = int(groups.unit(tracker.EstimateUnit(export.EstimateUnit)))
 		return export, ok, err
 	}
-	b := trackerdash.Board{Fill: fill, Epics: hasEpics(row.Kind), Credit: groups.credit, TimeTracking: hasTimeTracking(row.Kind), Worklogs: s.worklogsOf(row)}
+	b := trackerdash.Board{Fill: fill, Epics: hasEpics(row.Kind), Cycles: hasCycles(row.Kind), Credit: groups.credit, TimeTracking: hasTimeTracking(row.Kind), Worklogs: s.worklogsOf(row)}
 	if groups.credit {
 		if b.EvidenceFailure, err = s.evidenceFailure(root, groups); err != nil {
 			s.leave()
@@ -472,3 +472,7 @@ func proposalsFull() error {
 // hasEpics is whether a tracker's tickets have epics: a Linear ticket's
 // project is its team.
 func hasEpics(kind string) bool { return kind == store.TrackerKindJira }
+
+// hasCycles is whether a tracker calls a sprint a cycle, which a board's
+// dashboards then say.
+func hasCycles(kind string) bool { return kind == store.TrackerKindLinear }

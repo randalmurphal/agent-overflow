@@ -27,6 +27,7 @@
   import type { BoardShape } from '../../stores/trackerBoardModel';
   import { ticketPanesOffered } from '../../stores/ticketPanes.svelte';
   import { fieldTarget, ticketWrite, type TicketWriteContext } from '../../stores/trackerTicketWrites.svelte';
+  import type { PlanWord } from './boardFormat';
   import type { CardEditField } from './ticketEditors';
   import { workGate, workProject, workProjects } from './ticketWorkGate';
   import { addErrorToast } from '../../stores/toast.svelte';
@@ -66,6 +67,9 @@
 
   let { x, y, row, ctx, shape, from, typed, url, moving, atMove = false, onOpen, onOwnPane, onOpenURL, onCopy, onEdit, onMove, onSprint, project, onStartWork, onDismiss }: Props = $props();
 
+  // A tracker without issue types is Linear, whose teams plan cycles.
+  const plan: PlanWord = $derived(typed ? 'sprint' : 'cycle');
+
   /** Shown at once until the person chooses. */
   const DEFAULTS = ['open', 'move', 'assignee', 'copy-key'];
 
@@ -104,7 +108,7 @@
       label: 'Change',
       actions: [
         { id: 'move', label: 'Move to…', testId: 'issues-card-menu-move', disabled: moving, page: movePage },
-        ...(shape.plansSprints ? [{ id: 'sprint', label: 'Move to sprint…', testId: 'issues-card-menu-sprint', disabled: moving, page: sprintPage }] : []),
+        ...(shape.plansSprints ? [{ id: 'sprint', label: `Move to ${plan}…`, testId: 'issues-card-menu-sprint', disabled: moving, page: sprintPage }] : []),
         { id: 'assignee', label: 'Assignee…', testId: 'issues-card-menu-assignee', disabled: pending(fieldTarget('assignee')), run: () => onEdit('assignee') },
         { id: 'priority', label: 'Priority…', testId: 'issues-card-menu-priority', disabled: pending(fieldTarget('priority')), run: () => onEdit('priority') },
         ...(shape.unit !== 'none' && shape.unit !== '' ? [{ id: 'points', label: shape.unit === 'time' ? 'Estimate…' : 'Points…', testId: 'issues-card-menu-points', disabled: pending('points'), run: () => onEdit('points') }] : []),
@@ -140,7 +144,7 @@
     <MenuItem label="Backlog" testId="issues-card-sprint" onSelect={() => { onSprint(null); controls.close(); }} />
   {/if}
   {#if sprints.length === 0 && !inSprint}
-    <MenuItem label="No other sprint is open" disabled testId="issues-card-sprint-none" />
+    <MenuItem label="No other {plan} is open" disabled testId="issues-card-sprint-none" />
   {/if}
 {/snippet}
 

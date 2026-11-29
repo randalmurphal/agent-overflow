@@ -124,15 +124,23 @@ export function priorityMark(priority: ChoiceView | null | undefined): PriorityM
   return PRIORITY_NAMES[(priority.name ?? '').trim().toLowerCase()] ?? 'other';
 }
 
+/** What a board's tracker calls a sprint, in the app's own sentences: a
+ * Linear team plans cycles. */
+export type PlanWord = 'sprint' | 'cycle';
+
+export function planWord(kind: string | null | undefined): PlanWord {
+  return kind === 'linear' ? 'cycle' : 'sprint';
+}
+
 /** What a pace counted with credit is made of (`PaceView.credit`), each
  * part an average a sprint in the unit the board is counted in, and how
  * many tickets' credit it leaves out; '' for a pace without credit. */
-export function paceCreditWords(pace: PaceView | null, unit: string): string {
+export function paceCreditWords(pace: PaceView | null, unit: string, plan: PlanWord = 'sprint'): string {
   const c = pace?.credit;
   if (!pace || !c) return '';
   const estimated = unit === 'points' || unit === 'time';
   const part = (a: { rows: number; estimate: number }) => formatPace(estimated ? a.estimate : a.rows, unit);
-  const said = `A sprint's pace: finished tickets ${part(c.finished)}, review credit ${part(c.review)}, support credit ${part(c.support)}.`;
+  const said = `A ${plan}'s pace: finished tickets ${part(c.finished)}, review credit ${part(c.review)}, support credit ${part(c.support)}.`;
   if (!c.unread) return said;
   return `${said} The review or support credit of ${c.unread} ${c.unread === 1 ? 'ticket' : 'tickets'} is not counted: who worked on ${c.unread === 1 ? 'it' : 'them'} is not read.`;
 }
@@ -151,7 +159,7 @@ export interface LinePart {
  * with estimates (`estimates`, the board's own unit), its tickets with no
  * estimate whatever unit it is counted in (`unit`). A moved row shows as
  * the number before, an arrow and the number it makes. */
-export function sectionLine(kind: 'active' | 'future' | 'backlog', n: SectionNumbers, unit: string, estimates: string): LinePart[] {
+export function sectionLine(kind: 'active' | 'future' | 'backlog', n: SectionNumbers, unit: string, estimates: string, plan: PlanWord = 'sprint'): LinePart[] {
   const estimated = unit === 'points' || unit === 'time';
   const measure = (t: { rows: number; estimate: number }) => (estimated ? t.estimate : t.rows);
   const bare = (v: number) => bareAmount(v, unit);
@@ -177,7 +185,7 @@ export function sectionLine(kind: 'active' | 'future' | 'backlog', n: SectionNum
     }
     const pace = measure(n.pace);
     moving(was, now, '');
-    const last = n.pace.sprints === 1 ? 'the last sprint' : `the last ${n.pace.sprints} sprints' average`;
+    const last = n.pace.sprints === 1 ? `the last ${plan}` : `the last ${n.pace.sprints} ${plan}s' average`;
     parts.push({ text: ` of about ${formatPace(pace, unit)}, ${last}${n.pace.credit ? ' with credit' : ''}` });
     if (n.over > 0) parts.push({ text: ' · ' }, { text: `${bare(Math.round(n.over * 10) / 10)} over`, tone: 'warn' });
     const unread = n.pace.credit?.unread ?? 0;

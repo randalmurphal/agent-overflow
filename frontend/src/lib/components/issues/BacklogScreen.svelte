@@ -33,6 +33,7 @@
   import BacklogSectionHeader from './BacklogSectionHeader.svelte';
   import BoardCardMenu from './BoardCardMenu.svelte';
   import SprintControls from './SprintControls.svelte';
+  import { planWord } from './boardFormat';
   import { setTicketWriteSurface } from './ticketWriteSurface';
   import type { Carry, CarryHost, CarryLayout, CarrySpot } from './listCarry';
   import { createListPress, type ListPress } from './listPress';
@@ -431,6 +432,7 @@
               numbers={numbers[item.section]}
               unit={countIn}
               estimates={held.shape.unit}
+              plan={planWord(kind)}
               open={isOpen(sec)}
               {now}
               {target}

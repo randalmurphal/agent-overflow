@@ -290,7 +290,7 @@ func (s *Service) tileBoardOf(scope Scope, key setupKey) (tileBoard, error) {
 // built-in dashboard, which counts the pace with credit while the project
 // counts credit.
 func boardKind(key setupKey, groups StatusGroups, plansSprints bool) trackerdash.Kind {
-	return trackerdash.Kind{PlansSprints: plansSprints, Epics: hasEpics(key.site.tracker), Credit: groups.credit}
+	return trackerdash.Kind{PlansSprints: plansSprints, Cycles: hasCycles(key.site.tracker), Epics: hasEpics(key.site.tracker), Credit: groups.credit}
 }
 
 // boardPins is the widgets key's project pins to board, a board of kind

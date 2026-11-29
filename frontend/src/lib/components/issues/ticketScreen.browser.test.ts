@@ -511,6 +511,17 @@ describe('the project\'s pins', () => {
     expect(q(host, '[data-testid="ticket-field-pin"]')).toBeNull();
   });
 
+  it('names a Linear ticket\'s sprint its cycle', async () => {
+    project();
+    const label = (host: HTMLElement) => fieldRow(host, 'sprint')?.querySelector('[data-testid="ticket-field-label"]')?.textContent;
+    const linear = mountWith(900, { detail: ticket('1', 'ENG-1'), project: 'p1', kind: 'linear' });
+    await waitFor(() => fieldRow(linear.host, 'sprint') !== null, 'the cycle');
+    expect(label(linear.host)).toBe('Cycle');
+    const jira = mountWith(900, { detail: ticket('2', 'WEB-2'), project: 'p1', key: 't2', left: 900 });
+    await waitFor(() => fieldRow(jira.host, 'sprint') !== null, 'the sprint');
+    expect(label(jira.host)).toBe('Sprint');
+  });
+
   it('offers no pin to a ticket with no project, and says pins that cannot be read', async () => {
     project();
     const none = mountWith(900, { detail: ticket('1', 'WEB-1'), project: null });

@@ -284,7 +284,7 @@ FROM credit c WHERE c.sprint IS NULL AND (c.at > :since OR c.at IS NULL)`
 }
 
 // builtin is the built-in dashboard of a board of kind k and its metrics
-// by name.
+// by name, their titles and words saying "cycle" on a board of cycles.
 func builtin(k Kind) (Dashboard, map[string]Metric) {
 	var pace, carrying, epics Metric
 	d := Dashboard{Title: "Overview"}
@@ -382,6 +382,15 @@ FROM tickets t WHERE t.open = 1`,
 		d.Widgets[len(d.Widgets)-1].Width = 6
 		d.Widgets = append(d.Widgets, Widget{ID: "open_by_epic", Metric: epics.Name, Form: FormBars, Width: 6})
 		metrics[epics.Name] = epics
+	}
+	if pl := k.planning(); pl.cycles {
+		for i := range d.Widgets {
+			d.Widgets[i].Title = pl.say(d.Widgets[i].Title)
+		}
+		for name, m := range metrics {
+			m.Title, m.Words = pl.say(m.Title), pl.sayAll(m.Words)
+			metrics[name] = m
+		}
 	}
 	return d, metrics
 }
