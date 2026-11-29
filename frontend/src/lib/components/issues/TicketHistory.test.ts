@@ -18,6 +18,14 @@ describe('<TicketHistory>', () => {
     expect(marks).toEqual(['Agent · Fix the Safari login', '', 'Agent · a deleted thread']);
   });
 
+  it('writes out the day the tracker keeps the history from, as a ticket writes its other dates', () => {
+    const from = new Date(2026, 10, 12, 12).getTime();
+    const detail = DetailView.createFrom({ card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari' }, history: [], history_from: from });
+    const { getByTestId } = render(TicketHistory, { props: { detail, backend: 'home' } });
+    expect(getByTestId('ticket-history-from').textContent).toBe(new Date(from).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(getByTestId('ticket-history-from').textContent).toMatch(/Nov/);
+  });
+
   it('says whether a change set, cleared or changed its field', () => {
     const detail = DetailView.createFrom({
       card: { id: '10012', key: 'WEB-12', title: 'Login fails on Safari' },

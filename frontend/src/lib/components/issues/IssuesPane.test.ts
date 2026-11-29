@@ -577,6 +577,27 @@ describe('the Issues pane', () => {
     expect(mocks.choices).toHaveBeenCalledTimes(2);
   });
 
+  it('opens under compact on a column that holds a card, and stays there when an earlier one fills', async () => {
+    setCompactLayoutForTest(true);
+    showCompactThread();
+    noteCompactPaneShown(PANE);
+    // Nothing is in progress: the column with the work to pick up shows.
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }) });
+    const first = mount();
+    await first.findAllByTestId('issues-card');
+    expect(first.getAllByTestId('issues-column-tab')[0]).toHaveAttribute('aria-selected', 'true');
+    expect(first.getAllByTestId('issues-card').map((c) => c.dataset.issue)).toEqual(['1']);
+    first.unmount();
+
+    // The board as it stands later, a card now in progress: the column it
+    // opened on is the one shown, as a picked one is.
+    install();
+    const later = mount();
+    await later.findAllByTestId('issues-card');
+    expect(later.getAllByTestId('issues-column-tab')[0]).toHaveAttribute('aria-selected', 'true');
+    later.unmount();
+  });
+
   it('shows one column under compact, picked from a strip, and votes hidden while another screen shows', async () => {
     setCompactLayoutForTest(true);
     showCompactThread();

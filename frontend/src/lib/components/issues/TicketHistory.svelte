@@ -38,7 +38,7 @@
 
 <section class="flex flex-col gap-1.5" data-testid="ticket-history">
   {#if detail.history_from}
-    <p class="text-xs text-fg-muted">The tracker keeps this ticket's history from {new Date(detail.history_from).toLocaleDateString()}.</p>
+    <p class="text-xs text-fg-muted">The tracker keeps this ticket's history from <span data-testid="ticket-history-from">{new Date(detail.history_from).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</span>.</p>
   {/if}
   <ol class="flex flex-col gap-1">
     {#each view.events as e, i (keyOf(e, i))}

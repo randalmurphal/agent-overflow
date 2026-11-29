@@ -3,7 +3,8 @@
   // sideways when the pane is narrower than the columns. Under compact the
   // page never scrolls sideways: a strip of the columns, each with its count
   // and estimate sum, picks the one column shown (kept per board while the
-  // app runs; the first in-progress column until one is picked). Only mine
+  // app runs; until one is picked, the first in-progress column that holds
+  // a card: `opening`). Only mine
   // and Search filter the held cards; while either is on, each column not
   // held whole is read whole from this computer's copy.
   //
@@ -418,11 +419,27 @@
     }
   }
 
+  // The column a compact screen opens on, until one is picked: the first
+  // where work is in progress that holds a card, else the first that
+  // holds one, else the first in progress.
+  const opening = $derived.by(() => {
+    const working = (col: ScreenColumn) => col.statusGroups.includes('in_progress');
+    const holds = (col: ScreenColumn) => col.counted > 0;
+    for (const wanted of [(col: ScreenColumn) => working(col) && holds(col), holds, working]) {
+      const i = columns.findIndex(wanted);
+      if (i >= 0) return i;
+    }
+    return 0;
+  });
   const picked = $derived.by(() => {
     const chosen = compactColumn(boardRef);
-    if (chosen !== null && chosen < columns.length) return chosen;
-    const working = columns.findIndex((col) => col.statusGroups.includes('in_progress'));
-    return working >= 0 ? working : 0;
+    return chosen !== null && chosen < columns.length ? chosen : opening;
+  });
+  // Once the board is read whole, the column it opened on stays as a
+  // picked one does: a card that arrives in an earlier column moves
+  // nothing under the person.
+  $effect(() => {
+    if (compact && !firstRead && columns.length > 0 && compactColumn(boardRef) === null) setCompactColumn(boardRef, opening);
   });
 
   // The picked column's tab is brought inside the strip's view. Only the
