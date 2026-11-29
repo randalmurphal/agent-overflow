@@ -199,6 +199,26 @@ describe('PaneHost', () => {
     );
   });
 
+  it('gives every pane kind the same minimum width', async () => {
+    await setPaneDensityMode('comfortable');
+    registerPaneForTest('left', createThreadPane({ paneId: 'left' }));
+    setPaneLayoutItemsForTest([
+      { id: 'left-item', paneId: 'left', kind: 'thread', widthPx: 900 },
+      { id: 'side-item', paneId: 'side', kind: 'side-chat', widthPx: 900, sourcePaneId: 'left' },
+      { id: 'agent-item', paneId: 'agent', kind: 'agent-thread', widthPx: 900, sourcePaneId: 'left' },
+      { id: 'pulls-item', paneId: 'pulls', kind: 'pulls', widthPx: 900 },
+    ]);
+
+    const rendered = render(PaneHost);
+    const sections = [...rendered.container.querySelectorAll<HTMLElement>('section[data-pane-id]')];
+    expect(sections.map((section) => section.dataset.paneKind)).toEqual(['thread', 'side-chat', 'agent-thread', 'pulls']);
+    expect(sections.map((section) => section.style.minWidth)).toEqual(['880px', '880px', '880px', '880px']);
+    expect(sections.map((section) => section.dataset.paneMinWidth)).toEqual(['880', '880', '880', '880']);
+    for (const divider of [...rendered.getAllByTestId('pane-divider'), rendered.getByTestId('pane-end-handle')]) {
+      expect(divider).toHaveAttribute('aria-valuemin', '880');
+    }
+  });
+
   it('uses density min width and layout widths on pane sections', async () => {
     await setPaneDensityMode('comfortable');
     registerPaneForTest('left', createThreadPane({ paneId: 'left' }));

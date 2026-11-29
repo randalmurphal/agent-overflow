@@ -7,10 +7,17 @@ export const TITLE_FLOOR_PX = 128;
 /** The widest a desktop project crumb gets: 14rem. */
 const CRUMB_CAP_PX = 224;
 
-/** The pane strip does not scroll sideways. */
-export async function expectStripFits(page: Page): Promise<void> {
-  const strip = page.locator('section[data-pane-id]').first().locator('xpath=..');
-  await expect.poll(() => strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+/** Every pane has the one minimum width, and none is narrower than it. */
+export async function expectPanesShareTheMinimum(page: Page): Promise<void> {
+  const sections = page.locator('section[data-pane-id]');
+  await expect.poll(() => sections.evaluateAll((els) => {
+    const panes = els.map((el) => ({
+      min: Number((el as HTMLElement).dataset.paneMinWidth),
+      width: el.getBoundingClientRect().width,
+    }));
+    return panes.length > 1
+      && panes.every((pane) => pane.min === panes[0].min && pane.width >= pane.min - 1);
+  })).toBe(true);
 }
 
 /**

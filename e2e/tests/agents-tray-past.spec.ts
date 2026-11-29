@@ -124,6 +124,9 @@ test("claude: settled workers and asks list under Past, page, open beside and sh
   const archived = workers[WORKERS - 1];
   await harness.rpc('ArchiveThread', archived.targetThreadId);
 
+  // Wide enough for the thread and the copy opened beside it, each at the
+  // pane minimum, so a capture holds the row and the pane it opened.
+  await page.setViewportSize({ width: 1440, height: 720 });
   await harness.open(page);
   await openAgents(page, LEAD);
   // The held worker and the ask are open; the finished workers are Past.

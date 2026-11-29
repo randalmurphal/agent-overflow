@@ -4,7 +4,6 @@ import {
   OVERFLOW_EPSILON_PX,
   minAnchorPaneWidths,
   normalizePaneWidthPx,
-  paneMinWidthPx,
   resolvePaneBoundaryDrag,
   type PaneBoundaryDrag,
 } from '../utils/paneWidths';
@@ -65,11 +64,6 @@ export function isCompanionKind(kind: PaneLayoutKind): kind is CompanionPaneKind
 /** A side chat or agent thread companion: a companion that hosts a ChatView. */
 export function isThreadHostingPaneKind(kind: PaneLayoutKind): kind is 'side-chat' | 'agent-thread' {
   return kind === 'side-chat' || kind === 'agent-thread';
-}
-
-/** The pane's minimum width under the density minimum `densityMinPx`. */
-export function paneItemMinWidthPx(item: Pick<PaneLayoutItem, 'kind'>, densityMinPx: number): number {
-  return paneMinWidthPx(isThreadHostingPaneKind(item.kind), densityMinPx);
 }
 
 export interface PaneLayoutItem {
@@ -457,9 +451,7 @@ function resnapCompanionItems(items: PaneLayoutItem[]): PaneLayoutItem[] {
 }
 
 export interface PaneBoundaryDragArgs
-  extends Omit<PaneBoundaryDrag, 'widths' | 'leftIndex' | 'hasRightPane' | 'minWidths'> {
-  /** The density minimum; each pane's own follows from its kind. */
-  minPaneWidth: number;
+  extends Omit<PaneBoundaryDrag, 'widths' | 'leftIndex' | 'hasRightPane'> {
   /** Pane immediately left of the grabbed boundary. */
   leftPaneId: string;
   /** Adjacent right pane, or null for the end handle at the strip's right edge. */
@@ -487,7 +479,7 @@ export function applyPaneBoundaryDrag(args: PaneBoundaryDragArgs): void {
     leftIndex,
     hasRightPane: args.rightPaneId !== null,
     deltaPx: args.deltaPx,
-    minWidths: layoutItems.map((item) => paneItemMinWidthPx(item, args.minPaneWidth)),
+    minPaneWidth: args.minPaneWidth,
     overflowPx: args.overflowPx,
     zeroSum: args.zeroSum,
   });
@@ -500,11 +492,11 @@ export function applyPaneBoundaryDrag(args: PaneBoundaryDragArgs): void {
   requestLayoutPersistence(true);
 }
 
-/** Double-click reset: every pane back to its minimum under the density minimum. */
+/** Double-click reset: every pane back to the density minimum (equal fit). */
 export function equalizePaneWidths(minPaneWidth: number): void {
-  const widths = layoutItems.map((item) => normalizePaneWidthPx(paneItemMinWidthPx(item, minPaneWidth)));
-  if (layoutItems.every((item, index) => item.widthPx === widths[index])) return;
-  layoutItems = layoutItems.map((item, index) => ({ ...item, widthPx: widths[index] }));
+  const width = normalizePaneWidthPx(minPaneWidth);
+  if (layoutItems.every((item) => item.widthPx === width)) return;
+  layoutItems = layoutItems.map((item) => ({ ...item, widthPx: width }));
   requestLayoutPersistence();
 }
 
@@ -527,7 +519,7 @@ export function minAnchorPaneLayoutWidths(minPaneWidth: number): void {
   if (total > hostWidth + OVERFLOW_EPSILON_PX) return;
   const anchored = minAnchorPaneWidths(
     layoutItems.map((item) => item.widthPx),
-    layoutItems.map((item) => paneItemMinWidthPx(item, minPaneWidth)),
+    minPaneWidth,
   );
   if (!anchored) return;
   layoutItems = layoutItems.map((item, index) => ({
