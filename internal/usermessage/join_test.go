@@ -405,3 +405,18 @@ func TestSplitPersonPartsDeclinesDriftedText(t *testing.T) {
 		}
 	}
 }
+
+// A handoff block merges into a row's meta beside what it holds.
+func TestMergeHandOffBlockKeepsTheMeta(t *testing.T) {
+	merged, err := MergeHandOffBlock(`{"sendId":"s1","command":"workflow"}`, "block")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := FromItem(store.Item{Meta: merged})
+	if err != nil || meta.HandOffBlock != "block" || meta.SendID != "s1" || meta.Command != "workflow" {
+		t.Fatalf("merged meta = %+v, %v", meta, err)
+	}
+	if same, err := MergeHandOffBlock(`{"sendId":"s1"}`, ""); err != nil || same != `{"sendId":"s1"}` {
+		t.Fatalf("an empty block = %q %v", same, err)
+	}
+}

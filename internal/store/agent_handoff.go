@@ -25,14 +25,16 @@ func (s *Store) MovedDraftOf(threadID string) (moved ThreadDraft, found bool, er
 	return moved, true, nil
 }
 
-// AssistantCurrentThreadOf maps a thread a handoff superseded to its
-// assistant's current thread. Found is false for every other thread,
-// current threads included.
+// AssistantCurrentThreadOf maps a thread of an assistant that is not its
+// current thread, one a handoff superseded or its next thread, to its
+// current thread: where everything the app writes for the assistant goes.
+// Found is false for every other thread, current threads included.
 func (s *Store) AssistantCurrentThreadOf(threadID string) (string, bool, error) {
 	var current string
 	err := s.reader().QueryRow(`SELECT agents.thread_id FROM agent_past_threads
 		JOIN agents ON agents.id = agent_past_threads.agent_id
-		WHERE agent_past_threads.thread_id = ?`, threadID).Scan(&current)
+		WHERE agent_past_threads.thread_id = ?1
+		UNION ALL SELECT thread_id FROM agents WHERE next_thread_id = ?1`, threadID).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -52,6 +54,9 @@ type AssistantHandOff struct {
 	MovedWakeIDs []string
 	// MovedRequests counts the requests now the successor's.
 	MovedRequests int64
+	// ToNextThread is set when the successor was the assistant's next
+	// thread (SetAssistantNextThread), which keeps its own settings.
+	ToNextThread bool
 }
 
 // ErrNotAssistantCurrentThread refuses a handoff of a thread that is no
@@ -68,8 +73,10 @@ var ErrAssistantArchived = errors.New("this assistant is archived; unarchive it 
 // (ErrThreadGone) and one a delete claimed (ErrThreadDeleting); the
 // successor must pass the checks
 // creation makes (requireAssistantThreadTx) under the old thread's title,
-// which is the name, and takes that title and the old thread's model
-// settings (handOffSettingsSQL); the record moves; the old thread is
+// which is the name, and takes that title and, unless it is the
+// assistant's next thread, whose settings the person chose, the old
+// thread's model settings (handOffSettingsSQL); the record moves, and no
+// longer names the successor as its next thread; the old thread is
 // recorded as superseded at now and archived; its live loops and watches
 // and the remote jobs still owed to it move; and every request it is the
 // caller of moves with the thread that made it kept in made_in_thread_id (a
@@ -111,15 +118,24 @@ func (s *Store) HandOffAssistant(oldThreadID, newThreadID string, now int64) (ha
 	if err := requireAssistantThreadTx(tx, agent, newThreadID, name); err != nil {
 		return AssistantHandOff{}, err
 	}
-	if _, err := tx.Exec(`UPDATE agents SET thread_id = ? WHERE id = ?`, newThreadID, agent.ID); err != nil {
+	var next sql.NullString
+	if err := tx.QueryRow(`SELECT next_thread_id FROM agents WHERE id = ?`, agent.ID).Scan(&next); err != nil {
+		return AssistantHandOff{}, fmt.Errorf("%s: read the next thread: %w", action, err)
+	}
+	handOff.ToNextThread = next.String == newThreadID
+	if _, err := tx.Exec(`UPDATE agents SET thread_id = ?1,
+		next_thread_id = CASE WHEN next_thread_id = ?1 THEN NULL ELSE next_thread_id END WHERE id = ?2`, newThreadID, agent.ID); err != nil {
 		return AssistantHandOff{}, fmt.Errorf("%s: move the record: %w", action, err)
 	}
 	agent.ThreadID = newThreadID
 	if err := updateTitleTx(tx, newThreadID, name); err != nil {
 		return AssistantHandOff{}, fmt.Errorf("%s: name the successor: %w", action, err)
 	}
-	if _, err := tx.Exec(handOffSettingsSQL, oldThreadID, newThreadID); err != nil {
-		return AssistantHandOff{}, fmt.Errorf("%s: copy the model settings: %w", action, err)
+	// The person chose the next thread's settings before sending in it.
+	if !handOff.ToNextThread {
+		if _, err := tx.Exec(handOffSettingsSQL, oldThreadID, newThreadID); err != nil {
+			return AssistantHandOff{}, fmt.Errorf("%s: copy the model settings: %w", action, err)
+		}
 	}
 	if _, err := tx.Exec(`INSERT INTO agent_past_threads (thread_id, agent_id, superseded_at) VALUES (?, ?, ?)`,
 		oldThreadID, agent.ID, now); err != nil {

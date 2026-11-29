@@ -391,18 +391,18 @@ func (a *App) rowWireText(threadID, content, metaJSON string) (string, error) {
 // member by member when it is joined (agentmeta.WireText); the stored
 // row stays as written. A person's composer command expands after that,
 // except in a shell command (shellInvocation), which is not prose: a
-// `/word` in it is a path, not a composer command to expand.
+// `/word` in it is a path, not a composer command to expand. The
+// assistant's handoff a row carries (usermessage.Meta.HandOffBlock) comes
+// first, as a part the app wrote, as sendMessageLocked put it there.
 func (a *App) wireText(threadID, content string, meta usermessage.Meta, shellInvocation bool) (text, command string, err error) {
 	here, _ := a.backendIdentity()
 	text = agentmeta.WireText(content, meta.Agent(), here)
-	if !meta.ExpandComposerCommands || shellInvocation {
-		return text, "", nil
+	if meta.ExpandComposerCommands && !shellInvocation {
+		if text, command, err = a.expandComposerCommand(threadID, text); err != nil {
+			return "", "", fmt.Errorf("composer command: %w", err)
+		}
 	}
-	text, command, err = a.expandComposerCommand(threadID, text)
-	if err != nil {
-		return "", "", fmt.Errorf("composer command: %w", err)
-	}
-	return text, command, nil
+	return agentmeta.WithAppNote(meta.HandOffBlock, text), command, nil
 }
 
 // sendMessagePrepared is what sendMessageWithOptions resolves BEFORE it
@@ -424,6 +424,11 @@ type sendMessagePrepared struct {
 	// detached for user steering. Empty for every non-workflow send; the
 	// locked tail re-verifies it once the lock is held.
 	takeoverItemID string
+	// handOff, set by a person's send, receives the handoff its first
+	// message in an assistant's next thread ran (handOffToNextThread), for
+	// the caller to finish once the critical section is released. Nil
+	// moves no assistant.
+	handOff **nextThreadHandOff
 }
 
 // ctx bounds the per-thread action lock wait and, downstream, a lazy start's
@@ -486,6 +491,20 @@ func (a *App) sendMessageWithOptions(
 			}
 			prepared.takeoverItemID = itemID
 		}
+	}
+
+	// The person's first send in an assistant's next thread moves the
+	// assistant there, inside the critical section once the message is
+	// admitted (sendMessageLocked); what waits in the old thread's
+	// composer follows once the lock is released.
+	var handOff *nextThreadHandOff
+	if opts.Origin == "" {
+		prepared.handOff = &handOff
+		defer func() {
+			if handOff != nil {
+				a.finishNextThreadHandOff(handOff)
+			}
+		}()
 	}
 
 	// Work this message starts on a thread at rest is a run of its own, and
@@ -752,6 +771,20 @@ func (a *App) sendMessageLocked(
 	if err := a.ensureProviderAccountReadyForSendLocked(thread); err != nil {
 		return store.Item{}, fmt.Errorf("send message: %w", err)
 	}
+	// The message is admitted: its first send in an assistant's next thread
+	// moves the assistant here before anything of it lands, so a message
+	// refused above moved nothing. A send that waited on this lock meanwhile
+	// finds the move done.
+	if prepared.handOff != nil {
+		if *prepared.handOff, err = a.handOffToNextThread(ctx, threadID); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
+		if *prepared.handOff != nil {
+			if thread, err = a.store.GetThread(threadID); err != nil {
+				return store.Item{}, fmt.Errorf("send message: load thread: %w", err)
+			}
+		}
+	}
 	hasPriorItems, err := a.store.HasItems(threadID)
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)
@@ -800,6 +833,16 @@ func (a *App) sendMessageLocked(
 	userItemID, err := a.userMessageItemID(threadID, opts.SendID, turnIndex, intent)
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: allocate item id: %w", err)
+	}
+	// The person's first message in an assistant's next thread tells it
+	// that it moved, ahead of the person's text. A command the provider
+	// routes goes as typed: text before it would turn it into prose.
+	guardSlashCommand := !opts.ExpandComposerCommands || resolved.command != ""
+	if prepared.handOff != nil && *prepared.handOff != nil && !routesToCommand(thread.Provider, providerContent, guardSlashCommand, isCodexReview) {
+		providerContent = agentmeta.WithAppNote((*prepared.handOff).block, providerContent)
+		if userMeta, err = usermessage.MergeHandOffBlock(userMeta, (*prepared.handOff).block); err != nil {
+			return store.Item{}, fmt.Errorf("send message: record the handoff block: %w", err)
+		}
 	}
 
 	// The review drafts this message carries are claimed for its turn
@@ -979,7 +1022,7 @@ func (a *App) sendMessageLocked(
 		UserMessageUUID:         sendUUID,
 		ClientUserMessageID:     clientUserMessageID,
 		OutputSchema:            opts.OutputSchema,
-		GuardClaudeSlashCommand: !opts.ExpandComposerCommands || resolved.command != "",
+		GuardClaudeSlashCommand: guardSlashCommand,
 	}); err != nil {
 		// Drop the pending-send marker before persisting the error row.
 		// Without this, the marker would still be live when the next AO

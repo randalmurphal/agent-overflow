@@ -119,6 +119,12 @@ export interface Thread {
    * (docs/specs/standing-agents.md ruling 38).
    */
   helperOfAgentId?: string;
+  /**
+   * The assistant whose new thread this is: New Thread, Same Assistant
+   * opened it, and the assistant moves to it at the person's first send
+   * here (docs/specs/standing-agents.md, "Next thread").
+   */
+  nextOfAgentId?: string;
   /** On an assistant's current thread: it serves every project. */
   agentAllProjects?: boolean;
   /** On an assistant's current thread: the projects it serves, unless all. */

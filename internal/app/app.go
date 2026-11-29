@@ -786,12 +786,13 @@ type App struct {
 	// test can send again or make the handoff fail at that moment.
 	sessionLossHandOffForTest func(threadID string)
 	// handOffCommittedForTest, when set, runs in a handoff after its store
-	// transaction committed and before the handoff ends
-	// (nextAssistantThread), so a test can act while it still runs.
+	// transaction committed and before the handoff ends (handOffTo), so a
+	// test can act while it still runs.
 	handOffCommittedForTest func(oldThreadID, successorID string)
-	// handOffSuccessorMadeForTest, when set, runs in a handoff after it
-	// created the successor and before it takes the old thread's locks
-	// (nextAssistantThread), so a test can rename or archive meanwhile.
+	// handOffSuccessorMadeForTest, when set, runs in a handoff once its
+	// successor exists and before it takes the old thread's locks
+	// (nextAssistantThread, handOffToNextThread), so a test can rename or
+	// archive meanwhile.
 	handOffSuccessorMadeForTest func(oldThreadID, successorID string)
 	// assistantHandOffEndedForTest, when set, runs as soon as an assistant's
 	// handoff has ended and before the messages it kept are back in the old

@@ -119,6 +119,9 @@ const (
 	DeleteHelper
 	// DeleteWorker is an owned thread under any of them.
 	DeleteWorker
+	// DeleteNextThread is the next thread of such an assistant, which the
+	// person has not sent in yet.
+	DeleteNextThread
 )
 
 // DeleteMember is one thread a delete takes.
@@ -144,7 +147,7 @@ type DeleteMember struct {
 
 // ListDeleteFamily lists what deleting the named threads takes, each thread
 // once: the named threads, for one that is an assistant's current thread its
-// past threads and helpers (ruling 39), and the owned workers under all of
+// past threads, helpers (ruling 39) and next thread, and the owned workers under all of
 // them at any depth, archived or not (ownedStepSQL), in claim order: by
 // depth, then kind, then id, so a thread comes before the threads under it.
 // It sees the threads a delete claimed or committed, which no listing shows,
@@ -174,14 +177,14 @@ func deleteFamily(q sqlQueryer, threadIDs []string) (members []DeleteMember, err
 	}
 	defer closeAgentWakeRows(rows, action, &err)
 	type reached struct {
-		member                    DeleteMember
-		pastOf, helperOf, spawner string
+		member                            DeleteMember
+		pastOf, helperOf, nextOf, spawner string
 	}
 	var all []reached
 	for rows.Next() {
 		var row reached
 		if err := rows.Scan(&row.member.ThreadID, &row.member.ProjectID, &row.member.Holder,
-			&row.member.Committed, &row.member.Claim, &row.pastOf, &row.helperOf, &row.spawner); err != nil {
+			&row.member.Committed, &row.member.Claim, &row.pastOf, &row.helperOf, &row.nextOf, &row.spawner); err != nil {
 			return nil, fmt.Errorf("%s: scan: %w", action, err)
 		}
 		all = append(all, row)
@@ -205,6 +208,8 @@ func deleteFamily(q sqlQueryer, threadIDs []string) (members []DeleteMember, err
 			member.Under, member.Kind = row.pastOf, DeletePastThread
 		case named[row.helperOf]:
 			member.Under, member.Kind = row.helperOf, DeleteHelper
+		case named[row.nextOf]:
+			member.Under, member.Kind = row.nextOf, DeleteNextThread
 		case in[row.spawner]:
 			member.Under, member.Kind = row.spawner, DeleteWorker
 		}
@@ -298,14 +303,19 @@ var deleteFamilyCTE = `WITH RECURSIVE
 		    CROSS JOIN threads ON threads.id = helper.thread_id
 		   WHERE ` + lineageThreadSQL("threads") + `
 		  UNION
+		  SELECT threads.id, 1 FROM named
+		    CROSS JOIN agents ON agents.thread_id = named.id
+		    CROSS JOIN threads ON threads.id = agents.next_thread_id
+		   WHERE ` + lineageThreadSQL("threads") + `
+		  UNION
 		  SELECT threads.id, 1 FROM family CROSS JOIN ` + ownedStepSQL("family.id", "threads") + `
 		     AND family.walk AND ` + lineageThreadSQL("threads") + `
 		)
 		`
 
 // deleteFamilySQL reads each thread the walk reached with what places it
-// in the family: the assistant whose past thread or helper it is, and its
-// owner.
+// in the family: the assistant whose past thread, helper or next thread it
+// is, and its owner.
 var deleteFamilySQL = deleteFamilyCTE + `SELECT family.id, COALESCE(threads.project_id, ''),
 		       threads.mode = 'holder', threads.deleting, threads.delete_claim,
 		       COALESCE((SELECT agents.thread_id FROM agent_past_threads AS past
@@ -314,6 +324,7 @@ var deleteFamilySQL = deleteFamilyCTE + `SELECT family.id, COALESCE(threads.proj
 		       COALESCE((SELECT agents.thread_id FROM agent_helpers AS helper
 		                   CROSS JOIN agents ON agents.id = helper.agent_id
 		                  WHERE helper.thread_id = family.id), ''),
+		       COALESCE((SELECT agents.thread_id FROM agents WHERE agents.next_thread_id = family.id), ''),
 		       CASE WHEN threads.placement = 'owned' THEN COALESCE(` + spawnerOfSQL("family.id") + `, '') ELSE '' END
 		  FROM family CROSS JOIN threads ON threads.id = family.id`
 

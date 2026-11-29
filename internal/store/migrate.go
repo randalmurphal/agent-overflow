@@ -1795,6 +1795,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: forgeHistoryMigrationVersion, Name: "forge_history", SQL: forgeHistoryV178SQL},
 	{Version: forgeCreditMigrationVersion, Name: "forge_credit", SQL: forgeCreditV179SQL},
 	{Version: forgePairingsMigrationVersion, Name: "forge_pairings", SQL: forgePairingsV180SQL},
+	{Version: assistantNextThreadMigrationVersion, Name: "assistant_next_thread", SQL: assistantNextThreadV181SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

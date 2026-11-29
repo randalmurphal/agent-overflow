@@ -88,7 +88,7 @@ func TestEveryDoorRefusesAClaimedThread(t *testing.T) {
 			f.assistantCaller(t)
 			return f.caller.ID
 		}, func(t *testing.T, f *requestFixture, id string, _ int) error {
-			_, err := f.app.StartNextAssistantThread(t.Context(), id)
+			_, err := f.app.handOffNowForTest(t.Context(), id)
 			return err
 		}},
 		"archive": {plain, func(t *testing.T, f *requestFixture, id string, _ int) error {

@@ -50,13 +50,13 @@ export function anyAssistantsOn(): boolean {
   return getAttachedBackends().some((entry) => assistantsOn(entry.id));
 }
 
-/** Whether a thread lives under an assistant: its current thread, a past thread or a helper. */
-export function livesUnderAssistant(thread: Pick<Thread, 'agentId' | 'pastAgentId' | 'helperOfAgentId'>): boolean {
-  return Boolean(thread.agentId || thread.pastAgentId || thread.helperOfAgentId);
+/** Whether a thread lives under an assistant: its current thread, its next thread, a past thread or a helper. */
+export function livesUnderAssistant(thread: Pick<Thread, 'agentId' | 'pastAgentId' | 'helperOfAgentId' | 'nextOfAgentId'>): boolean {
+  return Boolean(thread.agentId || thread.nextOfAgentId || thread.pastAgentId || thread.helperOfAgentId);
 }
 
 /** Whether a thread is hidden: it lives under an assistant on a computer with assistants off. */
-export function hiddenAssistantThread(thread: Pick<Thread, 'id' | 'agentId' | 'pastAgentId' | 'helperOfAgentId'>): boolean {
+export function hiddenAssistantThread(thread: Pick<Thread, 'id' | 'agentId' | 'pastAgentId' | 'helperOfAgentId' | 'nextOfAgentId'>): boolean {
   return livesUnderAssistant(thread) && !assistantsOn(threadComputer(thread.id));
 }
 
@@ -172,6 +172,7 @@ export function assistantDeleteSentence(
     dependents?.pastThreads ? counted(dependents.pastThreads, 'past thread', 'past threads') : '',
     dependents?.helpers ? counted(dependents.helpers, 'helper', 'helpers') : '',
     dependents?.workers ? counted(dependents.workers, 'worker', 'workers') : '',
+    dependents?.nextThread ? 'new thread' : '',
   ].filter(Boolean);
   const also = dependents === null
     ? ' with every thread that lives under it,'

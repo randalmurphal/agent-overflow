@@ -696,6 +696,11 @@ type Thread struct {
 	// (agent_helpers). Read like the three above; CreateThread and a fork
 	// record it from this field.
 	HelperOfAgentID string `json:"helperOfAgentId,omitempty"`
+	// NextOfAgentID names the assistant whose next thread this is: the
+	// thread New Thread, Same Assistant opened, which the assistant moves
+	// to at the person's first send in it (agents.next_thread_id). Read
+	// like the four above.
+	NextOfAgentID string `json:"nextOfAgentId,omitempty"`
 	// AgentAllProjects and AgentProjectIDs are the projects the assistant
 	// whose current thread this is serves (agents.all_projects,
 	// agent_projects), for the sidebar's assistant card. Derived; empty for

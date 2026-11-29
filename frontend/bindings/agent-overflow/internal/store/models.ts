@@ -2009,6 +2009,14 @@ export class Thread {
     "helperOfAgentId"?: string;
 
     /**
+     * NextOfAgentID names the assistant whose next thread this is: the
+     * thread New Thread, Same Assistant opened, which the assistant moves
+     * to at the person's first send in it (agents.next_thread_id). Read
+     * like the four above.
+     */
+    "nextOfAgentId"?: string;
+
+    /**
      * AgentAllProjects and AgentProjectIDs are the projects the assistant
      * whose current thread this is serves (agents.all_projects,
      * agent_projects), for the sidebar's assistant card. Derived; empty for
@@ -2198,8 +2206,8 @@ export class Thread {
     static createFrom($$source: any = {}): Thread {
         const $$createField28_0 = $$createType28;
         const $$createField36_0 = $$createType29;
-        const $$createField42_0 = $$createType5;
-        const $$createField51_0 = $$createType31;
+        const $$createField43_0 = $$createType5;
+        const $$createField52_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attention" in $$parsedSource) {
             $$parsedSource["attention"] = $$createField28_0($$parsedSource["attention"]);
@@ -2208,10 +2216,10 @@ export class Thread {
             $$parsedSource["origin"] = $$createField36_0($$parsedSource["origin"]);
         }
         if ("agentProjectIds" in $$parsedSource) {
-            $$parsedSource["agentProjectIds"] = $$createField42_0($$parsedSource["agentProjectIds"]);
+            $$parsedSource["agentProjectIds"] = $$createField43_0($$parsedSource["agentProjectIds"]);
         }
         if ("ticketLink" in $$parsedSource) {
-            $$parsedSource["ticketLink"] = $$createField51_0($$parsedSource["ticketLink"]);
+            $$parsedSource["ticketLink"] = $$createField52_0($$parsedSource["ticketLink"]);
         }
         return new Thread($$parsedSource as Partial<Thread>);
     }

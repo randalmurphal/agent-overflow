@@ -319,6 +319,7 @@ func TestRetireToHolderClassifiesEveryThreadReference(t *testing.T) {
 		// retireToHolderTx clears the links to the thread as the delete's
 		// ON DELETE SET NULL would.
 		"threads.forked_from_thread_id": true,
+		"agents.next_thread_id":         true,
 	}
 	for _, table := range holderKeptTables {
 		classified[table+".thread_id"] = true

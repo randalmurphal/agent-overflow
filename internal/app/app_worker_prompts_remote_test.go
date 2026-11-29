@@ -396,7 +396,7 @@ func TestAPromptWhoseSpawnerCannotStartWaitsForItsNextSession(t *testing.T) {
 // handOffOn runs New Thread, Same Assistant on from.
 func handOffOn(t *testing.T, app *App, from string) store.Thread {
 	t.Helper()
-	next, err := app.nextAssistantThread(context.Background(), from, false)
+	next, err := app.handOffNowForTest(context.Background(), from)
 	if err != nil {
 		t.Fatalf("New Thread, Same Assistant: %v", err)
 	}

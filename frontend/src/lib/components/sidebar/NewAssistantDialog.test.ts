@@ -11,11 +11,22 @@ import { applyThreadUpdated } from '../../stores/eventsThreadRows';
 import { createPane, destroyPane, ensureMainPane, findPaneShowingThread, getPane } from '../../stores/panes.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
+import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { TransportError } from '../../transport/wsClient';
 import type { Project } from '../../types/models';
 import { applySettingsSnapshot, resetSettingsForTest } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
+
+/** A new thread's defaults as the backend answers them, per provider. */
+function threadDefaults(provider = 'claude') {
+  const model = provider === 'codex' ? 'gpt-5.5' : 'claude-opus-4-7';
+  return { provider, model, reasoningEffort: provider === 'codex' ? 'medium' : 'xhigh', fastMode: false, contextWindow: 0, runtimeMode: 'full-access', branch: '', workspacePath: '' };
+}
+
+/** The model fields the dialog sends with a new thread's defaults unchanged:
+ * the effort only once the person picks one, the backend applying the default. */
+const DEFAULT_MODEL = { provider: 'claude', model: 'claude-opus-4-7', reasoningEffort: '' };
 
 function project(id: string, name: string): Project {
   return { id, path: `/repo/${id}`, name, sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false };
@@ -29,6 +40,11 @@ describe('<NewAssistantDialog>', () => {
     ]);
     await readSidebarCatalogs();
     setBindingMock('SwitchThread', async () => {});
+    setBindingMock('GetThreadDefaults', async (opts: { provider?: string }) => threadDefaults(opts.provider));
+    setBindingMock('GetModelsForProvider', async (provider: string) => modelCatalog([{
+      slug: threadDefaults(provider).model, name: threadDefaults(provider).model, provider,
+      reasoningEfforts: [{ slug: 'medium', label: 'Medium' }, { slug: 'high', label: 'High' }, { slug: 'xhigh', label: 'Extra high', default: true }],
+    }]));
   });
   afterEach(() => closeNewAssistantDialog());
 
@@ -49,7 +65,7 @@ describe('<NewAssistantDialog>', () => {
     await fireEvent.input(view.getByTestId('new-assistant-name'), { target: { value: '  Ops  ' } });
     await fireEvent.click(view.getByTestId('new-assistant-create'));
 
-    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Ops', projectIds: ['p2', 'p1'], allProjects: false }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Ops', projectIds: ['p2', 'p1'], allProjects: false, ...DEFAULT_MODEL }));
     await waitFor(() => expect(view.queryByTestId('new-assistant-dialog')).toBeNull());
     expect(getThreads().some((thread) => thread.id === 'assistant-thread')).toBe(true);
   });
@@ -67,7 +83,7 @@ describe('<NewAssistantDialog>', () => {
     await fireEvent.click(all);
     await fireEvent.input(view.getByTestId('new-assistant-name'), { target: { value: 'Scout' } });
     await fireEvent.click(view.getByTestId('new-assistant-create'));
-    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Scout', projectIds: [], allProjects: true }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Scout', projectIds: [], allProjects: true, ...DEFAULT_MODEL }));
   });
 
   it('keeps the row a frame brought during the creation over the older reply', async () => {
@@ -83,6 +99,89 @@ describe('<NewAssistantDialog>', () => {
     await fireEvent.click(view.getByTestId('new-assistant-create'));
     await waitFor(() => expect(view.queryByTestId('new-assistant-dialog')).toBeNull());
     expect(getThreads().find((thread) => thread.id === 'assistant-raced')?.title).toBe('Ops renamed meanwhile');
+  });
+
+  it("starts on a new thread's defaults, and takes the chosen provider's defaults and the chosen effort", async () => {
+    const create = setBindingMock('CreateAssistant', vi.fn(async () => makeThread({ id: 't', projectId: '', agentId: 'a' })));
+    const defaults = setBindingMock('GetThreadDefaults', async (opts: { provider?: string }) => threadDefaults(opts.provider));
+    const view = render(NewAssistantDialog);
+    openNewAssistantDialog({ projectId: 'p1' });
+    await waitFor(() => expect((view.getByTestId('new-assistant-model') as HTMLSelectElement).value).toBe('claude-opus-4-7'));
+    expect(defaults).toHaveBeenCalledWith({ projectId: '', provider: undefined, mode: 'chat' });
+
+    await fireEvent.change(view.getByTestId('new-assistant-provider'), { target: { value: 'codex' } });
+    await waitFor(() => expect((view.getByTestId('new-assistant-model') as HTMLSelectElement).value).toBe('gpt-5.5'));
+    expect(defaults).toHaveBeenLastCalledWith({ projectId: '', provider: 'codex', mode: 'chat' });
+    await fireEvent.change(view.getByTestId('new-assistant-effort'), { target: { value: 'high' } });
+
+    await fireEvent.input(view.getByTestId('new-assistant-name'), { target: { value: 'Ops' } });
+    await fireEvent.click(view.getByTestId('new-assistant-create'));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      name: 'Ops', projectIds: ['p1'], allProjects: false, provider: 'codex', model: 'gpt-5.5', reasoningEffort: 'high',
+    }));
+  });
+
+  it('takes the defaults of a chosen model, and a reply asked before a later choice does not land', async () => {
+    const create = setBindingMock('CreateAssistant', vi.fn(async () => makeThread({ id: 't', projectId: '', agentId: 'a' })));
+    setBindingMock('GetModelsForProvider', async (provider: string) => modelCatalog([
+      { slug: threadDefaults(provider).model, name: threadDefaults(provider).model, provider, reasoningEfforts: [{ slug: 'medium', label: 'Medium', default: true }, { slug: 'high', label: 'High' }] },
+      { slug: `${provider}-mini`, name: `${provider}-mini`, provider, reasoningEfforts: [{ slug: 'low', label: 'Low', default: true }] },
+    ]));
+    const replies: Array<{ opts: { provider?: string; model?: string }; resolve: (value: unknown) => void }> = [];
+    const defaults = setBindingMock('GetThreadDefaults', vi.fn((opts: { provider?: string; model?: string }) => new Promise((resolve) => { replies.push({ opts, resolve }); })));
+    const view = render(NewAssistantDialog);
+    openNewAssistantDialog({ projectId: 'p1' });
+    await waitFor(() => expect(replies).toHaveLength(1));
+    replies[0].resolve(threadDefaults());
+    await waitFor(() => expect((view.getByTestId('new-assistant-model') as HTMLSelectElement).value).toBe('claude-opus-4-7'));
+
+    await fireEvent.change(view.getByTestId('new-assistant-provider'), { target: { value: 'codex' } });
+    await waitFor(() => expect(replies).toHaveLength(2));
+    await waitFor(() => expect(view.getAllByRole('option').some((el) => (el as HTMLOptionElement).value === 'codex-mini')).toBe(true));
+    await fireEvent.change(view.getByTestId('new-assistant-model'), { target: { value: 'codex-mini' } });
+    await waitFor(() => expect(replies).toHaveLength(3));
+    expect(defaults).toHaveBeenLastCalledWith({ projectId: '', provider: 'codex', model: 'codex-mini', mode: 'chat' });
+    replies[2].resolve({ ...threadDefaults('codex'), model: 'codex-mini', reasoningEffort: 'low' });
+    await waitFor(() => expect((view.getByTestId('new-assistant-effort') as HTMLSelectElement).value).toBe('low'));
+    // The provider's reply, asked before the model was chosen, arrives last.
+    replies[1].resolve(threadDefaults('codex'));
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((view.getByTestId('new-assistant-model') as HTMLSelectElement).value).toBe('codex-mini');
+
+    await fireEvent.input(view.getByTestId('new-assistant-name'), { target: { value: 'Ops' } });
+    await fireEvent.click(view.getByTestId('new-assistant-create'));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      name: 'Ops', projectIds: ['p1'], allProjects: false, provider: 'codex', model: 'codex-mini', reasoningEffort: '',
+    }));
+  });
+
+  it('keeps an effort chosen before the defaults arrived', async () => {
+    let resolve!: (value: unknown) => void;
+    setBindingMock('GetThreadDefaults', () => new Promise((settle) => { resolve = settle; }));
+    const view = render(NewAssistantDialog);
+    openNewAssistantDialog({ projectId: 'p1' });
+    await tick();
+    await fireEvent.change(view.getByTestId('new-assistant-effort'), { target: { value: 'high' } });
+    resolve(threadDefaults());
+    await tick();
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect((view.getByTestId('new-assistant-effort') as HTMLSelectElement).value).toBe('high');
+  });
+
+  it('creates on the backend\'s defaults when the computer cannot read them for the dialog', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const create = setBindingMock('CreateAssistant', vi.fn(async () => makeThread({ id: 't', projectId: '', agentId: 'a' })));
+    setBindingMock('GetThreadDefaults', async () => { throw new TransportError('internal', 'catalog unavailable'); });
+    const view = render(NewAssistantDialog);
+    openNewAssistantDialog({ projectId: 'p1' });
+    await tick();
+    await fireEvent.input(view.getByTestId('new-assistant-name'), { target: { value: 'Ops' } });
+    await waitFor(() => expect((view.getByTestId('new-assistant-create') as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(view.getByTestId('new-assistant-create'));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      name: 'Ops', projectIds: ['p1'], allProjects: false, provider: '', model: '', reasoningEffort: '',
+    }));
   });
 
   it('refuses a name in use inline, naming the assistant that holds it, and stays open', async () => {

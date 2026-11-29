@@ -44,6 +44,9 @@ describe('assistants on each computer by its own setting', () => {
     expect(hiddenAssistantThread({ id: 'here', agentId: 'ops' })).toBe(true);
     expect(hiddenAssistantThread({ id: 'there', agentId: 'scout' })).toBe(false);
     expect(hiddenAssistantThread({ id: 'here' })).toBe(false);
+    // New Thread, Same Assistant's thread before its first message.
+    expect(hiddenAssistantThread({ id: 'here', nextOfAgentId: 'ops' })).toBe(true);
+    expect(hiddenAssistantThread({ id: 'there', nextOfAgentId: 'scout' })).toBe(false);
   });
 
   it('opens New Assistant for the computer it creates on', () => {

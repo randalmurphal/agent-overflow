@@ -206,11 +206,14 @@ Rulings of 2026-10-15 (slice 14):
     writes `instructions.md` only when the user agrees, builds and tests
     the scripts it needs, and confirms in one short paragraph. No
     persona. Refining the role later is the same discussion.
-25. **New Thread, Same Assistant.** Replacing a degraded thread archives
-    it under the assistant, creates the successor as its current thread,
-    moves loops, watches and reminders to it atomically, points its
-    requests and workers at it, and opens it with an app-written block
-    naming the previous thread. Exactly one current thread per assistant.
+25. **New Thread, Same Assistant.** It opens an ordinary new thread
+    in the home on a new thread's defaults, where the user picks the
+    model and writes the first message (ruling 2026-11-28). That first
+    send archives the old thread under the assistant, makes the new one
+    its current thread, moves loops, watches and reminders to it
+    atomically, points its requests and workers at it, and carries an
+    app-written block naming the previous thread to the provider with
+    the message, never shown. Exactly one current thread per assistant.
 26. **Learning from an old thread is reading it.** An assistant reads
     any thread with `thread_show` or `thread_ask`; nothing copies a
     thread into one.
@@ -392,11 +395,16 @@ and its title is free. Assistants on two paired computers may share a
 name; [the sidebar](#sidebar) and the thread tools then show
 `<name>-<computer>` for both, which is never written to a title.
 
-**Creation.** `CreateAssistant` takes a name and the projects it
-serves: a list of project ids, at least one, or all projects. It
-refuses a name in use before creating anything, creates the thread with
-no project, its home as the workspace, the name as its title and the
-app's defaults for provider, model and mode, records the assistant and
+**Creation.** `CreateAssistant` takes a name, the projects it
+serves (a list of project ids, at least one, or all projects) and the
+provider, model and effort its thread starts on. The dialog seeds those
+with a new thread's defaults on the computer it creates on
+(`GetThreadDefaults` with no project) and reads them again for the
+provider or model the person picks, so the effort is the one a new
+thread on that model starts with; a choice the person makes wins over a
+read still on its way, and an empty value takes the default. It refuses a name in use before creating anything, creates the
+thread with no project, its home as the workspace, the name as its
+title and that provider, model and effort, records the assistant and
 its projects, re-checking the name in that transaction and deleting the
 thread on a clash, creates `<configDir>/agents/<agent-id>/` with a
 `README.md` naming the assistant, its id and the tools it can register
@@ -454,25 +462,57 @@ reaches the next start. A past thread's sessions carry none of it.
 
 #### Next thread
 
-New Thread, Same Assistant (`StartNextAssistantThread`) replaces an
-assistant's current thread. It is refused for a thread that is not an
-assistant's current thread on this computer, for an archived one, and
-while the assistant's previous handoff still runs
-(`assistant_handoff_running`): an assistant runs one handoff at a time,
-the one a session loss starts included. A client ignores a second click
-while its own handoff of the assistant runs.
+New Thread, Same Assistant (`StartNextAssistantThread`) opens the
+assistant's next thread: an ordinary new thread in the home, outside
+every project, titled with the name, on a new thread's defaults. The
+person picks its provider, model and effort in its composer as on any
+new thread and writes its first message. `agents.next_thread_id`
+records it, so a second click, from any client, opens the same thread;
+the store keeps one per assistant (`SetAssistantNextThread`), and a
+click that loses that race deletes the thread it made. It is refused
+for a thread that is not an assistant's current thread on this computer
+and for an archived one. Until the first send the assistant stays where
+it is: its loops, watches, requests and workers stay on the current
+thread, nothing is queued for the next thread, and the next thread
+cannot change project or computer (`ErrAssistantNextThread`; the
+composer's project and machine pickers are locked). What the app
+writes for the next thread before then (an outside `thread send`, a
+request, a wake) goes to the current thread
+(`AssistantCurrentThreadOf`), and an outside send's permission checks
+run on the current thread, so nothing locks its provider or starts
+it before the person's message. The next thread lives under the
+assistant: it hides while assistants are off on its computer, and
+deleting the assistant deletes it, which the confirm says. Deleting it
+leaves the assistant without one; the next click opens another.
+Archiving it keeps it the assistant's next thread: the next click
+reopens it with what its composer held.
 
-1. The successor is created under the assistant with the home as its
-   workspace.
-2. One store transaction (`HandOffAssistant`) refuses an assistant
+The person's first send there needs `threads:autonomy`, as the click
+does. It is refused when the next thread is archived
+(`ErrAssistantThreadArchived`) or being deleted by then.
+
+The person's first send there (a send with no app origin) moves the
+assistant once its message is admitted: after its attachments and
+inputs are checked and before its row lands (`handOffToNextThread`),
+holding the next thread's action lock, so a refused message moves
+nothing and a second client's send waits and finds the move done. That
+send is refused while another handoff of the assistant runs
+(`assistant_handoff_running`, "This assistant is moving to a new
+thread. Send again in a moment."): an assistant runs one handoff at a
+time, the one a session loss starts included.
+
+1. One store transaction (`HandOffAssistant`) refuses an assistant
    archived by then, and a successor that fails the checks creation
    makes (home, no project, group, worktree or branch, no assistant's
-   thread). It titles the successor with the name and gives it the
-   current thread's provider, model, effort, fast mode, context window,
+   thread). It titles the successor with the name, makes it the
+   record's `thread_id` and clears `next_thread_id`. The next thread
+   keeps the provider, model, effort and other settings the person
+   picked. A successor a session loss made instead gets the current
+   thread's provider, model, effort, fast mode, context window,
    auto-compact thresholds and runtime mode, all read in that
-   transaction, so a rename or settings change made while the successor
-   was being created is kept. It makes the successor the record's
-   `thread_id`, records the old thread in `agent_past_threads` with the
+   transaction, so a rename or settings change made while it was being
+   created is kept, and the next thread stays recorded. The transaction
+   records the old thread in `agent_past_threads` with the
    time, archives it, moves its live loops and watches to the successor,
    moves its remote jobs whose completion is still owed (`pending`, or
    queued and unconfirmed) so the watcher, which skips an archived
@@ -484,18 +524,19 @@ while its own handoff of the assistant runs.
    old thread unless an earlier handoff already set it, and points every
    receipt addressed to it that its session has not taken in (state
    `accepted`) at the successor, with a local request's own target.
-3. Before the old session ends, holding the old thread's action and
-   mutation locks, which a send holds from its check of the draft to its
-   consume, the old thread's composer draft moves to the successor's,
-   after any texts a session loss carried, one blank line between them, with its attachments copied into the successor and its
-   terminal chips and plan link kept. The attachments are copied first;
-   then one store transaction writes the successor's draft and clears
-   the old one (`HandOffThreadDraft`), so the text is in one composer
-   whatever fails. A move that fails deletes the copies, leaves the
-   draft in the old thread and says so in the successor. A client
-   showing the old thread saves what was typed there and holds its
-   composer until the handoff ends, so text typed just before the click
-   moves too. The same transaction records the text and attachment ids
+2. Holding the old thread's action and mutation locks, which a send
+   holds from its check of the draft to its consume, the old thread's
+   composer draft moves to the successor's, after any texts a session
+   loss carried, one blank line between them, with its attachments
+   copied into the successor and its terminal chips and plan link kept.
+   A session loss moves it before the old session ends; the first send
+   moves it once that send has taken the next thread's own draft, so it
+   lands in the next thread's composer after the message. The
+   attachments are copied first; then one store transaction writes the
+   successor's draft and clears the old one (`HandOffThreadDraft`), so
+   the text is in one composer whatever fails. A move that fails deletes
+   the copies, leaves the draft in the old thread and says so in the
+   successor. The same transaction records the text and attachment ids
    it moved on the past thread's `agent_past_threads` row. A send from
    the old thread whose consume snapshot is that text, and no longer the
    thread's stored draft, is refused (`assistant_draft_moved`, "Your
@@ -504,7 +545,7 @@ while its own handoff of the assistant runs.
    consumed the draft before the move is sent and nothing moves; any
    other send to a past thread goes through as on any thread, one whose
    snapshot another client's save replaced included.
-4. The old session is torn down as an archive tears down. What was queued
+3. The old session is torn down as an archive tears down. What was queued
    for it goes on: an answer, reminder or remote completion to its owner,
    which delivers it to the successor; a request not taken in to the
    successor's queue; every open worker prompt routed to the old thread,
@@ -513,23 +554,35 @@ while its own handoff of the assistant runs.
    answering it, the old token answering nothing, and a withdrawal or the
    user's answer acting on the new registration alone; a loop or watch wake, taken back before the queue is
    dropped, to the successor's queue, keeping the wake's row and a
-   watch's `last_output`. A request the old thread had read
+   watch's `last_output`. Any of these can reach the provider before the
+   person's message. A request the old thread had read
    and not answered settles `interrupted` with "The assistant moved to a
    new thread before it answered. Its previous thread is <id>; read it
    with thread_show to see what was done, or ask the assistant again by
    name." Running watch processes restart under the successor.
-5. The successor is opened with an app-written block (wake kind
-   `handoff`): its name and that the user replaced its previous thread
-   <id> with this one, what moved, the tokens and senders of the requests
-   step 4 interrupted, and to read the previous thread with `thread_show`
-   before acting on what it was doing, then tell the user in one short
-   paragraph what it picked up. The old thread's unlisted frame names the
-   successor (`handOffTo`); that marker moves the panes that showed
-   the old thread, and a hidden agent thread companion, to the successor.
-   Any other unlisted frame closes them. A client that missed the frame
-   moves them when a thread catalog answer names another current thread
-   for the assistant whose current thread they showed
-   (`reconcileThreadRows`); one opened on a past thread stays.
+4. The handoff block (`agenthome.HandOffMessage`, wake kind `handoff`)
+   says its name and that the user replaced its previous thread <id>
+   with this one, what moved, the tokens and senders of the requests
+   step 3 interrupted, and to read the previous thread with
+   `thread_show` before acting on what it was doing, then tell the user
+   in one short paragraph what it picked up. The person's first
+   message carries it: the provider receives the block between the
+   app's marks, the join separator, then the person's text
+   (`agentmeta.WithAppNote`), and the row records it
+   (`usermessage.Meta.handOffBlock`) so a rebuild from the row sends
+   the same; the row and the timeline show the person's text alone. A
+   first message the provider takes as a command (Claude's unguarded
+   command-shaped first word, a Codex `/review`) goes as typed, without
+   it. A session
+   loss's handoff queues the block as the thread's opening message
+   instead, saying the provider cleaned up the previous session.
+5. The old thread's unlisted frame names the successor (`handOffTo`);
+   that marker moves the panes that showed the old thread, and a hidden
+   agent thread companion, to the successor. Any other unlisted frame
+   closes them. A client that missed the frame moves them when a thread
+   catalog answer names another current thread for the assistant whose
+   current thread they showed (`reconcileThreadRows`); one opened on a
+   past thread stays.
 
 The old thread is then a past thread: it keeps its history, lists in
 its assistant's previous threads with the time it was superseded
@@ -546,12 +599,13 @@ source, which is the thread that computer's receipt recorded.
 
 **Deletion, archive and transfer.** Deleting an assistant's current
 thread deletes the assistant and everything that lives under it
-(ruling 39): its loops and watches, its past threads, its helpers and
-its home, and the threads it owns in projects with them, as any
+(ruling 39): its loops and watches, its past threads, its helpers, its
+next thread and its home, and the threads it owns in projects with them, as any
 thread's delete deletes its workers ("Owned workers"). Threads it
 spawned into projects with a sidebar row stay there as plain threads.
 The one confirm, always shown, names the home folder, counts the past
-threads, helpers and workers (`GetDeleteDependents`), and says they are
+threads, helpers and workers, names the new thread New Thread, Same
+Assistant opened (`GetDeleteDependents`), and says they are
 removed with the assistant. The thread delete owns the removal, so
 every path that deletes the thread (the sidebar, a delete the boot
 finishes) removes them: only `<configDir>/agents/<agent-id>` is
@@ -2523,7 +2577,7 @@ ticket keys.
 | 8 | MR lead migration | 2, 3b, 5, 6, 14 | An assistant created for the lead read the old lead thread with `thread_show`, keeps the lead's notes in its home, set its own loop and watches, and ran a week | The user |
 | 9 | Agent home contents | 5, 6 | A standing agent's sessions on Claude, claude-tui and Codex carry the same block whatever the home files hold; footers and wakes name a standing agent with its role line and tell a worker its questions go to its agent; `home_files` attaches files on spawn and send and is refused for a non-agent, an escaping path, a missing file and a total past 32 KiB; thread rows carry `standing_agent` and `spawned_by`. Home file delivery moved to slice 15 | `standing-agent-home-contents.spec.ts` on both mock providers (the session block, a worker's first message carrying `home_files`, the footer role line between an agent and an ordinary thread); app tests reading the claude-tui argv and append file, since no mock speaks claude-tui |
 | 10 | Agents segment | 3b, 9 | The Agents segment lists a thread's spawns and owed sends and asks with title, provider, state, elapsed and what blocks them, nested by spawn to four levels and across paired computers; settled rows linger 8 s and leave for Past, which counts them and pages them 8 and then 20 at a time and back to 8 on Show less, a click opens the target or the answer, Open in Agent Pane opens any row's thread beside and Show in Sidebar gives an owned worker its row; Stop cancels the request for the user with the caller's wake armed and brings a spawned thread to rest, here or on a paired computer, and Stop All does the same; incoming agent messages list until delivered and withdraw; Background's Stop All and the thread's own Stop leave the rows; the segment fits every rail density | `agents-tray.spec.ts` on both mock providers (rows, nesting, a blocked approval, settle and linger, click, per-row Stop cascade with the caller's user-cancelled wake and the nested wakes disarmed, Stop All, Background's Stop All and the thread's own Stop leaving the rows, an incoming row) and on the Claude mock (a rested worker's later runs); `agents-tray-past.spec.ts` on the Claude mock (Past, its paging and an ask in it, Open in Agent Pane on a past and an archived worker, Show in Sidebar, an assistant's helper) and on both mock providers (a failed read and its Retry, a worker's prompt routed to an ordinary spawner); `compact-agents-tray.spec.ts` on the Claude mock, the rows' layout being the same on both; the cascade across computers in `thread-tools-paired.spec.ts`; workers owned on another computer (no row, Show in Sidebar and Remove from Sidebar on their own computer, a window attached only to the spawner's, the waiting line, the wake, archive and delete with that computer stopped or older) in `thread-tools-paired.spec.ts`, `thread-tools-three-computers.spec.ts` and `assistants-toggle-paired.spec.ts`; screenshots of running, blocked, nested and settled rows and the digest, desktop and compact |
-| 14 | Assistant identity and creation | 9, 10, 13 | Standing agents are records (`agents`, `agent_past_threads`, v155); promotion and demotion are gone from the app, the bindings and the docs; New Assistant (desktop and compact, sidebar and project menu) creates the record, the home and a thread whose app-written opening starts the role discussion; the name is the title, unique per computer, a clash across paired computers shows `<name>-<computer>`; New Thread, Same Assistant moves loops, watches, reminders, requests and workers to the successor and opens it with the handoff block; app-written messages to a past thread reach the current one; `thread_search` `agents` and name addressing; `thread_new_assistant` for assistants only; Agents rows open in the `agent-thread` companion pane; a workflow pause can keep or end its members' sessions | `assistant-creation.spec.ts`, `assistant-handoff.spec.ts`, `assistant-companion.spec.ts` and their compact twins on both mock providers; the name clash and name addressing in `thread-tools-paired.spec.ts`; `thread_new_assistant` in `thread-tools.spec.ts`; regression on the standing-agent, agents-tray, thread-tools and upgrade-corpus specs; screenshots of the dialog, the opening discussion, the handoff and the companion pane, desktop and compact |
+| 14 | Assistant identity and creation | 9, 10, 13 | Standing agents are records (`agents`, `agent_past_threads`, v155); promotion and demotion are gone from the app, the bindings and the docs; New Assistant (desktop and compact, sidebar and project menu) creates the record, the home and a thread whose app-written opening starts the role discussion; the name is the title, unique per computer, a clash across paired computers shows `<name>-<computer>`; New Thread, Same Assistant opens a next thread on a new thread's defaults and, at the person's first send there, moves loops, watches, reminders, requests and workers to it, the handoff block riding with that message; app-written messages to a past thread reach the current one; `thread_search` `agents` and name addressing; `thread_new_assistant` for assistants only; Agents rows open in the `agent-thread` companion pane; a workflow pause can keep or end its members' sessions | `assistant-creation.spec.ts`, `assistant-handoff.spec.ts`, `assistant-companion.spec.ts` and their compact twins on both mock providers; the name clash and name addressing in `thread-tools-paired.spec.ts`; `thread_new_assistant` in `thread-tools.spec.ts`; regression on the standing-agent, agents-tray, thread-tools and upgrade-corpus specs; screenshots of the dialog, the opening discussion, the handoff and the companion pane, desktop and compact |
 | 15 | Memory and assistants above projects | 9, 14 | No built-in skills or Skills page; memory scopes, facts, the built index, a whole delivery per start and compaction with the write rules, what changed at each prompt, nothing cut past the size limit, and maintenance warnings for assistants only ([memory](memory.md)); shared memory and the provider memory settings on Claude, claude-tui and Codex; assistants with projects and no project of their own, running in their home, helpers under the assistant and project work under its row in the project, delete and project removal as ruled (rulings 37 to 40); the Assistants and Projects sidebar sections | Unit tests named in [memory](memory.md#verification); `standing-agent-home-contents.spec.ts`, the standing-agent sidebar and spawn-placement specs and the assistant specs on both mock providers, desktop and compact, except `assistants-toggle.spec.ts` and its compact twin, on the Claude mock (the setting is app state); screenshots of the Assistants section, an assistant's row in a project and the Projects checklist |
 
 Slices 1 and 3a start together, with the slice 4 spike beside them.

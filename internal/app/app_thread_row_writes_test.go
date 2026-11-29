@@ -19,7 +19,7 @@ import (
 // its write (a followed worktree move, a rename) has to survive.
 
 // storeWriteFrame matches a goroutine frame inside a store write.
-var storeWriteFrame = regexp.MustCompile(`agent-overflow/internal/store\.\(\*Store\)\.(Update|Upsert|Delete|Commit|Set|Rename|Mark|Create|Record|Clear|apply)`)
+var storeWriteFrame = regexp.MustCompile(`agent-overflow/internal/store\.\(\*Store\)\.(Update|Upsert|Delete|Commit|Set|Rename|Mark|Create|Record|Clear|HandOff|apply)`)
 
 // landWhileStoreWriteWaits holds SQLite's write lock with landSQL applied but
 // not committed, runs op, and commits once op waits inside a store write.
@@ -164,8 +164,15 @@ func TestAssistantHandOffKeepsARenameThatLandedAfterItsRead(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 	testAssistant(t, app, old.ID)
-	landWhileStoreWriteWaits(t, dbPath, "nextAssistantThread", func() error {
-		_, err := app.StartNextAssistantThread(t.Context(), old.ID)
+	next, err := app.StartNextAssistantThread(t.Context(), old.ID)
+	if err != nil {
+		t.Fatalf("StartNextAssistantThread: %v", err)
+	}
+	landWhileStoreWriteWaits(t, dbPath, "handOffToNextThread", func() error {
+		handOff, err := app.handOffToNextThread(t.Context(), next.ID)
+		if handOff != nil {
+			app.finishNextThreadHandOff(handOff)
+		}
 		return err
 	}, `UPDATE threads SET title = ? WHERE id = ?`, "Renamed meanwhile", old.ID)
 	stored, err := app.store.GetThread(old.ID)

@@ -113,6 +113,7 @@ var threadRowColumns = `id, COALESCE(project_id, ''),
     COALESCE((SELECT agent_id FROM agent_past_threads WHERE agent_past_threads.thread_id = threads.id), ''),
     (SELECT superseded_at FROM agent_past_threads WHERE agent_past_threads.thread_id = threads.id),
     COALESCE((SELECT agent_id FROM agent_helpers WHERE agent_helpers.thread_id = threads.id), ''),
+    COALESCE((SELECT id FROM agents AS next WHERE next.next_thread_id = threads.id), ''),
     COALESCE(` + spawnerOfSQL("threads.id") + `, ''), ` + spawnedByComputerSQL("threads.id") + `,
     attention_kind, attention_reason, attention_at,
     spawn_instructions, spawn_level,
@@ -265,7 +266,7 @@ func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 		&t.WorktreeSetupState, &t.ImportSource,
 		&t.CreatedByDevice, &t.Origin.Branch, &t.Origin.HeadCommit,
 		&hasActionableProposedPlan, &newestTurn, &hasFailedTurn, &isDraft, &t.OwnershipEpoch,
-		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
+		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.NextOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
 		&attentionKind, &attentionReason, &attentionAt,
 		&t.SpawnInstructions, &t.SpawnLevel, &askCopy, &ticketLink,
 	); err != nil {
@@ -346,7 +347,7 @@ func scanThreads(rows *sql.Rows, initialCap int, scanErrPrefix string) ([]Thread
 		&t.WorktreeSetupState, &t.ImportSource,
 		&t.CreatedByDevice, &t.Origin.Branch, &t.Origin.HeadCommit,
 		&hasActionableProposedPlan, &newestTurn, &hasFailedTurn, &isDraft, &t.OwnershipEpoch,
-		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
+		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.NextOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
 		&attentionKind, &attentionReason, &attentionAt,
 		&t.SpawnInstructions, &t.SpawnLevel, &askCopy, &ticketLink,
 	}
@@ -2188,7 +2189,8 @@ func listThreadsWithItemsQuery() string {
 // a fork being prepared, a terminal, or an
 // assistant's record naming it as its current thread, which a new assistant
 // or a handoff's successor holds before its opening message lands (its
-// delete goes through deleteAgentRecordTx), or a spawn relation: a thread
+// delete goes through deleteAgentRecordTx), or as its next thread, which
+// waits for the person's first send and is deleted with the assistant, or a spawn relation: a thread
 // an agent spawned is real from the write that names it as the spawn's
 // thread (its local spawn link, or the receipt of a paired computer's
 // spawn), and a thread that spawned or owns others is real for as long as
@@ -2203,6 +2205,7 @@ var threadRealClause = `(
 		    OR threads.mode = 'terminal'
 		    OR COALESCE(threads.worktree_path, '') <> ''
 		    OR EXISTS (SELECT 1 FROM agents WHERE agents.thread_id = threads.id)
+		    OR EXISTS (SELECT 1 FROM agents WHERE agents.next_thread_id = threads.id)
 		    OR EXISTS (SELECT 1 FROM timeline_items WHERE timeline_items.thread_id = threads.id)
 		    OR EXISTS (SELECT 1 FROM thread_draft_recoveries WHERE thread_id = threads.id)
 		    OR EXISTS (
