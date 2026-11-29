@@ -2,14 +2,15 @@
   import { isLocalEnter } from '../../utils/localEnter';
   import { untrack } from 'svelte';
   // The New Assistant dialog (docs/specs/standing-agents.md, "Sidebar"): a
-  // name, the projects it serves (one or more, or all), and Create. The
-  // backend creates the record, the home and the thread outside every
-  // project, and queues the opening message that starts the discussion of
-  // the assistant's role; a name in use is refused inline naming the
-  // assistant that holds it.
+  // name, the projects it serves (one or more, or all), the provider, model
+  // and effort its thread starts on (a new thread's defaults until changed),
+  // and Create. The backend creates the record, the home and the thread
+  // outside every project, and queues the opening message that starts the
+  // discussion of the assistant's role; a name in use is refused inline
+  // naming the assistant that holds it.
   import Modal from '../primitives/Modal.svelte';
   import Button from '../primitives/Button.svelte';
-  import { CreateAssistant } from '../../stores/bindings';
+  import { CreateAssistant, GetThreadDefaults } from '../../stores/bindings';
   import { closeNewAssistantDialog, getNewAssistantRequest, isNewAssistantOpening } from '../../stores/newAssistant.svelte';
   import { assistantsOn } from '../../stores/assistants.svelte';
   import { prependThreadReply } from '../../stores/threads.svelte';
@@ -24,6 +25,7 @@
   import type { Thread } from '../../types/models';
   import { userFacingError } from '../../utils/userFacingError';
   import AssistantProjectsPicker from './AssistantProjectsPicker.svelte';
+  import AssistantModelFields, { type AssistantModelChoice } from './AssistantModelFields.svelte';
 
   const INPUT_CLASS = 'min-w-0 flex-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-2 py-1.5 text-sm text-fg placeholder:text-fg-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
 
@@ -33,6 +35,13 @@
   let selected: string[] = $state([]);
   let submitting = $state(false);
   let error: string | null = $state(null);
+  let choice: AssistantModelChoice = $state({ provider: '', model: '', reasoningEffort: '' });
+  // The effort is sent only once the person picks one: the shown default is
+  // the backend's to apply, as for an empty composer.
+  let effortPicked = $state(false);
+  // Bumped by each read of defaults and by each choice the person makes, so
+  // a reply lands only while nothing has set the fields since it was asked.
+  let choiceVersion = 0;
 
   // The computer the assistant is made on: the project's it came from, or
   // the one selected when the dialog opened from the Assistants header.
@@ -45,6 +54,8 @@
   // No computer, no Create: `canCreate` already holds it off without a reason.
   let grant = $derived(backend === undefined ? 'granted' : scopeGrant('threads:autonomy', backend));
   let ungranted = $derived(grant !== 'granted');
+  // The fields may still be empty (defaults not read yet): the backend then
+  // takes a new thread's defaults itself.
   let canCreate = $derived(
     name.trim() !== '' && (all || selected.length > 0) && backend !== undefined && !ungranted && !submitting,
   );
@@ -60,8 +71,40 @@
       submitting = false;
       all = false;
       selected = current.projectId ? [current.projectId] : [];
+      choice = { provider: '', model: '', reasoningEffort: '' };
+      effortPicked = false;
+      void readDefaults('');
     });
   });
+
+  /**
+   * A new thread's provider, model and effort on the computer the assistant
+   * is made on, for `provider` and `model` (empty: the ones a new thread
+   * takes): the effort is the one a new thread on that model starts with.
+   */
+  async function readDefaults(provider: string, model = ''): Promise<void> {
+    const target = backend;
+    if (target === undefined) return;
+    const read = ++choiceVersion;
+    try {
+      const defaults = await withBackendTarget(target, () => GetThreadDefaults({
+        projectId: '', provider: provider || undefined, model: model || undefined, mode: 'chat',
+      }));
+      if (read !== choiceVersion) return;
+      choice = { provider: defaults.provider, model: defaults.model, reasoningEffort: defaults.reasoningEffort };
+    } catch (err) {
+      if (read !== choiceVersion) return;
+      console.error('Failed to read new thread defaults:', err);
+      error = userFacingError(err);
+    }
+  }
+
+  /** A choice the person made: it wins over a defaults reply still on its way. */
+  function choose(next: AssistantModelChoice): void {
+    choiceVersion++;
+    choice = next;
+    error = null;
+  }
 
   // Turning assistants off on the computer it creates on closes the
   // dialog; turning them on does not bring it back.
@@ -78,7 +121,10 @@
     if (!current || !canCreate) return;
     submitting = true;
     error = null;
-    const options = { name: name.trim(), projectIds: all ? [] : selected.slice(), allProjects: all };
+    const options = {
+      name: name.trim(), projectIds: all ? [] : selected.slice(), allProjects: all,
+      provider: choice.provider, model: choice.model, reasoningEffort: effortPicked ? choice.reasoningEffort : '',
+    };
     let thread: Thread;
     try {
       const target = requireEntityBackend(backend);
@@ -149,6 +195,16 @@
           />
         </div>
       </div>
+      {#if backend !== undefined}
+        <AssistantModelFields
+          {backend}
+          {choice}
+          disabled={submitting}
+          onProvider={(provider) => { choose({ provider, model: '', reasoningEffort: '' }); effortPicked = false; void readDefaults(provider); }}
+          onModel={(model) => { choose({ ...choice, model, reasoningEffort: '' }); effortPicked = false; void readDefaults(choice.provider, model); }}
+          onEffort={(reasoningEffort) => { choose({ ...choice, reasoningEffort }); effortPicked = true; }}
+        />
+      {/if}
       {#if error}
         <p
           role="alert"

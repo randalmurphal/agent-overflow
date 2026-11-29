@@ -47,6 +47,7 @@ import {
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  handOffAssistant,
   plainScenario,
   setScenario,
   threadToolsScenario,
@@ -680,7 +681,7 @@ test(`claude: archive and delete stop loops and watches, a handoff moves them, a
     // the long-running watch's process starts again under it. The
     // successor's session runs in the same home.
     await setScenario(harness, homes.handed, plainScenario({ name: `life-handed-${provider}`, provider, texts: ['Moved.'] }));
-    const successor = await harness.rpc<{ id: string }>('StartNextAssistantThread', threads.handed);
+    const successor = await handOffAssistant(harness, threads.handed);
     await awaitTurnCompleted(harness, successor.id);
     await expectGone(runs.handed);
     const handedRuns = await holdRun(homes.handed, 2);

@@ -68,7 +68,7 @@ func TestAJobFinishingAfterAHandOffReachesTheSuccessor(t *testing.T) {
 	t.Parallel()
 	a, old := remoteJobAssistant(t)
 	w := registeredRemoteWatch(t, a, old)
-	successor, err := a.nextAssistantThread(t.Context(), old.ID, false)
+	successor, err := a.handOffNowForTest(t.Context(), old.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestACompletionRacingAHandOffLandsOnce(t *testing.T) {
 		handed := make(chan string, 1)
 		a.remoteCompletionReadForTest = func(store.RemoteWatch) {
 			go func() {
-				next, err := a.nextAssistantThread(t.Context(), old.ID, false)
+				next, err := a.handOffNowForTest(t.Context(), old.ID)
 				if err != nil {
 					t.Errorf("run %d: hand off: %v", run, err)
 				}
@@ -129,7 +129,7 @@ func TestACompletionRacingAHandOffLandsOnce(t *testing.T) {
 func TestAJobLaunchedInTheSuccessorStillMatches(t *testing.T) {
 	t.Parallel()
 	a, old := remoteJobAssistant(t)
-	successor, err := a.nextAssistantThread(t.Context(), old.ID, false)
+	successor, err := a.handOffNowForTest(t.Context(), old.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestTheSuccessorOwnsAMovedJobsReceipts(t *testing.T) {
 	t.Parallel()
 	a, old := remoteJobAssistant(t)
 	w := registeredRemoteWatch(t, a, old)
-	successor, err := a.nextAssistantThread(t.Context(), old.ID, false)
+	successor, err := a.handOffNowForTest(t.Context(), old.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestAHandOffMovesTheComposerDraft(t *testing.T) {
 	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "half-typed note", []string{att.ID}, []TerminalChip{chip}, plan); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestAHandOffKeepsNoSendAfterItsComposerMove(t *testing.T) {
 	f.app.handOffCommittedForTest = func(old, _ string) {
 		keptAfterMove = f.app.assistantHandOffs.add(old, store.Item{ID: uuid.NewString(), ThreadID: old, Kind: "user_text", Role: "user", Summary: "late message"})
 	}
-	successor, err := f.app.nextAssistantThread(t.Context(), threadID, true)
+	successor, err := f.app.nextAssistantThread(t.Context(), threadID)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestSendsDuringAFailedReturnEndInTheNextSuccessor(t *testing.T) {
 
 	// New Thread, Same Assistant, which the failure told the person to
 	// use, takes the composer with the assistant.
-	next, err := f.app.StartNextAssistantThread(t.Context(), threadID)
+	next, err := f.app.handOffNowForTest(t.Context(), threadID)
 	if err != nil {
 		t.Fatalf("hand off: %v", err)
 	}

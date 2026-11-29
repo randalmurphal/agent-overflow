@@ -78,3 +78,10 @@ func isCommandNameByte(c byte) bool {
 func isASCIISpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 }
+
+// RoutesToCommand reports whether the CLI routes a user message with this
+// content to its command router instead of the model: a command-shaped
+// first word the send does not guard (guardOutboundSlashCommand).
+func RoutesToCommand(content string, guarded bool) bool {
+	return !guarded && startsWithCommandShapedWord(content)
+}

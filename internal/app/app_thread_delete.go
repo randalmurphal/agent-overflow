@@ -140,6 +140,10 @@ type DeleteDependents struct {
 	PastThreads int `json:"pastThreads"`
 	Helpers     int `json:"helpers"`
 	Workers     int `json:"workers"`
+	// NextThread is whether an assistant's next thread goes with it: the
+	// thread New Thread, Same Assistant opened, with whatever its composer
+	// holds.
+	NextThread bool `json:"nextThread"`
 	// RemoteWorkers is whether any of them spawned a thread on another
 	// computer, which the delete deletes there too: a worker there that
 	// still belongs to its spawner. A worker that computer last said has a
@@ -170,6 +174,8 @@ func (a *App) GetDeleteDependents(threadIDs []string) (DeleteDependents, error) 
 			dependents.Helpers++
 		case store.DeleteWorker:
 			dependents.Workers++
+		case store.DeleteNextThread:
+			dependents.NextThread = true
 		case store.DeleteNamed:
 		}
 	}

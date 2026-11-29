@@ -38,7 +38,7 @@ func TestACompletionAHandOffWithdrawsWakesTheWatcher(t *testing.T) {
 		t.Fatalf("completion rows before the handoff = %d, want 1", got)
 	}
 	remoteWatchesNudged(a)
-	successor, err := a.nextAssistantThread(t.Context(), old.ID, false)
+	successor, err := a.handOffNowForTest(t.Context(), old.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

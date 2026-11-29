@@ -15,13 +15,8 @@ import {
 } from './threadRowActions';
 import { applyThreadUpdated } from '../../stores/eventsThreadRows';
 import { buildPane, makeThread as makeBaseThread } from '../../../test/helpers/chat';
-import { getPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { createThreadPane } from '../../stores/thread.svelte';
-import { createComposerDraftStore } from '../../stores/composerDraft.svelte';
-import { resetComposerDraftSnapshotStateForTest } from '../../stores/composerDraftSnapshots';
-import { registerComposerDraft } from '../../stores/composerDraftRegistry.svelte';
+import { getPane } from '../../stores/panes.svelte';
 import { TransportError } from '../../transport/wsClient';
-import type { Draft } from '../../types/draft';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import {
   getThreadById,
@@ -478,8 +473,8 @@ describe('standing agent actions', () => {
     clearThreadsForTest();
   });
 
-  it("starts the assistant's next thread, shows it in the pane that asked, and reports a refusal", async () => {
-    const successor = makeBaseThread({ id: 'thread-2', title: 'Ops', agentId: 'agent-1' });
+  it("opens the assistant's next thread, shows it in the pane that asked, and reports a refusal", async () => {
+    const successor = makeBaseThread({ id: 'thread-2', title: 'Ops', nextOfAgentId: 'agent-1' });
     const next = setBindingMock('StartNextAssistantThread', async () => successor);
     const ctx = { ...makeCtx({ agentId: 'agent-1' }), isActive: true };
     await nextAssistantThreadAction(ctx);
@@ -494,8 +489,17 @@ describe('standing agent actions', () => {
     expect((ctx.reportError as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain('archived');
   });
 
-  it('keeps the successor row a frame brought during the handoff over the older reply', async () => {
-    const reply = makeBaseThread({ id: 'thread-2', title: 'Ops', agentId: 'agent-1' });
+  it("opens the next thread from a row the focused pane does not show", async () => {
+    const successor = makeBaseThread({ id: 'thread-2', title: 'Ops', nextOfAgentId: 'agent-1' });
+    setBindingMock('StartNextAssistantThread', async () => successor);
+    const ctx = makeCtx({ agentId: 'agent-1' });
+    expect(ctx.isActive).toBe(false);
+    await nextAssistantThreadAction(ctx);
+    expect(ctx.switchPane).toHaveBeenCalledWith(successor);
+  });
+
+  it('keeps the next thread row a frame brought during the call over the older reply', async () => {
+    const reply = makeBaseThread({ id: 'thread-2', title: 'Ops', nextOfAgentId: 'agent-1' });
     setBindingMock('StartNextAssistantThread', async () => {
       applyThreadUpdated({ action: 'listed', thread: { ...reply, title: 'Ops renamed meanwhile' } });
       return reply;
@@ -506,60 +510,11 @@ describe('standing agent actions', () => {
     expect((ctx.switchPane as ReturnType<typeof vi.fn>).mock.calls[0][0].title).toBe('Ops renamed meanwhile');
   });
 
-  it('saves the text typed just before New Thread, Same Assistant and holds the composer until the handoff ends', async () => {
-    resetComposerDraftSnapshotStateForTest();
-    const saved = new Map<string, Draft>();
-    const order: string[] = [];
-    setBindingMock('GetDraft', async (id: string) => saved.get(id) ?? { threadId: id, content: '', attachmentIds: [], terminalChips: [], sourceProposedPlan: null, updatedAt: 0 });
-    setBindingMock('ListAttachments', async () => []);
-    const save = setBindingMock('SaveDraft', async (id: string, content: string) => {
-      order.push(`save ${id} ${content}`);
-      saved.set(id, { threadId: id, content, attachmentIds: [], terminalChips: [], sourceProposedPlan: null, updatedAt: 0 });
-    });
-    const ctx = { ...makeCtx({ agentId: 'agent-1' }), isActive: true };
-    const pane = createThreadPane({ paneId: 'handoff-draft' });
-    pane.replaceThread(ctx.thread);
-    registerPaneForTest(pane.paneId, pane);
-    const draft = createComposerDraftStore({ debounceMs: 60_000 });
-    const dispose = registerComposerDraft(pane.paneId, draft);
-    try {
-      await draft.setThread('thread-1');
-      draft.setContent('half-typed note');
-      const waiting: (() => void)[] = [];
-      const next = setBindingMock('StartNextAssistantThread', async () => {
-        order.push(`hand off, composer held ${draft.moving}`);
-        await new Promise<void>((resolve) => { waiting.push(resolve); });
-        return makeBaseThread({ id: 'thread-2', title: 'Ops', agentId: 'agent-1' });
-      });
-      const first = nextAssistantThreadAction(ctx);
-      await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(1));
-      const second = nextAssistantThreadAction(ctx);
-      await settle();
-      expect(next).toHaveBeenCalledTimes(1);
-      for (const resolve of waiting.splice(0)) resolve();
-      await Promise.all([first, second]);
-      expect(order).toEqual(['save thread-1 half-typed note', 'hand off, composer held true']);
-      expect(draft.moving).toBe(false);
-      expect(draft.hasPendingSave).toBe(false);
-
-      // A save that fails stops the handoff, so the text is not left behind.
-      draft.setContent('newer note');
-      save.mockImplementation(async () => { throw new Error('disk full'); });
-      await nextAssistantThreadAction(ctx);
-      expect(next).toHaveBeenCalledTimes(1);
-      expect((ctx.reportError as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toBe('Disk full.');
-      expect(draft.moving).toBe(false);
-    } finally {
-      dispose();
-      await draft.setThread(null);
-    }
-  });
-
-  it('starts one handoff when a row with no pane showing it is clicked twice', async () => {
+  it('opens one next thread when a row is clicked twice', async () => {
     const waiting: (() => void)[] = [];
     const next = setBindingMock('StartNextAssistantThread', async () => {
       await new Promise<void>((resolve) => { waiting.push(resolve); });
-      return makeBaseThread({ id: 'thread-2', title: 'Ops', agentId: 'agent-1' });
+      return makeBaseThread({ id: 'thread-2', title: 'Ops', nextOfAgentId: 'agent-1' });
     });
     const ctx = makeCtx({ agentId: 'agent-1' });
     const first = nextAssistantThreadAction(ctx);
@@ -570,45 +525,6 @@ describe('standing agent actions', () => {
     for (const resolve of waiting.splice(0)) resolve();
     await Promise.all([first, second]);
     expect(ctx.reportError).not.toHaveBeenCalled();
-  });
-
-  it('starts one handoff when the successor\'s header is clicked after the frame moved the pane and before the call returned', async () => {
-    resetComposerDraftSnapshotStateForTest();
-    setBindingMock('GetDraft', async (id: string) => ({ threadId: id, content: '', attachmentIds: [], terminalChips: [], sourceProposedPlan: null, updatedAt: 0 }));
-    setBindingMock('ListAttachments', async () => []);
-    setBindingMock('SaveDraft', async () => {});
-    const ctx = { ...makeCtx({ agentId: 'agent-1' }), isActive: true };
-    const successor = makeBaseThread({ id: 'thread-2', title: 'Ops', agentId: 'agent-1' });
-    const pane = createThreadPane({ paneId: 'handoff-frame' });
-    pane.replaceThread(ctx.thread);
-    registerPaneForTest(pane.paneId, pane);
-    const draft = createComposerDraftStore({ debounceMs: 60_000 });
-    const dispose = registerComposerDraft(pane.paneId, draft);
-    try {
-      await draft.setThread('thread-1');
-      draft.setContent('half-typed note');
-      const waiting: (() => void)[] = [];
-      const next = setBindingMock('StartNextAssistantThread', async () => {
-        await new Promise<void>((resolve) => { waiting.push(resolve); });
-        return successor;
-      });
-      const first = nextAssistantThreadAction(ctx);
-      await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(1));
-      // The unlisted frame naming the successor moves the pane
-      // (moveAssistantPanes) before the call returns, which ends the
-      // composer's hold.
-      pane.replaceThread(successor);
-      await draft.setThread('thread-2');
-      expect(draft.moving).toBe(false);
-      const second = nextAssistantThreadAction({ ...makeCtx({ id: 'thread-2', agentId: 'agent-1' }), isActive: true });
-      await settle();
-      expect(next).toHaveBeenCalledTimes(1);
-      for (const resolve of waiting.splice(0)) resolve();
-      await Promise.all([first, second]);
-    } finally {
-      dispose();
-      await draft.setThread(null);
-    }
   });
 });
 

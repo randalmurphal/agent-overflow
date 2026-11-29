@@ -141,3 +141,13 @@ func threadName(title, id, computer string) string {
 func quoteName(name string) string {
 	return strconv.Quote(stringsx.ClipRunes(name, maxSenderName))
 }
+
+// WithAppNote is note, a message the app wrote to the model about the
+// person's message, followed by text, the note a joined member of its own
+// marked with the app's sender line; text alone when note is empty.
+func WithAppNote(note, text string) string {
+	if note == "" {
+		return text
+	}
+	return mark(note, "") + JoinSeparator + text
+}

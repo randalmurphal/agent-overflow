@@ -32,8 +32,7 @@ import {
   updateThreadPinState,
   updateThreadTitle,
 } from '../../stores/threads.svelte';
-import { closePanesShowingThread, panesShowingThread } from '../../stores/panes.svelte';
-import { getComposerDraftForPane } from '../../stores/composerDraftRegistry.svelte';
+import { closePanesShowingThread } from '../../stores/panes.svelte';
 import { threadRowFrameMark } from '../../stores/threadRowFrames';
 import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';
@@ -110,60 +109,30 @@ export async function renameThreadAction(
 
 /**
  * New Thread, Same Assistant (docs/specs/standing-agents.md, "Next thread").
- * The backend lists the new thread before it unlists the old one, and every
- * client moves the panes that showed the old thread on that frame; the
- * pane that asked is switched here too, so it does not wait on the frame.
- * One runs per assistant at a time: a click while it runs, on the old
- * thread or on the successor a frame already showed, does nothing.
+ * The backend opens the assistant's next thread, or returns the one it
+ * opened before, and the action's pane shows it. The assistant stays on
+ * its current thread until the person's first send there.
  */
 export async function nextAssistantThreadAction(ctx: ThreadActionCtx): Promise<void> {
   const assistant = ctx.thread.agentId || ctx.thread.id;
-  if (handOffsRunning.has(assistant)) return;
-  handOffsRunning.add(assistant);
-  const release = holdComposerForHandOff(ctx.thread.id);
+  if (opening.has(assistant)) return;
+  opening.add(assistant);
   try {
     if (isEmptyDraftCleanupPending(ctx.thread.id) && await settleEmptyDraftCleanup(ctx.thread.id)) return;
-    await saveComposerForHandOff(ctx.thread.id);
     const mark = threadRowFrameMark();
-    const successor = prependThreadReply((await StartNextAssistantThread(ctx.thread.id)) as Thread, mark);
-    if (ctx.isActive) await ctx.switchPane(successor);
+    const next = prependThreadReply((await StartNextAssistantThread(ctx.thread.id)) as Thread, mark);
+    // The person writes the next thread's first message: it opens where
+    // they asked for it, whatever that pane showed.
+    await ctx.switchPane(next);
   } catch (err) {
-    console.error('Failed to start the assistant\'s new thread:', err);
+    console.error('Failed to open the assistant\'s new thread:', err);
     ctx.reportError(userFacingError(err), err);
   } finally {
-    release();
-    handOffsRunning.delete(assistant);
+    opening.delete(assistant);
   }
 }
 
-const handOffsRunning = new Set<string>();
-
-function handOffComposer(threadId: string) {
-  for (const pane of panesShowingThread(threadId)) {
-    const draft = getComposerDraftForPane(pane.paneId);
-    if (draft?.persists && draft.threadId === threadId) return draft;
-  }
-  return undefined;
-}
-
-/**
- * The handoff moves the old thread's saved draft, so the composer showing
- * it is held inert until the handoff ends: nothing typed during it is left
- * behind.
- */
-function holdComposerForHandOff(threadId: string): () => void {
-  const draft = handOffComposer(threadId);
-  if (!draft || draft.moving) return () => {};
-  return draft.beginMove();
-}
-
-/** Text typed just before the click may not have reached its debounced save. */
-async function saveComposerForHandOff(threadId: string): Promise<void> {
-  const draft = handOffComposer(threadId);
-  if (!draft) return;
-  await draft.settleUploads();
-  await draft.prepareForSend();
-}
+const opening = new Set<string>();
 
 export async function archiveThreadAction(ctx: ThreadActionCtx): Promise<void> {
   try {

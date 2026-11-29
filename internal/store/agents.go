@@ -166,10 +166,10 @@ var ErrAssistantThreadNotInHome = errors.New("store: an assistant's thread lives
 var ErrAssistantThreadStays = errors.New("store: an assistant's current thread stays on its computer")
 
 // refuseAssistantMoveTx returns ErrAssistantThreadStays when threadID is an
-// assistant's current thread.
+// assistant's current thread or its next thread.
 func refuseAssistantMoveTx(tx *sql.Tx, threadID string) error {
 	var current bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE thread_id = ?)`, threadID).Scan(&current); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE thread_id = ?1 OR next_thread_id = ?1)`, threadID).Scan(&current); err != nil {
 		return fmt.Errorf("store: read whether %s is an assistant's current thread: %w", threadID, err)
 	}
 	if current {
@@ -211,6 +211,10 @@ func (s *Store) CreateStandingAgent(agent StandingAgent, projectIDs ...string) (
 	return nil
 }
 
+// ErrAssistantThreadArchived refuses an archived thread as an assistant's
+// current or next thread.
+var ErrAssistantThreadArchived = errors.New("This thread is archived. Use New Thread, Same Assistant again for a new one.")
+
 // errAssistantThreadTaken refuses, as an assistant's current thread, a
 // thread that is already an assistant's, current or past, or a helper.
 var errAssistantThreadTaken = errors.New("the thread is already an assistant's")
@@ -224,17 +228,24 @@ var errAssistantThreadTaken = errors.New("the thread is already an assistant's")
 // checkAssistantName returns it.
 func requireAssistantThreadTx(tx *sql.Tx, agent StandingAgent, threadID, name string) error {
 	action := fmt.Sprintf("store: thread %s as the current thread of assistant %s", threadID, agent.ID)
-	var taken, inHome bool
+	var taken, inHome, archived bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE thread_id = threads.id)
 		OR EXISTS(SELECT 1 FROM agent_past_threads WHERE thread_id = threads.id)
 		OR EXISTS(SELECT 1 FROM agent_helpers WHERE thread_id = threads.id),
 		project_id IS NULL AND workspace_path = ?2 AND group_id IS NULL
-		AND COALESCE(worktree_path, '') = '' AND COALESCE(branch, '') = ''
-		FROM threads WHERE id = ?1`, threadID, agent.Home).Scan(&taken, &inHome); err != nil {
+		AND COALESCE(worktree_path, '') = '' AND COALESCE(branch, '') = '',
+		archived
+		FROM threads WHERE id = ?1`, threadID, agent.Home).Scan(&taken, &inHome, &archived); err != nil {
 		return fmt.Errorf("%s: read the thread: %w", action, err)
 	}
 	if taken {
 		return fmt.Errorf("%s: %w", action, errAssistantThreadTaken)
+	}
+	if archived {
+		return ErrAssistantThreadArchived
+	}
+	if err := checkThreadNotDeleting(tx, threadID); err != nil {
+		return err
 	}
 	if err := checkAssistantName(tx, name, agent.ID); err != nil {
 		return err

@@ -53,8 +53,10 @@
   let addForThread: string | null = null;
   let addFor = $state<Project | null>(null);
 
+  // An assistant's new thread stays in its home on this computer (the
+  // backend refuses the move): the assistant moves to it there.
   let isLocked = $derived(
-    !pane.thread || (!pane.hasDraftPlaceholder && pane.thread.isDraft !== true),
+    !pane.thread || Boolean(pane.thread.nextOfAgentId) || (!pane.hasDraftPlaceholder && pane.thread.isDraft !== true),
   );
 
   let backends = $derived(getAttachedBackends());
@@ -67,7 +69,7 @@
     const entry = attachedBackendEntry(activeKey);
     return entry ? backendDisplayName(entry) : 'Computer';
   });
-  let canTransfer = $derived(Boolean(pane.thread && isLocked && canOfferConversationTransfer(pane.thread) && scopeGrant('threads:operate', activeKey) === 'granted'));
+  let canTransfer = $derived(Boolean(pane.thread && !pane.thread.nextOfAgentId && isLocked && canOfferConversationTransfer(pane.thread) && scopeGrant('threads:operate', activeKey) === 'granted'));
   let selectable = $derived(!isLocked || canTransfer);
   // Read by a host that draws its own trigger (the compact chat header's
   // facts line): the label, and whether a tap does anything.

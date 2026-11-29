@@ -286,9 +286,11 @@ func (a *App) StartTerminal(ctx context.Context, opts StartTerminalOptions) (sto
 const threadDefaultsTimeout = 5 * time.Second
 
 // GetThreadDefaults returns the values CreateThread would have seeded
-// for a fresh thread in the given project. Used by the frontend's draft
-// placeholder flow so "+ New" surfaces a populated toolbar (model name,
-// effort) and a real branch label before the row exists. Mode is
+// for a fresh thread in the given project, or outside every project when
+// ProjectID is empty (New Assistant's provider, model and effort). Used by
+// the frontend's draft placeholder flow so "+ New" surfaces a populated
+// toolbar (model name, effort) and a real branch label before the row
+// exists. Mode is
 // accepted only for symmetry with CreateThread — defaults don't vary by
 // mode today, but accepting it keeps the wire shape stable if that
 // changes.

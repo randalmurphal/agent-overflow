@@ -50,18 +50,24 @@ func assistantSendIDKind(sendID string) string {
 // assistant's current thread here.
 var errNotAssistantThread = errors.New("this thread is not an assistant's current thread on this computer")
 
-// CreateAssistantOptions is New Assistant's dialog: the name and the
-// projects the assistant serves, one or more, or all of them.
+// CreateAssistantOptions is New Assistant's dialog: the name, the projects
+// the assistant serves, one or more, or all of them, and the provider,
+// model and effort its thread starts on, each empty for a new thread's
+// default.
 type CreateAssistantOptions struct {
-	Name        string   `json:"name"`
-	ProjectIDs  []string `json:"projectIds"`
-	AllProjects bool     `json:"allProjects,omitempty"`
+	Name            string   `json:"name"`
+	ProjectIDs      []string `json:"projectIds"`
+	AllProjects     bool     `json:"allProjects,omitempty"`
+	Provider        string   `json:"provider,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	ReasoningEffort string   `json:"reasoningEffort,omitempty"`
 }
 
 // CreateAssistant creates an assistant: its thread, titled with its name,
-// outside every project with its home as the workspace, its record with the
-// projects it serves and its home, and queues the opening message that
-// starts the discussion of its role. A name another assistant here holds,
+// outside every project with its home as the workspace, on the provider,
+// model and effort the dialog chose, its record with the projects it serves
+// and its home, and queues the opening message that starts the discussion
+// of its role. A name another assistant here holds,
 // and an empty or unknown choice of projects, are refused before anything
 // is created.
 //
@@ -70,6 +76,9 @@ type CreateAssistantOptions struct {
 func (a *App) CreateAssistant(ctx context.Context, opts CreateAssistantOptions) (store.Thread, error) {
 	thread, agent, err := a.createAssistant(ctx, assistantSpec{
 		name:     opts.Name,
+		provider: opts.Provider,
+		model:    opts.Model,
+		effort:   opts.ReasoningEffort,
 		projects: assistantProjects{all: opts.AllProjects, ids: opts.ProjectIDs},
 	})
 	if err != nil {

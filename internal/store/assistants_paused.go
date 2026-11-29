@@ -20,10 +20,11 @@ import (
 // settleThreadReminder).
 
 // threadUnderAssistantSQL is true for a thread that lives under an
-// assistant: its current thread, one of its past threads or one of its
-// helpers. column names the thread id in the enclosing query.
+// assistant: its current thread, its next thread, one of its past threads
+// or one of its helpers. column names the thread id in the enclosing query.
 func threadUnderAssistantSQL(column string) string {
 	return strings.NewReplacer("{t}", column).Replace(`(EXISTS (SELECT 1 FROM agents WHERE agents.thread_id = {t})
+		OR EXISTS (SELECT 1 FROM agents WHERE agents.next_thread_id = {t})
 		OR EXISTS (SELECT 1 FROM agent_past_threads WHERE agent_past_threads.thread_id = {t})
 		OR EXISTS (SELECT 1 FROM agent_helpers WHERE agent_helpers.thread_id = {t}))`)
 }

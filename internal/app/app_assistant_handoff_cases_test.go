@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -86,8 +85,9 @@ func sentContaining(t *testing.T, stdinLog, needle string) []string {
 }
 
 // A request an assistant's thread had read and not
-// answered settles interrupted naming the old thread, and the successor's
-// opening block lists its token and sender.
+// answered settles interrupted naming the old thread, and the block the
+// person's first message in the successor carries lists its token and
+// sender.
 func TestHandOffInterruptsAReadRequest(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
@@ -101,15 +101,12 @@ func TestHandOffInterruptsAReadRequest(t *testing.T) {
 		row, found, err := f.app.store.GetThreadRequestReceipt(ack.Token)
 		return err == nil && found && row.State == store.ThreadReceiptRunning && row.TurnID != ""
 	})
-	successor, err := f.app.StartNextAssistantThread(t.Context(), target.ID)
-	if err != nil {
-		t.Fatalf("StartNextAssistantThread: %v", err)
-	}
+	firstSendForTest(t, f.app, target.ID, "Carry on.")
 	receipt := f.receipt(t, ack.Token)
 	if receipt.State != store.ThreadReceiptInterrupted || receipt.Cause != threadtools.CauseHandedOff || receipt.CauseArg != target.ID {
 		t.Fatalf("receipt = %s %q %q, want interrupted by the handoff, naming %s", receipt.State, receipt.Cause, receipt.CauseArg, target.ID)
 	}
-	opening := awaitQueuedOrSent(t, f.app, successor.ID, assistantSendID(string(agentmeta.ReportHandOff), target.ID), stdinLog, "replaced your previous thread "+target.ID, 0)
+	opening := handOffWire(t, stdinLog, target.ID, "Carry on.")
 	if !strings.Contains(opening, "token "+ack.Token) || !strings.Contains(opening, f.caller.ID) {
 		t.Fatalf("handoff block does not list the interrupted request:\n%s", opening)
 	}
@@ -123,7 +120,7 @@ func TestLateWorkerAnswerReachesTheSuccessor(t *testing.T) {
 	stdinLog := f.mockClaudeHoldingTheTurnRecording(t, "working")
 	f.assistantCaller(t)
 	ack := f.runningRequest(t, "build it")
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}
@@ -162,7 +159,7 @@ func TestHandOffMovesAnUnreadRequest(t *testing.T) {
 	}
 	awaitQueuedOrSent(t, f.app, target.ID, threadRequestSendID(ack.Token), stdinLog, "unread please", 0)
 	sentBefore := len(sentContaining(t, stdinLog, "unread please"))
-	successor, err := f.app.StartNextAssistantThread(t.Context(), target.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), target.ID)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}
@@ -189,7 +186,7 @@ func TestConcurrentHandOffsLeaveOneSuccessor(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, results[i] = f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+			_, results[i] = f.app.handOffNowForTest(t.Context(), f.caller.ID)
 		}()
 	}
 	wg.Wait()
@@ -210,7 +207,7 @@ func TestConcurrentHandOffsLeaveOneSuccessor(t *testing.T) {
 		t.Fatalf("unarchived threads titled with the name = %v, want one", named)
 	}
 	// And a second handoff in a row moves it again.
-	next, err := f.app.StartNextAssistantThread(t.Context(), named[0])
+	next, err := f.app.handOffNowForTest(t.Context(), named[0])
 	if err != nil {
 		t.Fatalf("second handoff in a row: %v", err)
 	}
@@ -219,8 +216,8 @@ func TestConcurrentHandOffsLeaveOneSuccessor(t *testing.T) {
 	}
 }
 
-// A handoff while a turn runs ends that session and the
-// successor starts.
+// A first send in the next thread while a turn runs in the current one
+// ends that session, and the successor's starts for the send.
 func TestHandOffWhileATurnRuns(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
@@ -233,10 +230,7 @@ func TestHandOffWhileATurnRuns(t *testing.T) {
 		_, live := f.app.sessionManager().get(f.caller.ID)
 		return live
 	})
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
-	if err != nil {
-		t.Fatalf("StartNextAssistantThread: %v", err)
-	}
+	successor := firstSendForTest(t, f.app, f.caller.ID, "Carry on.")
 	if _, live := f.app.sessionManager().get(f.caller.ID); live {
 		t.Fatal("the old thread's session survived the handoff")
 	}
@@ -267,7 +261,7 @@ func TestHandOffMovesALoopWakeTheOldSessionHadNotTakenIn(t *testing.T) {
 	}
 	waitUntil(t, 20*time.Second, func() bool { return len(sentContaining(t, stdinLog, "board fired")) == 1 })
 
-	successor, err := f.app.StartNextAssistantThread(t.Context(), target.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), target.ID)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}

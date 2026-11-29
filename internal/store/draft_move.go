@@ -10,6 +10,10 @@ import (
 
 var ErrNotUnsentDraft = errors.New("Only an unsent draft can change projects.")
 
+// ErrAssistantNextThread refuses a move of an assistant's next thread: it
+// lives in the assistant's home, and the assistant moves to it there.
+var ErrAssistantNextThread = errors.New("This is an assistant's new thread; it stays in the assistant's home on this computer.")
+
 // The transfer journal carries this private snapshot until destination
 // activation. Consuming it and marking completion share the durable transaction.
 func consumeTransferredDraft(tx *sql.Tx, transfer ThreadTransfer) error {
@@ -195,16 +199,19 @@ func (s *Store) CheckUnsentDraft(threadID string) error {
 }
 
 func checkUnsentDraft(q sqlQueryer, threadID string) error {
-	var eligible bool
-	err := q.QueryRow(`SELECT mode IN ('chat','plan')
+	var eligible, next bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM agents WHERE next_thread_id = threads.id), mode IN ('chat','plan')
 		AND COALESCE(session_ref,'') = '' AND COALESCE(pending_fork_session_ref,'') = ''
 		AND NOT EXISTS (SELECT 1 FROM timeline_items WHERE thread_id = threads.id)
 		AND NOT EXISTS (SELECT 1 FROM turns WHERE thread_id = threads.id)
 		AND NOT EXISTS (SELECT 1 FROM flush_queue_items WHERE thread_id = threads.id)
 		AND NOT EXISTS (SELECT 1 FROM thread_draft_recoveries WHERE thread_id = threads.id)
-		FROM threads WHERE id = ?`, threadID).Scan(&eligible)
+		FROM threads WHERE id = ?`, threadID).Scan(&next, &eligible)
 	if err != nil {
 		return fmt.Errorf("check draft: %w", err)
+	}
+	if next {
+		return ErrAssistantNextThread
 	}
 	if !eligible {
 		return ErrNotUnsentDraft

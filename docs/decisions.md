@@ -331,8 +331,14 @@ Mechanism in
 - Assistants (standing agents) are records with a name, a home and one
   current thread, created by New Assistant or an assistant's
   `thread_new_assistant` and never promoted; promotion and demotion are
-  gone. New Thread, Same Assistant carries loops, watches, reminders,
-  requests and workers to the successor. The name is the current
+  gone. New Assistant picks the provider, model and effort in its
+  dialog, seeded with a new thread's defaults. New Thread, Same
+  Assistant opens an ordinary new thread on a new thread's defaults,
+  where the person picks the model and types the first message; the
+  assistant moves there at that first send and carries loops, watches,
+  reminders, requests and workers to it, and the handoff block rides
+  with that message to the provider only, never shown (ruling
+  2026-11-28). The name is the current
   thread's title, unique per computer case-insensitively; a clash
   across paired computers shows `<name>-<computer>`, display only.
   Deleting the current thread deletes the assistant and its home, after

@@ -305,7 +305,7 @@ func TestDeletingAnAssistantDeletesWhatLivesUnderIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), agent.ThreadID)
+	successor, err := f.app.handOffNowForTest(t.Context(), agent.ThreadID)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}

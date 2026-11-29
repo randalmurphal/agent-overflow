@@ -98,6 +98,9 @@ func retireToHolderTx(tx *sql.Tx, id string) (bool, error) {
 	if _, err := tx.Exec(`UPDATE threads SET forked_from_thread_id = NULL WHERE forked_from_thread_id = ?`, id); err != nil {
 		return false, fmt.Errorf("store: clear the forked_from_thread_id links to retired thread %s: %w", id, err)
 	}
+	if _, err := tx.Exec(`UPDATE agents SET next_thread_id = NULL WHERE next_thread_id = ?`, id); err != nil {
+		return false, fmt.Errorf("store: clear the assistant next thread link to retired thread %s: %w", id, err)
+	}
 	result, err := tx.Exec(`UPDATE threads
 		    SET mode = ?, deleting = 0, delete_claim = '', project_id = NULL, workspace_path = '', worktree_path = NULL,
 		        branch = NULL, session_ref = NULL, pending_fork_session_ref = NULL,

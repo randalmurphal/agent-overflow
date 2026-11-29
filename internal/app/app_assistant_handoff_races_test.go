@@ -86,11 +86,11 @@ func TestAJobOverAPairedDestinationFollowsTwoHandOffs(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-started
-	b, err := source.nextAssistantThread(ctx, a.ID, false)
+	b, err := source.handOffNowForTest(ctx, a.ID)
 	if err != nil {
 		t.Fatalf("first handoff: %v", err)
 	}
-	c, err := source.nextAssistantThread(ctx, b.ID, false)
+	c, err := source.handOffNowForTest(ctx, b.ID)
 	if err != nil {
 		t.Fatalf("second handoff: %v", err)
 	}
@@ -155,10 +155,10 @@ func TestAJobOverAPairedDestinationFollowsTwoHandOffs(t *testing.T) {
 	}
 }
 
-// A second New Thread, Same Assistant while the first still runs is
-// refused, from the old thread or from the successor the first already
-// committed, so the assistant gets one new thread; the next one after it
-// ends runs.
+// A second handoff while the first still runs is refused: from the old
+// thread, which is no longer current, and from the successor the first
+// already committed, whose own next thread opens but does not take the
+// assistant until the first ends.
 func TestASecondHandOffWhileOneRunsIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
@@ -169,11 +169,11 @@ func TestASecondHandOffWhileOneRunsIsRefused(t *testing.T) {
 	var tried atomic.Bool
 	f.app.handOffCommittedForTest = func(old, successor string) {
 		if tried.CompareAndSwap(false, true) {
-			_, fromOld = f.app.StartNextAssistantThread(t.Context(), old)
-			_, fromSuccessor = f.app.StartNextAssistantThread(t.Context(), successor)
+			_, fromOld = f.app.handOffNowForTest(t.Context(), old)
+			_, fromSuccessor = f.app.handOffNowForTest(t.Context(), successor)
 		}
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}
@@ -184,12 +184,16 @@ func TestASecondHandOffWhileOneRunsIsRefused(t *testing.T) {
 	if fromOld == nil {
 		t.Fatal("second handoff from the old thread succeeded")
 	}
-	if made := threadCount(t, f.app) - before; made != 1 {
-		t.Fatalf("the handoffs made %d threads, want the one successor", made)
+	next, err := f.app.store.AssistantNextThread(successor.ID)
+	if err != nil || next == "" {
+		t.Fatalf("the successor's next thread = %q, %v, want the one the refused handoff opened", next, err)
+	}
+	if made := threadCount(t, f.app) - before; made != 2 {
+		t.Fatalf("the handoffs made %d threads, want the successor and its next thread", made)
 	}
 	f.app.handOffCommittedForTest = nil
-	if _, err := f.app.StartNextAssistantThread(t.Context(), successor.ID); err != nil {
-		t.Fatalf("handoff after the first ended: %v", err)
+	if third, err := f.app.handOffNowForTest(t.Context(), successor.ID); err != nil || third.ID != next {
+		t.Fatalf("handoff after the first ended = %q, %v, want it to the next thread %s", third.ID, err, next)
 	}
 }
 
@@ -201,7 +205,7 @@ func TestAHandOffIsRefusedWhileASessionLossHandOffRuns(t *testing.T) {
 	before := threadCount(t, f.app)
 	var manual error
 	release := holdSessionLossHandOff(t, f.app, func() {
-		_, manual = f.app.StartNextAssistantThread(t.Context(), threadID)
+		_, manual = f.app.handOffNowForTest(t.Context(), threadID)
 	})
 	sendFindingTheSessionGone(t, f.app, threadID, "first message")
 	release()
@@ -210,8 +214,9 @@ func TestAHandOffIsRefusedWhileASessionLossHandOffRuns(t *testing.T) {
 	if code, _, _ := errorsx.PublicDetails(manual); code != transport.ErrCodeAssistantHandOffRunning {
 		t.Fatalf("handoff during the session-loss one = %v, want %s", manual, transport.ErrCodeAssistantHandOffRunning)
 	}
-	if made := threadCount(t, f.app) - before; made != 1 {
-		t.Fatalf("the handoffs made %d threads, want the one successor", made)
+	// The refused handoff's next thread waits for the person's send.
+	if made := threadCount(t, f.app) - before; made != 2 {
+		t.Fatalf("the handoffs made %d threads, want the successor and the next thread", made)
 	}
 }
 
@@ -250,7 +255,7 @@ func TestAHandOffKeepsARenameMadeWhileItRuns(t *testing.T) {
 			testAssistant(t, f.app, rival.ID)
 		}
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if hookErr != nil {
 		t.Fatalf("rename and rival during the handoff: %v", hookErr)
 	}
@@ -274,8 +279,9 @@ func TestAHandOffKeepsARenameMadeWhileItRuns(t *testing.T) {
 	}
 }
 
-// An archive while New Thread, Same Assistant creates the successor refuses
-// the handoff at its transaction: the record stays and the successor goes.
+// An archive while the person's first send hands the assistant off to its
+// next thread refuses the handoff at its transaction: the record stays, and
+// so does the next thread.
 func TestAHandOffOfAnAssistantArchivedWhileItRunsIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
@@ -289,17 +295,18 @@ func TestAHandOffOfAnAssistantArchivedWhileItRunsIsRefused(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if _, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID); !errors.Is(err, store.ErrAssistantArchived) {
+	if _, err := f.app.handOffNowForTest(t.Context(), f.caller.ID); !errors.Is(err, store.ErrAssistantArchived) {
 		t.Fatalf("handoff of an assistant archived meanwhile = %v, want ErrAssistantArchived", err)
 	}
 	if _, found, err := f.app.store.GetStandingAgent(f.caller.ID); err != nil || !found {
 		t.Fatalf("the record after the refusal = %v %v, want it on the old thread", found, err)
 	}
-	if _, err := f.app.store.GetThread(made); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("the refused successor %q = %v, want it deleted", made, err)
+	// The next thread stays the person's, with what they typed there.
+	if kept, err := f.app.store.GetThread(made); err != nil || kept.NextOfAgentID == "" {
+		t.Fatalf("the refused next thread %q = %+v, %v, want it kept as the assistant's next thread", made, kept, err)
 	}
-	if got := threadCount(t, f.app); got != before {
-		t.Fatalf("threads = %d, want %d", got, before)
+	if got := threadCount(t, f.app); got != before+1 {
+		t.Fatalf("threads = %d, want %d and the next thread", got, before)
 	}
 }
 
@@ -314,7 +321,7 @@ func TestAFailedDraftMoveLeavesTheDraftInPlace(t *testing.T) {
 	if _, err := f.app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: f.caller.ID, Content: "half-typed note", Attachments: `["no-such-attachment"]`, TerminalChips: "[]", UpdatedAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}
@@ -347,7 +354,7 @@ func TestADraftMoveWhoseClearFailsMovesNothing(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER refuse_draft_clear BEFORE DELETE ON thread_drafts WHEN OLD.thread_id = '` + f.caller.ID + `' BEGIN SELECT RAISE(ABORT, 'clear refused'); END`); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}
@@ -410,7 +417,7 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		if run%2 == 1 {
 			time.Sleep(time.Duration(run) * 200 * time.Microsecond)
 		}
-		successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+		successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 		<-done
 		if err != nil {
 			t.Fatalf("run %d: handoff: %v", run, err)
@@ -553,7 +560,7 @@ func TestAQueuedSendOfAMovedDraftIsRefused(t *testing.T) {
 	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "typed note", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}
@@ -585,7 +592,7 @@ func TestASendFromAPastThreadAfterAnotherClientsSaveIsSent(t *testing.T) {
 	if err := f.app.SaveDraft(t.Context(), f.caller.ID, "moved note", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,15 +660,13 @@ func TestASessionLossDuringAManualHandOffIsCarriedOnce(t *testing.T) {
 	for run := range 5 {
 		f, threadID, _ := lostSessionAssistant(t)
 		before := threadCount(t, f.app)
-		agentID := assistantIDOf(t, f.app, threadID)
-		// The manual handoff holds the assistant, as StartNextAssistantThread
-		// does before nextAssistantThread takes the action lock.
-		if !f.app.assistantHandOffs.begin(agentID, threadID) {
-			t.Fatal("begin")
+		// The send lands while the handoff holds the assistant, before it
+		// takes the old thread's action lock.
+		var sendErr error
+		f.app.handOffSuccessorMadeForTest = func(old, _ string) {
+			_, sendErr = f.app.SendMessageWithOptions(t.Context(), old, "lost-session message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "lost-session message"}})
 		}
-		_, sendErr := f.app.SendMessageWithOptions(t.Context(), threadID, "lost-session message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "lost-session message"}})
-		successor, err := f.app.nextAssistantThread(t.Context(), threadID, false)
-		f.app.endAssistantHandOff(agentID, threadID)
+		successor, err := f.app.handOffNowForTest(t.Context(), threadID)
 		if err != nil {
 			t.Fatalf("run %d: manual handoff: %v", run, err)
 		}
@@ -713,7 +718,7 @@ func handedOffDraft(t *testing.T, content string, attachments int) (f *requestFi
 			t.Fatal(err)
 		}
 	}
-	next, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
+	next, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

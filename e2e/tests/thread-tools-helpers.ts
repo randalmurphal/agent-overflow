@@ -469,6 +469,20 @@ export interface ThreadRow {
   reasoningEffort: string;
   forkedFromThreadId?: string;
   placement: string;
+  /** Set on the next thread New Thread, Same Assistant opened, until its first send. */
+  nextOfAgentId?: string;
+}
+
+/**
+ * New Thread, Same Assistant run to its end through the backend: it opens
+ * the assistant's next thread and sends `text` there, the person's first
+ * send, which moves the assistant to it (docs/specs/standing-agents.md,
+ * "Next thread"). Returns the next thread.
+ */
+export async function handOffAssistant(harness: HarnessApp, threadId: string, text = 'Carry on.'): Promise<{ id: string }> {
+  const next = await harness.rpc<{ id: string }>('StartNextAssistantThread', threadId);
+  await harness.send(next.id, text);
+  return next;
 }
 
 /** Every non-archived thread row the backend holds, drafts included. */

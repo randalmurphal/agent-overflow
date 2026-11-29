@@ -360,11 +360,18 @@ const agentSendIDRoot = "agent-send:"
 // send, quoted as data and capped, and a thread with no live session starts
 // one. It returns once the message is queued, not once a session is up.
 // A full-access thread takes it only from a session holding threads:autonomy.
+// A message for an assistant's next thread goes to its current thread,
+// which is the thread every check here is made on.
 //
 //ao:scope threads:operate
 func (a *App) SendExternalThreadMessage(ctx context.Context, threadID, text string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("the message is empty")
+	}
+	if agent, found, err := a.store.AssistantOfNextThread(threadID); err != nil {
+		return "", err
+	} else if found {
+		threadID = agent.ThreadID
 	}
 	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return "", err

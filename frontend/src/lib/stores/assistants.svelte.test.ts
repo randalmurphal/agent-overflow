@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { assistantDisplayName, sameAssistantName } from './assistants.svelte';
+import { assistantDeleteSentence, assistantDisplayName, sameAssistantName } from './assistants.svelte';
 import nameFolds from '../../../../internal/store/testdata/assistant_name_folds.json';
 import { replaceAllThreads } from './threads.svelte';
 import { noteThread } from '../transport/entityIndex';
@@ -51,5 +51,16 @@ describe('assistantDisplayName', () => {
 describe('sameAssistantName folds as the store does', () => {
   it.each(nameFolds)('$a and $b are the same name: $same', ({ a, b, same }) => {
     expect(sameAssistantName(a, b)).toBe(same);
+  });
+});
+
+// The delete confirmation names what goes with an assistant, its new thread
+// from New Thread, Same Assistant included.
+describe('assistantDeleteSentence', () => {
+  it('names the new thread with the rest', () => {
+    expect(assistantDeleteSentence('Ops', '/home/ops', { pastThreads: 2, helpers: 0, workers: 0, nextThread: true, remoteWorkers: false }))
+      .toBe('The assistant "Ops" is deleted too, with its 2 past threads and new thread, and its home folder /home/ops is removed with everything in it.');
+    expect(assistantDeleteSentence('Ops', '/home/ops', { pastThreads: 0, helpers: 0, workers: 0, nextThread: false, remoteWorkers: false }))
+      .toBe('The assistant "Ops" is deleted too, and its home folder /home/ops is removed with everything in it.');
   });
 });
