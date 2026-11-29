@@ -2,7 +2,8 @@
   // One column of the Board screen: its name, count and estimate sum, and
   // its cards, virtualized so only the cards near the viewport are mounted.
   // A column the computer holds more of asks for its next page as the
-  // reader nears the end of the rows held (`onNearEnd`); while Only mine or
+  // reader nears the end of the rows held, or is past it among the places
+  // of the cards still to read (`onNearEnd`); while Only mine or
   // Search filters it, the rest is read whole (the pane asks) and the
   // header says how much is loaded. It says it is loading only while one
   // of its pages is being read (`paging`), and that a read failed until
@@ -93,7 +94,17 @@
   }: Props = $props();
 
   const estimate: RowEstimate = { at: () => CARD_ESTIMATE_PX, isExact: () => false };
-  const getKey = (row: RowView) => row.card.id;
+
+  // The list: the cards, then a place for each card of the column still
+  // to read, so the column is as long as it is and a jump to its end
+  // lands there. A place is keyed by its position, so those past a page
+  // that arrives stay where they are. There are none under a filter
+  // (how many cards pass it is not known before they are read), after a
+  // failed read, or where the column's total is not known.
+  type Item = RowView | { readonly place: number };
+  const places = $derived(column.moreFrom !== null && !filtered && !failed && column.total ? Math.max(0, column.total.rows - column.counted) : 0);
+  const items = $derived<readonly Item[]>(places === 0 ? rows : [...rows, ...Array.from({ length: places }, (_, i) => ({ place: rows.length + i }))]);
+  const getKey = (item: Item) => ('card' in item ? item.card.id : `place:${item.place}`);
 
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
@@ -206,7 +217,7 @@
     {#if rows.length > 0}
       <LongListVirtualizer
         bind:this={listRef}
-        data={rows}
+        data={items}
         {getKey}
         scrollRef={scrollEl}
         {estimate}
@@ -214,7 +225,8 @@
         {applyScrollTarget}
         onscroll={check}
       >
-        {#snippet children(row: RowView)}
+        {#snippet children(row: Item)}
+          {#if 'card' in row}
           <BoardCard
             {row}
             mark={markGroup(regroups, row.card.status)}
@@ -233,6 +245,11 @@
             onEdit={onEditCard}
             onMove={onMoveCard}
           />
+          {:else}
+            <div class="pb-2" style:height="{CARD_ESTIMATE_PX}px" aria-hidden="true" data-testid="issues-column-place">
+              <div class="h-full rounded-[var(--radius-field)] border border-border-subtle/60 bg-surface-1/40"></div>
+            </div>
+          {/if}
         {/snippet}
       </LongListVirtualizer>
     {/if}
