@@ -85,7 +85,7 @@ func TestAgentsAreNotOfferedAssistantsWhileOff(t *testing.T) {
 	if _, err := f.adapter().NewAssistant(t.Context(), f.targetIdentity(t, target.ID), threadtools.NewAssistantCall{Name: "Third", Role: "r"}); err == nil || !strings.Contains(err.Error(), assistantsOffMessage) {
 		t.Errorf("thread_new_assistant while off = %v, want %q", err, assistantsOffMessage)
 	}
-	if _, err := a.StartNextAssistantThread(t.Context(), target.ID); !errors.Is(err, errAssistantsOff) {
+	if _, err := a.handOffNowForTest(t.Context(), target.ID); !errors.Is(err, errAssistantsOff) {
 		t.Errorf("New Thread, Same Assistant = %v, want it refused", err)
 	}
 

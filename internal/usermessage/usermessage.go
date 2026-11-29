@@ -99,6 +99,13 @@ type Meta struct {
 	// return to drafts (store.RetireUndeliveredUserRow). A resend rebuilt
 	// from the row sends the summary and claims the comments again.
 	TextBeforeReviewComments *string `json:"textBeforeReviewComments,omitempty"`
+	// HandOffBlock is the block that tells an assistant it moved to this
+	// thread (agenthome.HandOffMessage), on the person's first message
+	// there (MergeHandOffBlock).
+	// The provider's copy of the message starts with it, marked as Agent
+	// Overflow's (App.wireText); the row's text is the person's alone, so
+	// no view of the row shows it.
+	HandOffBlock string `json:"handOffBlock,omitempty"`
 }
 
 // TextWithoutReviewComments is the text of the row whose summary is
@@ -391,6 +398,29 @@ func ReadProviderParentUUID(metaJSON string) string {
 // the id and its parent together.
 func MergeProviderItemID(existing, providerItemID string) (string, error) {
 	return MergeProviderIDs(existing, providerItemID, "")
+}
+
+// MergeHandOffBlock records the handoff block a message carries
+// (Meta.HandOffBlock), keeping every other field of existing.
+func MergeHandOffBlock(existing, block string) (string, error) {
+	if block == "" {
+		return existing, nil
+	}
+	merged := map[string]any{}
+	if trimmed := strings.TrimSpace(existing); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &merged); err != nil {
+			return "", fmt.Errorf("decode existing meta: %w", err)
+		}
+		if merged == nil {
+			merged = map[string]any{}
+		}
+	}
+	merged["handOffBlock"] = block
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return "", fmt.Errorf("encode handoff meta: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // MergeCommand records a composer command handled as a provider turn while

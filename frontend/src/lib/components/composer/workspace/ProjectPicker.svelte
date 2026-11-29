@@ -53,8 +53,10 @@
   // Picker is interactive while the pane is sitting on a draft (either
   // unmaterialized placeholder or materialized but no-items-yet).
   // Project re-targeting on a populated thread is not supported.
+  // An assistant's new thread stays in its home on this computer (the
+  // backend refuses the move): the assistant moves to it there.
   let isLocked = $derived(
-    !pane.thread || (!pane.hasDraftPlaceholder && pane.thread.isDraft !== true),
+    !pane.thread || Boolean(pane.thread.nextOfAgentId) || (!pane.hasDraftPlaceholder && pane.thread.isDraft !== true),
   );
 
   let activeProjectId = $derived(pane.thread?.projectId ?? null);

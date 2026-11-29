@@ -630,7 +630,7 @@ func TestAHandOffKeepsALiveWorkersRowUnderTheSuccessor(t *testing.T) {
 	approvalOn(t, f.app, worker.ID, "handed-approval")
 	f.awaitWorker(t, old, "handed-spawn", workerBlocked)
 
-	successor, err := f.app.StartNextAssistantThread(t.Context(), old)
+	successor, err := f.app.handOffNowForTest(t.Context(), old)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}

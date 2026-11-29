@@ -922,9 +922,10 @@ export function CountRunningBackgroundTasks(threadID: string): $CancellablePromi
 
 /**
  * CreateAssistant creates an assistant: its thread, titled with its name,
- * outside every project with its home as the workspace, its record with the
- * projects it serves and its home, and queues the opening message that
- * starts the discussion of its role. A name another assistant here holds,
+ * outside every project with its home as the workspace, on the provider,
+ * model and effort the dialog chose, its record with the projects it serves
+ * and its home, and queues the opening message that starts the discussion
+ * of its role. A name another assistant here holds,
  * and an empty or unknown choice of projects, are refused before anything
  * is created.
  */
@@ -2574,9 +2575,11 @@ export function GetThreadContextUsage(threadID: string): $CancellablePromise<app
 
 /**
  * GetThreadDefaults returns the values CreateThread would have seeded
- * for a fresh thread in the given project. Used by the frontend's draft
- * placeholder flow so "+ New" surfaces a populated toolbar (model name,
- * effort) and a real branch label before the row exists. Mode is
+ * for a fresh thread in the given project, or outside every project when
+ * ProjectID is empty (New Assistant's provider, model and effort). Used by
+ * the frontend's draft placeholder flow so "+ New" surfaces a populated
+ * toolbar (model name, effort) and a real branch label before the row
+ * exists. Mode is
  * accepted only for symmetry with CreateThread — defaults don't vary by
  * mode today, but accepting it keeps the wire shape stable if that
  * changes.
@@ -6026,6 +6029,8 @@ export function SendDiffReviewComments(threadID: string, scope: string, sourceKe
  * send, quoted as data and capped, and a thread with no live session starts
  * one. It returns once the message is queued, not once a session is up.
  * A full-access thread takes it only from a session holding threads:autonomy.
+ * A message for an assistant's next thread goes to its current thread,
+ * which is the thread every check here is made on.
  */
 export function SendExternalThreadMessage(threadID: string, text: string): $CancellablePromise<string> {
     return $Call.ByID(2956817699, threadID, text);
@@ -6629,10 +6634,14 @@ export function SpendProviderAccountReset(providerName: string, accountID: strin
 }
 
 /**
- * StartNextAssistantThread replaces an assistant's current thread with a new
- * one and returns it. Refused for a thread that is not an assistant's
- * current thread on this computer, for an archived one, and while the
- * assistant's previous handoff is still running.
+ * StartNextAssistantThread opens the assistant's next thread and returns it:
+ * a new thread in its home on a new thread's defaults, or the one it opened
+ * before and the person has not sent in yet, reopened when the person
+ * archived it. The assistant stays on
+ * threadID until the person's first send in the next thread hands it off
+ * (handOffToNextThread), so nothing else reaches the next thread before the
+ * person has picked its model. Refused for a thread that is not an
+ * assistant's current thread on this computer and for an archived one.
  */
 export function StartNextAssistantThread(threadID: string): $CancellablePromise<store$0.Thread> {
     return $Call.ByID(4173453878, threadID).then(($result: any) => {

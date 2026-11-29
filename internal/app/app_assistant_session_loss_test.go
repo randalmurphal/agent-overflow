@@ -300,7 +300,7 @@ func TestARemoteCompletionReadBeforeAHandOffReachesTheSuccessor(t *testing.T) {
 		if read.ThreadID != old.ID {
 			t.Errorf("watcher read the watch on %s, want the old thread", read.ThreadID)
 		}
-		next, err := a.nextAssistantThread(t.Context(), old.ID, false)
+		next, err := a.handOffNowForTest(t.Context(), old.ID)
 		if err != nil {
 			t.Errorf("hand off: %v", err)
 		}

@@ -120,7 +120,7 @@ func TestEveryWayASessionComesToBeGetsItsLevel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("thread_new_assistant: %v", err)
 	}
-	successor, err := f.app.StartNextAssistantThread(ctx, assistantThread.ID)
+	successor, err := f.app.handOffNowForTest(ctx, assistantThread.ID)
 	if err != nil {
 		t.Fatalf("next assistant thread: %v", err)
 	}

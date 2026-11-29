@@ -18,7 +18,7 @@ import { writePeerSpawns, writeReviewDrafts, writeThreadRequests } from './upgra
 import { dbQuery, timed } from './upgrade-corpus-tools.js';
 import { compactBoundaryLine } from './agent-visibility-helpers.js';
 import { BOARD_ID, JIRA_ACCOUNT, JIRA_SITE, JIRA_TOKEN, SPRINT_ID, seedFakeJira, type TrackerConnection } from './tracker-helpers.js';
-import { awaitToolAnswer, awaitTurnCompleted, plainScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { awaitToolAnswer, awaitTurnCompleted, handOffAssistant, plainScenario, threadToolsScenario } from './thread-tools-helpers.js';
 import {
   doneResult,
   humanGateWorkflow,
@@ -187,9 +187,12 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     // thread and records on the past thread's row.
     const note = await uploadAttachment(harness, moved, 'handoff.txt', 'text/plain', Buffer.from(`Handoff v${version}\n`));
     await harness.rpc('SaveDraft', moved, `Top-up handoff draft v${version} [File #1]`, [note], [], null);
-    const successor = await harness.rpc<{ id: string }>('StartNextAssistantThread', moved);
+    const successor = await handOffAssistant(harness, moved, `Top-up v${version}: carry on`);
     await awaitTurnCompleted(harness, successor.id, TURN_TIMEOUT_MS);
     threadIds.push(successor.id);
+    // New Thread, Same Assistant again, not sent in yet: the next thread
+    // the assistant's record names.
+    threadIds.push((await harness.rpc<{ id: string }>('StartNextAssistantThread', successor.id)).id);
     // An assistant that spawned a helper of its own work and set itself a
     // loop and a watch through the thread tools, an hour out, and stopped a
     // second loop. The helper runs on Codex in the home, from a script of

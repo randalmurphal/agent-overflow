@@ -89,6 +89,23 @@ describe('<MachinePicker>', () => {
     expect(trigger).toBeDisabled();
   });
 
+  it("locks an assistant's next thread, which stays in the assistant's home, and leaves another draft open", async () => {
+    stageBackend();
+    await seedProjects([makeProject()]);
+    noteThread('draft-1', HOME_BACKEND);
+    noteThread('next-1', HOME_BACKEND);
+    const draft = await buildPane(makeThread({ id: 'draft-1', isDraft: true }));
+    const open = render(MachinePicker, { props: { pane: draft } });
+    expect(open.getByTestId('machine-picker-trigger')).not.toHaveAttribute('data-locked');
+    open.unmount();
+
+    const next = await buildPane(makeThread({ id: 'next-1', isDraft: true, nextOfAgentId: 'agent-1', projectId: '', projectPath: '', workspacePath: '/home/agents/agent-1' }));
+    const { getByTestId } = render(MachinePicker, { props: { pane: next } });
+    const trigger = getByTestId('machine-picker-trigger');
+    expect(trigger).toHaveAttribute('data-locked', 'true');
+    expect(trigger).toBeDisabled();
+  });
+
   it('lists every attached machine on a draft, home by its own name, and dims an unreachable one', async () => {
     stageBackend({ status: 'reconnecting' });
     await seedProjects([makeProject()]);

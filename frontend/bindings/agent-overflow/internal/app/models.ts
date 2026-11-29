@@ -1646,13 +1646,18 @@ export class ConversationMutationState {
 }
 
 /**
- * CreateAssistantOptions is New Assistant's dialog: the name and the
- * projects the assistant serves, one or more, or all of them.
+ * CreateAssistantOptions is New Assistant's dialog: the name, the projects
+ * the assistant serves, one or more, or all of them, and the provider,
+ * model and effort its thread starts on, each empty for a new thread's
+ * default.
  */
 export class CreateAssistantOptions {
     "name": string;
     "projectIds": string[];
     "allProjects"?: boolean;
+    "provider"?: string;
+    "model"?: string;
+    "reasoningEffort"?: string;
 
     /** Creates a new CreateAssistantOptions instance. */
     constructor($$source: Partial<CreateAssistantOptions> = {}) {
@@ -1806,6 +1811,13 @@ export class DeleteDependents {
     "workers": number;
 
     /**
+     * NextThread is whether an assistant's next thread goes with it: the
+     * thread New Thread, Same Assistant opened, with whatever its composer
+     * holds.
+     */
+    "nextThread": boolean;
+
+    /**
      * RemoteWorkers is whether any of them spawned a thread on another
      * computer, which the delete deletes there too: a worker there that
      * still belongs to its spawner. A worker that computer last said has a
@@ -1825,6 +1837,9 @@ export class DeleteDependents {
         }
         if (!("workers" in $$source)) {
             this["workers"] = 0;
+        }
+        if (!("nextThread" in $$source)) {
+            this["nextThread"] = false;
         }
         if (!("remoteWorkers" in $$source)) {
             this["remoteWorkers"] = false;

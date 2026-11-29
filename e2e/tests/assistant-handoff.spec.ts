@@ -1,14 +1,19 @@
 // New Thread, Same Assistant (docs/specs/standing-agents.md, "Next thread"),
 // end to end on both mock providers.
 //
-// Coverage: the header button moves the assistant to a new thread in the
-// same pane; the successor's opening block names the previous thread and
-// what moved, and reaches the provider; it shows as an agent row from
-// Agent Overflow; the assistant's row is the successor and the previous
-// thread is listed in its Previous Threads; the loop the old thread registered is
-// the successor's; the sidebar row's button does the same from the list; a
-// second click on the row's button while the first handoff runs, with no
-// pane showing the thread, makes no second thread and no error.
+// Coverage: the header button opens the assistant's next thread in the same
+// pane with an empty composer, and the assistant, its row and its loop stay
+// where they are; the person picks the next thread's model and effort and
+// sends its first message, which moves the assistant there: the provider
+// receives the handoff block between the app's marks, naming the previous
+// thread and what moved, then the person's text, and the timeline shows the
+// person's text alone; the next message goes as typed; the assistant's row
+// is the next thread and
+// the previous thread is listed in its Previous Threads; the loop the old
+// thread registered is the next thread's; the sidebar row's button does the
+// same from the list; a second click on the row's button while the first
+// call runs, with no pane showing the thread, opens one next thread and no
+// error.
 import type { Page } from '@playwright/test';
 
 import { test, expect, type SeedResult } from './fixtures.js';
@@ -30,13 +35,21 @@ import {
   type ProviderName,
 } from './thread-tools-helpers.js';
 
-/** The next input a mock in cwd takes whose text includes `contains`. */
-/** The assistant's current thread: its live row named `name`. */
-async function currentThread(harness: HarnessApp, name: string, not: string): Promise<string> {
+/** The separator the app joins a message's parts with (agentmeta.JoinSeparator). */
+const JOIN_SEPARATOR = '\n\n---\n\n';
+
+/** The model each provider's next thread is switched to in its composer. */
+const PICKED = {
+  claude: { menu: 'Claude', label: 'Opus 4.7', slug: 'claude-opus-4-7' },
+  codex: { menu: 'Codex', label: 'GPT 5.6 Sol', slug: 'gpt-5.6-sol' },
+} as const;
+
+/** The next thread New Thread, Same Assistant opened: the row that names its assistant. */
+async function nextThread(harness: HarnessApp): Promise<string> {
   let id = '';
   await expect
     .poll(async () => {
-      id = (await threadRows(harness)).find((row) => row.title === name && row.id !== not && !row.archived)?.id ?? '';
+      id = (await threadRows(harness)).find((row) => row.nextOfAgentId && !row.archived)?.id ?? '';
       return id;
     })
     .not.toBe('');
@@ -48,7 +61,7 @@ function row(page: Page, id: string) {
 }
 
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: New Thread, Same Assistant moves the assistant, its loop and its row to a new thread`, async ({ harness, page }) => {
+  test(`${provider}: New Thread, Same Assistant opens a next thread, and its first send moves the assistant, its loop and its row`, async ({ harness, page }) => {
     test.setTimeout(180_000);
     const seed = await harness.rpc<SeedResult>('HarnessSeed', {
       projects: [{ name: `assistant-handoff-${provider}`, repo: {}, threads: [{ title: 'Ops', provider, assistant: true }] }],
@@ -70,30 +83,61 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(loop.isError, loop.text).toBe(false);
     await awaitTurnCompleted(harness, first);
     await setScenario(harness, cwd, plainScenario({ name: `assistant-handoff-${provider}`, provider, texts: ['Picked up the board check.'], afterTurns: 'repeatLast', echoUserMessage: true }));
+    const wakes = async (id: string) => (await harness.rpc<{ rows: { label: string }[] }>('ListThreadWakes', id)).rows.map((r) => r.label);
 
     await harness.open(page);
     await row(page, first).click();
     await expect(page.getByTestId('chat-header-title')).toHaveText('Ops');
-    const handedOff = awaitMockInput(harness, { cwd, includes: `The user replaced your previous thread ${first} with this one` });
     await page.getByTestId('chat-header-next-thread').filter({ visible: true }).click();
 
-    // The successor opens in the same pane with the handoff block.
-    const second = await currentThread(harness, 'Ops', first);
-    const input = (await handedOff).report.input ?? '';
-    expect(input.startsWith(`${aoMessageOpening()}You are "Ops", a standing agent.`), input).toBe(true);
-    expect(input.endsWith(AO_MESSAGE_CLOSING), input).toBe(true);
-    expect(input).toContain('your 1 loop or watch');
-    expect(input).toContain(`Read your previous thread with thread_show (thread_id ${first})`);
+    // The next thread opens in the same pane, empty; the assistant has not moved.
+    const second = await nextThread(harness);
     await expect(page.locator('section[data-pane-id]')).toHaveCount(1);
+    await expect(page.locator('[data-ui-surface="chat"]')).toHaveAttribute('data-thread-id', second);
     await expect(page.getByTestId('chat-header-title')).toHaveText('Ops');
-    const handoff = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="handoff"]');
-    await expect(handoff).toHaveCount(1);
-    await expect(handoff.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');
-    await expect(page.getByText('Picked up the board check.')).toBeVisible();
-    await captureAgentMessage(page, `${provider}-assistant-handoff.png`, handoff);
+    const input = page.getByRole('textbox', { name: 'Message Input', exact: true });
+    await expect(input).toHaveValue('');
+    expect((await harness.rpc<{ threadId: string }>('GetStandingAgent', first)).threadId).toBe(first);
+    expect(await wakes(first)).toEqual(['board check']);
+    await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${first}"]`)).toBeVisible();
 
-    // The assistant's row is the successor; the previous thread has no row
-    // and is listed in its Previous Threads.
+    // The person picks the model and effort, as on any new thread.
+    const picked = PICKED[provider];
+    await page.getByTestId('composer-model-menu-trigger').click();
+    await page.getByRole('menu', { name: 'Model and Provider' }).getByRole('menuitem', { name: picked.menu, exact: true }).hover();
+    await page.locator('[data-popover]').getByRole('menuitem').filter({ hasText: picked.label }).first().click();
+    await expect.poll(async () => (await threadRows(harness)).find((r) => r.id === second)?.model).toBe(picked.slug);
+    await page.getByTestId('composer-effort-trigger').click();
+    await page.getByRole('menuitem', { name: 'Low', exact: true }).click();
+    await expect.poll(async () => (await threadRows(harness)).find((r) => r.id === second)?.reasoningEffort).toBe('low');
+    await captureAgentMessage(page, `${provider}-assistant-next-thread.png`, page.getByTestId('composer-root').first());
+
+    // The first send carries the handoff block to the provider, unseen.
+    const typed = 'What did you pick up?';
+    const handedOff = awaitMockInput(harness, { cwd, includes: `The user replaced your previous thread ${first} with this one` });
+    await input.fill(typed);
+    await page.getByTestId('composer-send').click();
+    const sent = (await handedOff).report.input ?? '';
+    expect(sent.startsWith(`${aoMessageOpening()}You are "Ops", a standing agent.`), sent).toBe(true);
+    expect(sent.endsWith(`${AO_MESSAGE_CLOSING}${JOIN_SEPARATOR}${typed}`), sent).toBe(true);
+    expect(sent).toContain('your 1 loop or watch');
+    expect(sent).toContain(`Read your previous thread with thread_show (thread_id ${first})`);
+    await expect(page.getByText('Picked up the board check.')).toBeVisible();
+    await expect(page.getByText(typed, { exact: true })).toBeVisible();
+    await expect(page.getByText('a standing agent.', { exact: false })).toHaveCount(0);
+    await expect(page.locator('[data-testid="agent-message-row"][data-agent-message-kind="handoff"]')).toHaveCount(0);
+    // The provider took the block in with that message: the next one goes
+    // as the person typed it.
+    const later = 'And tomorrow?';
+    const laterSent = awaitMockInput(harness, { cwd, includes: later });
+    await input.fill(later);
+    await page.getByTestId('composer-send').click();
+    expect((await laterSent).report.input).toBe(later);
+    const moved = (await threadRows(harness)).find((r) => r.id === second);
+    expect([moved?.model, moved?.reasoningEffort, moved?.nextOfAgentId ?? '']).toEqual([picked.slug, 'low', '']);
+
+    // The assistant's row is the next thread; the previous thread has no
+    // row and is listed in its Previous Threads.
     await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${second}"]`)).toBeVisible();
     await expect(row(page, first)).toHaveCount(0);
     const previous = await openPreviousThreads(page, 'desktop', second);
@@ -105,8 +149,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(await harness.rpc('GetStandingAgent', first)).toBeNull();
     expect((await harness.rpc<{ threadId: string }>('GetStandingAgent', second)).threadId).toBe(second);
 
-    // The loop is the successor's.
-    const wakes = async (id: string) => (await harness.rpc<{ rows: { label: string }[] }>('ListThreadWakes', id)).rows.map((r) => r.label);
+    // The loop is the next thread's.
     expect(await wakes(first)).toEqual([]);
     expect(await wakes(second)).toEqual(['board check']);
     await row(page, second).click();
@@ -115,18 +158,19 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(trayRow(page, 'loop', 'board check')).toBeVisible();
 
     // ---- The sidebar row's button does the same from the list.
-    const third = awaitMockInput(harness, { cwd, includes: `The user replaced your previous thread ${second} with this one` });
     await row(page, second).hover();
     await row(page, second).getByTestId('thread-row-next-thread').click();
-    await third;
-    const next = await currentThread(harness, 'Ops', second);
-    expect(next).not.toBe(first);
-    await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${next}"]`)).toBeVisible();
+    const third = await nextThread(harness);
+    expect(third).not.toBe(first);
+    const fromRow = awaitMockInput(harness, { cwd, includes: `The user replaced your previous thread ${second} with this one` });
+    await harness.send(third, 'Carry on.');
+    await fromRow;
+    await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${third}"]`)).toBeVisible();
     // Newest superseded first.
-    expect(await previousThreadIds(await openPreviousThreads(page, 'desktop', next))).toEqual([second, first]);
+    expect(await previousThreadIds(await openPreviousThreads(page, 'desktop', third))).toEqual([second, first]);
   });
 
-  test(`${provider}: a second click on the row's New Thread, Same Assistant while the first runs makes one thread`, async ({ harness, page }) => {
+  test(`${provider}: a second click on the row's New Thread, Same Assistant while the first runs opens one next thread`, async ({ harness, page }) => {
     test.setTimeout(120_000);
     const seed = await harness.rpc<SeedResult>('HarnessSeed', {
       projects: [{ name: `assistant-handoff-twice-${provider}`, repo: {}, threads: [{ title: 'Ops', provider, assistant: true }] }],
@@ -138,8 +182,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await harness.send(first, 'hello');
     await turn;
     // The calls the page makes, read off its socket: the second click's
-    // would be refused, and its error toast fades, so the wire is the
-    // record that it never went.
+    // would be answered with the same thread, and the wire is the record
+    // that it never went.
     const startNext = methodIdByName('StartNextAssistantThread');
     let calls = 0;
     page.on('websocket', (ws) => {
@@ -156,10 +200,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       button.click();
       button.click();
     });
-    const second = await currentThread(harness, 'Ops', first);
-    await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${second}"]`)).toBeVisible();
-    expect(await previousThreadIds(await openPreviousThreads(page, 'desktop', second))).toEqual([first]);
-    expect((await threadRows(harness)).filter((r) => r.title === 'Ops').map((r) => r.id)).toEqual([second]);
+    const second = await nextThread(harness);
+    expect((await threadRows(harness)).filter((r) => r.title === 'Ops').map((r) => r.id).sort()).toEqual([first, second].sort());
+    expect((await harness.rpc<{ threadId: string }>('GetStandingAgent', first)).threadId).toBe(first);
     expect(calls).toBe(1);
     expect(await page.getByTestId('toast').count()).toBe(0);
   });

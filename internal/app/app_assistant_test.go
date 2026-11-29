@@ -45,6 +45,19 @@ func newAssistantFixture(t *testing.T) *requestFixture {
 // provider was written.
 func (f *requestFixture) mockClaudeRecording(t *testing.T, reply string) (stdinLog string) {
 	t.Helper()
+	return f.mockClaudeRecordingWith(t, reply, false)
+}
+
+// mockClaudeRecordingEchoes is mockClaudeRecording with the CLI's replay of
+// each user message written before its answer, as Claude does: triage reads
+// the delivery from it.
+func (f *requestFixture) mockClaudeRecordingEchoes(t *testing.T, reply string) (stdinLog string) {
+	t.Helper()
+	return f.mockClaudeRecordingWith(t, reply, true)
+}
+
+func (f *requestFixture) mockClaudeRecordingWith(t *testing.T, reply string, echo bool) (stdinLog string) {
+	t.Helper()
 	stdinLog = filepath.Join(t.TempDir(), "stdin.log")
 	answer := []string{
 		mockClaudeInitLine,
@@ -55,8 +68,11 @@ func (f *requestFixture) mockClaudeRecording(t *testing.T, reply string) (stdinL
 	script.WriteString("#!/bin/sh\nset -u\nwhile IFS= read -r line; do\n")
 	script.WriteString("  printf '%s\\n' \"$line\" >> " + shellQuoteForTest(stdinLog) + "\n")
 	script.WriteString("  case \"$line\" in\n    *'\"type\":\"user\"'*)\n")
-	for _, wire := range answer {
+	for i, wire := range answer {
 		script.WriteString("      printf '%s\\n' " + shellQuoteForTest(wire) + "\n")
+		if i == 0 && echo {
+			script.WriteString("      printf '%s\\n' \"$line\" | sed 's/^{/{\"isReplay\":true,/'\n")
+		}
 	}
 	script.WriteString("      ;;\n  esac\ndone\n")
 	binary := filepath.Join(t.TempDir(), "claude-recording.sh")
@@ -344,9 +360,10 @@ func TestAPastThreadIsNotContinuedAfterAUsageLimit(t *testing.T) {
 	}
 }
 
-// New Thread, Same Assistant: the record, the loops and the workers move
-// to the successor, the old thread is archived as a past thread, and the
-// successor opens with the block naming it.
+// New Thread, Same Assistant: at the person's first send in the next
+// thread the record, the loops and the workers move to it, the old thread
+// is archived as a past thread, and the message carries the block naming
+// them.
 func TestStartNextAssistantThreadCarriesItsWork(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
@@ -358,10 +375,7 @@ func TestStartNextAssistantThreadCarriesItsWork(t *testing.T) {
 	}
 	loop := registerTestWake(t, f.app, store.AgentWake{ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "check", IntervalSeconds: 3600, NextAt: time.Now().Add(time.Hour).UnixMilli()})
 
-	successor, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID)
-	if err != nil {
-		t.Fatalf("StartNextAssistantThread: %v", err)
-	}
+	successor := firstSendForTest(t, f.app, f.caller.ID, "Carry on.")
 	if successor.Title != f.caller.Title || successor.AgentID != agent.ID || successor.Provider != f.caller.Provider || successor.Model != f.caller.Model {
 		t.Fatalf("successor = %+v", successor)
 	}
@@ -375,13 +389,11 @@ func TestStartNextAssistantThreadCarriesItsWork(t *testing.T) {
 	if worker, err := f.app.store.GetThread(ack.ThreadID); err != nil || worker.SpawnedByThreadID != successor.ID {
 		t.Fatalf("worker = %+v %v", worker, err)
 	}
-	first := awaitAppMessage(t, sent, func(text string) bool {
-		return strings.HasPrefix(text, `You are "`+f.caller.Title+`", a standing agent. The user replaced your previous thread `+f.caller.ID+` with this one`)
-	})
+	first := handOffWire(t, sent, f.caller.ID, "Carry on.")
 	if !strings.Contains(first, "1 loop or watch") {
 		t.Fatalf("opening block:\n%s", first)
 	}
-	if _, err := f.app.StartNextAssistantThread(t.Context(), f.caller.ID); !errors.Is(err, errNotAssistantThread) {
+	if _, err := f.app.handOffNowForTest(t.Context(), f.caller.ID); !errors.Is(err, errNotAssistantThread) {
 		t.Fatalf("a second handoff of the past thread = %v", err)
 	}
 }
@@ -452,7 +464,7 @@ func TestAssistantRowsAreAnnouncedUnderWorkAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAssistant: %v", err)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), thread.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), thread.ID)
 	if err != nil {
 		t.Fatalf("StartNextAssistantThread: %v", err)
 	}

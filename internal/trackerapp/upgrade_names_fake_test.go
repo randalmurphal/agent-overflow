@@ -80,6 +80,9 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `DROP INDEX idx_agents_next_thread`)
+		s.sqlOnStore(t, `ALTER TABLE agents DROP COLUMN next_thread_id`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 181`)
 		s.sqlOnStore(t, `DROP TABLE tracker_forge_pairings`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 180`)
 		s.sqlOnStore(t, `DROP TRIGGER trg_tracker_cache_credit_key`)

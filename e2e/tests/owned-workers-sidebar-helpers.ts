@@ -16,6 +16,7 @@ import {
   assistantHome,
   awaitGate,
   awaitMockInput,
+  handOffAssistant,
   awaitToolAnswer,
   awaitTurnCompleted,
   plainScenario,
@@ -181,13 +182,8 @@ export async function runOwnedWorkersSidebar(harness: HarnessApp, page: Page, la
   const home = await assistantHome(harness, ops);
   await setScenario(harness, home, plainScenario({ name: `${tag}-ops`, provider: 'claude', texts: ['Picked up.'], afterTurns: 'repeatLast', echoUserMessage: true }));
   const handedOff = awaitMockInput(harness, { cwd: home, includes: `The user replaced your previous thread ${ops} with this one` });
-  await harness.rpc('StartNextAssistantThread', ops);
+  const next = (await handOffAssistant(harness, ops)).id;
   await handedOff;
-  let next = '';
-  await expect.poll(async () => {
-    next = ((await threadRows(harness)) as unknown as PlacedRow[]).find((r) => r.title === 'Ops' && r.id !== ops && !r.archived)?.id ?? '';
-    return next;
-  }).not.toBe('');
   await expect(assistantRow(page, next)).toBeVisible();
   await expect(rowIn(page, ops)).toHaveCount(0);
   const dialog = await openPreviousThreads(page, layout, next);

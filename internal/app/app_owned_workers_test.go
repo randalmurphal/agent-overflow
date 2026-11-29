@@ -618,10 +618,8 @@ func TestAHandOffReannouncesTheWorkers(t *testing.T) {
 	child := f.thread(t, "child")
 	recordSpawn(t, f.app, "tok-child", agent.ID, child.ID)
 	testAssistant(t, f.app, agent.ID)
-	// The handoff starts the successor's session for its opening block.
-	installMockClaudeReplies(t, f.app, "ready")
 	f.events.reset()
-	successor, err := f.app.StartNextAssistantThread(t.Context(), agent.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,8 +632,8 @@ func TestAHandOffReannouncesTheWorkers(t *testing.T) {
 // the assistant's row; the old thread is its past thread, read from the
 // Previous Threads page. The successor is listed first, and the old row's
 // frame names it: a client moves the panes that showed the old thread to
-// it when the old row leaves. The successor's session starts for its
-// opening block.
+// it when the old row leaves. No session starts before the person's first
+// message there.
 func TestAHandOffBroadcastsBothRows(t *testing.T) {
 	t.Parallel()
 	f := newOrganizeFixture(t)
@@ -643,7 +641,7 @@ func TestAHandOffBroadcastsBothRows(t *testing.T) {
 	agent := f.thread(t, "agent")
 	testAssistant(t, f.app, agent.ID)
 	f.events.reset()
-	successor, err := f.app.StartNextAssistantThread(t.Context(), agent.ID)
+	successor, err := f.app.handOffNowForTest(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,8 +674,8 @@ func TestAHandOffBroadcastsBothRows(t *testing.T) {
 	if _, err := f.app.ListAssistantPastThreads(agent.ID, store.PastThreadsCursor{}, store.MaxPastThreadsPage+1); !errors.Is(err, store.ErrPastThreadsPage) {
 		t.Errorf("an oversized page = %v, want ErrPastThreadsPage", err)
 	}
-	if got := started(); !slices.Equal(got, []string{successor.ID}) {
-		t.Errorf("the handoff started sessions on %v, want its successor %s", got, successor.ID)
+	if got := started(); len(got) != 0 {
+		t.Errorf("the handoff started sessions on %v, want none before the person's first message", got)
 	}
 }
 
@@ -704,7 +702,7 @@ func TestAHandOffAnnouncedAfterAnUnarchiveKeepsTheOldThreadListed(t *testing.T) 
 	f.app.handOffCommittedForTest = func(string, string) {
 		_, unarchiveErr = f.app.UnarchiveThread(old)
 	}
-	successor, err := f.app.StartNextAssistantThread(t.Context(), old)
+	successor, err := f.app.handOffNowForTest(t.Context(), old)
 	if err != nil {
 		t.Fatalf("handoff: %v", err)
 	}

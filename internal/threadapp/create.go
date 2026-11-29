@@ -438,13 +438,13 @@ func (s *Service) Defaults(ctx context.Context, opts CreateOptions) (Defaults, e
 	if err != nil {
 		return Defaults{}, err
 	}
-	projectID := strings.TrimSpace(opts.ProjectID)
-	if projectID == "" {
-		return Defaults{}, fmt.Errorf("get thread defaults: projectId is required")
-	}
-	project, err := database.GetProjectContext(ctx, projectID)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("get thread defaults: resolve project %s: %w", projectID, err)
+	// No project is a thread outside every project, an assistant's: the
+	// model settings alone, with no branch or workspace.
+	var project store.Project
+	if projectID := strings.TrimSpace(opts.ProjectID); projectID != "" {
+		if project, err = database.GetProjectContext(ctx, projectID); err != nil {
+			return Defaults{}, fmt.Errorf("get thread defaults: resolve project %s: %w", projectID, err)
+		}
 	}
 	seed := models.Seed(ctx, opts.Provider, opts.Model)
 	providerName := seed.Provider
@@ -463,7 +463,7 @@ func (s *Service) Defaults(ctx context.Context, opts CreateOptions) (Defaults, e
 		contextWindow = chatmodel.DefaultContextWindowFor(contextOptions, providerName, model)
 	}
 	branch := ""
-	if s.deps.Workspace != nil {
+	if s.deps.Workspace != nil && project.Path != "" {
 		branch = s.deps.Workspace.CurrentBranch(project.Path)
 	}
 	return Defaults{

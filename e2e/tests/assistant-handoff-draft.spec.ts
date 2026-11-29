@@ -1,15 +1,15 @@
 // New Thread, Same Assistant with unsent text in the assistant's composer,
 // on both mock providers (docs/specs/standing-agents.md, "Next thread"): the
-// pane follows the assistant to its new thread and its composer shows the
-// text, which the new thread's draft holds and the past thread's no longer
-// does. The button is pressed right after typing, before the composer's
-// save would have run on its own.
+// pane opens the next thread with an empty composer and the text stays in
+// the assistant's thread until the first send there moves the assistant;
+// then the next thread's composer shows the text, which its draft holds and
+// the past thread's no longer does.
 import { test, expect, type SeedResult } from './fixtures.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
-import { assistantHome, awaitTurnCompleted, plainScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { assistantHome, awaitMockInput, awaitTurnCompleted, plainScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: unsent text in the composer follows New Thread, Same Assistant`, async ({ harness, page }) => {
+  test(`${provider}: unsent text in the composer follows the assistant at the next thread's first send`, async ({ harness, page }) => {
     test.setTimeout(120_000);
     const seed = await harness.rpc<SeedResult>('HarnessSeed', {
       projects: [{ name: `assistant-handoff-draft-${provider}`, repo: {}, threads: [{ title: 'Ops', provider, assistant: true }] }],
@@ -29,9 +29,16 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
 
     let second = '';
     await expect.poll(async () => {
-      second = (await threadRows(harness)).find((row) => row.title === 'Ops' && row.id !== first && !row.archived)?.id ?? '';
+      second = (await threadRows(harness)).find((row) => row.nextOfAgentId && !row.archived)?.id ?? '';
       return second;
     }).not.toBe('');
+    await expect(input).toHaveValue('');
+    await expect.poll(async () => (await harness.rpc<{ content: string }>('GetDraft', first)).content).toBe('half-typed note');
+
+    const handedOff = awaitMockInput(harness, { cwd, includes: `The user replaced your previous thread ${first} with this one` });
+    await input.fill('First words here.');
+    await page.getByTestId('composer-send').click();
+    await handedOff;
     await expect(input).toHaveValue('half-typed note');
     await expect.poll(async () => (await harness.rpc<{ content: string }>('GetDraft', second)).content).toBe('half-typed note');
     expect((await harness.rpc<{ content: string }>('GetDraft', first)).content).toBe('');

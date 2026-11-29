@@ -196,7 +196,7 @@ func (f workerPromptFixture) queuedPrompt(t *testing.T, threadID string) string 
 // handOff replaces the assistant's current thread with a new one.
 func (f workerPromptFixture) handOff(t *testing.T, from string) store.Thread {
 	t.Helper()
-	next, err := f.app.nextAssistantThread(context.Background(), from, false)
+	next, err := f.app.handOffNowForTest(context.Background(), from)
 	if err != nil {
 		t.Fatalf("New Thread, Same Assistant: %v", err)
 	}

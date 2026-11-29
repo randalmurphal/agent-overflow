@@ -3,8 +3,10 @@
 //
 // Coverage: New Assistant on the Assistants header opens the dialog with
 // no project chosen, and from a project's menu with that project checked;
-// Create makes the record, the home with its README and the thread outside
-// every project, titled with the name, which opens in the pane; the
+// the provider, model and effort start as a new thread's, and Create makes
+// the record, the home with its README and the thread outside every
+// project, titled with the name, on the effort chosen, which opens in the
+// pane; the
 // app-written opening message reaches the provider in the home and shows
 // as an agent row from Agent Overflow; its row lists in the Assistants
 // section naming the projects it serves, and its Projects dialog changes
@@ -55,6 +57,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await page.getByTestId('new-assistant-name').fill('Ops');
     await expect(page.getByTestId('new-assistant-create')).toBeDisabled();
     await projectBox.check();
+    // The provider, model and effort start as a new thread's, and the
+    // effort chosen here is the one the thread starts on.
+    await expect(page.getByTestId('new-assistant-provider')).toHaveValue(provider);
+    await expect(page.getByTestId('new-assistant-model')).toHaveValue(MODEL[provider]);
+    await page.getByTestId('new-assistant-effort').selectOption('low');
     await captureAgentMessage(page, `${provider}-new-assistant-dialog.png`, page.getByRole('dialog'));
     const opening = awaitMockInput(harness, { includes: 'You are "Ops", a new standing agent the user just created' });
     await page.getByTestId('new-assistant-create').click();
@@ -65,7 +72,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     const rows = await threadRows(harness);
     const created = rows.find((row) => row.title === 'Ops');
     expect(created, JSON.stringify(rows)).toBeDefined();
-    expect(created!.provider).toBe(provider);
+    expect([created!.provider, created!.model, created!.reasoningEffort]).toEqual([provider, MODEL[provider], 'low']);
     const thread = created!.id;
     // Its card is in the Assistants section, naming the project it serves.
     const agentRow = assistants.locator(`[data-sidebar-agent][data-sidebar-thread-id="${thread}"]`);
