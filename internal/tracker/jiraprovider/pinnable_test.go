@@ -21,7 +21,7 @@ func TestFieldsAreTheCatalogsFieldsADetailLists(t *testing.T) {
 		for _, field := range got {
 			listed = append(listed, string(field.ID)+":"+field.Kind.String())
 		}
-		want := "components:option,duedate:date,customfield_10040:rich_text,timeoriginalestimate:number,customfield_10070:read_only," +
+		want := "components:option,duedate:date,customfield_10040:rich_text,timeoriginalestimate:read_only,customfield_10070:read_only," +
 			"reporter:user,resolution:option,customfield_10060:user,customfield_10050:option,customfield_10016:number"
 		if strings.Join(listed, ",") != want {
 			t.Fatalf("fields\n%s\nwant\n%s", strings.Join(listed, ","), want)

@@ -304,6 +304,41 @@ export function fieldText(value: FieldValueView): string {
   }
 }
 
+/** A field's value as its row shows it: `fieldText`, with a day as the
+ * reader's locale writes one (an editor types the day as `fieldText`
+ * gives it). */
+export function fieldShown(value: FieldValueView): string {
+  return value.kind === 'date' ? (value.dates ?? []).map(shownDay).join(', ') : fieldText(value);
+}
+
+function dayOf(day: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+function shownDay(day: string): string {
+  return dayOf(day)?.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) ?? day;
+}
+
+/** The web address a field's value is, when it is one address and
+ * nothing else: its row links it. */
+export function fieldLink(value: FieldValueView): string | null {
+  if (value.kind !== 'text' && value.kind !== 'read_only') return null;
+  const texts = value.texts ?? [];
+  return texts.length === 1 && /^https?:\/\/[^\s/]\S*$/.test(texts[0]) ? texts[0] : null;
+}
+
+/** The due date fields: Jira's and Linear's. */
+const DUE_FIELDS: ReadonlySet<string> = new Set(['duedate', 'dueDate']);
+
+/** Whether field `id` is a due date whose day is before `now`'s. The
+ * ticket says so while it is not done. */
+export function pastDue(id: string, value: FieldValueView, now: Date): boolean {
+  if (!DUE_FIELDS.has(id) || value.kind !== 'date') return false;
+  const due = dayOf(value.dates?.[0] ?? '');
+  return due !== null && due.getTime() < new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
 /** The moves a ticket's status list offers, each named for where it
  * goes. Two moves into one status, and a move that stays in the ticket's
  * status, cannot be told apart by that name, so they are named for the

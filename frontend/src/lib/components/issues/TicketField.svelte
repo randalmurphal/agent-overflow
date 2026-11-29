@@ -36,7 +36,8 @@
   // One field of the ticket: its name, its value, and its editor in
   // place. A value is picked from its list or typed and saved with Enter
   // (Escape puts it back); while its write is out the control waits, so
-  // nothing is sent twice. What the write answered shows under it.
+  // nothing is sent twice. What the write answered shows under it. A
+  // value that is a web address opens it.
   //
   // A typed value is typed through TicketTypedValue, which says what the
   // field takes when its text cannot be held.
@@ -48,6 +49,8 @@
   // it takes no change, and an open picker or typed value closes, so what
   // the form shows is what was sent.
   import { untrack, type Snippet } from 'svelte';
+  import ExternalLink from '@lucide/svelte/icons/external-link';
+  import Icon from '../primitives/Icon.svelte';
   import TicketPicker from './TicketPicker.svelte';
   import TicketTypedValue from './TicketTypedValue.svelte';
   import TicketPin, { type PinControl } from './TicketPin.svelte';
@@ -73,9 +76,15 @@
     disabled?: boolean;
     /** The field's pin for the ticket's project; absent where it takes none. */
     pin?: PinControl;
+    /** The web address the value is: a value with no editor is the link,
+     * and one with an editor carries the link beside it. */
+    href?: string | null;
+    /** What is wrong with the value as it stands (a due date that has
+     * passed), said after it. */
+    warning?: string;
   }
 
-  let { label, field, value, emptyText = 'None', mark, editor, ticketKey, target, fieldName, inline = false, disabled = false, pin }: Props = $props();
+  let { label, field, value, emptyText = 'None', mark, editor, ticketKey, target, fieldName, inline = false, disabled = false, pin, href = null, warning = '' }: Props = $props();
   const empty = $derived(inline ? label : emptyText);
   // A rail row shows its whole name and value, on as many lines as they
   // take; the narrow ticket's one row cuts each value to its share.
@@ -114,6 +123,10 @@
   }
 </script>
 
+{#snippet warned()}
+  {#if warning && value}<span class="shrink-0 text-xs text-error" data-testid="ticket-field-warning">{warning}</span>{/if}
+{/snippet}
+
 <div class="group/pin flex min-w-0 flex-col gap-0.5 {inline ? 'flex-auto' : 'py-1'}" data-testid="ticket-field" data-field={field} title={inline ? label : undefined}>
   <div class="flex min-w-0 gap-2 text-sm {inline ? 'items-center' : 'items-start'}">
     {#if !inline}
@@ -134,11 +147,22 @@
       >
         {@render mark?.()}
         <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        {@render warned()}
       </button>
+      {#if href}
+        <a {href} class="shrink-0 rounded-[var(--radius-control)] p-1 text-fg-muted hover:bg-surface-1 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:flex compact:min-h-9 compact:min-w-9 compact:items-center compact:justify-center" aria-label="Open the link in {label}" title="Open the link" data-testid="ticket-field-link">
+          <Icon icon={ExternalLink} size={12} strokeWidth={2} />
+        </a>
+      {/if}
     {:else}
       <span class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-0.5 text-fg compact:min-h-9" data-testid="ticket-field-value">
         {@render mark?.()}
-        <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        {#if href}
+          <a {href} class="min-w-0 {wrap} text-accent hover:underline" data-testid="ticket-field-link">{value}</a>
+        {:else}
+          <span class="min-w-0 {wrap} {value ? '' : 'text-fg-muted'}">{value || empty}</span>
+        {/if}
+        {@render warned()}
       </span>
     {/if}
     {#if pin}<TicketPin {pin} testId="ticket-field-pin" />{/if}

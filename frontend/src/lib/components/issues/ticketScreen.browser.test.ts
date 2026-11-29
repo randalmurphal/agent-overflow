@@ -120,6 +120,39 @@ describe('the ticket\'s sprints', () => {
   });
 });
 
+describe('the ticket\'s other fields', () => {
+  const fields = (status: object) => ({
+    ...DETAIL,
+    card: { ...DETAIL.card, status },
+    fields: [
+      { id: 'duedate', name: 'Due date', kind: 'date', value: { kind: 'date', dates: ['2020-01-15'] } },
+      { id: 'customfield_10080', name: 'Runbook', kind: 'text', value: { kind: 'text', texts: ['https://example.com/runbook'] } },
+    ],
+  }) as unknown as DetailView;
+  const row = (host: HTMLElement, id: string) => host.querySelector<HTMLElement>(`[data-testid="ticket-rail"] [data-testid="ticket-field"][data-field="${id}"]`);
+
+  async function open(status: object): Promise<HTMLElement> {
+    const { host } = mountWith(900, { detail: fields(status), project: null });
+    await waitFor(() => host.querySelector('[data-testid="ticket-more-fields"]') !== null, 'the more fields control');
+    host.querySelector<HTMLElement>('[data-testid="ticket-more-fields"]')!.click();
+    await waitFor(() => row(host, 'duedate') !== null, 'the fields');
+    return host;
+  }
+
+  it('writes a due date as a day, says one that has passed, and links a web address', async () => {
+    const host = await open({ id: 's2', name: 'In Progress', group: 'in_progress' });
+    const due = row(host, 'duedate')!;
+    expect(due.querySelector('[data-testid="ticket-field-value"]')!.textContent).toContain(new Date(2020, 0, 15).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(due.querySelector('[data-testid="ticket-field-warning"]')?.textContent).toBe('Past due');
+    expect(row(host, 'customfield_10080')!.querySelector('[data-testid="ticket-field-link"]')?.getAttribute('href')).toBe('https://example.com/runbook');
+  });
+
+  it('says nothing of a passed due date on a ticket that is done', async () => {
+    const host = await open({ id: 's3', name: 'Done', group: 'done' });
+    expect(row(host, 'duedate')!.querySelector('[data-testid="ticket-field-warning"]')).toBeNull();
+  });
+});
+
 describe('a Start work asked for', () => {
   function work(): void {
     noteProject('p1', HOME_BACKEND);

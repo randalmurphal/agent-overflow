@@ -117,7 +117,9 @@
     type TrackerTicketAttachment,
   } from '../../stores/trackerTicket.svelte';
   import {
-    fieldText,
+    fieldLink,
+    fieldShown,
+    pastDue,
     isFilled,
     moveItems,
     pokerEstimateChoice,
@@ -466,6 +468,8 @@
   // The statuses' marks draw the project's status groups; a ticket with
   // no project draws the tracker's.
   const regroups = $derived(project && tracker ? trackerRegroupsOf(project, tracker.kind, tracker.site) : undefined);
+  // A due date that has passed is said on a ticket that is not done.
+  const done = $derived(card ? markGroup(regroups, card.status) === 'done' : false);
   const pinsUnreadable = $derived(setupState && setupState.view === null && setupState.error !== null ? userFacingError(setupState.error) : null);
   // Why a pin takes no press now: undefined when it does, null when no pin
   // is offered.
@@ -699,6 +703,21 @@
   {/if}
 {/snippet}
 
+{#snippet otherField(f: FieldView, pinned: boolean)}
+  <TicketField
+    label={f.name}
+    field={f.id}
+    value={fieldShown(f.value)}
+    href={fieldLink(f.value)}
+    warning={!done && pastDue(f.id, f.value, new Date()) ? 'Past due' : ''}
+    editor={editorOf(f)}
+    ticketKey={ctx.key}
+    target={fieldTarget(f.id)}
+    {fieldName}
+    pin={pinOf('fields', f.id, f.name, pinned)}
+  />
+{/snippet}
+
 {#snippet railBody()}
   {#if pinsUnreadable}
     <p class="mb-1 text-xs text-error" role="alert" data-testid="ticket-pins-error">The pins of {projectName} cannot be read: {pinsUnreadable}</p>
@@ -722,7 +741,7 @@
       <TicketField label="Labels" field="labels" value={(card?.labels ?? []).map((l) => l.name || l.id).join(', ')} editor={labelEditor} ticketKey={ctx.key} target={fieldTarget('labels')} {fieldName} />
     {/if}
     {#each rail?.pinned ?? [] as f (f.id)}
-      <TicketField label={f.name} field={f.id} value={fieldText(f.value)} editor={editorOf(f)} ticketKey={ctx.key} target={fieldTarget(f.id)} {fieldName} pin={pinOf('fields', f.id, f.name, true)} />
+      {@render otherField(f, true)}
     {/each}
     {#if detail && (otherCount > 0 || missingFields.length > 0)}
       <button
@@ -744,7 +763,7 @@
           bind:value={fieldFind}
         />
         {#each rail?.more ?? [] as f (f.id)}
-          <TicketField label={f.name} field={f.id} value={fieldText(f.value)} editor={editorOf(f)} ticketKey={ctx.key} target={fieldTarget(f.id)} {fieldName} pin={pinOf('fields', f.id, f.name, false)} />
+          {@render otherField(f, false)}
         {:else}
           <p class="text-xs text-fg-muted">No field matches.</p>
         {/each}

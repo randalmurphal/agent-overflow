@@ -46,6 +46,8 @@ func TestKindOf(t *testing.T) {
 		{jira.Schema{Type: "any", Custom: rankType}, tracker.KindReadOnly, false},
 		{jira.Schema{Type: "issuelink", System: "parent"}, tracker.KindOption, false},
 		{jira.Schema{Type: "issuelink"}, tracker.KindReadOnly, false},
+		{jira.Schema{Type: "number", System: "timeoriginalestimate"}, tracker.KindReadOnly, false},
+		{jira.Schema{Type: "number", System: "aggregatetimespent"}, tracker.KindReadOnly, false},
 		{custom("option-with-child", "", "cascadingselect"), tracker.KindReadOnly, false},
 		{jira.Schema{Type: "team"}, tracker.KindReadOnly, false},
 		{jira.Schema{}, tracker.KindReadOnly, false},
@@ -193,7 +195,7 @@ func TestDetail(t *testing.T) {
 	check("customfield_10070", tracker.KindReadOnly, false, "North / East")
 	check("customfield_10050", tracker.KindReadOnly, false, "Minor")
 	check("customfield_10099", tracker.KindReadOnly, false, "Team A")
-	check("timeoriginalestimate", tracker.KindNumber, false, "7200")
+	check("timeoriginalestimate", tracker.KindReadOnly, false, "2h")
 	if byID["customfield_10099"].Name != "customfield_10099" || byID["customfield_10070"].Name != "Region" {
 		t.Errorf("names %q %q", byID["customfield_10099"].Name, byID["customfield_10070"].Name)
 	}

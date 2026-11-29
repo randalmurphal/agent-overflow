@@ -7,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 import type { AttachmentView, CommentView, DetailView, EventView, FieldView, PokerVoteView, Setup } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import {
   commentWindow,
+  fieldLink,
+  fieldShown,
+  fieldText,
+  pastDue,
   heldComments,
   historyWindow,
   PREVIEW_MAX_BYTES,
@@ -208,5 +212,34 @@ describe('sprint names', () => {
     expect(sprintNames([{ id: '8', name: 'Sprint 8', state: 'active' }])).toBe('Sprint 8');
     expect(sprintNames([{ id: '8', name: 'Sprint 8', state: 'active' }, { id: '9', name: 'Sprint 9', state: 'future' }, { id: '90' }])).toBe('Sprint 8, Sprint 9, a sprint on another board');
     expect(sprintNames([{ id: '90' }, { id: '91' }])).toBe('2 sprints on other boards');
+  });
+});
+
+describe('a field\'s row', () => {
+  it('writes a day as the locale does and leaves the typed text as the day', () => {
+    const due = { kind: 'date', dates: ['2026-11-27'] };
+    expect(fieldShown(due)).toBe(new Date(2026, 10, 27).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(fieldText(due)).toBe('2026-11-27');
+    expect(fieldShown({ kind: 'text', texts: ['As typed'] })).toBe('As typed');
+  });
+
+  it('links a value that is one web address and nothing else', () => {
+    expect(fieldLink({ kind: 'text', texts: ['https://example.com/runbook?a=1'] })).toBe('https://example.com/runbook?a=1');
+    expect(fieldLink({ kind: 'read_only', texts: ['http://example.com'] })).toBe('http://example.com');
+    for (const texts of [['See https://example.com'], ['https://example.com and more'], ['https://'], ['ftp://example.com'], ['https://a.example', 'https://b.example'], []]) {
+      expect(fieldLink({ kind: 'text', texts })).toBeNull();
+    }
+    expect(fieldLink({ kind: 'option', choices: [{ id: 'https://example.com', name: 'https://example.com' }] })).toBeNull();
+  });
+
+  it('says a due date before today has passed, on either tracker, and no other field', () => {
+    const now = new Date(2026, 10, 28, 9);
+    const day = (d: string) => ({ kind: 'date', dates: [d] });
+    expect(pastDue('duedate', day('2026-11-27'), now)).toBe(true);
+    expect(pastDue('dueDate', day('2026-11-27'), now)).toBe(true);
+    expect(pastDue('duedate', day('2026-11-28'), now)).toBe(false);
+    expect(pastDue('duedate', day('2026-12-01'), now)).toBe(false);
+    expect(pastDue('duedate', { kind: 'date', dates: [] }, now)).toBe(false);
+    expect(pastDue('customfield_10030', day('2026-11-27'), now)).toBe(false);
   });
 });

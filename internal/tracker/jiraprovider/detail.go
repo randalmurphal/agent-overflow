@@ -434,7 +434,8 @@ func attachmentOf(a jira.Attachment, cat *catalog) tracker.Attachment {
 }
 
 // events is a changelog as history events, oldest first. A change of
-// the labels names those taken off and those put on (labelsChanged).
+// the labels names those taken off and those put on (labelsChanged), and
+// one of a length of time reads as hours and minutes (secondsFields).
 func events(log jira.Changelog, cat *catalog) []tracker.Event {
 	var out []tracker.Event
 	for _, e := range log.Entries {
@@ -445,8 +446,11 @@ func events(log jira.Changelog, cat *catalog) []tracker.Event {
 		}
 		for _, it := range e.Items {
 			from, to := it.FromText, it.ToText
-			if it.FieldID == labelsField {
+			switch {
+			case it.FieldID == labelsField:
 				from, to = labelsChanged(from, to)
+			case slices.Contains(secondsFields, it.FieldID):
+				from, to = secondsText(from), secondsText(to)
 			}
 			out = append(out, tracker.Event{At: e.Created, Author: author, Field: it.Field, From: from, To: to})
 		}
