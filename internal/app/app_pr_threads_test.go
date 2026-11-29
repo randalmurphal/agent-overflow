@@ -146,6 +146,138 @@ func TestOpenPRThreadOnABranchOfTheRepository(t *testing.T) {
 	}
 }
 
+// A head branch a linked worktree already has checked out, one made outside
+// the app included, is not cut again: the thread runs in that worktree as it
+// stands and the PR is recorded for it. A failure after the thread exists
+// removes the thread and leaves the worktree and its branch alone.
+func TestOpenPRThreadRunsInTheWorktreeThatHasTheHead(t *testing.T) {
+	t.Parallel()
+	for _, cross := range []bool{false, true} {
+		c := newPRThreadCase(t)
+		head, branch := "feature-x", "feature-x"
+		if cross {
+			c.push(t, "refs/pull/5/head")
+			testutil.RunGit(t, c.repo, "fetch", "-q", "origin", "refs/pull/5/head:refs/heads/pr/5")
+			head, branch = "fork-work", "pr/5"
+		} else {
+			c.push(t, "refs/heads/feature-x")
+			testutil.RunGit(t, c.repo, "fetch", "-q", "origin")
+			testutil.RunGit(t, c.repo, "branch", "-q", "feature-x", "origin/feature-x")
+		}
+		outside := filepath.Join(t.TempDir(), "made-outside")
+		testutil.RunGit(t, c.repo, "worktree", "add", "-q", outside, branch)
+		if err := os.WriteFile(filepath.Join(outside, "uncommitted.txt"), []byte("work\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		execOnStore(t, c.dbPath, `CREATE TRIGGER refuse BEFORE INSERT ON thread_pull_requests BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+		if _, err := c.app.OpenPRThread(context.Background(), c.request(head, cross)); err == nil || !strings.Contains(err.Error(), "injected failure") {
+			t.Fatalf("cross %v: OpenPRThread = %v, want the injected failure", cross, err)
+		}
+		execOnStore(t, c.dbPath, `DROP TRIGGER refuse`)
+		if threads := c.threads(t); len(threads) != 0 {
+			t.Fatalf("cross %v: threads left = %+v", cross, threads)
+		}
+		if !branchExists(c.repo, branch) {
+			t.Fatalf("cross %v: the rollback deleted %s, which the call did not make", cross, branch)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "uncommitted.txt")); err != nil {
+			t.Fatalf("cross %v: the rollback touched the worktree the call found: %v", cross, err)
+		}
+
+		result, err := c.app.OpenPRThread(context.Background(), c.request(head, cross))
+		if err != nil {
+			t.Fatalf("cross %v: OpenPRThread: %v", cross, err)
+		}
+		if result.Branch != branch || !samePath(result.WorktreePath, outside) {
+			t.Fatalf("cross %v: result = %+v, want %s in %s", cross, result, branch, outside)
+		}
+		thread, err := c.app.store.GetThread(result.ThreadID)
+		if err != nil || !samePath(thread.WorkspacePath, outside) || !samePath(thread.WorktreePath, outside) || thread.Branch != branch {
+			t.Fatalf("cross %v: thread = %+v, %v", cross, thread, err)
+		}
+		if worktrees, err := c.app.gitCore().ListWorktrees(c.repo); err != nil || len(worktrees) != 2 {
+			t.Fatalf("cross %v: worktrees = %+v (%v), want the main checkout and the one found", cross, worktrees, err)
+		}
+		row, ok, err := c.app.store.GetThreadPullRequest(result.ThreadID)
+		if err != nil || !ok || row.Number != 5 || row.Branch != branch || !samePath(row.WorktreePath, outside) {
+			t.Fatalf("cross %v: tracked PR = %+v ok=%v err=%v", cross, row, ok, err)
+		}
+		if draft, err := c.app.GetDraft(result.ThreadID); err != nil || draft.Content != c.request(head, cross).Seed {
+			t.Fatalf("cross %v: draft = %+v, %v; want the seed", cross, draft, err)
+		}
+
+		// A second thread on the same head joins the first in that worktree.
+		again, err := c.app.OpenPRThread(context.Background(), c.request(head, cross))
+		if err != nil || again.ThreadID == result.ThreadID || !samePath(again.WorktreePath, outside) {
+			t.Fatalf("cross %v: second OpenPRThread = %+v, %v", cross, again, err)
+		}
+	}
+}
+
+// A worktree git still registers on the head branch whose folder is gone is
+// refused by name, and nothing is made: no thread, and the registration and
+// the branch stay for the person to clear.
+func TestOpenPRThreadRefusesAWorktreeOnTheHeadWhoseFolderIsGone(t *testing.T) {
+	t.Parallel()
+	c := newPRThreadCase(t)
+	c.push(t, "refs/heads/feature-x")
+	testutil.RunGit(t, c.repo, "fetch", "-q", "origin")
+	testutil.RunGit(t, c.repo, "branch", "-q", "feature-x", "origin/feature-x")
+	gone := filepath.Join(t.TempDir(), "gone")
+	testutil.RunGit(t, c.repo, "worktree", "add", "-q", gone, "feature-x")
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := c.app.OpenPRThread(context.Background(), c.request("feature-x", false))
+	if err == nil || !strings.Contains(err.Error(), "its directory is missing") || !strings.Contains(err.Error(), "gone") {
+		t.Fatalf("OpenPRThread = %v, want the refusal naming the missing worktree", err)
+	}
+	if threads := c.threads(t); len(threads) != 0 {
+		t.Fatalf("threads left = %+v", threads)
+	}
+	if !branchExists(c.repo, "feature-x") {
+		t.Fatal("the refusal deleted feature-x, which the call did not make")
+	}
+}
+
+// A head branch the project's own checkout has runs there: no worktree is
+// cut and none is recorded for the merged-PR cleanup to remove, and "Threads
+// on this MR" finds the thread by its branch.
+func TestOpenPRThreadRunsInTheProjectCheckoutThatHasTheHead(t *testing.T) {
+	t.Parallel()
+	c := newPRThreadCase(t)
+	c.push(t, "refs/heads/feature-x")
+	testutil.RunGit(t, c.repo, "fetch", "-q", "origin")
+	testutil.RunGit(t, c.repo, "checkout", "-q", "-b", "feature-x", "origin/feature-x")
+
+	result, err := c.app.OpenPRThread(context.Background(), c.request("feature-x", false))
+	if err != nil {
+		t.Fatalf("OpenPRThread: %v", err)
+	}
+	if result.Branch != "feature-x" || result.WorktreePath != "" {
+		t.Fatalf("result = %+v, want feature-x in the project's own checkout", result)
+	}
+	thread, err := c.app.store.GetThread(result.ThreadID)
+	if err != nil || !samePath(thread.WorkspacePath, c.repo) || thread.WorktreePath != "" || thread.Branch != "feature-x" {
+		t.Fatalf("thread = %+v, %v", thread, err)
+	}
+	if worktrees, err := c.app.gitCore().ListWorktrees(c.repo); err != nil || len(worktrees) != 1 {
+		t.Fatalf("worktrees = %+v (%v), want the main checkout alone", worktrees, err)
+	}
+	if row, ok, err := c.app.store.GetThreadPullRequest(result.ThreadID); err != nil || ok {
+		t.Fatalf("tracked PR = %+v ok=%v err=%v, want none for the project's own checkout", row, ok, err)
+	}
+	if draft, err := c.app.GetDraft(result.ThreadID); err != nil || draft.Content != c.request("feature-x", false).Seed {
+		t.Fatalf("draft = %+v, %v; want the seed", draft, err)
+	}
+	listed, err := c.app.ListThreadsOnPR(context.Background(), PRThreadsRequest{ProjectID: c.project.ID, PR: openPRThreadPR, HeadRefName: "feature-x"})
+	if err != nil || len(listed) != 1 || listed[0].ThreadID != result.ThreadID {
+		t.Fatalf("threads on the PR = %+v, %v; want the opened thread", listed, err)
+	}
+}
+
 // A head branch is checked out as that branch whatever its name spells: one
 // literally named refs/tags/v1 is not read as the tag v1.
 func TestOpenPRThreadOnAHeadBranchNamedLikeATagRef(t *testing.T) {

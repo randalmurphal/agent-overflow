@@ -948,6 +948,18 @@ export async function mountThreadForToolPane(thread: Thread, toolPaneId: string 
   return slot ? mountThreadInPane(thread, slot) : openThreadInNewPane(thread);
 }
 
+/**
+ * A thread open from a pane that stays on screen (the Pull requests page):
+ * the thread opens in a new pane directly right of `paneId` while that pane
+ * is in the layout, else right of the focused pane. Never in an existing
+ * pane, so an answer that arrives after an await cannot land in one that
+ * gained focus meanwhile. A thread already open is revealed where it is.
+ */
+export async function openThreadBesidePane(thread: Thread, paneId: string): Promise<ThreadPane> {
+  const index = getPaneLayoutItems().findIndex((item) => item.paneId === paneId);
+  return openThreadInNewPane(thread, index >= 0 ? index + 1 : undefined);
+}
+
 export async function openThreadInPane(
   thread: Thread,
   targetPane?: string | ThreadPane | null,

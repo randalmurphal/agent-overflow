@@ -28,6 +28,7 @@ import {
   getPane,
   mountThreadForToolPane,
   openEmptyPane,
+  openThreadBesidePane,
   openThreadFromNavigation,
   openThreadIdInNewPane,
   openThreadInPane,
@@ -457,7 +458,37 @@ describe('a thread opened while a tool pane is focused', () => {
     expect(layoutIds()).toEqual(['left', 'tool-pulls']);
   });
 
+  it('opens a thread beside a pane that stays, right of it whichever pane has focus', async () => {
+    threadLayout([threadItem('left'), toolItem('pulls', 900), threadItem('right')], 'right');
+    await openThreadInPane(makeThread({ id: 't-right' }));
+    const pane = await openThreadBesidePane(makeThread({ id: 't-beside' }), 'tool-pulls');
+    expect(layoutIds()).toEqual(['left', 'tool-pulls', pane.paneId, 'right']);
+    expect(getPaneLayoutItems()[1].widthPx).toBe(900);
+    expect(pane.threadId).toBe('t-beside');
+    expect(getPane('right')?.threadId).toBe('t-right');
+    expect(getFocusedPaneId()).toBe(pane.paneId);
+
+    // A second thread from the same pane sits between it and the first.
+    const next = await openThreadBesidePane(makeThread({ id: 't-next' }), 'tool-pulls');
+    expect(layoutIds()).toEqual(['left', 'tool-pulls', next.paneId, pane.paneId, 'right']);
+
+    // One already open is revealed where it is: no pane is added.
+    const again = await openThreadBesidePane(makeThread({ id: 't-beside' }), 'tool-pulls');
+    expect(again.paneId).toBe(pane.paneId);
+    expect(layoutIds()).toEqual(['left', 'tool-pulls', next.paneId, pane.paneId, 'right']);
+  });
+
+  it('opens a thread beside a pane that has gone in a new pane, replacing no pane', async () => {
+    threadLayout([threadItem('left'), threadItem('right')], 'left');
+    await openThreadInPane(makeThread({ id: 't-left' }));
+    const pane = await openThreadBesidePane(makeThread({ id: 't-late' }), 'tool-pulls');
+    expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
+    expect(getPane('left')?.threadId).toBe('t-left');
+    expect(pane.threadId).toBe('t-late');
+  });
+
   it('mints main for a tool-only layout, and never a second main', async () => {
+
     threadLayout([toolItem('workflows')], 'tool-workflows');
     const first = await openThreadInPane(makeThread({ id: 't-1' }));
     expect(first.paneId).toBe('main');

@@ -20,9 +20,10 @@ import (
 
 // The Pull requests page's "Open with agent" (docs/specs/pull-requests.md,
 // "The page"): the threads already on a PR, and a new thread in a worktree
-// on its head. A thread opened here is recorded in thread_pull_requests,
-// which is how the badge, "Threads on this MR" and the merged-PR cleanup
-// find it: git status reports no PR for a fork's pr/N branch.
+// on its head. A thread opened here in a linked worktree is recorded in
+// thread_pull_requests, which is how the badge, "Threads on this MR" and
+// the merged-PR cleanup find it: git status reports no PR for a fork's
+// pr/N branch.
 
 // PRThreadsRequest names a PR and its head branch as the page's list row
 // holds them: HeadRefName is the source branch, CrossRepository a head in
@@ -142,22 +143,26 @@ type OpenPRThreadRequest struct {
 	Seed string `json:"seed"`
 }
 
-// OpenPRThreadResult is the new thread, its worktree and its branch.
+// OpenPRThreadResult is the new thread, its worktree ("" when it runs in
+// the project's own checkout) and its branch.
 type OpenPRThreadResult struct {
 	ThreadID     string `json:"threadId"`
 	WorktreePath string `json:"worktreePath"`
 	Branch       string `json:"branch"`
 }
 
-// OpenPRThread creates a thread in a new worktree on req.PR's head and
-// records the PR for it. A head in this repository is checked out as its
-// branch, fetched from origin when only origin has it; a fork's head is
-// fetched from the forge's head ref into the local branch pr/N, which is
-// refused when pr/N exists at another commit. A failure at any step,
-// creating the thread included, removes the thread and takes back its
-// worktree and a local branch this call created (pr/N, or the local
-// branch of a head only origin had) as far as they are still the call's
-// own, and returns the cause. The frontend seeds the thread's draft.
+// OpenPRThread creates a thread on req.PR's head and records the PR for
+// it. A head in this repository is checked out as its branch, fetched from
+// origin when only origin has it; a fork's head is fetched from the forge's
+// head ref into the local branch pr/N, which is refused when pr/N exists at
+// another commit. The thread runs in a new worktree on that branch, or,
+// when a checkout already has the branch, in that checkout as it stands
+// (prHeadCheckout): git checks a branch out in one place at a time. A
+// failure at any step, creating the thread included, removes the thread and
+// takes back the worktree it cut and a local branch this call created
+// (pr/N, or the local branch of a head only origin had) as far as they are
+// still the call's own, and returns the cause; a checkout the call found is
+// never touched. The frontend seeds the thread's draft.
 //
 //ao:scope git:operate
 //ao:route selected
@@ -212,13 +217,26 @@ func (a *App) OpenPRThread(ctx context.Context, req OpenPRThreadRequest) (OpenPR
 			return OpenPRThreadResult{}, fmt.Errorf("open PR thread: branch %s is not on origin", branch)
 		}
 	}
+	held, inRoot, err := a.prHeadCheckout(project, branch)
+	if err != nil {
+		return OpenPRThreadResult{}, errors.Join(fmt.Errorf("open PR thread: %w", err), a.dropPRBranch(project.Path, branch, fetchedTip))
+	}
+	opts := CreateThreadOptions{ProjectID: project.ID}
+	var head *threadapp.WorktreeCut
+	switch {
+	case inRoot:
+		opts.Branch = branch
+	case held != "":
+		opts.WorktreePath, opts.Branch = held, branch
+	default:
+		// The branch is known to exist, so it is cut as that branch and
+		// never read as a typed name (a head literally named refs/tags/x
+		// stays a branch).
+		head = &threadapp.WorktreeCut{Target: gitops.WorktreeTarget{Ref: gitops.BranchRef(branch), Exists: true}}
+	}
 	// A failed creation has already taken back the worktree it cut and a
 	// branch the cut made; what is left to undo is the pr/N fetched above.
-	// The branch is known to exist, so it is cut as that branch and never
-	// read as a typed name (a head literally named refs/tags/x stays a
-	// branch).
-	head := threadapp.WorktreeCut{Target: gitops.WorktreeTarget{Ref: gitops.BranchRef(branch), Exists: true}}
-	thread, cut, err := a.createThreadCutting(ctx, CreateThreadOptions{ProjectID: project.ID}, &head, false)
+	thread, cut, err := a.createThreadCutting(ctx, opts, head, false)
 	if err != nil {
 		return OpenPRThreadResult{}, errors.Join(fmt.Errorf("open PR thread: %w", err), a.dropPRBranch(project.Path, branch, fetchedTip))
 	}
@@ -228,14 +246,19 @@ func (a *App) OpenPRThread(ctx context.Context, req OpenPRThreadRequest) (OpenPR
 	if cut.Tip == "" {
 		cut.Tip = fetchedTip
 	}
-	_, err = a.store.RecordOpenThreadPullRequest(store.ThreadPullRequest{
-		ThreadID: thread.ID, Forge: req.PR.Forge, Host: req.PR.Host, Project: req.PR.Project(), Number: req.PR.Number,
-		URL: strings.TrimSpace(req.URL), NodeID: strings.TrimSpace(req.NodeID), Branch: thread.Branch,
-		WorktreePath: thread.WorktreePath, SeenOpenAt: time.Now().UnixMilli(),
-	})
-	if err != nil {
-		cause := fmt.Errorf("open PR thread: record the pull request: %w", err)
-		return OpenPRThreadResult{}, errors.Join(cause, a.rollBackCreatedThread("open PR thread", project, thread, cut))
+	// The record is of a thread in a linked worktree, which is what the
+	// merged-PR cleanup removes. A thread in the project's own checkout has
+	// none: "Threads on this MR" finds it by its branch.
+	if thread.WorktreePath != "" {
+		_, err = a.store.RecordOpenThreadPullRequest(store.ThreadPullRequest{
+			ThreadID: thread.ID, Forge: req.PR.Forge, Host: req.PR.Host, Project: req.PR.Project(), Number: req.PR.Number,
+			URL: strings.TrimSpace(req.URL), NodeID: strings.TrimSpace(req.NodeID), Branch: thread.Branch,
+			WorktreePath: thread.WorktreePath, SeenOpenAt: time.Now().UnixMilli(),
+		})
+		if err != nil {
+			cause := fmt.Errorf("open PR thread: record the pull request: %w", err)
+			return OpenPRThreadResult{}, errors.Join(cause, a.rollBackCreatedThread("open PR thread", project, thread, cut))
+		}
 	}
 	if seed := strings.TrimSpace(req.Seed); seed != "" {
 		if err := a.SaveDraft(ctx, thread.ID, seed, nil, nil, nil); err != nil {
@@ -244,6 +267,27 @@ func (a *App) OpenPRThread(ctx context.Context, req OpenPRThreadRequest) (OpenPR
 		}
 	}
 	return OpenPRThreadResult{ThreadID: thread.ID, WorktreePath: thread.WorktreePath, Branch: thread.Branch}, nil
+}
+
+// prHeadCheckout is the checkout of project that has branch checked out:
+// the path of a linked worktree, or inRoot for the project's own checkout.
+// Neither when no checkout has it. Checkouts are read from git, so a
+// worktree made outside the app is one too.
+func (a *App) prHeadCheckout(project store.Project, branch string) (held string, inRoot bool, err error) {
+	worktrees, err := a.gitCore().ListWorktrees(project.Path)
+	if err != nil {
+		return "", false, fmt.Errorf("list the checkouts of %s: %w", project.Name, err)
+	}
+	for _, worktree := range worktrees {
+		if worktree.Branch != branch {
+			continue
+		}
+		if gitops.SameFilesystemPath(worktree.Path, project.Path) {
+			return "", true, nil
+		}
+		return worktree.Path, false, nil
+	}
+	return "", false, nil
 }
 
 func validateOpenPRThread(req OpenPRThreadRequest) error {

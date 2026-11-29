@@ -10,12 +10,12 @@
   import type { AgentThreadChoice } from '../../stores/pullsPageAgent.svelte';
 
   // The "Open with agent" menu on an MR opened from the page (the toolbar
-  // button and each row's menu): a new thread in a linked worktree on the
-  // MR's branch, the threads already on this MR, and sending the review's
-  // drafts to a thread of the project. Every row names what it does; the
-  // page runs it. Until the threads on the MR are read, nobody knows
-  // whether one has the branch checked out, so a failed read says so with
-  // a Retry and New thread stays off.
+  // button and each row's menu): a new thread on the MR's branch (in the
+  // checkout that has it, else a new linked worktree), the threads already
+  // on this MR, and sending the review's drafts to a thread of the project.
+  // Every row names what it does; the page runs it. Until the threads on
+  // the MR are read, nobody knows whether one is on the branch, so a failed
+  // read says so with a Retry and New thread stays off.
 
   interface Props {
     anchor: HTMLElement | undefined;
@@ -35,8 +35,8 @@
     /** The project's other threads, for sending drafts. */
     projectThreads: readonly AgentThreadChoice[];
     draftsCount: number;
-    /** A thread already has the branch checked out: a second worktree on
-     * it is impossible, so the row names that thread instead. */
+    /** A thread is already on the branch: the row names that thread
+     * instead of starting a second one in its checkout. */
     checkedOutBy?: AgentThreadChoice | null;
     busy?: boolean;
     /** Rows the page appends after the agent rows (Open on forge, Copy URL). */
@@ -70,8 +70,8 @@
     checkedOutBy
       ? `${checkedOutBy.title} already has ${branch} checked out; open it below.`
       : crossRepository
-      ? `Fetches the fork's head into ${branch} in a linked worktree; the draft opens with the MR linked.`
-      : "Checks out the MR's branch in a linked worktree; the draft opens with the MR linked.",
+      ? `Fetches the fork's head into ${branch}, in the worktree that has it or a new one; the draft opens with the MR linked.`
+      : "Works on the MR's branch, in the worktree that has it or a new one; the draft opens with the MR linked.",
   );
   const sendTargets = $derived([
     ...threadsOnPR,
