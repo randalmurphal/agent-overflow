@@ -17,6 +17,7 @@
 // header inside the page.
 
 import { getProviderDefinition } from '../../providers/catalog';
+import { anyTrackersOn } from '../../stores/trackers.svelte';
 import { remoteAccessAvailable } from '../../transport/buildVariant';
 import type { ProviderID } from '../../types/providers';
 
@@ -97,6 +98,13 @@ export const SETTINGS_SECTIONS = [
       'Check for and install new versions of Agent Overflow. Nothing is downloaded or installed without your confirmation.',
   },
   {
+    id: 'experimental',
+    label: 'Experimental',
+    group: 'App',
+    description:
+      'Early and unvetted features that are off by default. Turning one off hides and pauses it without deleting its data.',
+  },
+  {
     id: 'claude',
     label: 'Claude Code',
     group: 'Agents',
@@ -135,13 +143,6 @@ export const SETTINGS_SECTIONS = [
     label: 'Thread tools',
     group: 'Agents',
     description: "The built-in thread tools agents use to read, start and answer this computer's other conversations.",
-  },
-  {
-    id: 'assistants',
-    label: 'Assistants',
-    group: 'Agents',
-    description:
-      'Named agents that keep their own home, memory, loops and watches across threads, and whether this computer shows and runs them.',
   },
   {
     id: 'agent-profiles',
@@ -185,48 +186,56 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: 'tracker-connections',
+    requires: 'issueTrackersEnabled',
     label: 'Connections',
     group: 'Issues',
     description: 'The Jira, Tempo and Linear accounts this computer reads issues and logs time with.',
   },
   {
     id: 'tracker-boards',
+    requires: 'issueTrackersEnabled',
     label: 'Boards',
     group: 'Issues',
     description: 'The boards a project lists in its Issues pane, in order, and which one opens first.',
   },
   {
     id: 'tracker-statuses',
+    requires: 'issueTrackersEnabled',
     label: 'Status groups',
     group: 'Issues',
     description: 'Which group each status of a project\'s boards counts in, or whether it is left out of counts.',
   },
   {
     id: 'tracker-fields',
+    requires: 'issueTrackersEnabled',
     label: 'Fields',
     group: 'Issues',
     description: 'What shows without being asked for. Everything else stays one click away on the ticket.',
   },
   {
     id: 'tracker-start-work',
+    requires: 'issueTrackersEnabled',
     label: 'Starting work',
     group: 'Issues',
     description: 'What happens when you press Start work on a ticket.',
   },
   {
     id: 'tracker-points',
+    requires: 'issueTrackersEnabled',
     label: 'Points and credit',
     group: 'Issues',
     description: 'How work is counted on this project\'s dashboards and in sprint planning.',
   },
   {
     id: 'tracker-time',
+    requires: 'issueTrackersEnabled',
     label: 'Time',
     group: 'Issues',
     description: 'Where meetings and time off are logged, and whether your agent may log time to an epic.',
   },
   {
     id: 'tracker-agents',
+    requires: 'issueTrackersEnabled',
     label: 'Agents',
     group: 'Issues',
     description: 'What a thread in this project may do to its tickets.',
@@ -276,6 +285,8 @@ export const SETTINGS_SECTIONS = [
   navigation?: boolean;
   /** Exists only in a build with remote access. */
   remote?: boolean;
+  /** Shown only while this experimental feature is turned on on some attached computer. */
+  requires?: 'issueTrackersEnabled';
 }>;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id'];
@@ -286,11 +297,15 @@ export type SettingsSectionDef = (typeof SETTINGS_SECTIONS)[number];
 export const DEFAULT_SETTINGS_SECTION: SettingsSection = 'theme';
 
 /**
- * Whether this build offers a page at all. A build without remote access
- * has no remote pages: they are absent from the rail, search and deep links.
+ * Whether this window offers a page right now: gated by build variant
+ * (`remote`) and experimental feature flags (`requires`). Unavailable pages
+ * are absent from the rail, search and deep links.
  */
 export function settingsSectionAvailable(id: SettingsSection): boolean {
-  return remoteAccessAvailable() || !('remote' in settingsSectionDef(id));
+  const def = settingsSectionDef(id);
+  if ('remote' in def && def.remote && !remoteAccessAvailable()) return false;
+  if ('requires' in def && def.requires === 'issueTrackersEnabled' && !anyTrackersOn()) return false;
+  return true;
 }
 
 /** The page's subtitle in this build. */
@@ -339,8 +354,8 @@ export function providerSettingsSection(provider: ProviderID): 'claude' | 'codex
 
 /** Pages that configure execution on a computer, rather than this frontend. */
 export function settingsUsesComputer(section: SettingsSection): boolean {
-  return ['performance', 'notifications', 'claude', 'codex', 'agy', 'commit-messages',
-    'browser', 'thread-tools', 'assistants', 'agent-guide', 'memory', 'projects', 'git', 'editor', 'remote', 'agent-access',
+  return ['performance', 'notifications', 'experimental', 'claude', 'codex', 'agy', 'commit-messages',
+    'browser', 'thread-tools', 'agent-guide', 'memory', 'projects', 'git', 'editor', 'remote', 'agent-access',
     'observability', 'storage', 'voice', 'tracker-connections', 'tracker-boards', 'tracker-statuses', 'tracker-fields',
     'tracker-start-work', 'tracker-points', 'tracker-time', 'tracker-agents'].includes(section);
 }

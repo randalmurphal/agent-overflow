@@ -59,6 +59,9 @@ func (a *App) StartTicketThread(ctx context.Context, projectID string, req Start
 	if err := a.requireScope(ctx, transport.ScopeTrackerRead, "StartTicketThread reads the ticket it links"); err != nil {
 		return store.Thread{}, err
 	}
+	if !a.trackersEnabled() {
+		return store.Thread{}, errTrackersOff
+	}
 	branch := strings.TrimSpace(req.Branch)
 	switch req.Origin {
 	case store.TicketOriginAsk:
@@ -134,6 +137,9 @@ func (a *App) StartTicketsThread(ctx context.Context, projectID string, req Star
 	}
 	if err := a.requireScope(ctx, transport.ScopeTrackerRead, "StartTicketsThread reads the tickets it attaches"); err != nil {
 		return store.Thread{}, err
+	}
+	if !a.trackersEnabled() {
+		return store.Thread{}, errTrackersOff
 	}
 	switch n := len(req.IssueIDs); {
 	case n == 0:

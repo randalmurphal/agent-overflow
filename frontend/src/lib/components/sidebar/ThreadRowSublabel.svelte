@@ -21,6 +21,7 @@
   import StatusMark from '../issues/StatusMark.svelte';
   import { linkedTicketStateNote } from '../../stores/threadTicketLinks.svelte';
   import { linkMarkGroup } from '../../stores/threadLinkMarks.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
 
   interface Props {
     thread: Thread;
@@ -51,7 +52,7 @@
         ? `Computer: ${machineName}`
         : `Computer: ${machineName}. No browser on this computer.`,
   );
-  let link = $derived(thread.ticketLink ?? null);
+  let link = $derived(threadTrackersOn(thread.id) ? (thread.ticketLink ?? null) : null);
   // The mockup's rule: a worktree named after its ticket already shows the
   // key.
   let ticketShown = $derived(link !== null && !(worktreeName && worktreeName.toLowerCase().includes(link.key.toLowerCase())));

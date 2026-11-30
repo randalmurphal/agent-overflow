@@ -417,6 +417,7 @@ test('a standing agent on the other computer is named on its wake as a local one
   // Each reviewer runs in its home.
   const homes: string[] = [];
   for (const [app, threadID] of [[home, local.threadIds[0]], [remote, there.threadIds[0]]] as const) {
+    await app.rpc('UpdateSettings', { assistantsEnabled: true });
     const promoted = await app.rpc<{ home: string }>('HarnessMakeAssistant', threadID);
     homes.push(promoted.home);
     // Two heading markers: the remote role is bounded on both computers.
@@ -2046,10 +2047,10 @@ test('a computer on v0.0.19: its threads archive and delete from this window, an
     const allSettings = page.getByRole('button', { name: 'All settings', exact: true });
     if (await allSettings.isVisible()) await allSettings.click();
     const tabs = page.getByRole('tablist', { name: 'Settings Sections' });
-    await tabs.getByRole('tab', { name: 'Assistants', exact: true }).click();
+    await tabs.getByRole('tab', { name: 'Experimental', exact: true }).click();
     await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(olderID);
     for (const [tab, testId, lacks] of [
-      ['Assistants', 'settings-assistants', 'assistants'],
+      ['Experimental', 'settings-experimental', 'experimental features'],
       ['Agent profiles', 'settings-agent-profiles', 'agent profiles'],
       ['Memory', 'settings-memory', 'memory settings'],
     ] as const) {
@@ -3075,6 +3076,8 @@ test('two assistants with one name on the two computers show and resolve as <nam
   const caller = await seed(home, 'name-clash-caller', ['Clash caller']);
   const here = await seed(home, 'name-clash-here', ['Night ops'], true);
   const there = await seed(remote, 'name-clash-there', ['Night ops'], true);
+  await home.rpc('UpdateSettings', { assistantsEnabled: true });
+  await remote.rpc('UpdateSettings', { assistantsEnabled: true });
   await home.rpc('HarnessMakeAssistant', here.threadIds[0]);
   // The one over there runs in its home.
   const thereAgent = await remote.rpc<{ home: string }>('HarnessMakeAssistant', there.threadIds[0]);

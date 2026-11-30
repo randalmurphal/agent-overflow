@@ -21,6 +21,7 @@
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { getThreadById } from '../../stores/threads.svelte';
   import { openWrittenTicket, type WrittenTicket } from '../../stores/threadTicketLinks.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
   import { verifiedThreadMachine } from '../../stores/attachedBackends.svelte';
   import { isWarningNotificationKind, notificationKindOf, notificationLine } from '../../utils/notificationKind';
 
@@ -238,15 +239,20 @@
     </div>
   {/if}
   {#if writtenTickets.length > 0}
+    {@const trackersEnabled = threadTrackersOn(item.threadId)}
     <div class="ml-5 mt-1 space-y-0.5 not-italic" data-testid="tracker-write-tickets">
       {#each writtenTickets as ticket (ticket.connection + '/' + ticket.issue + '/' + ticket.key)}
         <div class="flex min-w-0 items-baseline gap-1.5 text-[0.6875rem] text-fg-subtle" data-testid="tracker-write-ticket">
-          <button
-            type="button"
-            class="shrink-0 cursor-pointer rounded font-mono text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 compact:select-none"
-            title={`Open ${ticket.key}`}
-            onclick={() => openTicket(ticket)}
-          >{ticket.key}</button>
+          {#if trackersEnabled}
+            <button
+              type="button"
+              class="shrink-0 cursor-pointer rounded font-mono text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 compact:select-none"
+              title={`Open ${ticket.key}`}
+              onclick={() => openTicket(ticket)}
+            >{ticket.key}</button>
+          {:else}
+            <span class="shrink-0 font-mono text-fg-muted">{ticket.key}</span>
+          {/if}
           {#if ticket.title}<span class="min-w-0 truncate">{ticket.title}</span>{/if}
           {#if ticket.applied.length > 0}
             <span class="shrink-0 text-fg-hint">· {ticket.applied.join(', ')}</span>
@@ -257,13 +263,17 @@
   {/if}
   {#if timeDraft}
     {@const row = timeDraft}
-    {#await loadTimeDraftCard()}
-      <div class="ml-5 mt-1 not-italic text-fg-subtle" data-testid="time-draft-card-loading">Opening the drafted time…</div>
-    {:then mod}
-      <mod.default backend={verifiedThreadMachine(item.threadId)} thread={item.threadId} call={row.call} connection={row.connection} days={row.days} />
-    {:catch err}
-      <div class="ml-5 mt-1 not-italic text-error" role="alert" data-testid="time-draft-card-load-error">The drafted time could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</div>
-    {/await}
+    {#if threadTrackersOn(item.threadId)}
+      {#await loadTimeDraftCard()}
+        <div class="ml-5 mt-1 not-italic text-fg-subtle" data-testid="time-draft-card-loading">Opening the drafted time…</div>
+      {:then mod}
+        <mod.default backend={verifiedThreadMachine(item.threadId)} thread={item.threadId} call={row.call} connection={row.connection} days={row.days} />
+      {:catch err}
+        <div class="ml-5 mt-1 not-italic text-error" role="alert" data-testid="time-draft-card-load-error">The drafted time could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</div>
+      {/await}
+    {:else}
+      <div class="ml-5 mt-1 not-italic text-fg-subtle" data-testid="time-draft-card-disabled">Issue trackers are turned off in Settings &gt; Experimental.</div>
+    {/if}
   {/if}
   {#if plan.length > 0}
     <div class="ml-5 mt-1 space-y-0.5 not-italic">

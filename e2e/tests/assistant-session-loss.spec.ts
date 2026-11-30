@@ -21,6 +21,10 @@ import { assistantHome, awaitMockInput, awaitTurnCompleted, plainScenario, setSc
 
 const NO_ROLLOUT = '{"jsonrpc":"2.0","id":${REQUEST_ID},"error":{"code":-32600,"message":"no rollout found for thread id ${THREAD_ID}"}}';
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: a session the provider cleaned up moves the assistant to a new thread that says so`, async ({ harness, page }) => {
     test.setTimeout(180_000);

@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/externalurl"
 	"agent-overflow/internal/keyfile"
+	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/tracker/jira/jiratest"
@@ -32,6 +33,18 @@ func newTrackerTestApp(t *testing.T, configure func(*App)) *App {
 	return newTrackerTestAppOn(t, storetest.Clone(t), configure)
 }
 
+// enableIssueTrackersForTest turns issueTrackersEnabled on for a tracker
+// feature test fixture, creating a settings service if the App has none.
+func enableIssueTrackersForTest(t *testing.T, a *App) {
+	t.Helper()
+	if a.settings == nil {
+		a.setSettingsService(settings.NewService(t.TempDir()))
+	}
+	if _, err := a.settings.Update(map[string]any{"issueTrackersEnabled": true}); err != nil {
+		t.Fatalf("enable issueTrackersEnabled: %v", err)
+	}
+}
+
 // newTrackerTestAppOn is newTrackerTestApp over st, for a test that also
 // opens st's file.
 func newTrackerTestAppOn(t *testing.T, st *store.Store, configure func(*App)) *App {
@@ -40,6 +53,7 @@ func newTrackerTestAppOn(t *testing.T, st *store.Store, configure func(*App)) *A
 	if configure != nil {
 		configure(a)
 	}
+	enableIssueTrackersForTest(t, a)
 	if err := a.initTrackers(); err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +253,7 @@ func TestShutdownStopsTheTrackerService(t *testing.T) {
 	a, rec := newFullyWiredTestApp(t)
 	a.configDir = t.TempDir()
 	a.version = "1.2.3"
+	enableIssueTrackersForTest(t, a)
 	if err := a.initTrackers(); err != nil {
 		t.Fatal(err)
 	}

@@ -151,6 +151,7 @@ export async function connectFakeJira(harness: HarnessApp, projectId: string, bo
  * its base URL.
  */
 export async function seedFakeJira(harness: HarnessApp, extra?: ExtraJira): Promise<string> {
+  await harness.rpc('UpdateSettings', { issueTrackersEnabled: true });
   const day = new Date(Date.now() - 48 * 3600_000).toISOString();
   const sprintEnd = new Date(Date.now() + 12 * 24 * 3600_000).toISOString();
   const origins = await harness.rpc<{ jira: Record<string, string> }>('HarnessTrackerSeed', {
@@ -246,6 +247,7 @@ export async function connectFakeLinearBoard(
   name: string,
   issues: ReadonlyArray<Record<string, unknown>> = [],
 ): Promise<{ projectId: string; connectionId: string }> {
+  await harness.rpc('UpdateSettings', { issueTrackersEnabled: true });
   const viewer = '00000000-0000-4000-8000-000000000001';
   const apiKey = 'lin_api_fake_key_1';
   const state = (n: number, stateName: string, type: string) => ({ id: `00000000-0000-4000-8000-0000000000${20 + n}`, team: LINEAR_TEAM, name: stateName, type, position: n });

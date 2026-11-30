@@ -305,6 +305,7 @@ func (f *trackerBoardFixture) parentNamed(t *testing.T, when string) {
 // connection.
 func withTrackers(t *testing.T, a *App, jiraURL string) TrackerConnection {
 	t.Helper()
+	enableIssueTrackersForTest(t, a)
 	a.trackerOriginOverride = func(string, string) (string, error) { return jiraURL, nil }
 	a.version = "1.2.3"
 	if err := a.initTrackers(); err != nil {

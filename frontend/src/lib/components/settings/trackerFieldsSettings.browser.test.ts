@@ -13,12 +13,15 @@ import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
 import { addProjectLocal } from '../../stores/projects.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 
 const SITE = 'https://example.atlassian.net';
 const LONG = `Customer${'_impact'.repeat(16)}`;
 const WIDTH = 320;
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');

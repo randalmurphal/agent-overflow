@@ -22,6 +22,7 @@ import { syncThreadReply } from './panes.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import { addErrorToast, addToast } from './toast.svelte';
 import { computerName as computerCalled, openTicketInIssues } from './ticketOpen';
+import { trackersOn } from './trackers.svelte';
 import { isEmptyDraftCleanupPending, settleEmptyDraftCleanup } from './emptyDraftCleanup';
 import { threadScopeGrant } from '../transport/entityScopes';
 import type { EntityScopeGrant } from '../transport/scopes';
@@ -193,6 +194,7 @@ export function findThreadTicket(thread: Thread, anchor: HTMLElement | undefined
     addToast('error', `${UNOWNED}, so it cannot be linked to a ticket.`);
     return;
   }
+  if (!trackersOn(backend)) return;
   if (isDraftPlaceholderId(thread.id) && pane?.draftPlaceholder?.id !== thread.id) {
     throw new Error(`findThreadTicket: the New thread ${thread.id} needs the pane that shows it`);
   }

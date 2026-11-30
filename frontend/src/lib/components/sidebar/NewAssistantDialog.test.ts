@@ -34,6 +34,7 @@ function project(id: string, name: string): Project {
 
 describe('<NewAssistantDialog>', () => {
   beforeEach(async () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     setBindingMock('ListProjects', async () => [
       { project: project('p1', 'Alpha'), threadCount: 0 },
       { project: project('p2', 'Beta'), threadCount: 0 },
@@ -270,6 +271,7 @@ describe('<NewAssistantDialog>', () => {
   });
 
   it('keeps the computer selected when it opened from the Assistants header', () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'gpu');
     setSelectedBackend('gpu');
     try {
       openNewAssistantDialog({});
@@ -322,6 +324,7 @@ describe('<NewAssistantDialog>', () => {
   // It follows the computer it creates on, not this one.
   it('closes when the computer it creates on turns them off', async () => {
     stageBackend();
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'laptop');
     setSelectedBackend('laptop');
     try {
       const view = render(NewAssistantDialog);

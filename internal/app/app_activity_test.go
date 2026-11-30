@@ -38,6 +38,7 @@ func (c *activityClock) set(t time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.t
 func activityApp(t *testing.T, clock *activityClock) *App {
 	t.Helper()
 	a := newTestApp(t)
+	enableIssueTrackersForTest(t, a)
 	if _, err := a.store.CreateTrackerConnection(store.NewTrackerConnection{Kind: store.TrackerKindJira, Site: "https://example.atlassian.net",
 		Account: "user1@example.com", CreatedAt: 1}); err != nil {
 		t.Fatal(err)

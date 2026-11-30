@@ -397,7 +397,7 @@ describe('<ChatHeaderActions> compact header menu', () => {
     expect(desktop.getByTestId('take-control-toggle')).toBeInTheDocument();
     await fireEvent.click(desktop.getByTestId('chat-header-more'));
     await flush();
-    expect(menuRows()).toEqual(['Terminal', 'New terminal pane', 'Regenerate title', 'Link ticket…']);
+    expect(menuRows()).toEqual(['Terminal', 'New terminal pane', 'Regenerate title']);
     desktop.unmount();
 
     setCompactLayoutForTest(true);
@@ -416,7 +416,6 @@ describe('<ChatHeaderActions> compact header menu', () => {
       'Take control',
       'Search messages',
       'Regenerate title',
-      'Link ticket…',
       'Git actions…',
     ]);
   });
@@ -476,6 +475,7 @@ describe('<ChatHeaderActions> terminal controls without terminal:operate', () =>
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
     await loadSettings();
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     await pairWithScopes([...OBSERVE_SCOPES, 'threads:operate']);
   });
 
@@ -538,6 +538,7 @@ describe('<ChatHeaderActions> New Thread, Same Assistant with assistants off', (
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
     await loadSettings();
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   });
 
   afterEach(() => setCompactLayoutForTest(false));
@@ -566,6 +567,7 @@ describe('<ChatHeaderActions> New Thread, Same Assistant with assistants off', (
     noteThread('thread-laptop', 'laptop', 1);
     try {
       applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
+      applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'laptop');
       const pane = await buildPane(makeThread({ id: 'thread-laptop', agentId: 'agent-1' }));
       const { queryByTestId } = render(ChatHeaderActions, { props: { pane } });
       await flush();
@@ -660,6 +662,7 @@ describe('<ChatHeaderActions> the linked ticket', () => {
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
     await loadSettings();
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     installSubscribeMock(status({ openPrUrl: 'https://github.com/o/r/pull/7', openPrNumber: 7 }));
   });
 

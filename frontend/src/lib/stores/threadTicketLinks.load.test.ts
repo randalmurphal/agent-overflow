@@ -2,6 +2,8 @@
 // open. A load that fails says so, and the next open loads them again.
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import { getToasts, removeToast } from './toast.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
@@ -13,6 +15,7 @@ vi.mock('./issuesPane.svelte', async (importOriginal) => {
 });
 
 beforeEach(() => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   for (const toast of getToasts()) removeToast(toast.id);
   resetPaneLayoutForTest();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 560 }]);

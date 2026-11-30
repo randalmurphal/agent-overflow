@@ -41,16 +41,16 @@ function mountRail(section: SettingsSection) {
 
 describe('the Settings list of pages', () => {
   it('opens with the active page in view, and follows it to a page out of view', async () => {
-    const rail = mountRail('tracker-boards');
+    const rail = mountRail('experimental');
     await raf();
     expect(rail.list.scrollHeight, 'the list is taller than its box').toBeGreaterThan(rail.list.clientHeight);
-    expect(rail.inView('tracker-boards')).toBe(true);
+    expect(rail.inView('experimental')).toBe(true);
     expect(rail.list.scrollTop).toBeGreaterThan(0);
 
     rail.show('theme');
     await waitFor(() => rail.inView('theme'), 'the first page back in view');
-    rail.show('tracker-boards');
-    await waitFor(() => rail.inView('tracker-boards'), 'the Boards page in view again');
+    rail.show('experimental');
+    await waitFor(() => rail.inView('experimental'), 'the Experimental page in view again');
   });
 
   it('leaves the list where it is while the active page is in view', async () => {

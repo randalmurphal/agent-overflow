@@ -45,6 +45,7 @@ import {
 } from './panes.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
 import { getAttachedBackends } from './attachedBackends.svelte';
+import { trackersOn } from './trackers.svelte';
 import { scopeGrant, type Scope } from '../transport/scopes';
 
 export type { ToolPaneKind } from './paneLayout.svelte';
@@ -65,7 +66,11 @@ const TOOL_SCOPES: Partial<Record<ToolPaneKind, Exclude<Scope, 'host'>>> = { iss
  */
 export function isToolAvailable(kind: ToolPaneKind): boolean {
   const scope = TOOL_SCOPES[kind];
-  return !scope || getAttachedBackends().some((entry) => scopeGrant(scope, entry.id) === 'granted');
+  if (!scope) return true;
+  if (kind === 'issues') {
+    return getAttachedBackends().some((entry) => trackersOn(entry.id) && scopeGrant(scope, entry.id) === 'granted');
+  }
+  return getAttachedBackends().some((entry) => scopeGrant(scope, entry.id) === 'granted');
 }
 
 function parseLastTool(raw: string | null): ToolPaneKind {

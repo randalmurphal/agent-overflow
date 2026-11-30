@@ -15,6 +15,8 @@ import { raf } from '../../../test/helpers/browserFrames';
 import { trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
 import { addProjectLocal } from '../../stores/projects.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 
 const SITE = 'https://example.atlassian.net';
 const REFUSED = "this change was not saved: the project's tracker setup changed after it was read; it is shown as it is now";
@@ -23,6 +25,7 @@ let stored: SetupView;
 let saves: { revision: string; setup: Setup }[];
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');

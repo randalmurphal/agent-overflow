@@ -34,6 +34,9 @@ import (
 func newAssistantFixture(t *testing.T) *requestFixture {
 	t.Helper()
 	f := newRequestFixture(t)
+	if _, err := f.app.settings.Update(map[string]any{"assistantsEnabled": true}); err != nil {
+		t.Fatalf("enable assistantsEnabled: %v", err)
+	}
 	f.app.configureTriageQueueCallbacks()
 	return f
 }

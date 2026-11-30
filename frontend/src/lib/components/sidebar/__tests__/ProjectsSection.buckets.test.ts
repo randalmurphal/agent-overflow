@@ -1,6 +1,8 @@
 // A thread change rebuilds the sidebar tree of its own project only.
 import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from '../../../stores/settings.svelte';
+import { makeSettings } from '../../../../test/helpers/settings';
 import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
@@ -29,6 +31,7 @@ const thread = (id: string, projectId: string): Thread => ({
 });
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   resetPaneLayoutForTest();
   setThreadFilterQuery('');
   setBindingMock('ListProjects', async () => [

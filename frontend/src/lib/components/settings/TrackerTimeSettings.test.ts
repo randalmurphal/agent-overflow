@@ -11,6 +11,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { CardView, LookupView, Setup, SetupView, TimeSettings } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import TrackerTimeSettings from './TrackerTimeSettings.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -35,6 +37,7 @@ function setupWith(time: TimeSettings | undefined): SetupView {
 }
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');

@@ -3,6 +3,8 @@
 // Copy Thread ID, Delete (when not a child thread).
 
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ThreadContextMenu from './ThreadContextMenu.svelte';
@@ -87,7 +89,6 @@ describe('<ThreadContextMenu> single-row menu', () => {
     expect(visibleLabels(baseElement)).toEqual([
       'Open in New Pane',
       'Rename Thread',
-      'Link Ticket…',
       'Fork Thread',
       'Mark Unread',
       'Pin Thread',
@@ -130,7 +131,6 @@ describe('<ThreadContextMenu> single-row menu', () => {
     expect(visibleLabels(baseElement)).toEqual([
       'Open in New Pane',
       'Rename Thread',
-      'Link Ticket…',
       'Fork Thread',
       'Mark Unread',
       'Move to Back Burner',
@@ -1007,6 +1007,7 @@ describe('<ThreadContextMenu> group items', () => {
 
 describe('<ThreadContextMenu> standing agent', () => {
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     clearThreadSelection();
     upsertThreadGroup({ id: 'g-alpha', projectId: 'project-1', name: 'Alpha', createdAt: 0, updatedAt: 0 });
   });
@@ -1047,7 +1048,6 @@ describe('<ThreadContextMenu> standing agent', () => {
       'Projects…',
       'Previous Threads…',
       'Loops and Watches',
-      'Link Ticket…',
       'Fork Thread',
       'Mark Unread',
       'Copy Path',
@@ -1268,6 +1268,7 @@ describe('<ThreadContextMenu> the linked ticket', () => {
   };
 
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     clearThreadSelection();
   });
 

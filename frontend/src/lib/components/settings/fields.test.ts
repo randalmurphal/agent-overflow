@@ -13,6 +13,8 @@ import { PROVIDER_SETTINGS_ORDER } from '../../providers/catalog';
 import { SETTINGS_FIELDS, SETTINGS_PROVIDERS, settingsFields } from './fields';
 import { SETTINGS_PAGES } from './pages';
 import { SETTINGS_SECTIONS, settingsSectionAvailable, type SettingsSection } from './sections';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { stageNoRemoteBuild } from '../../../test/helpers/buildVariant';
 
 
@@ -77,6 +79,7 @@ async function expectPageRendersItsFields(section: SettingsSection): Promise<voi
 describe('every page renders exactly its registered fields', () => {
   beforeEach(async () => {
     await seedSettingsPages();
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   });
 
   for (const section of SETTINGS_SECTIONS) {
@@ -86,10 +89,26 @@ describe('every page renders exactly its registered fields', () => {
   }
 });
 
+describe('experimental settings gating', () => {
+  it('omits Issues pages and fields when issueTrackersEnabled is off by default', async () => {
+    await seedSettingsPages();
+    const offered = new Set(settingsFields().map((f) => f.id));
+    expect(offered.has('experimental.assistants')).toBe(true);
+    expect(offered.has('experimental.issue-trackers')).toBe(true);
+    for (const section of SETTINGS_SECTIONS) {
+      if (section.group === 'Issues') {
+        expect(settingsSectionAvailable(section.id), section.id).toBe(false);
+        expect(settingsFields().some((f) => f.section === section.id), section.id).toBe(false);
+      }
+    }
+  });
+});
+
 describe('without remote access, every offered page renders exactly its registered fields', () => {
   beforeEach(async () => {
     stageNoRemoteBuild();
     await seedSettingsPages();
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   });
 
   for (const section of SETTINGS_SECTIONS) {
@@ -121,8 +140,9 @@ describe('without remote access, every offered page renders exactly its register
   });
 });
 
-describe('with remote access, the index is the full list', () => {
+describe('with remote access and experimental features enabled, the index is the full list', () => {
   it('offers every registered field', () => {
-    expect(settingsFields()).toBe(SETTINGS_FIELDS);
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true, issueTrackersEnabled: true }));
+    expect(settingsFields()).toEqual(SETTINGS_FIELDS);
   });
 });

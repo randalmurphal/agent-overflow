@@ -32,7 +32,12 @@ const maxFocusedThreadBytes = 128
 func (a *App) initActivity() {
 	cfg := a.activityTiming
 	cfg.Changed = func(s activity.Status) { a.emit(eventchan.ActivityRecording, s) }
-	cfg.On = a.store.JiraConnectionOn
+	cfg.On = func() (bool, error) {
+		if !a.trackersEnabled() {
+			return false, nil
+		}
+		return a.store.JiraConnectionOn()
+	}
 	a.activity = activity.New(a.store, cfg)
 	a.activity.Follow()
 }
@@ -102,6 +107,9 @@ func (a *App) RecordActivity(ctx context.Context, focused string, phone bool, si
 //ao:scope tracker:read
 //ao:route selected
 func (a *App) GetActivityRecording() (activity.Status, error) {
+	if !a.trackersEnabled() {
+		return activity.Status{}, errTrackersOff
+	}
 	if a.activity == nil {
 		return activity.Status{}, errors.New("activity recording: the recorder has not started")
 	}

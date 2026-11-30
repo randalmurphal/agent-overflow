@@ -45,8 +45,9 @@ import {
 } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+  // These assertions read agent message rows (inside activity runs) and list
+  // all 17 thread tools including the assistants-only tools.
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
 });
 
 const TOOL_NAMES = [

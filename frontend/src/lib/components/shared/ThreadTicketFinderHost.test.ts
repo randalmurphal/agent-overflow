@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CardView, LookupView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import ThreadTicketFinderHost from './ThreadTicketFinderHost.svelte';
 import { closeThreadTicketFinder, findThreadTicket, threadTicketFinding } from '../../stores/threadTicketLinks.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { getThreadById, prependThread, removeThread } from '../../stores/threads.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { makeThread } from '../../../test/helpers/chat';
@@ -20,6 +22,7 @@ const toastTexts = (): string[] => getToasts().map((t) => t.message);
 
 let anchor: HTMLButtonElement;
 beforeEach(() => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   anchor = document.createElement('button');
   document.body.append(anchor);
   for (const toast of getToasts()) removeToast(toast.id);

@@ -97,6 +97,9 @@ func (a *App) announceThreadLink(threadID string, write trackerapp.ThreadLinkWri
 //ao:scope threads:read
 //ao:route selected
 func (a *App) ThreadsForTicket(ctx context.Context, ticket ThreadTicketRef) ([]store.Thread, error) {
+	if !a.trackersEnabled() {
+		return nil, errTrackersOff
+	}
 	rows, err := a.store.ListThreadsForTicket(ticket.ticket())
 	if errors.Is(err, store.ErrInvalidThreadTicket) {
 		return nil, errorsx.Public("thread_ticket_invalid", "a ticket is named by its tracker (Jira or Linear), its site and its issue ID", err)

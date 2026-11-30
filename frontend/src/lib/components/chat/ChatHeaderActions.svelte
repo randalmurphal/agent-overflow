@@ -30,6 +30,7 @@
   import WorkspaceDiffBadge from '../git/WorkspaceDiffBadge.svelte';
   import ChatHeaderMenu from './ChatHeaderMenu.svelte';
   import ThreadTicketButton from './ThreadTicketButton.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
   import { openPrReview, takeControlState, toggleTakeControl, toggleWorkspaceReview } from './headerPaneActions';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -133,7 +134,7 @@
      header moves it to a second row when the title is at its floor, and
      only a pane narrower than the cluster itself wraps it. -->
 <div class="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 compact:flex-nowrap compact:gap-2">
-  {#if !compact && pane.thread?.ticketLink}
+  {#if !compact && pane.thread?.ticketLink && threadTrackersOn(pane.thread.id)}
     <ThreadTicketButton thread={pane.thread} />
   {/if}
   {#if !compact}

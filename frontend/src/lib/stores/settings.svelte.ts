@@ -133,6 +133,11 @@ export function getSettings(backend: BackendKey = HOME_BACKEND): Settings {
   return value;
 }
 
+/** Authoritative computer-saved settings without optimistic pending writes. */
+export function getSavedSettings(backend: BackendKey = HOME_BACKEND): Settings {
+  return computers.get(backend).saved;
+}
+
 /**
  * The one description of "which settings change a rendered row's height at
  * a fixed content width". It keys the timeline's measured row-height priors

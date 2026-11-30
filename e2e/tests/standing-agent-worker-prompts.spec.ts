@@ -37,7 +37,7 @@ import { runAsyncQuestionAnsweredBySpawner, runAsyncQuestionHandedBack } from '.
 
 test.beforeEach(async ({ harness }) => {
   // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
 });
 
 /**
@@ -134,6 +134,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       const [agentP, workerP, plainP] = seed.projects;
       const agent = agentP.threadIds[0];
       const plain = plainP.threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', agent);
       // It runs in its home and spawns its worker in the worker's project,
       // so it serves that project too.
@@ -370,6 +371,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const [agentP, workerP] = seed.projects;
       const agent = agentP.threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', agent);
       // It runs in its home and spawns its worker in the worker's project,
       // so it serves that project too.

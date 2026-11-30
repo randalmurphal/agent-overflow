@@ -18,6 +18,9 @@ import (
 // without tickets and is logged: the rows still list, and the next read
 // of the repository annotates them again.
 func (a *App) prRowTickets(repoKey, projectID string, rows []gitops.PRListRow) [][]store.KeyedTicket {
+	if !a.trackersEnabled() {
+		return make([][]store.KeyedTicket, len(rows))
+	}
 	named := make([][]string, len(rows))
 	var keys []string
 	seen := map[string]bool{}

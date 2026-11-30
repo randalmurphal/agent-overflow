@@ -94,9 +94,12 @@ func (s *Service) listForLoop() ([]store.TrackerConnection, error) {
 // other than the loop to join. The caller holds opMu, so the reads of the
 // connections and their effect on the loop apply in one order.
 func (s *Service) followLoopLocked(rows []store.TrackerConnection, listErr error) <-chan struct{} {
-	on := listErr != nil
-	for _, row := range rows {
-		on = on || (row.Enabled && row.Kind != store.TrackerKindTempo)
+	on := false
+	if s.isEnabled() {
+		on = listErr != nil
+		for _, row := range rows {
+			on = on || (row.Enabled && row.Kind != store.TrackerKindTempo)
+		}
 	}
 	s.subMu.Lock()
 	defer s.subMu.Unlock()

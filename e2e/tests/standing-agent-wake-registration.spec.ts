@@ -178,6 +178,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     const plainThread = plainP.threadIds[0];
 
     // The record makes the home and its README.
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const homes: Record<string, string> = {};
     for (const id of [loopThread, watchThread, tailThread]) {
       const agent = await harness.rpc<{ id: string; threadId: string; home: string }>('HarnessMakeAssistant', id);
@@ -627,6 +628,7 @@ test(`claude: archive and delete stop loops and watches, a handoff moves them, a
       string
     >;
     const homes: Record<string, string> = {};
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     for (const name of names) {
       const thread = threads[name];
       const home = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread)).home;
@@ -805,6 +807,7 @@ test.describe('an assistant copied to another computer', () => {
         projects: [{ name: `agent-transfer-${provider}`, repo: {}, threads: [{ provider, title, sessionRef: nativeID }] }],
       });
       const thread = seed.projects[0].threadIds[0];
+      await source.rpc('UpdateSettings', { assistantsEnabled: true });
       // The assistant's sessions run in its home, so its transcript names it.
       const home = (await source.rpc<{ home: string }>('HarnessMakeAssistant', thread)).home;
       // The transfer carries the provider's own session file; the mock writes
@@ -932,6 +935,7 @@ test(`claude: a wake is capped at 64 KiB and a watch run is stopped at its timeo
       projects: [{ name: `wake-cap-${provider}`, repo: {}, threads: [{ title: 'Capped agent', provider }] }],
     });
     const thread = seed.projects[0].threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
     // 1000 lines of 70 bytes: 70,000 bytes, 4,464 over the cap.
     await writeFile(
@@ -1018,6 +1022,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
     const [tickerP, barrierP] = seed.projects;
     const ticker = tickerP.threadIds[0];
     const barrier = barrierP.threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
     const reason = 'A card on the board needs moving';
     // Each tick is fired with Wake now on an hourly loop, so no second
@@ -1139,6 +1144,7 @@ test('codex: a tick whose turn opens before its wake is echoed takes back no not
     const [tickerP, barrierP] = seed.projects;
     const ticker = tickerP.threadIds[0];
     const barrier = barrierP.threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
     await setScenario(
       harness,
@@ -1206,6 +1212,7 @@ test(`claude: a quiet run leaves a skipped wake for the next wake to report`, as
     });
     const { path: project, threadIds } = seed.projects[0];
     const thread = threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
     await writeFile(join(project, 'say.sh'), SAY_SCRIPT);
     const { say, hold, release } = sayControls(project);
@@ -1348,6 +1355,7 @@ test('codex: a wake steered into a person turn keeps its notification', async ()
       projects: [{ name: 'wakes-steer-codex', repo: {}, threads: [{ title: 'Busy agent', provider: 'codex' }] }],
     });
     const thread = seed.projects[0].threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
     await writeFile(
       join(home, 'mid.sh'),
@@ -1412,6 +1420,7 @@ test('claude: a wake flushed mid-turn is a tick only when it runs as its own tur
     const pickup = pickupP.threadIds[0];
     const drain = drainP.threadIds[0];
     const barrier = barrierP.threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const pickupHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', pickup)).home;
     const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
     const loop = (every: number) => ({ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look again', every_seconds: every } } });

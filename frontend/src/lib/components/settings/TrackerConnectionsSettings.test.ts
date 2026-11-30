@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import TrackerConnectionsSettings from './TrackerConnectionsSettings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { KeyFileState, trackerConnection, trackerProblem } from '../../../test/helpers/trackerConnections';
 import { SCOPES_AT_V0_0_19, answerAsV0019 } from '../../../test/helpers/olderComputer';
@@ -19,6 +21,7 @@ let rows: TrackerConnection[] = [];
 
 beforeEach(() => {
   resetToLocalPage();
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   rows = [];
   setBindingMock('TrackerConnections', async () => rows);
 });
@@ -425,6 +428,7 @@ describe('<TrackerConnectionsSettings>', () => {
   describe('on an attached computer', () => {
     beforeEach(() => {
       stageBackend();
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), 'laptop');
     });
     afterEach(() => {
       resetStagedBackends();

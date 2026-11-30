@@ -2,6 +2,8 @@
 // often, on which thread and layout, and what a failed report does. The
 // computer's half (spans, windows, writes) is internal/activity.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { TransportError } from '../transport/wsClient';
@@ -47,6 +49,7 @@ async function settle(): Promise<void> {
 describe('activity recorder', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     layout.compact = false;
     layout.screen = 'list';
     show('t-a');

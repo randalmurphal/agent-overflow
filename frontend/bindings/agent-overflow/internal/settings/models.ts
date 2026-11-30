@@ -745,9 +745,19 @@ export class Settings {
      * (docs/specs/standing-agents.md, "Turning assistants off"). Off hides
      * every assistant surface, pauses their loops, watches and reminders and
      * ends their sessions; nothing is archived or deleted, and turning it on
-     * resumes them. Default on; applies live.
+     * resumes them. Default off (zero value); applies live.
      */
     "assistantsEnabled": boolean;
+
+    /**
+     * IssueTrackersEnabled enables Jira, Tempo and Linear issue tracker
+     * integrations on this computer: the Issues pane, Issues settings pages,
+     * thread ticket links, PR ticket badges, background sync, activity
+     * recording and ao-tracker-tools. Off hides every surface and stops
+     * background sync without deleting connections, boards or links.
+     * Default off (zero value); applies live.
+     */
+    "issueTrackersEnabled": boolean;
 
     /**
      * SharedMemoryEnabled delivers project and user memory to every
@@ -1485,6 +1495,9 @@ export class Settings {
         if (!("assistantsEnabled" in $$source)) {
             this["assistantsEnabled"] = false;
         }
+        if (!("issueTrackersEnabled" in $$source)) {
+            this["issueTrackersEnabled"] = false;
+        }
         if (!("sharedMemoryEnabled" in $$source)) {
             this["sharedMemoryEnabled"] = false;
         }
@@ -1697,29 +1710,29 @@ export class Settings {
         const $$createField5_0 = $$createType0;
         const $$createField18_0 = $$createType0;
         const $$createField19_0 = $$createType0;
-        const $$createField25_0 = $$createType3;
-        const $$createField26_0 = $$createType5;
-        const $$createField40_0 = $$createType0;
+        const $$createField26_0 = $$createType3;
+        const $$createField27_0 = $$createType5;
         const $$createField41_0 = $$createType0;
         const $$createField42_0 = $$createType0;
-        const $$createField43_0 = $$createType7;
+        const $$createField43_0 = $$createType0;
         const $$createField44_0 = $$createType7;
         const $$createField45_0 = $$createType7;
-        const $$createField46_0 = $$createType9;
+        const $$createField46_0 = $$createType7;
         const $$createField47_0 = $$createType9;
         const $$createField48_0 = $$createType9;
-        const $$createField49_0 = $$createType0;
+        const $$createField49_0 = $$createType9;
         const $$createField50_0 = $$createType0;
-        const $$createField54_0 = $$createType10;
-        const $$createField55_0 = $$createType11;
-        const $$createField57_0 = $$createType12;
-        const $$createField78_0 = $$createType13;
-        const $$createField79_0 = $$createType14;
-        const $$createField80_0 = $$createType15;
-        const $$createField82_0 = $$createType0;
-        const $$createField87_0 = $$createType0;
-        const $$createField89_0 = $$createType0;
-        const $$createField111_0 = $$createType16;
+        const $$createField51_0 = $$createType0;
+        const $$createField55_0 = $$createType10;
+        const $$createField56_0 = $$createType11;
+        const $$createField58_0 = $$createType12;
+        const $$createField79_0 = $$createType13;
+        const $$createField80_0 = $$createType14;
+        const $$createField81_0 = $$createType15;
+        const $$createField83_0 = $$createType0;
+        const $$createField88_0 = $$createType0;
+        const $$createField90_0 = $$createType0;
+        const $$createField112_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("recentWorkspaces" in $$parsedSource) {
             $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
@@ -1731,73 +1744,73 @@ export class Settings {
             $$parsedSource["dictationAPIKeywords"] = $$createField19_0($$parsedSource["dictationAPIKeywords"]);
         }
         if ("agentProfiles" in $$parsedSource) {
-            $$parsedSource["agentProfiles"] = $$createField25_0($$parsedSource["agentProfiles"]);
+            $$parsedSource["agentProfiles"] = $$createField26_0($$parsedSource["agentProfiles"]);
         }
         if ("agentNotes" in $$parsedSource) {
-            $$parsedSource["agentNotes"] = $$createField26_0($$parsedSource["agentNotes"]);
+            $$parsedSource["agentNotes"] = $$createField27_0($$parsedSource["agentNotes"]);
         }
         if ("claudeHiddenModels" in $$parsedSource) {
-            $$parsedSource["claudeHiddenModels"] = $$createField40_0($$parsedSource["claudeHiddenModels"]);
+            $$parsedSource["claudeHiddenModels"] = $$createField41_0($$parsedSource["claudeHiddenModels"]);
         }
         if ("codexHiddenModels" in $$parsedSource) {
-            $$parsedSource["codexHiddenModels"] = $$createField41_0($$parsedSource["codexHiddenModels"]);
+            $$parsedSource["codexHiddenModels"] = $$createField42_0($$parsedSource["codexHiddenModels"]);
         }
         if ("agyHiddenModels" in $$parsedSource) {
-            $$parsedSource["agyHiddenModels"] = $$createField42_0($$parsedSource["agyHiddenModels"]);
+            $$parsedSource["agyHiddenModels"] = $$createField43_0($$parsedSource["agyHiddenModels"]);
         }
         if ("claudeCustomEnv" in $$parsedSource) {
-            $$parsedSource["claudeCustomEnv"] = $$createField43_0($$parsedSource["claudeCustomEnv"]);
+            $$parsedSource["claudeCustomEnv"] = $$createField44_0($$parsedSource["claudeCustomEnv"]);
         }
         if ("codexCustomEnv" in $$parsedSource) {
-            $$parsedSource["codexCustomEnv"] = $$createField44_0($$parsedSource["codexCustomEnv"]);
+            $$parsedSource["codexCustomEnv"] = $$createField45_0($$parsedSource["codexCustomEnv"]);
         }
         if ("agyCustomEnv" in $$parsedSource) {
-            $$parsedSource["agyCustomEnv"] = $$createField45_0($$parsedSource["agyCustomEnv"]);
+            $$parsedSource["agyCustomEnv"] = $$createField46_0($$parsedSource["agyCustomEnv"]);
         }
         if ("claudePromptOverrides" in $$parsedSource) {
-            $$parsedSource["claudePromptOverrides"] = $$createField46_0($$parsedSource["claudePromptOverrides"]);
+            $$parsedSource["claudePromptOverrides"] = $$createField47_0($$parsedSource["claudePromptOverrides"]);
         }
         if ("codexPromptOverrides" in $$parsedSource) {
-            $$parsedSource["codexPromptOverrides"] = $$createField47_0($$parsedSource["codexPromptOverrides"]);
+            $$parsedSource["codexPromptOverrides"] = $$createField48_0($$parsedSource["codexPromptOverrides"]);
         }
         if ("agyPromptOverrides" in $$parsedSource) {
-            $$parsedSource["agyPromptOverrides"] = $$createField48_0($$parsedSource["agyPromptOverrides"]);
+            $$parsedSource["agyPromptOverrides"] = $$createField49_0($$parsedSource["agyPromptOverrides"]);
         }
         if ("claudeDisabledTools" in $$parsedSource) {
-            $$parsedSource["claudeDisabledTools"] = $$createField49_0($$parsedSource["claudeDisabledTools"]);
+            $$parsedSource["claudeDisabledTools"] = $$createField50_0($$parsedSource["claudeDisabledTools"]);
         }
         if ("codexDisabledTools" in $$parsedSource) {
-            $$parsedSource["codexDisabledTools"] = $$createField50_0($$parsedSource["codexDisabledTools"]);
+            $$parsedSource["codexDisabledTools"] = $$createField51_0($$parsedSource["codexDisabledTools"]);
         }
         if ("claudeCrossSession" in $$parsedSource) {
-            $$parsedSource["claudeCrossSession"] = $$createField54_0($$parsedSource["claudeCrossSession"]);
+            $$parsedSource["claudeCrossSession"] = $$createField55_0($$parsedSource["claudeCrossSession"]);
         }
         if ("claudeSubagentLimits" in $$parsedSource) {
-            $$parsedSource["claudeSubagentLimits"] = $$createField55_0($$parsedSource["claudeSubagentLimits"]);
+            $$parsedSource["claudeSubagentLimits"] = $$createField56_0($$parsedSource["claudeSubagentLimits"]);
         }
         if ("claudeThinking" in $$parsedSource) {
-            $$parsedSource["claudeThinking"] = $$createField57_0($$parsedSource["claudeThinking"]);
+            $$parsedSource["claudeThinking"] = $$createField58_0($$parsedSource["claudeThinking"]);
         }
         if ("network" in $$parsedSource) {
-            $$parsedSource["network"] = $$createField78_0($$parsedSource["network"]);
+            $$parsedSource["network"] = $$createField79_0($$parsedSource["network"]);
         }
         if ("editor" in $$parsedSource) {
-            $$parsedSource["editor"] = $$createField79_0($$parsedSource["editor"]);
+            $$parsedSource["editor"] = $$createField80_0($$parsedSource["editor"]);
         }
         if ("retention" in $$parsedSource) {
-            $$parsedSource["retention"] = $$createField80_0($$parsedSource["retention"]);
+            $$parsedSource["retention"] = $$createField81_0($$parsedSource["retention"]);
         }
         if ("gitlabSelfHostedHosts" in $$parsedSource) {
-            $$parsedSource["gitlabSelfHostedHosts"] = $$createField82_0($$parsedSource["gitlabSelfHostedHosts"]);
+            $$parsedSource["gitlabSelfHostedHosts"] = $$createField83_0($$parsedSource["gitlabSelfHostedHosts"]);
         }
         if ("spinnerCustomVerbs" in $$parsedSource) {
-            $$parsedSource["spinnerCustomVerbs"] = $$createField87_0($$parsedSource["spinnerCustomVerbs"]);
+            $$parsedSource["spinnerCustomVerbs"] = $$createField88_0($$parsedSource["spinnerCustomVerbs"]);
         }
         if ("spinnerDisabledAnimations" in $$parsedSource) {
-            $$parsedSource["spinnerDisabledAnimations"] = $$createField89_0($$parsedSource["spinnerDisabledAnimations"]);
+            $$parsedSource["spinnerDisabledAnimations"] = $$createField90_0($$parsedSource["spinnerDisabledAnimations"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField111_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField112_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

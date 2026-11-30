@@ -20,6 +20,9 @@ import { untrack } from 'svelte';
 import type { Thread } from '../types/models';
 import { getThreads } from './threads.svelte';
 import { markGroup } from './statusMarkGroup';
+import { threadTrackersOn, trackersOn } from './trackers.svelte';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { projectBackend } from '../transport/entityIndex';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 
 type SetupStore = typeof import('./trackerSetup.svelte');
@@ -34,7 +37,7 @@ const held = new Map<string, () => void>();
 /** The group `thread`'s linked ticket's mark draws; none without a link. */
 export function linkMarkGroup(thread: Thread): string | undefined {
   const link = thread.ticketLink;
-  if (!link) return undefined;
+  if (!link || !threadTrackersOn(thread.id)) return undefined;
   const store = setupStore;
   const regroups = store && thread.projectId ? store.trackerRegroupsOf(thread.projectId, link.kind, link.site) : undefined;
   return markGroup(regroups, { id: link.statusId, group: link.statusGroup });
@@ -64,9 +67,11 @@ export function holdThreadLinkProject(project: string | null | undefined): () =>
 export function keepLinkedThreadSetups(): void {
   const wanted = new Set<string>();
   for (const thread of getThreads()) {
-    if (thread.ticketLink && thread.projectId) wanted.add(thread.projectId);
+    if (thread.ticketLink && thread.projectId && threadTrackersOn(thread.id)) wanted.add(thread.projectId);
   }
-  for (const project of headerHolds.keys()) wanted.add(project);
+  for (const project of headerHolds.keys()) {
+    if (trackersOn(projectBackend(project) ?? HOME_BACKEND)) wanted.add(project);
+  }
   const store = setupStore;
   untrack(() => {
     for (const [project, release] of held) {

@@ -26,6 +26,7 @@ describe('<AssistantProjectsDialog>', () => {
   const agent = makeThread({ id: 'agent', title: 'Ops', projectId: '', agentId: 'ops', agentProjectIds: ['p2', 'p3'] });
 
   beforeEach(async () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     setBindingMock('ListProjects', async () => [
       { project: project('p1', 'Alpha'), threadCount: 0 },
       { project: project('p2', 'Beta'), threadCount: 0 },

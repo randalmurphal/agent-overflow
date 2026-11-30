@@ -9,6 +9,7 @@ import { TrackerLookup } from './bindings';
 import { addErrorToast, addToast } from './toast.svelte';
 import { withBackendTarget } from '../transport/backends';
 import { openTool } from './toolPanes.svelte';
+import { trackersOffOn, trackersOn } from './trackers.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { retryingLoad } from '../utils/retryingLoad';
 import type { BackendKey } from '../transport/backendKey';
@@ -42,6 +43,10 @@ export interface NamedTicket {
 /** Opens a ticket a pull request names, on `backend`; a key the mirror
  * did not hold is looked up on the tracker first. */
 export async function openNamedTicket(backend: BackendKey, ticket: NamedTicket, project: string | null): Promise<void> {
+  if (!trackersOn(backend)) {
+    addToast('error', trackersOffOn(backend));
+    return;
+  }
   let issue = ticket.issueId ?? '';
   let title = ticket.title ?? '';
   if (!issue) {
@@ -72,6 +77,10 @@ export function computerName(backend: BackendKey | null, fallback: string): stri
  * code, a pane that cannot open and a computer with no board of that
  * connection say why in a toast. */
 export async function openTicketInIssues(t: TicketToOpen): Promise<void> {
+  if (!trackersOn(t.backend)) {
+    addToast('error', trackersOffOn(t.backend));
+    return;
+  }
   let requestTicketOpen: typeof import('./issuesPane.svelte').requestTicketOpen;
   try {
     ({ requestTicketOpen } = await loadIssuesPane());
@@ -115,6 +124,10 @@ export interface TimeToOpen {
  * pane that cannot open and a computer with no board of that connection
  * say why in a toast. */
 export async function openTimeInIssues(t: TimeToOpen): Promise<void> {
+  if (!trackersOn(t.backend)) {
+    addToast('error', trackersOffOn(t.backend));
+    return;
+  }
   let requestTimeOpen: typeof import('./issuesPane.svelte').requestTimeOpen;
   try {
     ({ requestTimeOpen } = await loadIssuesPane());

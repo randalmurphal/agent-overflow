@@ -80,6 +80,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   vi.stubGlobal('innerWidth', 1400);
   // The composer loads its provider's model list.
   setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));

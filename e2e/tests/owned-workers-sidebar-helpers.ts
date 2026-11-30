@@ -58,6 +58,7 @@ function shownThread(page: Page) {
 }
 
 export async function runOwnedWorkersSidebar(harness: HarnessApp, page: Page, layout: Layout): Promise<void> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const tag = layout === 'desktop' ? 'owned' : 'compact-owned';
   const press = async (target: ReturnType<Page['locator']>) => {
     if (layout === 'desktop') await target.click();

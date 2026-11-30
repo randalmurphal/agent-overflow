@@ -20,6 +20,7 @@ import { assistantRow, assistantsSection } from './sidebar-sections-helpers.js';
 
 test('a worker waiting on the user badges its assistant row until answered', async ({ harness, page }) => {
   test.setTimeout(120_000);
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
       { name: 'need-you-agent', repo: {}, threads: [{ title: 'Ops agent', provider: 'claude' }] },

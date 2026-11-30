@@ -17,6 +17,8 @@ import {
   settingsSectionDescription,
   type SettingsSectionDef,
 } from './sections';
+import { anyAssistantsOn } from '../../stores/assistants.svelte';
+import { anyTrackersOn } from '../../stores/trackers.svelte';
 import { remoteAccessAvailable } from '../../transport/buildVariant';
 
 export type SettingsSearchHit =
@@ -42,15 +44,22 @@ interface IndexedPage {
   rest: string;
 }
 
-// Lowercased once per build variant: the index is static and a keystroke
-// should cost a scan, not a re-lowercase of every hint. Built on first
-// search; the variant is fixed for the page lifetime, and keying on it keeps
-// a test that switches variants from reading the other variant's index.
-let index: { remote: boolean; fields: readonly IndexedField[]; pages: readonly IndexedPage[] } | null = null;
+// Lowercased once per effective visibility state: the index is static for a
+// given combination of build variant and experimental flags, so a keystroke
+// costs a scan rather than re-lowercasing every hint.
+let index: {
+  remote: boolean;
+  assistants: boolean;
+  trackers: boolean;
+  fields: readonly IndexedField[];
+  pages: readonly IndexedPage[];
+} | null = null;
 
 function searchIndex(): NonNullable<typeof index> {
   const remote = remoteAccessAvailable();
-  if (index?.remote === remote) return index;
+  const assistants = anyAssistantsOn();
+  const trackers = anyTrackersOn();
+  if (index?.remote === remote && index.assistants === assistants && index.trackers === trackers) return index;
   const fields = settingsFields().map((field) => {
     const page = settingsSectionDef(field.section);
     return {
@@ -68,7 +77,7 @@ function searchIndex(): NonNullable<typeof index> {
     label: page.label.toLowerCase(),
     rest: `${settingsSectionDescription(page)} ${page.group}`.toLowerCase(),
   }));
-  index = { remote, fields, pages };
+  index = { remote, assistants, trackers, fields, pages };
   return index;
 }
 

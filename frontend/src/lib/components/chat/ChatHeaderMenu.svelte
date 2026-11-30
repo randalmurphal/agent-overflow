@@ -48,6 +48,7 @@
   import StatusMark from '../issues/StatusMark.svelte';
   import { holdThreadLinkProject, linkMarkGroup } from '../../stores/threadLinkMarks.svelte';
   import { findThreadTicket, linkedTicketStateNote, openLinkedTicket, removeThreadTicketLink, threadTicketLinkGrant } from '../../stores/threadTicketLinks.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
   import { openPrReview, takeControlState, terminalGrant, toggleTakeControl, toggleWorkspaceReview } from './headerPaneActions';
 
   let { pane }: { pane: ThreadPane } = $props();
@@ -201,7 +202,8 @@
     hasWorkspace && (pane.gitStatus.statusError !== null || (gitStatus?.isRepo ?? false)),
   );
   let diffSuffix = $derived(`+${gitStatus?.insertions ?? 0} −${gitStatus?.deletions ?? 0}`);
-  let ticketLink = $derived(pane.thread?.ticketLink ?? null);
+  let trackersEnabled = $derived(pane.thread ? threadTrackersOn(pane.thread.id) : false);
+  let ticketLink = $derived(trackersEnabled ? (pane.thread?.ticketLink ?? null) : null);
   // The mark reads the thread's project's status groups, held while the
   // link shows.
   $effect(() => holdThreadLinkProject(ticketLink ? pane.thread?.projectId : null));
@@ -322,7 +324,7 @@
           onSelect={() => pick(regenerateTitle)}
         />
       {/if}
-      {#if pane.thread}
+      {#if pane.thread && trackersEnabled}
         {@const thread = pane.thread}
         {@const linkGrant = threadTicketLinkGrant(thread)}
         <MenuDivider />

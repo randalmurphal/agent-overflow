@@ -78,6 +78,7 @@
   } from '../../stores/assistants.svelte';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
   import { findThreadTicket, openLinkedTicket, removeThreadTicketLink, threadTicketLinkGrant } from '../../stores/threadTicketLinks.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
 
   interface Props {
     thread: Thread;
@@ -530,37 +531,39 @@
               onSelect={() => void openLoopsAndWatches()}
             />
           {/if}
-          {#if thread.ticketLink}
+          {#if threadTrackersOn(thread.id)}
+            {#if thread.ticketLink}
+              <MenuItem
+                label="Open Ticket {thread.ticketLink.key}"
+                testId="thread-menu-ticket-open"
+                onSelect={() => {
+                  onClose();
+                  void openLinkedTicket(thread);
+                }}
+              />
+            {/if}
             <MenuItem
-              label="Open Ticket {thread.ticketLink.key}"
-              testId="thread-menu-ticket-open"
+              label={thread.ticketLink ? 'Change Ticket…' : 'Link Ticket…'}
+              testId="thread-menu-ticket-find"
+              disabled={linkGrant !== 'granted'}
+              title={grantBlockedTitle(linkGrant)}
               onSelect={() => {
                 onClose();
-                void openLinkedTicket(thread);
+                findThreadTicket(thread, anchor);
               }}
             />
-          {/if}
-          <MenuItem
-            label={thread.ticketLink ? 'Change Ticket…' : 'Link Ticket…'}
-            testId="thread-menu-ticket-find"
-            disabled={linkGrant !== 'granted'}
-            title={grantBlockedTitle(linkGrant)}
-            onSelect={() => {
-              onClose();
-              findThreadTicket(thread, anchor);
-            }}
-          />
-          {#if thread.ticketLink}
-            <MenuItem
-              label="Remove Ticket Link"
-              testId="thread-menu-ticket-remove"
-              disabled={operateUngranted}
-              title={ungrantedTitle}
-              onSelect={() => {
-                onClose();
-                void removeThreadTicketLink(thread);
-              }}
-            />
+            {#if thread.ticketLink}
+              <MenuItem
+                label="Remove Ticket Link"
+                testId="thread-menu-ticket-remove"
+                disabled={operateUngranted}
+                title={ungrantedTitle}
+                onSelect={() => {
+                  onClose();
+                  void removeThreadTicketLink(thread);
+                }}
+              />
+            {/if}
           {/if}
           {#if canFork}
             <MenuItem

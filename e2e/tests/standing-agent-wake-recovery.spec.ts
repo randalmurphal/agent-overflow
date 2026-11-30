@@ -56,6 +56,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
         projects: [{ name: `wakes-death-${provider}`, repo: {}, threads: [{ title: 'Doomed watcher', provider }] }],
       });
       const thread = seed.projects[0].threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       // Reports once, when released. The next run says it is waiting and
       // parks until the test asks for a second report, so nothing
@@ -284,6 +285,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const { path: project, threadIds } = seed.projects[0];
       const thread = threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       await writeFile(join(project, 'say.sh'), SAY_SCRIPT);
       const { say, hold } = sayControls(project);
@@ -453,6 +455,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const { path: project, threadIds } = seed.projects[0];
       const thread = threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       await writeFile(
         join(project, 'once.sh'),

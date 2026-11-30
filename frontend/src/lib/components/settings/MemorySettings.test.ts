@@ -71,7 +71,7 @@ describe('<MemorySettings>', () => {
   });
 
   it('chooses where Agent Overflow memory is used by default, with a line under each choice, and no warning', async () => {
-    await seed({ sharedMemoryEnabled: true }, native(true, true));
+    await seed({ sharedMemoryEnabled: true, assistantsEnabled: true }, native(true, true));
     const { container, findByTestId, queryAllByTestId } = render(MemorySettings);
     await findByTestId('settings-memory');
     await expect.poll(() => getBindingMock('GetNativeMemoryStatus')!.mock.calls.length).toBeGreaterThan(0);

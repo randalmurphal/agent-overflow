@@ -227,6 +227,7 @@ function agentScenario(provider: ProviderName, name: string, turns: ScriptedTurn
  * by the maintenance warning, with one warning row for it and no other.
  */
 export async function runHomeContents(harness: HarnessApp, provider: ProviderName, tag: string): Promise<HomeContentsRun> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const names = [`${tag}-lead-${provider}`, `${tag}-workers-${provider}`, `${tag}-ordinary-${provider}`];
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
@@ -564,6 +565,7 @@ export function undeliveredWarning(after: 'start' | 'compaction'): string {
  * prompt after it delivers the whole memory again.
  */
 export async function runHomeHooksOff(harness: HarnessApp, provider: ProviderName, tag: string): Promise<{ agent: string }> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${tag}-${provider}`, repo: {}, threads: [{ title: 'Hookless lead', provider }] }],
   });

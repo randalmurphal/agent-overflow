@@ -25,6 +25,7 @@
 import { RecordActivity } from './bindings';
 import { isCompactLayout } from './layoutMode.svelte';
 import { getThreadPaneOf, paneCommandTarget } from './panes.svelte';
+import { anyTrackersOn } from './trackers.svelte';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { userFacingError } from '../utils/userFacingError';
@@ -64,6 +65,7 @@ function schedule(delayMs: number): void {
 
 function send(): void {
   pending = null;
+  if (!anyTrackersOn()) return;
   const { thread, phone } = shown();
   const now = Date.now();
   lastReport = now;

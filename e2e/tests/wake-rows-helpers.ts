@@ -46,6 +46,7 @@ export interface WakeAgent {
 
 /** Seeds one thread, makes it an assistant and writes its scripts. */
 export async function seedWakeAgent(harness: HarnessApp, provider: ProviderName, tag: string, title: string): Promise<WakeAgent> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   await harness.rpc('SetDeviceName', DEVICE_NAME);
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${tag}-${provider}`, repo: {}, threads: [{ title, provider }] }],

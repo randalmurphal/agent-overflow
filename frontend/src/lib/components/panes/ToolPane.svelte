@@ -19,7 +19,9 @@
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import ToolPaneHeader from './ToolPaneHeader.svelte';
   import { getFocusedPaneId } from '../../stores/panes.svelte';
+  import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { noteToolUsed } from '../../stores/toolPanes.svelte';
+  import { anyTrackersOn } from '../../stores/trackers.svelte';
 
   interface Props {
     paneId: string;
@@ -33,8 +35,19 @@
   // drag replaces the layout item behind these props every frame.
   // svelte-ignore state_referenced_locally
   const loader = TOOL_LOADERS[kind];
-  const cachedBody = loader.peek();
-  const bodyLoad = cachedBody ? null : loader.load();
+  let featureDisabled = $derived(kind === 'issues' && !anyTrackersOn());
+  let Body = $state.raw(loader.peek());
+  let loadError = $state.raw<unknown>(null);
+
+  $effect(() => {
+    if (featureDisabled || Body) return;
+    let current = true;
+    loader.load().then(
+      (component) => { if (current) Body = component; },
+      (err: unknown) => { if (current) loadError = err; },
+    );
+    return () => { current = false; };
+  });
 
   // Focusing a tool pane is using it: the sidebar's tools row labels the tool
   // used last once focus moves elsewhere.
@@ -46,21 +59,28 @@
 
 <RenderBoundary label="This tool pane" testId="pane-render-error">
   <div class="flex h-full min-h-0 flex-col" data-testid={`tool-pane-${kind}`}>
-    {#if cachedBody}
-      {@const ToolBody = cachedBody}
-      <ToolBody {paneId} {onPaneDragStart} />
-    {:else if bodyLoad}
-      {#await bodyLoad}
-        <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
-        <div class="flex flex-1 items-center justify-center text-xs text-fg-muted">Loading…</div>
-      {:then ToolBody}
-        <ToolBody {paneId} {onPaneDragStart} />
-      {:catch err}
-        <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
-        <div class="flex flex-1 items-center justify-center px-4 text-sm text-error" data-testid="tool-pane-load-error">
-          Failed to load: {err instanceof Error ? err.message : String(err)}
-        </div>
-      {/await}
+    {#if featureDisabled}
+      <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
+      <div class="flex flex-1 flex-col items-start gap-3 px-4 py-6 text-sm text-fg-muted" role="status" data-testid="tool-pane-disabled">
+        <p>Issue trackers are turned off in Settings &gt; Experimental. Turn them on to use Issues.</p>
+        <button
+          type="button"
+          class="cursor-pointer rounded-[var(--radius-field)] border border-border-subtle px-2.5 py-1 text-xs text-fg hover:bg-surface-2/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          onclick={() => openSettingsOverlay('experimental')}
+        >
+          Open Experimental settings
+        </button>
+      </div>
+    {:else if Body}
+      <Body {paneId} {onPaneDragStart} />
+    {:else if loadError}
+      <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
+      <div class="flex flex-1 items-center justify-center px-4 text-sm text-error" data-testid="tool-pane-load-error">
+        Failed to load: {loadError instanceof Error ? loadError.message : String(loadError)}
+      </div>
+    {:else}
+      <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
+      <div class="flex flex-1 items-center justify-center text-xs text-fg-muted">Loading…</div>
     {/if}
   </div>
 </RenderBoundary>

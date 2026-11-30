@@ -10,6 +10,10 @@ import { plainScenario, setScenario, threadRows, type ProviderName } from './thr
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: compact: New Assistant from the project menu opens the assistant with its opening message`, async ({ harness, page }) => {
     test.setTimeout(120_000);

@@ -8,6 +8,8 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { listPanes, registerPaneForTest } from '../../stores/panes.svelte';
 import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import { setupEventListeners } from '../../stores/events';
 import {
@@ -799,6 +801,10 @@ describe('<ThreadRow> worktree metadata', () => {
   });
 
   describe('the linked ticket', () => {
+    beforeEach(() => {
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+    });
+
     const ticketLink = (overrides: Partial<ThreadTicketLink> = {}): ThreadTicketLink => ({
       kind: 'jira', site: 'https://example.atlassian.net', issueId: '10001', key: 'WEB-1', title: 'Retry cursor returns no rows',
       statusId: '3', statusName: 'In Progress', statusGroup: 'in_progress', origin: 'manual', linkedAt: 1,
