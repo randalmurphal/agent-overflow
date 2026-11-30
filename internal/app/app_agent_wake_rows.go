@@ -292,7 +292,7 @@ func (a *App) WakeThreadWakeNow(ctx context.Context, threadID, kind, id string) 
 	}
 	now := time.Now()
 	err = a.fireAgentWake(row, now, agentWakeFire{at: now.UnixMilli(), missed: carriedMissed(row)})
-	if err == nil || errors.Is(err, errAssistantsOff) {
+	if err == nil || errors.Is(err, errAssistantsOff) || errors.Is(err, errProviderDelegationDisabled) {
 		return err
 	}
 	if !errors.Is(err, errAgentWakeNotFired) {

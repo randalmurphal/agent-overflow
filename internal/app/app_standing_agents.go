@@ -156,6 +156,9 @@ func (a *App) createAssistant(ctx context.Context, spec assistantSpec) (store.Th
 	if err := a.refuseAssistantsOff(); err != nil {
 		return store.Thread{}, store.StandingAgent{}, err
 	}
+	if err := a.refuseProviderAgentDelegation(strings.TrimSpace(spec.provider), "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
+		return store.Thread{}, store.StandingAgent{}, err
+	}
 	name := strings.TrimSpace(spec.name)
 	if err := a.store.CheckAssistantName(name); err != nil {
 		return store.Thread{}, store.StandingAgent{}, err
@@ -170,7 +173,7 @@ func (a *App) createAssistant(ctx context.Context, spec assistantSpec) (store.Th
 	}
 	defer endWork()
 	thread, agent, err := a.recordNewAssistant(func(home string) (store.Thread, error) {
-		return a.createThreadRow(ctx, CreateThreadOptions{
+		created, err := a.createThreadRow(ctx, CreateThreadOptions{
 			Title:           name,
 			Mode:            string(threadmode.ModeChat),
 			Provider:        spec.provider,
@@ -179,6 +182,16 @@ func (a *App) createAssistant(ctx context.Context, spec assistantSpec) (store.Th
 			RuntimeMode:     spec.runtimeMode,
 			home:            home,
 		}, false)
+		if err != nil {
+			return store.Thread{}, err
+		}
+		if err := a.refuseProviderAgentDelegation(created.Provider, "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
+			if delErr := a.deleteThread(created.ID); delErr != nil {
+				log.Printf("assistants: delete disallowed-provider thread %s: %v", created.ID, delErr)
+			}
+			return store.Thread{}, err
+		}
+		return created, nil
 	}, func(thread store.Thread) {
 		if err := a.deleteThread(thread.ID); err != nil {
 			log.Printf("assistants: delete the thread %s of an assistant that was not created: %v", thread.ID, err)

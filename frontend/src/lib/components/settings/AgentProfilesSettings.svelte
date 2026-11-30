@@ -36,6 +36,7 @@
   import { RosterEditor, checkKey, type ProfileCheck, type Roster } from './rosterEditor.svelte';
   import { AgentRosterSeeds, CheckAgentProfiles } from '../../stores/bindings';
   import { addErrorToast } from '../../stores/toast.svelte';
+  import { providerAllowedForAgentDelegation } from '../../providers/catalog';
   import type { AgentNoteWhen, AgentProfile } from '../../types/settings';
 
   const { backend, getSettings, updateSetting, updateSettingsPatch, call } = settingsComputer();
@@ -232,7 +233,7 @@
               onchange={(e) => chooseProfile(index, { provider: inputValue(e) as AgentProfile['provider'] })}
               class={SELECT_CLASS}
             >
-              {#each PROVIDERS as option (option.value)}
+              {#each PROVIDERS.filter((option) => option.value === '' || option.value === profile.provider || providerAllowedForAgentDelegation(settings, option.value)) as option (option.value)}
                 <option value={option.value}>{option.value === '' ? 'Inherit provider' : option.label}</option>
               {/each}
             </select>

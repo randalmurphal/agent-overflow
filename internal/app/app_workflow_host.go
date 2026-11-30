@@ -475,6 +475,9 @@ Template WHAT IT NEEDS: %s`, workflowDigestMaxRunes, item.Goal, item.State, item
 			return sanitizeWorkflowDigest(decoded)
 		}
 	case string(provider.Agy):
+		if err := a.refuseProviderAgentDelegation(cfg.Provider, ""); err != nil {
+			return WorkflowDigest{}, err
+		}
 		raw, err = textgen.RunAgy(ctx, cfg, workspace, workflowDigestSchemaJSON, nil, prompt, workflowDigestTimeout)
 		if err == nil {
 			decoded, decodeErr := textgen.DecodeAgyStructured[WorkflowDigest](raw)
@@ -839,6 +842,9 @@ func workflowSnapshotWorkflow(item store.WorkItem) (def.Workflow, bool) {
 
 // createWorkflowThread creates the AO thread one workflow turn runs on.
 func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, error) {
+	if err := a.refuseProviderAgentDelegation(spec.ProviderName, ""); err != nil {
+		return store.Thread{}, fmt.Errorf("%w: workflow runner: %s: %w", engine.ErrWiringFailed, spec.Label, err)
+	}
 	if !provider.CapabilitiesForProvider(spec.ProviderName).EnforcesRuntimeMode {
 		// The element declares an access level the provider's session config
 		// cannot apply. Refusing here is the point: starting anyway would run

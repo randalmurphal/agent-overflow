@@ -53,6 +53,9 @@
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import {
+    computerHasSetting,
+  } from '../../stores/settings.svelte';
+  import {
     providerFieldId,
     type SettingsFieldId,
     type SettingsProvider,
@@ -267,6 +270,22 @@
           onToggle={(value) => updateSetting(definition.settings.enabledKey, value)}
         />
       </SettingsField>
+
+      {#if provider === 'agy' && computerHasSetting('agyAllowAgentDelegation', backend)}
+        <SettingsField
+          id="agy.allow-agent-delegation"
+          label="Allow agent delegation and automation"
+          hint="Let other agents, workflows, assistants, and scheduled wakes/reminders invoke Antigravity threads. Keep off for personal consumer Google accounts: Google prohibits wrapping Antigravity inside third-party agents or unattended loops."
+        >
+          <ToggleSwitch
+            checked={settings.agyAllowAgentDelegation}
+            disabled={!hostWritable}
+            title={hostReason}
+            ariaLabel="Allow Antigravity agent delegation and automation"
+            onToggle={(value) => updateSetting('agyAllowAgentDelegation', value)}
+          />
+        </SettingsField>
+      {/if}
 
       <!--
         Providers spawned through this one's binary (today: Claude TUI)

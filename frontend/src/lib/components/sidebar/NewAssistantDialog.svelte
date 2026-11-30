@@ -13,6 +13,12 @@
   import { CreateAssistant, GetThreadDefaults } from '../../stores/bindings';
   import { closeNewAssistantDialog, getNewAssistantRequest, isNewAssistantOpening } from '../../stores/newAssistant.svelte';
   import { assistantsOn } from '../../stores/assistants.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
+  import {
+    providerAllowedForAgentDelegation,
+    providerIsEnabled,
+    PROVIDER_MODEL_MENU_ORDER,
+  } from '../../providers/catalog';
   import { prependThreadReply } from '../../stores/threads.svelte';
   import { threadRowFrameMark } from '../../stores/threadRowFrames';
   import { getPane, openThreadInNewPane, openThreadInPane } from '../../stores/panes.svelte';
@@ -91,6 +97,16 @@
         projectId: '', provider: provider || undefined, model: model || undefined, mode: 'chat',
       }));
       if (read !== choiceVersion) return;
+      const targetSettings = getSettings(target);
+      if (provider === '' && !providerAllowedForAgentDelegation(targetSettings, defaults.provider)) {
+        const fallback = PROVIDER_MODEL_MENU_ORDER.find(
+          (id) => providerIsEnabled(targetSettings, id) && providerAllowedForAgentDelegation(targetSettings, id),
+        );
+        if (fallback) {
+          void readDefaults(fallback);
+          return;
+        }
+      }
       choice = { provider: defaults.provider, model: defaults.model, reasoningEffort: defaults.reasoningEffort };
     } catch (err) {
       if (read !== choiceVersion) return;

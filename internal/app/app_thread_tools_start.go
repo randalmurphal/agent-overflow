@@ -316,6 +316,9 @@ func (t threadToolsApp) sendTarget(threadID string) (store.Thread, error) {
 	if err != nil {
 		return store.Thread{}, err
 	}
+	if err := t.app.refuseProviderAgentDelegation(target.Provider, "Use thread_show to read its transcript."); err != nil {
+		return store.Thread{}, err
+	}
 	if err := t.app.store.CheckThreadExecutionAccess(target); err != nil {
 		return store.Thread{}, errorsx.Public(threadtools.CodeNotFound,
 			fmt.Sprintf("Thread %s cannot run work on this computer: %v", target.ID, err), err)
@@ -352,7 +355,11 @@ func (t threadToolsApp) Ask(ctx context.Context, caller threadtools.Caller, call
 	if err := t.refuseSelf(caller, call.ThreadID, "ask"); err != nil {
 		return threadtools.RequestAck{}, err
 	}
-	if _, err := t.localThread(call.ThreadID); err != nil {
+	source, err := t.localThread(call.ThreadID)
+	if err != nil {
+		return threadtools.RequestAck{}, err
+	}
+	if err := t.app.refuseProviderAgentDelegation(source.Provider, "Use thread_show to read its transcript."); err != nil {
 		return threadtools.RequestAck{}, err
 	}
 	done, err := t.app.admitWork(caller.ThreadID, caller.Session)
@@ -374,6 +381,9 @@ func (t threadToolsApp) Ask(ctx context.Context, caller threadtools.Caller, call
 func (t threadToolsApp) acceptAsk(ctx context.Context, origin threadRequestOrigin, token string, call threadtools.AskCall) (string, error) {
 	source, err := t.localThread(call.ThreadID)
 	if err != nil {
+		return "", threadRequestRefusal(err, "")
+	}
+	if err := t.app.refuseProviderAgentDelegation(source.Provider, "Use thread_show to read its transcript."); err != nil {
 		return "", threadRequestRefusal(err, "")
 	}
 	ctx = acceptedRequestContext(ctx)

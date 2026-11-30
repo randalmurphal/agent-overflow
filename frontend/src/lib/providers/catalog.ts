@@ -352,6 +352,21 @@ export type ProviderEnablementSettings = Pick<
   ProviderDefinition['settings']['enabledKey']
 >;
 
+export type ProviderDelegationSettings = Pick<Settings, 'agyAllowAgentDelegation'>;
+
+// Whether other agents, workflows, assistants, and scheduled wakes/reminders
+// may invoke threads on `provider`. Mirrors Go's
+// `providerAllowedForAgentDelegation`.
+export function providerAllowedForAgentDelegation(
+  settings: ProviderDelegationSettings,
+  provider: string | null | undefined,
+): boolean {
+  if (asProviderID(provider) === 'agy') {
+    return settings.agyAllowAgentDelegation;
+  }
+  return true;
+}
+
 // Whether a provider is currently offered — the ONE read of the enable flags.
 // Every picker, menu and settings filter asks this instead of indexing
 // `settings[definition.settings.enabledKey]`, because that read is wrong for a

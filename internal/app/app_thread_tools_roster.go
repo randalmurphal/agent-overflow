@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -93,6 +95,9 @@ func (a *App) CheckAgentProfiles(ctx context.Context, profiles []settings.AgentP
 	for i, profile := range profiles {
 		read := rosterProfile(profile)
 		check := threadtools.ProfileProblem(read, catalog.Providers)
+		if check.Missing != "" && profile.Provider != "" && a.providerOffered(profile.Provider) && !a.providerAllowedForAgentDelegation(profile.Provider) {
+			check.Missing = "Antigravity agent delegation is turned off in Settings -> Antigravity."
+		}
 		checks[i] = AgentProfileCheck{Problem: check.Problem, Missing: check.Missing, Runs: check.Runs, Unreadable: check.Unreadable, Family: read.Model.IsFamily()}
 	}
 	return checks, nil
@@ -164,6 +169,134 @@ func (a *App) providerOffered(name string) bool {
 	return ok
 }
 
+// errProviderDelegationDisabled marks refusals caused by a provider's agent
+// delegation and automation gate being turned off.
+var errProviderDelegationDisabled = errors.New("provider agent delegation is turned off")
+
+const agyDelegationDisabledMessage = "Antigravity agent delegation and automation are turned off in Settings -> Antigravity."
+
+// providerAllowedForAgentDelegation is the single predicate governing whether
+// other agents, workflows, assistants, and scheduled wakes/reminders may
+// invoke threads on name.
+func (a *App) providerAllowedForAgentDelegation(name string) bool {
+	if name == string(provider.Agy) {
+		return a.currentSettings().AgyAllowAgentDelegation
+	}
+	return true
+}
+
+// providerOfferedForAgentDelegation reports whether name is both offered on
+// this computer and permitted as an agent-delegation target.
+func (a *App) providerOfferedForAgentDelegation(name string) bool {
+	return a.providerOffered(name) && a.providerAllowedForAgentDelegation(name)
+}
+
+func (a *App) refuseProviderAgentDelegation(name, extra string) error {
+	if a.providerAllowedForAgentDelegation(name) {
+		return nil
+	}
+	msg := agyDelegationDisabledMessage
+	if extra != "" {
+		msg += " " + extra
+	}
+	return errorsx.Public(threadtools.CodeUnsupported, msg, errProviderDelegationDisabled)
+}
+
+func (a *App) refuseThreadAgentDelegation(threadID string) error {
+	if a.store == nil || threadID == "" {
+		return nil
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("read thread %s for agent delegation gate: %w", threadID, err)
+	}
+	return a.refuseProviderAgentDelegation(thread.Provider, "")
+}
+
+// onAgyAllowAgentDelegationChanged applies a toggle of agyAllowAgentDelegation:
+// turning it off cancels any scheduled wakes and open reminders on Antigravity
+// threads, and either direction refreshes live ao-thread-tools sessions whose
+// providers support live reload.
+func (a *App) onAgyAllowAgentDelegationChanged(allowed bool) {
+	if !allowed && a.store != nil {
+		a.cancelDisallowedProviderAutomation()
+	}
+	for threadID, live := range a.sessionManager().snapshot() {
+		a.refreshThreadMCPOnWake(threadID, live)
+	}
+}
+
+const agentWakeOutcomeDelegationOff = "cancelled: Antigravity automation was turned off"
+
+func (a *App) cancelDisallowedProviderAutomation() {
+	if rows, err := a.store.ListLiveAgentWakes(); err != nil {
+		log.Printf("agent delegation: list live wakes: %v", err)
+	} else {
+		seen := make(map[string]bool)
+		for _, row := range rows {
+			if seen[row.ThreadID] {
+				continue
+			}
+			seen[row.ThreadID] = true
+			err := a.refuseThreadAgentDelegation(row.ThreadID)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, errProviderDelegationDisabled) {
+				log.Printf("agent delegation: check wake thread %s: %v", row.ThreadID, err)
+				continue
+			}
+			if err := a.cancelAgentWakesForThread(row.ThreadID, agentWakeOutcomeDelegationOff); err != nil {
+				log.Printf("agent delegation: %v", err)
+			}
+			if err := a.withdrawCancelledAgentWakes(row.ThreadID); err != nil {
+				log.Printf("agent delegation: withdraw queued wakes for %s: %v", row.ThreadID, err)
+			}
+		}
+	}
+	if threadIDs, err := a.store.ThreadsWithOpenReminders(); err != nil {
+		log.Printf("agent delegation: list open reminders: %v", err)
+	} else {
+		for _, threadID := range threadIDs {
+			err := a.refuseThreadAgentDelegation(threadID)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, errProviderDelegationDisabled) {
+				log.Printf("agent delegation: check reminder thread %s: %v", threadID, err)
+				continue
+			}
+			for {
+				rows, _, err := a.store.ListOpenThreadReminders(threadID, threadReminderBatch)
+				if err != nil {
+					log.Printf("agent delegation: read reminders for %s: %v", threadID, err)
+					break
+				}
+				if len(rows) == 0 {
+					break
+				}
+				droppedAny := false
+				for _, row := range rows {
+					dropped, err := a.dropThreadReminder(row)
+					if err != nil {
+						log.Printf("agent delegation: drop reminder %s on %s: %v", row.Token, threadID, err)
+						continue
+					}
+					if dropped {
+						droppedAny = true
+					}
+				}
+				if !droppedAny {
+					break
+				}
+			}
+		}
+	}
+}
+
 // subThreadPlace is where a session's thread sits in the owned lineage when
 // the session starts: its level and the limit then. The zero value is no
 // limit known, which spawns as before.
@@ -191,7 +324,7 @@ func (a *App) subThreadPlaceOf(threadID string) (subThreadPlace, error) {
 func (a *App) spawnShape(threadID string, place subThreadPlace, defaults threadtools.SpawnDefaults) threadtools.SpawnShape {
 	shape := threadtools.SpawnShape{Level: place.level, Limit: place.limit}
 	for _, name := range threadToolsProviders {
-		if a.providerOffered(name) {
+		if a.providerOfferedForAgentDelegation(name) {
 			shape.Providers = append(shape.Providers, name)
 		}
 	}
