@@ -551,7 +551,7 @@ describe('<BrowserPane> tab lifecycle', () => {
 
       // Moving to a 1x display fires the resolution media query without a resize.
       currentDpr = 1;
-      for (const fn of [...firstWatch!.listeners]) fn();
+      for (const fn of firstWatch!.listeners) fn();
       await waitFor(() => expect(rects.at(-1)?.devicePixelRatio).toBe(1));
       expect(firstWatch!.listeners.size).toBe(0);
       const secondWatch = queries.find((q) => q.query === '(resolution: 1dppx)');
