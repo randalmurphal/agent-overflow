@@ -81,6 +81,9 @@ func (c *Credentials) newEphemeralHome(
 	credential []byte,
 	owner EphemeralOwner,
 ) (*EphemeralHome, error) {
+	if !supportsMultiAccountSlots(providerName) {
+		return nil, fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	paths, err := c.Paths(providerName)
 	if err != nil {
 		return nil, err
@@ -147,10 +150,6 @@ func ephemeralConfigSources(paths ProviderPaths, providerName string) []string {
 		return []string{
 			filepath.Join(paths.SharedHome, "config.toml"),
 			filepath.Join(paths.SharedHome, "requirements.toml"),
-		}
-	case "agy":
-		return []string{
-			filepath.Join(paths.SharedHome, "settings.json"),
 		}
 	default:
 		return nil

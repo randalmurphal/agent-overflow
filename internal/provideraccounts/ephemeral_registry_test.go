@@ -3,6 +3,7 @@ package provideraccounts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1064,12 +1065,10 @@ func TestSweepRemovesStrandedLeases(t *testing.T) {
 }
 
 // A crashed login home owns no account. Its credential is never adopted
-// anywhere, but the home and its live credential are removed. Antigravity
-// creates no other temporary home with a credential.
+// anywhere, but the home and its live credential are removed.
 func TestSweepRemovesACrashedLoginHome(t *testing.T) {
 	for _, tc := range []struct{ provider, login string }{
 		{"codex", "pos:5"},
-		{"agy", `{"access_token":"ya29.signed-in","refresh_token":"1//signed-in"}`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			credentials := chainFixture(t)
@@ -1093,6 +1092,54 @@ func TestSweepRemovesACrashedLoginHome(t *testing.T) {
 				t.Fatalf("the sweep saved the login home's credential in %d slots", len(slots))
 			}
 		})
+	}
+}
+
+func TestSingleAccountProviderRefusesSlotWritesAndCleansLegacySlots(t *testing.T) {
+	credentials := chainFixture(t)
+	cred := []byte(`{"access_token":"ya29.test","refresh_token":"1//ref","id_token_email":"dev@example.com"}`)
+	if err := credentials.WriteNativeCredentialForTest("agy", cred); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := credentials.NewEphemeralHome("agy"); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("NewEphemeralHome(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+	if _, err := credentials.NewEphemeralHomeWithCredential("agy", cred, EphemeralOwner{AccountID: "a"}); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("NewEphemeralHomeWithCredential(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+	if err := credentials.WriteAccountCredential("agy", "a", cred); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("WriteAccountCredential(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+	if _, err := credentials.ReplaceAccountCredential("agy", "a", cred, cred); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("ReplaceAccountCredential(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+	if err := credentials.Activate("agy", "a", "b"); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("Activate(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+	if err := credentials.RemoveActive("agy"); !errors.Is(err, ErrSingleAccountProvider) {
+		t.Fatalf("RemoveActive(agy) = %v, want ErrSingleAccountProvider", err)
+	}
+
+	paths, err := credentials.Paths("agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySlot := filepath.Join(paths.SharedHome, accountDirectoryName, "legacy-acct")
+	if err := os.MkdirAll(legacySlot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacySlot, paths.CredentialFile), cred, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := credentials.RemoveAllAccountSlots("agy"); err != nil {
+		t.Fatalf("RemoveAllAccountSlots(agy) = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.SharedHome, accountDirectoryName)); !os.IsNotExist(err) {
+		t.Fatalf("legacy agy account directory survived cleanup: %v", err)
+	}
+	got, err := credentials.ReadCredential("agy", "", true)
+	if err != nil || string(got) != string(cred) {
+		t.Fatalf("native agy credential after legacy slot cleanup = %q, %v; want untouched", got, err)
 	}
 }
 

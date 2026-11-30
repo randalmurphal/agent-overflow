@@ -41,7 +41,7 @@
   } from '../../stores/providerAccounts.svelte';
   import { getProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
-  import { standaloneProvidersWithFeature } from '../../providers/catalog';
+  import { providerHasFeature, standaloneProvidersWithFeature } from '../../providers/catalog';
   import { scopeGrant } from '../../transport/scopes';
   import type { ProviderID } from '../../types/providers';
   import { isImeComposingEvent } from '../../utils/imeComposition';
@@ -146,8 +146,9 @@
       await startProviderLogin(provider, backend);
       return;
     }
-    // Picking what is already active is a confirmation, not a no-op button.
-    if (account.active) {
+    // Single-account providers cannot switch accounts; picking the active row
+    // is a confirmation that closes the picker cleanly.
+    if (!providerHasFeature(provider, 'multiAccount') || account.active) {
       onClose();
       return;
     }
@@ -258,7 +259,7 @@
                       class="min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default"
                       disabled={credentialOpInFlight}
                       aria-current={activeIndex === row.index}
-                      aria-label={providerAccountActionLabel(account)}
+                      aria-label={providerAccountActionLabel(account, providerHasFeature(group.provider, 'multiAccount'))}
                       onclick={() => void select(row)}
                       onmouseenter={() => (activeIndex = row.index)}
                     >

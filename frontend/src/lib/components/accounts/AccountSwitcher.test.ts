@@ -201,6 +201,44 @@ describe('<AccountSwitcher> — selection', () => {
     await waitFor(() => expect(refreshMock).toHaveBeenCalledWith('claude', 'claude-b'));
     expect(onClose).not.toHaveBeenCalled();
   });
+  it('closes cleanly without switching when a single-account Antigravity row is picked, and still supports refresh and sign-in', async () => {
+    setBindingMock('ListProviderAccounts', async () => [
+      account({ id: 'agy-a', provider: 'agy', email: 'agy@example.com', active: true }),
+    ]);
+    const switchMock = setBindingMock('SwitchProviderAccount', async () => undefined);
+    const refreshMock = setBindingMock('RefreshProviderAccountUsage', async () => undefined);
+    setBindingMock('RecheckAgyAccount', async () => ({}));
+    const onClose = vi.fn();
+    const view = render(AccountSwitcher, { open: true, onClose });
+
+    const row = await view.findByTestId('account-switcher-row-agy-a');
+    expect(row.querySelector('button')?.getAttribute('aria-label')).toBe('agy@example.com is active');
+    await fireEvent.click(await view.findByTestId('account-switcher-refresh-agy-a'));
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledWith('agy', 'agy-a'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await fireEvent.click(row.querySelector('button') as HTMLButtonElement);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(switchMock).not.toHaveBeenCalled();
+    view.unmount();
+
+    setBindingMock('ListProviderAccounts', async () => [
+      account({ id: 'agy-a', provider: 'agy', email: 'agy@example.com', active: true, needsLogin: true }),
+    ]);
+    const loginMock = setBindingMock('StartProviderLogin', async () => ({
+      provider: 'agy',
+      phase: 'waiting_browser',
+      method: 'browser',
+    }));
+    const onCloseNeedsLogin = vi.fn();
+    const expiredView = render(AccountSwitcher, { open: true, onClose: onCloseNeedsLogin });
+    await expiredView.findByTestId('account-switcher-sign-in-agy-a');
+    const expiredRow = expiredView.getByTestId('account-switcher-row-agy-a');
+    await fireEvent.click(expiredRow.querySelector('button') as HTMLButtonElement);
+    await waitFor(() => expect(loginMock).toHaveBeenCalledWith('agy', expect.any(String)));
+    expect(switchMock).not.toHaveBeenCalled();
+    expect(onCloseNeedsLogin).not.toHaveBeenCalled();
+  });
 });
 
 describe('<AccountSwitcher> — sign in again', () => {

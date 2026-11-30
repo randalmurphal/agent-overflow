@@ -23,21 +23,25 @@ import (
 // whatever it produces there, so nothing it does can disturb the account the
 // user is signed in as until adoption decides to switch.
 type loginAttempt struct {
-	provider string
-	binary   string
-	home     *provideraccounts.EphemeralHome
+	provider  string
+	binary    string
+	home      *provideraccounts.EphemeralHome
+	canonical bool
 }
 
-// beginLogin preserves the account currently in the canonical location and
-// cuts the temporary home the provider's sign-in will write into. It runs
-// before any provider process starts, because both halves are about what
-// happens to the CURRENT login if the new one never completes.
+// beginLogin prepares a sign-in. Multi-account providers preserve the current
+// canonical login and cut a temporary home; single-account providers (agy)
+// verify that no valid native login is already active and run the CLI sign-in
+// directly against the canonical home with no temporary copy.
 func (m *Manager) beginLogin(providerName string) (*loginAttempt, error) {
 	if m.store == nil || m.credentials == nil {
 		return nil, errors.New("provider account storage is unavailable")
 	}
 
 	binary := m.providerBinaryPath(providerName)
+	if IsSingleAccountProvider(providerName) {
+		return m.beginSingleAccountLogin(providerName, binary)
+	}
 	reconcileMu := m.reconcileMutex(providerName)
 	reconcileMu.Lock()
 	m.mu.Lock()
@@ -56,17 +60,90 @@ func (m *Manager) beginLogin(providerName string) (*loginAttempt, error) {
 	return &loginAttempt{provider: providerName, binary: binary, home: home}, nil
 }
 
+func (m *Manager) beginSingleAccountLogin(providerName, binary string) (*loginAttempt, error) {
+	state, err := m.credentials.InspectCredential(providerName, "", true)
+	if err != nil {
+		return nil, fmt.Errorf("check current %s login: %w", providerName, err)
+	}
+	if state.Usable && !m.isSingleAccountAuthRequired(providerName) {
+		if _, probeErr := m.probeCanonicalAgy(m.context(), binary, m.providerCustomEnv(providerName)); probeErr == nil {
+			return nil, errSingleAccountAlreadySignedIn(providerName)
+		}
+	}
+	return &loginAttempt{provider: providerName, binary: binary, canonical: true}, nil
+}
+
 // cleanup removes the temporary home. Adoption cleans up as soon as it has
 // read everything it needs, so the coordinator's own teardown call is usually
 // a no-op — which is exactly why it is safe on every exit path.
 func (a *loginAttempt) cleanup() error {
-	if a == nil {
+	if a == nil || a.home == nil {
 		return nil
 	}
 	if err := a.home.Cleanup(); err != nil {
 		return fmt.Errorf("clean temporary %s login home: %w", a.provider, err)
 	}
 	return nil
+}
+
+func (m *Manager) adoptCanonicalSingleAccountLogin(ctx context.Context, attempt *loginAttempt) (ManagedAccount, error) {
+	providerName := attempt.provider
+	binary := attempt.binary
+	verifyFailed := func(err error) (ManagedAccount, error) {
+		if ctx.Err() != nil {
+			return ManagedAccount{}, context.Cause(ctx)
+		}
+		return ManagedAccount{}, err
+	}
+	info, err := m.probeCanonicalAgy(ctx, binary, m.providerCustomEnv(providerName))
+	if err != nil {
+		return verifyFailed(fmt.Errorf("verify %s login: %w", providerName, err))
+	}
+	cred, err := m.credentials.ReadCredentialSnapshot(providerName, "", true)
+	if err != nil {
+		return verifyFailed(fmt.Errorf("read %s login credentials: %w", providerName, err))
+	}
+	info = enrichAgyIdentity(info, cred.Bytes())
+
+	reconcileMu := m.reconcileMutex(providerName)
+	reconcileMu.Lock()
+	reconcileLocked := true
+	defer func() {
+		if reconcileLocked {
+			reconcileMu.Unlock()
+		}
+	}()
+	if ctx.Err() != nil {
+		return verifyFailed(nil)
+	}
+
+	m.mu.Lock()
+	previous, _ := m.store.Active(providerName, time.Now())
+	account, signIn, _, err := m.reconcileSingleAccountLocked(providerName, info, cred)
+	if err != nil {
+		m.mu.Unlock()
+		return ManagedAccount{}, err
+	}
+	m.recordCanonicalLocked(providerName, cred.Bytes())
+	generation := m.store.Generation(providerName)
+	m.mu.Unlock()
+	reconcileMu.Unlock()
+	reconcileLocked = false
+
+	m.invalidateProviderAccountProbe(providerName, binary)
+	m.emitProviderAccount(providerName, account, AccountInfo(account), generation)
+	m.emitProviderAccountsChanged(providerName)
+	m.emitSignIn(signIn)
+	m.applySelection(providerName, generation, previous.ID, account.ID)
+	if err := m.RefreshProviderAccountUsage(providerName, account.ID); err != nil {
+		m.publishUsageError(providerName, account.ID, err)
+	}
+	return ManagedAccount{
+		Account:    account,
+		Active:     true,
+		Generation: generation,
+		AutoSwitch: false,
+	}, nil
 }
 
 // adoptLogin verifies what the provider's sign-in wrote into the temporary
@@ -83,6 +160,9 @@ func (a *loginAttempt) cleanup() error {
 // written, the commit point: a sign-in that ended before it saves nothing,
 // and one past it is saved whole.
 func (m *Manager) adoptLogin(ctx context.Context, attempt *loginAttempt) (_ ManagedAccount, retErr error) {
+	if attempt.canonical {
+		return m.adoptCanonicalSingleAccountLogin(ctx, attempt)
+	}
 	providerName := attempt.provider
 	binary := attempt.binary
 	loginHome := attempt.home

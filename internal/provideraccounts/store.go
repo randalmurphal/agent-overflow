@@ -383,6 +383,152 @@ func (s *Store) upsertAndActivate(
 	return cloneAccount(account), nil
 }
 
+// CollapseToSingleAccount ensures a single-account provider holds at most one
+// metadata row (keeping the active account, or the first saved account if none
+// is active), clears legacy reservations and auto-switch flags, and persists
+// atomically when anything changed.
+func (s *Store) CollapseToSingleAccount(providerName string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previous, existed := s.state.Providers[providerName]
+	if !existed {
+		return false, nil
+	}
+	if len(previous.Accounts) <= 1 &&
+		!previous.AutoSelected &&
+		len(previous.AutoSwitchOff) == 0 &&
+		len(previous.ReservedSlots) == 0 &&
+		(len(previous.Accounts) == 0 || previous.ActiveAccountID == previous.Accounts[0].ID) {
+		return false, nil
+	}
+	state := cloneProviderState(previous)
+	if len(state.Accounts) > 0 {
+		keepIdx := 0
+		if idx := indexOfAccount(state.Accounts, state.ActiveAccountID); idx >= 0 {
+			keepIdx = idx
+		}
+		kept := cloneAccount(state.Accounts[keepIdx])
+		state.Accounts = []Account{kept}
+		state.ActiveAccountID = kept.ID
+	} else {
+		state.ActiveAccountID = ""
+	}
+	state.AutoSelected = false
+	state.AutoSwitchOff = nil
+	state.ReservedSlots = nil
+	s.state.Providers[providerName] = state
+	if err := s.saveLocked(); err != nil {
+		restoreProviderState(s.state.Providers, providerName, previous, existed)
+		return false, err
+	}
+	return true, nil
+}
+
+// UpsertSingleAccount records the one observed native login for a
+// single-account provider. If an account row already exists for the same
+// identity (same email, or either side blank), its metadata is updated in
+// place; if the user signed into a different email outside AO, the single row
+// is replaced and Generation advances. credentialChanged also advances
+// Generation when a fresh login replaced the previous credential.
+func (s *Store) UpsertSingleAccount(account Account, credentialChanged bool) (Account, bool, error) {
+	if err := validateAccount(account); err != nil {
+		return Account{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previous, existed := s.state.Providers[account.Provider]
+	state := cloneProviderState(previous)
+	now := time.Now().UnixMilli()
+
+	var (
+		replacedIdentity bool
+		existing         Account
+		hasExisting      bool
+	)
+	if len(state.Accounts) > 0 {
+		idx := indexOfAccount(state.Accounts, state.ActiveAccountID)
+		if idx < 0 {
+			idx = 0
+		}
+		existing = state.Accounts[idx]
+		hasExisting = true
+	}
+
+	if hasExisting {
+		prevEmail := strings.ToLower(strings.TrimSpace(existing.Email))
+		nextEmail := strings.ToLower(strings.TrimSpace(account.Email))
+		if prevEmail != "" && nextEmail != "" && prevEmail != nextEmail {
+			replacedIdentity = true
+			if account.AddedAt == 0 {
+				account.AddedAt = now
+			}
+			account.UsageResets = nil
+		} else {
+			account.ID = existing.ID
+			account.AddedAt = existing.AddedAt
+			if strings.TrimSpace(account.Email) == "" {
+				account.Email = existing.Email
+			}
+			if strings.TrimSpace(account.DisplayName) == "" {
+				account.DisplayName = existing.DisplayName
+			}
+			if strings.TrimSpace(account.SubscriptionType) == "" {
+				account.SubscriptionType = existing.SubscriptionType
+			}
+			if strings.TrimSpace(account.TokenSource) == "" {
+				account.TokenSource = existing.TokenSource
+			}
+			if strings.TrimSpace(account.APIProvider) == "" {
+				account.APIProvider = existing.APIProvider
+			}
+			if account.RateLimits == nil {
+				account.RateLimits = existing.RateLimits
+			}
+			account.UsageResets = nil
+		}
+	} else {
+		if account.AddedAt == 0 {
+			account.AddedAt = now
+		}
+		account.UsageResets = nil
+	}
+
+	changed := !hasExisting ||
+		replacedIdentity ||
+		credentialChanged ||
+		len(state.Accounts) != 1 ||
+		state.ActiveAccountID != account.ID ||
+		state.AutoSelected ||
+		len(state.AutoSwitchOff) > 0 ||
+		len(state.ReservedSlots) > 0 ||
+		existing.Email != account.Email ||
+		existing.DisplayName != account.DisplayName ||
+		existing.SubscriptionType != account.SubscriptionType ||
+		existing.TokenSource != account.TokenSource ||
+		existing.APIProvider != account.APIProvider
+
+	if !changed {
+		return cloneAccount(existing), false, nil
+	}
+
+	state.Accounts = []Account{cloneAccount(account)}
+	state.ActiveAccountID = account.ID
+	state.AutoSelected = false
+	state.AutoSwitchOff = nil
+	state.ReservedSlots = nil
+	if !hasExisting || replacedIdentity || credentialChanged {
+		state.Generation++
+	}
+	s.state.Providers[account.Provider] = state
+	if err := s.saveLocked(); err != nil {
+		restoreProviderState(s.state.Providers, account.Provider, previous, existed)
+		return Account{}, false, err
+	}
+	return cloneAccount(account), true, nil
+}
+
 // Add saves a new account after the provider's existing ones without
 // changing the selection. The caller has already written the account's
 // credential slot. An identity that is already saved is an error for the
@@ -775,8 +921,11 @@ func (s *Store) SetAutoSwitch(providerName, accountID string, enabled bool) erro
 
 // AutoSwitch reports whether one account is in the provider's auto-switch
 // pool: true for a saved account that was not taken out, false for an
-// account that is not saved.
+// account that is not saved or for a single-account provider.
 func (s *Store) AutoSwitch(providerName, accountID string) bool {
+	if !provider.CapabilitiesForProvider(providerName).SupportsMultipleAccounts() {
+		return false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	state := s.state.Providers[providerName]

@@ -119,23 +119,14 @@ func (a *App) probeSwitchedProviderAccount(providerName string) {
 	if a.shuttingDown.Load() {
 		return
 	}
-	if providerName != string(provider.Claude) && providerName != string(provider.Agy) {
+	if providerName != string(provider.Claude) {
 		return
 	}
 	probe := a.switchedAccountProbeFn
 	if probe == nil {
-		switch providerName {
-		case string(provider.Claude):
-			probe = func() error {
-				_, err := a.providerDiscoveryService().ProbeClaudeAccount()
-				return err
-			}
-		case string(provider.Agy):
-			probe = func() error {
-				a.refreshAgyModelCatalog()
-				_, err := a.RecheckAgyAccount()
-				return err
-			}
+		probe = func() error {
+			_, err := a.providerDiscoveryService().ProbeClaudeAccount()
+			return err
 		}
 	}
 	go func() {

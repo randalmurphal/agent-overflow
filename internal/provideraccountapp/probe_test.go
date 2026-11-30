@@ -2,6 +2,7 @@ package provideraccountapp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,18 +118,8 @@ func TestAgyProbesRunOnTheManagersStoreAndHome(t *testing.T) {
 		t.Fatalf("canonical probe launched with %v, want file storage on agy's default home", got)
 	}
 
-	ephemeral, err := credentials.NewEphemeralHome(agyName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ephemeral.Cleanup() })
-	if _, err := manager.probeProviderAccountAtHome(context.Background(), agyName, binary, ephemeral.Path); err != nil {
-		t.Fatalf("isolated probe: %v", err)
-	}
-	got = readAgyLaunchRecord(t, record)
-	want := "acp --gemini-dir " + filepath.Dir(ephemeral.Path) + " --app-data-dir " + filepath.Base(ephemeral.Path)
-	if got["AGY_ACP_FORCE_FILE_STORAGE"] != "1" || got["GEMINI_HOME"] != "<unset>" || got["AGY_APP_DATA_DIR"] != "<unset>" || got["args"] != want {
-		t.Fatalf("isolated probe launched with %v, want file storage in %s", got, ephemeral.Path)
+	if _, err := credentials.NewEphemeralHome(agyName); !errors.Is(err, provideraccounts.ErrSingleAccountProvider) {
+		t.Fatalf("NewEphemeralHome(agy) = %v, want ErrSingleAccountProvider", err)
 	}
 }
 

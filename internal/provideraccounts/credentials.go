@@ -18,6 +18,7 @@ import (
 
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/filelock"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/secret"
 )
 
@@ -27,6 +28,15 @@ const (
 )
 
 var safeAccountID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ErrSingleAccountProvider reports an attempt to write credential slots, swap
+// native credentials, or stage ephemeral homes for a provider whose native
+// login AO observes read-only in single-account mode (for example, agy).
+var ErrSingleAccountProvider = errors.New("provideraccounts: provider does not support saved credential slots")
+
+func supportsMultiAccountSlots(providerName string) bool {
+	return provider.CapabilitiesForProvider(providerName).SupportsMultipleAccounts()
+}
 
 // ErrSignedOutCredential reports a refusal to store the provider's own
 // sign-out marker as if it were a credential. A husk is what the provider
@@ -716,6 +726,9 @@ func (c *Credentials) chainAdvances(providerName string, current, next []byte) b
 // noteSupersededSlotWrite only observes, this refusal cannot wedge a slot:
 // sign-ins and switches still write it.
 func (c *Credentials) ReplaceAccountCredential(providerName, accountID string, expected, data []byte) (replaced bool, retErr error) {
+	if !supportsMultiAccountSlots(providerName) {
+		return false, fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	accountDir, err := c.accountDirectory(providerName, accountID)
 	if err != nil {
 		return false, err
@@ -748,10 +761,16 @@ func (c *Credentials) ReplaceAccountCredential(providerName, accountID string, e
 }
 
 func (c *Credentials) WriteAccountCredential(providerName, accountID string, data []byte) error {
+	if !supportsMultiAccountSlots(providerName) {
+		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	return c.writeCredential(providerName, accountID, false, data)
 }
 
 func (c *Credentials) writeActiveCredential(providerName string, data []byte) error {
+	if !supportsMultiAccountSlots(providerName) {
+		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	if c.credentialSignedOut(providerName, data) {
 		return fmt.Errorf("%w (%s)", ErrSignedOutCredential, providerName)
 	}

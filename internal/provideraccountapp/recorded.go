@@ -19,7 +19,12 @@ import (
 type canonicalRecord struct {
 	recorded    [32]byte
 	hasRecorded bool
-	unresolved  *unresolvedLogin
+	// refreshTokenFingerprint is the SHA-256 hex digest of the refresh token
+	// inside the recorded credential, used to recognize in-place access-token
+	// refreshes (for example, Antigravity's hourly refresh) without storing a
+	// duplicate credential slot on disk.
+	refreshTokenFingerprint string
+	unresolved              *unresolvedLogin
 }
 
 // unresolvedLogin is a canonical login that names no saved account for
@@ -38,7 +43,24 @@ type unresolvedLogin struct {
 // without taking mu, and recording the later value would suppress its
 // reconciliation. The caller holds mu.
 func (m *Manager) recordCanonicalLocked(providerName string, credential []byte) {
-	m.canonical[providerName] = canonicalRecord{recorded: sha256.Sum256(credential), hasRecorded: true}
+	fp, _ := CredentialRefreshTokenFingerprint(providerName, credential)
+	m.canonical[providerName] = canonicalRecord{
+		recorded:                sha256.Sum256(credential),
+		hasRecorded:             true,
+		refreshTokenFingerprint: fp,
+	}
+}
+
+// sameCanonicalRefreshTokenLocked reports whether credential carries the same
+// refresh token as the last recorded canonical credential for providerName.
+// The caller holds mu.
+func (m *Manager) sameCanonicalRefreshTokenLocked(providerName string, credential []byte) bool {
+	record := m.canonical[providerName]
+	if !record.hasRecorded || record.refreshTokenFingerprint == "" {
+		return false
+	}
+	fp, ok := CredentialRefreshTokenFingerprint(providerName, credential)
+	return ok && fp == record.refreshTokenFingerprint
 }
 
 // canonicalRecordedLocked reports that credential is the one recorded for

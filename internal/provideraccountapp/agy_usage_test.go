@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
@@ -123,9 +124,9 @@ func (r agyReadingRig) wantQuotaBearers(t *testing.T, want ...string) {
 	}
 }
 
-// agyReadingRig is one manager with dev@example.com saved and selected on a
-// recorded Antigravity login, a mock agy for reconciliation and CLI usage
-// probes, and an HTTP transport that fails on any outbound request.
+// agyReadingRig is one manager with dev@example.com observed as the single
+// Antigravity account, a mock agy for reconciliation and CLI usage probes, and
+// an HTTP transport that fails on any outbound request.
 type agyReadingRig struct {
 	manager     *Manager
 	credentials *provideraccounts.Credentials
@@ -134,15 +135,15 @@ type agyReadingRig struct {
 	published   *[]provider.RateLimitsSnapshot
 }
 
-func newAgyReadingRig(t *testing.T, saved ...provideraccounts.Account) agyReadingRig {
+func newAgyReadingRig(t *testing.T) agyReadingRig {
 	t.Helper()
-	return newAgyReadingRigAt(t, t.TempDir(), saved...)
+	return newAgyReadingRigAt(t, t.TempDir())
 }
 
 // newAgyReadingRigAt is newAgyReadingRig whose account store lives in dir.
-func newAgyReadingRigAt(t *testing.T, dir string, saved ...provideraccounts.Account) agyReadingRig {
+func newAgyReadingRigAt(t *testing.T, dir string) agyReadingRig {
 	t.Helper()
-	manager, store, credentials := newTestManagerAt(t, dir)
+	manager, _, credentials := newTestManagerAt(t, dir)
 	agyName := string(provider.Agy)
 	binary := agyAccountProbe(t)
 	manager.deps.ProviderBinary = func(string) string { return binary }
@@ -150,15 +151,6 @@ func newAgyReadingRigAt(t *testing.T, dir string, saved ...provideraccounts.Acco
 	manager.deps.HTTPClient = quota.client
 	limits := &limitsSink{}
 	manager.deps.RateLimits = limits
-	for _, account := range saved {
-		account.Provider = agyName
-		if _, err := store.Add(account); err != nil {
-			t.Fatal(err)
-		}
-		if err := credentials.WriteAccountCredential(agyName, account.ID, agyCredential(account.ID, account.Email)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	dev := agyCredential("dev-old", "dev@example.com")
 	if err := credentials.WriteNativeCredentialForTest(agyName, dev); err != nil {
 		t.Fatal(err)
@@ -197,102 +189,10 @@ func (r agyReadingRig) canonical(t *testing.T, login []byte) {
 	}
 }
 
-func (r agyReadingRig) slot(t *testing.T, accountID string) string {
+func (r agyReadingRig) noSlotFile(t *testing.T, accountID string) {
 	t.Helper()
-	got, err := r.credentials.ReadCredential(string(provider.Agy), accountID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(got)
-}
-
-// RefreshProviderAccountUsage reads Antigravity quotas through `agy -p /usage`
-// without making any HTTP request from Go, and works for both the selected
-// account (canonical home) and an inactive saved account (isolated temp home).
-func TestRefreshProviderAccountUsageUsesOfficialCLISubprocessWithoutHTTP(t *testing.T) {
-	rig := newAgyReadingRig(t, provideraccounts.Account{ID: "bob", Email: "bob@example.com"})
-	agyName := string(provider.Agy)
-	devOld := agyCredential("dev-old", "dev@example.com")
-	rig.quota.allRequests()
-
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
-		t.Fatalf("selected RefreshProviderAccountUsageContext = %v", err)
-	}
-	if reqs := rig.quota.allRequests(); len(reqs) != 0 {
-		t.Fatalf("unexpected HTTP requests during selected Agy usage refresh: %+v", reqs)
-	}
-	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID || len((*rig.published)[0].Limits) != 2 {
-		t.Fatalf("published readings after selected refresh = %+v", *rig.published)
-	}
-	rig.recorded(t, devOld)
-
-	// Inactive account refresh runs against an isolated temporary HOME and
-	// never touches the canonical credential or makes HTTP requests.
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "bob"); err != nil {
-		t.Fatalf("inactive RefreshProviderAccountUsageContext = %v", err)
-	}
-	if reqs := rig.quota.allRequests(); len(reqs) != 0 {
-		t.Fatalf("unexpected HTTP requests during inactive Agy usage refresh: %+v", reqs)
-	}
-	if len(*rig.published) != 2 || (*rig.published)[1].AccountID != "bob" {
-		t.Fatalf("published readings after inactive refresh = %+v", *rig.published)
-	}
-	rig.canonicalIs(t, devOld)
-	rig.recorded(t, devOld)
-}
-
-// The agy CLI refreshes its access token in the canonical home and keeps the
-// refresh token. Reconciliation adopts the refreshed login into the slot and
-// record without advancing the provider generation (which would treat an hourly
-// refresh as an account switch), while a fresh login with a different refresh
-// token advances Generation.
-func TestSameAccountAgyTokenRefreshDoesNotAdvanceGeneration(t *testing.T) {
-	rig := newAgyReadingRig(t)
-	genBefore := rig.manager.store.Generation(string(provider.Agy))
-	refreshed := agyCredential("dev-new", "dev@example.com")
-	rig.canonical(t, refreshed)
-
-	if err := rig.manager.ReconcileBeforeSend(string(provider.Agy)); err != nil {
-		t.Fatalf("ReconcileBeforeSend after CLI token refresh = %v, want nil", err)
-	}
-	rig.wantQuotaBearers(t)
-	if got := rig.slot(t, rig.devID); got != string(refreshed) {
-		t.Fatalf("dev's slot = %s, want the refreshed login", got)
-	}
-	if recorded, _ := rig.manager.CredentialFingerprintForTest(string(provider.Agy)); recorded != sha256.Sum256(refreshed) {
-		t.Fatal("the record is not on the refreshed login")
-	}
-	if genAfter := rig.manager.store.Generation(string(provider.Agy)); genAfter != genBefore {
-		t.Fatalf("same-account agy token refresh advanced Generation %d -> %d", genBefore, genAfter)
-	}
-
-	// A fresh login with a DIFFERENT refresh token for the same email must
-	// still advance Generation so auth-caching sessions pick up the new login.
-	relogged := agyCredential("freshlogin-1", "dev@example.com")
-	rig.canonical(t, relogged)
-	if err := rig.manager.ReconcileBeforeSend(string(provider.Agy)); err != nil {
-		t.Fatalf("ReconcileBeforeSend after new refresh token: %v", err)
-	}
-	if genAfter := rig.manager.store.Generation(string(provider.Agy)); genAfter <= genBefore {
-		t.Fatalf("new refresh token did not advance Generation: got %d, want > %d", genAfter, genBefore)
-	}
-}
-
-// An Antigravity login from outside the app that names nobody leaves
-// ReconcileBeforeSend with the unresolved sentence, without touching the slot.
-func TestAgyReconcileUnderAnUnresolvedLoginAnswersWithItsSentence(t *testing.T) {
-	rig := newAgyReadingRig(t)
-	slotBefore := rig.slot(t, rig.devID)
-	rig.canonical(t, agyCredential("nameless", ""))
-
-	err := rig.manager.ReconcileBeforeSend(string(provider.Agy))
-	code, message, _ := errorsx.PublicDetails(err)
-	if code != "account_login_unresolved" || !strings.Contains(message, "The Antigravity login in use names no account") {
-		t.Fatalf("ReconcileBeforeSend = %v (code %q), want the unresolved sentence", err, code)
-	}
-	rig.wantQuotaBearers(t)
-	if got := rig.slot(t, rig.devID); got != slotBefore {
-		t.Fatalf("dev's slot = %s, want it unchanged", got)
+	if _, err := r.credentials.ReadCredential(string(provider.Agy), accountID, false); !provideraccounts.IsCredentialMissing(err) {
+		t.Fatalf("expected no saved agy slot for %s, got err=%v", accountID, err)
 	}
 }
 
@@ -311,83 +211,114 @@ func (r agyReadingRig) canonicalIs(t *testing.T, login []byte) {
 	}
 }
 
-// foreignAgySlotRig selects dev beside carol, whose slot holds bob's login
-// (an older build's result), and dave.
-func foreignAgySlotRig(t *testing.T) (rig agyReadingRig, foreign []byte) {
-	t.Helper()
-	rig = newAgyReadingRig(t,
-		provideraccounts.Account{ID: "carol", Email: "carol@example.com"},
-		provideraccounts.Account{ID: "dave", Email: "dave@example.com"})
-	foreign = agyCredential("bob-1", "bob@example.com")
-	if err := rig.credentials.WriteAccountCredential(string(provider.Agy), "carol", foreign); err != nil {
-		t.Fatal(err)
-	}
-	return rig, foreign
-}
-
-// A saved Antigravity slot whose credential carries another email than its
-// account's is never activated: a switch to it is refused unwritten,
-// auto-switch sees an account that needs a sign-in, and removal passes over it.
-func TestAnAgySlotHoldingAnotherAccountsLoginIsNeverActivated(t *testing.T) {
+// RefreshProviderAccountUsage reads Antigravity quotas through `agy -p /usage`
+// on the canonical home without making any HTTP request from Go or creating
+// any saved credential slot.
+func TestRefreshProviderAccountUsageUsesOfficialCLISubprocessWithoutHTTP(t *testing.T) {
+	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
 	devOld := agyCredential("dev-old", "dev@example.com")
-	wantMismatch := func(t *testing.T, what string, err error) {
+	rig.quota.allRequests()
+
+	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
+		t.Fatalf("RefreshProviderAccountUsageContext = %v", err)
+	}
+	if reqs := rig.quota.allRequests(); len(reqs) != 0 {
+		t.Fatalf("unexpected HTTP requests during Agy usage refresh: %+v", reqs)
+	}
+	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID || len((*rig.published)[0].Limits) != 2 {
+		t.Fatalf("published readings after refresh = %+v", *rig.published)
+	}
+	rig.recorded(t, devOld)
+	rig.noSlotFile(t, rig.devID)
+}
+
+// The agy CLI refreshes its access token in the canonical home and keeps the
+// refresh token. Reconciliation adopts the refreshed login into the in-memory
+// record without writing a slot or advancing Generation, while a fresh login
+// with a different refresh token or different email advances Generation.
+func TestSameAccountAgyTokenRefreshDoesNotAdvanceGeneration(t *testing.T) {
+	rig := newAgyReadingRig(t)
+	agyName := string(provider.Agy)
+	genBefore := rig.manager.store.Generation(agyName)
+	refreshed := agyCredential("dev-new", "dev@example.com")
+	rig.canonical(t, refreshed)
+
+	if err := rig.manager.ReconcileBeforeSend(agyName); err != nil {
+		t.Fatalf("ReconcileBeforeSend after CLI token refresh = %v, want nil", err)
+	}
+	rig.wantQuotaBearers(t)
+	rig.noSlotFile(t, rig.devID)
+	rig.recorded(t, refreshed)
+	if genAfter := rig.manager.store.Generation(agyName); genAfter != genBefore {
+		t.Fatalf("same-account agy token refresh advanced Generation %d -> %d", genBefore, genAfter)
+	}
+
+	// A fresh login with a DIFFERENT refresh token for the same email must
+	// still advance Generation so auth-caching sessions pick up the new login.
+	relogged := agyCredential("freshlogin-1", "dev@example.com")
+	rig.canonical(t, relogged)
+	if err := rig.manager.ReconcileBeforeSend(agyName); err != nil {
+		t.Fatalf("ReconcileBeforeSend after new refresh token: %v", err)
+	}
+	genRelogged := rig.manager.store.Generation(agyName)
+	if genRelogged <= genBefore {
+		t.Fatalf("new refresh token did not advance Generation: got %d, want > %d", genRelogged, genBefore)
+	}
+
+	// Signing into a different Google account outside AO replaces the single
+	// metadata row (never accumulating multiple accounts) and advances Generation.
+	other := agyCredential("bob-1", "bob@example.com")
+	rig.canonical(t, other)
+	if err := rig.manager.ReconcileBeforeSend(agyName); err != nil {
+		t.Fatalf("ReconcileBeforeSend after outside account change: %v", err)
+	}
+	listed := rig.manager.store.List(agyName, time.Now())
+	if len(listed) != 1 || listed[0].Email != "bob@example.com" {
+		t.Fatalf("stored agy accounts after outside change = %+v, want single bob account", listed)
+	}
+	if genOther := rig.manager.store.Generation(agyName); genOther <= genRelogged {
+		t.Fatalf("outside account change did not advance Generation: got %d, want > %d", genOther, genRelogged)
+	}
+	rig.noSlotFile(t, listed[0].ID)
+}
+
+// Single-account Antigravity refuses every multi-account vault RPC and keeps
+// AutoSwitchPool empty.
+func TestSingleAccountAgyRefusesMultiAccountVaultOperations(t *testing.T) {
+	rig := newAgyReadingRig(t)
+	agyName := string(provider.Agy)
+
+	wantSingleAccount := func(t *testing.T, op string, err error) {
 		t.Helper()
-		code, message, _ := errorsx.PublicDetails(err)
-		if code != "account_login_mismatch" || message != "The login saved for carol@example.com is another account's. Sign in to carol@example.com again." {
-			t.Fatalf("%s = %v (code %q), want the mismatch sentence", what, err, code)
+		if err == nil {
+			t.Fatalf("%s succeeded, want provider_single_account refusal", op)
+		}
+		if code, _, _ := errorsx.PublicDetails(err); code != "provider_single_account" {
+			t.Fatalf("%s = %v (code %q), want provider_single_account", op, err, code)
 		}
 	}
-	untouched := func(t *testing.T, rig agyReadingRig, foreign []byte) {
-		t.Helper()
-		if selection := rig.manager.Selection(agyName); selection.AccountID != rig.devID {
-			t.Fatalf("selection = %+v, want dev kept", selection)
-		}
-		rig.canonicalIs(t, devOld)
-		rig.recorded(t, devOld)
-		if got := rig.slot(t, "carol"); got != string(foreign) {
-			t.Fatalf("carol's slot = %s, want it as it was", got)
-		}
-		rig.wantQuotaBearers(t)
+
+	_, err := rig.manager.SwitchProviderAccount(agyName, rig.devID)
+	wantSingleAccount(t, "SwitchProviderAccount", err)
+	_, err = rig.manager.AutoSwitchProviderAccount(agyName, rig.devID)
+	wantSingleAccount(t, "AutoSwitchProviderAccount", err)
+	wantSingleAccount(t, "ReorderProviderAccounts", rig.manager.ReorderProviderAccounts(agyName, []string{rig.devID}))
+	wantSingleAccount(t, "SetProviderAccountAutoSwitch", rig.manager.SetProviderAccountAutoSwitch(agyName, rig.devID, true))
+	wantSingleAccount(t, "RemoveProviderAccount", rig.manager.RemoveProviderAccount(agyName, rig.devID))
+
+	if pool := rig.manager.AutoSwitchPool(agyName); len(pool.Accounts) != 0 || pool.SelectedID != "" {
+		t.Fatalf("AutoSwitchPool(agy) = %+v, want empty pool", pool)
 	}
-	t.Run("switch", func(t *testing.T) {
-		rig, foreign := foreignAgySlotRig(t)
-		_, err := rig.manager.SwitchProviderAccount(agyName, "carol")
-		wantMismatch(t, "switch", err)
-		untouched(t, rig, foreign)
-	})
-	t.Run("auto-switch", func(t *testing.T) {
-		rig, foreign := foreignAgySlotRig(t)
-		_, err := rig.manager.AutoSwitchProviderAccount(agyName, "carol")
-		if !IsNeedsLogin(err) {
-			t.Fatalf("auto-switch = %v, want an account that needs a sign-in", err)
-		}
-		untouched(t, rig, foreign)
-	})
-	t.Run("removal", func(t *testing.T) {
-		rig, foreign := foreignAgySlotRig(t)
-		if err := rig.manager.RemoveProviderAccount(agyName, rig.devID); err != nil {
-			t.Fatalf("remove dev: %v", err)
-		}
-		if selection := rig.manager.Selection(agyName); selection.AccountID != "dave" {
-			t.Fatalf("selection = %+v, want dave, the next usable card", selection)
-		}
-		rig.canonicalIs(t, agyCredential("dave", "dave@example.com"))
-		if got := rig.slot(t, "carol"); got != string(foreign) {
-			t.Fatalf("carol's slot = %s, want it as it was", got)
-		}
-	})
 }
 
 // When `agy -p /usage` refreshes an access token (keeping the same refresh
-// token), both selected (canonical home) and inactive (isolated home) probes
-// save the refreshed credential into the account's slot without advancing
-// Generation or touching the other account's credential.
+// token), RefreshProviderAccountUsage updates the in-memory canonical record
+// without writing a slot or advancing Generation.
 func TestRefreshProviderAccountUsageAdoptsRefreshedAgyCredential(t *testing.T) {
-	rig := newAgyReadingRig(t, provideraccounts.Account{ID: "bob", Email: "bob@example.com"})
+	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
 	devRefreshed := agyCredential("dev-refreshed", "dev@example.com")
-	bobRefreshed := agyCredential("bob-refreshed", "bob@example.com")
 
 	genBefore := rig.manager.store.Generation(agyName)
 	handshakeDir := t.TempDir()
@@ -409,50 +340,26 @@ fi
 		done <- rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
 	}()
 	waitMarkerFile(t, started)
-	// Simulate the CLI refreshing its canonical credential (in Keychain on
-	// macOS or credential file on Linux) while `agy -p /usage` is running.
 	rig.canonical(t, devRefreshed)
 	if err := os.WriteFile(proceed, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
-		t.Fatalf("selected RefreshProviderAccountUsageContext = %v", err)
+		t.Fatalf("RefreshProviderAccountUsageContext = %v", err)
 	}
 	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
 		t.Fatalf("published = %+v, want 1 snapshot for dev", *rig.published)
 	}
-	if got := rig.slot(t, rig.devID); got != string(devRefreshed) {
-		t.Fatalf("dev slot = %s, want refreshed credential", got)
-	}
 	rig.recorded(t, devRefreshed)
+	rig.noSlotFile(t, rig.devID)
 	if genAfter := rig.manager.store.Generation(agyName); genAfter != genBefore {
 		t.Fatalf("selected refresh advanced Generation %d -> %d", genBefore, genAfter)
 	}
-
-	inactiveBin := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-refresh-inactive"), `#!/bin/bash
-if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
-  printf '%s' '`+string(bobRefreshed)+`' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
-  printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.5}]}]}}}\n'
-  exit 0
-fi
-`+agyAccountProbeLoop)
-	rig.manager.deps.ProviderBinary = func(string) string { return inactiveBin }
-
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "bob"); err != nil {
-		t.Fatalf("inactive RefreshProviderAccountUsageContext = %v", err)
-	}
-	if len(*rig.published) != 2 || (*rig.published)[1].AccountID != "bob" {
-		t.Fatalf("published = %+v, want 2 snapshots ending with bob", *rig.published)
-	}
-	if got := rig.slot(t, "bob"); got != string(bobRefreshed) {
-		t.Fatalf("bob slot = %s, want refreshed credential", got)
-	}
-	rig.canonicalIs(t, devRefreshed)
-	rig.recorded(t, devRefreshed)
 }
 
 // When `agy -p /usage` asks to sign in, RefreshProviderAccountUsageContext maps
-// ErrAuthRequired to a needs-login error and publishes no snapshot.
+// ErrAuthRequired to a needs-login error, flags NeedsLogin in listings, and
+// publishes no snapshot.
 func TestRefreshProviderAccountUsageMapsAgyAuthRequiredToNeedsLogin(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
@@ -472,46 +379,11 @@ fi
 	if len(*rig.published) != 0 {
 		t.Fatalf("published snapshots = %+v, want none on auth required", *rig.published)
 	}
-}
-
-// A foreign saved slot or an unresolved outside login is refused on
-// RefreshProviderAccountUsageContext before `agy -p /usage` is ever started.
-func TestRefreshProviderAccountUsageRefusesForeignSlotAndUnresolvedAgyWithoutProbing(t *testing.T) {
-	agyName := string(provider.Agy)
-	noUsageBin := func(t *testing.T) string {
-		t.Helper()
-		return mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-no-usage"), `#!/bin/bash
-if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
-  printf 'unexpected usage probe\n' >&2
-  exit 99
-fi
-`+agyAccountProbeLoop)
+	accounts, err := rig.manager.ListProviderAccounts()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	t.Run("foreign slot", func(t *testing.T) {
-		rig, _ := foreignAgySlotRig(t)
-		rig.manager.deps.ProviderBinary = func(string) string { return noUsageBin(t) }
-		err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "carol")
-		code, _, _ := errorsx.PublicDetails(err)
-		if code != "account_login_mismatch" {
-			t.Fatalf("RefreshProviderAccountUsageContext(foreign) = %v (code %q), want account_login_mismatch", err, code)
-		}
-		if len(*rig.published) != 0 {
-			t.Fatalf("published = %+v, want none", *rig.published)
-		}
-	})
-
-	t.Run("unresolved outside login", func(t *testing.T) {
-		rig := newAgyReadingRig(t)
-		rig.manager.deps.ProviderBinary = func(string) string { return noUsageBin(t) }
-		rig.canonical(t, agyCredential("nameless", ""))
-		err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
-		code, _, _ := errorsx.PublicDetails(err)
-		if code != "account_login_unresolved" {
-			t.Fatalf("RefreshProviderAccountUsageContext(unresolved) = %v (code %q), want account_login_unresolved", err, code)
-		}
-		if len(*rig.published) != 0 {
-			t.Fatalf("published = %+v, want none", *rig.published)
-		}
-	})
+	if len(accounts) != 1 || !accounts[0].NeedsLogin {
+		t.Fatalf("ListProviderAccounts after ErrAuthRequired = %+v, want NeedsLogin=true", accounts)
+	}
 }

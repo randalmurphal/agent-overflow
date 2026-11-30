@@ -45,11 +45,13 @@
   import { motionReduced } from '../../utils/reducedMotion';
   import { getProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
   import { providerFieldId, type SettingsProvider } from './fields';
+  import { providerHasFeature } from '../../providers/catalog';
   import SettingsHeader from './SettingsHeader.svelte';
   import { PRIMARY_BUTTON_CLASS, GHOST_BUTTON_CLASS } from './styles';
 
   let { provider }: { provider: SettingsProvider } = $props();
 
+  let multiAccount = $derived(providerHasFeature(provider, 'multiAccount'));
   let providerLabel = $derived(resolveProviderLabel(provider));
   // Every credential write here (StartProviderLogin, SwitchProviderAccount,
   // RefreshProviderAccountUsage, RemoveProviderAccount) rides `access:admin`
@@ -65,7 +67,12 @@
   let credentialOpInFlight = $derived(isProviderCredentialOpInFlight(provider, backend));
   // The pool needs two members before auto-switch can move between them.
   let poolTooSmall = $derived(
-    accounts.length >= 2 && accounts.filter((account) => account.autoSwitch).length < 2,
+    multiAccount && accounts.length >= 2 && accounts.filter((account) => account.autoSwitch).length < 2,
+  );
+  // Single-account providers offer in-app sign-in only when no valid native
+  // login is active (no account observed yet, or the active one needs login).
+  let showHeaderSignIn = $derived(
+    multiAccount || accounts.length === 0 || accounts.some((account) => account.needsLogin),
   );
   let pendingRemoval = $state<ManagedProviderAccount | null>(null);
   // The flow panel renders for a live sign-in AND for one that ended badly,
@@ -80,7 +87,13 @@
   // cannot (a phone at a large text size): buttons never wrap (styles.ts).
   // No CSS condition compares a text's rendered width with its container,
   // so both widths are observed; until they are, the label shows.
-  let loginLabel = $derived(actions.loggingIn ? 'Signing in…' : 'Log in to another account');
+  let loginLabel = $derived(
+    actions.loggingIn
+      ? 'Signing in…'
+      : multiAccount
+        ? 'Log in to another account'
+        : 'Sign in',
+  );
   let accountsBox = $state<DOMRectReadOnly | undefined>(undefined);
   let loginLabelBox = $state<ResizeObserverSize[] | undefined>(undefined);
   let loginLabelFits = $derived(
@@ -118,6 +131,7 @@
   // it keeps its usage history rather than becoming a second card.
   function cardAction(account: ManagedProviderAccount): () => void {
     if (account.needsLogin) return () => void startProviderLogin(provider, backend);
+    if (!multiAccount) return () => {};
     return () => void switchProviderAccount(provider, account, backend);
   }
 
@@ -156,7 +170,7 @@
   let drag = $state.raw<CardDrag | null>(null);
   let edgeScrollFrame = 0;
   let reorderNotice = $state('');
-  let canReorder = $derived(admin && accounts.length > 1);
+  let canReorder = $derived(multiAccount && admin && accounts.length > 1);
 
   // Settings can close mid-drag (Escape, navigation): the edge-scroll frame
   // must not outlive the cards it moves.
@@ -324,34 +338,41 @@
 <div
   data-testid="provider-accounts-{provider}"
   data-settings-field={providerFieldId(provider, 'accounts')}
-  data-settings-label="Accounts"
+  data-settings-label={multiAccount ? 'Accounts' : 'Account'}
   bind:contentRect={accountsBox}
 >
-  <SettingsHeader title="Accounts" description="Saved native logins and their last-known limits.">
+  <SettingsHeader
+    title={multiAccount ? 'Accounts' : 'Account'}
+    description={multiAccount
+      ? 'Saved native logins and their last-known limits.'
+      : `Native login observed from ${providerLabel} and its last-known limits.`}
+  >
     {#snippet badge()}
-      {#if loginLabelFits}
-        <button
-          type="button"
-          class={PRIMARY_BUTTON_CLASS}
-          disabled={credentialOpInFlight || !admin}
-          title={ungrantedTitle}
-          onclick={() => void startProviderLogin(provider, backend)}
-          data-testid="provider-accounts-login-{provider}"
-        >
-          {loginLabel}
-        </button>
-      {:else}
-        <IconButton
-          label={loginLabel}
-          title={ungrantedTitle}
-          disabled={credentialOpInFlight || !admin}
-          onClick={() => void startProviderLogin(provider, backend)}
-          size="sm"
-          variant="subtle"
-          testId="provider-accounts-login-icon-{provider}"
-        >
-          <Icon icon={UserRoundPlus} size={14} strokeWidth={2} />
-        </IconButton>
+      {#if showHeaderSignIn}
+        {#if loginLabelFits}
+          <button
+            type="button"
+            class={PRIMARY_BUTTON_CLASS}
+            disabled={credentialOpInFlight || !admin}
+            title={ungrantedTitle}
+            onclick={() => void startProviderLogin(provider, backend)}
+            data-testid="provider-accounts-login-{provider}"
+          >
+            {loginLabel}
+          </button>
+        {:else}
+          <IconButton
+            label={loginLabel}
+            title={ungrantedTitle}
+            disabled={credentialOpInFlight || !admin}
+            onClick={() => void startProviderLogin(provider, backend)}
+            size="sm"
+            variant="subtle"
+            testId="provider-accounts-login-icon-{provider}"
+          >
+            <Icon icon={UserRoundPlus} size={14} strokeWidth={2} />
+          </IconButton>
+        {/if}
       {/if}
     {/snippet}
   </SettingsHeader>
@@ -369,7 +390,11 @@
     <p class="text-[0.71875rem] text-fg-hint">Loading accounts…</p>
   {:else if accounts.length === 0}
     <p class="text-[0.71875rem] text-fg-hint">
-      The current native login will be saved automatically when detected.
+      {#if multiAccount}
+        The current native login will be saved automatically when detected.
+      {:else}
+        Not signed in. Sign in to {providerLabel} to check usage and run sessions.
+      {/if}
     </p>
   {:else}
     <p class="sr-only" aria-live="polite">{reorderNotice}</p>
@@ -422,10 +447,10 @@
             <button
               type="button"
               class="min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default"
-              disabled={(account.active && !account.needsLogin) || credentialOpInFlight || !admin}
+              disabled={((!multiAccount || account.active) && !account.needsLogin) || credentialOpInFlight || !admin}
               title={ungrantedTitle}
               onclick={cardAction(account)}
-              aria-label={providerAccountActionLabel(account)}
+              aria-label={providerAccountActionLabel(account, multiAccount)}
             >
               <!-- "Active" drops below the name, in line with its text, when
                    staying beside it would leave the name under 6em (the
@@ -476,7 +501,11 @@
                 </span>
               {:else if account.needsLogin}
                 <span class="mt-0.5 block pl-4 text-[0.6875rem] text-fg-hint">
-                  Its saved {providerLabel} credentials are gone.
+                  {#if multiAccount}
+                    Its saved {providerLabel} credentials are gone.
+                  {:else}
+                    {providerLabel} requires sign-in.
+                  {/if}
                 </span>
               {/if}
             </button>
@@ -484,27 +513,29 @@
             <div
               class="flex shrink-0 items-center gap-1 @max-lg/accounts:basis-full @max-lg/accounts:flex-wrap @max-lg/accounts:justify-end"
               data-testid="provider-account-controls-{account.id}">
-              <label
-                class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-1 text-[0.71875rem] text-fg-muted has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 compact:select-none"
-                title={ungrantedTitle ?? 'Let Agent Overflow switch to and from this account when a usage limit is near'}
-              >
-                <input
-                  type="checkbox"
-                  class="accent-accent"
-                  aria-label={`Auto-switch for ${providerAccountName(account)}`}
-                  checked={account.autoSwitch}
-                  disabled={credentialOpInFlight || !admin}
-                  onchange={(event) =>
-                    void setProviderAccountAutoSwitch(
-                      provider,
-                      account.id,
-                      (event.currentTarget as HTMLInputElement).checked,
-                      backend,
-                    )}
-                  data-testid="provider-account-auto-switch-{account.id}"
-                />
-                Auto-switch
-              </label>
+              {#if multiAccount}
+                <label
+                  class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-1 text-[0.71875rem] text-fg-muted has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 compact:select-none"
+                  title={ungrantedTitle ?? 'Let Agent Overflow switch to and from this account when a usage limit is near'}
+                >
+                  <input
+                    type="checkbox"
+                    class="accent-accent"
+                    aria-label={`Auto-switch for ${providerAccountName(account)}`}
+                    checked={account.autoSwitch}
+                    disabled={credentialOpInFlight || !admin}
+                    onchange={(event) =>
+                      void setProviderAccountAutoSwitch(
+                        provider,
+                        account.id,
+                        (event.currentTarget as HTMLInputElement).checked,
+                        backend,
+                      )}
+                    data-testid="provider-account-auto-switch-{account.id}"
+                  />
+                  Auto-switch
+                </label>
+              {/if}
               <!-- Signing in renews whichever saved account the login belongs
                    to, and never switches; offered from the week before the
                    login ends. -->
@@ -541,16 +572,18 @@
                     class={actions.refreshingID === account.id ? 'animate-spin' : ''}
                   />
                 </button>
-                <button
-                  type="button"
-                  class="{GHOST_BUTTON_CLASS} hover:text-error"
-                  disabled={credentialOpInFlight || !admin}
-                  onclick={() => requestRemoval(account)}
-                  title={ungrantedTitle ?? 'Remove saved account'}
-                  aria-label={`Remove ${providerAccountName(account)}`}
-                >
-                  <Icon icon={Trash2} size={12} strokeWidth={1.75} />
-                </button>
+                {#if multiAccount}
+                  <button
+                    type="button"
+                    class="{GHOST_BUTTON_CLASS} hover:text-error"
+                    disabled={credentialOpInFlight || !admin}
+                    onclick={() => requestRemoval(account)}
+                    title={ungrantedTitle ?? 'Remove saved account'}
+                    aria-label={`Remove ${providerAccountName(account)}`}
+                  >
+                    <Icon icon={Trash2} size={12} strokeWidth={1.75} />
+                  </button>
+                {/if}
               </div>
             </div>
           </div>
@@ -570,14 +603,16 @@
   {/if}
 </div>
 
-<ConfirmDialog
-  open={pendingRemoval !== null}
-  title={`Remove ${providerLabel} account?`}
-  description={pendingRemoval ? removalDescription(pendingRemoval) : ''}
-  confirmLabel="Remove"
-  destructive
-  onConfirm={() => void confirmRemoval()}
-  onCancel={() => {
-    pendingRemoval = null;
-  }}
-/>
+{#if multiAccount}
+  <ConfirmDialog
+    open={pendingRemoval !== null}
+    title={`Remove ${providerLabel} account?`}
+    description={pendingRemoval ? removalDescription(pendingRemoval) : ''}
+    confirmLabel="Remove"
+    destructive
+    onConfirm={() => void confirmRemoval()}
+    onCancel={() => {
+      pendingRemoval = null;
+    }}
+  />
+{/if}

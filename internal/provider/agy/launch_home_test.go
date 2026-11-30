@@ -174,9 +174,8 @@ func TestAHomeThatNamesItsDirectoryLaunchesOnFileStorage(t *testing.T) {
 	}
 }
 
-// No launch runs without a home, and a sign-in never runs on the canonical
-// one.
-func TestALaunchNeedsAHomeAndASignInAnIsolatedOne(t *testing.T) {
+// No launch or sign-in runs without a home.
+func TestALaunchAndSignInNeedAHome(t *testing.T) {
 	if _, err := (Home{}).Launch(provider.EnvInput{}); err == nil {
 		t.Fatal("a launch without a home was built")
 	}
@@ -185,10 +184,10 @@ func TestALaunchNeedsAHomeAndASignInAnIsolatedOne(t *testing.T) {
 	}
 	if _, err := StartLogin(context.Background(), LoginConfig{
 		Binary: filepath.Join(t.TempDir(), "agy-never-run"),
-		Home:   canonical(t, "", true),
+		Home:   Home{},
 		Reaper: procutiltest.Reaper(),
-	}); err == nil || !strings.Contains(err.Error(), "isolated home") {
-		t.Fatalf("StartLogin on the canonical home = %v, want a refusal", err)
+	}); err == nil || !strings.Contains(err.Error(), "launch without a home") {
+		t.Fatalf("StartLogin without a home = %v, want a refusal", err)
 	}
 }
 

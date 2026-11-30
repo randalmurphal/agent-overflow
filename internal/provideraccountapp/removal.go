@@ -19,6 +19,9 @@ func (m *Manager) RemoveProviderAccount(providerName, accountID string) error {
 	if err := ValidateProvider(providerName); err != nil {
 		return err
 	}
+	if !SupportsMultipleAccounts(providerName) {
+		return errSingleAccountUnsupported(providerName)
+	}
 	if m.store == nil || m.credentials == nil {
 		return errors.New("provider account storage is unavailable")
 	}

@@ -108,6 +108,10 @@ type Manager struct {
 	// canonical is the per-provider record of the canonical credential
 	// (recorded.go). Guarded by mu.
 	canonical map[string]canonicalRecord
+	// singleAccountAuthRequired marks a single-account provider whose live
+	// probe (for example, `agy -p /usage`) reported that authentication is
+	// required even when stale bytes remain in the native store. Guarded by mu.
+	singleAccountAuthRequired map[string]bool
 
 	reconcileLocksMu sync.Mutex
 	reconcileLocks   map[string]*reconcileLock
@@ -144,7 +148,30 @@ func (m *Manager) resetLockWait() time.Duration {
 // NewManager constructs an unattached manager. Attach installs the two stores
 // together during startup or focused-test setup; no App field retains either.
 func NewManager(deps Deps) *Manager {
-	return &Manager{deps: deps, canonical: make(map[string]canonicalRecord)}
+	return &Manager{
+		deps:                      deps,
+		canonical:                 make(map[string]canonicalRecord),
+		singleAccountAuthRequired: make(map[string]bool),
+	}
+}
+
+func (m *Manager) setSingleAccountAuthRequired(providerName string, required bool) {
+	m.mu.Lock()
+	if m.singleAccountAuthRequired == nil {
+		m.singleAccountAuthRequired = make(map[string]bool)
+	}
+	if required {
+		m.singleAccountAuthRequired[providerName] = true
+	} else {
+		delete(m.singleAccountAuthRequired, providerName)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) isSingleAccountAuthRequired(providerName string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.singleAccountAuthRequired[providerName]
 }
 
 func (m *Manager) beginWork(ctx context.Context) (func(), error) {
@@ -170,6 +197,17 @@ func (m *Manager) Attach(store *provideraccounts.Store, credentials *provideracc
 	m.auditPath = auditPath
 	if store != nil {
 		store.GuardSelection(m.refuseSelectionWithLiveUses)
+		for _, providerName := range ManagedAccountProviders {
+			if !IsSingleAccountProvider(providerName) {
+				continue
+			}
+			if _, err := store.CollapseToSingleAccount(providerName); err != nil {
+				return fmt.Errorf("collapse legacy %s accounts to single-account mode: %w", providerName, err)
+			}
+			if err := credentials.RemoveAllAccountSlots(providerName); err != nil {
+				return fmt.Errorf("clean legacy %s account slots: %w", providerName, err)
+			}
+		}
 	}
 	return nil
 }

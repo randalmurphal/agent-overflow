@@ -107,7 +107,6 @@ func TestASendUnderAnUnresolvedLoginIsRefusedUntilASwitch(t *testing.T) {
 			return writeCodexTurnBinary(t, `{"type":"chatgpt","email":"`+email+`","planType":"pro"}`, capture)
 		}
 	}
-	agyIdentify := func(t *testing.T) string { return writeSharedPoolAgyBinary(t, "") }
 	cases := []unresolvedSendCase{
 		{
 			name: "a Codex login that names no account", provider: string(provider.Codex), settingsKey: "codexBinaryPath",
@@ -128,24 +127,6 @@ func TestASendUnderAnUnresolvedLoginIsRefusedUntilASwitch(t *testing.T) {
 			},
 			turns: codexTurns("shared@example.com"),
 			want:  "an email more than one saved account uses",
-		},
-		{
-			name: "an Antigravity login that names no account", provider: string(provider.Agy), settingsKey: "agyBinaryPath",
-			model:      "gemini-3.1-pro-high",
-			firstEmail: "first@example.com", firstOrg: "g-1", secondEmail: "second@example.com", secondOrg: "g-2",
-			firstLogin: agyLogin("first", "first@example.com"), secondLogin: agyLogin("second", "second@example.com"),
-			outsideLogin: agyLogin("outside", ""),
-			identify:     agyIdentify, turns: writeSharedPoolAgyBinary,
-			want: "The Antigravity login in use names no account",
-		},
-		{
-			name: "an Antigravity login whose email two saved accounts share", provider: string(provider.Agy), settingsKey: "agyBinaryPath",
-			model:      "gemini-3.1-pro-high",
-			firstEmail: "shared@example.com", firstOrg: "g-1", secondEmail: "shared@example.com", secondOrg: "g-2",
-			firstLogin: agyLogin("first", "shared@example.com"), secondLogin: agyLogin("second", "shared@example.com"),
-			outsideLogin: agyLogin("outside", "shared@example.com"),
-			identify:     agyIdentify, turns: writeSharedPoolAgyBinary,
-			want: "The Antigravity login in use is shared@example.com, an email more than one saved account uses",
 		},
 	}
 	for _, tc := range cases {
@@ -369,8 +350,12 @@ func TestASendWithNoSavedAccountGoesOutOnALoginThatNamesNobody(t *testing.T) {
 			if len(saved) != 1 || saved[0].Email != "" || !hasActive || active.ID != saved[0].ID {
 				t.Fatalf("after the probe: saved = %+v, active = %+v (%v); want one selected account without an email", saved, active, hasActive)
 			}
-			if slot, err := credentials.ReadCredential(tc.provider, saved[0].ID, false); err != nil || string(slot) != tc.login {
-				t.Fatalf("the adopted account's slot = %s, %v; want the login", slot, err)
+			if provider.CapabilitiesForProvider(tc.provider).SupportsMultipleAccounts() {
+				if slot, err := credentials.ReadCredential(tc.provider, saved[0].ID, false); err != nil || string(slot) != tc.login {
+					t.Fatalf("the adopted account's slot = %s, %v; want the login", slot, err)
+				}
+			} else if _, err := credentials.ReadCredential(tc.provider, saved[0].ID, false); !provideraccounts.IsCredentialMissing(err) {
+				t.Fatalf("single-account provider %s wrote a saved slot: err=%v", tc.provider, err)
 			}
 		})
 	}

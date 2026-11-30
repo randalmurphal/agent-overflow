@@ -38,10 +38,13 @@ export function providerAccountOrgLabel(account: ManagedProviderAccount): string
  * (settings card, picker row) render the same three states, so they name them
  * with the same words.
  */
-export function providerAccountActionLabel(account: ManagedProviderAccount): string {
+export function providerAccountActionLabel(
+  account: ManagedProviderAccount,
+  multiAccount = true,
+): string {
   const name = providerAccountName(account);
   if (account.needsLogin) return `Sign in again to ${name}`;
-  if (account.active) return `${name} is active`;
+  if (!multiAccount || account.active) return `${name} is active`;
   return `Switch to ${name}`;
 }
 
