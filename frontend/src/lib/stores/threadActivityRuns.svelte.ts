@@ -586,6 +586,12 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
   noteWholesaleReplace(): void;
   /** Record newly admitted live activity before a batched render can miss it. */
   noteLiveAppend(items: readonly Item[], previousTail: Item | undefined): void;
+  /**
+   * Forget a live arrival the projection renders no row for (a bell the
+   * notification filter hides). It never reaches `resolve`, so its record
+   * would otherwise open whatever run the row joined if it rendered later.
+   */
+  noteMemberHidden(itemId: string): void;
   /** Drop everything — thread switch. */
   clear(): void;
 }
@@ -1660,6 +1666,10 @@ export function createThreadActivityRuns(
     if (changed) revision += 1;
   }
 
+  function noteMemberHidden(itemId: string): void {
+    pendingLiveMembers.delete(itemId);
+  }
+
   function threadDefaultCollapsed(): boolean {
     void revision;
     return bulkCollapsed ?? options.defaultCollapsed();
@@ -1782,6 +1792,7 @@ export function createThreadActivityRuns(
     },
     noteWholesaleReplace,
     noteLiveAppend,
+    noteMemberHidden,
     setCollapsed,
     expandForReveal: (runId) => {
       writeCollapsed(runId, false);

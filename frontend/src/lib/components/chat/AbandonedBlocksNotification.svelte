@@ -19,6 +19,7 @@
   import type { Item } from '../../types/models';
   import type { TimelineSource } from '../../stores/threadPaneRoles';
   import { abandonedItemIds, abandonedWholeResponse, assistantRowAfter } from '../../utils/discardedItems';
+  import { notificationLine } from '../../utils/notificationKind';
 
   let { pane, item }: { pane?: Pick<TimelineSource, 'items'>; item: Item } = $props();
 
@@ -39,5 +40,5 @@
   data-followed={followed ? 'true' : 'false'}
 >
   <Icon icon={Scissors} size={11} strokeWidth={2} class="shrink-0 opacity-70" />
-  <span>{item.summary || 'Discarded by Claude after a stalled response'}{#if tail}.<span class="text-fg-hint">{' '}{tail}</span>{/if}</span>
+  <span>{notificationLine(item)}{#if tail}.<span class="text-fg-hint">{' '}{tail}</span>{/if}</span>
 </div>

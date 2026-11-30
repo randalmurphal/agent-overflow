@@ -88,21 +88,28 @@ not ship by row kind (`ActivityRunGroupKey`), and both halves of a
 half-loaded run's header must agree. A collapsed run whose only member is
 an agent message names it instead, as its row's folded line does: kind
 label, sender and first line. A collapsed run whose only member is a
-notification shows that notification's line, in the warning color for a
-warning kind (`notificationKind.ts`). Both come from the summary's
-`loneMemberId`, read by `ActivityRunHeader.svelte`. The store
+notification shows that notification's line (`notificationLine`,
+`utils/notificationKind.ts`). Both come from the summary's `loneMemberId`,
+read by `ActivityRunHeader.svelte`. A run that holds a warning
+notification (`isWarningNotificationKind`) shows its notification term, or
+that lone line, in the warning color, whether the warning is loaded, shed
+or counted by a stub (`hasWarning`): the term is all a collapsed run
+leaves of a notice the reader has to act on. The store
 applies the same membership (`activityScanRow.isMember` and `isAbsorbed`,
 with `agentMessageRowExpr` the SQL reading of `isAgentMessageItem`), held
 to the client by the shared activity-run vectors.
 
 The bell filter (`utils/notificationFilter.ts`) runs before grouping, so a
 command's bell it hides is a physical member the pane renders no row for.
-A run whose every loaded member is hidden renders nothing.
+A run whose every loaded member is hidden renders nothing, and the
+projection tells the registry about each hidden bell (`noteMemberHidden`)
+so a live arrival that never rendered cannot open a run later.
 
 So a run can hold rows of more than one provider turn. Two things read
 turns around a run and stay correct: the response divider and pill
-(`timelineRows.ts`) sit on prose after a run and key on that prose's turn,
-and the edit-and-resend dim (`pendingCutRows.ts`) compares a run by its
+(`timelineRows.ts`) sit on prose after a run and key on that prose's turn
+(a run of one agent message or notification is a run here too, so the
+reply it caused takes the divider), and the edit-and-resend dim (`pendingCutRows.ts`) compares a run by its
 first member. A Codex cut drops the anchor's whole turn, so a run that
 holds the agent message opening a steered anchor's turn and the work before
 it straddles the cut; that run dims its doomed members and its header

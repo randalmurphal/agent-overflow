@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { activityRunSummary } from './activityRunSummary';
 import type { Item } from '../../types/models';
-import type { ShedRow } from '../../stores/activityRunStubs';
+import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
 import { makeItem } from '../../../test/helpers/chat';
 
 let seq = 0;
@@ -458,6 +458,7 @@ describe('attention state', () => {
     expect(activityRunSummary([], 'claude')).toEqual({
       counts: { entries: [], total: 0 },
       hasFailure: false,
+      hasWarning: false,
       runningLabel: null,
       loneMemberId: null,
     });
@@ -530,5 +531,49 @@ describe('a run of one agent message', () => {
       loadedFirstItemId: '',
       loadedLastItemId: '',
     }).loneMemberId).toBeNull();
+  });
+});
+
+// A collapsed run must not hide a warning: the header reads this fact from
+// every source of members, held or not.
+describe('a warning among the members', () => {
+  const notice = (id: string, kind: string) => makeItem({
+    id, kind: 'notification', role: 'system', toolName: kind, meta: JSON.stringify({ kind }),
+  });
+  const bash = makeItem({ id: 'b', kind: 'tool_call', toolName: 'Bash' });
+  const unheld = (facts: Partial<ActivityRunStubFacts>): ActivityRunStubFacts => ({
+    memberCount: 2,
+    unshippedBefore: 1,
+    unshippedAfter: 0,
+    unshippedGroups: [],
+    unshippedPairedLaunchIds: [],
+    shippedSupersededLaunchIds: [],
+    unshippedFailed: false,
+    runningBefore: null,
+    runningAfter: null,
+    shed: [],
+    loadedFirstItemId: 'b',
+    loadedLastItemId: 'b',
+    ...facts,
+  });
+
+  it('is reported for a loaded warning beside other members', () => {
+    expect(activityRunSummary([notice('n', 'permission_denied'), bash], 'claude').hasWarning).toBe(true);
+  });
+
+  it('is not reported for chatter', () => {
+    expect(activityRunSummary([notice('n', 'background_wake'), bash], 'claude').hasWarning).toBe(false);
+  });
+
+  it('is reported for a warning the page did not ship and for one the window shed', () => {
+    expect(activityRunSummary([bash], 'claude', unheld({
+      unshippedGroups: [{ kind: 'notification', toolName: 'deprecation_notice', mcp: '', rows: 1 }],
+    })).hasWarning).toBe(true);
+    expect(activityRunSummary([bash], 'claude', unheld({
+      shed: [{ id: 'n', rev: 1, kind: 'notification', toolName: 'permission_denied', status: 'completed', completionOf: '', mcp: '', fileRows: 1 }],
+    })).hasWarning).toBe(true);
+    expect(activityRunSummary([bash], 'claude', unheld({
+      unshippedGroups: [{ kind: 'notification', toolName: 'task_notification', mcp: '', rows: 1 }],
+    })).hasWarning).toBe(false);
   });
 });

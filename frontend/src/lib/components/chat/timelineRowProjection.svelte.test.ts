@@ -13,6 +13,7 @@
 // rebuild" would pass on a derivation that never re-runs at all, so every
 // no-rebuild case is paired with the structural change that must rebuild.
 
+import { getSettings } from '../../stores/settings.svelte';
 import { ActivityRunStub } from '../../../../bindings/agent-overflow/internal/store/models';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
@@ -349,6 +350,39 @@ it('renders no run for a notification the bell filter hides', async () => {
   const view = mountProjection(pane);
   try {
     expect(view.nodes.map(runOrLeafId)).toEqual(['run:bash', 'p1', 'p2', 'run:wake']);
+  } finally {
+    view.dispose();
+    installTimelineScopeCapability();
+  }
+});
+
+// The hidden bell arrived live, so the registry held it as a run about to
+// open. It never renders, so that record must not outlive the pass: when
+// the bell shows later, its run takes the default like any settled run.
+it('does not open a run for a hidden live bell that renders later', async () => {
+  const task = JSON.stringify({ task_id: 'T1' });
+  installRunMembersOnSightCapability();
+  getSettings().activityRunDefault = 'collapsed';
+  const pane = await buildPane(undefined, [makeItem({ id: 'p0', itemIndex: 0, kind: 'assistant_text', summary: 'start' })]);
+  const threadId = pane.threadId!;
+  const bell = makeItem({ id: 'bell', threadId, itemIndex: 3, kind: 'notification', role: 'system', toolName: 'Bash', meta: task });
+  const view = mountProjection(pane);
+  try {
+    pane.applyProviderItemUpserts([
+      makeItem({ id: 'bash', threadId, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', status: 'completed', meta: task }),
+      makeItem({ id: 'p1', threadId, itemIndex: 2, kind: 'assistant_text', summary: 'meanwhile' }),
+      bell,
+      makeItem({ id: 'p2', threadId, itemIndex: 4, kind: 'assistant_text', summary: 'done' }),
+    ]);
+    flushSync();
+    expect(view.nodes.map(runOrLeafId)).toEqual(['p0', 'run:bash', 'p1', 'p2']);
+
+    // The bell turns out to be a watch task's, which the filter keeps.
+    pane.applyProviderItemUpserts([{ ...bell, rev: (bell.rev ?? 0) + 1, meta: JSON.stringify({ task_id: 'T1', watch_task: true }) }]);
+    flushSync();
+    expect(view.nodes.map(runOrLeafId)).toEqual(['p0', 'run:bash', 'p1', 'run:bell', 'p2']);
+    const bellRun = view.nodes[3];
+    expect(bellRun.kind === 'activity_run' && bellRun.collapsed).toBe(true);
   } finally {
     view.dispose();
     installTimelineScopeCapability();

@@ -366,9 +366,33 @@ describe('<NotificationRow> inside an activity run', () => {
     const view = render(MessageTimeline, { props: { pane } });
 
     await vi.waitFor(() => expect(view.getAllByTestId('activity-run')).toHaveLength(1));
-    expect(view.getByTestId('activity-run-header-counts').textContent).toBe('1 Bash, 1 notification');
+    const counts = view.getByTestId('activity-run-header-counts');
+    expect(counts.textContent).toBe('1 Bash, 1 notification');
+    expect(counts.querySelector('[data-tool-term="notification"]')?.className).not.toContain('text-warning');
     expect(view.queryByTestId('activity-run-header-notification')).toBeNull();
     expect(view.queryByTestId('notification-row')).toBeNull();
+  });
+
+  it('a warning beside work colors the notification term and is named to a screen reader', async () => {
+    const [ask, first, wake, second] = idleWake({
+      toolName: 'permission_denied',
+      summary: 'Bash was denied by a permission rule',
+      meta: JSON.stringify({ kind: 'permission_denied', toolName: 'Bash' }),
+    });
+    const pane = await buildPane(makeThread(), [
+      ask,
+      first,
+      wake,
+      makeItem({ id: 'bash', turnIndex: 1, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', summary: 'Bash: ls' }),
+      { ...second, itemIndex: 2 },
+    ]);
+    const view = render(MessageTimeline, { props: { pane } });
+
+    const counts = await vi.waitFor(() => view.getByTestId('activity-run-header-counts'));
+    expect(counts.textContent).toBe('1 Bash, 1 notification');
+    expect(counts.querySelector('[data-tool-term="notification"]')?.className).toContain('text-warning');
+    expect(counts.querySelector('[data-tool-term="Bash"]')?.className).not.toContain('text-warning');
+    expect(view.getByTestId('activity-run-header').getAttribute('aria-label')).toBe('Expand 2 activity rows, with a warning');
   });
 
   it('stands alone after prose on a backend without the member capability', async () => {

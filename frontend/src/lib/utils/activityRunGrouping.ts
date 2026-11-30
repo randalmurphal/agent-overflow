@@ -235,9 +235,8 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
  * Under either rule a notification that lands at the write head mid-turn
  * (a Monitor event, a background launch;
  * `internal/triage/tool_lifecycle.go` `backgroundCompletionTurnIndex`)
- * stays inside the live run. Breaking there cut the stretch of work the
- * reader was following: the head kept the id, the rows after minted a
- * fresh one and restarted from a one-row unfaded clip on every event.
+ * stays inside the live run, which keeps the run's identity, controller,
+ * and scroll state.
  *
  * Absorption is one-directional and stable: a TRAILING absorbed row
  * (nothing after it yet, the live-tail case) stays absorbed even once

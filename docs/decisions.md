@@ -165,7 +165,9 @@ Mechanism in
 - Every notification row is an activity-run member wherever it lands, as
   a tool row is: after prose or the person's message it is a run of one,
   and a collapsed run of one notification shows that notification's line.
-  Only prose and the person's messages stand outside runs (ruling
+  A collapsed run that holds a warning notification shows its
+  notification term in the warning color. The reply that follows such a
+  run takes the response divider, as a reply after any run does (ruling
   2026-11-29). A thread on a computer without the
   `activity-runs.members-on-sight.v1` capability keeps the earlier
   grouping, where a notification joins only the run before it.

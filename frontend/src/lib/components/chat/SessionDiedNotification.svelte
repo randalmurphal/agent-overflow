@@ -15,6 +15,7 @@
   import Icon from '../primitives/Icon.svelte';
   import type { Item } from '../../types/models';
   import { parseJsonObject } from '../../utils/parseJsonObject';
+  import { notificationLine } from '../../utils/notificationKind';
 
   let { item }: { item: Item } = $props();
 
@@ -43,7 +44,7 @@
 >
   <Icon icon={PowerOff} size={11} strokeWidth={2} class="mt-0.5 shrink-0 opacity-70" />
   <div class="flex-1">
-    <div>{item.summary || 'Provider session ended'}</div>
+    <div>{notificationLine(item)}</div>
     {#if detail}
       <div class="not-italic font-mono text-fg-hint">{detail}</div>
     {/if}

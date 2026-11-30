@@ -14,6 +14,7 @@ import { fileChangeDisplayRowCount } from '../../utils/fileChangeRows';
 import { classifyToolName, type ToolKindIcon } from './toolCardHeader';
 import { aoToolPresentation } from './aoTools';
 import { parseJsonObject } from '../../utils/parseJsonObject';
+import { isWarningNotificationKind, notificationKindOf } from '../../utils/notificationKind';
 import { completionEndsLaunch } from '../../utils/parkedStop';
 import { isSettledBackgroundLaunch } from './rowState';
 import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
@@ -48,6 +49,8 @@ export interface ActivityRunSummary {
   counts: ActivityRunCounts;
   /** A member tool call failed. */
   hasFailure: boolean;
+  /** A member notification is a warning (`isWarningNotificationKind`). */
+  hasWarning: boolean;
   /** Tool name of the newest still-running member, or null. */
   runningLabel: string | null;
   /**
@@ -80,12 +83,15 @@ const WAIT_PRESENTATION: ActivityRunPresentation = {
   isThinking: false,
 };
 
+/** The count entry key of the notification term. */
+export const NOTIFICATION_COUNT_KEY = 'notification';
+
 // Notifications, which are run members (`isActivityRunMemberRow`): a
 // Monitor event, a background-task bell, a hook, a notice the app wrote.
-// Label pluralized in the entry post-pass — "2 notification"
-// reads as a typo where "12 thinking" does not.
+// Label pluralized in the entry post-pass: "2 notification" reads as a
+// typo where "12 thinking" does not.
 const NOTIFICATION_PRESENTATION: ActivityRunPresentation = {
-  key: 'notification',
+  key: NOTIFICATION_COUNT_KEY,
   label: 'notification',
   icon: 'speech-bubble',
   isThinking: false,
@@ -389,5 +395,13 @@ export function activityRunSummary(
     if (kind) loneMemberId = items.find((item) => item.kind === kind)?.id ?? null;
   }
 
-  return { counts: { entries, total }, hasFailure, runningLabel, loneMemberId };
+  // A warning among the members, from the same three sources. A member the
+  // pane does not hold is known by its tool name, which is a warning's kind.
+  const isUnheldWarning = (row: { kind: string; toolName: string }): boolean =>
+    row.kind === 'notification' && isWarningNotificationKind(row.toolName);
+  const hasWarning = shed.some(isUnheldWarning)
+    || items.some((item) => item.kind === 'notification' && isWarningNotificationKind(notificationKindOf(item)))
+    || (stub?.unshippedGroups ?? []).some(isUnheldWarning);
+
+  return { counts: { entries, total }, hasFailure, hasWarning, runningLabel, loneMemberId };
 }

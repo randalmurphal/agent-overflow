@@ -22,7 +22,7 @@
   import { getThreadById } from '../../stores/threads.svelte';
   import { openWrittenTicket, type WrittenTicket } from '../../stores/threadTicketLinks.svelte';
   import { verifiedThreadMachine } from '../../stores/attachedBackends.svelte';
-  import { isWarningNotificationKind, notificationKindOf } from './notificationKind';
+  import { isWarningNotificationKind, notificationKindOf, notificationLine } from '../../utils/notificationKind';
 
   let { item }: { item: Item } = $props();
 
@@ -203,7 +203,7 @@
 >
   <div class="flex items-center gap-1.5">
     <Icon {icon} size={11} strokeWidth={2} class="opacity-70 shrink-0" />
-    <span>{item.summary || 'Provider notification'}</span>
+    <span>{notificationLine(item, kind)}</span>
   </div>
   {#if fallbackReason}
     <div class="ml-5 mt-0.5 not-italic text-warning/80">

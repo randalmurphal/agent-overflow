@@ -115,8 +115,12 @@ export function createTimelineRowProjection(
       const loadedIds = new Set(pane.activityRuns.loadedItems(visibleItems).map(item => item.id));
       // Relationship lookup sees retained agent context and children; only
       // positional roots are constrained by the history window.
+      // A hidden bell is a physical run member that never reaches a run
+      // row, so the registry is told it will not open one.
       const graph = groupItemsBySubagent(filterRedundantNotifications(
-        pane.items, item => !!item.parentId || loadedIds.has(item.id),
+        pane.items,
+        item => !!item.parentId || loadedIds.has(item.id),
+        bell => pane.activityRuns.noteMemberHidden(bell.id),
       ));
       return groupConsecutiveReads(graph.filter(node => loadedIds.has(timelineNodeItemId(node))));
     });
