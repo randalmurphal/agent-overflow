@@ -70,11 +70,14 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // The block is the session's system prompt and the memory is hook
     // context: no message shows either.
     await openThread(page, 'assistants', 'Release lead');
-    await expect(page.getByText('Noted.', { exact: true })).toBeVisible();
+    // The thread opens at its newest reply; its first is mounted at the top.
+    await expect(page.getByText('Read the rest myself.', { exact: true })).toBeVisible();
     await expect(page.getByText('Your standing instructions')).toHaveCount(0);
     const opening = page.getByTestId('user-message-bubble').filter({ hasText: 'Set up your home.' });
     await scrollTimelineToTop(page, opening);
     await expect(opening).toHaveCount(1);
+    await expect(page.getByText('Noted.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your standing instructions')).toHaveCount(0);
     await capture(page, `${provider}-agent-session.png`, opening);
     await expect(page.getByText('Agent Overflow memory', { exact: false })).toHaveCount(0);
     await expect(page.getByText(ROLE, { exact: false })).toHaveCount(0);
