@@ -128,7 +128,11 @@ func newAgentWakeID() string { return entityid.New() }
 
 // Loop registers or replaces one loop of the caller's thread.
 func (t threadToolsApp) Loop(_ context.Context, caller threadtools.Caller, call threadtools.LoopCall) (threadtools.WakeState, error) {
-	if _, err := t.localThread(caller.ThreadID); err != nil {
+	thread, err := t.localThread(caller.ThreadID)
+	if err != nil {
+		return threadtools.WakeState{}, err
+	}
+	if err := t.app.refuseProviderAgentDelegation(thread.Provider, ""); err != nil {
 		return threadtools.WakeState{}, err
 	}
 	interval, err := t.app.checkAgentWakeInterval(call.EverySeconds)
@@ -149,7 +153,11 @@ func (t threadToolsApp) Loop(_ context.Context, caller threadtools.Caller, call 
 // assistant's current thread may: a watch runs a script with the
 // assistant's home, and no other thread has one.
 func (t threadToolsApp) Watch(_ context.Context, caller threadtools.Caller, call threadtools.WatchCall) (threadtools.WakeState, error) {
-	if _, err := t.localThread(caller.ThreadID); err != nil {
+	thread, err := t.localThread(caller.ThreadID)
+	if err != nil {
+		return threadtools.WakeState{}, err
+	}
+	if err := t.app.refuseProviderAgentDelegation(thread.Provider, ""); err != nil {
 		return threadtools.WakeState{}, err
 	}
 	if _, standing, err := t.app.store.GetStandingAgent(caller.ThreadID); err != nil {

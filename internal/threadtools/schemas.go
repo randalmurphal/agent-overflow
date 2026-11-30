@@ -60,14 +60,21 @@ func (s *Server) Tools(shape Shape) []map[string]any {
 		cancelSchema(shape),
 		updateSchema(shape),
 		groupSchema(shape),
-		remindSchema(),
-		attentionSchema(),
-		loopSchema(s.wakeFloor),
 	)
+	if !shape.SchedulingOff {
+		tools = append(tools, remindSchema())
+	}
+	tools = append(tools, attentionSchema())
+	if !shape.SchedulingOff {
+		tools = append(tools, loopSchema(s.wakeFloor))
+	}
 	if shape.AssistantsOff {
 		return tools
 	}
-	return append(tools, watchSchema(s.wakeFloor), newAssistantSchema())
+	if !shape.SchedulingOff {
+		tools = append(tools, watchSchema(s.wakeFloor))
+	}
+	return append(tools, newAssistantSchema())
 }
 
 func tool(name, description string, properties map[string]any, required ...string) map[string]any {

@@ -8,6 +8,7 @@ import {
   PROVIDER_MODEL_MENU_ORDER,
   PROVIDER_SETTINGS_ORDER,
   providerAccountMode,
+  providerAllowedForAgentDelegation,
   providerCliLabel,
   providerHasFeature,
   providerIsEnabled,
@@ -178,5 +179,9 @@ describe('provider catalog', () => {
     expect(providerHasFeature('unknown', 'accounts')).toBe(false);
     expect(providerHasFeature('unknown', 'transfer')).toBe(false);
     expect(providerHasFeature(null, 'ownMemory')).toBe(false);
+    expect(providerAllowedForAgentDelegation({ agyAllowAgentDelegation: false }, 'agy')).toBe(false);
+    expect(providerAllowedForAgentDelegation({ agyAllowAgentDelegation: true }, 'agy')).toBe(true);
+    expect(providerAllowedForAgentDelegation({ agyAllowAgentDelegation: false }, 'claude')).toBe(true);
+    expect(providerAllowedForAgentDelegation({ agyAllowAgentDelegation: false }, 'codex')).toBe(true);
   });
 });

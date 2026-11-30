@@ -38,7 +38,7 @@ export const RESULTLESS_AT_V0_0_19 = ['ArchiveThread', 'DeleteThread'] as const;
 
 /** The settings keys this build has and v0.0.19's Settings does not. */
 export const SETTINGS_AFTER_V0_0_19 = [
-  'agentNotes', 'agentProfiles', 'assistantsEnabled', 'claudeOwnMemoryOff',
+  'agentNotes', 'agentProfiles', 'agyAllowAgentDelegation', 'assistantsEnabled', 'claudeOwnMemoryOff',
   'codexOwnMemoryOff', 'issueTrackersEnabled', 'notifyThreadAttention', 'sharedMemoryEnabled', 'subThreadLevels',
 ] as const;
 

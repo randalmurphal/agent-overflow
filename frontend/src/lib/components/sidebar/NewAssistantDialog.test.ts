@@ -71,6 +71,25 @@ describe('<NewAssistantDialog>', () => {
     expect(getThreads().some((thread) => thread.id === 'assistant-thread')).toBe(true);
   });
 
+  it('omits Antigravity from the provider picker by default and falls back when defaults return agy', async () => {
+    setBindingMock('GetThreadDefaults', async (opts: { provider?: string }) =>
+      opts.provider ? threadDefaults(opts.provider) : { ...threadDefaults('claude'), provider: 'agy', model: 'gemini-3-pro-high' },
+    );
+    const view = render(NewAssistantDialog);
+    openNewAssistantDialog({ projectId: 'p1' });
+    await waitFor(() => expect((view.getByTestId('new-assistant-provider') as HTMLSelectElement).value).toBe('codex'));
+    const options = [...(view.getByTestId('new-assistant-provider') as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).not.toContain('agy');
+    closeNewAssistantDialog();
+
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true, agyAllowAgentDelegation: true }));
+    openNewAssistantDialog({ projectId: 'p1' });
+    await waitFor(() => {
+      const enabledOptions = [...(view.getByTestId('new-assistant-provider') as HTMLSelectElement).options].map((o) => o.value);
+      expect(enabledOptions).toContain('agy');
+    });
+  });
+
   it('serves every project with All projects, and returns to the checked ones without it', async () => {
     const create = setBindingMock('CreateAssistant', vi.fn(async () => makeThread({ id: 't', projectId: '', agentId: 'a' })));
     const view = render(NewAssistantDialog);

@@ -259,6 +259,17 @@ func (a *App) admitAgentWatchProcess(run *agentWakeRun, row store.AgentWake) (bo
 		}
 		return false, err
 	}
+	if err := a.refuseThreadAgentDelegation(row.ThreadID); err != nil {
+		if errors.Is(err, errProviderDelegationDisabled) {
+			a.unregisterAgentWakeRun(row.ID, run)
+			if _, cancelled, cancelErr := a.store.CancelAgentWake(row.ThreadID, row.Label, row.Kind, agentWakeOutcomeDelegationOff); cancelErr != nil {
+				return false, cancelErr
+			} else if cancelled {
+				a.emitAgentWakeChanged(row.ThreadID, row.ID)
+			}
+		}
+		return false, err
+	}
 	return a.store.StartAgentWakeProcess(row.ID, time.Now().UnixMilli())
 }
 

@@ -785,8 +785,9 @@ func TestThreadToolsAdapterAnswersTheCatalog(t *testing.T) {
 	if !catalog.Reachable || catalog.OS == "" {
 		t.Fatalf("catalog = %#v", catalog)
 	}
-	if len(catalog.Providers) != 3 {
-		t.Fatalf("providers = %#v", catalog.Providers)
+	// Antigravity is omitted by default while agyAllowAgentDelegation is off.
+	if len(catalog.Providers) != 2 {
+		t.Fatalf("providers (default) = %#v", catalog.Providers)
 	}
 	claudeOption := catalog.Providers[0]
 	if claudeOption.ID != string(provider.Claude) || len(claudeOption.Models) == 0 || claudeOption.DefaultModel == "" {
@@ -803,7 +804,18 @@ func TestThreadToolsAdapterAnswersTheCatalog(t *testing.T) {
 	if codexOption.ID != string(provider.Codex) || codexOption.Name == "" || len(codexOption.Models) != 0 {
 		t.Fatalf("codex option = %#v", codexOption)
 	}
-	agyOption := catalog.Providers[2]
+	// Opting into Antigravity delegation includes agy dynamically.
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{"agyAllowAgentDelegation": true}); err != nil {
+		t.Fatalf("UpdateSettings(agyAllowAgentDelegation=true): %v", err)
+	}
+	withAgy, err := f.adapter.Catalog(t.Context(), threadtools.CatalogQuery{ProjectID: f.project.ID})
+	if err != nil {
+		t.Fatalf("Catalog(with agy): %v", err)
+	}
+	if len(withAgy.Providers) != 3 {
+		t.Fatalf("providers (with agy) = %#v", withAgy.Providers)
+	}
+	agyOption := withAgy.Providers[2]
 	if agyOption.ID != string(provider.Agy) || agyOption.Name != "Antigravity" || len(agyOption.Models) == 0 || agyOption.DefaultModel == "" {
 		t.Fatalf("agy option = %#v", agyOption)
 	}
