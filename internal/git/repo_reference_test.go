@@ -110,6 +110,15 @@ func TestOriginRepositoryRefusesACheckoutWithNoForgeOrigin(t *testing.T) {
 	if _, err := NewCore().OriginRepository(t.Context(), noOrigin); !errors.Is(err, ErrOriginNotForge) {
 		t.Errorf("no origin: OriginRepository = %v, want ErrOriginNotForge", err)
 	}
+	plainDir := t.TempDir()
+	_, err := NewCore().OriginRepository(t.Context(), plainDir)
+	var unknown *OriginUnknownError
+	if !errors.Is(err, ErrOriginNotForge) || !errors.As(err, &unknown) || unknown.Cwd != plainDir || unknown.Reason != "not a git repository" {
+		t.Errorf("not a repository: OriginRepository = %v, want *OriginUnknownError(not a git repository) matching ErrOriginNotForge", err)
+	}
+	if _, err := NewCore().OriginRepository(t.Context(), ""); !errors.Is(err, ErrOriginNotForge) {
+		t.Errorf("empty path: OriginRepository = %v, want ErrOriginNotForge", err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := NewCore().OriginRepository(ctx, noOrigin); !errors.Is(err, context.Canceled) {
@@ -117,8 +126,8 @@ func TestOriginRepositoryRefusesACheckoutWithNoForgeOrigin(t *testing.T) {
 	}
 }
 
-// A checkout git cannot read says nothing about its origin: the failure is
-// the cause, never ErrOriginNotForge.
+// A checkout git cannot read (corrupt config, missing directory) says nothing
+// about its origin: the failure is the cause, never ErrOriginNotForge.
 func TestOriginRepositoryReportsAnUnreadableCheckout(t *testing.T) {
 	t.Parallel()
 	broken := initGitRepo(t)
@@ -126,7 +135,8 @@ func TestOriginRepositoryReportsAnUnreadableCheckout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(broken, ".git", "config"), []byte("[core\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for name, dir := range map[string]string{"bad config": broken, "not a repository": t.TempDir()} {
+	missing := filepath.Join(t.TempDir(), "missing")
+	for name, dir := range map[string]string{"bad config": broken, "missing directory": missing} {
 		_, err := NewCore().OriginRepository(t.Context(), dir)
 		var unknown *OriginUnknownError
 		if err == nil || errors.Is(err, ErrOriginNotForge) || errors.As(err, &unknown) {

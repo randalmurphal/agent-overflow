@@ -103,3 +103,42 @@ func TestTicketWorkListsThePullRequestsAndBranchesThatNameItsKey(t *testing.T) {
 		t.Errorf("Work of a ticket the mirror does not hold = %v; want the ticket not read", err)
 	}
 }
+
+// A linked project whose directory is not a git repository has neither forge
+// pull requests nor branches, and produces no Problem or ForgeProblem; a
+// linked project whose directory is missing still reports its read failure.
+func TestTicketWorkSkipsNonGitProjectAndReportsMissingDirectory(t *testing.T) {
+	t.Parallel()
+	f := newTrackerBoardFixture(t)
+	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
+	f.subscribe(t, ctx)
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return slices.Contains(e.Changed, "10101") })
+
+	work, err := f.a.SearchTicketWork(ctx, f.conn.ID, "10101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(work.Problems) != 0 || len(work.ForgeProblems) != 0 {
+		t.Fatalf("non-git project work = %+v; want no Problems or ForgeProblems", work)
+	}
+
+	missingPath := filepath.Join(t.TempDir(), "missing")
+	if _, err := f.a.store.CreateProject(store.Project{ID: "p-missing", Name: "Missing", Path: missingPath, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.SetProjectTrackerBoards(ctx, "p-missing", nil, []trackerapp.ProjectBoard{
+		{Connection: f.conn.ID, Board: "1", OpensFirst: true, Name: "WEB board", TrackerProject: "WEB"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	work, err = f.a.SearchTicketWork(ctx, f.conn.ID, "10101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(work.Problems) != 1 || work.Problems[0].ProjectID != "p-missing" {
+		t.Errorf("missing directory Problems = %+v; want one problem for p-missing", work.Problems)
+	}
+	if len(work.ForgeProblems) != 1 || work.ForgeProblems[0].ProjectID != "p-missing" {
+		t.Errorf("missing directory ForgeProblems = %+v; want one forge problem for p-missing", work.ForgeProblems)
+	}
+}

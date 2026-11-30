@@ -105,13 +105,17 @@ func TestPRListReadsBothForgesThroughTheirAPIs(t *testing.T) {
 	github := forgeProjectRepo(t, app, "https://github.com/acme/widgets.git")
 	gitlab := forgeProjectRepo(t, app, "https://gitlab.com/team/app.git")
 	forgeProjectRepo(t, app, "") // no origin: not a forge project
+	if _, err := app.ensureProjectForWorkspace(t.TempDir()); err != nil {
+		t.Fatalf("ensureProjectForWorkspace(plain dir): %v", err)
+	}
 
 	projects, err := app.ListForgeProjects(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture's default project points at a directory that does not
-	// exist: git cannot read it, so it is listed with that failure.
+	// The plain non-git directory and the no-origin repo are omitted; the
+	// fixture's default project points at a directory that does not exist,
+	// so git cannot read it and it is listed with that failure.
 	if len(projects) != 3 {
 		t.Fatalf("forge projects = %+v, want the two with forge origins and the unreadable one", projects)
 	}

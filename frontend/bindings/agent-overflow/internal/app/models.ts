@@ -2666,8 +2666,8 @@ export class ForgeErrorDetail {
  * ForgeProject is one of this backend's projects whose origin names a
  * repository on a supported forge: the Pull requests page lists its PRs
  * and pipelines. Error is set, with Repo zero, when git could not read the
- * origin (not a repository, a git or I/O failure); the PR list keeps the
- * repository and rows it read before beside it.
+ * origin (missing directory, corrupt config, git or I/O failure); the PR
+ * list keeps the repository and rows it read before beside it.
  */
 export class ForgeProject {
     "projectId": string;

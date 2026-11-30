@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -369,14 +370,19 @@ func TestForgeHistoryKeepsEverySourceWhileAnOriginIsUnread(t *testing.T) {
 	if _, _, err := f.a.store.SetForgeHistorySources([]store.ForgeHistoryRef{old}, nil); err != nil {
 		t.Fatal(err)
 	}
-	broken := store.Project{ID: "project-broken", Path: t.TempDir(), Name: "broken", CreatedAt: 1, UpdatedAt: 1}
+	plain := store.Project{ID: "project-plain", Path: t.TempDir(), Name: "plain", CreatedAt: 1, UpdatedAt: 1}
+	if _, err := f.a.store.CreateProject(plain); err != nil {
+		t.Fatal(err)
+	}
+	f.listWorkBoard(t, plain.ID)
+	broken := store.Project{ID: "project-broken", Path: filepath.Join(t.TempDir(), "missing"), Name: "broken", CreatedAt: 1, UpdatedAt: 1}
 	if _, err := f.a.store.CreateProject(broken); err != nil {
 		t.Fatal(err)
 	}
 	f.listWorkBoard(t, broken.ID)
 	err := f.a.readForgeHistory(f.ctx)
-	if err == nil || !strings.Contains(err.Error(), "broken") {
-		t.Fatalf("a round with an unread origin = %v; want it named", err)
+	if err == nil || !strings.Contains(err.Error(), "broken") || strings.Contains(err.Error(), "plain") {
+		t.Fatalf("a round with an unread origin = %v; want broken named and plain skipped", err)
 	}
 	if got := sourceKeys(f.sources(t)); !slices.Equal(got, []string{"github:example/old", "github:example/web"}) {
 		t.Fatalf("sources = %v; want example/old kept beside example/web", got)

@@ -1,10 +1,16 @@
 package git
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 )
+
+// ErrNotGitRepository reports that git confirmed a path is not inside a git
+// repository. Callers that scan all projects (such as ticket branch lookup)
+// can distinguish a plain directory from a missing path or broken repository.
+var ErrNotGitRepository = errors.New("not a git repository")
 
 // GitBranch is a branch the picker can offer for checkout. Remote-only
 // branches are projected to their short name (e.g. "feature" rather than
@@ -49,13 +55,28 @@ func (c *Core) BranchIsDefault(cwd, branch string) bool {
 // refname:short, which spells a branch that shares its name with a tag
 // "heads/<name>".
 func (c *Core) ListBranches(cwd string) ([]GitBranch, error) {
-	result, err := c.run(cwd, "for-each-ref", "--sort=-committerdate",
-		"--format=%(refname:lstrip=2)|%(HEAD)|%(worktreepath)|%(upstream:track,nobracket)|%(committerdate:unix)",
-		"refs/heads", "refs/remotes")
+	if cwd == "" {
+		return nil, fmt.Errorf("git for-each-ref branches failed: %w", ErrNotGitRepository)
+	}
+	// C locale: parseUpstreamTrack matches English "ahead"/"behind"/"gone",
+	// and the non-repo check below matches git's English message.
+	result, err := c.runSpec(commandSpec{
+		binary:   "git",
+		cwd:      cwd,
+		extraEnv: localeCEnv,
+		args: []string{
+			"for-each-ref", "--sort=-committerdate",
+			"--format=%(refname:lstrip=2)|%(HEAD)|%(worktreepath)|%(upstream:track,nobracket)|%(committerdate:unix)",
+			"refs/heads", "refs/remotes",
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
 	if result.exitCode != 0 {
+		if isNotGitRepositoryStderr(result.stderr) {
+			return nil, fmt.Errorf("git for-each-ref branches failed: %w", ErrNotGitRepository)
+		}
 		return nil, fmt.Errorf("git for-each-ref branches failed: %s", strings.TrimSpace(result.stderr))
 	}
 
