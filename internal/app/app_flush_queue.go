@@ -1593,12 +1593,18 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				a.persistFlushDispatchError(threadID, responseTurnIndex, sendErr)
 				return nil, eagerPersist, requeue, "", unclaim(sendErr)
 			}
+			if sess.ACP != nil {
+				a.syncSessionLaunchInteractionMode(threadID, sess.Token, sendOpts.InteractionMode)
+			}
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 		}
 		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
 		a.persistFlushDispatchError(threadID, persistTurnIndex, dispatchErr)
 		return nil, eagerPersist, requeue, "", unclaim(dispatchErr)
+	}
+	if sess.ACP != nil {
+		a.syncSessionLaunchInteractionMode(threadID, sess.Token, sendOpts.InteractionMode)
 	}
 	a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 	return flushedItems, eagerPersist, nil, sess.Token, nil

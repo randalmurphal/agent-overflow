@@ -9,6 +9,8 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
+	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/triage"
 )
 
 // Claude can change its permission mode without being asked: since 2.1.299
@@ -43,6 +45,81 @@ func (a *App) followClaudePermissionMode(threadID, sessionToken string) {
 
 func (a *App) followAgyPermissionMode(threadID, sessionToken string) {
 	a.permissionModeFollowWG.Go(func() { a.applyAgyPermissionMode(threadID, sessionToken) })
+}
+
+// followAgyProposedPlanMode moves a chat ("Build") Antigravity thread into plan
+// mode when the model emits a top-level proposed plan artifact on its own
+// (write_file/edit_file with ArtifactMetadata.RequestFeedback=true) without an
+// ACP current_mode_update, so the composer mode toggle and subsequent plan
+// refinement turns stay aligned with the detected plan.
+func (a *App) followAgyProposedPlanMode(threadID, sessionToken string) {
+	a.permissionModeFollowWG.Go(func() { a.applyAgyProposedPlanMode(threadID, sessionToken) })
+}
+
+func (a *App) applyAgyProposedPlanMode(threadID, sessionToken string) {
+	unlockThread, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
+	if err != nil {
+		log.Printf("thread %s: follow agy proposed plan mode: %v", threadID, err)
+		return
+	}
+	defer unlockThread()
+	unlock := a.configApplyLocks().Lock(threadID)
+	defer unlock()
+	if a.lifeCtx().Err() != nil {
+		return
+	}
+	sess, ok := a.sessionManager().get(threadID)
+	if !ok || sess.Token != sessionToken || sess.ACP == nil {
+		return
+	}
+	if !sess.ACP.SupportsInteractionMode(provider.ModePlan) {
+		return
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		log.Printf("thread %s: follow agy proposed plan mode: read thread: %v", threadID, err)
+		return
+	}
+	if thread.Mode != threadmode.ModeChat || !thread.HasActionableProposedPlan {
+		return
+	}
+	update, err := a.threadApplication().UpdateMode(threadID, threadmode.ModePlan)
+	if err != nil {
+		log.Printf("thread %s: follow agy proposed plan mode: %v", threadID, err)
+		a.emitErrorToThread(threadID, fmt.Sprintf(
+			"Antigravity proposed a plan, but the thread mode could not be updated to plan: %v", err))
+		return
+	}
+	a.emitEvent(eventchan.ThreadModeChanged, ThreadModeChangedEvent{
+		ThreadID: threadID, Mode: update.Mode, NeedsReconnect: false,
+	})
+	a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, threadID)
+}
+
+// syncSessionLaunchInteractionMode aligns LaunchOptions.Mode with an ACP
+// session's live interaction mode after a turn send reconciles chat/plan on the
+// wire, so later provider-initiated current_mode_update transitions diff against
+// the mode the session actually runs.
+func (a *App) syncSessionLaunchInteractionMode(threadID, sessionToken string, mode provider.InteractionMode) {
+	if mode == "" {
+		return
+	}
+	unlock := a.configApplyLocks().Lock(threadID)
+	defer unlock()
+	cur, ok := a.sessionManager().get(threadID)
+	if !ok || cur.Token != sessionToken || cur.ACP == nil {
+		return
+	}
+	_, liveIM := cur.ACP.Modes()
+	if liveIM != mode {
+		return
+	}
+	if provider.NormalizeInteractionMode(string(cur.LaunchOptions.Mode)) == mode {
+		return
+	}
+	opts := cur.LaunchOptions
+	opts.Mode = mode
+	a.sessionManager().updateLaunchOpts(threadID, sessionToken, opts)
 }
 
 func (a *App) applyAgyPermissionMode(threadID, sessionToken string) {
@@ -99,8 +176,17 @@ func (a *App) applyAgyPermissionMode(threadID, sessionToken string) {
 				"Antigravity switched to %s mode, but the thread could not be updated: %v", nextIM, getErr))
 			return
 		}
-		if provider.NormalizeInteractionMode(thread.Mode) != prevIM {
+		if !threadmode.IsPostCreationMode(thread.Mode) {
+			return
+		}
+		threadMode := provider.NormalizeInteractionMode(thread.Mode)
+		if threadMode != prevIM && threadMode != nextIM {
 			log.Printf("thread %s: agy moved to %q on its own; thread mode changed meanwhile to %q and stays", threadID, nextIM, thread.Mode)
+			return
+		}
+		if threadMode == nextIM {
+			opts.Mode = nextIM
+			a.sessionManager().updateLaunchOpts(threadID, sessionToken, opts)
 			return
 		}
 		update, err := a.threadApplication().UpdateMode(threadID, string(nextIM))
@@ -115,6 +201,7 @@ func (a *App) applyAgyPermissionMode(threadID, sessionToken string) {
 		a.emitEvent(eventchan.ThreadModeChanged, ThreadModeChangedEvent{
 			ThreadID: threadID, Mode: update.Mode, NeedsReconnect: false,
 		})
+		a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, threadID)
 	}
 }
 

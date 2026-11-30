@@ -2330,3 +2330,121 @@ for line in sys.stdin:
 		s.mu.Unlock()
 	})
 }
+
+func TestSessionModeUpdatesViaConfigOptionAndStaleEchoReset(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := &Session{
+		threadID:        "thr-mode",
+		flavor:          DefaultFlavor{Kind: provider.Agy},
+		runtimeMode:     provider.RuntimeFullAccess,
+		interactionMode: provider.ModeChat,
+		currentModeID:   "ask",
+		availableModes: []SessionMode{
+			{ID: "ask", Name: "Ask"},
+			{ID: "auto", Name: "Auto"},
+			{ID: "plan", Name: "Plan"},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	}
+
+	if !s.SupportsInteractionMode(provider.ModePlan) {
+		t.Fatal("SupportsInteractionMode(plan) = false, want true when plan mode is advertised")
+	}
+	noPlan := &Session{
+		flavor:         DefaultFlavor{Kind: provider.Agy},
+		runtimeMode:    provider.RuntimeFullAccess,
+		availableModes: []SessionMode{{ID: "ask", Name: "Ask"}, {ID: "auto", Name: "Auto"}},
+	}
+	if noPlan.SupportsInteractionMode(provider.ModePlan) {
+		t.Fatal("SupportsInteractionMode(plan) = true, want false when plan mode is not advertised")
+	}
+
+	// Model-only config_option_update with unchanged mode must not emit EventPermissionModeChanged.
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "config_option_update",
+		ConfigOptions: []ConfigOption{
+			{ID: "model", Category: "model", CurrentValue: "gemini-4-neon"},
+			{ID: "mode", Category: "mode", CurrentValue: "ask"},
+		},
+	})
+	mu.Lock()
+	if len(events) != 0 {
+		mu.Unlock()
+		t.Fatalf("unchanged mode config_option_update emitted %+v, want none", events)
+	}
+	mu.Unlock()
+
+	// Mode change carried via config_option_update updates interactionMode and emits EventPermissionModeChanged.
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "config_option_update",
+		ConfigOptions: []ConfigOption{
+			{ID: "model", Category: "model", CurrentValue: "gemini-4-neon"},
+			{ID: "mode", Category: "mode", CurrentValue: "plan"},
+		},
+	})
+	if _, im := s.Modes(); im != provider.ModePlan {
+		t.Fatalf("Modes() interaction = %q, want plan", im)
+	}
+	mu.Lock()
+	if len(events) != 1 || events[0].Kind != provider.EventPermissionModeChanged {
+		mu.Unlock()
+		t.Fatalf("config_option_update mode=plan events = %+v, want 1 EventPermissionModeChanged", events)
+	}
+	events = nil
+	mu.Unlock()
+
+	// Stale un-echoed lastRequestedModeID must be cleared when a different mode arrives so a
+	// later spontaneous switch back to that mode is not dropped as an echo.
+	s.mu.Lock()
+	s.lastRequestedModeID = "plan"
+	s.mu.Unlock()
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "current_mode_update",
+		CurrentModeID: "auto",
+	})
+	if _, im := s.Modes(); im != provider.ModeChat {
+		t.Fatalf("Modes() after auto = %q, want chat", im)
+	}
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "current_mode_update",
+		CurrentModeID: "plan",
+	})
+	if _, im := s.Modes(); im != provider.ModePlan {
+		t.Fatalf("Modes() after spontaneous return to plan = %q, want plan", im)
+	}
+	mu.Lock()
+	if len(events) != 2 {
+		mu.Unlock()
+		t.Fatalf("expected 2 EventPermissionModeChanged events (auto, then spontaneous plan), got %+v", events)
+	}
+	events = nil
+	mu.Unlock()
+
+	// If a server echoes a client-requested mode via config_option_update first and
+	// then via current_mode_update, neither frame should emit EventPermissionModeChanged.
+	s.mu.Lock()
+	s.lastRequestedModeID = "ask"
+	s.mu.Unlock()
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "config_option_update",
+		ConfigOptions: []ConfigOption{
+			{ID: "mode", Category: "mode", CurrentValue: "ask"},
+		},
+	})
+	s.handleUpdate(SessionUpdate{
+		SessionUpdate: "current_mode_update",
+		CurrentModeID: "ask",
+	})
+	mu.Lock()
+	if len(events) != 0 {
+		mu.Unlock()
+		t.Fatalf("echo pair (config_option_update then current_mode_update) emitted %+v, want none", events)
+	}
+	mu.Unlock()
+}

@@ -1016,8 +1016,9 @@ func (a *App) sendMessageLocked(
 		a.triage.RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, sendExpect)
 	}
 
+	sendInteractionMode := provider.NormalizeInteractionMode(thread.Mode)
 	if err := sendToProvider(sess, threadID, providerContent, provider.SendOptions{
-		InteractionMode:         provider.NormalizeInteractionMode(thread.Mode),
+		InteractionMode:         sendInteractionMode,
 		Attachments:             providerAttachments,
 		UserMessageUUID:         sendUUID,
 		ClientUserMessageID:     clientUserMessageID,
@@ -1031,6 +1032,9 @@ func (a *App) sendMessageLocked(
 		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
 		a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
 		return store.Item{}, err
+	}
+	if sess.ACP != nil {
+		a.syncSessionLaunchInteractionMode(threadID, sess.Token, sendInteractionMode)
 	}
 
 	// Wire-driven turn-start: both providers now derive round 1 of the

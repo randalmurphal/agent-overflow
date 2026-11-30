@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"agent-overflow/internal/attachment"
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 
 	_ "modernc.org/sqlite"
@@ -964,5 +966,295 @@ func TestAgyRevertAndForkImmuneToOrdinalDrift(t *testing.T) {
 	}
 	if got := readMaxIdx(afterRollback.SessionRef); got != u2Idx-1 {
 		t.Fatalf("rollbackAgyThreadToMessage(u2) maxIdx = %d, want %d", got, u2Idx-1)
+	}
+}
+
+func TestAgyProposedPlanInBuildModeSwitchesThreadToPlanModeAndRoundTrips(t *testing.T) {
+	t.Parallel()
+	app, emissions := setupE2EApp(t)
+	app.testEmitHook = emissions.emit
+	attachFileAccountStoresForTest(t, app)
+	logPath := filepath.Join(t.TempDir(), "wire.log")
+
+	// Fake agy server that advertises ask/auto/plan and emits a RequestFeedback=true
+	// write_file artifact on turn 1 WITHOUT emitting current_mode_update("plan"),
+	// reproducing Antigravity proposing a plan while the thread is in Build ("chat") mode.
+	script := `#!/usr/bin/env python3
+import json, sys
+
+log_path = ` + "`" + logPath + "`" + `
+turn = 0
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    with open(log_path, "a") as lf:
+        lf.write(line + "\n")
+    msg = json.loads(line)
+    mid = msg.get("id")
+    if mid is None:
+        continue
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentInfo": {"name": "antigravity-mock", "version": "1.5.16"},
+            "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}}
+        }}
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {
+            "sessionId": "agy-plan-mode-1",
+            "configOptions": [
+                {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon", "name": "Gemini 4 Neon"}]},
+                {"id": "thought_level", "name": "Thought Level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "high", "name": "High"}]}
+            ],
+            "modes": {"currentModeId": "auto", "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "auto", "name": "Auto"}, {"id": "plan", "name": "Plan"}]}
+        }}
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+    elif method in ("session/set_mode", "session/set_config_option", "session/close"):
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}) + "\n")
+        sys.stdout.flush()
+    elif method == "session/prompt":
+        turn += 1
+        sid = params.get("sessionId", "")
+        if turn == 1:
+            tc_input = {
+                "Path": "/tmp/implementation_plan.md",
+                "Content": "# Plan\n\n1. Step one",
+                "ArtifactMetadata": {"RequestFeedback": True, "UserFacing": True, "Summary": "Plan"}
+            }
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "call_plan_1", "name": "write_file", "status": "in_progress", "rawInput": tc_input
+            }}}) + "\n")
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "tool_call_update", "toolCallId": "call_plan_1", "name": "write_file", "status": "completed", "rawInput": tc_input
+            }}}) + "\n")
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Plan ready for review."}
+            }}}) + "\n")
+        else:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"Turn {turn} done."}
+            }}}) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": 100, "size": 1048576}}}) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 50, "outputTokens": 20}}}) + "\n")
+        sys.stdout.flush()
+`
+	// Write python script cleanly without backtick string quoting.
+	script = strings.ReplaceAll(script, "`"+logPath+"`", `"`+strings.ReplaceAll(logPath, `\`, `\\`)+`"`)
+	binary := filepath.Join(t.TempDir(), "agy-plan-mock.py")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+
+	thread, err := createTestThread(t, app, string(provider.Agy), t.TempDir(), "gemini-4-neon", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatalf("startSession: %v", err)
+	}
+
+	// Turn 1 in Build ("chat") mode: agy emits a RequestFeedback plan artifact without current_mode_update.
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Let's design this cleanly", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("SendMessage turn 1: %v", err)
+	}
+	emissions.nextProviderEventOfKind(t, provider.EventTurnComplete, 5*time.Second)
+
+	// Wait for the mode-follower goroutine to finish persisting and emitting both events.
+	app.permissionModeFollowWG.Wait()
+
+	gotThread, err := app.store.GetThread(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThread after turn 1: %v", err)
+	}
+	plans, err := app.store.ListThreadProposedPlans(thread.ID)
+	if err != nil {
+		t.Fatalf("ListThreadProposedPlans: %v", err)
+	}
+	var planItemID string
+	if len(plans) > 0 {
+		planItemID = plans[0].ID
+	}
+	if gotThread.Mode != "plan" || !gotThread.HasActionableProposedPlan || planItemID == "" {
+		t.Fatalf("after agy proposed plan: mode=%q hasActionableProposedPlan=%v planItemID=%q; want mode=plan, actionable=true",
+			gotThread.Mode, gotThread.HasActionableProposedPlan, planItemID)
+	}
+
+	// Both thread:mode_changed and thread:updated (full row) must announce mode="plan" with NeedsReconnect=false.
+	emissions.mu.Lock()
+	captured := append([]capturedEvent(nil), emissions.all...)
+	emissions.mu.Unlock()
+	var sawModeChanged, sawRowUpdatedPlan bool
+	for _, em := range captured {
+		switch em.Name {
+		case string(eventchan.ThreadModeChanged):
+			if payload, ok := em.Data.(ThreadModeChangedEvent); ok && payload.ThreadID == thread.ID && payload.Mode == "plan" && !payload.NeedsReconnect {
+				sawModeChanged = true
+			}
+		case string(eventchan.ThreadUpdated):
+			if payload, ok := em.Data.(triage.ThreadUpdateEvent); ok && payload.Thread != nil && payload.Thread.ID == thread.ID && payload.Thread.Mode == "plan" {
+				sawRowUpdatedPlan = true
+			}
+		}
+	}
+	if !sawModeChanged {
+		t.Fatal("missing thread:mode_changed event with Mode=plan and NeedsReconnect=false")
+	}
+	if !sawRowUpdatedPlan {
+		t.Fatal("missing thread:updated full-row announcement carrying Mode=plan")
+	}
+
+	// Turn 2: user refines the plan. The next prompt must reconcile the ACP session into
+	// "plan" mode on the wire and sync LaunchOptions.Mode to ModePlan.
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Split step one in two", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("SendMessage turn 2 (refine): %v", err)
+	}
+	emissions.nextProviderEventOfKind(t, provider.EventTurnComplete, 5*time.Second)
+
+	sessAfterRefine, ok := app.sessionManager().get(thread.ID)
+	if !ok {
+		t.Fatal("session missing after turn 2")
+	}
+	if sessAfterRefine.LaunchOptions.Mode != provider.ModePlan {
+		t.Fatalf("LaunchOptions.Mode after refine send = %q, want plan", sessAfterRefine.LaunchOptions.Mode)
+	}
+	wireBytes, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read wire log: %v", err)
+	}
+	if !strings.Contains(string(wireBytes), `"method":"session/set_mode"`) || !strings.Contains(string(wireBytes), `"modeId":"plan"`) {
+		t.Fatalf("wire log missing session/set_mode(plan) before refinement turn:\n%s", string(wireBytes))
+	}
+
+	// Turn 3: user clicks Implement; beginImplementModeSwitch must flip thread.Mode back to "chat".
+	implOpts := pageSendOptions(uuid.NewString())
+	implOpts.SourceProposedPlan = &SourceProposedPlan{ThreadID: thread.ID, ItemID: planItemID}
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", implOpts); err != nil {
+		t.Fatalf("SendMessage turn 3 (implement): %v", err)
+	}
+	afterImpl, err := app.store.GetThread(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterImpl.Mode != "chat" {
+		t.Fatalf("thread.Mode after Implement = %q, want chat", afterImpl.Mode)
+	}
+
+	if err := app.StopSession(thread.ID); err != nil {
+		t.Fatalf("StopSession: %v", err)
+	}
+}
+
+func TestAgyProposedPlanModeGuards(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	attachFileAccountStoresForTest(t, app)
+
+	// 1. Subagent EventProposedPlan (ParentToolUseID != "") must NOT flip parent thread mode.
+	binary := writeSharedPoolAgyBinary(t, "")
+	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := createTestThread(t, app, string(provider.Agy), t.TempDir(), "gemini-3.1-pro-high", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatalf("startSession: %v", err)
+	}
+	sess, ok := app.sessionManager().get(thread.ID)
+	if !ok {
+		t.Fatal("missing session")
+	}
+	handler := app.sessionEventHandler(thread.ID, sess.Token, string(provider.Agy))
+	handler(provider.ProviderEvent{
+		Kind:            provider.EventProposedPlan,
+		ThreadID:        thread.ID,
+		ItemID:          "child-call:plan",
+		ItemType:        "plan",
+		ParentToolUseID: "parent-subagent-1",
+		Content:         "# Subagent Plan\n\n- step",
+		Timestamp:       time.Now(),
+	})
+	app.permissionModeFollowWG.Wait()
+	got, err := app.store.GetThread(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "chat" {
+		t.Fatalf("subagent EventProposedPlan changed parent thread mode to %q, want chat", got.Mode)
+	}
+
+	// 2. If the plan was already implemented before followAgyProposedPlanMode runs, it must not flip back to plan.
+	app.applyAgyProposedPlanMode(thread.ID, sess.Token)
+	got, err = app.store.GetThread(thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "chat" {
+		t.Fatalf("applyAgyProposedPlanMode without actionable plan changed mode to %q, want chat", got.Mode)
+	}
+
+	if err := app.StopSession(thread.ID); err != nil {
+		t.Fatalf("StopSession: %v", err)
+	}
+
+	// 3. An ACP server that does NOT advertise "plan" mode must leave the thread in "chat"
+	// so the next send does not fail trying to reconcile an unsupported plan mode.
+	noPlanBinary := filepath.Join(t.TempDir(), "agy-no-plan-mock.sh")
+	mockexec.Write(t, noPlanBinary, `#!/bin/bash
+n=0
+while IFS= read -r line; do
+  id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
+  if [ -z "$id" ]; then continue; fi
+  if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity-mock","version":"1.5.16"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"resume":{},"close":{}}}}}\n' "$id"
+  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"'; then
+    n=$((n+1))
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-no-plan-%d","modes":{"currentModeId":"auto","availableModes":[{"id":"ask","name":"Ask"},{"id":"auto","name":"Auto"}]}}}\n' "$id" "$n"
+  else
+    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+  fi
+done
+`)
+	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": noPlanBinary}); err != nil {
+		t.Fatal(err)
+	}
+	noPlanThread, err := createTestThread(t, app, string(provider.Agy), t.TempDir(), "gemini-3.1-pro-high", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), noPlanThread.ID); err != nil {
+		t.Fatalf("startSession(noPlanThread): %v", err)
+	}
+	noPlanSess, ok := app.sessionManager().get(noPlanThread.ID)
+	if !ok {
+		t.Fatal("missing no-plan session")
+	}
+	noPlanHandler := app.sessionEventHandler(noPlanThread.ID, noPlanSess.Token, string(provider.Agy))
+	noPlanHandler(provider.ProviderEvent{
+		Kind:      provider.EventProposedPlan,
+		ThreadID:  noPlanThread.ID,
+		ItemID:    "noplan-call:plan",
+		ItemType:  "plan",
+		Content:   "# Plan on server without plan mode",
+		Timestamp: time.Now(),
+	})
+	app.permissionModeFollowWG.Wait()
+	gotNoPlan, err := app.store.GetThread(noPlanThread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotNoPlan.Mode != "chat" {
+		t.Fatalf("server without plan mode changed thread mode to %q, want chat", gotNoPlan.Mode)
+	}
+	if err := app.StopSession(noPlanThread.ID); err != nil {
+		t.Fatalf("StopSession(noPlanThread): %v", err)
 	}
 }
