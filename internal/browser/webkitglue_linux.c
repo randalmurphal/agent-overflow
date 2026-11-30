@@ -792,8 +792,9 @@ static GtkWidget *ao_create_view(WebKitWebView *view, WebKitNavigationAction *ac
   g_signal_connect(popup, "create", G_CALLBACK(ao_create_view), NULL);
   g_signal_connect(popup, "close", G_CALLBACK(ao_view_closed), NULL);
   g_signal_connect(popup, "web-process-terminated", G_CALLBACK(ao_web_process_terminated), NULL);
-  webkit_settings_set_javascript_can_open_windows_automatically(
-      webkit_web_view_get_settings(popup), TRUE);
+  WebKitSettings *popup_settings = webkit_web_view_get_settings(popup);
+  webkit_settings_set_javascript_can_open_windows_automatically(popup_settings, TRUE);
+  webkit_settings_set_enable_fullscreen(popup_settings, FALSE);
   WebKitURIRequest *request = action ? webkit_navigation_action_get_request(action) : NULL;
   const char *uri = request ? webkit_uri_request_get_uri(request) : NULL;
   uint64_t popup_id = aoWebKitPopup(ao_view_page_id(view), ao_view_popup_id(view),
@@ -1056,6 +1057,9 @@ static void ao_connect_view(WebKitWebView *view, uint64_t page_id, const char *u
   WebKitSettings *settings = webkit_web_view_get_settings(view);
   webkit_settings_set_enable_developer_extras(settings, TRUE);
   webkit_settings_set_javascript_can_open_windows_automatically(settings, TRUE);
+  // Keep media confined to the browser pane rather than letting WebKitGTK
+  // fullscreen the host GtkWindow outside AO's pane chrome.
+  webkit_settings_set_enable_fullscreen(settings, FALSE);
 
   WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(view);
   if (ucm != NULL && user_script != NULL && console_handler != NULL) {
@@ -1130,6 +1134,8 @@ int ao_wk_view_close(void *view) {
   // The host leaves the tree and is dropped first; its dispose unparents the
   // view, which the engine's own reference keeps alive for the close.
   ao_host_forget(w);
+  g_signal_handlers_disconnect_by_func(view, G_CALLBACK(ao_view_closed), NULL);
+  g_signal_handlers_disconnect_by_func(view, G_CALLBACK(ao_web_process_terminated), NULL);
   webkit_web_view_try_close(WEBKIT_WEB_VIEW(view));
   g_object_unref(G_OBJECT(view));
   return ao_release_focus(held);

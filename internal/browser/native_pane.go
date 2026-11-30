@@ -30,7 +30,10 @@ func nativePaneColor(value string) (uint32, bool) {
 // what was last pushed to the view, so an unchanged sync costs no UI-thread
 // dispatch. The Manager always sends bounds before a show, so a show
 // presents at the recorded placement and bounds for a presented page
-// reposition it. The zero value is ready to use.
+// reposition it. Applied state is committed only once the UI-thread call
+// runs (presented, hidden), so a timed-out present or hide stays due and
+// the next sync retries it instead of leaving a view stuck shown or blank.
+// The zero value is ready to use.
 type nativePanes struct {
 	mu    sync.Mutex
 	pages map[uint64]nativePaneState
@@ -50,16 +53,11 @@ func (st nativePaneState) current() bool {
 	return st.appliedShown && st.applied == st.placement
 }
 
-// present answers whether the page is to be presented at its placement now
-// and, when it is, records that placement as applied. A shown page with no
-// rect yet stays parked: presenting at a made-up place would paint the view
-// over whatever is there.
-func (st *nativePaneState) present() bool {
-	if !st.shown || !st.hasRect || st.current() {
-		return false
-	}
-	st.applied, st.appliedShown = st.placement, true
-	return true
+// needsPresent answers whether the page should be presented at its placement
+// now. A shown page with no rect yet stays parked: presenting at a made-up
+// place would paint the view over whatever is there.
+func (st nativePaneState) needsPresent() bool {
+	return st.shown && st.hasRect && !st.current()
 }
 
 // change runs edit on the page's state under the lock and stores it.
@@ -75,35 +73,63 @@ func (n *nativePanes) change(id uint64, edit func(*nativePaneState)) {
 }
 
 // bounds records the page's placement and answers whether to present it
-// there.
+// there. The caller commits the placement with presented once the UI-thread
+// call runs.
 func (n *nativePanes) bounds(id uint64, placement PanePlacement) (present bool) {
 	n.change(id, func(st *nativePaneState) {
 		st.placement, st.hasRect = placement, true
-		present = st.present()
+		present = st.needsPresent()
 	})
 	return present
 }
 
 // show marks the page shown and answers the placement to present it at,
-// and false when it is not to be presented now.
+// and false when it is not to be presented now. The caller commits the
+// placement with presented once the UI-thread call runs.
 func (n *nativePanes) show(id uint64) (placement PanePlacement, present bool) {
 	n.change(id, func(st *nativePaneState) {
 		st.shown = true
-		present = st.present()
+		present = st.needsPresent()
 		placement = st.placement
 	})
 	return placement, present
 }
 
+// presented records that placement reached the native view, unless the page
+// was forgotten meanwhile.
+func (n *nativePanes) presented(id uint64, placement PanePlacement) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	st, ok := n.pages[id]
+	if !ok {
+		return
+	}
+	st.applied, st.appliedShown = placement, true
+	n.pages[id] = st
+}
+
 // hide marks the page hidden and answers whether it was presented, which is
-// when its view is to be parked.
+// when its view is to be parked. The caller commits the hide with hidden
+// once the UI-thread call runs.
 func (n *nativePanes) hide(id uint64) (park bool) {
 	n.change(id, func(st *nativePaneState) {
 		st.shown = false
 		park = st.appliedShown
-		st.appliedShown = false
 	})
 	return park
+}
+
+// hidden records that the native view was parked, unless the page was
+// forgotten meanwhile.
+func (n *nativePanes) hidden(id uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	st, ok := n.pages[id]
+	if !ok {
+		return
+	}
+	st.appliedShown = false
+	n.pages[id] = st
 }
 
 // forget drops a closed page's state.

@@ -107,3 +107,28 @@ func TestWKNavigationPolicyIsThePagesOrItsOpeners(t *testing.T) {
 func holdPopupAdoption(manager *Manager, hold time.Duration) {
 	manager.engine.(*wkEngine).events.PopupOpened = heldAdoption(manager, hold)
 }
+
+func TestWKCaptureFramePreservesScaleAndTopAnchor(t *testing.T) {
+	// Presented 1:1 in a bottom-left AppKit clip view: growing height to the
+	// full document keeps the top edge (y + h = 400) fixed and extends downward.
+	x, y, w, h := wkCaptureFrame(0, 0, 800, 400, 800, 400, 800, 2000, true, false)
+	if x != 0 || y != -1600 || w != 800 || h != 2000 {
+		t.Fatalf("presented 1:1 = (%v, %v, %v, %v), want (0, -1600, 800, 2000)", x, y, w, h)
+	}
+	// Presented at 0.5x scale (1280x720 fitted into 640x360 at origin 10, 20):
+	// expanding to 1280x2880 preserves 0.5x scale (640x1440) and top edge 380.
+	x, y, w, h = wkCaptureFrame(10, 20, 640, 360, 1280, 720, 1280, 2880, true, false)
+	if x != 10 || y != -1060 || w != 640 || h != 1440 {
+		t.Fatalf("presented scaled = (%v, %v, %v, %v), want (10, -1060, 640, 1440)", x, y, w, h)
+	}
+	// Flipped (top-left) container keeps origin.y unchanged.
+	x, y, w, h = wkCaptureFrame(10, 20, 640, 360, 1280, 720, 1280, 2880, true, true)
+	if x != 10 || y != 20 || w != 640 || h != 1440 {
+		t.Fatalf("presented flipped = (%v, %v, %v, %v), want (10, 20, 640, 1440)", x, y, w, h)
+	}
+	// Parked view takes the target size directly at its slot origin.
+	x, y, w, h = wkCaptureFrame(0, 730, 1280, 720, 1280, 720, 1280, 3000, false, false)
+	if x != 0 || y != 730 || w != 1280 || h != 3000 {
+		t.Fatalf("parked = (%v, %v, %v, %v), want (0, 730, 1280, 3000)", x, y, w, h)
+	}
+}

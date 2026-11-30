@@ -166,11 +166,34 @@ export function createBrowserPaneGeometry(options: BrowserPaneGeometryOptions): 
     // Capture-phase: a scroll anywhere in an ancestor chain moves the rect
     // without resizing it (the pane strip scrolling behind the sidebar).
     document.addEventListener('scroll', onLayoutShift, true);
+    // Moving the window between displays of different scale factors changes
+    // devicePixelRatio without resizing the viewport; a resolution media query
+    // fires once when DPR leaves the matched value, so each change re-watches
+    // the new value.
+    let dprMedia: MediaQueryList | null = null;
+    const onDprChange = (): void => {
+      watchDpr();
+      scheduleRect();
+    };
+    const watchDpr = (): void => {
+      dprMedia?.removeEventListener?.('change', onDprChange);
+      dprMedia = null;
+      if (typeof window.matchMedia !== 'function') return;
+      const dpr = window.devicePixelRatio;
+      if (!Number.isFinite(dpr) || dpr <= 0) return;
+      const next = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      if (typeof next?.addEventListener !== 'function') return;
+      dprMedia = next;
+      dprMedia.addEventListener('change', onDprChange);
+    };
+    watchDpr();
     scheduleRect();
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', onLayoutShift);
       document.removeEventListener('scroll', onLayoutShift, true);
+      dprMedia?.removeEventListener?.('change', onDprChange);
+      dprMedia = null;
     };
   });
 

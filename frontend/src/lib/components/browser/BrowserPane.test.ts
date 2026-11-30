@@ -519,4 +519,50 @@ describe('<BrowserPane> tab lifecycle', () => {
     expect((await view.findByRole('alert')).textContent).toContain('profile would not stop');
     expect(getToasts()).toEqual([]);
   });
+
+  it('re-reports pane geometry when devicePixelRatio changes without a window resize', async () => {
+    const queries: Array<{ query: string; listeners: Set<() => void> }> = [];
+    const origMatchMedia = window.matchMedia;
+    const origDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    let currentDpr = 2;
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => currentDpr });
+    window.matchMedia = vi.fn((query: string) => {
+      const entry = { query, listeners: new Set<() => void>() };
+      queries.push(entry);
+      return {
+        matches: true,
+        media: query,
+        addEventListener: (_type: string, fn: () => void) => { entry.listeners.add(fn); },
+        removeEventListener: (_type: string, fn: () => void) => { entry.listeners.delete(fn); },
+      } as unknown as MediaQueryList;
+    });
+    const rects: Array<{ devicePixelRatio?: number }> = [];
+    setBindingMock('BrowserCompanionPaneRect', async (_mount: string, rect: { devicePixelRatio?: number }) => {
+      rects.push(rect);
+    });
+    try {
+      const view = mount([page('a', false)]);
+      await view.findByText('Page a');
+      await waitFor(() => expect(rects.length).toBeGreaterThan(0));
+      expect(rects.at(-1)?.devicePixelRatio).toBe(2);
+      const firstWatch = queries.find((q) => q.query === '(resolution: 2dppx)');
+      expect(firstWatch).toBeDefined();
+      expect(firstWatch!.listeners.size).toBe(1);
+
+      // Moving to a 1x display fires the resolution media query without a resize.
+      currentDpr = 1;
+      for (const fn of [...firstWatch!.listeners]) fn();
+      await waitFor(() => expect(rects.at(-1)?.devicePixelRatio).toBe(1));
+      expect(firstWatch!.listeners.size).toBe(0);
+      const secondWatch = queries.find((q) => q.query === '(resolution: 1dppx)');
+      expect(secondWatch).toBeDefined();
+      expect(secondWatch!.listeners.size).toBe(1);
+
+      view.unmount();
+      expect(secondWatch!.listeners.size).toBe(0);
+    } finally {
+      window.matchMedia = origMatchMedia;
+      if (origDpr) Object.defineProperty(window, 'devicePixelRatio', origDpr);
+    }
+  });
 });
