@@ -3479,8 +3479,9 @@ export function ListDiffReviewComments(threadID: string, scope: string, sourceKe
 /**
  * ListForgeProjects lists this backend's projects (the non-archived ones
  * the sidebar shows) whose origin is a known forge repository, in the
- * sidebar's name order. A project with another origin, or none, is
- * omitted; one whose origin could not be read is listed with its Error.
+ * sidebar's name order. A project that is not a git repository, or has
+ * another origin or none, is omitted; one whose origin could not be read
+ * is listed with its Error.
  */
 export function ListForgeProjects(): $CancellablePromise<app$0.ForgeProject[]> {
     return $Call.ByID(3779338822).then(($result: any) => {
