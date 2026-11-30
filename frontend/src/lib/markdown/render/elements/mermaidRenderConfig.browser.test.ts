@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import '../../../../app.css';
 import mermaid from 'mermaid';
 import { mermaidRenderConfig } from './mermaidRenderConfig';
+import { placeMermaidSvg } from './Mermaid.svelte';
 
 const FLOWCHART = `flowchart TD
   A[Chat view] -->|send prompt| Q[(Message queue)]
@@ -42,19 +43,16 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.remove();
 });
 
-// Mirrors Mermaid.svelte: the rendered markup goes inside the page's
-// `<svg data-mermaid-svg>` target, whose attributes it also takes.
+// Places the markup as Mermaid.svelte does: inside the page's
+// `<svg data-mermaid-svg>` target, which takes the root's attributes.
 async function renderInto(code: string): Promise<{ svg: SVGSVGElement; markup: string }> {
   mermaid.initialize(mermaidRenderConfig(mermaid.detectType(code)));
-  const { svg: markup } = await mermaid.render(`m${hosts.length}${Date.now()}`, code);
+  const id = `m${hosts.length}${Date.now()}`;
+  const { svg: markup } = await mermaid.render(id, code);
   const host = document.createElement('div');
   host.innerHTML = '<svg data-mermaid-svg></svg>';
   const svg = host.firstElementChild as SVGSVGElement;
-  svg.innerHTML = markup;
-  const rendered = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
-  for (const attribute of Array.from(rendered.attributes)) {
-    if (attribute.name !== 'id') svg.setAttribute(attribute.name, attribute.value);
-  }
+  placeMermaidSvg(svg, markup, id);
   document.body.appendChild(host);
   hosts.push(host);
   return { svg, markup };
