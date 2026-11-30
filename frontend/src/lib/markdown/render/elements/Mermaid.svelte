@@ -7,12 +7,9 @@
 	// deterministic for a given (sanitized source, theme) pair. The split-Streamdown
 	// architecture (ChatMarkdown's prefix/tail) remounts a diagram once at the
 	// moment its closing fence arrives — caching makes that remount free.
-	// Storing parsed root SVG attributes alongside the SVG avoids re-running
-	// DOMParser on every cache hit.
 	type CachedMermaidSvg = {
 		svg: string;
 		baseId: string;
-		attrs: readonly [string, string][];
 	};
 	const _mermaidSvgCache: Map<string, CachedMermaidSvg> = new Map();
 	const _MERMAID_CACHE_MAX = 100;
@@ -105,16 +102,19 @@
 		}
 	}
 
-	function extractSvgAttributes(svgString: string): [string, string][] {
-		const tempSvg = new DOMParser().parseFromString(svgString, 'image/svg+xml').documentElement;
-		const attrs: [string, string][] = [];
-		for (let i = 0; i < tempSvg.attributes.length; i++) {
-			const attribute = tempSvg.attributes[i];
-			if (attribute.name !== 'id') {
-				attrs.push([attribute.name, attribute.value]);
-			}
+	/** Places Mermaid's SVG inside `target` and gives `target` the root's
+	 * size attributes (`viewBox`, `width`, `style` max-width), which size
+	 * the diagram on the page. The attributes are read from the element the
+	 * HTML parser just built: Mermaid's labels are HTML (`<br>`), so the
+	 * markup is not well-formed XML and an XML parse of it has no root. */
+	export function placeMermaidSvg(target: SVGElement, svgString: string, id: string): void {
+		target.innerHTML = svgString;
+		target.id = id;
+		const rendered = target.firstElementChild;
+		if (!rendered) return;
+		for (const attribute of Array.from(rendered.attributes)) {
+			if (attribute.name !== 'id') target.setAttribute(attribute.name, attribute.value);
 		}
-		return attrs;
 	}
 </script>
 
@@ -177,16 +177,11 @@
 			const cacheKey = `${themeKey}|${paletteKey}:${sanitizedCode}`;
 
 			let svgString: string;
-			let svgAttrs: readonly [string, string][];
 			const cached = _mermaidSvgCache.get(cacheKey);
 			if (cached) {
 				_mermaidSvgCache.delete(cacheKey);
 				_mermaidSvgCache.set(cacheKey, cached);
 				svgString = cached.svg.split(cached.baseId).join(uniqueId);
-				svgAttrs = cached.attrs.map(([name, value]) => [
-					name,
-					value.includes(cached.baseId) ? value.split(cached.baseId).join(uniqueId) : value,
-				]);
 			} else {
 				let diagramType = '';
 				try {
@@ -203,8 +198,7 @@
 
 				const result = await mermaid.render(uniqueId, sanitizedCode);
 				svgString = result.svg;
-				svgAttrs = extractSvgAttributes(svgString);
-				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId, attrs: svgAttrs });
+				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId });
 				while (_mermaidSvgCache.size > _MERMAID_CACHE_MAX) {
 					const firstKey = _mermaidSvgCache.keys().next().value;
 					if (firstKey === undefined) break;
@@ -213,13 +207,7 @@
 			}
 
 			const svgTarget = element.querySelector('[data-mermaid-svg]') as SVGElement;
-			if (svgTarget) {
-				svgTarget.innerHTML = svgString;
-				svgTarget.id = uniqueId;
-				for (let i = 0; i < svgAttrs.length; i++) {
-					svgTarget.setAttribute(svgAttrs[i][0], svgAttrs[i][1]);
-				}
-			}
+			if (svgTarget) placeMermaidSvg(svgTarget, svgString, uniqueId);
 		} catch (err) {
 			console.warn('Mermaid rendering error:', err);
 			rejected = code;
