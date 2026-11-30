@@ -263,7 +263,8 @@ func (a *App) fireAgentWake(row store.AgentWake, now time.Time, fire agentWakeFi
 	if err := a.refusePausedAssistantThread(row.ThreadID); err != nil {
 		return err
 	}
-	if err := a.refuseThreadAgentDelegation(row.ThreadID); err != nil {
+	thread, err := a.admitThreadAgentDelegation(row.ThreadID)
+	if err != nil {
 		if errors.Is(err, errProviderDelegationDisabled) {
 			if _, cancelled, cancelErr := a.store.CancelAgentWake(row.ThreadID, row.Label, row.Kind, agentWakeOutcomeDelegationOff); cancelErr != nil {
 				logThreadRequestSweep("cancel disallowed "+row.Kind+" "+row.ID, cancelErr)
@@ -294,7 +295,7 @@ func (a *App) fireAgentWake(row store.AgentWake, now time.Time, fire agentWakeFi
 			return
 		}
 		defer func() { <-a.agentWakeSlots() }()
-		a.runAgentWakeFire(ctx, run, row, fire)
+		a.runAgentWakeFire(ctx, run, row, fire, thread)
 	}) {
 		return errAgentWakeNotFired
 	}
@@ -317,7 +318,7 @@ func (a *App) currentAgentWake(row store.AgentWake) store.AgentWake {
 }
 
 // runAgentWakeFire runs one claimed fire to its outcome.
-func (a *App) runAgentWakeFire(ctx context.Context, run *agentWakeRun, row store.AgentWake, fire agentWakeFire) {
+func (a *App) runAgentWakeFire(ctx context.Context, run *agentWakeRun, row store.AgentWake, fire agentWakeFire, thread *store.Thread) {
 	var message usermessage.AgentMessage
 	var current store.AgentWake
 	var err error
@@ -326,7 +327,7 @@ func (a *App) runAgentWakeFire(ctx context.Context, run *agentWakeRun, row store
 		message, err = renderAgentLoopWake(row, fire)
 		current = a.currentAgentWake(row)
 	case store.AgentWakeWatch:
-		result := a.runAgentWatchScript(ctx, run, row)
+		result := a.runAgentWatchScriptWithThread(ctx, run, row, thread)
 		if ctx.Err() != nil {
 			// Stopped: the row is not this run's any more. Shut down: the
 			// row stays `running` and the next boot reruns it.

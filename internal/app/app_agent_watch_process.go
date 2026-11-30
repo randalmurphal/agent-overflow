@@ -88,7 +88,11 @@ func stderrSummary(stderr cappedOutput) string {
 // its own process group the orphan reaper watches (agentWatchGroup), so what
 // the script starts ends with it, on cancellation and when the backend dies.
 func (a *App) runAgentWatchScript(ctx context.Context, run *agentWakeRun, row store.AgentWake) agentWatchResult {
-	command, err := a.agentWatchCommand(row)
+	return a.runAgentWatchScriptWithThread(ctx, run, row, nil)
+}
+
+func (a *App) runAgentWatchScriptWithThread(ctx context.Context, run *agentWakeRun, row store.AgentWake, loaded *store.Thread) agentWatchResult {
+	command, err := a.agentWatchCommand(row, loaded)
 	if err != nil {
 		return agentWatchResult{err: err, notStarted: true}
 	}
@@ -144,10 +148,16 @@ type agentWatchCommandSpec struct {
 // thread's workspace unless the watch names its own directory, and the app's
 // environment without anything of its own (no `AO_` variable, so no
 // credential) plus the agent's home in AO_AGENT_HOME.
-func (a *App) agentWatchCommand(row store.AgentWake) (agentWatchCommandSpec, error) {
-	thread, err := a.store.GetThread(row.ThreadID)
-	if err != nil {
-		return agentWatchCommandSpec{}, fmt.Errorf("read the thread: %w", err)
+func (a *App) agentWatchCommand(row store.AgentWake, loaded *store.Thread) (agentWatchCommandSpec, error) {
+	var workspacePath string
+	if loaded != nil {
+		workspacePath = loaded.WorkspacePath
+	} else {
+		thread, err := a.store.GetThread(row.ThreadID)
+		if err != nil {
+			return agentWatchCommandSpec{}, fmt.Errorf("read the thread: %w", err)
+		}
+		workspacePath = thread.WorkspacePath
 	}
 	agent, standing, err := a.store.GetStandingAgent(row.ThreadID)
 	if err != nil {
@@ -156,7 +166,7 @@ func (a *App) agentWatchCommand(row store.AgentWake) (agentWatchCommandSpec, err
 	if !standing {
 		return agentWatchCommandSpec{}, errors.New("the thread is no longer a standing agent")
 	}
-	dir := agentWatchDir(row, thread.WorkspacePath)
+	dir := agentWatchDir(row, workspacePath)
 	if err := a.requireIsolatedWorkspace(dir); err != nil {
 		return agentWatchCommandSpec{}, err
 	}
@@ -199,8 +209,9 @@ func (a *App) superviseAgentWatch(ctx context.Context, run *agentWakeRun, wakeID
 		if !found || row.State == store.AgentWakeCancelled || !row.LongRunning {
 			return
 		}
-		if started, err := a.admitAgentWatchProcess(run, row); err != nil || !started {
-			if err != nil && !errors.Is(err, errAssistantsOff) {
+		thread, started, err := a.admitAgentWatchProcess(run, row)
+		if err != nil || !started {
+			if err != nil && !errors.Is(err, errAssistantsOff) && !errors.Is(err, errProviderDelegationDisabled) {
 				logThreadRequestSweep("start long-running watch "+wakeID, err)
 			}
 			if errors.Is(err, errAssistantsOff) && a.agentWatchRefusedForTest != nil {
@@ -210,7 +221,7 @@ func (a *App) superviseAgentWatch(ctx context.Context, run *agentWakeRun, wakeID
 		}
 		a.emitAgentWakeChanged(row.ThreadID, row.ID)
 		startedAt := time.Now()
-		outcome, failure := a.runAgentWatchProcess(ctx, run, row)
+		outcome, failure := a.runAgentWatchProcess(ctx, run, row, thread)
 		if ctx.Err() != nil {
 			return
 		}
@@ -241,36 +252,38 @@ func (a *App) superviseAgentWatch(ctx context.Context, run *agentWakeRun, wakeID
 // outcome, as the stop pass does, and gives up the run's registration in the
 // same step, so turning assistants on, which recovers under the same lock,
 // finds either a supervisor that goes on or none and starts one.
-func (a *App) admitAgentWatchProcess(run *agentWakeRun, row store.AgentWake) (bool, error) {
+func (a *App) admitAgentWatchProcess(run *agentWakeRun, row store.AgentWake) (*store.Thread, bool, error) {
 	a.agentWakes.lifecycle.Lock()
 	defer a.agentWakes.lifecycle.Unlock()
 	if run.wasStopped() {
-		return false, nil
+		return nil, false, nil
 	}
 	if err := a.refusePausedAssistantThread(row.ThreadID); err != nil {
 		if errors.Is(err, errAssistantsOff) {
 			a.unregisterAgentWakeRun(row.ID, run)
 			if row.State == store.AgentWakeRunning {
 				if _, armErr := a.store.PauseAgentWakeRun(row.ID, agentWakeOutcomePaused); armErr != nil {
-					return false, armErr
+					return nil, false, armErr
 				}
 				a.emitAgentWakeChanged(row.ThreadID, row.ID)
 			}
 		}
-		return false, err
+		return nil, false, err
 	}
-	if err := a.refuseThreadAgentDelegation(row.ThreadID); err != nil {
+	thread, err := a.admitThreadAgentDelegation(row.ThreadID)
+	if err != nil {
 		if errors.Is(err, errProviderDelegationDisabled) {
 			a.unregisterAgentWakeRun(row.ID, run)
 			if _, cancelled, cancelErr := a.store.CancelAgentWake(row.ThreadID, row.Label, row.Kind, agentWakeOutcomeDelegationOff); cancelErr != nil {
-				return false, cancelErr
+				return nil, false, cancelErr
 			} else if cancelled {
 				a.emitAgentWakeChanged(row.ThreadID, row.ID)
 			}
 		}
-		return false, err
+		return nil, false, err
 	}
-	return a.store.StartAgentWakeProcess(row.ID, time.Now().UnixMilli())
+	started, err := a.store.StartAgentWakeProcess(row.ID, time.Now().UnixMilli())
+	return thread, started, err
 }
 
 func (a *App) noteAgentWakeOutcome(run *agentWakeRun, wakeID, outcome string, carry store.AgentWakeCarry) {
@@ -311,9 +324,9 @@ type agentWatchLine struct {
 // the first one ends the watch's failure episode; lines that arrive within
 // agentWakeBatchWindow of the first are one wake. A batch whose previous wake
 // is still queued keeps collecting until it can be queued.
-func (a *App) runAgentWatchProcess(ctx context.Context, run *agentWakeRun, row store.AgentWake) (string, notify.WatchFailure) {
+func (a *App) runAgentWatchProcess(ctx context.Context, run *agentWakeRun, row store.AgentWake, loaded *store.Thread) (string, notify.WatchFailure) {
 	notStarted := notify.WatchFailure{Cause: notify.WatchNotStarted}
-	command, err := a.agentWatchCommand(row)
+	command, err := a.agentWatchCommand(row, loaded)
 	if err != nil {
 		return "error: " + err.Error(), notStarted
 	}

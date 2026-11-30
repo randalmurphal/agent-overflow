@@ -319,4 +319,26 @@ func TestDisablingAgyDelegationCancelsExistingAgyWakesAndReminders(t *testing.T)
 			t.Fatalf("stale agy wake %q still state=%q after boot recovery", w.Label, w.State)
 		}
 	}
+
+	// A direct fireAgentWake on an armed agy wake while disabled refuses and
+	// cancels the row before claiming or executing it.
+	directAgyWake, err := f.app.store.RegisterAgentWake(store.AgentWake{
+		ID:              newAgentWakeID(),
+		ThreadID:        agyThread.ID,
+		Kind:            store.AgentWakeLoop,
+		Label:           "direct-fire-loop",
+		Note:            "stale",
+		IntervalSeconds: 60,
+		NextAt:          time.Now().Add(-time.Second).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("RegisterAgentWake(direct): %v", err)
+	}
+	if err := f.app.fireAgentWake(directAgyWake, time.Now(), agentWakeFire{at: time.Now().UnixMilli()}); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("fireAgentWake(agy) = %v, want errProviderDelegationDisabled", err)
+	}
+	refetched, found, err := f.app.store.GetAgentWake(directAgyWake.ID)
+	if err != nil || !found || refetched.State != store.AgentWakeCancelled {
+		t.Fatalf("direct agy wake after refused fire = (%+v, found=%v, err=%v), want cancelled", refetched, found, err)
+	}
 }

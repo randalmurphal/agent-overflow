@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 )
@@ -203,17 +204,28 @@ func (a *App) refuseProviderAgentDelegation(name, extra string) error {
 }
 
 func (a *App) refuseThreadAgentDelegation(threadID string) error {
-	if a.store == nil || threadID == "" {
-		return nil
+	_, err := a.admitThreadAgentDelegation(threadID)
+	return err
+}
+
+// admitThreadAgentDelegation checks whether threadID's provider is permitted to
+// run automated agent work. When it reads the thread row, it returns the loaded
+// row so callers such as watch fires can reuse it without a second store read.
+func (a *App) admitThreadAgentDelegation(threadID string) (*store.Thread, error) {
+	if a.store == nil || threadID == "" || a.currentSettings().AgyAllowAgentDelegation {
+		return nil, nil
 	}
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("read thread %s for agent delegation gate: %w", threadID, err)
+		return nil, fmt.Errorf("read thread %s for agent delegation gate: %w", threadID, err)
 	}
-	return a.refuseProviderAgentDelegation(thread.Provider, "")
+	if err := a.refuseProviderAgentDelegation(thread.Provider, ""); err != nil {
+		return nil, err
+	}
+	return &thread, nil
 }
 
 // onAgyAllowAgentDelegationChanged applies a toggle of agyAllowAgentDelegation:
