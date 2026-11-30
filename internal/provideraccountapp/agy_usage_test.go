@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
@@ -21,10 +19,9 @@ import (
 	"agent-overflow/internal/testutil/mockexec"
 )
 
-// agyAccountProbe is a mock `agy acp` that answers the account probe's
-// initialize and session/new. The probe names no account: an Antigravity
-// login's identity is its credential's, read over HTTP or from the
-// credential's own id_token_email.
+// agyAccountProbe is a mock `agy acp` and `agy -p /usage` binary. An
+// Antigravity login's identity comes from the credential's own id_token_email
+// without making outbound HTTP requests.
 func agyAccountProbe(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "mock-agy")
@@ -50,12 +47,16 @@ func agyAccountProbeRecording(t *testing.T) (binary, record string) {
 	return binary, record
 }
 
-// agyAccountProbeLoop answers `agy acp`'s account probe.
-const agyAccountProbeLoop = `while IFS= read -r line; do
+// agyAccountProbeLoop answers `agy acp`'s account probe and `agy -p /usage`.
+const agyAccountProbeLoop = `if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
+  printf '{"conversation_id":"","status":"SUCCESS","response":"","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.8,"reset_time":"2026-11-30T07:00:00Z"},{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-04T05:00:00Z"}]}]}}}\n'
+  exit 0
+fi
+while IFS= read -r line; do
   id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
   if [ -z "$id" ]; then continue; fi
   if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
-    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity-mock","version":"1.5.13"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{}}}}}\n' "$id"
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity-mock","version":"1.5.16"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{}}}}}\n' "$id"
   elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"'; then
     printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-probe"}}\n' "$id"
   else
@@ -68,63 +69,39 @@ done
 // access token it carried.
 type agyRequest struct{ url, bearer string }
 
-// agyQuota answers Antigravity's HTTP requests and records each one with the
-// bearer it carried. Google's userinfo is answered by userinfo, and when that
-// is nil with a body that names nobody, so identity comes from the
-// credential's id_token_email. A quota request is answered by quota, and when
-// that is nil with one bucket.
+// agyQuota records every outbound HTTP request made during an Antigravity test
+// and fails every one loudly: Antigravity must never send its OAuth token over
+// HTTP from Go.
 type agyQuota struct {
-	mu       sync.Mutex
-	log      []agyRequest
-	userinfo func(*http.Request) (*http.Response, error)
-	quota    func(*http.Request) (*http.Response, error)
+	mu  sync.Mutex
+	log []agyRequest
 }
 
 func (q *agyQuota) client() *http.Client {
 	return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		q.mu.Lock()
 		q.log = append(q.log, agyRequest{url: req.URL.String(), bearer: strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")})
-		answer := q.quota
-		if req.URL.Host == "www.googleapis.com" {
-			answer = q.userinfo
-		}
 		q.mu.Unlock()
-		if answer != nil {
-			return answer(req)
-		}
-		if req.URL.Host == "www.googleapis.com" {
-			return agyAnswer(http.StatusOK, `{}`), nil
-		}
-		return agyAnswer(http.StatusOK, `{"buckets":[{"bucketId":"gemini-argon-5h","window":"5h","remainingFraction":0.8}]}`), nil
+		return nil, errors.New("unexpected Antigravity HTTP request: " + req.URL.String())
 	})}
 }
 
-func agyAnswer(status int, body string) *http.Response {
-	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewBufferString(body))}
-}
-
-func (q *agyQuota) answerUserinfo(fn func(*http.Request) (*http.Response, error)) {
+// allRequests returns and clears every recorded HTTP request since the last call.
+func (q *agyQuota) allRequests() []agyRequest {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.userinfo = fn
+	out := slices.Clone(q.log)
+	q.log = nil
+	return out
 }
 
-func (q *agyQuota) answerQuota(fn func(*http.Request) (*http.Response, error)) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.quota = fn
-}
-
-// quotaBearers is the access token of every quota request since the last
-// call, in order. Userinfo lookups are not quota requests.
+// quotaBearers is the access token of every HTTP request since the last call.
 func (q *agyQuota) quotaBearers() []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var bearers []string
 	for _, request := range q.log {
-		if !strings.Contains(request.url, "www.googleapis.com") {
-			bearers = append(bearers, request.bearer)
-		}
+		bearers = append(bearers, request.bearer)
 	}
 	q.log = nil
 	return bearers
@@ -147,8 +124,8 @@ func (r agyReadingRig) wantQuotaBearers(t *testing.T, want ...string) {
 }
 
 // agyReadingRig is one manager with dev@example.com saved and selected on a
-// recorded Antigravity login, a mock agy for reconciliation's probe, and a
-// quota endpoint that always answers.
+// recorded Antigravity login, a mock agy for reconciliation and CLI usage
+// probes, and an HTTP transport that fails on any outbound request.
 type agyReadingRig struct {
 	manager     *Manager
 	credentials *provideraccounts.Credentials
@@ -229,20 +206,56 @@ func (r agyReadingRig) slot(t *testing.T, accountID string) string {
 	return string(got)
 }
 
+// RefreshProviderAccountUsage reads Antigravity quotas through `agy -p /usage`
+// without making any HTTP request from Go, and works for both the selected
+// account (canonical home) and an inactive saved account (isolated temp home).
+func TestRefreshProviderAccountUsageUsesOfficialCLISubprocessWithoutHTTP(t *testing.T) {
+	rig := newAgyReadingRig(t, provideraccounts.Account{ID: "bob", Email: "bob@example.com"})
+	agyName := string(provider.Agy)
+	devOld := agyCredential("dev-old", "dev@example.com")
+	rig.quota.allRequests()
+
+	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
+		t.Fatalf("selected RefreshProviderAccountUsageContext = %v", err)
+	}
+	if reqs := rig.quota.allRequests(); len(reqs) != 0 {
+		t.Fatalf("unexpected HTTP requests during selected Agy usage refresh: %+v", reqs)
+	}
+	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID || len((*rig.published)[0].Limits) != 2 {
+		t.Fatalf("published readings after selected refresh = %+v", *rig.published)
+	}
+	rig.recorded(t, devOld)
+
+	// Inactive account refresh runs against an isolated temporary HOME and
+	// never touches the canonical credential or makes HTTP requests.
+	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "bob"); err != nil {
+		t.Fatalf("inactive RefreshProviderAccountUsageContext = %v", err)
+	}
+	if reqs := rig.quota.allRequests(); len(reqs) != 0 {
+		t.Fatalf("unexpected HTTP requests during inactive Agy usage refresh: %+v", reqs)
+	}
+	if len(*rig.published) != 2 || (*rig.published)[1].AccountID != "bob" {
+		t.Fatalf("published readings after inactive refresh = %+v", *rig.published)
+	}
+	rig.canonicalIs(t, devOld)
+	rig.recorded(t, devOld)
+}
+
 // The agy CLI refreshes its access token in the canonical home and keeps the
-// refresh token. A manual reading of the selected account afterwards lands,
-// with the slot and the record on the refreshed login, without advancing the
-// provider generation (which would treat an hourly refresh as an account switch).
-func TestASelectedAgyReadingAfterTheCLIRefreshedItsTokenLands(t *testing.T) {
+// refresh token. Reconciliation adopts the refreshed login into the slot and
+// record without advancing the provider generation (which would treat an hourly
+// refresh as an account switch), while a fresh login with a different refresh
+// token advances Generation.
+func TestSameAccountAgyTokenRefreshDoesNotAdvanceGeneration(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	genBefore := rig.manager.store.Generation(string(provider.Agy))
 	refreshed := agyCredential("dev-new", "dev@example.com")
 	rig.canonical(t, refreshed)
 
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), string(provider.Agy), rig.devID); err != nil {
-		t.Fatalf("reading after the CLI's refresh = %v, want it to land", err)
+	if err := rig.manager.ReconcileBeforeSend(string(provider.Agy)); err != nil {
+		t.Fatalf("ReconcileBeforeSend after CLI token refresh = %v, want nil", err)
 	}
-	rig.wantQuotaBearers(t, "ya29.dev-new")
+	rig.wantQuotaBearers(t)
 	if got := rig.slot(t, rig.devID); got != string(refreshed) {
 		t.Fatalf("dev's slot = %s, want the refreshed login", got)
 	}
@@ -251,9 +264,6 @@ func TestASelectedAgyReadingAfterTheCLIRefreshedItsTokenLands(t *testing.T) {
 	}
 	if genAfter := rig.manager.store.Generation(string(provider.Agy)); genAfter != genBefore {
 		t.Fatalf("same-account agy token refresh advanced Generation %d -> %d", genBefore, genAfter)
-	}
-	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
-		t.Fatalf("published readings = %+v, want dev's", *rig.published)
 	}
 
 	// A fresh login with a DIFFERENT refresh token for the same email must
@@ -268,57 +278,21 @@ func TestASelectedAgyReadingAfterTheCLIRefreshedItsTokenLands(t *testing.T) {
 	}
 }
 
-// An Antigravity login from outside the app that names nobody leaves the
-// reading of the selected account with the unresolved sentence, and the
-// quota endpoint is never asked.
-func TestASelectedAgyReadingUnderAnUnresolvedLoginAnswersWithItsSentence(t *testing.T) {
+// An Antigravity login from outside the app that names nobody leaves
+// ReconcileBeforeSend with the unresolved sentence, without touching the slot.
+func TestAgyReconcileUnderAnUnresolvedLoginAnswersWithItsSentence(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	slotBefore := rig.slot(t, rig.devID)
 	rig.canonical(t, agyCredential("nameless", ""))
 
-	err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), string(provider.Agy), rig.devID)
+	err := rig.manager.ReconcileBeforeSend(string(provider.Agy))
 	code, message, _ := errorsx.PublicDetails(err)
 	if code != "account_login_unresolved" || !strings.Contains(message, "The Antigravity login in use names no account") {
-		t.Fatalf("reading = %v (code %q), want the unresolved sentence", err, code)
+		t.Fatalf("ReconcileBeforeSend = %v (code %q), want the unresolved sentence", err, code)
 	}
 	rig.wantQuotaBearers(t)
 	if got := rig.slot(t, rig.devID); got != slotBefore {
 		t.Fatalf("dev's slot = %s, want it unchanged", got)
-	}
-	if len(*rig.published) != 0 {
-		t.Fatalf("published readings = %+v, want none", *rig.published)
-	}
-}
-
-// A reading whose reconciliation moved the selection to another saved
-// account reads dev from its own slot, as an inactive account, and writes
-// nothing to the canonical store or the record for dev.
-func TestAnAgyReadingWhoseReconciliationMovedTheSelectionReadsTheSlot(t *testing.T) {
-	rig := newAgyReadingRig(t, provideraccounts.Account{ID: "bob", Email: "bob@example.com"})
-	agyName := string(provider.Agy)
-	devSlot := rig.slot(t, rig.devID)
-	bobOutside := agyCredential("bob-outside", "bob@example.com")
-	rig.canonical(t, bobOutside)
-
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
-		t.Fatalf("reading = %v, want dev read from its slot", err)
-	}
-	rig.wantQuotaBearers(t, "ya29.dev-old")
-	if selection := rig.manager.Selection(agyName); selection.AccountID != "bob" {
-		t.Fatalf("selection = %+v, want bob, whose login is in the canonical store", selection)
-	}
-	if got := rig.slot(t, rig.devID); got != devSlot {
-		t.Fatalf("dev's slot = %s, want it unchanged", got)
-	}
-	canonical, err := rig.credentials.ReadCredential(agyName, "", true)
-	if err != nil || !bytes.Equal(canonical, bobOutside) {
-		t.Fatalf("canonical = %s, %v; want bob's outside login", canonical, err)
-	}
-	if recorded, _ := rig.manager.CredentialFingerprintForTest(agyName); recorded != sha256.Sum256(bobOutside) {
-		t.Fatal("the record is not bob's login")
-	}
-	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
-		t.Fatalf("published readings = %+v, want dev's", *rig.published)
 	}
 }
 
@@ -337,132 +311,6 @@ func (r agyReadingRig) canonicalIs(t *testing.T, login []byte) {
 	}
 }
 
-// refuseBearer answers 401 to every quota request made with token, running
-// during the first one, and answers the others with one bucket.
-func refuseBearer(token string, during func()) func(*http.Request) (*http.Response, error) {
-	var once sync.Once
-	return func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Authorization") == "Bearer "+token {
-			if during != nil {
-				once.Do(during)
-			}
-			return agyAnswer(http.StatusUnauthorized, `{}`), nil
-		}
-		return agyAnswer(http.StatusOK, `{"buckets":[{"bucketId":"gemini-argon-5h","window":"5h","remainingFraction":0.8}]}`), nil
-	}
-}
-
-const agyRetrySentence = "agy credentials changed while refreshing usage; retry"
-
-// A second sign-in to dev's Google account from outside the app, landing
-// while dev's quota request is refused, carries dev's email and another
-// refresh token. It is not dev's refreshed login: the reading fails with a
-// retryable answer, and neither dev's slot nor the record moves to it.
-func TestARefusedAgyReadingNeverTakesAnotherLoginOfTheSameEmail(t *testing.T) {
-	rig := newAgyReadingRig(t)
-	devOld := agyCredential("dev-old", "dev@example.com")
-	secondSignIn := agyCredential("devb-1", "dev@example.com")
-	var installErr error
-	rig.quota.answerQuota(refuseBearer("ya29.dev-old", func() {
-		installErr = rig.credentials.WriteNativeCredentialForTest(string(provider.Agy), secondSignIn)
-	}))
-
-	err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), string(provider.Agy), rig.devID)
-	if installErr != nil {
-		t.Fatal(installErr)
-	}
-	if err == nil || !strings.Contains(err.Error(), agyRetrySentence) {
-		t.Fatalf("reading = %v, want the retryable answer", err)
-	}
-	rig.wantQuotaBearers(t, "ya29.dev-old")
-	if got := rig.slot(t, rig.devID); got != string(devOld) {
-		t.Fatalf("dev's slot = %s, want dev's login", got)
-	}
-	rig.recorded(t, devOld)
-	rig.canonicalIs(t, secondSignIn)
-	if len(*rig.published) != 0 {
-		t.Fatalf("published readings = %+v, want none", *rig.published)
-	}
-}
-
-// agyAccountProbeThatRefreshes is agyAccountProbe whose first run replaces
-// the file at canonicalPath with refreshed, as agy's own token refresh does.
-func agyAccountProbeThatRefreshes(t *testing.T, canonicalPath string, refreshed []byte) string {
-	t.Helper()
-	dir := t.TempDir()
-	pending := filepath.Join(dir, "refreshed.json")
-	if err := os.WriteFile(pending, refreshed, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "mock-agy")
-	mockexec.Write(t, path, `#!/bin/bash
-if [ -f '`+pending+`' ]; then /bin/mv -f '`+pending+`' '`+canonicalPath+`'; fi
-while IFS= read -r line; do
-  id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
-  if [ -z "$id" ]; then continue; fi
-  if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
-    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity-mock","version":"1.5.13"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{}}}}}\n' "$id"
-  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"'; then
-    printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-probe"}}\n' "$id"
-  else
-    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
-  fi
-done
-`)
-	return path
-}
-
-// Google may rotate the refresh token when agy refreshes an access token
-// the quota endpoint refused. The refreshed login then proves nothing about
-// whose it is, so that reading fails with the retryable answer and writes
-// nothing; the next reading reconciles the canonical login first, finds it
-// dev's by the email it carries, and lands on it.
-func TestAnAgyRefreshThatRotatedTheRefreshTokenFailsOnceThenLands(t *testing.T) {
-	rig := newAgyReadingRig(t)
-	agyName := string(provider.Agy)
-	devOld := agyCredential("dev-old", "dev@example.com")
-	rotated := agyCredential("devr-1", "dev@example.com")
-	canonicalPath, err := rig.credentials.ActiveCredentialPath(agyName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if onDisk, err := os.ReadFile(canonicalPath); err != nil || !bytes.Equal(onDisk, devOld) {
-		t.Fatalf("canonical file %s = %s, %v; want dev's login there", canonicalPath, onDisk, err)
-	}
-	binary := agyAccountProbeThatRefreshes(t, canonicalPath, rotated)
-	rig.manager.deps.ProviderBinary = func(string) string { return binary }
-	rig.quota.answerQuota(refuseBearer("ya29.dev-old", nil))
-
-	err = rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
-	if err == nil || !strings.Contains(err.Error(), agyRetrySentence) {
-		t.Fatalf("reading across agy's refresh = %v, want the retryable answer", err)
-	}
-	rig.wantQuotaBearers(t, "ya29.dev-old")
-	rig.canonicalIs(t, rotated)
-	rig.recorded(t, devOld)
-	if got := rig.slot(t, rig.devID); got != string(devOld) {
-		t.Fatalf("dev's slot = %s, want it unchanged", got)
-	}
-	if len(*rig.published) != 0 {
-		t.Fatalf("published readings = %+v, want none", *rig.published)
-	}
-
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
-		t.Fatalf("the next reading = %v, want it to land", err)
-	}
-	rig.wantQuotaBearers(t, "ya29.devr-1")
-	if selection := rig.manager.Selection(agyName); selection.AccountID != rig.devID {
-		t.Fatalf("selection = %+v, want dev kept", selection)
-	}
-	rig.recorded(t, rotated)
-	if got := rig.slot(t, rig.devID); got != string(rotated) {
-		t.Fatalf("dev's slot = %s, want the rotated login", got)
-	}
-	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
-		t.Fatalf("published readings = %+v, want dev's one", *rig.published)
-	}
-}
-
 // foreignAgySlotRig selects dev beside carol, whose slot holds bob's login
 // (an older build's result), and dave.
 func foreignAgySlotRig(t *testing.T) (rig agyReadingRig, foreign []byte) {
@@ -478,10 +326,9 @@ func foreignAgySlotRig(t *testing.T) (rig agyReadingRig, foreign []byte) {
 }
 
 // A saved Antigravity slot whose credential carries another email than its
-// account's is never read or activated: its reading is refused before the
-// quota endpoint is asked, a switch to it is refused unwritten, auto-switch
-// sees an account that needs a sign-in, and removal passes over it.
-func TestAnAgySlotHoldingAnotherAccountsLoginIsNeverReadOrActivated(t *testing.T) {
+// account's is never activated: a switch to it is refused unwritten,
+// auto-switch sees an account that needs a sign-in, and removal passes over it.
+func TestAnAgySlotHoldingAnotherAccountsLoginIsNeverActivated(t *testing.T) {
 	agyName := string(provider.Agy)
 	devOld := agyCredential("dev-old", "dev@example.com")
 	wantMismatch := func(t *testing.T, what string, err error) {
@@ -503,15 +350,6 @@ func TestAnAgySlotHoldingAnotherAccountsLoginIsNeverReadOrActivated(t *testing.T
 		}
 		rig.wantQuotaBearers(t)
 	}
-	t.Run("reading", func(t *testing.T) {
-		rig, foreign := foreignAgySlotRig(t)
-		err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "carol")
-		wantMismatch(t, "reading", err)
-		untouched(t, rig, foreign)
-		if len(*rig.published) != 0 {
-			t.Fatalf("published readings = %+v, want none", *rig.published)
-		}
-	})
 	t.Run("switch", func(t *testing.T) {
 		rig, foreign := foreignAgySlotRig(t)
 		_, err := rig.manager.SwitchProviderAccount(agyName, "carol")
@@ -541,77 +379,139 @@ func TestAnAgySlotHoldingAnotherAccountsLoginIsNeverReadOrActivated(t *testing.T
 	})
 }
 
-// A lookup of Google's userinfo that fails, for a login whose credential
-// carries no email, identified nothing. Reconciliation fails with that
-// failure for a reading and a send alike, and keeps no verdict: once the
-// lookup answers, the next reading identifies the login and lands.
-func TestAFailedLookupOfANamelessAgyLoginIsAnErrorNotAVerdict(t *testing.T) {
-	rig := newAgyReadingRig(t)
+// When `agy -p /usage` refreshes an access token (keeping the same refresh
+// token), both selected (canonical home) and inactive (isolated home) probes
+// save the refreshed credential into the account's slot without advancing
+// Generation or touching the other account's credential.
+func TestRefreshProviderAccountUsageAdoptsRefreshedAgyCredential(t *testing.T) {
+	rig := newAgyReadingRig(t, provideraccounts.Account{ID: "bob", Email: "bob@example.com"})
 	agyName := string(provider.Agy)
-	nameless := agyCredential("nameless", "")
-	rig.canonical(t, nameless)
-	rig.quota.answerUserinfo(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("network is unreachable")
-	})
+	devRefreshed := agyCredential("dev-refreshed", "dev@example.com")
+	bobRefreshed := agyCredential("bob-refreshed", "bob@example.com")
 
-	err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
-	if code := publicCode(err); code == "account_login_unresolved" || err == nil ||
-		!strings.Contains(err.Error(), "look up the Google account of the Antigravity login") || !strings.Contains(err.Error(), "network is unreachable") {
-		t.Fatalf("reading = %v (code %q), want the failed lookup named", err, code)
-	}
-	err = rig.manager.ReconcileBeforeSend(agyName)
-	if code := publicCode(err); code == "account_login_unresolved" || err == nil || !strings.Contains(err.Error(), "network is unreachable") {
-		t.Fatalf("send = %v (code %q), want the failed lookup named", err, code)
-	}
-	rig.wantQuotaBearers(t)
-	if len(*rig.published) != 0 {
-		t.Fatalf("published readings = %+v, want none", *rig.published)
-	}
+	genBefore := rig.manager.store.Generation(agyName)
+	handshakeDir := t.TempDir()
+	started := filepath.Join(handshakeDir, "started")
+	proceed := filepath.Join(handshakeDir, "proceed")
 
-	rig.quota.answerUserinfo(func(*http.Request) (*http.Response, error) {
-		return agyAnswer(http.StatusOK, `{"email":"dev@example.com"}`), nil
-	})
-	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID); err != nil {
-		t.Fatalf("reading once the lookup answers = %v, want it to land", err)
-	}
-	rig.wantQuotaBearers(t, "ya29.nameless")
-	rig.recorded(t, nameless)
-	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
-		t.Fatalf("published readings = %+v, want dev's one", *rig.published)
-	}
-}
-
-// A lookup that never answers ends at its own bound, under the reconcile
-// lock, as a failed lookup: the reading answers with it.
-func TestAnAgyLookupThatNeverAnswersEndsAtItsBound(t *testing.T) {
-	bound := agyIdentifyTimeout
-	agyIdentifyTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { agyIdentifyTimeout = bound })
-	rig := newAgyReadingRig(t)
-	agyName := string(provider.Agy)
-	rig.canonical(t, agyCredential("nameless", ""))
-	released := make(chan struct{})
-	t.Cleanup(func() { close(released) })
-	rig.quota.answerUserinfo(func(req *http.Request) (*http.Response, error) {
-		select {
-		case <-req.Context().Done():
-			return nil, req.Context().Err()
-		case <-released:
-			return nil, errors.New("test ended")
-		}
-	})
+	selectedBin := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-refresh-selected"), `#!/bin/bash
+if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
+  : > '`+started+`'
+  while [ ! -f '`+proceed+`' ]; do sleep 0.01; done
+  printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75}]}]}}}\n'
+  exit 0
+fi
+`+agyAccountProbeLoop)
+	rig.manager.deps.ProviderBinary = func(string) string { return selectedBin }
 
 	done := make(chan error, 1)
 	go func() {
 		done <- rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
 	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "look up the Google account of the Antigravity login") {
-			t.Fatalf("reading = %v, want the lookup ended at its bound", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the lookup ran past its bound")
+	waitMarkerFile(t, started)
+	// Simulate the CLI refreshing its canonical credential (in Keychain on
+	// macOS or credential file on Linux) while `agy -p /usage` is running.
+	rig.canonical(t, devRefreshed)
+	if err := os.WriteFile(proceed, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	rig.wantQuotaBearers(t)
+	if err := <-done; err != nil {
+		t.Fatalf("selected RefreshProviderAccountUsageContext = %v", err)
+	}
+	if len(*rig.published) != 1 || (*rig.published)[0].AccountID != rig.devID {
+		t.Fatalf("published = %+v, want 1 snapshot for dev", *rig.published)
+	}
+	if got := rig.slot(t, rig.devID); got != string(devRefreshed) {
+		t.Fatalf("dev slot = %s, want refreshed credential", got)
+	}
+	rig.recorded(t, devRefreshed)
+	if genAfter := rig.manager.store.Generation(agyName); genAfter != genBefore {
+		t.Fatalf("selected refresh advanced Generation %d -> %d", genBefore, genAfter)
+	}
+
+	inactiveBin := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-refresh-inactive"), `#!/bin/bash
+if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
+  printf '%s' '`+string(bobRefreshed)+`' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+  printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.5}]}]}}}\n'
+  exit 0
+fi
+`+agyAccountProbeLoop)
+	rig.manager.deps.ProviderBinary = func(string) string { return inactiveBin }
+
+	if err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "bob"); err != nil {
+		t.Fatalf("inactive RefreshProviderAccountUsageContext = %v", err)
+	}
+	if len(*rig.published) != 2 || (*rig.published)[1].AccountID != "bob" {
+		t.Fatalf("published = %+v, want 2 snapshots ending with bob", *rig.published)
+	}
+	if got := rig.slot(t, "bob"); got != string(bobRefreshed) {
+		t.Fatalf("bob slot = %s, want refreshed credential", got)
+	}
+	rig.canonicalIs(t, devRefreshed)
+	rig.recorded(t, devRefreshed)
+}
+
+// When `agy -p /usage` asks to sign in, RefreshProviderAccountUsageContext maps
+// ErrAuthRequired to a needs-login error and publishes no snapshot.
+func TestRefreshProviderAccountUsageMapsAgyAuthRequiredToNeedsLogin(t *testing.T) {
+	rig := newAgyReadingRig(t)
+	agyName := string(provider.Agy)
+	unauthBin := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-unauth"), `#!/bin/bash
+if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
+  printf 'Authentication required. Please visit the URL to log in:\n' >&2
+  sleep 30
+  exit 1
+fi
+`+agyAccountProbeLoop)
+	rig.manager.deps.ProviderBinary = func(string) string { return unauthBin }
+
+	err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
+	if !IsNeedsLogin(err) {
+		t.Fatalf("RefreshProviderAccountUsageContext = %v, want IsNeedsLogin", err)
+	}
+	if len(*rig.published) != 0 {
+		t.Fatalf("published snapshots = %+v, want none on auth required", *rig.published)
+	}
+}
+
+// A foreign saved slot or an unresolved outside login is refused on
+// RefreshProviderAccountUsageContext before `agy -p /usage` is ever started.
+func TestRefreshProviderAccountUsageRefusesForeignSlotAndUnresolvedAgyWithoutProbing(t *testing.T) {
+	agyName := string(provider.Agy)
+	noUsageBin := func(t *testing.T) string {
+		t.Helper()
+		return mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-no-usage"), `#!/bin/bash
+if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
+  printf 'unexpected usage probe\n' >&2
+  exit 99
+fi
+`+agyAccountProbeLoop)
+	}
+
+	t.Run("foreign slot", func(t *testing.T) {
+		rig, _ := foreignAgySlotRig(t)
+		rig.manager.deps.ProviderBinary = func(string) string { return noUsageBin(t) }
+		err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, "carol")
+		code, _, _ := errorsx.PublicDetails(err)
+		if code != "account_login_mismatch" {
+			t.Fatalf("RefreshProviderAccountUsageContext(foreign) = %v (code %q), want account_login_mismatch", err, code)
+		}
+		if len(*rig.published) != 0 {
+			t.Fatalf("published = %+v, want none", *rig.published)
+		}
+	})
+
+	t.Run("unresolved outside login", func(t *testing.T) {
+		rig := newAgyReadingRig(t)
+		rig.manager.deps.ProviderBinary = func(string) string { return noUsageBin(t) }
+		rig.canonical(t, agyCredential("nameless", ""))
+		err := rig.manager.RefreshProviderAccountUsageContext(context.Background(), agyName, rig.devID)
+		code, _, _ := errorsx.PublicDetails(err)
+		if code != "account_login_unresolved" {
+			t.Fatalf("RefreshProviderAccountUsageContext(unresolved) = %v (code %q), want account_login_unresolved", err, code)
+		}
+		if len(*rig.published) != 0 {
+			t.Fatalf("published = %+v, want none", *rig.published)
+		}
+	})
 }

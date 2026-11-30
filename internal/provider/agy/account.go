@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -17,18 +15,9 @@ import (
 	"agent-overflow/internal/provider/acp"
 )
 
-const (
-	googleUserInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
-	maxUserInfoBytes  = 64 * 1024
-)
-
 // ErrNoCredentials reports that no usable Antigravity OAuth token was found in
 // the credential bytes.
 var ErrNoCredentials = errors.New("agy: no OAuth credentials found")
-
-// ErrOAuthUnauthorized reports that Google rejected the Antigravity OAuth
-// access token with HTTP 401 or 403.
-var ErrOAuthUnauthorized = errors.New("agy: OAuth access token rejected")
 
 // Credential is the parsed OAuth token record stored by agy 1.5.x in
 // `<appDataDir>/antigravity-oauth-token` or macOS Keychain (`gemini`/`antigravity`).
@@ -115,88 +104,6 @@ func CredentialRefreshTokenFingerprint(data []byte) (string, bool) {
 	}
 	sum := sha256.Sum256([]byte(cred.RefreshToken))
 	return hex.EncodeToString(sum[:]), true
-}
-
-// IdentifyAccount queries Google's OAuth2 userinfo endpoint using the access
-// token in credentialData and projects it into AO's provider.AccountInfo.
-func IdentifyAccount(
-	ctx context.Context,
-	client *http.Client,
-	credentialData []byte,
-) (provider.AccountInfo, error) {
-	return identifyAccountAtURL(ctx, client, googleUserInfoURL, credentialData)
-}
-
-func identifyAccountAtURL(
-	ctx context.Context,
-	client *http.Client,
-	endpoint string,
-	credentialData []byte,
-) (provider.AccountInfo, error) {
-	cred, err := ParseCredential(credentialData)
-	if err != nil {
-		return provider.AccountInfo{}, err
-	}
-	if cred.AccessToken == "" {
-		return provider.AccountInfo{}, ErrNoCredentials
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return provider.AccountInfo{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+cred.AccessToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return provider.AccountInfo{}, fmt.Errorf("agy: fetch Google userinfo: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUserInfoBytes+1))
-	if readErr != nil {
-		return provider.AccountInfo{}, fmt.Errorf("agy: read Google userinfo: %w", readErr)
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return provider.AccountInfo{}, ErrOAuthUnauthorized
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return provider.AccountInfo{}, fmt.Errorf("agy: Google userinfo returned HTTP %d", resp.StatusCode)
-	}
-
-	var userInfo struct {
-		ID    string `json:"id"`
-		Email string `json:"email"`
-		Name  string `json:"name"`
-		HD    string `json:"hd"`
-	}
-	if err := json.Unmarshal(body, &userInfo); err != nil {
-		return provider.AccountInfo{}, fmt.Errorf("agy: decode Google userinfo: %w", err)
-	}
-
-	tokenSource := "oauth-personal"
-	orgID := strings.TrimSpace(userInfo.ID)
-	orgName := ""
-	if hd := strings.TrimSpace(userInfo.HD); hd != "" {
-		tokenSource = "oauth-business"
-		orgName = hd
-	}
-	email := strings.TrimSpace(userInfo.Email)
-	if email == "" {
-		email = cred.Email
-	}
-	return provider.AccountInfo{
-		Email:           email,
-		DisplayName:     strings.TrimSpace(userInfo.Name),
-		OrgID:           orgID,
-		OrgName:         orgName,
-		OrgNameReported: true,
-		TokenSource:     tokenSource,
-		APIProvider:     "google",
-	}, nil
 }
 
 // ProbeConfig configures a zero-token Antigravity ACP account/tier probe.

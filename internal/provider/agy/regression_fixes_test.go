@@ -4,12 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider/acp"
 )
@@ -103,32 +100,6 @@ func TestDetectCompactionCheckpointStepType23(t *testing.T) {
 	nextIdx, ev := flavor.DetectCompaction(context.Background(), sessionID, cursor)
 	if nextIdx != 42 || ev == nil || ev.ItemID != "agy-compact-42" {
 		t.Fatalf("DetectCompaction = (%d, %+v), want (42, agy-compact-42)", nextIdx, ev)
-	}
-}
-
-func TestQuotaHTTP403FallsBackWithoutUnauthorized(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1internal:retrieveUserQuotaSummary" {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		if r.URL.Path == "/v1internal:fetchAvailableModels" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"models":{"gemini-4-neon":{"modelProvider":"MODEL_PROVIDER_GOOGLE","quotaInfo":{"remainingFraction":0.75}}}}`))
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	cred := []byte(`{"access_token":"tok-123"}`)
-	snap, err := probeRateLimitsAtEndpoints(context.Background(), srv.Client(), []string{srv.URL}, cred, time.Now())
-	if err != nil {
-		t.Fatalf("probeRateLimitsAtEndpoints returned error on 403 fallback: %v", err)
-	}
-	if len(snap.Limits) == 0 {
-		t.Fatal("expected fallback limits from fetchAvailableModels after 403")
 	}
 }
 

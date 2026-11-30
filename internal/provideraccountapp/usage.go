@@ -1,6 +1,7 @@
 package provideraccountapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
 )
@@ -15,13 +17,15 @@ import (
 // RefreshProviderAccountUsage probes one saved account without changing the
 // provider-wide selection.
 //
-// An inactive Codex account is probed from a short-lived home seeded with only
-// its credential; a rotation there reaches the canonical home only after
-// selection and fingerprint validation. Claude never uses a temporary home
-// here: the selected account is probed in the canonical home (the only place
-// its single-use rotation may happen — see probeSelectedClaudeRateLimits) and
-// an inactive one is read over HTTP without refreshing at all — see
-// probeInactiveClaudeRateLimits.
+// An inactive Codex or Antigravity account is probed from a short-lived home
+// seeded with only its credential; a Codex rotation reaches the canonical home
+// only after selection and fingerprint validation. The selected Antigravity
+// account runs `agy -p /usage --output-format json` in the canonical home so
+// both Keychain and file-store logins work natively. Claude never uses a
+// temporary home here: the selected account is probed in the canonical home
+// (the only place its single-use rotation may happen, see
+// probeSelectedClaudeRateLimits) and an inactive one is read over HTTP without
+// refreshing at all (see probeInactiveClaudeRateLimits).
 //
 // This manual path deliberately bypasses the usage gate's cooldown — a user
 // demand should not silently coalesce away. Server-imposed 429 backoffs are
@@ -82,9 +86,6 @@ func (m *Manager) usageTransaction(
 		return admitErr
 	}
 	defer endWork()
-	if providerName == string(provider.Agy) {
-		return m.refreshAgyAccountUsage(ctx, accountID, backoffHold)
-	}
 	refreshMu := m.reconcileMutex(providerName)
 	if err := m.lockForUsage(ctx, refreshMu, providerName, accountID, spend); err != nil {
 		return err
@@ -162,12 +163,14 @@ func (m *Manager) usageTransaction(
 			}
 		}
 	}()
-	// Only Codex probes from a temporary home now: its app-server has to run
-	// to answer at all, so it needs a home to run in, and its rotation is
-	// captured out of that home below. Claude reads its usage over HTTP from
-	// the credential bytes directly — selected or not, no home, no CLI.
+	// Codex always probes from a temporary home (its app-server has to run
+	// to answer, and its rotation is captured out of that home below). An
+	// inactive Antigravity account also runs `agy -p /usage` in a temporary
+	// home seeded with its saved credential so it never touches the canonical
+	// store; the selected Antigravity account runs on the canonical home so
+	// Keychain and file-store logins both work natively.
 	var ephemeral *provideraccounts.EphemeralHome
-	if providerName == string(provider.Codex) {
+	if providerName == string(provider.Codex) || (providerName == string(provider.Agy) && !isSelected) {
 		ephemeral, err = m.credentials.NewEphemeralHomeWithCredential(
 			providerName,
 			credential.Bytes(),
@@ -302,6 +305,53 @@ func (m *Manager) usageTransaction(
 		// windows still named.
 		if codexErr != nil && !landing.Rotated || probeErr != nil && !landing.Rotated && !creditsRead {
 			return probeErr
+		}
+	case string(provider.Agy):
+		probeRan = true
+		homeSource := m.AgyCanonicalHome
+		if !isSelected {
+			isolated, isoErr := agy.IsolatedHome(ephemeral.Path)
+			if isoErr != nil {
+				return isoErr
+			}
+			homeSource = isolated.Source()
+		}
+		snapshot, probeErr = agy.ProbeUsage(ctx, agy.UsageProbeConfig{
+			Binary:  m.providerBinaryPath(providerName),
+			WorkDir: providerProbeWorkDir(),
+			Home:    homeSource,
+			Env:     m.ProbeEnv(providerName, nil),
+			Reaper:  m.deps.Reaper,
+		})
+		if isSelected {
+			if after, present, readErr := m.readCanonicalCredentialIfPresent(providerName); readErr == nil && present &&
+				!bytes.Equal(after.Bytes(), credential.Bytes()) &&
+				agyLoginContinues(after.Bytes(), credential.Bytes()) {
+				refresh.refreshed = after
+			}
+		} else {
+			after, readErr := m.credentials.ReadEphemeralCredential(ephemeral)
+			switch {
+			case readErr != nil && !provideraccounts.IsCredentialMissing(readErr):
+				err := fmt.Errorf("read refreshed Antigravity credentials: %w", readErr)
+				defer func() { retErr = errors.Join(retErr, err) }()
+			case readErr == nil &&
+				!bytes.Equal(after.Bytes(), credential.Bytes()) &&
+				agyLoginContinues(after.Bytes(), credential.Bytes()):
+				replaced, replaceErr := m.credentials.ReplaceAccountCredential(providerName, accountID, slotAtStart.Bytes(), after.Bytes())
+				if replaceErr != nil {
+					err := fmt.Errorf("save refreshed Antigravity credentials: %w", replaceErr)
+					defer func() { retErr = errors.Join(retErr, err) }()
+				} else if replaced {
+					refresh.refreshed = after
+				}
+			}
+		}
+		if probeErr != nil {
+			probeErr = mapProviderAccountLoginError(providerName, account, probeErr)
+			if len(refresh.refreshed.Bytes()) == 0 {
+				return probeErr
+			}
 		}
 	}
 
@@ -478,9 +528,9 @@ type providerUsageRefresh struct {
 	// when absent; a selected commit replaces only this.
 	slotAtStart provideraccounts.CredentialSnapshot
 	// refreshed is the credential the probe ended on, empty when nothing
-	// rotated. Only two probes can fill it: the selected Claude account's
-	// canonical refresh, and any Codex probe (its temporary home's
-	// credential). An inactive Claude account never rotates.
+	// rotated. Selected Claude and Antigravity probes can refresh in the
+	// canonical home, and Codex or inactive Antigravity probes can refresh in
+	// their temporary home. An inactive Claude account never rotates.
 	refreshed provideraccounts.CredentialSnapshot
 	// landing is where a Codex probe's rotation went (EphemeralHome.Settle),
 	// already written by the time the commit runs.
@@ -496,13 +546,10 @@ type providerUsageRefresh struct {
 }
 
 // refreshesInCanonicalHome reports that this account's token refresh, if the
-// probe turns out to need one, happens in the canonical home. Only the
-// selected Claude account holds the canonical credential, and it is the only
-// Claude account AO refreshes at all: an inactive one is read-only, because a
-// rotation whose response is lost cannot be recovered from anywhere — see
-// probeInactiveClaudeRateLimits. Claude's single-use rotation is serialized on
-// a lockfile scoped to the config home, so the selected account's refresh must
-// happen there and nowhere else — see probeSelectedClaudeRateLimits.
+// probe turns out to need one, happens in the canonical home. Selected Claude
+// and selected Antigravity accounts run in the canonical home; inactive Claude
+// accounts are read-only, and inactive Antigravity and Codex accounts run in
+// temporary homes.
 func (r providerUsageRefresh) refreshesInCanonicalHome() bool {
 	return r.isSelected && (r.providerName == string(provider.Claude) || r.providerName == string(provider.Agy))
 }
@@ -555,19 +602,10 @@ func (m *Manager) commitProviderUsageRefreshLocked(
 	}
 	// The probed credential is the account's: an inactive account's came from
 	// its own slot, and a selected account's is the canonical credential only
-	// while it is the one AO recorded for the selected account. For Antigravity,
-	// a concurrent in-process OAuth access-token refresh preserves the same
-	// refresh token and generation while advancing the canonical record to
-	// refresh.refreshed, so accept either the probed or refreshed credential
-	// when recorded for the active account. Anything else is another login that
-	// reached the canonical store since, and none of it (slot, fingerprint,
-	// snapshot, reset list) is the account's.
-	refreshedRecorded := refresh.providerName == string(provider.Agy) &&
-		len(refresh.refreshed.Bytes()) > 0 &&
-		m.canonicalRecordedLocked(refresh.providerName, refresh.refreshed.Bytes())
-	if refresh.isSelected &&
-		!m.canonicalRecordedLocked(refresh.providerName, refresh.probed.Bytes()) &&
-		!refreshedRecorded {
+	// while it is the one AO recorded for the selected account. Anything else
+	// is another login that reached the canonical store since, and none of it
+	// (slot, fingerprint, snapshot, reset list) is the account's.
+	if refresh.isSelected && !m.canonicalRecordedLocked(refresh.providerName, refresh.probed.Bytes()) {
 		return commit, credentialsChangedWhileRefreshing(refresh.providerName)
 	}
 	// Past here the credential is the account's. The reading is the

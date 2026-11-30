@@ -547,6 +547,12 @@ func (p *Process) StderrTail() string {
 	return p.stderrTail.Tail()
 }
 
+// StderrTailSnapshot returns the stderr bytes captured so far without waiting
+// for the subprocess or its stderr drain to finish.
+func (p *Process) StderrTailSnapshot() string {
+	return p.stderrTail.Tail()
+}
+
 // stderrDrainWait matches WaitProcessExitErr's reap wait.
 const stderrDrainWait = 100 * time.Millisecond
 

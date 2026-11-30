@@ -110,19 +110,20 @@ func claudeSavedNothing(t *testing.T, manager *Manager, sink *recordingAccountSi
 	}
 }
 
-// agyLoginThenProbe is a mock agy whose `acp --login` prints a Google sign-in
-// link, takes the pasted code, writes credential into the home it was given
-// and exits; every other launch is the account probe.
-func agyLoginThenProbe(t *testing.T, credential []byte) string {
+// agyLoginThenHoldingProbe is a mock agy whose `acp --login` prints a Google
+// sign-in link, takes the pasted code, writes credential into the home it was
+// given and exits; every other launch writes startedMarker and blocks until
+// killed (or past lingerLimit), letting tests cancel or time out during the
+// ACP verification probe.
+func agyLoginThenHoldingProbe(t *testing.T, credential []byte) (binary, startedMarker string) {
 	t.Helper()
 	dir := t.TempDir()
 	token := filepath.Join(dir, "token")
 	if err := os.WriteFile(token, credential, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	probe := agyAccountProbe(t)
-	return mockexec.Write(t, filepath.Join(dir, "mock-agy"), `#!/bin/bash
-args=("$@")
+	startedMarker = filepath.Join(dir, "probe-started")
+	binary = mockexec.Write(t, filepath.Join(dir, "mock-agy"), `#!/bin/bash
 login=0 geminiDir= appDataDir=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -138,25 +139,35 @@ if [ "$login" = 1 ]; then
   cp '`+token+`' "$geminiDir/$appDataDir/antigravity-oauth-token"
   exit 0
 fi
-exec '`+probe+`' "${args[@]}"
+: > '`+startedMarker+`'
+while IFS= read -r _; do :; done
 `)
+	return binary, startedMarker
 }
 
-// Cancel pressed while an Antigravity sign-in asks Google which account it
-// is, driven from Start through the pasted code: the lookup stops at once,
-// nothing of the sign-in is saved, and the panel is idle.
-func TestCancellingAnAgySignInDuringItsLookupSavesNothing(t *testing.T) {
+func waitMarkerFile(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", path)
+		}
+	}
+}
+
+// Cancel pressed while an Antigravity sign-in verifies via `agy acp`, driven
+// from Start through the pasted code: the probe stops at once, nothing of the
+// sign-in is saved, and the panel is idle.
+func TestCancellingAnAgySignInDuringVerificationSavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	rig := newAgyReadingRigAt(t, dir)
 	agyName := string(provider.Agy)
 	before := agyAccountIDs(rig)
 	generation := rig.manager.store.Generation(agyName)
-	lookup := newHeldRequest(func(*http.Request) (*http.Response, error) {
-		return agyAnswer(http.StatusOK, `{"email":"new@example.com","name":"New"}`), nil
-	})
-	rig.quota.answerUserinfo(lookup.RoundTrip)
-	fresh := agyCredential("new-1", "")
-	binary := agyLoginThenProbe(t, fresh)
+	fresh := agyCredential("new-1", "new@example.com")
+	binary, probeStarted := agyLoginThenHoldingProbe(t, fresh)
 	rig.manager.deps.ProviderBinary = func(string) string { return binary }
 
 	started, err := rig.manager.StartProviderLogin(agyName, LoginMethodRemote)
@@ -169,14 +180,15 @@ func TestCancellingAnAgySignInDuringItsLookupSavesNothing(t *testing.T) {
 	if _, err := rig.manager.SubmitProviderLoginCode(agyName, "code-1"); err != nil {
 		t.Fatal(err)
 	}
-	lookup.waitEntered(t)
+	waitMarkerFile(t, probeStarted)
 	if phase := rig.manager.ProviderLoginState(agyName).Phase; phase != LoginPhaseVerifying {
-		t.Fatalf("sign-in phase during the lookup = %q, want verifying", phase)
+		t.Fatalf("sign-in phase during verification = %q, want verifying", phase)
 	}
+	cancelledAt := time.Now()
 	state := rig.manager.CancelProviderLogin(agyName)
 
-	if !lookup.reachedByTheEnd() {
-		t.Fatal("the Google lookup ran on after Cancel")
+	if waited := time.Since(cancelledAt); waited >= lingerLimit/2 {
+		t.Fatalf("Cancel waited %s for the probe, want the probe stopped", waited)
 	}
 	if state.Phase != LoginPhaseIdle || rig.manager.ProviderLoginState(agyName).Phase != LoginPhaseIdle {
 		t.Fatalf("sign-in state after Cancel = %+v, want idle", rig.manager.ProviderLoginState(agyName))
@@ -195,23 +207,22 @@ func TestCancellingAnAgySignInDuringItsLookupSavesNothing(t *testing.T) {
 	}
 }
 
-// A sign-in whose time ran out while Google's lookup was waiting reads as a
-// sign-in that ran out of time, not as a failed lookup.
+// A sign-in whose time ran out while the `agy acp` verification probe was
+// waiting reads as a sign-in that ran out of time.
 //
 // The sign-in's context in the app has a deadline; here it is ended with the
 // deadline's cause at a chosen moment, so the test does not race a clock.
 func TestAnAgySignInThatRunsOutOfTimeWhileVerifyingSaysSo(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
-	lookup := newHeldRequest(func(*http.Request) (*http.Response, error) {
-		return agyAnswer(http.StatusOK, `{"email":"new@example.com","name":"New"}`), nil
-	})
-	rig.quota.answerUserinfo(lookup.RoundTrip)
+	fresh := agyCredential("new-1", "new@example.com")
+	binary, probeStarted := agyLoginThenHoldingProbe(t, fresh)
+	rig.manager.deps.ProviderBinary = func(string) string { return binary }
 
 	ctx, end := context.WithCancelCause(context.Background())
 	defer end(nil)
-	adoption := startAdoption(ctx, t, rig.manager, completedAgyLogin(t, rig, agyCredential("new-1", "")), func() { end(context.Canceled) })
-	lookup.waitEntered(t)
+	adoption := startAdoption(ctx, t, rig.manager, completedAgyLogin(t, rig, fresh), func() { end(context.Canceled) })
+	waitMarkerFile(t, probeStarted)
 	end(context.DeadlineExceeded)
 
 	if err := adoption.wait(t); !errors.Is(err, context.DeadlineExceeded) {

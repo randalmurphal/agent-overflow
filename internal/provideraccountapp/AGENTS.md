@@ -77,22 +77,17 @@ alive. Rate-limit persistence and emission enter through narrow
   observed login, named or not, only while nothing the login carries
   contradicts it (`blankEmailAccountTakes`, also session attribution's
   rule). An email several saved accounts share, with no organization named,
-  is nobody's for certain. An Antigravity login is named by Google's
-  userinfo, under the ACP probe's bound (`agyIdentifyTimeout`), or by the
-  email its credential carries; a failed lookup of a credential that
-  carries none identified nothing, so reconciliation fails with it and the
-  next one asks again, and a sign-in fails unsaved
-  (`agySignInUnidentifiedError`).
+  is nobody's for certain. An Antigravity login is named locally by the
+  email its credential carries (`id_token_email`) without sending its OAuth
+  token over HTTP.
 - A usage reading of any managed provider, or a Codex spend, of the selected
   account whose canonical credential is not the recorded one reconciles
   first (`reconciledUsageStart`), under the lock it already holds, and runs
   on exactly the credential reconciliation accepted: an account no longer
-  selected is read from its slot, and a spend of it is refused unsent. An
-  Antigravity reading releases the lock before its quota request; after a
-  refused one, the canonical credential is the account's refreshed login
-  only with the same refresh token (`agyLoginContinues`), and anything else
-  fails the reading with a retryable answer for the next reading to
-  reconcile. The commit
+  selected is read from its slot, and a spend of it is refused unsent.
+  Antigravity reads usage through `agy -p /usage --output-format json` (on
+  the canonical home when selected, or an isolated temporary home when
+  inactive) without sending OAuth tokens over HTTP. The commit
   lands a selected reading's slot write and record only for the recorded
   credential (`commitProviderUsageRefreshLocked`). A Codex rotation is
   placed only by the credential store's settle, live and at boot; the commit
