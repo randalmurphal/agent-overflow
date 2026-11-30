@@ -22,6 +22,9 @@ import (
 func TestThreadMCPHandshakeListsEveryToolAndTheGuide(t *testing.T) {
 	t.Parallel()
 	app, _, _ := newMCPTestApp(t)
+	if _, err := app.settings.Update(map[string]any{"assistantsEnabled": true}); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
 	thread, token := remoteMCPThread(t, app, string(provider.Claude))
 	endpoint := threadMCPEndpoint(t, app, thread, token)
