@@ -25,20 +25,20 @@ const RAIL_KINDS = new Set(['tool_call', 'tool_completion', 'terminal_interactio
  * request: a fixed answer, or one read off the request (its page shape or
  * members request).
  */
-export type AgentMessageRuleOf = (request: Record<string, unknown>) => boolean;
+export type MembersOnSightOf = (request: Record<string, unknown>) => boolean;
 
 function railRow(row: Item): boolean {
   return RAIL_KINDS.has(row.kind) && row.payloadKind !== 'proposed_plan';
 }
 
 /** Maximal runs of `rows` under one rule. */
-export function classifyRuns(rows: readonly Item[], agentMessageMembers: boolean): Item[][] {
+export function classifyRuns(rows: readonly Item[], membersOnSight: boolean): Item[][] {
   const runs: Item[][] = [];
   let open: Item[] | null = null;
   for (const row of rows) {
-    const agent = isAgentMessageItem(row);
-    const member = railRow(row) || (agentMessageMembers && agent);
-    const absorbed = row.kind === 'notification' || (!agentMessageMembers && agent);
+    const ruled = row.kind === 'notification' || isAgentMessageItem(row);
+    const member = railRow(row) || (membersOnSight && ruled);
+    const absorbed = !membersOnSight && ruled;
     if (member || (open !== null && absorbed)) {
       if (open === null) {
         open = [];
@@ -92,15 +92,15 @@ export interface ClassifyingBackend {
 /**
  * Serve `history()` (the thread's whole top-level history, in timeline
  * order) through the pane's page and members calls, classified by
- * `agentMessageMembers`.
+ * `membersOnSight`.
  */
 export function serveClassifiedHistory(
   history: () => readonly Item[],
-  agentMessageMembers: boolean | AgentMessageRuleOf,
+  membersOnSight: boolean | MembersOnSightOf,
 ): ClassifyingBackend {
-  const ruleOf: AgentMessageRuleOf = typeof agentMessageMembers === 'function'
-    ? agentMessageMembers
-    : () => agentMessageMembers;
+  const ruleOf: MembersOnSightOf = typeof membersOnSight === 'function'
+    ? membersOnSight
+    : () => membersOnSight;
   const page = (options: Record<string, unknown>) => {
     const rows = [...history()];
     const runs = classifyRuns(rows, ruleOf(options)).map(run => stubFor(run, 0, run.length - 1));
@@ -131,8 +131,8 @@ export function serveClassifiedHistory(
  * A members call's answer: a stub refresh (`limit: 0`) or the members
  * before the loaded span, refused as stale like the store's.
  */
-function refreshStub(rows: readonly Item[], agentMessageMembers: boolean, req: Record<string, unknown>) {
-  const runs = classifyRuns(rows, agentMessageMembers);
+function refreshStub(rows: readonly Item[], membersOnSight: boolean, req: Record<string, unknown>) {
+  const runs = classifyRuns(rows, membersOnSight);
   const run = runs.find(candidate => candidate[0].id === req.runFirstItemId);
   if (!run) throw staleError(`activity run ${String(req.runFirstItemId)} no longer starts there`);
   const ids = run.map(row => row.id);
@@ -173,7 +173,7 @@ export interface WindowedBackend extends ClassifyingBackend {
  */
 export function serveWindowedHistory(
   history: WindowedHistory,
-  agentMessageMembers: AgentMessageRuleOf,
+  membersOnSight: MembersOnSightOf,
 ): WindowedBackend {
   const selectionOf = (request: Record<string, unknown>) =>
     (request.selection ?? {}) as { scopeRootId?: string; digestItemId?: string };
@@ -182,7 +182,7 @@ export function serveWindowedHistory(
     const rows = rowsOf(options);
     const windowRows = Number(options.runWindowRows) || 30;
     const unshipped = new Set<string>();
-    const stubs = classifyRuns(rows, agentMessageMembers(options)).map(run => {
+    const stubs = classifyRuns(rows, membersOnSight(options)).map(run => {
       const loadedFirst = Math.max(0, run.length - windowRows);
       for (const row of run.slice(0, loadedFirst)) unshipped.add(row.id);
       return stubFor(run, loadedFirst, run.length - 1);
@@ -227,7 +227,7 @@ export function serveWindowedHistory(
   const pages = vi.fn(async (_threadId: string, _anchor: string, _budget: number, options: Record<string, unknown>) =>
     page(options ?? {}));
   const members = vi.fn(async (_threadId: string, req: Record<string, unknown>) =>
-    refreshStub(rowsOf(req), agentMessageMembers(req), req));
+    refreshStub(rowsOf(req), membersOnSight(req), req));
   setBindingMock('SyncThreadWindow', syncs);
   setBindingMock('ListThreadSliceAround', pages);
   setBindingMock('ListActivityRunMembers', members);

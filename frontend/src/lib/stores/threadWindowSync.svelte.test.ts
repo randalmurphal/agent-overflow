@@ -35,8 +35,8 @@ import {
 import type { HeldWindow, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { windowDigest } from './threadWindowDigest';
 import { TransportError } from '../transport/wsClient';
-import { AGENT_MESSAGES_ABSORBED_RULE, AGENT_MESSAGE_MEMBERS_RULE } from '../utils/activityRunSpans';
-import { AGENT_MESSAGE_RUN_MEMBERS_CAPABILITY } from './activityRunRule';
+import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
+import { RUN_MEMBERS_ON_SIGHT_CAPABILITY } from './activityRunRule';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 
 installFakeIndexedDB();
@@ -141,7 +141,7 @@ function replicaBody(items: Item[], epoch: number, rev: number) {
     },
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: AGENT_MESSAGES_ABSORBED_RULE,
+    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
     runs: [],
   };
 }
@@ -205,7 +205,7 @@ describe('cold-open window sync', () => {
 
   it('does not paint a replica window read under the other activity-run rule', async () => {
     // No hello: the thread's backend groups by the absorbed rule.
-    await putReplicaWindow(THREAD_ID, { ...replicaBody([row('i0')], 3, 11), activityRunRule: AGENT_MESSAGE_MEMBERS_RULE });
+    await putReplicaWindow(THREAD_ID, { ...replicaBody([row('i0')], 3, 11), activityRunRule: MEMBERS_ON_SIGHT_RULE });
     const pane = createThreadPane();
     const staged: string[][] = [];
     const requests = installSync(() => {
@@ -228,9 +228,9 @@ describe('cold-open window sync', () => {
     installSync((_request, id) => ({ page: page(id === THREAD_ID ? [row('i0'), row('i1')] : []) }));
     await pane.switchThread(thread);
     await pane.switchThread(makeThread({ id: 'away' }));
-    expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(AGENT_MESSAGES_ABSORBED_RULE);
+    expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(ABSORBED_AFTER_MEMBER_RULE);
 
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: [AGENT_MESSAGE_RUN_MEMBERS_CAPABILITY],
+    __setTransportHelloForTest({ protocolVersion: 1, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: '', bundleVersion: '', minShellBuild: 0 });
     try {

@@ -7,13 +7,13 @@ import {
 import type { ActivityRunNode, TimelineNode } from './subagentGrouping';
 import type { Item } from '../../lib/types/models';
 import { makeItem } from '../../test/helpers/chat';
-import { AGENT_MESSAGE_MEMBERS_RULE, type ActivityRunRule } from './activityRunSpans';
+import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE, type ActivityRunRule } from './activityRunSpans';
 
 // The real per-pane registry, not a stand-in: identity migration is the
 // subtlest part of this pass, and a fake would only prove the fake works.
 function identity(): ThreadActivityRuns {
   return createThreadActivityRuns({
-    activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+    activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     defaultCollapsed: () => false,
     windowRows: () => 30,
     windowVerified: () => true,
@@ -142,7 +142,7 @@ function project(
   const live = new Map((options.live ?? []).map((item) => [item.id, item]));
   return groupActivityRuns(nodes, {
     identity: options.identity ?? identity(),
-    rule: options.rule ?? AGENT_MESSAGE_MEMBERS_RULE,
+    rule: options.rule ?? MEMBERS_ON_SIGHT_RULE,
     getItem: (id) => live.get(id),
     withheld: options.withheld ?? [],
     windowReachesTail: options.windowReachesTail ?? true,
@@ -174,65 +174,75 @@ describe('run boundaries', () => {
     expect(project(input)).toBe(input);
   });
 
-  // Notification bells are ABSORBED, not run-breaking: they land at the
-  // current write head (a Monitor ping, a background launch), which during a
-  // turn is inside the live run — and breaking there cut the run the reader
-  // was following on every ping, minting a fresh tail id and remounting its
+  // A notification is a run member wherever it lands. Mid-turn it lands at
+  // the current write head (a Monitor event, a background launch), which is
+  // inside the live run: breaking there cut the run the reader was
+  // following on every event, minting a fresh tail id and remounting its
   // rows from a one-row clip (the 2026-08-22 fade-flap defect).
-  describe('notification absorption', () => {
+  describe('notifications are run members', () => {
+    const bell = (id: string, overrides: Partial<Item> = {}) => leaf({ id, kind: 'notification', ...overrides });
+
     it('a bell between rail rows joins the run, id intact', () => {
       const reg = identity();
       const before = project([tool('t1', 'Bash'), tool('t2', 'Bash')], { identity: reg });
       const runId = run(before, 0).runId;
 
-      const after = project(
-        [tool('t1', 'Bash'), leaf({ id: 'bell', kind: 'notification' }), tool('t2', 'Bash')],
-        { identity: reg },
-      );
+      const after = project([tool('t1', 'Bash'), bell('bell'), tool('t2', 'Bash')], { identity: reg });
 
       expect(after.map((n) => n.kind)).toEqual(['activity_run']);
       expect(run(after, 0).runId).toBe(runId);
       expect(run(after, 0).memberItemIds).toEqual(['t1', 'bell', 't2']);
     });
 
-    it('a trailing bell stays absorbed — the live-tail case', () => {
-      const nodes = project([
-        tool('t1', 'Bash'),
-        leaf({ id: 'bell', kind: 'notification' }),
-      ]);
+    it('a trailing bell stays in the run, the live-tail case', () => {
+      const nodes = project([tool('t1', 'Bash'), bell('bell')]);
 
       expect(nodes.map((n) => n.kind)).toEqual(['activity_run']);
       expect(run(nodes, 0).children).toHaveLength(2);
     });
 
-    it('a bell with no open run stays standalone', () => {
+    it('a bell after prose opens the run the rows after it continue', () => {
+      const nodes = project([prose('p1'), bell('bell'), tool('t1', 'Bash')]);
+
+      expect(nodes.map((n) => n.kind)).toEqual(['leaf', 'activity_run']);
+      expect(run(nodes, 1).memberItemIds).toEqual(['bell', 't1']);
+    });
+
+    // An idle session's Monitor event: the wake notice lands after the last
+    // reply and the woken turn's reply follows it.
+    it('a bell with prose on both sides is a run of one', () => {
       const nodes = project([
         prose('p1'),
-        leaf({ id: 'bell', kind: 'notification' }),
-        tool('t1', 'Bash'),
+        bell('wake', { toolName: 'background_wake' }),
+        prose('p2'),
+        bell('wake-2', { toolName: 'background_wake' }),
+        prose('p3'),
       ]);
 
-      expect(nodes.map((n) => n.kind)).toEqual(['leaf', 'leaf', 'activity_run']);
+      expect(nodes.map((n) => n.kind)).toEqual(['leaf', 'activity_run', 'leaf', 'activity_run', 'leaf']);
+      expect(run(nodes, 1).memberItemIds).toEqual(['wake']);
+      expect(run(nodes, 3).memberItemIds).toEqual(['wake-2']);
+    });
+
+    it('a bell opening the window, and one after the person\'s message, each open a run', () => {
+      const person = leaf({ id: 'u1', kind: 'user_text', role: 'user', meta: '{}' });
+      const nodes = project([bell('first'), person, bell('second')]);
+
+      expect(nodes.map((n) => n.kind)).toEqual(['activity_run', 'leaf', 'activity_run']);
     });
 
     it('a withheld bell keeps the tail run live', () => {
-      const nodes = project([tool('t1', 'Bash')], {
-        withheld: [leaf({ id: 'bell', kind: 'notification' })],
-      });
+      const nodes = project([tool('t1', 'Bash')], { withheld: [bell('bell')] });
 
       expect(run(nodes, 0).live).toBe(true);
     });
 
     // The abandoned-blocks record lands right after the rows Claude
-    // discarded. After discarded thinking it joins that run like any bell
-    // and the retry continues it; after discarded prose it stands alone.
-    it('the abandoned-blocks record joins the run of the rows it follows', () => {
-      const record = (id: string) => leaf({ id, kind: 'notification', toolName: 'abandoned_blocks' });
-      const afterThinking = project([
-        leaf({ id: 'k1', kind: 'thinking' }),
-        record('rec'),
-        tool('t1', 'Bash'),
-      ]);
+    // discarded. After discarded thinking it joins that run and the retry
+    // continues it; after discarded prose it opens the retry's run.
+    it('the abandoned-blocks record is a member after thinking and after prose', () => {
+      const record = (id: string) => bell(id, { toolName: 'abandoned_blocks' });
+      const afterThinking = project([leaf({ id: 'k1', kind: 'thinking' }), record('rec'), tool('t1', 'Bash')]);
       expect(afterThinking.map((n) => n.kind)).toEqual(['activity_run']);
       expect(run(afterThinking, 0).memberItemIds).toEqual(['k1', 'rec', 't1']);
 
@@ -242,7 +252,33 @@ describe('run boundaries', () => {
         record('rec'),
         tool('t1', 'Bash'),
       ]);
-      expect(afterProse.map((n) => n.kind)).toEqual(['activity_run', 'leaf', 'leaf', 'activity_run']);
+      expect(afterProse.map((n) => n.kind)).toEqual(['activity_run', 'leaf', 'activity_run']);
+      expect(run(afterProse, 2).memberItemIds).toEqual(['rec', 't1']);
+    });
+
+    // A backend without the member capability classifies its history by
+    // the v0.0.19 rule, so the pane groups that thread the same way.
+    describe('under the absorbed rule', () => {
+      const absorbed = { rule: ABSORBED_AFTER_MEMBER_RULE };
+
+      it('a bell joins only the run it follows', () => {
+        const nodes = project([tool('t1', 'Bash'), bell('bell'), tool('t2', 'Bash')], absorbed);
+
+        expect(nodes.map((n) => n.kind)).toEqual(['activity_run']);
+        expect(run(nodes, 0).memberItemIds).toEqual(['t1', 'bell', 't2']);
+      });
+
+      it('a bell with no open run stays standalone', () => {
+        const nodes = project([prose('p1'), bell('bell'), tool('t1', 'Bash')], absorbed);
+
+        expect(nodes.map((n) => n.kind)).toEqual(['leaf', 'leaf', 'activity_run']);
+      });
+
+      it('a withheld bell keeps the tail run live', () => {
+        const nodes = project([tool('t1', 'Bash')], { ...absorbed, withheld: [bell('bell')] });
+
+        expect(run(nodes, 0).live).toBe(true);
+      });
     });
   });
 
@@ -635,7 +671,7 @@ describe('a window short of the thread tail', () => {
   // settled run and record a hold nobody watched.
   it('stamps neither tail nor live, and records no hold', () => {
     const id = createThreadActivityRuns({
-      activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       defaultCollapsed: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -833,7 +869,7 @@ describe('identity migration', () => {
     // would look settled: the working one would close on the spot and nothing
     // would ever fold.
     const id = createThreadActivityRuns({
-      activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       defaultCollapsed: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -862,7 +898,7 @@ describe('identity migration', () => {
     // in front of the reader who watched it stream. The hold is keyed on
     // tail-ness instead: the newest revealed run shows its work.
     const id = createThreadActivityRuns({
-      activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       defaultCollapsed: () => true,
       windowRows: () => 30,
       windowVerified: () => true,

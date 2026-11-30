@@ -31,10 +31,13 @@ test('compact: the agent session and the worker first message fit the phone', as
   await expect(page.getByLabel(/^Could not fully verify/)).toHaveCount(0);
   // The assistant's one row, in the Assistants section.
   await page.getByTestId('sidebar-assistants-section').getByTestId('thread-row').getByText('Release lead', { exact: true }).tap();
-  await expect(page.getByText('Noted.', { exact: true })).toBeVisible();
+  // The thread opens at its newest reply; its first is mounted at the top.
+  await expect(page.getByText('Read the rest myself.', { exact: true })).toBeVisible();
   await expect(page.getByText('Your standing instructions')).toHaveCount(0);
   const opening = page.getByTestId('user-message-bubble').filter({ hasText: 'Set up your home.' });
   await scrollTimelineToTop(page, opening);
+  await expect(page.getByText('Noted.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your standing instructions')).toHaveCount(0);
   await capture(page, 'compact-agent-session.png', opening);
 
   await page.goBack();

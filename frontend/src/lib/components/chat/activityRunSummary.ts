@@ -14,6 +14,7 @@ import { fileChangeDisplayRowCount } from '../../utils/fileChangeRows';
 import { classifyToolName, type ToolKindIcon } from './toolCardHeader';
 import { aoToolPresentation } from './aoTools';
 import { parseJsonObject } from '../../utils/parseJsonObject';
+import { isWarningNotificationKind, notificationKindOf } from '../../utils/notificationKind';
 import { completionEndsLaunch } from '../../utils/parkedStop';
 import { isSettledBackgroundLaunch } from './rowState';
 import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
@@ -48,14 +49,17 @@ export interface ActivityRunSummary {
   counts: ActivityRunCounts;
   /** A member tool call failed. */
   hasFailure: boolean;
+  /** A member notification is a warning (`isWarningNotificationKind`). */
+  hasWarning: boolean;
   /** Tool name of the newest still-running member, or null. */
   runningLabel: string | null;
   /**
    * The id of the run's only member when that member is a loaded agent
-   * message, or null. A collapsed run of one message names it in its
-   * header instead of counting it (`ActivityRunHeader`).
+   * message or notification, or null. A collapsed run of one such row
+   * shows the row's own line in its header instead of counting it
+   * (`ActivityRunHeader`).
    */
-  loneAgentMessageId: string | null;
+  loneMemberId: string | null;
 }
 
 interface ActivityRunPresentation {
@@ -79,12 +83,15 @@ const WAIT_PRESENTATION: ActivityRunPresentation = {
   isThinking: false,
 };
 
-// Notification bells absorbed into a run (`activityRunGrouping.ts`
-// `isAbsorbedRow`): a Monitor ping or background-task bell that
-// landed mid-run. Label pluralized in the entry post-pass — "2 notification"
-// reads as a typo where "12 thinking" does not.
+/** The count entry key of the notification term. */
+export const NOTIFICATION_COUNT_KEY = 'notification';
+
+// Notifications, which are run members (`isActivityRunMemberRow`): a
+// Monitor event, a background-task bell, a hook, a notice the app wrote.
+// Label pluralized in the entry post-pass: "2 notification" reads as a
+// typo where "12 thinking" does not.
 const NOTIFICATION_PRESENTATION: ActivityRunPresentation = {
-  key: 'notification',
+  key: NOTIFICATION_COUNT_KEY,
   label: 'notification',
   icon: 'speech-bubble',
   isThinking: false,
@@ -103,6 +110,12 @@ const AGENT_MESSAGE_PRESENTATION: ActivityRunPresentation = {
   label: 'agent message',
   icon: 'generic',
   isThinking: false,
+};
+
+/** The row kind behind each bucket whose lone member names its run. */
+const LONE_MEMBER_KIND: Record<string, Item['kind'] | undefined> = {
+  [AGENT_MESSAGE_PRESENTATION.key]: 'user_text',
+  [NOTIFICATION_PRESENTATION.key]: 'notification',
 };
 
 function capitalizedHeaderLabel(label: string): string {
@@ -376,10 +389,19 @@ export function activityRunSummary(
     else if (entry.key === AGENT_MESSAGE_PRESENTATION.key) entry.label = 'agent messages';
   }
 
-  let loneAgentMessageId: string | null = null;
-  if (total === 1 && entries.length === 1 && entries[0].key === AGENT_MESSAGE_PRESENTATION.key) {
-    loneAgentMessageId = items.find((item) => item.kind === 'user_text')?.id ?? null;
+  let loneMemberId: string | null = null;
+  if (total === 1 && entries.length === 1) {
+    const kind = LONE_MEMBER_KIND[entries[0].key];
+    if (kind) loneMemberId = items.find((item) => item.kind === kind)?.id ?? null;
   }
 
-  return { counts: { entries, total }, hasFailure, runningLabel, loneAgentMessageId };
+  // A warning among the members, from the same three sources. A member the
+  // pane does not hold is known by its tool name, which is a warning's kind.
+  const isUnheldWarning = (row: { kind: string; toolName: string }): boolean =>
+    row.kind === 'notification' && isWarningNotificationKind(row.toolName);
+  const hasWarning = shed.some(isUnheldWarning)
+    || items.some((item) => item.kind === 'notification' && isWarningNotificationKind(notificationKindOf(item)))
+    || (stub?.unshippedGroups ?? []).some(isUnheldWarning);
+
+  return { counts: { entries, total }, hasFailure, hasWarning, runningLabel, loneMemberId };
 }

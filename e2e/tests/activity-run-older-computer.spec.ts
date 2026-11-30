@@ -1,14 +1,14 @@
 // Activity runs of a paired computer's thread group by that computer's own
 // rule, read from its hello. A computer standing in for v0.0.19
 // (diagenv.HarnessOlderComputer) does not advertise
-// activity-runs.agent-message-members.v1 and serves the absorbed rule
+// activity-runs.members-on-sight.v1 and serves the absorbed rule
 // whatever a request asks: an agent message after prose stands alone and
 // the run starts at the tool after it, and one after prose following a
 // run is no run at all. A current computer groups the same histories by
 // the member rule. This computer's window opens each history there, seeded
 // and as it arrives live, and again after a reload, on desktop and compact
 // layouts: the rows group by the owning computer's rule, the history
-// requests carry agentMessageMembers only to the computer that advertises
+// requests carry membersOnSight only to the computer that advertises
 // it, the window settles within a bounded number of page and members
 // calls, and no error toast is raised. A computer restarted as the older
 // build and back while its thread is open here regroups that thread each
@@ -67,7 +67,7 @@ const MEMBERS_METHOD = 'ListActivityRunMembers';
 interface ThreadWire {
   pages: number;
   members: number;
-  /** History requests that carried `agentMessageMembers`. */
+  /** History requests that carried `membersOnSight`. */
   withField: number;
   lastAt: number;
 }
@@ -90,7 +90,7 @@ function recordHistoryRequests(page: Page): Map<string, ThreadWire> {
       const wire = byThread.get(threadId) ?? { pages: 0, members: 0, withField: 0, lastAt: 0 };
       if (name === MEMBERS_METHOD) wire.members += 1;
       else wire.pages += 1;
-      if (JSON.stringify(parsed.params).includes('"agentMessageMembers"')) wire.withField += 1;
+      if (JSON.stringify(parsed.params).includes('"membersOnSight"')) wire.withField += 1;
       wire.lastAt = Date.now();
       byThread.set(threadId, wire);
     });
@@ -168,7 +168,7 @@ type Layout = 'desktop' | 'compact';
 
 interface Expected {
   computer: 'older' | 'current';
-  /** Whether requests to that computer carry agentMessageMembers. */
+  /** Whether requests to that computer carry membersOnSight. */
   field: boolean;
   /** prose, agent message, tool. */
   proseMessageTool: string;

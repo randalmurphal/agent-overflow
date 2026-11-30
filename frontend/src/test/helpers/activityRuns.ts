@@ -8,7 +8,7 @@ import { createThreadActivityRuns } from '../../lib/stores/threadActivityRuns.sv
 import type { ThreadActivityRunsOptions } from '../../lib/stores/threadActivityRuns.svelte';
 import type { PaneScrollController } from '../../lib/stores/threadPaneShared';
 import type { Item } from '../../lib/types/models';
-import { AGENT_MESSAGE_MEMBERS_RULE } from '../../lib/utils/activityRunSpans';
+import { MEMBERS_ON_SIGHT_RULE } from '../../lib/utils/activityRunSpans';
 
 export type ActivityRunRegistry = ReturnType<typeof createThreadActivityRuns>;
 
@@ -44,7 +44,7 @@ export function registry(
   } = {},
 ): ActivityRunRegistry {
   return createThreadActivityRuns({
-    activityRunRule: overrides.activityRunRule ?? (() => AGENT_MESSAGE_MEMBERS_RULE),
+    activityRunRule: overrides.activityRunRule ?? (() => MEMBERS_ON_SIGHT_RULE),
     defaultCollapsed: () => overrides.defaultCollapsed ?? false,
     windowRows: () => overrides.windowRows ?? 30,
     windowVerified: overrides.windowVerified ?? (() => true),

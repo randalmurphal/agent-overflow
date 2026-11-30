@@ -43,6 +43,12 @@ const RECORD_SUMMARY = 'Discarded by Claude after a stalled response';
 
 const j = (value: unknown): string => JSON.stringify(value);
 
+test.beforeEach(async ({ harness }) => {
+  // The record follows discarded prose in every case here, so it is an
+  // activity run of one; expanded runs keep its row mounted.
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+});
+
 /**
  * Holds paging answers at the socket. Newer pages are held from the start;
  * older pages pass `olderPagesAllowed` times, then are held too, so a spec

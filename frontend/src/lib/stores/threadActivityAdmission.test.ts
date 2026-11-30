@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { buildPane, installAgentMessageRunMembersCapability, makeItem, makeThread } from '../../test/helpers/chat';
+import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } from '../../test/helpers/chat';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { pass, registry } from '../../test/helpers/activityRuns';
@@ -33,7 +33,7 @@ it.each(['assistant_text', 'user_text'] as const)('opens a live singleton arrivi
 });
 
 it.each([true, false])('opens a live lone agent message the way it opens a live tool row when it is a member (%s)', async members => {
-  if (members) installAgentMessageRunMembersCapability();
+  if (members) installRunMembersOnSightCapability();
   getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread());
   try {
@@ -47,6 +47,34 @@ it.each([true, false])('opens a live lone agent message the way it opens a live 
     // Under the absorbed rule a message with no member before it stands alone.
     expect(runs(pane)).toHaveLength(members ? 1 : 0);
     if (!members) return;
+    expect(runs(pane)[0].collapsed).toBe(false);
+    pane.activityRuns.releaseOpenedLive([runs(pane)[0].runId]);
+    expect(runs(pane)[0].collapsed).toBe(true);
+  } finally {
+    pane.clear();
+    __setTransportHelloForTest(null);
+  }
+});
+
+it.each([true, false])('opens a live lone notification the way it opens a live tool row when it is a member (%s)', async members => {
+  if (members) installRunMembersOnSightCapability();
+  getSettings().activityRunDefault = 'collapsed';
+  const pane = await buildPane(makeThread(), [
+    makeItem({ id: 'before', itemIndex: 0, kind: 'assistant_text', status: 'completed', summary: 'idle now' }),
+  ]);
+  try {
+    pane.applyProviderItemUpserts([
+      makeItem({
+        id: 'wake', turnIndex: 1, itemIndex: 0, kind: 'notification', role: 'system', status: 'completed',
+        toolName: 'background_wake', summary: 'Monitor event: "shards"',
+        meta: JSON.stringify({ kind: 'background_wake', title: 'Monitor event: "shards"', detail: 'shard 2 passed' }),
+      }),
+      makeItem({ id: 'after', turnIndex: 1, itemIndex: 1, kind: 'assistant_text', status: 'completed', summary: 'noted' }),
+    ]);
+    // Under the absorbed rule a notification with no member before it stands alone.
+    expect(runs(pane)).toHaveLength(members ? 1 : 0);
+    if (!members) return;
+    expect(runs(pane)[0].memberItemIds).toEqual(['wake']);
     expect(runs(pane)[0].collapsed).toBe(false);
     pane.activityRuns.releaseOpenedLive([runs(pane)[0].runId]);
     expect(runs(pane)[0].collapsed).toBe(true);

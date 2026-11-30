@@ -220,7 +220,8 @@ func pageEdgeCursor(edge Item, runs []ActivityRunStub, oldestSide bool) Timeline
 // The page's newest unit is expanded whole, so its range can reach back
 // across `before` when the row immediately older than the cursor belongs
 // to a run that continues past it. Those rows are counted by the run's
-// stub, never re-shipped. `rule` is how the caller groups agent messages.
+// stub, never re-shipped. `rule` is how the caller groups agent messages
+// and notifications.
 func (s *Store) ListItemsBeforeCursor(ctx context.Context, threadID string, before TimelineCursor, itemBudget, runWindowRows int, selection TimelineSelection, rule ActivityRunRule) (PagedItems, error) {
 	if err := rule.validate(); err != nil {
 		return PagedItems{}, err
@@ -455,7 +456,7 @@ func hasItemsBeyond(q sqlQueryer, threadID string, cursor TimelineCursor, scope 
 // When `anchorItemID` is "" or the item doesn't belong to `threadID`
 // (bottom-snapshot restore, stale snapshot whose anchor has been
 // deleted), the function returns the tail window. `rule` is how the caller
-// groups agent messages.
+// groups agent messages and notifications.
 func (s *Store) ListThreadSliceAround(ctx context.Context, threadID, anchorItemID string, targetItemCount, runWindowRows int, selection TimelineSelection, rule ActivityRunRule) (PagedItems, error) {
 	if err := rule.validate(); err != nil {
 		return PagedItems{}, err

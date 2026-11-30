@@ -227,13 +227,20 @@ async function expectDiscardedCue(row: Locator, kind: 'text' | 'reasoning'): Pro
   await expect(row.getByTestId('assistant-message-discarded')).toBeVisible();
 }
 
-/** The thinking row lives in an activity run; open it so the row renders. */
-async function expandThinkingRun(timeline: Locator): Promise<void> {
+/**
+ * Opens every activity run so its rows render: a thinking row lives in one,
+ * and so does the record, with the reasoning it names or, after discarded
+ * prose, as a run of one. `count` is how many runs the timeline holds.
+ */
+async function expandRuns(timeline: Locator, count = 1): Promise<void> {
   const runs = timeline.getByTestId('activity-run');
-  await expect(runs).toHaveCount(1);
-  if ((await runs.getAttribute('data-collapsed')) === 'true') {
-    await runs.getByTestId('activity-run-header').click();
-    await expect(runs).toHaveAttribute('data-collapsed', 'false');
+  await expect(runs).toHaveCount(count);
+  for (let index = 0; index < count; index += 1) {
+    const run = runs.nth(index);
+    if ((await run.getAttribute('data-collapsed')) === 'true') {
+      await run.getByTestId('activity-run-header').click();
+      await expect(run).toHaveAttribute('data-collapsed', 'false');
+    }
   }
 }
 
@@ -306,8 +313,9 @@ async function expectMarked(timeline: Locator, kind: Case, theme: Theme): Promis
     // that activity run like any notification; the run is collapsed by
     // default after a reload and expanding it shows both.
     await expect(timeline.getByTestId('activity-run-header-counts')).toHaveText(/^1 notification, 1 thinking$/);
-    await expandThinkingRun(timeline);
   }
+  // After discarded prose the record is a run of one.
+  await expandRuns(timeline);
   const discarded = timeline.locator('[data-item-id][data-discarded="true"]');
   await expect(discarded).toHaveCount(1);
   await expect(discarded).toHaveAttribute('data-item-kind', kind === 'thinking' ? 'thinking' : 'assistant_text');
@@ -383,7 +391,7 @@ for (const theme of ['light', 'dark'] as const) {
       await atRecord;
 
       // The row as the user read it: settled, all of it revealed, unmarked.
-      if (kind === 'thinking') await expandThinkingRun(timeline);
+      if (kind === 'thinking') await expandRuns(timeline);
       const row = timeline.locator(`[data-item-id][data-item-kind="${kind === 'thinking' ? 'thinking' : 'assistant_text'}"]`, {
         hasText: EXPECTED[kind].discardedText,
       });
@@ -437,9 +445,13 @@ for (const theme of ['light', 'dark'] as const) {
       expect(items.filter((item) => item.kind === 'assistant_text' || item.kind === 'thinking').map((item) => item.summary))
         .toContain(EXPECTED[kind].nextText);
 
-      // A cold load serves the row marked.
+      // A cold load serves the row marked. After discarded prose the
+      // record is a run of one, collapsed there: its header shows its line.
       await page.reload();
       const reloaded = await openThread(page, title);
+      if (kind !== 'thinking') {
+        await expect(reloaded.getByTestId('activity-run-header-notification')).toHaveText('Discarded by Claude after a stalled response');
+      }
       await expectMarked(reloaded, kind, theme);
     });
   }
@@ -524,7 +536,8 @@ test('the dim is solved for a non-default theme', async ({ harness, page }) => {
     await page.getByTestId('thread-row').getByText('Abandoned under Gruvbox', { exact: true }).click();
     const timeline = page.getByTestId('message-timeline-scroll');
     await expect(timeline.getByText(RETRY.slice(0, 40))).toBeVisible();
-    await expandThinkingRun(timeline);
+    // The reasoning's run, and the record's after the discarded prose.
+    await expandRuns(timeline, 2);
     const text = timeline.locator(`[data-item-id="${TEXT_ROW}"]`);
     const thinking = timeline.locator(`[data-item-id="${THINK_ROW}"]`);
     await expect(text).toHaveAttribute('data-discarded', 'true');

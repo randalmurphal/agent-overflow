@@ -2,6 +2,7 @@ import type { Item } from '../types/models';
 import type { TimelineDigestContext } from '../../../bindings/agent-overflow/internal/store/models';
 import { compareCursors } from './threadItems';
 import { parseJsonObject } from '../utils/parseJsonObject';
+import { notificationKindOf } from '../utils/notificationKind';
 
 /** Mirror the server's execution boundary for live rows on an inline digest. */
 export function withinDigestExecution(item: Item, digest: TimelineDigestContext | null | undefined): boolean {
@@ -25,5 +26,5 @@ export function includesDigestItem(item: Item, digest: TimelineDigestContext | n
   if (item.id === digest.promptId || item.id === digest.answerId) return true;
   if (['tool_call', 'tool_completion', 'error', 'api_error'].includes(item.kind)) return true;
   return item.kind === 'notification'
-    && ['permission_denied', 'transcript_mirror_degraded'].includes(String(parseJsonObject(item.meta)?.kind ?? item.toolName));
+    && ['permission_denied', 'transcript_mirror_degraded'].includes(notificationKindOf(item));
 }

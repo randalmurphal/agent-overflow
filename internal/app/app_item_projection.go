@@ -52,27 +52,27 @@ type PageShape struct {
 	// trimmed to. 0 means itemWindowMaxBytes; anything larger is capped
 	// to it.
 	MaxBytes int `json:"maxBytes,omitempty"`
-	// AgentMessageMembers asks for agent messages grouped as activity-run
-	// members on sight (store.AgentMessagesAreMembers). A client sets it
+	// MembersOnSight asks for agent messages and notifications grouped as
+	// activity-run members on sight (store.MembersOnSight). A client sets it
 	// exactly when this backend advertised
-	// transport.CapabilityAgentMessageRunMembers; a request without it,
+	// transport.CapabilityRunMembersOnSight; a request without it,
 	// which is every older client's, is grouped by
-	// store.AgentMessagesAbsorbed, the rule that client applies.
-	AgentMessageMembers bool `json:"agentMessageMembers,omitempty"`
+	// store.AbsorbedAfterMember, the rule that client applies.
+	MembersOnSight bool `json:"membersOnSight,omitempty"`
 }
 
 // activityRunRule is the run membership rule the shape's caller groups by.
 func (s PageShape) activityRunRule() store.ActivityRunRule {
-	return store.ActivityRunRuleFor(s.AgentMessageMembers)
+	return store.ActivityRunRuleFor(s.MembersOnSight)
 }
 
 // activityRunRule is the rule this computer groups a read by: the one the
 // shape asks for, or the absorbed rule on a computer standing in for a
 // build before the field, which never read it
-// (IsolationConfig.OmitAgentMessageRunMembers).
+// (IsolationConfig.OmitRunMembersOnSight).
 func (a *App) activityRunRule(shape PageShape) store.ActivityRunRule {
-	if a.agentMessageRunMembersOmitted {
-		return store.AgentMessagesAbsorbed
+	if a.runMembersOnSightOmitted {
+		return store.AbsorbedAfterMember
 	}
 	return shape.activityRunRule()
 }

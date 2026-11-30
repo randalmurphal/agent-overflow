@@ -514,10 +514,10 @@ func bootTransport(appService *App, listenAddr string, opts bootTransportOptions
 		// talked out of a capability it has.
 		ThreadToolsOlderThan: harnessThreadToolsOlderThan(opts),
 		// The same boot's App groups by the absorbed rule
-		// (app.IsolationConfig.OmitAgentMessageRunMembers).
-		OmitAgentMessageRunMembers: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		WatermarkInterval:          opts.HarnessTiming.Watermark,
-		FrontendTiming:             opts.HarnessTiming.Frontend,
+		// (app.IsolationConfig.OmitRunMembersOnSight).
+		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		WatermarkInterval:     opts.HarnessTiming.Watermark,
+		FrontendTiming:        opts.HarnessTiming.Frontend,
 		// Late-bound for the same reason: the store opens during
 		// ServiceStartup, after this config is built. The transport only
 		// ever sees two strings.

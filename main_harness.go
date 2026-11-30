@@ -506,10 +506,10 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	config.ScanScopePIDs = opts.ScanScopePIDs
 	config.OmitOwnerOps = opts.OlderComputer
 	config.TrackerOrigin = opts.TrackerOrigin
-	// v0.0.19 groups agent messages by the absorbed rule and never
-	// reads agentMessageMembers; bootTransport leaves the capability
-	// out of its hello for the same boot.
-	config.OmitAgentMessageRunMembers = opts.OlderComputer
+	// v0.0.19 groups agent messages and notifications by the absorbed
+	// rule and never reads membersOnSight; bootTransport leaves the
+	// capability out of its hello for the same boot.
+	config.OmitRunMembersOnSight = opts.OlderComputer
 	return config
 }
 

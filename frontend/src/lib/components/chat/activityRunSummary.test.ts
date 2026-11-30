@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { activityRunSummary } from './activityRunSummary';
 import type { Item } from '../../types/models';
-import type { ShedRow } from '../../stores/activityRunStubs';
+import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
 import { makeItem } from '../../../test/helpers/chat';
 
 let seq = 0;
@@ -458,9 +458,45 @@ describe('attention state', () => {
     expect(activityRunSummary([], 'claude')).toEqual({
       counts: { entries: [], total: 0 },
       hasFailure: false,
+      hasWarning: false,
       runningLabel: null,
-      loneAgentMessageId: null,
+      loneMemberId: null,
     });
+  });
+});
+
+describe('a run of one notification', () => {
+  const bell = (id: string, itemIndex: number) => makeItem({
+    id,
+    itemIndex,
+    kind: 'notification',
+    role: 'system',
+    toolName: 'background_wake',
+    summary: 'Monitor event: "shards"',
+  });
+
+  it('names the notification when it is the only member and loaded', () => {
+    expect(activityRunSummary([bell('n1', 1)], 'claude').loneMemberId).toBe('n1');
+  });
+
+  it('names none beside another member, for two notifications, or when the page did not ship it', () => {
+    const bash = makeItem({ id: 'b', itemIndex: 2, kind: 'tool_call', toolName: 'Bash' });
+    expect(activityRunSummary([bell('n1', 1), bash], 'claude').loneMemberId).toBeNull();
+    expect(activityRunSummary([bell('n1', 1), bell('n2', 2)], 'claude').loneMemberId).toBeNull();
+    expect(activityRunSummary([], 'claude', {
+      memberCount: 1,
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedGroups: [{ kind: 'notification', toolName: 'background_wake', mcp: '', rows: 1 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+      shed: [],
+      loadedFirstItemId: '',
+      loadedLastItemId: '',
+    }).loneMemberId).toBeNull();
   });
 });
 
@@ -474,13 +510,13 @@ describe('a run of one agent message', () => {
   });
 
   it('names the message when it is the only member and loaded', () => {
-    expect(activityRunSummary([agent('r1', 1)], 'claude').loneAgentMessageId).toBe('r1');
+    expect(activityRunSummary([agent('r1', 1)], 'claude').loneMemberId).toBe('r1');
   });
 
   it('names none beside another member, for two messages, or when the page did not ship it', () => {
     const bash = makeItem({ id: 'b', itemIndex: 2, kind: 'tool_call', toolName: 'Bash' });
-    expect(activityRunSummary([agent('r1', 1), bash], 'claude').loneAgentMessageId).toBeNull();
-    expect(activityRunSummary([agent('r1', 1), agent('r2', 2)], 'claude').loneAgentMessageId).toBeNull();
+    expect(activityRunSummary([agent('r1', 1), bash], 'claude').loneMemberId).toBeNull();
+    expect(activityRunSummary([agent('r1', 1), agent('r2', 2)], 'claude').loneMemberId).toBeNull();
     expect(activityRunSummary([], 'claude', {
       memberCount: 1,
       unshippedBefore: 1,
@@ -494,6 +530,50 @@ describe('a run of one agent message', () => {
       shed: [],
       loadedFirstItemId: '',
       loadedLastItemId: '',
-    }).loneAgentMessageId).toBeNull();
+    }).loneMemberId).toBeNull();
+  });
+});
+
+// A collapsed run must not hide a warning: the header reads this fact from
+// every source of members, held or not.
+describe('a warning among the members', () => {
+  const notice = (id: string, kind: string) => makeItem({
+    id, kind: 'notification', role: 'system', toolName: kind, meta: JSON.stringify({ kind }),
+  });
+  const bash = makeItem({ id: 'b', kind: 'tool_call', toolName: 'Bash' });
+  const unheld = (facts: Partial<ActivityRunStubFacts>): ActivityRunStubFacts => ({
+    memberCount: 2,
+    unshippedBefore: 1,
+    unshippedAfter: 0,
+    unshippedGroups: [],
+    unshippedPairedLaunchIds: [],
+    shippedSupersededLaunchIds: [],
+    unshippedFailed: false,
+    runningBefore: null,
+    runningAfter: null,
+    shed: [],
+    loadedFirstItemId: 'b',
+    loadedLastItemId: 'b',
+    ...facts,
+  });
+
+  it('is reported for a loaded warning beside other members', () => {
+    expect(activityRunSummary([notice('n', 'permission_denied'), bash], 'claude').hasWarning).toBe(true);
+  });
+
+  it('is not reported for chatter', () => {
+    expect(activityRunSummary([notice('n', 'background_wake'), bash], 'claude').hasWarning).toBe(false);
+  });
+
+  it('is reported for a warning the page did not ship and for one the window shed', () => {
+    expect(activityRunSummary([bash], 'claude', unheld({
+      unshippedGroups: [{ kind: 'notification', toolName: 'deprecation_notice', mcp: '', rows: 1 }],
+    })).hasWarning).toBe(true);
+    expect(activityRunSummary([bash], 'claude', unheld({
+      shed: [{ id: 'n', rev: 1, kind: 'notification', toolName: 'permission_denied', status: 'completed', completionOf: '', mcp: '', fileRows: 1 }],
+    })).hasWarning).toBe(true);
+    expect(activityRunSummary([bash], 'claude', unheld({
+      unshippedGroups: [{ kind: 'notification', toolName: 'task_notification', mcp: '', rows: 1 }],
+    })).hasWarning).toBe(false);
   });
 });

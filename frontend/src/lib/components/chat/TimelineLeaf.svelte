@@ -20,6 +20,7 @@
   import AgentMessageRow from './AgentMessageRow.svelte';
   import { agentMessageFromItem } from '../../utils/agentMessage';
   import { parseJsonObject } from '../../utils/parseJsonObject';
+  import { notificationKindOf } from '../../utils/notificationKind';
   import { generatedImageRow } from '../../utils/generatedImageMeta';
   import { ABANDONED_BLOCKS_NOTIFICATION_KIND, discardedItemIds } from '../../utils/discardedItems';
   import type { UserMessageActions } from './userMessageActions';
@@ -44,15 +45,13 @@
   // brief teardown / prune window where the row outlives the pane item.
   const displayItem = $derived(pane.getItemById(item.id) ?? item);
 
-  // Notification kind is encoded on meta.kind for sub-discrimination —
-  // session-died notifications carry their own renderer (the historical
-  // record of a process exit). Plain `notification` rows fall back to
+  // A notification's kind picks its renderer: session-died notifications
+  // carry their own (the historical record of a process exit), and so does
+  // the abandoned-blocks record. Plain `notification` rows fall back to
   // NotificationRow's generic shape.
-  const notificationKind = $derived.by(() => {
-    if (displayItem.kind !== 'notification') return '';
-    const meta = parseJsonObject(displayItem.meta);
-    return typeof meta?.kind === 'string' ? meta.kind : '';
-  });
+  const notificationKind = $derived(
+    displayItem.kind === 'notification' ? notificationKindOf(displayItem) : '',
+  );
 
   // A generated picture is an assistant_text row carrying an imported
   // attachment (utils/generatedImageMeta.ts). It renders at prose level like

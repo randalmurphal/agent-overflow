@@ -14,8 +14,8 @@ import { formatFnv1a64 } from '../utils/fnv1a';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { Item } from '../types/models';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
-import { AGENT_MESSAGE_MEMBERS_RULE } from '../utils/activityRunSpans';
-import { installAgentMessageRunMembersCapability } from '../../test/helpers/chat';
+import { MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
+import { installRunMembersOnSightCapability } from '../../test/helpers/chat';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 
 /** The pane's window, mutable so the registry's getters see the change. */
@@ -31,7 +31,7 @@ function fixture(initial: Item[] = [], bounds = { oldest: null, newest: null } a
   const failures: { message: string; silent: boolean }[] = [];
   const reloads = vi.fn(async () => {});
   const runs = createThreadActivityRuns({
-    activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+    activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     selection: () => selection ?? {},
     defaultCollapsed: () => false,
     windowRows: () => 30,
@@ -69,7 +69,7 @@ function fixture(initial: Item[] = [], bounds = { oldest: null, newest: null } a
 beforeEach(() => {
   // The registries group by the member rule; members calls ask the
   // backend for the rule its hello advertises.
-  installAgentMessageRunMembersCapability();
+  installRunMembersOnSightCapability();
 });
 
 describe('syncRunSpans', () => {

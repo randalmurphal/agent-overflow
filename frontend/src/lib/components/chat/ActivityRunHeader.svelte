@@ -24,8 +24,9 @@
   import type { ActivityRunNode } from '../../utils/subagentGrouping';
   import { agentMessageFromItem } from '../../utils/agentMessage';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
-  import { activityRunSummary } from './activityRunSummary';
+  import { NOTIFICATION_COUNT_KEY, activityRunSummary } from './activityRunSummary';
   import { agentSenderLabel } from './agentThreadOrigin';
+  import { notificationLine } from '../../utils/notificationKind';
   import { TOOL_KIND_COLOR_CLASS } from './toolCardHeader';
   import Indicator from './Indicator.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
@@ -114,32 +115,46 @@
   // this build does not know falls out as `generic`, whose token is the
   // ordinary secondary text colour — an unknown tool reads as plain text
   // instead of borrowing a hue that means something else.
+  //
+  // The notification term takes the warning colour when the run holds a
+  // warning: collapsed, the term is all that is left of that row, and a
+  // warning is a notice the reader has to act on.
   let terms = $derived(
     summary.counts.entries.map((entry) => ({
       ...entry,
-      colorClass: TOOL_KIND_COLOR_CLASS[entry.icon],
+      colorClass: summary.hasWarning && entry.key === NOTIFICATION_COUNT_KEY
+        ? 'text-warning'
+        : TOOL_KIND_COLOR_CLASS[entry.icon],
     })),
   );
-  // A collapsed run of one agent message names it the way its row's folded
-  // line does (kind, sender, first line), so the reader learns who wrote
-  // and what without opening the run; a count would say neither. Opened,
-  // the row itself shows that line, and the header counts like any run's.
-  // Read reactively: the message's facts can be served again by a meta
-  // patch, which moves none of the summary's inputs.
+  // A collapsed run of one agent message or notification shows that row's
+  // own line, so the reader learns what it says without opening the run; a
+  // count would not say. Opened, the row itself shows that line, and the
+  // header counts like any run's. Read reactively: the row's facts can be
+  // served again by a meta patch, which moves none of the summary's inputs.
+  let loneMember = $derived.by(() => {
+    if (expanded || summary.loneMemberId === null) return null;
+    return pane.getItemById(summary.loneMemberId) ?? null;
+  });
+  // An agent message reads as its row's folded line does: kind, sender and
+  // first line.
   let loneMessage = $derived.by(() => {
-    if (expanded || summary.loneAgentMessageId === null) return null;
-    const item = pane.getItemById(summary.loneAgentMessageId);
-    if (!item) return null;
-    const message = agentMessageFromItem(item);
-    if (!message) return null;
-    const sender = agentSenderLabel(message.sender, message.senderThread, threadMachine(item.threadId, null));
+    const message = loneMember ? agentMessageFromItem(loneMember) : null;
+    if (!loneMember || !message) return null;
+    const sender = agentSenderLabel(message.sender, message.senderThread, threadMachine(loneMember.threadId, null));
     return { kindLabel: message.kindLabel, kindTitle: message.kindTitle, sender, firstLine: message.firstLine };
   });
+  let loneNotificationLine = $derived(
+    loneMember?.kind === 'notification' ? notificationLine(loneMember) : null,
+  );
   let ariaLabel = $derived(
     loneMessage
       ? `Expand ${loneMessage.kindTitle} from ${loneMessage.sender}`
+      : loneNotificationLine !== null
+      ? `Expand notification: ${loneNotificationLine}`
       : `${expanded ? 'Collapse' : 'Expand'} ${summary.counts.total} activity `
-        + `${summary.counts.total === 1 ? 'row' : 'rows'}`,
+        + `${summary.counts.total === 1 ? 'row' : 'rows'}`
+        + `${summary.hasWarning ? ', with a warning' : ''}`,
   );
 </script>
 
@@ -158,6 +173,11 @@
         <span class="max-w-[45%] shrink-0 truncate font-medium text-fg-muted" data-testid="activity-run-header-message-sender">{loneMessage.sender}</span>
         <span class="min-w-0 flex-1 truncate text-fg-muted/75" data-testid="activity-run-header-message-first-line">{loneMessage.firstLine}</span>
       </span>
+    {:else if loneNotificationLine !== null}
+      <span
+        class="min-w-0 flex-1 truncate text-[0.75rem] {summary.hasWarning ? 'text-warning' : 'text-fg-muted'}"
+        data-testid="activity-run-header-notification"
+      >{loneNotificationLine}</span>
     {:else}
       <!-- One text run, no gaps: the separators are literal text so the line
            truncates mid-term like the plain string it replaced. -->

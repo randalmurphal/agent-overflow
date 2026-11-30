@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render } from '@testing-library/svelte';
 import NotificationRow from './NotificationRow.svelte';
+import MessageTimeline from './MessageTimeline.svelte';
 import type { Item } from '../../types/models';
+import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } from '../../../test/helpers/chat';
+import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 
 function makeNotification(meta: Record<string, unknown>, summary: string): Item {
   return {
@@ -277,5 +280,128 @@ describe('<NotificationRow> time draft', () => {
       props: { item: makeNotification({ kind: 'time_draft', connection: 'conn-1', days: [] }, 'Drafted time') },
     });
     expect(queryByTestId('time-draft-card-loading')).toBeNull();
+  });
+});
+
+// A notification is an activity-run member (utils/activityRunSpans.ts): it
+// renders inside the run's clip and folds with it wherever it lands; alone,
+// the collapsed run's header shows its line.
+describe('<NotificationRow> inside an activity run', () => {
+  beforeEach(() => {
+    installRunMembersOnSightCapability();
+  });
+  afterEach(() => {
+    __setTransportHelloForTest(null);
+  });
+
+  const WAKE_LINE = 'Monitor event: "Playwright shard results"';
+
+  /** A reply, then a Monitor event that wakes the idle session, then the woken turn's reply. */
+  function idleWake(notice: Partial<Item> = {}): Item[] {
+    return [
+      makeItem({ id: 'ask', itemIndex: 0, kind: 'user_text', role: 'user', summary: 'watch the shards' }),
+      makeItem({ id: 'first', itemIndex: 1, kind: 'assistant_text', summary: 'Shard 1/8: 149 passed.' }),
+      makeItem({
+        id: 'wake',
+        turnIndex: 1,
+        itemIndex: 0,
+        kind: 'notification',
+        role: 'system',
+        toolName: 'background_wake',
+        summary: WAKE_LINE,
+        meta: JSON.stringify({ kind: 'background_wake', title: WAKE_LINE, detail: '151 passed (3.6m)' }),
+        ...notice,
+      }),
+      makeItem({ id: 'second', turnIndex: 1, itemIndex: 1, kind: 'assistant_text', summary: 'Shard 2/8: 151 passed.' }),
+    ];
+  }
+
+  it('an idle session\'s Monitor event is a run of one whose collapsed header shows its line', async () => {
+    const pane = await buildPane(makeThread(), idleWake());
+    const view = render(MessageTimeline, { props: { pane } });
+
+    await vi.waitFor(() => expect(view.getAllByTestId('activity-run')).toHaveLength(1));
+    expect(view.getByTestId('activity-run').dataset.collapsed).toBe('true');
+    // Folded with the run: no standalone notification row in the timeline.
+    expect(view.queryByTestId('notification-row')).toBeNull();
+    const header = view.getByTestId('activity-run-header');
+    expect(view.queryByTestId('activity-run-header-counts')).toBeNull();
+    const line = view.getByTestId('activity-run-header-notification');
+    expect(line.textContent).toBe(WAKE_LINE);
+    expect(line.className).not.toContain('text-warning');
+    expect(header.getAttribute('aria-label')).toBe(`Expand notification: ${WAKE_LINE}`);
+
+    // Opened, the header counts it like any run and the row carries the event.
+    await fireEvent.click(header);
+    const row = await vi.waitFor(() => view.getByTestId('notification-row'));
+    expect(view.getByTestId('activity-run-clip').contains(row)).toBe(true);
+    expect(view.getByTestId('background-wake-detail').textContent).toContain('151 passed (3.6m)');
+    expect(view.getByTestId('activity-run-header-counts').textContent).toBe('1 notification');
+    expect(view.queryByTestId('activity-run-header-notification')).toBeNull();
+    expect(header.getAttribute('aria-label')).toBe('Collapse 1 activity row');
+  });
+
+  it('a lone warning keeps its warning color in the collapsed header', async () => {
+    const pane = await buildPane(makeThread(), idleWake({
+      toolName: 'permission_denied',
+      summary: 'Bash was denied by a permission rule',
+      meta: JSON.stringify({ kind: 'permission_denied', toolName: 'Bash' }),
+    }));
+    const view = render(MessageTimeline, { props: { pane } });
+
+    const line = await vi.waitFor(() => view.getByTestId('activity-run-header-notification'));
+    expect(line.textContent).toBe('Bash was denied by a permission rule');
+    expect(line.className).toContain('text-warning');
+  });
+
+  it('a notification beside work is counted, not named', async () => {
+    const [ask, first, wake, second] = idleWake();
+    const pane = await buildPane(makeThread(), [
+      ask,
+      first,
+      wake,
+      makeItem({ id: 'bash', turnIndex: 1, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', summary: 'Bash: ls' }),
+      { ...second, itemIndex: 2 },
+    ]);
+    const view = render(MessageTimeline, { props: { pane } });
+
+    await vi.waitFor(() => expect(view.getAllByTestId('activity-run')).toHaveLength(1));
+    const counts = view.getByTestId('activity-run-header-counts');
+    expect(counts.textContent).toBe('1 Bash, 1 notification');
+    expect(counts.querySelector('[data-tool-term="notification"]')?.className).not.toContain('text-warning');
+    expect(view.queryByTestId('activity-run-header-notification')).toBeNull();
+    expect(view.queryByTestId('notification-row')).toBeNull();
+  });
+
+  it('a warning beside work colors the notification term and is named to a screen reader', async () => {
+    const [ask, first, wake, second] = idleWake({
+      toolName: 'permission_denied',
+      summary: 'Bash was denied by a permission rule',
+      meta: JSON.stringify({ kind: 'permission_denied', toolName: 'Bash' }),
+    });
+    const pane = await buildPane(makeThread(), [
+      ask,
+      first,
+      wake,
+      makeItem({ id: 'bash', turnIndex: 1, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', summary: 'Bash: ls' }),
+      { ...second, itemIndex: 2 },
+    ]);
+    const view = render(MessageTimeline, { props: { pane } });
+
+    const counts = await vi.waitFor(() => view.getByTestId('activity-run-header-counts'));
+    expect(counts.textContent).toBe('1 Bash, 1 notification');
+    expect(counts.querySelector('[data-tool-term="notification"]')?.className).toContain('text-warning');
+    expect(counts.querySelector('[data-tool-term="Bash"]')?.className).not.toContain('text-warning');
+    expect(view.getByTestId('activity-run-header').getAttribute('aria-label')).toBe('Expand 2 activity rows, with a warning');
+  });
+
+  it('stands alone after prose on a backend without the member capability', async () => {
+    __setTransportHelloForTest(null);
+    const pane = await buildPane(makeThread(), idleWake());
+    const view = render(MessageTimeline, { props: { pane } });
+
+    const row = await vi.waitFor(() => view.getByTestId('notification-row'));
+    expect(row.textContent).toContain(WAKE_LINE);
+    expect(view.queryByTestId('activity-run')).toBeNull();
   });
 });

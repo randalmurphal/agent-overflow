@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import fixture from '../../../../../internal/threadtools/testdata/agent_messages.json';
 import servedRows from '../../../../../internal/agentmeta/testdata/served_rows.json';
 import labels from '../../../../../internal/app/testdata/agent_message_labels.json';
-import { buildPane, installAgentMessageRunMembersCapability, makeItem, makeThread } from '../../../test/helpers/chat';
+import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } from '../../../test/helpers/chat';
 import { stageBackend } from '../../../test/helpers/backends';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import type { Item } from '../../types/models';
@@ -421,7 +421,7 @@ describe('<AgentMessageRow> inside an activity run', () => {
   beforeEach(() => {
     openThreadInPane.mockClear();
     stageBackend({ id: HOME_BACKEND, name: 'This computer', backendId: 'home-uuid' });
-    installAgentMessageRunMembersCapability();
+    installRunMembersOnSightCapability();
   });
   afterEach(() => {
     __setTransportHelloForTest(null);

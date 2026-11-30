@@ -64,6 +64,7 @@ function isCompletedCommandLifecycle(item: Item): boolean {
 export function filterRedundantNotifications(
   items: readonly Item[],
   rendersLifecycle: (item: Item) => boolean = () => true,
+  onHidden?: (bell: Item) => void,
 ): readonly Item[] {
   // Hot path: no command bells → nothing to filter, return the original
   // array reference so downstream `$derived` chains see no change.
@@ -81,7 +82,10 @@ export function filterRedundantNotifications(
   for (const it of items) {
     if (isHideableBell(it)) {
       const id = extractClaudeTaskID(it);
-      if (id && completedTaskIDs.has(id)) continue;
+      if (id && completedTaskIDs.has(id)) {
+        onHidden?.(it);
+        continue;
+      }
     }
     out.push(it);
   }

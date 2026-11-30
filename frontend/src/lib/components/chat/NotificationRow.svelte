@@ -22,11 +22,12 @@
   import { getThreadById } from '../../stores/threads.svelte';
   import { openWrittenTicket, type WrittenTicket } from '../../stores/threadTicketLinks.svelte';
   import { verifiedThreadMachine } from '../../stores/attachedBackends.svelte';
+  import { isWarningNotificationKind, notificationKindOf, notificationLine } from '../../utils/notificationKind';
 
   let { item }: { item: Item } = $props();
 
   let meta = $derived(parseJsonObject(item.meta));
-  let kind = $derived(typeof meta?.kind === 'string' ? meta.kind : item.toolName || '');
+  let kind = $derived(notificationKindOf(item, meta));
   let icon = $derived.by(() => {
     if (
       kind === 'warning' ||
@@ -66,22 +67,7 @@
     if (kind === 'time_draft') return Clock;
     return Bell;
   });
-  let isWarning = $derived(
-    kind === 'warning' ||
-    kind === 'deprecation_notice' ||
-    kind === 'model_verification' ||
-    kind === 'model_refusal_fallback' ||
-    kind === 'transcript_mirror_degraded' ||
-    // The messages run only after a Codex upgrade, so the row is a standing
-    // request for action, not chatter.
-    kind === 'codex_queue_unsupported' ||
-    // Unresolved until the thread is reopened: the user needs to know a
-    // message they sent is in limbo, not read it as a passing note.
-    kind === 'codex_queue_unreconciled' ||
-    // A denial is user-facing state, not chatter: the tool did not run and
-    // nothing else on the timeline says why.
-    kind === 'permission_denied',
-  );
+  let isWarning = $derived(isWarningNotificationKind(kind));
   let fallbackReason = $derived.by(() => {
     if (kind !== 'model_refusal_fallback') return '';
     const explanation = typeof meta?.explanation === 'string' ? meta.explanation.trim() : '';
@@ -217,7 +203,7 @@
 >
   <div class="flex items-center gap-1.5">
     <Icon {icon} size={11} strokeWidth={2} class="opacity-70 shrink-0" />
-    <span>{item.summary || 'Provider notification'}</span>
+    <span>{notificationLine(item, kind)}</span>
   </div>
   {#if fallbackReason}
     <div class="ml-5 mt-0.5 not-italic text-warning/80">

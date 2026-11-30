@@ -448,6 +448,16 @@ test('a background completion and a Monitor event that wake an idle session each
     // row, checked below.
     await expect(wakes).toHaveCount(1);
     const watchWake = wakes.filter({ hasText: WATCH_DESC });
+    // The wake notice is an activity-run item: a run of one between the
+    // two replies, whose collapsed header shows the notice's line.
+    await expect(page.getByTestId('activity-run').filter({ has: watchWake })).toHaveCount(1);
+    await page.getByTestId('activity-run').filter({ has: watchWake }).getByTestId('activity-run-header').click();
+    await expect(wakes).toHaveCount(0);
+    const wakeLine = page.getByTestId('activity-run-header-notification');
+    await expect(wakeLine).toHaveCount(1);
+    await expect(wakeLine).toContainText(WATCH_DESC);
+    await page.getByTestId('activity-run-header').filter({ has: wakeLine }).click();
+    await expect(wakes).toHaveCount(1);
     await expectClearOfComposer(page, watchWake);
     await expectClearOfComposer(page, replyRow(page, WATCH_REPLY));
     await shot(page, testInfo, 'e7-idle-wake.png');

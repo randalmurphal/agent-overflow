@@ -131,12 +131,12 @@ const CapabilityPRSuggestionsReactions = "pr-suggestions-reactions.v1"
 // client reading a backend without it offers no tags.
 const CapabilityGitTags = "git-tags.v1"
 
-// CapabilityAgentMessageRunMembers names agent messages as activity-run
-// members on sight: a page, members or sync request whose shape sets
-// agentMessageMembers groups them so, and one that does not groups them
-// by the v0.0.19 absorbed rule. A client reading a backend without it
-// groups agent messages by the absorbed rule and does not set the field.
-const CapabilityAgentMessageRunMembers = "activity-runs.agent-message-members.v1"
+// CapabilityRunMembersOnSight names agent messages and notifications as
+// activity-run members on sight: a page, members or sync request whose
+// shape sets membersOnSight groups them so, and one that does not groups
+// them by the v0.0.19 absorbed rule. A client reading a backend without it
+// groups both by the absorbed rule and does not set the field.
+const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 
 var serverCapabilities = []string{
 	CapabilityRemoteNotifications,
@@ -159,7 +159,7 @@ var serverCapabilities = []string{
 	CapabilityPRCommentActions,
 	CapabilityPRSuggestionsReactions,
 	CapabilityGitTags,
-	CapabilityAgentMessageRunMembers,
+	CapabilityRunMembersOnSight,
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose
@@ -223,15 +223,15 @@ const CapabilityFilePreview = "preview.files.v1"
 //
 // A nil hook means the same thing false does: no browser tools here.
 //
-// threadToolsOlderThan and omitAgentMessageRunMembers are the two
+// threadToolsOlderThan and omitRunMembersOnSight are the two
 // subtractions, and both are test isolation only: an isolated boot
 // standing in for a build that predates a thread peer protocol generation
 // drops it and every later one, and one standing in for a build before
-// CapabilityAgentMessageRunMembers drops that, so a caller takes the path
+// CapabilityRunMembersOnSight drops that, so a caller takes the path
 // an older destination gives it. Config.ThreadToolsOlderThan and
-// Config.OmitAgentMessageRunMembers say when, and only a test or a harness
+// Config.OmitRunMembersOnSight say when, and only a test or a harness
 // boot sets them.
-func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omitAgentMessageRunMembers bool) []string {
+func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omitRunMembersOnSight bool) []string {
 	var capabilities []string
 	if browserAvailable != nil && browserAvailable() {
 		if transfers {
@@ -251,8 +251,8 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 	if first := slices.Index(threadToolsGenerations, threadToolsOlderThan); first >= 0 {
 		omitted = threadToolsGenerations[first:]
 	}
-	if omitAgentMessageRunMembers {
-		omitted = append(slices.Clone(omitted), CapabilityAgentMessageRunMembers)
+	if omitRunMembersOnSight {
+		omitted = append(slices.Clone(omitted), CapabilityRunMembersOnSight)
 	}
 	if len(omitted) == 0 {
 		return capabilities

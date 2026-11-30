@@ -355,7 +355,7 @@ export class ActivityRunMembersRequest {
 
     /**
      * Shape applies as it does to a page: InlinePreviews projects the
-     * rows, MaxBytes bounds them, AgentMessageMembers names the rule the
+     * rows, MaxBytes bounds them, MembersOnSight names the rule the
      * run is found by. RunWindowRows has no meaning here — the caller
      * names the count it wants with Limit.
      */
@@ -5327,14 +5327,14 @@ export class PageShape {
     "maxBytes"?: number;
 
     /**
-     * AgentMessageMembers asks for agent messages grouped as activity-run
-     * members on sight (store.AgentMessagesAreMembers). A client sets it
+     * MembersOnSight asks for agent messages and notifications grouped as
+     * activity-run members on sight (store.MembersOnSight). A client sets it
      * exactly when this backend advertised
-     * transport.CapabilityAgentMessageRunMembers; a request without it,
+     * transport.CapabilityRunMembersOnSight; a request without it,
      * which is every older client's, is grouped by
-     * store.AgentMessagesAbsorbed, the rule that client applies.
+     * store.AbsorbedAfterMember, the rule that client applies.
      */
-    "agentMessageMembers"?: boolean;
+    "membersOnSight"?: boolean;
 
     /** Creates a new PageShape instance. */
     constructor($$source: Partial<PageShape> = {}) {
@@ -8171,10 +8171,10 @@ export class SyncThreadWindowRequest {
     "maxBytes"?: number;
 
     /**
-     * AgentMessageMembers is PageShape.AgentMessageMembers: the run
+     * MembersOnSight is PageShape.MembersOnSight: the run
      * membership rule the page is grouped by.
      */
-    "agentMessageMembers"?: boolean;
+    "membersOnSight"?: boolean;
 
     /**
      * HaveWindow describes the ROWS the caller already holds, and is nil
@@ -10732,14 +10732,14 @@ export class TimelinePageOptions {
     "maxBytes"?: number;
 
     /**
-     * AgentMessageMembers asks for agent messages grouped as activity-run
-     * members on sight (store.AgentMessagesAreMembers). A client sets it
+     * MembersOnSight asks for agent messages and notifications grouped as
+     * activity-run members on sight (store.MembersOnSight). A client sets it
      * exactly when this backend advertised
-     * transport.CapabilityAgentMessageRunMembers; a request without it,
+     * transport.CapabilityRunMembersOnSight; a request without it,
      * which is every older client's, is grouped by
-     * store.AgentMessagesAbsorbed, the rule that client applies.
+     * store.AbsorbedAfterMember, the rule that client applies.
      */
-    "agentMessageMembers"?: boolean;
+    "membersOnSight"?: boolean;
     "selection"?: store$0.TimelineSelection;
 
     /** Creates a new TimelinePageOptions instance. */

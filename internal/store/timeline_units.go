@@ -14,13 +14,14 @@ import (
 //
 // The membership rule is asymmetric, which is what the two walkers here
 // are about. A member (activityScanRow.isMember: a rail row, or an agent
-// message under AgentMessagesAreMembers) is one on sight. An absorbed row
-// (activityScanRow.isAbsorbed: a notification, or an agent message under
-// AgentMessagesAbsorbed) is a member only when the row IMMEDIATELY BEFORE
-// it is one, so walking backward means holding a chain of undecided
-// absorbed rows until a member admits them or a prose row refuses them,
-// while walking forward can decide every row as it arrives. Every walk
-// carries the rule its read was asked for (activityScanWalk.rule).
+// message or a notification under MembersOnSight) is one on sight. An
+// absorbed row (activityScanRow.isAbsorbed: an agent message or a
+// notification under AbsorbedAfterMember) is a member only when the row
+// IMMEDIATELY BEFORE it is one, so walking backward means holding a chain
+// of undecided absorbed rows until a member admits them or a prose row
+// refuses them, while walking forward can decide every row as it arrives.
+// Every walk carries the rule its read was asked for
+// (activityScanWalk.rule).
 
 // pageUnit is one unit of a page with the members this page ships.
 type pageUnit struct {

@@ -18,8 +18,8 @@ import type {
   ActivityRunMembers,
   ActivityRunStub,
 } from '../../../bindings/agent-overflow/internal/store/models';
-import { AGENT_MESSAGE_MEMBERS_RULE } from '../utils/activityRunSpans';
-import { installAgentMessageRunMembersCapability } from '../../test/helpers/chat';
+import { MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
+import { installRunMembersOnSightCapability } from '../../test/helpers/chat';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 
 interface MembersRequest {
@@ -136,7 +136,7 @@ function pane(initial: Item[], windowRows = 1) {
   let items = [...initial];
   const reports: string[] = [];
   const runs = createThreadActivityRuns({
-    activityRunRule: () => AGENT_MESSAGE_MEMBERS_RULE,
+    activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     defaultCollapsed: () => false,
     windowRows: () => windowRows,
     windowVerified: () => true,
@@ -203,7 +203,7 @@ function pane(initial: Item[], windowRows = 1) {
 beforeEach(() => {
   // The registries group by the member rule; members calls ask the
   // backend for the rule its hello advertises.
-  installAgentMessageRunMembersCapability();
+  installRunMembersOnSightCapability();
   vi.useFakeTimers();
 });
 
