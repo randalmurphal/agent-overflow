@@ -1,7 +1,6 @@
 package provideraccountapp
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -200,14 +199,6 @@ func (r agyReadingRig) recorded(t *testing.T, login []byte) {
 	t.Helper()
 	if fingerprint, ok := r.manager.CredentialFingerprintForTest(string(provider.Agy)); !ok || fingerprint != sha256.Sum256(login) {
 		t.Fatalf("the record is not on %s", login)
-	}
-}
-
-func (r agyReadingRig) canonicalIs(t *testing.T, login []byte) {
-	t.Helper()
-	got, err := r.credentials.ReadCredential(string(provider.Agy), "", true)
-	if err != nil || !bytes.Equal(got, login) {
-		t.Fatalf("canonical = %s, %v; want %s", got, err, login)
 	}
 }
 
