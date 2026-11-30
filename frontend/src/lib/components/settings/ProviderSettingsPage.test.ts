@@ -2,6 +2,7 @@
 // what is asserted is what the settings router actually renders.
 import { afterEach, describe, expect, it, beforeEach } from "vitest";
 import { render, fireEvent, waitFor } from "@testing-library/svelte";
+import AgySettings from "./AgySettings.svelte";
 import ClaudeSettings from "./ClaudeSettings.svelte";
 import CodexSettings from "./CodexSettings.svelte";
 import { getSettings, loadSettings } from "../../stores/settings.svelte";
@@ -408,6 +409,70 @@ describe("provider page — provider accounts", () => {
         "codex-only",
       ]);
     });
+  });
+  it("renders Antigravity as single-account without multi-account or auto-switch controls", async () => {
+    await seed();
+    setBindingMock("ListProviderAccounts", async () => [{
+      id: "agy-single",
+      provider: "agy",
+      email: "user@gmail.com",
+      subscriptionType: "pro",
+      addedAt: 1,
+      autoSwitch: false,
+      active: true,
+      rateLimits: {
+        provider: "agy",
+        accountId: "agy-single",
+        updatedAt: 3,
+        limits: [
+          {
+            limitId: "primary",
+            limitName: "Gemini",
+            usedPercent: 25,
+            windowMins: 300,
+            resetsAt: Math.floor(Date.now() / 1000) + 3600,
+          },
+        ],
+      },
+    }]);
+
+    const { findByTestId, findByText, queryByTestId, queryByRole, getByRole } = render(AgySettings);
+    expect(await findByTestId("provider-account-agy-single")).toBeTruthy();
+    expect(await findByText("user@gmail.com")).toBeTruthy();
+    expect(await findByText("25%")).toBeTruthy();
+    expect(getByRole("heading", { name: "Account" })).toBeTruthy();
+    expect(queryByTestId("provider-accounts-login-agy")).toBeNull();
+    expect(queryByTestId("provider-accounts-login-icon-agy")).toBeNull();
+    expect(queryByRole("button", { name: "Log in to another account" })).toBeNull();
+    expect(queryByTestId("provider-account-auto-switch-agy-single")).toBeNull();
+    expect(queryByTestId("provider-account-reorder-agy-single")).toBeNull();
+    expect(queryByRole("button", { name: "Remove user@gmail.com" })).toBeNull();
+    expect(queryByTestId("settings-auto-switch-strategy")).toBeNull();
+    expect(queryByTestId("settings-auto-switch-threshold")).toBeNull();
+    expect(getByRole("button", { name: "Refresh usage for user@gmail.com" })).toBeTruthy();
+  });
+
+  it("offers Antigravity Sign in only when logged out or sign-in is required", async () => {
+    await seed();
+    setBindingMock("ListProviderAccounts", async () => []);
+    const empty = render(AgySettings);
+    const signInEmpty = await empty.findByTestId("provider-accounts-login-agy");
+    expect(signInEmpty.textContent?.trim()).toBe("Sign in");
+    empty.unmount();
+
+    resetProviderAccounts();
+    setBindingMock("ListProviderAccounts", async () => [{
+      id: "agy-single",
+      provider: "agy",
+      email: "user@gmail.com",
+      addedAt: 1,
+      autoSwitch: false,
+      active: true,
+      needsLogin: true,
+    }]);
+    const expired = render(AgySettings);
+    expect(await expired.findByTestId("provider-accounts-login-agy")).toBeTruthy();
+    expect(await expired.findByText(/Antigravity requires sign-in\./)).toBeTruthy();
   });
 });
 

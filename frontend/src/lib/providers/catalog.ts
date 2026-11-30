@@ -19,11 +19,14 @@ export type ProviderRollbackGranularity = 'turn' | 'item' | 'none';
 
 export type ProviderSlashSource = 'claude' | 'codex' | 'acp' | 'none';
 
+export type ProviderAccountMode = 'multi' | 'single' | 'none';
+
 // Provider-level feature gates that default CLOSED (false/'none') for unknown
 // providers, decoupling settings sections, account management, text generation,
 // slash-command sources, and conversation transfers from PROVIDER_SETTINGS_ORDER.
 export interface ProviderFeatures {
   accounts: boolean;
+  multiAccount: boolean;
   autoCompact: boolean;
   promptOverrides: boolean;
   disabledTools: boolean;
@@ -161,6 +164,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
     capabilities: FULL_CAPABILITIES,
     features: {
       accounts: true,
+      multiAccount: true,
       autoCompact: true,
       promptOverrides: true,
       disabledTools: true,
@@ -204,6 +208,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
     capabilities: FULL_CAPABILITIES,
     features: {
       accounts: true,
+      multiAccount: true,
       autoCompact: true,
       promptOverrides: true,
       disabledTools: true,
@@ -259,6 +264,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
     capabilities: TUI_CAPABILITIES,
     features: {
       accounts: false,
+      multiAccount: false,
       autoCompact: true,
       promptOverrides: true,
       disabledTools: true,
@@ -296,6 +302,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
     capabilities: FULL_CAPABILITIES,
     features: {
       accounts: true,
+      multiAccount: false,
       autoCompact: false,
       promptOverrides: true,
       disabledTools: false,
@@ -422,6 +429,14 @@ export function providerHasFeature(
 ): boolean {
   const definition = getProviderDefinition(provider);
   return definition ? definition.features[feature] : false;
+}
+
+export function providerAccountMode(
+  provider: string | null | undefined,
+): ProviderAccountMode {
+  const features = getProviderDefinition(provider)?.features;
+  if (!features?.accounts) return 'none';
+  return features.multiAccount ? 'multi' : 'single';
 }
 
 export function standaloneProvidersWithFeature(

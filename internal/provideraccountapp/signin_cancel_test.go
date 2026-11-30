@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
+	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -110,33 +111,33 @@ func claudeSavedNothing(t *testing.T, manager *Manager, sink *recordingAccountSi
 	}
 }
 
-// agyLoginThenHoldingProbe is a mock agy whose `acp --login` prints a Google
-// sign-in link, takes the pasted code, writes credential into the home it was
-// given and exits; every other launch writes startedMarker and blocks until
-// killed (or past lingerLimit), letting tests cancel or time out during the
-// ACP verification probe.
-func agyLoginThenHoldingProbe(t *testing.T, credential []byte) (binary, startedMarker string) {
+// agyCanonicalLoginThenHoldingProbe is a mock agy whose `acp --login` prints a
+// Google sign-in link, takes the pasted code, writes credential into the
+// canonical native store and exits; every other launch writes startedMarker
+// and blocks until killed, letting tests cancel or time out during verification.
+func agyCanonicalLoginThenHoldingProbe(t *testing.T, credentials *provideraccounts.Credentials, credential []byte) (binary, startedMarker string) {
 	t.Helper()
 	dir := t.TempDir()
 	token := filepath.Join(dir, "token")
 	if err := os.WriteFile(token, credential, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	paths, err := credentials.Paths(string(provider.Agy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalToken := filepath.Join(paths.SharedHome, paths.CredentialFile)
 	startedMarker = filepath.Join(dir, "probe-started")
 	binary = mockexec.Write(t, filepath.Join(dir, "mock-agy"), `#!/bin/bash
-login=0 geminiDir= appDataDir=
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --login) login=1 ;;
-    --gemini-dir) geminiDir=$2; shift ;;
-    --app-data-dir) appDataDir=$2; shift ;;
-  esac
-  shift
+login=0
+for arg in "$@"; do
+  if [ "$arg" = "--login" ]; then login=1; fi
 done
 if [ "$login" = 1 ]; then
   echo "Open https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=s1&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
   read -r _
-  cp '`+token+`' "$geminiDir/$appDataDir/antigravity-oauth-token"
+  mkdir -p '`+paths.SharedHome+`'
+  cp '`+token+`' '`+canonicalToken+`'
   exit 0
 fi
 : > '`+startedMarker+`'
@@ -162,47 +163,40 @@ func waitMarkerFile(t *testing.T, path string) {
 // sign-in is saved, and the panel is idle.
 func TestCancellingAnAgySignInDuringVerificationSavesNothing(t *testing.T) {
 	dir := t.TempDir()
-	rig := newAgyReadingRigAt(t, dir)
+	manager, _, credentials := newTestManagerAt(t, dir)
 	agyName := string(provider.Agy)
-	before := agyAccountIDs(rig)
-	generation := rig.manager.store.Generation(agyName)
+	generation := manager.store.Generation(agyName)
 	fresh := agyCredential("new-1", "new@example.com")
-	binary, probeStarted := agyLoginThenHoldingProbe(t, fresh)
-	rig.manager.deps.ProviderBinary = func(string) string { return binary }
+	binary, probeStarted := agyCanonicalLoginThenHoldingProbe(t, credentials, fresh)
+	manager.deps.ProviderBinary = func(string) string { return binary }
 
-	started, err := rig.manager.StartProviderLogin(agyName, LoginMethodRemote)
+	started, err := manager.StartProviderLogin(agyName, LoginMethodRemote)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if started.Phase != LoginPhaseAwaitingCode {
 		t.Fatalf("sign-in state after Start = %+v, want awaiting a code", started)
 	}
-	if _, err := rig.manager.SubmitProviderLoginCode(agyName, "code-1"); err != nil {
+	if _, err := manager.SubmitProviderLoginCode(agyName, "code-1"); err != nil {
 		t.Fatal(err)
 	}
 	waitMarkerFile(t, probeStarted)
-	if phase := rig.manager.ProviderLoginState(agyName).Phase; phase != LoginPhaseVerifying {
+	if phase := manager.ProviderLoginState(agyName).Phase; phase != LoginPhaseVerifying {
 		t.Fatalf("sign-in phase during verification = %q, want verifying", phase)
 	}
 	cancelledAt := time.Now()
-	state := rig.manager.CancelProviderLogin(agyName)
+	state := manager.CancelProviderLogin(agyName)
 
 	if waited := time.Since(cancelledAt); waited >= lingerLimit/2 {
 		t.Fatalf("Cancel waited %s for the probe, want the probe stopped", waited)
 	}
-	if state.Phase != LoginPhaseIdle || rig.manager.ProviderLoginState(agyName).Phase != LoginPhaseIdle {
-		t.Fatalf("sign-in state after Cancel = %+v, want idle", rig.manager.ProviderLoginState(agyName))
+	if state.Phase != LoginPhaseIdle || manager.ProviderLoginState(agyName).Phase != LoginPhaseIdle {
+		t.Fatalf("sign-in state after Cancel = %+v, want idle", manager.ProviderLoginState(agyName))
 	}
-	if got := agyAccountIDs(rig); len(got) != len(before) || got[0] != before[0] {
-		t.Fatalf("accounts after the cancelled sign-in = %v, want %v", got, before)
+	if got := manager.store.List(agyName, time.Now()); len(got) != 0 {
+		t.Fatalf("accounts after the cancelled sign-in = %+v, want none", got)
 	}
-	if got := reservedIDs(t, dir, agyName); len(got) != 0 {
-		t.Fatalf("reservations after the cancelled sign-in = %v, want none", got)
-	}
-	if got := rig.slot(t, rig.devID); got == string(fresh) {
-		t.Fatal("dev's slot took the cancelled sign-in")
-	}
-	if rig.manager.store.Generation(agyName) != generation {
+	if manager.store.Generation(agyName) != generation {
 		t.Fatal("the cancelled sign-in changed the selection")
 	}
 }
@@ -216,7 +210,7 @@ func TestAnAgySignInThatRunsOutOfTimeWhileVerifyingSaysSo(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
 	fresh := agyCredential("new-1", "new@example.com")
-	binary, probeStarted := agyLoginThenHoldingProbe(t, fresh)
+	binary, probeStarted := agyCanonicalLoginThenHoldingProbe(t, rig.credentials, fresh)
 	rig.manager.deps.ProviderBinary = func(string) string { return binary }
 
 	ctx, end := context.WithCancelCause(context.Background())

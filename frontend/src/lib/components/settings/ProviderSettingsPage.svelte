@@ -333,7 +333,9 @@
   {#if definition.features.accounts}
     <section>
       <ProviderAccountsSettings {provider} />
-      <AccountAutoSwitchSettings {provider} />
+      {#if definition.features.multiAccount}
+        <AccountAutoSwitchSettings {provider} />
+      {/if}
     </section>
   {/if}
 

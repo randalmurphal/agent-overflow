@@ -1296,3 +1296,25 @@ describe('reorderProviderAccounts', () => {
     expect(toastMessages().some((message) => message.startsWith('Claude accounts were not reordered.'))).toBe(true);
   });
 });
+
+describe('single-account provider guards', () => {
+  it('refuses switch, remove, reorder, and auto-switch RPCs for Antigravity', async () => {
+    const agyAccount = account({ id: 'agy-a', provider: 'agy', email: 'agy@example.com', active: true });
+    setBindingMock('ListProviderAccounts', async () => [agyAccount]);
+    const switchMock = setBindingMock('SwitchProviderAccount', async () => undefined);
+    const removeMock = setBindingMock('RemoveProviderAccount', async () => undefined);
+    const reorderMock = setBindingMock('ReorderProviderAccounts', async () => undefined);
+    const autoSwitchMock = setBindingMock('SetProviderAccountAutoSwitch', async () => undefined);
+    await loadProviderAccounts();
+
+    await expect(switchProviderAccount('agy', agyAccount)).resolves.toBe(false);
+    await expect(removeProviderAccount('agy', agyAccount)).resolves.toBe(false);
+    await reorderProviderAccounts('agy', ['agy-a']);
+    await setProviderAccountAutoSwitch('agy', 'agy-a', true);
+
+    expect(switchMock).not.toHaveBeenCalled();
+    expect(removeMock).not.toHaveBeenCalled();
+    expect(reorderMock).not.toHaveBeenCalled();
+    expect(autoSwitchMock).not.toHaveBeenCalled();
+  });
+});

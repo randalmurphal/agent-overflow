@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
@@ -102,9 +103,11 @@ func (m *Manager) reconcileSelectedLoginWithMutexHeld(
 ) (canonicalState, error) {
 	// A rotation another store's sweep recovered into the selected slot
 	// goes back into the canonical store before anything reads it as the
-	// selected login.
-	if err := m.promoteActiveSlot(providerName); err != nil {
-		return canonicalState{}, err
+	// selected login. Single-account providers keep no saved slots.
+	if SupportsMultipleAccounts(providerName) {
+		if err := m.promoteActiveSlot(providerName); err != nil {
+			return canonicalState{}, err
+		}
 	}
 	before, present, err := m.readCanonicalCredentialIfPresent(providerName)
 	if err != nil {
@@ -363,6 +366,9 @@ func (m *Manager) reconcileObservedAccountLocked(
 		// No identity and nothing selected: there is no safe assignment.
 		return active, SignIn{}, false, nil
 	}
+	if IsSingleAccountProvider(providerName) {
+		return m.reconcileSingleAccountLocked(providerName, info, credential)
+	}
 	// The provider's sign-out marker is no login at all, whoever it names:
 	// refused before it is weighed as an identity, as the slot write would.
 	if m.credentials.CredentialSignedOut(providerName, credential.Bytes()) {
@@ -487,6 +493,66 @@ func (m *Manager) reconcileObservedAccountLocked(
 	// identical so Codex threads reconnect before their next safe send.
 	changed = true
 	return account, signIn, changed, nil
+}
+
+// reconcileSingleAccountLocked updates the single observed account row for a
+// single-account native provider (for example, agy) without writing any saved
+// credential slot or mutating native credentials. Same-refresh-token hourly
+// token refreshes keep Generation unchanged; a fresh sign-in or different
+// Google email advances Generation so live sessions observe the change.
+func (m *Manager) reconcileSingleAccountLocked(
+	providerName string,
+	info provider.AccountInfo,
+	credential provideraccounts.CredentialSnapshot,
+) (provideraccounts.Account, SignIn, bool, error) {
+	previous, hasPrevious := m.store.Active(providerName, time.Now())
+	sameRefresh := hasPrevious && m.sameCanonicalRefreshTokenLocked(providerName, credential.Bytes())
+
+	stable, err := m.credentials.ReadCredentialSnapshot(providerName, "", true)
+	if err != nil {
+		return provideraccounts.Account{}, SignIn{}, false, fmt.Errorf(
+			"recheck externally selected %s credentials: %w", providerName, err,
+		)
+	}
+	if sha256.Sum256(stable.Bytes()) != sha256.Sum256(credential.Bytes()) {
+		return provideraccounts.Account{}, SignIn{}, false, fmt.Errorf(
+			"%s credentials changed before metadata activation; retry", providerName,
+		)
+	}
+
+	nextID := entityid.New()
+	if hasPrevious {
+		prevEmail := strings.ToLower(strings.TrimSpace(previous.Email))
+		nextEmail := strings.ToLower(strings.TrimSpace(info.Email))
+		if prevEmail == "" || nextEmail == "" || prevEmail == nextEmail {
+			nextID = previous.ID
+		}
+	}
+	if !hasPrevious || nextID != previous.ID {
+		m.selectionChanging(providerName)
+	}
+
+	credentialChanged := !sameRefresh
+	account, changed, err := m.store.UpsertSingleAccount(AccountFromInfo(nextID, providerName, info), credentialChanged)
+	if err != nil {
+		return provideraccounts.Account{}, SignIn{}, false, fmt.Errorf(
+			"activate externally selected %s account metadata: %w", providerName, err,
+		)
+	}
+	if m.singleAccountAuthRequired != nil {
+		delete(m.singleAccountAuthRequired, providerName)
+	}
+	signIn := SignIn{
+		Provider: providerName,
+		Account:  account,
+		Added:    !hasPrevious,
+		Switched: hasPrevious && previous.ID != account.ID,
+		Active:   true,
+	}
+	if sameRefresh {
+		return account, signIn, false, nil
+	}
+	return account, signIn, changed || credentialChanged, nil
 }
 
 // emitReconciledSignIn publishes an adopted login's outcome. An added account

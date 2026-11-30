@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
@@ -11,12 +12,44 @@ import (
 	"agent-overflow/internal/provideraccounts"
 )
 
-// ManagedAccountProviders enumerates every provider with managed multi-account
-// storage, login flows, and quota polling.
+// ManagedAccountProviders enumerates every provider whose account status and
+// quota polling Manager tracks. Multi-account vault operations (credential
+// slots, switching, reordering, removal, auto-switch) apply only to providers
+// where SupportsMultipleAccounts reports true.
 var ManagedAccountProviders = []string{
 	string(provider.Claude),
 	string(provider.Codex),
 	string(provider.Agy),
+}
+
+// SupportsMultipleAccounts reports whether providerName uses AO's multi-account
+// credential vault (saved slots, switching, reordering, removal, auto-switch).
+func SupportsMultipleAccounts(providerName string) bool {
+	return provider.CapabilitiesForProvider(providerName).SupportsMultipleAccounts()
+}
+
+// IsSingleAccountProvider reports whether AO observes providerName's single
+// native login read-only without credential slots or multi-account switching.
+func IsSingleAccountProvider(providerName string) bool {
+	return provider.CapabilitiesForProvider(providerName).IsSingleAccount()
+}
+
+func errSingleAccountUnsupported(providerName string) error {
+	label := providerLabel(providerName)
+	return errorsx.Public(
+		"provider_single_account",
+		fmt.Sprintf("%s supports only one signed-in account in Agent Overflow.", label),
+		nil,
+	)
+}
+
+func errSingleAccountAlreadySignedIn(providerName string) error {
+	label := providerLabel(providerName)
+	return errorsx.Public(
+		"provider_already_signed_in",
+		fmt.Sprintf("%s is already signed in. Agent Overflow supports one %s account at a time; run `agy logout` first to switch accounts.", label, label),
+		nil,
+	)
 }
 
 // CredentialSignedOut identifies provider-native bytes that represent a

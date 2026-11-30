@@ -13,12 +13,23 @@ describe('searchSettings', () => {
     const autoPin = searchSettings('auto-pin').find((hit) => hit.kind === 'field');
     expect(autoPin?.page.id).toBe('sidebar');
   });
-  it("lists each provider's accounts under its own page", () => {
-    const pages = searchSettings('accounts')
-      .filter((hit) => hit.kind === 'field' && hit.field.label === 'Accounts')
-      .map((hit) => hit.page.id);
-    expect(pages).toEqual(['claude', 'codex', 'agy']);
+  it("lists each provider's accounts under its own page and keeps multi-account controls off single-account providers", () => {
+    const pages = searchSettings('accounts').flatMap((hit) =>
+      hit.kind === 'field' && (hit.field.label === 'Accounts' || hit.field.label === 'Account')
+        ? [{ page: hit.page.id, label: hit.field.label }]
+        : [],
+    );
+    expect(pages).toEqual([
+      { page: 'claude', label: 'Accounts' },
+      { page: 'codex', label: 'Accounts' },
+      { page: 'agy', label: 'Account' },
+    ]);
     expect(keys('codex accounts')).toContain('codex.accounts');
+    expect(keys('antigravity account')).toContain('agy.accounts');
+    const allIds = SETTINGS_FIELDS.map((field) => field.id);
+    expect(allIds).not.toContain('agy.auto-switch-strategy');
+    expect(allIds).not.toContain('agy.auto-switch-threshold');
+    expect(allIds).not.toContain('agy.auto-continue');
   });
 
   it('returns nothing for an empty or whitespace query', () => {

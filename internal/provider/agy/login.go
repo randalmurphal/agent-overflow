@@ -27,12 +27,12 @@ var (
 	validLoginCodeRE    = regexp.MustCompile(`^[\w./~-]+$`)
 )
 
-// LoginConfig configures one `agy acp --login` sign-in process targeting an
-// isolated temporary directory.
+// LoginConfig configures one `agy acp --login` sign-in process.
 type LoginConfig struct {
 	Binary  string
 	WorkDir string
-	// Home is the isolated home the sign-in writes its credential into.
+	// Home selects the canonical home (single-account sign-in) or an isolated
+	// directory in tests.
 	Home   Home
 	Env    provider.EnvInput
 	Reaper procutil.Reaper
@@ -40,7 +40,7 @@ type LoginConfig struct {
 
 // LoginSession drives `agy acp --login` over stdio: captures the printed Google
 // OAuth URL, accepts the pasted authorization code or callback URL on stdin,
-// and waits for `agy` to persist `antigravity-oauth-token` and exit 0.
+// and waits for `agy` to persist its native login and exit 0.
 type LoginSession struct {
 	proc       *provider.Process
 	authURL    string
@@ -51,23 +51,18 @@ type LoginSession struct {
 	closeOnce  sync.Once
 }
 
-// StartLogin spawns `agy acp --login` against an isolated Gemini home and waits
-// until the process prints a validated Google OAuth authorization URL.
+// StartLogin spawns `agy acp --login` against cfg.Home and waits until the
+// process prints a validated Google OAuth authorization URL.
 func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 	binary := ResolveBinary(cfg.Binary)
 	if strings.TrimSpace(binary) == "" {
 		return nil, errors.New("agy login: binary path is empty")
-	}
-	if !cfg.Home.Isolated() {
-		return nil, errors.New("agy login: an isolated home is required")
 	}
 	workDir := cfg.WorkDir
 	if strings.TrimSpace(workDir) == "" {
 		workDir = "."
 	}
 
-	// An isolated home is on file storage, so the login lands in its
-	// `antigravity-oauth-token` instead of the user's global OS keyring slot.
 	launch, err := cfg.Home.Launch(cfg.Env)
 	if err != nil {
 		return nil, fmt.Errorf("agy login: %w", err)

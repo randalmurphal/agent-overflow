@@ -17,15 +17,15 @@ import (
 // RefreshProviderAccountUsage probes one saved account without changing the
 // provider-wide selection.
 //
-// An inactive Codex or Antigravity account is probed from a short-lived home
-// seeded with only its credential; a Codex rotation reaches the canonical home
-// only after selection and fingerprint validation. The selected Antigravity
-// account runs `agy -p /usage --output-format json` in the canonical home so
-// both Keychain and file-store logins work natively. Claude never uses a
-// temporary home here: the selected account is probed in the canonical home
-// (the only place its single-use rotation may happen, see
-// probeSelectedClaudeRateLimits) and an inactive one is read over HTTP without
-// refreshing at all (see probeInactiveClaudeRateLimits).
+// An inactive Codex account is probed from a short-lived home seeded with only
+// its credential; a rotation there reaches the canonical home only after
+// selection and fingerprint validation. Antigravity is single-account native
+// and always runs `agy -p /usage --output-format json` in the canonical home
+// without writing saved credential slots. Claude never uses a temporary home
+// here: the selected account is probed in the canonical home (the only place
+// its single-use rotation may happen, see probeSelectedClaudeRateLimits) and an
+// inactive one is read over HTTP without refreshing at all (see
+// probeInactiveClaudeRateLimits).
 //
 // This manual path deliberately bypasses the usage gate's cooldown — a user
 // demand should not silently coalesce away. Server-imposed 429 backoffs are
@@ -103,8 +103,10 @@ func (m *Manager) usageTransaction(
 	// store's boot sweep can leave on a seed whose rotation it recovered
 	// into the slot. Promoting the slot first keeps the probe off a consumed
 	// token. The reconcile mutex keeps the selection fixed from here on.
-	if err := m.promoteActiveSlot(providerName); err != nil {
-		return err
+	if SupportsMultipleAccounts(providerName) {
+		if err := m.promoteActiveSlot(providerName); err != nil {
+			return err
+		}
 	}
 
 	// Nothing runs here once a spend's record could exist.
@@ -164,13 +166,11 @@ func (m *Manager) usageTransaction(
 		}
 	}()
 	// Codex always probes from a temporary home (its app-server has to run
-	// to answer, and its rotation is captured out of that home below). An
-	// inactive Antigravity account also runs `agy -p /usage` in a temporary
-	// home seeded with its saved credential so it never touches the canonical
-	// store; the selected Antigravity account runs on the canonical home so
-	// Keychain and file-store logins both work natively.
+	// to answer, and its rotation is captured out of that home below).
+	// Single-account Antigravity runs `agy -p /usage` directly on its canonical
+	// home without creating temporary homes or saved credential slots.
 	var ephemeral *provideraccounts.EphemeralHome
-	if providerName == string(provider.Codex) || (providerName == string(provider.Agy) && !isSelected) {
+	if providerName == string(provider.Codex) {
 		ephemeral, err = m.credentials.NewEphemeralHomeWithCredential(
 			providerName,
 			credential.Bytes(),
@@ -308,43 +308,27 @@ func (m *Manager) usageTransaction(
 		}
 	case string(provider.Agy):
 		probeRan = true
-		homeSource := m.AgyCanonicalHome
-		if !isSelected {
-			isolated, isoErr := agy.IsolatedHome(ephemeral.Path)
-			if isoErr != nil {
-				return isoErr
-			}
-			homeSource = isolated.Source()
-		}
 		snapshot, probeErr = agy.ProbeUsage(ctx, agy.UsageProbeConfig{
 			Binary:  m.providerBinaryPath(providerName),
 			WorkDir: providerProbeWorkDir(),
-			Home:    homeSource,
+			Home:    m.AgyCanonicalHome,
 			Env:     m.ProbeEnv(providerName, nil),
 			Reaper:  m.deps.Reaper,
 		})
-		if isSelected {
-			if after, present, readErr := m.readCanonicalCredentialIfPresent(providerName); readErr == nil && present &&
-				!bytes.Equal(after.Bytes(), credential.Bytes()) &&
-				agyLoginContinues(after.Bytes(), credential.Bytes()) {
-				refresh.refreshed = after
+		if after, present, readErr := m.readCanonicalCredentialIfPresent(providerName); readErr == nil && present &&
+			!bytes.Equal(after.Bytes(), credential.Bytes()) &&
+			agyLoginContinues(after.Bytes(), credential.Bytes()) {
+			refresh.refreshed = after
+		}
+		if errors.Is(probeErr, agy.ErrAuthRequired) {
+			if !m.isSingleAccountAuthRequired(providerName) {
+				m.setSingleAccountAuthRequired(providerName, true)
+				listingChanged = true
 			}
-		} else {
-			after, readErr := m.credentials.ReadEphemeralCredential(ephemeral)
-			switch {
-			case readErr != nil && !provideraccounts.IsCredentialMissing(readErr):
-				err := fmt.Errorf("read refreshed Antigravity credentials: %w", readErr)
-				defer func() { retErr = errors.Join(retErr, err) }()
-			case readErr == nil &&
-				!bytes.Equal(after.Bytes(), credential.Bytes()) &&
-				agyLoginContinues(after.Bytes(), credential.Bytes()):
-				replaced, replaceErr := m.credentials.ReplaceAccountCredential(providerName, accountID, slotAtStart.Bytes(), after.Bytes())
-				if replaceErr != nil {
-					err := fmt.Errorf("save refreshed Antigravity credentials: %w", replaceErr)
-					defer func() { retErr = errors.Join(retErr, err) }()
-				} else if replaced {
-					refresh.refreshed = after
-				}
+		} else if probeErr == nil {
+			if m.isSingleAccountAuthRequired(providerName) {
+				m.setSingleAccountAuthRequired(providerName, false)
+				listingChanged = true
 			}
 		}
 		if probeErr != nil {
@@ -498,7 +482,7 @@ func (m *Manager) readUsageStart(providerName, accountID string, canonical *prov
 		} else {
 			start.credential, err = m.credentials.ReadCredentialSnapshot(providerName, "", true)
 		}
-		if err == nil {
+		if err == nil && SupportsMultipleAccounts(providerName) {
 			start.slotAtStart, err = m.credentials.ReadCredentialSnapshot(providerName, accountID, false)
 			if provideraccounts.IsCredentialMissing(err) {
 				err = nil
@@ -696,21 +680,21 @@ func (m *Manager) commitProviderUsageRefreshLocked(
 	); err != nil {
 		return commit, err
 	}
-	// Only the saved slot needs to catch up; rewriting the file the provider
-	// watches for its own rotations would be a needless race with it. The
-	// slot catches up only from what it held before the probe: another
-	// process may have saved a later credential there since.
-	if _, err := m.credentials.ReplaceAccountCredential(
-		refresh.providerName,
-		refresh.accountID,
-		refresh.slotAtStart.Bytes(),
-		latest,
-	); err != nil {
-		return commit, fmt.Errorf(
-			"save current %s credentials: %w",
+	// Single-account providers keep no saved credential slots; only update the
+	// in-memory canonical fingerprint record.
+	if SupportsMultipleAccounts(refresh.providerName) {
+		if _, err := m.credentials.ReplaceAccountCredential(
 			refresh.providerName,
-			err,
-		)
+			refresh.accountID,
+			refresh.slotAtStart.Bytes(),
+			latest,
+		); err != nil {
+			return commit, fmt.Errorf(
+				"save current %s credentials: %w",
+				refresh.providerName,
+				err,
+			)
+		}
 	}
 	m.recordCanonicalLocked(refresh.providerName, latest)
 	return commit, nil

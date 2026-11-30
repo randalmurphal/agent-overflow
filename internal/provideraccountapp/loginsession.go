@@ -589,7 +589,7 @@ func (m *Manager) openAgyLoginFlow(
 		_ = run.agy.Close()
 		run.agy = nil
 	}
-	home, err := agy.IsolatedHome(run.attempt.home.Path)
+	home, err := m.AgyCanonicalHome(ctx)
 	if err != nil {
 		return loginFlow{}, "", err
 	}

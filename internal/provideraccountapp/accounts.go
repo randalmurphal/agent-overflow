@@ -75,12 +75,7 @@ func (m *Manager) ListProviderAccounts() ([]ManagedAccount, error) {
 			out[i].ID,
 			out[i].Active,
 		)
-		out[i].NeedsLogin = !state.Usable
-		// The credential outranks the saved metadata here: an account that was
-		// saved before AO captured session deadlines, or whose credential was
-		// replaced outside AO, still gets its countdown from the bytes this
-		// read already has in hand. Persisting it belongs to the paths that
-		// move credentials, not to a listing.
+		out[i].NeedsLogin = !state.Usable || (IsSingleAccountProvider(out[i].Provider) && m.isSingleAccountAuthRequired(out[i].Provider))
 		if state.LoginExpiresAt > 0 {
 			out[i].RefreshTokenExpiresAt = state.LoginExpiresAt
 		}
@@ -227,6 +222,9 @@ func (m *Manager) ReorderProviderAccounts(providerName string, accountIDs []stri
 	if err := ValidateProvider(providerName); err != nil {
 		return err
 	}
+	if !SupportsMultipleAccounts(providerName) {
+		return errSingleAccountUnsupported(providerName)
+	}
 	if m.store == nil {
 		return errors.New("provider account storage is unavailable")
 	}
@@ -249,6 +247,9 @@ func (m *Manager) SetProviderAccountAutoSwitch(providerName, accountID string, e
 	}
 	if err := ValidateProvider(providerName); err != nil {
 		return err
+	}
+	if !SupportsMultipleAccounts(providerName) {
+		return errSingleAccountUnsupported(providerName)
 	}
 	if m.store == nil {
 		return errors.New("provider account storage is unavailable")
@@ -292,7 +293,7 @@ type AutoSwitchPool struct {
 // metadata. It reads no credential and makes no request, so the send path
 // can call it.
 func (m *Manager) AutoSwitchPool(providerName string) AutoSwitchPool {
-	if m.store == nil {
+	if m.store == nil || !SupportsMultipleAccounts(providerName) {
 		return AutoSwitchPool{}
 	}
 	m.mu.RLock()
@@ -354,6 +355,9 @@ func (m *Manager) switchProviderAccount(
 	}
 	if err := ValidateProvider(providerName); err != nil {
 		return ManagedAccount{}, err
+	}
+	if !SupportsMultipleAccounts(providerName) {
+		return ManagedAccount{}, errSingleAccountUnsupported(providerName)
 	}
 	if m.store == nil || m.credentials == nil {
 		return ManagedAccount{}, errors.New("provider account storage is unavailable")
@@ -774,6 +778,14 @@ func (m *Manager) adoptCurrentProviderAccountLocked(
 ) (_ provideraccounts.Account, _ SignIn, retErr error) {
 	if credential == nil {
 		return provideraccounts.Account{}, SignIn{}, nil
+	}
+	if IsSingleAccountProvider(providerName) {
+		account, signIn, _, err := m.reconcileSingleAccountLocked(providerName, info, *credential)
+		if err != nil {
+			return provideraccounts.Account{}, SignIn{}, err
+		}
+		m.recordCanonicalLocked(providerName, credential.Bytes())
+		return account, signIn, nil
 	}
 	// With nothing selected, adopting the login selects it: the uses running
 	// on the unselected login end before its credential is checked.

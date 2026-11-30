@@ -1,17 +1,16 @@
 package provideraccountapp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provideraccounts"
 )
 
 // A caller bounded by a deadline stops waiting for the provider's account
@@ -231,31 +230,31 @@ func TestAgyLoginContinuityAndOutsideLoginReconciliation(t *testing.T) {
 	}
 
 	// If an external CLI login replaces canonical with Bob's credential,
-	// reconciliation adopts Bob's login as its own account and selects it,
-	// and Bob's bytes never reach dev's slot.
+	// single-account reconciliation replaces the single metadata row with Bob
+	// without writing any saved credential slots.
 	if err := credentials.WriteNativeCredentialForTest(agyName, credB); err != nil {
 		t.Fatalf("overwrite canonical with bob: %v", err)
 	}
 	if err := manager.ReconcileBeforeSend(agyName); err != nil {
 		t.Fatalf("reconcile after bob's outside login = %v, want nil", err)
 	}
-	slotAfter, err := credentials.ReadCredentialSnapshot(agyName, selection.AccountID, false)
-	if err != nil {
-		t.Fatalf("read saved slot after outside login: %v", err)
-	}
-	if bytes.Equal(slotAfter.Bytes(), credB) {
-		t.Fatal("foreign account bob credential was copied into dev's saved slot")
+	if _, err := credentials.ReadCredentialSnapshot(agyName, selection.AccountID, false); !provideraccounts.IsCredentialMissing(err) {
+		t.Fatalf("expected no saved agy slot after outside login, got err=%v", err)
 	}
 	if moved := manager.Selection(agyName); moved.AccountID == selection.AccountID || moved.Account.Email != "bob@example.com" {
 		t.Fatalf("selection = %+v, want bob's own account", moved)
 	}
+	manager.mu.RLock()
+	allAgy := manager.store.List(agyName, time.Now())
+	manager.mu.RUnlock()
+	if len(allAgy) != 1 || allAgy[0].Email != "bob@example.com" {
+		t.Fatalf("stored agy accounts = %+v, want single bob account", allAgy)
+	}
 
-	// An account saved without an email, whose slot is gone, takes an outside
-	// login that nothing contradicts: the one rule for such an account
-	// (blankEmailAccountTakes).
+	// An account saved without an email adopts an outside login's email in
+	// place without writing any credential slot or making HTTP requests.
 	unanchoredManager, _, unanchoredCreds := newTestManager(t)
 	unanchoredManager.deps.ProviderBinary = func(string) string { return agyBinary }
-	// Antigravity must not send any outbound HTTP request during reconciliation.
 	unanchoredManager.deps.HTTPClient = func() *http.Client {
 		return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("unexpected Antigravity HTTP request: " + req.URL.String())
@@ -281,13 +280,6 @@ func TestAgyLoginContinuityAndOutsideLoginReconciliation(t *testing.T) {
 	if !ok || savedUnanchored.Email != "" {
 		t.Fatalf("expected seeded unanchored account with blank email, got ok=%v email=%q", ok, savedUnanchored.Email)
 	}
-	slotPath, err := unanchoredCreds.AccountCredentialPath(agyName, unanchoredSel.AccountID)
-	if err != nil {
-		t.Fatalf("account credential path: %v", err)
-	}
-	if err := os.Remove(slotPath); err != nil {
-		t.Fatalf("remove saved slot: %v", err)
-	}
 	if err := unanchoredCreds.WriteNativeCredentialForTest(agyName, credB); err != nil {
 		t.Fatalf("overwrite unanchored canonical with bob: %v", err)
 	}
@@ -300,8 +292,8 @@ func TestAgyLoginContinuityAndOutsideLoginReconciliation(t *testing.T) {
 	if !ok || adopted.Email != "bob@example.com" {
 		t.Fatalf("blank-email account = %+v (%v), want it named bob", adopted, ok)
 	}
-	if slot, err := unanchoredCreds.ReadCredential(agyName, unanchoredSel.AccountID, false); err != nil || !bytes.Equal(slot, credB) {
-		t.Fatalf("blank-email account's slot = %s, %v; want bob's login", slot, err)
+	if _, err := unanchoredCreds.ReadCredential(agyName, unanchoredSel.AccountID, false); !provideraccounts.IsCredentialMissing(err) {
+		t.Fatalf("expected no saved slot for single-account agy, got err=%v", err)
 	}
 }
 

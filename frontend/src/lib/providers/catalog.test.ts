@@ -7,6 +7,7 @@ import {
   PROVIDER_IDS,
   PROVIDER_MODEL_MENU_ORDER,
   PROVIDER_SETTINGS_ORDER,
+  providerAccountMode,
   providerCliLabel,
   providerHasFeature,
   providerIsEnabled,
@@ -163,6 +164,12 @@ describe('provider catalog', () => {
       }
     }
     expect(standaloneProvidersWithFeature('accounts')).toEqual(['claude', 'codex', 'agy']);
+    expect(standaloneProvidersWithFeature('multiAccount')).toEqual(['claude', 'codex']);
+    expect(providerAccountMode('claude')).toBe('multi');
+    expect(providerAccountMode('codex')).toBe('multi');
+    expect(providerAccountMode('agy')).toBe('single');
+    expect(providerAccountMode('claude-tui')).toBe('none');
+    expect(providerAccountMode('unknown')).toBe('none');
     expect(standaloneProvidersWithFeature('textGeneration')).toEqual(['claude', 'codex', 'agy']);
     expect(providerHasFeature('claude', 'transfer')).toBe(true);
     expect(providerHasFeature('codex', 'transfer')).toBe(true);

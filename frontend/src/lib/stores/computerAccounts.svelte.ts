@@ -26,7 +26,7 @@ import { clearProviderAccount, setProviderAccount } from './accountInfo.svelte';
 import { clearProviderRateLimits, setProviderRateLimits } from './rateLimitsInfo.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import { recheckProviderAccount } from '../providers/actions';
-import { standaloneProvidersWithFeature } from '../providers/catalog';
+import { providerHasFeature, standaloneProvidersWithFeature } from '../providers/catalog';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { PROVIDER_IDS, type ProviderID } from '../types/providers';
 import { userFacingError } from '../utils/userFacingError';
@@ -283,6 +283,7 @@ export class ComputerAccounts {
     provider: ProviderID,
     account: ManagedProviderAccount,
   ): Promise<boolean> {
+    if (!providerHasFeature(provider, 'multiAccount')) return false;
     if (account.active || this.isProviderCredentialOpInFlight(provider)) return false;
     const action = this.actions[provider];
     const label = providerLabel(provider);
@@ -331,7 +332,7 @@ export class ComputerAccounts {
    * the order the user made. A refused write reloads the backend's order.
    */
   async reorderProviderAccounts(provider: ProviderID, orderedIds: string[]): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || !providerHasFeature(provider, 'multiAccount')) return;
     const current = this.getProviderAccountsFor(provider).map((account) => account.id);
     if (current.length === orderedIds.length && current.every((id, i) => id === orderedIds[i])) return;
     const order = [...orderedIds];
@@ -375,7 +376,7 @@ export class ComputerAccounts {
     accountId: string,
     enabled: boolean,
   ): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || !providerHasFeature(provider, 'multiAccount')) return;
     const key = autoSwitchKey(provider, accountId);
     const wanted = { enabled };
     this.pendingAutoSwitch.set(key, wanted);
@@ -497,6 +498,7 @@ export class ComputerAccounts {
     provider: ProviderID,
     account: ManagedProviderAccount,
   ): Promise<boolean> {
+    if (!providerHasFeature(provider, 'multiAccount')) return false;
     if (this.isProviderCredentialOpInFlight(provider)) return false;
     const action = this.actions[provider];
     const label = providerLabel(provider);

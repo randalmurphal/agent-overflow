@@ -21,6 +21,9 @@ import (
 // the provider's own sign-out husk carries nothing worth preserving; the
 // activation proceeds without touching currentAccountID's slot.
 func (c *Credentials) Activate(providerName, currentAccountID, targetAccountID string) error {
+	if !supportsMultiAccountSlots(providerName) {
+		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	var current *CredentialSnapshot
 	if currentAccountID != "" && currentAccountID != targetAccountID {
 		snapshot, err := c.ReadCredentialSnapshot(providerName, "", true)
@@ -51,6 +54,9 @@ func (c *Credentials) ActivateWithSnapshot(
 	targetAccountID string,
 	current *CredentialSnapshot,
 ) error {
+	if !supportsMultiAccountSlots(providerName) {
+		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	if currentAccountID != "" && currentAccountID != targetAccountID {
 		if current == nil {
 			return errors.New("provideraccounts: current credential snapshot is required")
@@ -116,6 +122,9 @@ func (c *Credentials) ActivateWithSnapshot(
 // bug a switch avoids and exactly what the provider's own logout
 // clears.
 func (c *Credentials) RemoveActive(providerName string) error {
+	if !supportsMultiAccountSlots(providerName) {
+		return fmt.Errorf("%w (%s)", ErrSingleAccountProvider, providerName)
+	}
 	if err := c.retireProviderIdentity(providerName); err != nil {
 		return err
 	}
@@ -207,4 +216,30 @@ func (c *Credentials) removeAccountLocked(providerName, accountID string) error 
 		return fmt.Errorf("provideraccounts: inspect managed account root: %w", err)
 	}
 	return c.removeConsumedMarker(providerName, accountID)
+}
+
+// RemoveAllAccountSlots deletes all Agent Overflow-owned slot, lock, and
+// ephemeral-registry directories under providerName's shared home without
+// touching the provider's native credential file or OS Keychain. Used on boot
+// to clean up legacy multi-account artifacts for single-account providers.
+func (c *Credentials) RemoveAllAccountSlots(providerName string) error {
+	paths, err := c.Paths(providerName)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(paths.SharedHome)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("provideraccounts: open %s home for legacy slot cleanup: %w", providerName, err)
+	}
+	defer func() { _ = root.Close() }()
+	var errs []error
+	for _, dir := range []string{accountDirectoryName, accountLockDirectoryName, ephemeralRegistryDirName} {
+		if err := root.RemoveAll(dir); err != nil {
+			errs = append(errs, fmt.Errorf("provideraccounts: remove legacy %s %s: %w", providerName, dir, err))
+		}
+	}
+	return errors.Join(errs...)
 }

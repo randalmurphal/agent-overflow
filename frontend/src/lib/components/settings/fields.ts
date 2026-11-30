@@ -100,7 +100,7 @@ const PROVIDER_FIELDS = [
     heading: 'Accounts',
     label: 'Use accounts in order of',
     keywords: ['auto-switch', 'auto switch', 'soonest weekly reset', 'card order', 'account order', 'strategy', 'usage limit', 'rate limit', 'quota'],
-    feature: 'accounts',
+    feature: 'multiAccount',
   },
   {
     slug: 'auto-switch-threshold',
@@ -108,7 +108,7 @@ const PROVIDER_FIELDS = [
     label: 'Switch at',
     hint: 'Leave an account once any limit that applies to a running model reaches this. When every account is past it, the current one is used until the provider refuses it.',
     keywords: ['auto-switch', 'auto switch', 'threshold', 'percent', 'usage limit', 'rate limit', 'quota'],
-    feature: 'accounts',
+    feature: 'multiAccount',
   },
   {
     slug: 'auto-continue',
@@ -116,7 +116,7 @@ const PROVIDER_FIELDS = [
     label: 'Continue threads after a usage limit',
     hint: 'When a usage limit stops a thread, send it "Continue" once another account takes over or the limit resets.',
     keywords: ['auto-continue', 'resume', 'restart', 'rate limit', 'spawned', 'agents', 'auto-switch'],
-    feature: 'accounts',
+    feature: 'multiAccount',
   },
   {
     slug: 'auto-compact',
@@ -1208,19 +1208,28 @@ export type SettingsFieldId = StaticFieldId | ProviderFieldId;
  */
 export const SETTINGS_FIELDS: readonly SettingsFieldDef[] = [
   ...STATIC_FIELDS.filter((f) => !(SETTINGS_PROVIDERS as readonly string[]).includes(f.section)),
-  ...SETTINGS_PROVIDERS.flatMap((provider) => [
-    ...PROVIDER_FIELDS.filter(
-      (f) => !('feature' in f) || PROVIDER_DEFINITIONS[provider].features[f.feature],
-    ).map((f) => ({
-      id: providerFieldId(provider, f.slug),
-      section: provider,
-      heading: f.heading,
-      label: f.label,
-      hint: 'hint' in f ? f.hint : undefined,
-      keywords: [...f.keywords, provider, PROVIDER_LABELS[provider]],
-    })),
-    ...STATIC_FIELDS.filter((f) => f.section === provider),
-  ]),
+  ...SETTINGS_PROVIDERS.flatMap((provider) => {
+    const multiAccount = PROVIDER_DEFINITIONS[provider].features.multiAccount;
+    return [
+      ...PROVIDER_FIELDS.filter(
+        (f) => !('feature' in f) || PROVIDER_DEFINITIONS[provider].features[f.feature],
+      ).map((f) => {
+        const singleAccountBlock = f.slug === 'accounts' && !multiAccount;
+        const keywords = singleAccountBlock
+          ? ['accounts', ...f.keywords.filter((k) => k !== 'switch')]
+          : f.keywords;
+        return {
+          id: providerFieldId(provider, f.slug),
+          section: provider,
+          heading: singleAccountBlock ? 'Account' : f.heading,
+          label: singleAccountBlock ? 'Account' : f.label,
+          hint: 'hint' in f ? f.hint : undefined,
+          keywords: [...keywords, provider, PROVIDER_LABELS[provider]],
+        };
+      }),
+      ...STATIC_FIELDS.filter((f) => f.section === provider),
+    ];
+  }),
 ];
 
 /**

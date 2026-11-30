@@ -61,6 +61,22 @@ const (
 	ClaudeProjectsTranscript ResumeTranscript = "claude_projects"
 )
 
+// AccountMode describes how AO manages provider accounts and credentials.
+type AccountMode string
+
+const (
+	// AccountModeNone: the provider does not have its own account surface
+	// (claude-tui shares claude's login and billing).
+	AccountModeNone AccountMode = ""
+	// AccountModeSingle: AO observes the provider's single native login
+	// (identity, usage, canonical sign-in when unauthenticated) without copying,
+	// swapping, or vaulting credentials across multiple accounts.
+	AccountModeSingle AccountMode = "single"
+	// AccountModeMulti: AO manages saved credential slots, account switching,
+	// and auto-switch pools.
+	AccountModeMulti AccountMode = "multi"
+)
+
 // RollbackGranularity describes the unit at which a provider can truncate its
 // native conversation history during revert / edit-and-resend.
 type RollbackGranularity string
@@ -123,9 +139,24 @@ type Capabilities struct {
 	// timeout with no ACP timeoutSeconds field). Zero means no cap below the
 	// tool's own maximum.
 	MaxMCPWaitSeconds int
+	// AccountMode describes whether AO manages a multi-account credential
+	// vault, observes a single native login, or exposes no account surface.
+	AccountMode AccountMode
 	// RollbackGranularity reports whether and at what granularity the provider
 	// supports anchored conversation rollback.
 	RollbackGranularity RollbackGranularity
+}
+
+// SupportsMultipleAccounts reports whether the provider supports saved
+// multi-account credential slots, switching, and auto-switch pools.
+func (c Capabilities) SupportsMultipleAccounts() bool {
+	return c.AccountMode == AccountModeMulti
+}
+
+// IsSingleAccount reports whether AO observes a single native login for this
+// provider without multi-account credential vaulting or switching.
+func (c Capabilities) IsSingleAccount() bool {
+	return c.AccountMode == AccountModeSingle
 }
 
 // EffectiveMaxMCPWaitSeconds returns defaultMax bounded by this provider's
@@ -159,6 +190,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsTrackerMCP:         true,
 			SupportsAppendSystemPrompt: true,
 			SupportsOwnMemory:          true,
+			AccountMode:                AccountModeMulti,
 			RollbackGranularity:        RollbackTurn,
 		}
 	case string(ClaudeTUI):
@@ -178,6 +210,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsWorkflowMCP:        true,
 			SupportsAppendSystemPrompt: true,
 			SupportsOwnMemory:          true,
+			AccountMode:                AccountModeNone,
 		}
 	case string(Claude):
 		// Headless: base64-inlines image bytes (the zero-value ingestion); named
@@ -195,6 +228,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsTrackerMCP:         true,
 			SupportsAppendSystemPrompt: true,
 			SupportsOwnMemory:          true,
+			AccountMode:                AccountModeMulti,
 			RollbackGranularity:        RollbackItem,
 		}
 	case string(Agy):
@@ -211,6 +245,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			// session/new has no timeoutSeconds override; keep 30s headroom
 			// so AO returns a backgrounded receipt before agy aborts the call.
 			MaxMCPWaitSeconds:   150,
+			AccountMode:         AccountModeSingle,
 			RollbackGranularity: RollbackItem,
 		}
 	default:

@@ -85,9 +85,12 @@ alive. Rate-limit persistence and emission enter through narrow
   first (`reconciledUsageStart`), under the lock it already holds, and runs
   on exactly the credential reconciliation accepted: an account no longer
   selected is read from its slot, and a spend of it is refused unsent.
-  Antigravity reads usage through `agy -p /usage --output-format json` (on
-  the canonical home when selected, or an isolated temporary home when
-  inactive) without sending OAuth tokens over HTTP. The commit
+  Antigravity is single-account (`AccountModeSingle`): it never writes saved
+  slots, never allocates isolated ephemeral homes, and refuses switch,
+  reorder, removal, and auto-switch operations; its usage is read through
+  `agy -p /usage --output-format json` on the canonical home without sending
+  OAuth tokens over HTTP, and in-app sign-in runs `agy acp --login` directly
+  on the canonical home only when no valid native login is active. The commit
   lands a selected reading's slot write and record only for the recorded
   credential (`commitProviderUsageRefreshLocked`). A Codex rotation is
   placed only by the credential store's settle, live and at boot; the commit
