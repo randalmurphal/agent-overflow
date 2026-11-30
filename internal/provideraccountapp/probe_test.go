@@ -178,19 +178,16 @@ func readAgyLaunchRecord(t *testing.T, record string) map[string]string {
 	return out
 }
 
-func TestIdentifyAgyCredentialOfflineEmailFallback(t *testing.T) {
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // force HTTP IdentifyAccount to fail offline immediately
-	cred := []byte(`{"access_token":"tok","refresh_token":"ref","id_token_email":"offline@example.com"}`)
-	got, err := manager.identifyAgyCredential(ctx, provider.AccountInfo{SubscriptionType: "Google AI Ultra"}, cred)
-	if err != nil {
-		t.Fatalf("a failed lookup of a credential that carries its email = %v, want the email", err)
-	}
-	if got.Email != "offline@example.com" {
-		t.Fatalf("Email = %q, want offline@example.com", got.Email)
+func TestEnrichAgyIdentityReadsLocalEmail(t *testing.T) {
+	cred := []byte(`{"access_token":"tok","refresh_token":"ref","id_token_email":"local@example.com"}`)
+	got := enrichAgyIdentity(provider.AccountInfo{SubscriptionType: "Google AI Ultra"}, cred)
+	if got.Email != "local@example.com" {
+		t.Fatalf("Email = %q, want local@example.com", got.Email)
 	}
 	if got.SubscriptionType != "Google AI Ultra" {
 		t.Fatalf("SubscriptionType = %q, want Google AI Ultra", got.SubscriptionType)
+	}
+	if got.TokenSource != "oauth-personal" || got.APIProvider != "google" {
+		t.Fatalf("unexpected metadata: %+v", got)
 	}
 }

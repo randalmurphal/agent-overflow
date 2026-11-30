@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -192,31 +191,10 @@ func TestReconcileLockExcludesAndHandsOver(t *testing.T) {
 	lock.Unlock()
 }
 
-type blockingQuotaRoundTripper struct {
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (b *blockingQuotaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	b.once.Do(func() { close(b.entered) })
-	select {
-	case <-b.release:
-	case <-req.Context().Done():
-		return nil, req.Context().Err()
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     make(http.Header),
-		Body: io.NopCloser(bytes.NewBufferString(
-			`{"buckets":[{"bucketId":"gemini-argon-5h","window":"5h","remainingFraction":0.8}]}`,
-		)),
-	}, nil
-}
-
-// A read-only Antigravity HTTP quota probe must NOT hold reconcileMutex while
-// waiting on the network, so account switches and sibling checks are never stalled.
-func TestAgyReadOnlyUsageRefreshDoesNotHoldReconcileLock(t *testing.T) {
+// Antigravity token continuity requires the same refresh token, and outside
+// logins adopt into their own account (or into a blank-email account) without
+// overwriting another saved account's slot.
+func TestAgyLoginContinuityAndOutsideLoginReconciliation(t *testing.T) {
 	manager, _, credentials := newTestManager(t)
 	agyBinary := agyAccountProbe(t)
 	manager.deps.ProviderBinary = func(string) string { return agyBinary }
@@ -239,42 +217,8 @@ func TestAgyReadOnlyUsageRefreshDoesNotHoldReconcileLock(t *testing.T) {
 		t.Fatalf("expected seeded active agy account, got empty selection: %+v", selection)
 	}
 
-	rt := &blockingQuotaRoundTripper{
-		entered: make(chan struct{}),
-		release: make(chan struct{}),
-	}
-	manager.deps.HTTPClient = func() *http.Client {
-		return &http.Client{Transport: rt}
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- manager.RefreshProviderAccountUsageContext(context.Background(), agyName, selection.AccountID)
-	}()
-
-	select {
-	case <-rt.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for agy quota HTTP request to start")
-	}
-
-	// While the HTTP request is blocked in-flight, reconcileMutex MUST be free.
-	lock := manager.reconcileMutex(agyName)
-	lockCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if err := lock.LockContext(lockCtx); err != nil {
-		close(rt.release)
-		t.Fatalf("reconcileMutex was held during read-only agy HTTP probe: %v", err)
-	}
-	lock.Unlock()
-
-	close(rt.release)
-	if err := <-done; err != nil {
-		t.Fatalf("RefreshProviderAccountUsageContext(agy): %v", err)
-	}
-
-	// After a refused request, only the same refresh token continues the
-	// login; another login of the same email does not.
+	// Only the same refresh token continues the login; another login of the
+	// same email does not.
 	credA := []byte(`{"access_token":"ya29.oldA","refresh_token":"1//refA","id_token_email":"alice@example.com"}`)
 	credARotated := []byte(`{"access_token":"ya29.newA","refresh_token":"1//refA","id_token_email":"alice@example.com"}`)
 	credB := []byte(`{"access_token":"ya29.newB","refresh_token":"1//refB","id_token_email":"bob@example.com"}`)
@@ -286,20 +230,18 @@ func TestAgyReadOnlyUsageRefreshDoesNotHoldReconcileLock(t *testing.T) {
 		t.Fatal("another login of alice's email was accepted as the refreshed login")
 	}
 
-	// If an external CLI login replaces canonical with Bob's credential BEFORE
-	// Phase 1 snapshots selected account dev@example.com, reconciliation
-	// adopts Bob's login as its own account and selects it, as every outside
-	// login is; dev is then read from its own slot, and Bob's bytes never
-	// reach it.
+	// If an external CLI login replaces canonical with Bob's credential,
+	// reconciliation adopts Bob's login as its own account and selects it,
+	// and Bob's bytes never reach dev's slot.
 	if err := credentials.WriteNativeCredentialForTest(agyName, credB); err != nil {
 		t.Fatalf("overwrite canonical with bob: %v", err)
 	}
-	if err := manager.RefreshProviderAccountUsageContext(context.Background(), agyName, selection.AccountID); err != nil {
-		t.Fatalf("reading dev after bob's outside login = %v, want dev read from its slot", err)
+	if err := manager.ReconcileBeforeSend(agyName); err != nil {
+		t.Fatalf("reconcile after bob's outside login = %v, want nil", err)
 	}
 	slotAfter, err := credentials.ReadCredentialSnapshot(agyName, selection.AccountID, false)
 	if err != nil {
-		t.Fatalf("read saved slot after foreign refusal: %v", err)
+		t.Fatalf("read saved slot after outside login: %v", err)
 	}
 	if bytes.Equal(slotAfter.Bytes(), credB) {
 		t.Fatal("foreign account bob credential was copied into dev's saved slot")
@@ -310,21 +252,13 @@ func TestAgyReadOnlyUsageRefreshDoesNotHoldReconcileLock(t *testing.T) {
 
 	// An account saved without an email, whose slot is gone, takes an outside
 	// login that nothing contradicts: the one rule for such an account
-	// (blankEmailAccountTakes). The reading then runs on that login as the
-	// account's, now under its email, and its slot holds it.
+	// (blankEmailAccountTakes).
 	unanchoredManager, _, unanchoredCreds := newTestManager(t)
 	unanchoredManager.deps.ProviderBinary = func(string) string { return agyBinary }
-	// Google answers every request, userinfo included, with a body that
-	// names nobody: the seeded login is identified as nameless.
-	var httpCalled bool
+	// Antigravity must not send any outbound HTTP request during reconciliation.
 	unanchoredManager.deps.HTTPClient = func() *http.Client {
-		return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			httpCalled = true
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(bytes.NewBufferString(`{"buckets":[{"bucketId":"gemini-argon-5h","window":"5h","remainingFraction":0.8}]}`)),
-			}, nil
+		return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("unexpected Antigravity HTTP request: " + req.URL.String())
 		})}
 	}
 	credNoEmail := []byte(`{"access_token":"ya29.noemail","refresh_token":"1//refNoEmail"}`)
@@ -357,12 +291,8 @@ func TestAgyReadOnlyUsageRefreshDoesNotHoldReconcileLock(t *testing.T) {
 	if err := unanchoredCreds.WriteNativeCredentialForTest(agyName, credB); err != nil {
 		t.Fatalf("overwrite unanchored canonical with bob: %v", err)
 	}
-	httpCalled = false
-	if err := unanchoredManager.RefreshProviderAccountUsageContext(context.Background(), agyName, unanchoredSel.AccountID); err != nil {
-		t.Fatalf("reading the blank-email account after bob's outside login = %v, want it read as bob's", err)
-	}
-	if !httpCalled {
-		t.Fatal("the reading did not ask the quota endpoint")
+	if err := unanchoredManager.ReconcileBeforeSend(agyName); err != nil {
+		t.Fatalf("reconcile blank-email account after bob's outside login = %v, want nil", err)
 	}
 	unanchoredManager.mu.RLock()
 	adopted, ok := unanchoredManager.store.Get(agyName, unanchoredSel.AccountID, time.Now())

@@ -103,11 +103,11 @@ var (
 	// front of the inherited PATH. It has no handle, so no spawn can pin,
 	// default or clear it beside the prefix.
 	_ = reserve("", pathName, "PATH is assembled by Agent Overflow (the bundled `agent-overflow` CLI directory is prepended to the inherited PATH for every session); point at a different CLI with the provider's binary-path setting instead")
-	// HOME is not set by Agent Overflow: every provider process inherits the
-	// process HOME, which is the home the account manager reads credentials
-	// under. A custom HOME would move the CLI's login and data and not the
-	// manager's, so it has no handle and only the refusal.
-	_ = reserve("", "HOME", "the provider CLI reads its login and data from a folder under HOME, and Agent Overflow manages the ones under your own home folder, so another HOME here would make the CLI use a login and data the app does not show")
+	// HOME is inherited from the process for normal spawns so provider CLIs
+	// read credentials from the same home folder the account manager owns.
+	// Short-lived isolated `agy -p` probes pin HomeEnv to a temporary wrapper
+	// directory because `agy -p` does not accept `--gemini-dir`/`--app-data-dir`.
+	HomeEnv = reserve("", "HOME", "the provider CLI reads its login and data from a folder under HOME, and Agent Overflow manages the ones under your own home folder, so another HOME here would make the CLI use a login and data the app does not show")
 )
 
 // Claude and claude-tui.

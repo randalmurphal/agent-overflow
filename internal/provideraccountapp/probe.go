@@ -276,10 +276,7 @@ func (m *Manager) runStableAccountProbe(
 				}
 			}
 			if providerName == string(provider.Agy) && afterPresent {
-				info, err = m.identifyAgyCredential(start, info, after.Bytes())
-				if err != nil {
-					return provider.AccountInfo{}, nil, err
-				}
+				info = enrichAgyIdentity(info, after.Bytes())
 			}
 			if !afterPresent {
 				return info, nil, nil
