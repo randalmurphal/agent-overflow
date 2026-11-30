@@ -18,7 +18,7 @@ import { grantBackendScopes } from '../../../test/helpers/scopes';
 import { SCOPES } from '../../transport/scopes';
 import { listenProviderUpdates } from '../../../test/helpers/providerUpdates';
 import { setSettingsComputer } from '../../stores/settingsOverlay.svelte';
-import { loadSettings as loadComputerSettings } from '../../stores/settings.svelte';
+import { applySettingsSnapshot, loadSettings as loadComputerSettings } from '../../stores/settings.svelte';
 
 const BASE_SETTINGS: Settings = makeSettings();
 
@@ -60,7 +60,27 @@ async function seed(): Promise<void> {
 }
 
 describe('settings section map', () => {
-  it('groups every page under exactly one nav cluster, in render order', () => {
+  it('groups offered pages under nav clusters in render order, omitting Issues while off', () => {
+    expect(settingsSectionGroups().map((g) => g.label)).toEqual([
+      'Appearance',
+      'App',
+      'Agents',
+      'Workspace',
+      'Remote access',
+      'Data',
+    ]);
+    expect(settingsSectionGroups().map((g) => g.sections.map((s) => s.id))).toEqual([
+      ['theme', 'typography', 'chat', 'sidebar', 'spinner'],
+      ['threads', 'performance', 'keybindings', 'notifications', 'voice', 'updates', 'experimental'],
+      ['claude', 'codex', 'agy', 'commit-messages', 'browser', 'thread-tools', 'agent-profiles', 'agent-guide', 'memory'],
+      ['projects', 'git', 'editor'],
+      ['systems', 'remote', 'agent-access'],
+      ['observability', 'storage'],
+    ]);
+  });
+
+  it('includes the Issues group when issueTrackersEnabled is turned on', () => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     expect(settingsSectionGroups().map((g) => g.label)).toEqual([
       'Appearance',
       'App',
@@ -70,20 +90,17 @@ describe('settings section map', () => {
       'Remote access',
       'Data',
     ]);
-    expect(settingsSectionGroups().map((g) => g.sections.map((s) => s.id))).toEqual([
-      ['theme', 'typography', 'chat', 'sidebar', 'spinner'],
-      ['threads', 'performance', 'keybindings', 'notifications', 'voice', 'updates'],
-      ['claude', 'codex', 'agy', 'commit-messages', 'browser', 'thread-tools', 'assistants', 'agent-profiles', 'agent-guide', 'memory'],
-      ['projects', 'git', 'editor'],
-      ['tracker-connections', 'tracker-boards', 'tracker-statuses', 'tracker-fields', 'tracker-start-work', 'tracker-points', 'tracker-time', 'tracker-agents'],
-      ['systems', 'remote', 'agent-access'],
-      ['observability', 'storage'],
+    expect(settingsSectionGroups().find((g) => g.label === 'Issues')?.sections.map((s) => s.id)).toEqual([
+      'tracker-connections', 'tracker-boards', 'tracker-statuses', 'tracker-fields',
+      'tracker-start-work', 'tracker-points', 'tracker-time', 'tracker-agents',
     ]);
+    expect(settingsSectionIds()).toHaveLength(SETTINGS_SECTIONS.length);
   });
 
   it('derives the keyboard-nav order from the same grouped list', () => {
-    expect(settingsSectionIds()).toHaveLength(SETTINGS_SECTIONS.length);
-    expect(new Set(settingsSectionIds())).toEqual(new Set(SETTINGS_SECTIONS.map((s) => s.id)));
+    const ids = settingsSectionIds();
+    expect(ids).toEqual(settingsSectionGroups().flatMap((g) => g.sections.map((s) => s.id)));
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('gives every page a one-line description for the page header', () => {
@@ -215,7 +232,7 @@ describe('<SettingsView> tabs', () => {
   it('rovers arrow/Home/End across group boundaries', async () => {
     const { getByRole } = render(SettingsView, { onClose: vi.fn() });
 
-    // Updates → Claude Code crosses from the App cluster into Agents without
+    // Experimental → Claude Code crosses from the App cluster into Agents without
     // stopping on a group label.
     await fireEvent.keyDown(getByRole('tab', { name: 'Theme' }), { key: 'End' });
     expect(getByRole('tab', { name: 'Storage' }).getAttribute('aria-selected')).toBe('true');
@@ -223,8 +240,8 @@ describe('<SettingsView> tabs', () => {
     await fireEvent.keyDown(getByRole('tab', { name: 'Storage' }), { key: 'Home' });
     expect(getByRole('tab', { name: 'Theme' }).getAttribute('aria-selected')).toBe('true');
 
-    await fireEvent.click(getByRole('tab', { name: 'Updates' }));
-    await fireEvent.keyDown(getByRole('tab', { name: 'Updates' }), { key: 'ArrowDown' });
+    await fireEvent.click(getByRole('tab', { name: 'Experimental' }));
+    await fireEvent.keyDown(getByRole('tab', { name: 'Experimental' }), { key: 'ArrowDown' });
     expect(getByRole('tab', { name: 'Claude Code' }).getAttribute('aria-selected')).toBe('true');
 
     // ArrowDown wraps forward off the last tab back to the first, ArrowUp back.

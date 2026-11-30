@@ -3,11 +3,12 @@
 // per project with a linked thread, released when its last linked thread
 // goes, and a thread header holds its thread's project while it shows.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { SetupView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { ThreadTicketLink } from '../../../bindings/agent-overflow/internal/store/models';
 import { makeThread } from '../../test/helpers/chat';
+import { makeSettings } from '../../test/helpers/settings';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { HOME_BACKEND } from '../transport/backendKey';
 import {
@@ -17,6 +18,7 @@ import {
   linkedThreadSetupsLoadStartedForTest,
   releaseLinkedThreadSetups,
 } from './threadLinkMarks.svelte';
+import { applySettingsSnapshot } from './settings.svelte';
 import { replaceAllThreads } from './threads.svelte';
 import { trackerSetupUpdated } from './trackerBoardEvents';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
@@ -42,6 +44,10 @@ function keep(): void {
   flushSync();
 }
 
+beforeEach(() => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+});
+
 afterEach(() => {
   stop?.();
   stop = null;
@@ -49,6 +55,31 @@ afterEach(() => {
 });
 
 describe("a linked ticket's mark", () => {
+  it('loads no setup code and reads no setup when issue trackers are turned off', async () => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    const reads = setBindingMock('ProjectTrackerSetup', async () => view({ 3: 'done' }));
+    const linked = makeThread({ id: 't1', projectId: 'p1', ticketLink: link() });
+    replaceAllThreads([linked]);
+    keep();
+    await Promise.resolve();
+    expect(linkedThreadSetupsLoadStartedForTest()).toBe(false);
+    expect(reads).not.toHaveBeenCalled();
+    expect(linkMarkGroup(linked)).toBeUndefined();
+
+    // Turning issue trackers on acquires the setup, and turning them back off releases it.
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+    flushSync();
+    await vi.waitFor(() => expect(linkMarkGroup(linked)).toBe('done'));
+    expect(reads).toHaveBeenCalledTimes(1);
+
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    flushSync();
+    expect(linkMarkGroup(linked)).toBeUndefined();
+    trackerSetupUpdated(HOME_BACKEND);
+    await Promise.resolve();
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
   it('loads no setup code and reads no setup in a window with no linked thread', async () => {
     const reads = setBindingMock('ProjectTrackerSetup', async () => view());
     replaceAllThreads([makeThread({ id: 't1', projectId: 'p1' }), makeThread({ id: 't2', projectId: 'p2' })]);

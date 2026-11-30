@@ -16,7 +16,7 @@ import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, rel
 
 test.beforeEach(async ({ harness }) => {
   // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
 });
 
 const ROLE = 'Watch the nightly build and tell me when it breaks.';

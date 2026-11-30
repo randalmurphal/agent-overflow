@@ -117,6 +117,9 @@ type Deps struct {
 	ReadForgeHistory func(ctx context.Context) error
 	// Cadence is the sync intervals; its zero value is production's.
 	Cadence Cadence
+	// Enabled reports whether the issue trackers feature is turned on.
+	// Nil means always enabled. When false, the linked loop does not run.
+	Enabled func() bool
 }
 
 var (
@@ -236,6 +239,7 @@ type Service struct {
 	emitTimeEntries func(TimeEntriesEvent)
 	settled         func(context.Context) error
 	clientConnected func() bool
+	enabled         func() bool
 	loopFailed      func(error)
 	linksChanged    func([]string)
 	readForgeHist   func(context.Context) error
@@ -312,7 +316,7 @@ func New(deps Deps) (*Service, error) {
 		locks: map[lockKey]*scopeLock{}, holds: map[string]*connHold{},
 		logf:      log.Printf,
 		emitBoard: deps.EmitBoard, emitIssue: deps.EmitIssue, emitTimeEntries: deps.TimeEntriesChanged, settled: deps.Settled,
-		clientConnected: deps.ClientConnected, loopFailed: deps.LoopFailed, linksChanged: deps.LinksChanged, readForgeHist: deps.ReadForgeHistory, cadence: deps.Cadence.withDefaults(),
+		clientConnected: deps.ClientConnected, enabled: deps.Enabled, loopFailed: deps.LoopFailed, linksChanged: deps.LinksChanged, readForgeHist: deps.ReadForgeHistory, cadence: deps.Cadence.withDefaults(),
 		digestSeed: maphash.MakeSeed(), session: int64(binary.LittleEndian.Uint64(session[:]) >> 1),
 		dash: trackerdash.NewEvaluator(deps.Now),
 	}
@@ -422,6 +426,58 @@ func (s *Service) stopUsing(id string) bool {
 		c.close()
 	}
 	return had
+}
+
+// isEnabled reports whether the issue trackers feature is turned on.
+func (s *Service) isEnabled() bool {
+	return s.enabled == nil || s.enabled()
+}
+
+// SyncEnabled reconciles background loops, active subscriptions and open
+// tracker clients with Deps.Enabled. Turning the feature off stops the linked
+// loop, ends active subscriptions, stops worklog reads and closes open
+// clients without modifying stored connections, boards or links. Turning it
+// on starts the linked loop when armed and a Jira or Linear connection is on.
+func (s *Service) SyncEnabled() {
+	if err := s.enter(); err != nil {
+		return
+	}
+	defer s.leave()
+	s.opMu.Lock()
+	if !s.isEnabled() {
+		s.subMu.Lock()
+		exited := s.endAllLocked()
+		s.subMu.Unlock()
+		s.stopUsingAll()
+		s.opMu.Unlock()
+		join(exited)
+		return
+	}
+	done, err := s.syncLoopLocked()
+	s.opMu.Unlock()
+	if done != nil {
+		<-done
+	}
+	if err != nil {
+		s.loopFailure(err)
+	}
+}
+
+// stopUsingAll stops every connection's worklog reads, drops cached provider
+// holds, and closes every open client, forgetting transient problems. The
+// caller holds opMu.
+func (s *Service) stopUsingAll() {
+	s.worklogs.stopAll()
+	s.forgetHolds()
+	s.mu.Lock()
+	open := s.clients
+	s.clients = map[string]*clients{}
+	clear(s.problems)
+	clear(s.causes)
+	s.mu.Unlock()
+	for _, c := range open {
+		c.close()
+	}
 }
 
 // get reads connection id, refusing a missing one with ErrNotFound.

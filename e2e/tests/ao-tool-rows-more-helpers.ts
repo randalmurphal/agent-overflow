@@ -210,6 +210,7 @@ export async function driveMoreAoToolRows(app: HarnessApp, remote: HarnessApp, p
   expect(spawn.value?.outcome, spawn.text).toBe('settled');
   await spawnTurn;
   // A watch runs a script from a standing agent's home, so the lead is one.
+  await app.rpc('UpdateSettings', { assistantsEnabled: true });
   await app.rpc('HarnessMakeAssistant', leadThreadId);
   await app.send(leadThreadId, 'run every tool once');
   const last = await app.awaitMcpResult({ server: REMOTE, tool: 'remote_run', cwd: lead.path, timeoutMs: 120_000 });

@@ -35,6 +35,10 @@ import {
   type ProviderName,
 } from './thread-tools-helpers.js';
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 /** The separator the app joins a message's parts with (agentmeta.JoinSeparator). */
 const JOIN_SEPARATOR = '\n\n---\n\n';
 

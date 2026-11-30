@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import { clearCommandRegistry, getCommand, isCommandEnabled, runCommand, type CommandContext } from './commandRegistry.svelte';
 import { makeCommandContext } from './builtinCommands.svelte';
 import { isIssuesPaneFocused, registerIssuesBackHandler, registerIssuesCommands, resetIssuesCommandsForTest } from './issuesCommands';
@@ -16,6 +18,7 @@ function ctx(flags: Record<string, boolean> = {}): CommandContext {
 
 describe('issues commands', () => {
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     clearCommandRegistry();
     resetPaneLayoutForTest();
     setPaneLayoutItemsForTest([]);

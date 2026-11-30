@@ -437,6 +437,7 @@ describe('<ProjectContextMenu> delete flow', () => {
 
 describe('<ProjectContextMenu> New Group…', () => {
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     setPageGrantsFromBootstrap(false);
     setThreadFilterQuery('');
     for (const toast of Array.from(getToasts())) removeToast(toast.id);
@@ -550,6 +551,10 @@ describe('<ProjectContextMenu> compact create items', () => {
 // New Assistant… is an assistant's entry point: gone, on the desktop and
 // under compact, while assistants are turned off.
 describe('<ProjectContextMenu> New Assistant…', () => {
+  beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
+  });
+
   afterEach(() => setCompactLayoutForTest(false));
 
   for (const compact of [false, true]) {
@@ -570,6 +575,7 @@ describe('<ProjectContextMenu> New Assistant…', () => {
     noteProject('project-1', 'laptop');
     try {
       applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
+      applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'laptop');
       // The target carries the computer, captured when the row opened the menu.
       const view = renderMenu({ ...makeTarget(), backend: 'laptop' });
       expect(view.queryByRole('menuitem', { name: 'New Assistant…' })).not.toBeNull();

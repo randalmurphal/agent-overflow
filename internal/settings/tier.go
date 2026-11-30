@@ -149,13 +149,15 @@ var tierByKey = map[string]Tier{
 	"codexPromptOverrides":        TierUser,
 	"agyPromptOverrides":          TierUser,
 	"agentGuideEnabled":           TierUser,
-	// Assistants on or off is the person's choice of how they work, like
-	// the guide and the profiles beside it. Backend behavior reads it (the
-	// wake supervisor's pause), so it is not device tier.
-	"assistantsEnabled": TierUser,
-	"agentProfiles":     TierUser,
-	"agentNotes":        TierUser,
-	"subThreadLevels":   TierUser,
+	// Assistants and issue trackers on or off are the person's choice of how
+	// they work, like the guide and the profiles beside them. Backend behavior
+	// reads them (the wake supervisor's pause, tracker sync and MCP tools), so
+	// neither is device tier.
+	"assistantsEnabled":    TierUser,
+	"issueTrackersEnabled": TierUser,
+	"agentProfiles":        TierUser,
+	"agentNotes":           TierUser,
+	"subThreadLevels":      TierUser,
 	// The providers' own memory is a spawn-time preference of the same
 	// kind; shared memory is host tier, since it grants write access
 	// outside the workspace.

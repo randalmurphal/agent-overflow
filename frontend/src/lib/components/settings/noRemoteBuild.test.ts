@@ -11,7 +11,7 @@ import NotificationsSection from './NotificationsSection.svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
 import ThemeSettings from './ThemeSettings.svelte';
 import { searchHitKey, searchSettings } from './settingsSearch';
-import { SETTINGS_SECTIONS, settingsSectionAvailable } from './sections';
+import { SETTINGS_SECTIONS, settingsSectionAvailable, settingsSectionIds } from './sections';
 import { seedSettingsPages } from '../../../test/helpers/settingsPages';
 import { stageNoRemoteBuild } from '../../../test/helpers/buildVariant';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
@@ -59,17 +59,18 @@ for (const variant of variants) {
         expect(view.queryByRole('tab', { name }) !== null, name).toBe(variant.remote);
       }
       expect(view.queryByText('Remote access') !== null).toBe(variant.remote);
-      expect(view.getAllByRole('tab')).toHaveLength(
-        SETTINGS_SECTIONS.length - (variant.remote ? 0 : REMOTE_PAGES.length),
+      expect(view.getAllByRole('tab')).toHaveLength(settingsSectionIds().length);
+      expect(settingsSectionIds().length).toBe(
+        SETTINGS_SECTIONS.filter((s) => s.group !== 'Issues').length - (variant.remote ? 0 : REMOTE_PAGES.length),
       );
     });
 
     it('moves keyboard focus through the pages the rail shows', async () => {
       const view = render(SettingsView, { onClose: vi.fn() });
-      // Agents, the last Issues page, is the last page before Remote access.
-      const last = view.getByRole('tab', { name: 'Agents' });
+      // Editor, the last Workspace page, is the last page before Remote access while Issues is off.
+      const last = view.getByRole('tab', { name: 'Editor' });
       await fireEvent.click(last);
-      await fireEvent.keyDown(view.getByRole('tab', { name: 'Agents' }), { key: 'ArrowDown' });
+      await fireEvent.keyDown(view.getByRole('tab', { name: 'Editor' }), { key: 'ArrowDown' });
       const next = variant.remote ? 'Connect to a computer' : 'Observability';
       expect(view.getByRole('tab', { name: next })).toHaveAttribute('aria-selected', 'true');
     });

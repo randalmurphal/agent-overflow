@@ -1,5 +1,7 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import type { WorkItem } from '../../types/workflow';
 import ToolsRow from './ToolsRow.svelte';
 import { hydrateWorkflowAttention, resetWorkflowRunsForTest } from '../../stores/workflowRuns.svelte';
@@ -71,6 +73,7 @@ function resetAll(): void {
 describe('ToolsRow', () => {
   beforeEach(() => {
     resetAll();
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 560 }]);
     createPane('main');
     focusPane('main');

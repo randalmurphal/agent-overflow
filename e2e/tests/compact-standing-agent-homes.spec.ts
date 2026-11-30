@@ -9,6 +9,7 @@ import { capture } from './wake-rows-helpers.js';
 import { longPress } from './touch-helpers.js';
 
 test('compact: the assistant delete confirm names the home and fits the phone', async ({ harness, page }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: 'compact-agent-home', repo: {}, threads: [{ title: 'Release agent', assistant: true, turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ready' }] }] }] }],
   });

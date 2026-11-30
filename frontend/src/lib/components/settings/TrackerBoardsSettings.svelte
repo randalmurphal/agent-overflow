@@ -4,12 +4,14 @@
   // and lists only that computer's connections' boards, so the projects
   // offered are the page's computer's. Every change saves the whole list
   // at once and the list shown is the one the computer stored.
-  import { onMount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import { settingsComputer } from './settingsComputer';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { isLoaded } from '../../stores/projects.svelte';
+  import { computerHasSetting } from '../../stores/settings.svelte';
+  import { trackersOffOn, trackersOn } from '../../stores/trackers.svelte';
   import { acquireTrackerConnections, refreshTrackerConnections, trackerConnectionsOf, trackerReadGate } from '../../stores/trackerConnections.svelte';
   import {
     acquireTrackerProjectBoards,
@@ -39,7 +41,12 @@
 
   const { backend, scopeGrant } = settingsComputer();
 
-  onMount(() => acquireTrackerConnections(backend));
+  let hasTrackerSetting = $derived(computerHasSetting('issueTrackersEnabled', backend));
+  let trackersEnabled = $derived(trackersOn(backend));
+  $effect(() => {
+    if (!trackersEnabled) return;
+    return untrack(() => acquireTrackerConnections(backend));
+  });
 
   let projectCount = $derived(computerProjects(backend).length);
   let projectsLoaded = $derived(isLoaded());
@@ -48,7 +55,7 @@
 
   $effect(() => {
     const id = selectedId;
-    if (!id) return;
+    if (!id || !trackersEnabled) return;
     return untrack(() => acquireTrackerProjectBoards(backend, id));
   });
 
@@ -124,8 +131,12 @@
 </script>
 
 <div class="settings-sections flex flex-col gap-4" data-testid="settings-tracker-boards">
-  {#if gate === 'older'}
+  {#if !hasTrackerSetting || gate === 'older'}
     <SettingsOlderComputer {backend} lacks="issue trackers" />
+  {:else if !trackersEnabled}
+    <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-boards-disabled">
+      {trackersOffOn(backend)}
+    </p>
   {:else if gate === 'refused'}
     <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-boards-refused">
       This device may not read a project's boards on this computer.

@@ -10,6 +10,10 @@ import { captureAgentMessage } from './wake-rows-helpers.js';
 import { openPreviousThreads, previousThreadIds } from './sidebar-sections-helpers.js';
 import { assistantHome, awaitMockInput, plainScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 /** The next thread New Thread, Same Assistant opened: the row that names its assistant. */
 async function nextThread(harness: HarnessApp): Promise<string> {
   let id = '';

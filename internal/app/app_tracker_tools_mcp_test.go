@@ -45,6 +45,7 @@ func withTicketSource(t *testing.T, a *App) trackerapp.Connection {
 // when it has none.
 func withTrackerService(t *testing.T, a *App) {
 	t.Helper()
+	enableIssueTrackersForTest(t, a)
 	if a.trackers == nil {
 		if a.appCtx == nil {
 			a.appCtx = t.Context()

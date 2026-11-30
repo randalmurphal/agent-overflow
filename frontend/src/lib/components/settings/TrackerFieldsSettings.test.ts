@@ -14,6 +14,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { PinField, Setup, SetupView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import TrackerFieldsSettings from './TrackerFieldsSettings.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -42,6 +44,7 @@ let reads: string[];
 let saves: Setup[];
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');

@@ -24,15 +24,15 @@ async function press(page: Page, layout: Layout, target: ReturnType<Page['locato
   else await target.tap();
 }
 
-/** Turns the Assistants setting through its Settings page. */
+/** Turns the Assistants setting through Settings > Experimental. */
 async function setAssistants(page: Page, layout: Layout, on: boolean): Promise<void> {
   if ((await page.locator('html').getAttribute('data-compact-screen')) === 'thread') {
     await press(page, layout, page.getByTestId('compact-back'));
   }
   await press(page, layout, page.getByTestId('sidebar-settings-button'));
-  await press(page, layout, page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Assistants', exact: true }));
-  await expect(page.getByTestId('settings-page-header')).toContainText('Assistants');
-  const toggle = page.getByTestId('settings-assistants').getByRole('switch', { name: 'Toggle assistants' });
+  await press(page, layout, page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Experimental', exact: true }));
+  await expect(page.getByTestId('settings-page-header')).toContainText('Experimental');
+  const toggle = page.getByTestId('settings-experimental').getByRole('switch', { name: 'Toggle assistants' });
   await expect(toggle).toHaveAttribute('aria-checked', on ? 'false' : 'true');
   await press(page, layout, toggle);
   await expect(toggle).toHaveAttribute('aria-checked', on ? 'true' : 'false');
@@ -123,6 +123,7 @@ export async function runAssistantsToggle(harness: HarnessApp, page: Page, layou
  * setting is turned through the binding so the pane stays in front.
  */
 export async function runAssistantsTogglePane(harness: HarnessApp, page: Page, layout: Layout, provider: ProviderName): Promise<void> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const tag = `${layout === 'desktop' ? '' : 'compact-'}assistants-toggle-pane`;
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${tag}-${provider}`, repo: {}, threads: [{

@@ -137,6 +137,7 @@ func (a *App) initTrackers() error {
 		Settled:            a.awaitFirstReadsSettled,
 		Cadence:            a.trackerCadence,
 		ClientConnected:    a.clientConnected,
+		Enabled:            a.trackersEnabled,
 		// The service logs each failure of its linked-issues loop itself.
 		LoopFailed:       func(error) {},
 		LinksChanged:     a.announceThreadLinks,
@@ -157,9 +158,9 @@ func (a *App) initTrackers() error {
 // first reads settle it reads the connections once and nothing that grows
 // with the mirror. A failure of either is a boot failure.
 func (a *App) startTrackers() error {
-	svc, err := a.trackerService()
-	if err != nil {
-		return err
+	svc := a.trackers
+	if svc == nil {
+		return errors.New("tracker connections are not available before the app has started")
 	}
 	ctx := a.lifeCtx()
 	a.unattendedLoops.Go(func() {
@@ -179,6 +180,9 @@ func (a *App) startTrackers() error {
 func (a *App) trackerService() (*trackerapp.Service, error) {
 	if a.trackers == nil {
 		return nil, errors.New("tracker connections are not available before the app has started")
+	}
+	if !a.trackersEnabled() {
+		return nil, errTrackersOff
 	}
 	return a.trackers, nil
 }

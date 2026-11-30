@@ -101,6 +101,12 @@ func (a *App) registerSettingsBroadcast() {
 		if _, ok := switchRevision(changes, "assistantsEnabled"); ok {
 			a.onAssistantsSettingChanged()
 		}
+		// Issue trackers turned off stop background sync, active subscriptions
+		// and activity recording; turned on resumes them
+		// (app_tracker_switch.go).
+		if _, ok := switchRevision(changes, "issueTrackersEnabled"); ok {
+			a.onTrackersSettingChanged()
+		}
 	})
 }
 

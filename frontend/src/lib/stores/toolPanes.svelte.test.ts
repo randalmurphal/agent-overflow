@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import {
   activeToolKind,
   addToolPaneClosedObserver,
@@ -128,6 +130,7 @@ function resetAll(): void {
 
 beforeEach(() => {
   resetAll();
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   installCompanionPanes();
   installToolPanes();
   mockThreadSwitch();

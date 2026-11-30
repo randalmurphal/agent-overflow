@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { fireEvent, render } from '@testing-library/svelte';
 import NotificationRow from './NotificationRow.svelte';
 import MessageTimeline from './MessageTimeline.svelte';
@@ -240,6 +242,7 @@ describe('<NotificationRow> background wake', () => {
 
 describe('<NotificationRow> tracker write', () => {
   it('lists each ticket the call wrote with its key to open it and the steps applied', () => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     const { getAllByTestId, getByTestId } = render(NotificationRow, {
       props: {
         item: makeNotification(
@@ -265,6 +268,10 @@ describe('<NotificationRow> tracker write', () => {
 });
 
 describe('<NotificationRow> time draft', () => {
+  beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+  });
+
   it('mounts the call\'s card under the row, skipped by in-thread find', async () => {
     const { findByTestId, getByTestId } = render(NotificationRow, {
       props: { item: makeNotification({ kind: 'time_draft', call: 'call-1', connection: 'conn-1', days: ['2026-11-11'] }, 'Drafted time for Wed Nov 11') },

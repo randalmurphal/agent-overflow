@@ -12,6 +12,10 @@ import { assistantRow, assistantShell, rowIn, shellIn } from './sidebar-sections
 import { awaitToolAnswer, awaitTurnCompleted, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 /** What the sidebar shows of one thread row. */
 interface RowState {
   /** Its place among every thread row, top first. */

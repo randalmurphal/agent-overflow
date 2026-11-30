@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import TrackerBoardsSettings from './TrackerBoardsSettings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -40,6 +42,7 @@ function asStored(project: string, boards: TrackerProjectBoard[]): TrackerBoardC
 let saves: TrackerProjectBoard[][] = [];
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   for (const [id, name] of [['p1', 'web'], ['p2', 'ops']]) {
@@ -384,6 +387,7 @@ describe('<TrackerBoardsSettings>', () => {
   describe('on an attached computer', () => {
     beforeEach(() => {
       stageBackend();
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), 'laptop');
     });
     afterEach(() => {
       resetStagedBackends();

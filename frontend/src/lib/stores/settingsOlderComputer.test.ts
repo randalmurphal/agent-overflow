@@ -16,8 +16,9 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { setCarriedSessionScopes } from '../transport/scopes';
 import { render } from '@testing-library/svelte';
 import { assistantsOn } from './assistants.svelte';
+import { trackersOn } from './trackers.svelte';
 import ComputerSettingsPage from '../components/settings/ComputerSettingsPage.svelte';
-import AssistantsSettings from '../components/settings/AssistantsSettings.svelte';
+import ExperimentalSettings from '../components/settings/ExperimentalSettings.svelte';
 import AgentProfilesSettings from '../components/settings/AgentProfilesSettings.svelte';
 import MemorySettings from '../components/settings/MemorySettings.svelte';
 import type { TransportHello } from '../transport/wsClient';
@@ -98,11 +99,12 @@ describe('a home computer on v0.0.19', () => {
     setBindingMock('UpdateSettings', async () => settingsAsV0019());
   });
 
-  it('reads assistants as off and offers no editor on the pages for keys it lacks', async () => {
+  it('reads assistants and issue trackers as off and offers no editor on the pages for keys it lacks', async () => {
     await loadSettings();
     expect(assistantsOn(HOME_BACKEND)).toBe(false);
+    expect(trackersOn(HOME_BACKEND)).toBe(false);
     for (const [Page, lacks] of [
-      [AssistantsSettings, 'assistants'], [AgentProfilesSettings, 'agent profiles'], [MemorySettings, 'memory settings'],
+      [ExperimentalSettings, 'experimental features'], [AgentProfilesSettings, 'agent profiles'], [MemorySettings, 'memory settings'],
     ] as const) {
       const view = render(ComputerSettingsPage, { props: { backend: HOME_BACKEND, Page, needsComputer: false } });
       expect((await view.findByTestId('settings-older-computer')).textContent).toBe(`This computer runs an older version: it has no ${lacks}.`);

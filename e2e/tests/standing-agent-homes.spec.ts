@@ -96,6 +96,10 @@ function row(page: Page, id: string) {
   return page.locator(`[data-sidebar-thread-id="${id}"]`);
 }
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: an assistant's sessions carry its home on start and resume, and deleting it removes the home`, async ({
     harness,

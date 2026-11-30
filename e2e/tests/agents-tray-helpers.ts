@@ -220,6 +220,7 @@ export async function seedLeadWithWorker(
   harness: HarnessApp,
   opts: { tag: string; provider: ProviderName; lead: string; worker: string },
 ): Promise<LeadWithWorker> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const { tag, provider } = opts;
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
@@ -497,6 +498,7 @@ export interface AssistantWithHelper {
  * assistant's home until the spec releases it.
  */
 export async function seedAssistantWithHelper(harness: HarnessApp, provider: ProviderName, tag: string): Promise<AssistantWithHelper> {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${tag}-lead`, repo: {}, threads: [{ title: LEAD, provider, assistant: true }] }],
   });

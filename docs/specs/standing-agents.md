@@ -1809,9 +1809,8 @@ refuses an archived thread and a thread that is not on this computer.
 
 ### Turning assistants off
 
-The Assistants setting (`assistantsEnabled`, user tier, on by default)
-is in Settings under Agents, between Thread tools and Agent profiles,
-beside the other settings about what agents get. Off pauses and hides;
+The Assistants setting (`assistantsEnabled`, user tier, off by default)
+is in Settings under App > Experimental. Off pauses and hides;
 it never deletes ([decisions](../decisions.md#sidebar-threads-drafts)).
 
 **One state per computer.** Each computer's setting decides its own
@@ -1823,8 +1822,10 @@ window changes the setting of the computer it picks. A standalone
 frontend's own home has no assistants: its switch is disabled and the
 page never writes there. Nor does a computer on a release before
 assistants, whose settings name no `assistantsEnabled`: every surface
-reads it as having them off, and its page has no switch and says
-`<computer> runs an older version: it has no assistants.`
+reads it as having them off, and Experimental shows no switch for it
+(saying `<computer> runs an older version: it has no experimental features.`
+when the computer lacks all experimental keys, or an older-version note on
+that feature row when it has others).
 
 **Hidden.** Every surface decides an assistant by the computer it lives
 on: the Assistants section (shown while any attached computer has them

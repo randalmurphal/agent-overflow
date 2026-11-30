@@ -15,6 +15,7 @@ import PerformanceSettings from './PerformanceSettings.svelte';
 import KeybindingsSettings from './KeybindingsSettings.svelte';
 import NotificationsSection from './NotificationsSection.svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
+import ExperimentalSettings from './ExperimentalSettings.svelte';
 import VoiceSettings from './VoiceSettings.svelte';
 import ClaudeSettings from './ClaudeSettings.svelte';
 import CodexSettings from './CodexSettings.svelte';
@@ -23,7 +24,6 @@ import CommitMessageSettings from './CommitMessageSettings.svelte';
 import BrowserSettings from './BrowserSettings.svelte';
 import ThreadToolsSettings from './ThreadToolsSettings.svelte';
 import AgentGuideSettings from './AgentGuideSettings.svelte';
-import AssistantsSettings from './AssistantsSettings.svelte';
 import AgentProfilesSettings from './AgentProfilesSettings.svelte';
 import MemorySettings from './MemorySettings.svelte';
 import ProjectsSettings from './ProjectsSettings.svelte';
@@ -55,13 +55,13 @@ export const SETTINGS_PAGES: Record<SettingsSection, Component> = {
   notifications: NotificationsSection,
   voice: VoiceSettings,
   updates: UpdatesSettings,
+  experimental: ExperimentalSettings,
   claude: ClaudeSettings,
   codex: CodexSettings,
   agy: AgySettings,
   'commit-messages': CommitMessageSettings,
   browser: BrowserSettings,
   'thread-tools': ThreadToolsSettings,
-  assistants: AssistantsSettings,
   'agent-profiles': AgentProfilesSettings,
   'agent-guide': AgentGuideSettings,
   memory: MemorySettings,

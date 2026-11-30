@@ -72,7 +72,7 @@ func (a *App) trackerMCPServer() *threadmcp.Server[trackerMCPAccess] {
 // has no source. The connection rows are read first: a computer with none
 // on decides without resolving the session's scope.
 func (a *App) trackerToolsFor(thread store.Thread, scope sessionScope) (given, time bool, err error) {
-	if !provider.CapabilitiesForProvider(thread.Provider).SupportsTrackerMCP || a.trackers == nil {
+	if !provider.CapabilitiesForProvider(thread.Provider).SupportsTrackerMCP || a.trackers == nil || !a.trackersEnabled() {
 		return false, false, nil
 	}
 	sources, err := a.trackers.TicketSources()
@@ -98,6 +98,10 @@ func (a *App) trackerMCPConfigForThread(thread store.Thread, sessionToken string
 // callTrackerMCP runs one tool. The session must still be the one the
 // capability was issued to.
 func (a *App) callTrackerMCP(w http.ResponseWriter, ctx context.Context, req threadmcp.Request, access trackerMCPAccess) {
+	if !a.trackersEnabled() {
+		threadmcp.WriteToolError(w, req.ID, errTrackersOff)
+		return
+	}
 	live, ok := a.sessionManager().get(access.ThreadID)
 	if !ok || live.Token != access.SessionToken {
 		threadmcp.WriteToolError(w, req.ID, errorsx.Public("tracker_session_inactive",

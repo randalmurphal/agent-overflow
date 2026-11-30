@@ -27,7 +27,7 @@
     shown: boolean;
     onOpen: (row: PullRowView) => void;
     onMenu: (row: PullRowView, anchor: HTMLElement) => void;
-    onTicket: (row: PullRowView, ticket: NamedTicket) => void;
+    onTicket?: (row: PullRowView, ticket: NamedTicket) => void;
     onRetry: () => void;
   }
 

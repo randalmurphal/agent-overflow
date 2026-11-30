@@ -28,14 +28,14 @@ import { dbWake, registerThrough, seedWakeAgent, wakeInput, type WakeAgent } fro
 const LOOP_FIRED = 'Loop "beat" fired.';
 const EVERY_SECONDS = 3;
 
-/** Turns the Assistants setting of the computer picked at the top of its Settings page. */
+/** Turns the Assistants setting of the computer picked at the top of Settings > Experimental. */
 async function setAssistants(page: Page, computer: string, on: boolean): Promise<void> {
   await page.getByTestId('sidebar-settings-button').click();
   const allSettings = page.getByRole('button', { name: 'All settings', exact: true });
   if (await allSettings.isVisible()) await allSettings.click();
-  await page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Assistants', exact: true }).click();
+  await page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Experimental', exact: true }).click();
   await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(computer);
-  const toggle = page.getByTestId('settings-assistants').getByRole('switch', { name: 'Toggle assistants' });
+  const toggle = page.getByTestId('settings-experimental').getByRole('switch', { name: 'Toggle assistants' });
   await expect(toggle).toBeEnabled();
   await expect(toggle).toHaveAttribute('aria-checked', on ? 'false' : 'true');
   await toggle.click();
@@ -141,7 +141,7 @@ test('a standalone frontend turns the setting of the computer it picks and has n
     await page.getByTestId('sidebar-settings-button').click();
     const allSettings = page.getByRole('button', { name: 'All settings', exact: true });
     if (await allSettings.isVisible()) await allSettings.click();
-    await page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Assistants', exact: true }).click();
+    await page.getByRole('tablist', { name: 'Settings Sections' }).getByRole('tab', { name: 'Experimental', exact: true }).click();
     const options = await page.getByRole('combobox', { name: 'Computer', exact: true }).locator('option')
       .evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value).sort());
     expect(options).toEqual([firstID, secondID].sort());

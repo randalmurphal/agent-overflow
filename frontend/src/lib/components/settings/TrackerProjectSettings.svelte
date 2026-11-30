@@ -36,13 +36,14 @@
   // own holds (`hold`), their failure (`readError`) and readiness
   // (`ready`), why its settings do not apply to a project (`none`), and
   // renders its body from what the frame gives it.
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { isLoaded } from '../../stores/projects.svelte';
   import { acquireTrackerConnections, refreshTrackerConnections, trackerConnectionsOf, trackerReadGate } from '../../stores/trackerConnections.svelte';
   import { acquireTrackerSetup, editTrackerSetup, refreshTrackerSetup, trackerSetupOf } from '../../stores/trackerSetup.svelte';
   import { asSentence, userFacingError } from '../../utils/userFacingError';
-  import { settingsComputerName } from '../../stores/settings.svelte';
+  import { computerHasSetting, settingsComputerName } from '../../stores/settings.svelte';
+  import { trackersOffOn, trackersOn } from '../../stores/trackers.svelte';
   import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import TrackerProjectSelect, { computerProjects } from './TrackerProjectSelect.svelte';
   import type { SettingsFieldId } from './fields';
@@ -86,7 +87,12 @@
 
   const { backend, scopeGrant } = settingsComputer();
 
-  onMount(() => acquireTrackerConnections(backend));
+  let hasTrackerSetting = $derived(computerHasSetting('issueTrackersEnabled', backend));
+  let trackersEnabled = $derived(trackersOn(backend));
+  $effect(() => {
+    if (!trackersEnabled) return;
+    return untrack(() => acquireTrackerConnections(backend));
+  });
 
   let projectCount = $derived(computerProjects(backend).length);
   let projectsLoaded = $derived(isLoaded());
@@ -94,7 +100,7 @@
 
   $effect(() => {
     const id = selectedId;
-    if (!id) return;
+    if (!id || !trackersEnabled) return;
     return untrack(() => {
       const setup = acquireTrackerSetup(id);
       const rest = hold?.(id);
@@ -156,8 +162,12 @@
 </script>
 
 <div class="settings-sections flex flex-col gap-4" data-testid="settings-tracker-{page}">
-  {#if gate === 'older'}
+  {#if !hasTrackerSetting || gate === 'older'}
     <SettingsOlderComputer {backend} lacks="issue trackers" />
+  {:else if !trackersEnabled}
+    <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-{page}-disabled">
+      {trackersOffOn(backend)}
+    </p>
   {:else if gate === 'refused'}
     <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-{page}-refused">
       This device may not read a project's {what} on this computer.

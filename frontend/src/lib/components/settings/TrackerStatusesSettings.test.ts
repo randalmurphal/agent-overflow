@@ -14,6 +14,8 @@ import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { SCOPES_AT_V0_0_19, answerAsV0019 } from '../../../test/helpers/olderComputer';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -37,6 +39,7 @@ function setupWith(groups: Record<string, string>, revision: string): SetupView 
 }
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');
@@ -192,6 +195,7 @@ describe('<TrackerStatusesSettings>', () => {
   describe('on an attached computer', () => {
     beforeEach(() => {
       stageBackend();
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), 'laptop');
       noteProject('p1', 'laptop');
     });
     afterEach(() => {

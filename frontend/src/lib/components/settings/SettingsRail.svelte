@@ -45,9 +45,10 @@
     onSelectHit: (hit: SettingsSearchHit) => void;
   } = $props();
 
-  // Fixed for the page lifetime: the build variant decides which pages exist.
-  const groups = settingsSectionGroups();
-  const sectionIds = settingsSectionIds();
+  // Reactive: experimental feature toggles can add or remove whole groups
+  // (such as Issues) while Settings is open.
+  let groups = $derived(settingsSectionGroups());
+  let sectionIds = $derived(settingsSectionIds());
 
   let query = $state('');
   let hits = $derived(searchSettings(query));

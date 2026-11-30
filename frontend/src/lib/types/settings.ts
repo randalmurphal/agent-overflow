@@ -327,6 +327,12 @@ export interface Settings {
    */
   assistantsEnabled: boolean;
   /**
+   * Enable Jira, Tempo and Linear issue tracker integrations on this computer.
+   * Off hides every Issues surface and pauses background sync and agent tools;
+   * nothing is deleted.
+   */
+  issueTrackersEnabled: boolean;
+  /**
    * Deliver project and user memory to every thread's sessions, not only to
    * assistants' (docs/specs/memory.md). Read at spawn.
    */

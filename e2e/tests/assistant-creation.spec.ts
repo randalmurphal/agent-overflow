@@ -25,6 +25,10 @@ import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, plainScenario, se
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
+test.beforeEach(async ({ harness }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+});
+
 /** The next input a mock takes whose text includes `contains`, with the workspace it ran in. */
 async function menuLabels(page: Page, target: ReturnType<Page['locator']>): Promise<string[]> {
   await target.click({ button: 'right' });

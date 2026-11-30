@@ -103,6 +103,7 @@ describe('ProjectsSection assistants and projects', () => {
   const plain = makeThread({ id: 'plain', title: 'Plain thread', projectId: 'p1', pinnedAt: 1 });
 
   beforeEach(async () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     setThreadFilterQuery('');
     closeNewAssistantDialog();
     setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: false }));

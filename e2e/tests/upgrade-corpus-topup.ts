@@ -175,6 +175,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     await harness.rpc('HarnessSetScenario', {
       scenario: threadToolsScenario({ name: 'topup-assistants', provider: 'claude', turns: [{ text: 'Noted.' }], afterTurns: 'repeatLast' }),
     });
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const assistant = async (name: string, allProjects = false): Promise<string> => {
       const created = await harness.rpc<{ id: string }>('CreateAssistant', { name, projectIds: allProjects ? [] : [projectId], allProjects });
       await awaitTurnCompleted(harness, created.id, TURN_TIMEOUT_MS);

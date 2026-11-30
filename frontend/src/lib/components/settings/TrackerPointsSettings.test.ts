@@ -22,6 +22,8 @@ import { getPinnedBackend } from '../../transport/backends';
 import { setCarriedSessionScopes } from '../../transport/scopes';
 import { formatPace } from '../issues/boardFormat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -80,6 +82,7 @@ function paceOf(extra: Partial<BoardPace> = {}): BoardPace {
 let paces: () => BoardPace[];
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');
@@ -715,6 +718,7 @@ describe('the Forge accounts item', () => {
 
   it('offers no word to a device that may not operate the trackers of an attached computer, and reads its accounts there', async () => {
     stageBackend();
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), 'laptop');
     noteProject('p1', 'laptop');
     setCarriedSessionScopes('laptop', ['tracker:read']);
     const pins: (string | null)[] = [];

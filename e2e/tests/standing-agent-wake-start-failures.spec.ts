@@ -71,6 +71,7 @@ test('codex: a wake and an outside send are accepted while the session they need
       projects: [{ name: `wakes-slow-start-${provider}`, repo: {}, threads: [{ title: 'Slow starter', provider }] }],
     });
     const thread = seed.projects[0].threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
     await writeFile(
       join(home, 'once.sh'),
@@ -188,6 +189,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const { path: project, threadIds } = seed.projects[0];
       const thread = threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       await writeFile(
         join(project, 'once.sh'),
@@ -336,6 +338,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const { path: project, threadIds } = seed.projects[0];
       const thread = threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       await writeFile(join(project, 'say.sh'), SAY_SCRIPT);
       const { say, hold, release } = sayControls(project);
@@ -581,6 +584,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       });
       const { path: project, threadIds } = seed.projects[0];
       const thread = threadIds[0];
+      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
       const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
       await writeFile(join(project, 'say.sh'), SAY_SCRIPT);
       const { say } = sayControls(project);

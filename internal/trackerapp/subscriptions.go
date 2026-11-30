@@ -414,6 +414,31 @@ func (s *Service) endConnectionLocked(id string) []<-chan struct{} {
 	return exited
 }
 
+// endAllLocked ends every active board pump, ticket pump, ticket round and
+// the linked loop, telling each pump's subscribers once, and returns the
+// channels that close when their goroutines have exited. The caller holds
+// opMu and subMu.
+func (s *Service) endAllLocked() []<-chan struct{} {
+	var exited []<-chan struct{}
+	if done := s.stopLoopLocked(); done != nil {
+		exited = append(exited, done)
+	}
+	for conn := range s.subs.rounds {
+		if done := s.stopRoundLocked(conn); done != nil {
+			exited = append(exited, done)
+		}
+	}
+	for _, p := range s.subs.boards {
+		s.endBoardLocked(p)
+		exited = append(exited, p.exited)
+	}
+	for _, p := range s.subs.tickets {
+		s.endTicketLocked(p)
+		exited = append(exited, p.exited)
+	}
+	return exited
+}
+
 // join waits for each channel of exited to close.
 func join(exited []<-chan struct{}) {
 	for _, c := range exited {

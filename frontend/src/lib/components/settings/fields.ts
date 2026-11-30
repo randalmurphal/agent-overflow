@@ -561,13 +561,20 @@ const STATIC_FIELDS = [
     keywords: ['ao-thread-tools', 'threads', 'agents', 'mcp'],
   },
 
-  // --- Assistants ----------------------------------------------------------
+  // --- Experimental --------------------------------------------------------
   {
-    id: 'assistants.enabled',
-    section: 'assistants',
+    id: 'experimental.assistants',
+    section: 'experimental',
     label: 'Assistants',
     hint: "Show this computer's assistants and let them run. Off hides them in every window and pauses them; nothing is deleted.",
-    keywords: ['standing agent', 'hide', 'pause', 'sidebar', 'loops', 'watches'],
+    keywords: ['standing agent', 'hide', 'pause', 'sidebar', 'loops', 'watches', 'experimental'],
+  },
+  {
+    id: 'experimental.issue-trackers',
+    section: 'experimental',
+    label: 'Issue trackers (Jira and Linear)',
+    hint: 'Show Jira, Tempo and Linear integrations on this computer: the Issues pane, Issues settings, ticket links and agent tracker tools.',
+    keywords: ['jira', 'linear', 'tempo', 'issues', 'tickets', 'tracker', 'boards', 'worklog', 'experimental'],
   },
 
   // --- Agent profiles ------------------------------------------------------
@@ -1223,11 +1230,12 @@ export const SETTINGS_FIELDS: readonly SettingsFieldDef[] = [
  * assistants on, no hint names them.
  */
 export function settingsFields(): readonly SettingsFieldDef[] {
-  const fields = remoteAccessAvailable()
-    ? SETTINGS_FIELDS
-    : SETTINGS_FIELDS.filter((f) => !f.remote && settingsSectionAvailable(f.section));
+  const remote = remoteAccessAvailable();
+  const fields = SETTINGS_FIELDS.filter(
+    (f) => (!f.remote || remote) && settingsSectionAvailable(f.section),
+  );
   const assistants = anyAssistantsOn();
-  if (remoteAccessAvailable() && assistants) return fields;
+  if (remote && assistants) return fields;
   return fields.map((f) => {
     const hint = fieldHint(f, assistants);
     return hint === f.hint ? f : { ...f, hint };

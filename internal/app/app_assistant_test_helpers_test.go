@@ -20,6 +20,11 @@ import (
 // gets one.
 func testAssistant(t *testing.T, a *App, threadID string) store.StandingAgent {
 	t.Helper()
+	if a.settings != nil && !a.currentSettings().AssistantsEnabled && !a.assistantsPaused() {
+		if _, err := a.settings.Update(map[string]any{"assistantsEnabled": true}); err != nil {
+			t.Fatalf("enable assistantsEnabled: %v", err)
+		}
+	}
 	if a.configDir == "" {
 		a.configDir = t.TempDir()
 	}

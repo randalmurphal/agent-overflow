@@ -5,6 +5,7 @@
   // Issues components it is built from load on the first open through one
   // stable dynamic import, so the startup chunk carries only this host.
   import { closeThreadTicketFinder, threadTicketFinding } from '../../stores/threadTicketLinks.svelte';
+  import { threadTrackersOn } from '../../stores/trackers.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import { retryingLoad } from '../../utils/retryingLoad';
@@ -17,9 +18,12 @@
   }));
 
   const finding = $derived(threadTicketFinding());
+  $effect(() => {
+    if (finding && !threadTrackersOn(finding.thread.id)) closeThreadTicketFinder();
+  });
 </script>
 
-{#if finding}
+{#if finding && threadTrackersOn(finding.thread.id)}
   {#await loadFinder() then { default: ThreadTicketFinder }}
     {#key finding}
       <ThreadTicketFinder {finding} />

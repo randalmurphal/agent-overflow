@@ -9,6 +9,8 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import type {
   BoardChoice,
   BoardPatch,
@@ -178,6 +180,7 @@ function project(id: string, name: string, sortPosition: number, updatedAt = 1):
 }
 
 function mount() {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   return render(IssuesPane, { paneId: PANE });
 }
 
@@ -4407,6 +4410,7 @@ describe('a ticket in a pane of its own', () => {
     await import('./TicketPaneBody.svelte');
   });
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     setPaneLayoutItemsForTest([]);
   });
 

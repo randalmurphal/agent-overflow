@@ -158,8 +158,15 @@ type Settings struct {
 	// (docs/specs/standing-agents.md, "Turning assistants off"). Off hides
 	// every assistant surface, pauses their loops, watches and reminders and
 	// ends their sessions; nothing is archived or deleted, and turning it on
-	// resumes them. Default on; applies live.
+	// resumes them. Default off (zero value); applies live.
 	AssistantsEnabled bool `json:"assistantsEnabled"`
+	// IssueTrackersEnabled enables Jira, Tempo and Linear issue tracker
+	// integrations on this computer: the Issues pane, Issues settings pages,
+	// thread ticket links, PR ticket badges, background sync, activity
+	// recording and ao-tracker-tools. Off hides every surface and stops
+	// background sync without deleting connections, boards or links.
+	// Default off (zero value); applies live.
+	IssueTrackersEnabled bool `json:"issueTrackersEnabled"`
 	// SharedMemoryEnabled delivers project and user memory to every
 	// thread's sessions, not only to assistants' (docs/specs/memory.md,
 	// "Settings"). Default off; spawn-only, so a change reaches a session at
@@ -731,7 +738,6 @@ var DefaultSettings = Settings{
 	BrowserPersistSiteData: true,
 	ThreadToolsEnabled:     true,
 	AgentGuideEnabled:      true,
-	AssistantsEnabled:      true,
 	AgentProfiles:          defaultAgentProfiles,
 	AgentNotes:             defaultAgentNotes,
 	SubThreadLevels:        DefaultSubThreadLevels,

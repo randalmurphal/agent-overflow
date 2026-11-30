@@ -12,6 +12,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { ProjectStatuses, Setup, SetupView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import TrackerStartWorkSettings from './TrackerStartWorkSettings.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -24,6 +26,7 @@ let saves: Setup[];
 let statuses: ProjectStatuses;
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   for (const [id, name] of [['p1', 'web'], ['p2', 'api']] as const) {

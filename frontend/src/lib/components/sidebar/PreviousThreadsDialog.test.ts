@@ -54,6 +54,7 @@ const items = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>('
 
 describe('<PreviousThreadsDialog>', () => {
   beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     vi.mocked(openThreadFromNavigation).mockClear();
     replaceAllThreads([agent]);
     noteThread('agent', HOME_BACKEND);
@@ -77,6 +78,7 @@ describe('<PreviousThreadsDialog>', () => {
 
   it('reads the assistant\'s own computer, and routes a listed thread there', async () => {
     stageBackend({ id: 'gpu' });
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'gpu');
     const remote = thread('remote-agent', { agentId: 'remote-ops' });
     replaceAllThreads([agent, remote]);
     noteThread('remote-agent', 'gpu', 1);

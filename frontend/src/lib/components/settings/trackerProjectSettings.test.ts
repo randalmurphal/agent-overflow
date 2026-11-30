@@ -16,6 +16,8 @@ import TrackerAgentsSettings from './TrackerAgentsSettings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { trackerBoardChoice, trackerConnection } from '../../../test/helpers/trackerConnections';
 import { noteProject } from '../../transport/entityIndex';
@@ -94,6 +96,7 @@ function view(setup: Partial<Setup>, revision: string, newer?: string[]): SetupV
 }
 
 beforeEach(async () => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   setBindingMock('ListProjects', async () => []);
   await readSidebarCatalogs();
   noteProject('p1', '');
@@ -175,6 +178,7 @@ describe.each(CASES)('the $name page', (c) => {
   describe('on an attached computer', () => {
     beforeEach(() => {
       stageBackend();
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), 'laptop');
       noteProject('p1', 'laptop');
     });
 

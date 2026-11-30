@@ -3,6 +3,8 @@
 // key, and remove the link.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import {
   copyLinkedTicketKey,
   findThreadTicket,
@@ -46,6 +48,7 @@ function linkedThread(overrides: Partial<ThreadTicketLink> = {}): Thread {
 const toastTexts = (): string[] => getToasts().map((t) => t.message);
 
 beforeEach(() => {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   for (const toast of getToasts()) removeToast(toast.id);
   resetPaneLayoutForTest();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 560 }]);

@@ -147,6 +147,15 @@ func (r *worklogReads) stop(id string) {
 	}
 }
 
+// stopAll stops every connection's worklog run without halting future runs.
+func (r *worklogReads) stopAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.byID {
+		c.reset("", c.gen)
+	}
+}
+
 // halt stops every run and lets none start.
 func (r *worklogReads) halt() {
 	r.mu.Lock()

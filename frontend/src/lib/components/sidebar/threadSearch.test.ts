@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { threadGroupMatchesQuery, threadMatchesQuery } from './threadSearch';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import type { Thread, ThreadGroup } from '../../types/models';
 import type { ThreadTicketLink } from '../../../../bindings/agent-overflow/internal/store/models';
 
@@ -28,6 +30,15 @@ function ticketLink(): ThreadTicketLink {
 }
 
 describe('threadMatchesQuery', () => {
+  beforeEach(() => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+  });
+
+  it('does not match linked ticket key or title when issue trackers are off', () => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    expect(threadMatchesQuery(makeThread({ ticketLink: ticketLink() }), 'web-1')).toBe(false);
+    expect(threadMatchesQuery(makeThread({ ticketLink: ticketLink() }), 'retry cursor')).toBe(false);
+  });
   it.each([
     ['matches everything when the query is empty (no filter)', {}, '', true],
     ['matches on a title substring', { title: 'Deploy Script' }, 'deploy', true],
