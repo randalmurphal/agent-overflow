@@ -37,8 +37,12 @@ func webkitPaneTarget(handle ids.PageHandle) *webkitPage {
 
 // present shows the page's view at placement, or hides it when no overlay
 // pixel of it is left to show (webkitPresentView).
-func (p *webkitPage) present(placement PanePlacement) {
-	if err := webkitPresentView(p.liveView(), placement); err != nil && !errors.Is(err, errViewClosed) {
+func (e *webkitEngine) present(p *webkitPage, placement PanePlacement) {
+	applied, err := webkitPresentView(p.liveView(), placement)
+	if applied {
+		e.pane.presented(p.id, placement)
+	}
+	if err != nil && !errors.Is(err, errViewClosed) {
 		log.Printf("browser: present page %d: %v", p.id, err)
 	}
 }
@@ -49,7 +53,7 @@ func (e *webkitEngine) SetPageBounds(handle ids.PageHandle, placement PanePlacem
 		return
 	}
 	if e.pane.bounds(p.id, placement) {
-		p.present(placement)
+		e.present(p, placement)
 	}
 }
 
@@ -59,7 +63,7 @@ func (e *webkitEngine) ShowPage(handle ids.PageHandle) {
 		return
 	}
 	if placement, present := e.pane.show(p.id); present {
-		p.present(placement)
+		e.present(p, placement)
 	}
 }
 
@@ -71,7 +75,11 @@ func (e *webkitEngine) HidePage(handle ids.PageHandle) {
 	if !e.pane.hide(p.id) {
 		return
 	}
-	if err := webkitHideView(p.liveView()); err != nil && !errors.Is(err, errViewClosed) {
+	applied, err := webkitHideView(p.liveView())
+	if applied {
+		e.pane.hidden(p.id)
+	}
+	if err != nil && !errors.Is(err, errViewClosed) {
 		log.Printf("browser: hide page %d: %v", p.id, err)
 	}
 }

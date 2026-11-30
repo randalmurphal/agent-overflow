@@ -50,6 +50,7 @@ func TestNativePanesPresentOnlyWhatChanged(t *testing.T) {
 	if got, present := panes.show(1); !present || got != placement {
 		t.Fatalf("a show after bounds = %+v, %v", got, present)
 	}
+	panes.presented(1, placement)
 	if _, present := panes.show(1); present {
 		t.Fatal("a second show at the same placement presented again")
 	}
@@ -64,22 +65,26 @@ func TestNativePanesPresentOnlyWhatChanged(t *testing.T) {
 	if !panes.bounds(1, moved) {
 		t.Fatal("a moved clip was treated as applied")
 	}
+	panes.presented(1, moved)
 	scaled := moved
 	scaled.Scale = 0.25
 	if !panes.bounds(1, scaled) {
 		t.Fatal("a changed scale was treated as applied")
 	}
+	panes.presented(1, scaled)
 
 	// A hide parks a presented page once; a show after it presents again.
 	if !panes.hide(1) {
 		t.Fatal("a presented page was not parked")
 	}
+	panes.hidden(1)
 	if panes.hide(1) {
 		t.Fatal("a parked page was parked again")
 	}
 	if got, present := panes.show(1); !present || got != scaled {
 		t.Fatalf("a show after a hide = %+v, %v", got, present)
 	}
+	panes.presented(1, scaled)
 
 	// Pages are independent, and a forgotten page starts over.
 	if _, present := panes.show(2); present {
@@ -88,5 +93,43 @@ func TestNativePanesPresentOnlyWhatChanged(t *testing.T) {
 	panes.forget(1)
 	if _, present := panes.show(1); present {
 		t.Fatal("a forgotten page kept its rect")
+	}
+}
+
+// A present or hide whose UI-thread dispatch failed does not commit applied
+// state, so the next sync retries it instead of leaving the view stuck blank
+// or stuck visible over the SPA.
+func TestNativePanesRetryAfterFailedApply(t *testing.T) {
+	rect := PaneRect{X: 10, Y: 20, Width: 300, Height: 400, ClipX: 10, ClipY: 20, ClipWidth: 300, ClipHeight: 400}
+	placement := PanePlacement{Rect: rect, PageWidth: 1280, PageHeight: 720, Scale: 0.5}
+	var panes nativePanes
+
+	panes.bounds(1, placement)
+	// First show fails to reach the UI thread: no presented() commit.
+	if got, present := panes.show(1); !present || got != placement {
+		t.Fatalf("first show = %+v, %v", got, present)
+	}
+	if got, present := panes.show(1); !present || got != placement {
+		t.Fatalf("retry show after failed present = %+v, %v; want retry", got, present)
+	}
+	panes.presented(1, placement)
+
+	// First hide fails to reach the UI thread: no hidden() commit.
+	if !panes.hide(1) {
+		t.Fatal("first hide did not ask to park")
+	}
+	if !panes.hide(1) {
+		t.Fatal("retry hide after failed park was skipped; view would stay visible")
+	}
+	panes.hidden(1)
+	if panes.hide(1) {
+		t.Fatal("hide after committed park asked to park again")
+	}
+
+	// Late commits after forget must not re-create a closed page's entry.
+	panes.forget(1)
+	panes.presented(1, placement)
+	if panes.hide(1) {
+		t.Fatal("late presented() resurrected a forgotten page")
 	}
 }

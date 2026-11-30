@@ -265,6 +265,7 @@ test('the tab menu duplicates and closes tabs, and a closed tab reopens where it
   await menu.getByTestId('browser-tab-menu-duplicate').click();
   await expect(menu).toHaveCount(0);
   await expect.poll(() => tabURLs(harness, threadId)).toEqual([urls[0], urls[0], urls[1], urls[2]]);
+  await expect(tabs).toHaveCount(4);
 
   await tabs.nth(1).click({ button: 'right' });
   await menu.getByTestId('browser-tab-menu-close-right').click();

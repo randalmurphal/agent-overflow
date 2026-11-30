@@ -527,14 +527,17 @@ func webkitParkView(view unsafe.Pointer) error {
 // webkitPresentView shows the view at its placement: the fitted rect, its
 // clip, and the scale the page is drawn at. The page's own size was set by
 // SetViewport and is not touched here. A placement with no overlay pixel
-// left to show hides the view, as webkitHideView does.
-func webkitPresentView(view webkitView, placement PanePlacement) error {
+// left to show hides the view, as webkitHideView does. applied reports
+// whether the placement reached the overlay on the GTK thread.
+func webkitPresentView(view webkitView, placement PanePlacement) (bool, error) {
+	applied := false
 	released := 0
 	if err := view.do(func(view unsafe.Pointer) {
 		var overlayW, overlayH C.int
 		if C.ao_wk_overlay_size(&overlayW, &overlayH) == 0 {
 			return
 		}
+		applied = true
 		layout, scale, ok := overlayPaneLayout(placement, int(overlayW), int(overlayH))
 		if !ok {
 			released = int(C.ao_wk_host_hide(view))
@@ -544,9 +547,9 @@ func webkitPresentView(view webkitView, placement PanePlacement) error {
 			C.int(layout.Clip.Right), C.int(layout.Clip.Bottom),
 			C.int(layout.OffsetX), C.int(layout.OffsetY), C.double(scale))
 	}); err != nil {
-		return err
+		return false, err
 	}
-	return focusReleaseError(released)
+	return applied, focusReleaseError(released)
 }
 
 // webkitSetViewBackground paints the page's base (pageBase) underneath the
@@ -563,12 +566,19 @@ func webkitSetViewBackground(view webkitView, color uint32) error {
 
 // webkitHideView parks the view. A view that held keyboard focus gives it to
 // the SPA's webview; the error says when that handoff failed.
-func webkitHideView(view webkitView) error {
+// webkitHideView parks the view. A view that held keyboard focus gives it to
+// the SPA's webview; the error says when that handoff failed. applied
+// reports whether the hide ran on the GTK thread.
+func webkitHideView(view webkitView) (bool, error) {
+	applied := false
 	released := 0
-	if err := view.do(func(view unsafe.Pointer) { released = int(C.ao_wk_host_hide(view)) }); err != nil {
-		return err
+	if err := view.do(func(view unsafe.Pointer) {
+		applied = true
+		released = int(C.ao_wk_host_hide(view))
+	}); err != nil {
+		return false, err
 	}
-	return focusReleaseError(released)
+	return applied, focusReleaseError(released)
 }
 
 // webkitNewSession makes profile profileID's session on the GTK thread. A

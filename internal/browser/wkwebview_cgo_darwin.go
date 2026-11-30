@@ -575,20 +575,23 @@ func wkParkView(view unsafe.Pointer, slot int) error {
 // its visible intersection. The page's viewport was set by SetViewport and
 // stays its bounds, so the fitted frame over those bounds is the scale. A
 // placement with no backing pixel left to show hides the view instead, parked
-// in slot as wkHideView parks it.
-func wkPresentView(view wkView, slot int, placement PanePlacement) error {
+// in slot as wkHideView parks it. applied reports whether the call ran on
+// the main thread.
+func wkPresentView(view wkView, slot int, placement PanePlacement) (bool, error) {
 	rect := placement.Rect
+	applied := false
 	released := 0
 	if err := view.do(func(view unsafe.Pointer) {
+		applied = true
 		released = int(C.ao_wkv_host_present(view, C.int(slot), C.double(rect.X), C.double(rect.Y),
 			C.double(rect.Width), C.double(rect.Height),
 			C.double(rect.ClipX), C.double(rect.ClipY),
 			C.double(rect.ClipWidth), C.double(rect.ClipHeight),
 			C.double(rect.ViewportWidth), C.double(rect.ViewportHeight)))
 	}); err != nil {
-		return err
+		return false, err
 	}
-	return focusReleaseError(released)
+	return applied, focusReleaseError(released)
 }
 
 // wkSetViewBackground paints the page's base (pageBase), packed 0xRRGGBB,
@@ -601,13 +604,18 @@ func wkSetViewBackground(view wkView, code int) error {
 }
 
 // wkHideView parks the view. A view that held keyboard focus gives it to the
-// SPA's webview; the error says when that handoff failed.
-func wkHideView(view wkView, slot int) error {
+// SPA's webview; the error says when that handoff failed. applied reports
+// whether the hide ran on the main thread.
+func wkHideView(view wkView, slot int) (bool, error) {
+	applied := false
 	released := 0
-	if err := view.do(func(view unsafe.Pointer) { released = int(C.ao_wkv_host_hide(view, C.int(slot))) }); err != nil {
-		return err
+	if err := view.do(func(view unsafe.Pointer) {
+		applied = true
+		released = int(C.ao_wkv_host_hide(view, C.int(slot)))
+	}); err != nil {
+		return false, err
 	}
-	return focusReleaseError(released)
+	return applied, focusReleaseError(released)
 }
 
 // wkNewStore makes a profile's store on the main thread. A store it made is
@@ -877,13 +885,16 @@ func wkEvaluate(ctx context.Context, view wkView, world, body string) (string, e
 	}
 }
 
-// wkSnapshot captures the view at its CURRENT size. WKSnapshotConfiguration
-// cannot reach past the view's bounds, so a full-document capture is the page
-// driver resizing the view first — which is why this call has no region flag,
-// unlike the GTK one.
-func wkSnapshot(ctx context.Context, view wkView) ([]byte, int, int, error) {
+// wkSnapshot captures the view at targetW x targetH (or its current viewport
+// when either is <= 0). When the target exceeds the viewport, the Objective-C
+// glue temporarily expands the view at its current visual scale inside its
+// clipping container and restores it on completion without mutating the
+// logical viewport.
+func wkSnapshot(ctx context.Context, view wkView, targetW, targetH int) ([]byte, int, int, error) {
 	id, ch := wkRegisterCall()
-	if err := view.do(func(view unsafe.Pointer) { C.ao_wkv_view_snapshot(view, C.uint64_t(id)) }); err != nil {
+	if err := view.do(func(view unsafe.Pointer) {
+		C.ao_wkv_view_snapshot(view, C.int(targetW), C.int(targetH), C.uint64_t(id))
+	}); err != nil {
 		wkCallByID.Delete(id)
 		return nil, 0, 0, err
 	}
@@ -897,6 +908,22 @@ func wkSnapshot(ctx context.Context, view wkView) ([]byte, int, int, error) {
 		wkCallByID.Delete(id)
 		return nil, 0, 0, ctx.Err()
 	}
+}
+
+// wkCaptureFrame exposes ao_wkv_capture_frame to darwin unit tests.
+func wkCaptureFrame(fx, fy, fw, fh, pw, ph, tw, th float64, presented, flipped bool) (x, y, w, h float64) {
+	p, f := C.int(0), C.int(0)
+	if presented {
+		p = 1
+	}
+	if flipped {
+		f = 1
+	}
+	var ox, oy, ow, oh C.double
+	C.ao_wkv_capture_frame(C.double(fx), C.double(fy), C.double(fw), C.double(fh),
+		C.double(pw), C.double(ph), C.double(tw), C.double(th),
+		p, f, &ox, &oy, &ow, &oh)
+	return float64(ox), float64(oy), float64(ow), float64(oh)
 }
 
 // wkCancelDownload cancels p's download id on the main thread

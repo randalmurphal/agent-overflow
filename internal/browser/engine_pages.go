@@ -317,7 +317,11 @@ func (m *Manager) removeClosedPage(handle ids.PageHandle) {
 	m.parkMu.Unlock()
 	if closed != nil {
 		m.publishDownloads(ended.notes...)
-		m.endFind(closed)
+		closed.cancelOps()
+		closed.mu.Lock()
+		closed.driver.Close()
+		m.endFindLocked(closed)
+		closed.mu.Unlock()
 		// Off the engine's callback, as a closed page's disposal always is,
 		// and started before the state push: a page opened in the workspace
 		// on that push waits for it.

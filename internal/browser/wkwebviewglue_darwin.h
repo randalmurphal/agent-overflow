@@ -168,11 +168,21 @@ void ao_wkv_view_eval(void *view, const char *body, const char *world, uint64_t 
 // 0 for none, -1 when the view or text is unusable.
 void ao_wkv_view_find(void *view, const char *text, int backwards, uint64_t call_id);
 
-// ao_wkv_view_snapshot captures the view's CURRENT size and reports
-// premultiplied BGRA pixels to aoWKVSnapshotDone under call_id, one image pixel
-// per CSS pixel. The caller resizes the view first when it wants the whole
-// document: WKSnapshotConfiguration cannot capture past the view's bounds.
-void ao_wkv_view_snapshot(void *view, uint64_t call_id);
+// ao_wkv_view_snapshot captures the view and reports premultiplied BGRA pixels
+// to aoWKVSnapshotDone under call_id, one image pixel per CSS pixel. When
+// target_width and target_height are both positive and differ from the page's
+// viewport, the view is temporarily expanded for the capture at its current
+// visual scale (anchored at the top-left of its clipping container) and
+// restored on completion without mutating the logical viewport.
+void ao_wkv_view_snapshot(void *view, int target_width, int target_height, uint64_t call_id);
+
+// ao_wkv_capture_frame computes the temporary frame for a capture of
+// target_w x target_h so a presented view preserves its visual scale and
+// top-left anchor inside its clipping container instead of squishing.
+void ao_wkv_capture_frame(double frame_x, double frame_y, double frame_w, double frame_h,
+                          double page_w, double page_h, double target_w, double target_h,
+                          int presented, int flipped,
+                          double *out_x, double *out_y, double *out_w, double *out_h);
 
 // ao_wkv_policy_finish answers a navigation decision aoWKVAllow deferred, and
 // releases the copied decision block. Exactly one call per deferred decision.

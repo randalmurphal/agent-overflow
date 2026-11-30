@@ -5,7 +5,6 @@ package browser
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"image/jpeg"
 )
@@ -100,13 +99,13 @@ func (p *wkPage) Screenshot(ctx context.Context, opts ScreenshotOptions) ([]byte
 }
 
 // capture takes the snapshot. WKSnapshotConfiguration cannot reach past the
-// view's own bounds, so a whole-document capture is a bounded resize, one
-// snapshot, and a restore.
-// Serialized per page, because two captures would otherwise restore each
-// other's size.
+// view's own bounds, so a whole-document capture passes the clamped document
+// size to wkSnapshot, which temporarily expands the view at its current visual
+// scale and restores it on completion. Serialized per page so two captures
+// cannot race each other's temporary expansion.
 func (p *wkPage) capture(ctx context.Context, fullDocument bool) ([]byte, int, int, error) {
 	if !fullDocument {
-		return wkSnapshot(ctx, p.liveView())
+		return wkSnapshot(ctx, p.liveView(), 0, 0)
 	}
 	p.snapshotMu.Lock()
 	defer p.snapshotMu.Unlock()
@@ -119,17 +118,5 @@ func (p *wkPage) capture(ctx context.Context, fullDocument bool) ([]byte, int, i
 		return nil, 0, 0, err
 	}
 	target := clampDocumentCapture(document.Width, document.Height, width, height)
-	if target.width == width && target.height == height {
-		return wkSnapshot(ctx, p.liveView())
-	}
-	if err := wkSetViewSize(p.liveView(), target.width, target.height); err != nil {
-		return nil, 0, 0, err
-	}
-	pixels, capturedWidth, capturedHeight, err := wkSnapshot(ctx, p.liveView())
-	// The restore runs whether or not the capture worked: a page left at the
-	// document's size would keep reporting that as its viewport forever.
-	if restoreErr := wkSetViewSize(p.liveView(), width, height); restoreErr != nil {
-		err = errors.Join(err, fmt.Errorf("browser: restore the view size after a capture: %w", restoreErr))
-	}
-	return pixels, capturedWidth, capturedHeight, err
+	return wkSnapshot(ctx, p.liveView(), target.width, target.height)
 }

@@ -44,8 +44,12 @@ func (p *wkPage) parkSlot() int {
 
 // present shows the page's view at placement, or parks it in its slot when
 // no backing pixel of it is left to show (wkPresentView).
-func (p *wkPage) present(placement PanePlacement) {
-	if err := wkPresentView(p.liveView(), p.parkSlot(), placement); err != nil && !errors.Is(err, errViewClosed) {
+func (e *wkEngine) present(p *wkPage, placement PanePlacement) {
+	applied, err := wkPresentView(p.liveView(), p.parkSlot(), placement)
+	if applied {
+		e.pane.presented(p.id, placement)
+	}
+	if err != nil && !errors.Is(err, errViewClosed) {
 		log.Printf("browser: present page %d: %v", p.id, err)
 	}
 }
@@ -56,7 +60,7 @@ func (e *wkEngine) SetPageBounds(handle ids.PageHandle, placement PanePlacement)
 		return
 	}
 	if e.pane.bounds(p.id, placement) {
-		p.present(placement)
+		e.present(p, placement)
 	}
 }
 
@@ -66,7 +70,7 @@ func (e *wkEngine) ShowPage(handle ids.PageHandle) {
 		return
 	}
 	if placement, present := e.pane.show(p.id); present {
-		p.present(placement)
+		e.present(p, placement)
 	}
 }
 
@@ -78,7 +82,11 @@ func (e *wkEngine) HidePage(handle ids.PageHandle) {
 	if !e.pane.hide(p.id) {
 		return
 	}
-	if err := wkHideView(p.liveView(), p.parkSlot()); err != nil && !errors.Is(err, errViewClosed) {
+	applied, err := wkHideView(p.liveView(), p.parkSlot())
+	if applied {
+		e.pane.hidden(p.id)
+	}
+	if err != nil && !errors.Is(err, errViewClosed) {
 		log.Printf("browser: hide page %d: %v", p.id, err)
 	}
 }

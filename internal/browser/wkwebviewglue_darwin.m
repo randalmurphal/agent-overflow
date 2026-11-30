@@ -57,6 +57,10 @@ static const char kAODownloadFailedKey;
 static const char kAOBackgroundKey;
 static const char kAOClipKey;
 static const char kAOPageSizeKey;
+static const char kAOPlacementGenKey;
+static const char kAOCaptureSavedFrameKey;
+static const char kAOCaptureSavedGenKey;
+static const char kAOCaptureDepthKey;
 static int kAOObserverContext;
 
 // ao_dup copies a UTF-8 string into malloc'd memory the Go half owns from that
@@ -316,10 +320,20 @@ static NSSize ao_page_size(NSView *view) {
   return [stored sizeValue];
 }
 
+static uint64_t ao_placement_gen(NSView *view) {
+  return ao_number(objc_getAssociatedObject(view, &kAOPlacementGenKey));
+}
+
+static void ao_bump_placement_gen(NSView *view) {
+  uint64_t next = ao_placement_gen(view) + 1;
+  objc_setAssociatedObject(view, &kAOPlacementGenKey, @(next), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // ao_place puts a view at a frame and restores its viewport as the bounds.
 // setFrame: resets the bounds to the frame's size, so the bounds are set
 // after it on every placement, not only when the scale changes.
 static void ao_place(NSView *view, NSRect frame) {
+  ao_bump_placement_gen(view);
   [view setFrame:frame];
   [view setBoundsSize:ao_page_size(view)];
 }
@@ -1277,6 +1291,11 @@ void *ao_wkv_view_new(void *store, uint64_t page_id, uint64_t profile_id,
       [configuration setWebsiteDataStore:(WKWebsiteDataStore *)store];
     }
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
+    if (@available(macOS 12.3, *)) {
+      // Keep media confined to the browser pane rather than letting a site
+      // fullscreen the host window outside AO's pane chrome.
+      [[configuration preferences] setElementFullscreenEnabled:NO];
+    }
     WKUserContentController *controller = [[[WKUserContentController alloc] init] autorelease];
     [configuration setUserContentController:controller];
     WKWebView *view = [[AOWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)
@@ -1579,21 +1598,100 @@ static void ao_snapshot_deliver(uint64_t call_id, NSImage *image, int width, int
   aoWKVSnapshotDone(call_id, pixels, width, height, (int)stride, NULL);
 }
 
-void ao_wkv_view_snapshot(void *view, uint64_t call_id) {
+void ao_wkv_capture_frame(double frame_x, double frame_y, double frame_w, double frame_h,
+                          double page_w, double page_h, double target_w, double target_h,
+                          int presented, int flipped,
+                          double *out_x, double *out_y, double *out_w, double *out_h) {
+  if (!presented) {
+    *out_x = frame_x;
+    *out_y = frame_y;
+    *out_w = target_w;
+    *out_h = target_h;
+    return;
+  }
+  double sx = page_w > 0.0 ? frame_w / page_w : 1.0;
+  double sy = page_h > 0.0 ? frame_h / page_h : 1.0;
+  double new_w = target_w * sx;
+  double new_h = target_h * sy;
+  double new_y = flipped ? frame_y : (frame_y + frame_h) - new_h;
+  *out_x = frame_x;
+  *out_y = new_y;
+  *out_w = new_w;
+  *out_h = new_h;
+}
+
+void ao_wkv_view_snapshot(void *view, int target_width, int target_height, uint64_t call_id) {
   @autoreleasepool {
     if (view == NULL) {
       aoWKVSnapshotDone(call_id, NULL, 0, 0, 0, strdup("browser: the page is gone"));
       return;
     }
     WKWebView *v = (WKWebView *)view;
-    NSRect bounds = [v bounds];
-    int width = (int)bounds.size.width;
-    int height = (int)bounds.size.height;
+    NSSize page = ao_page_size(v);
+    int width = target_width > 0 ? target_width : (int)page.width;
+    int height = target_height > 0 ? target_height : (int)page.height;
+    NSSize currentBounds = [v bounds].size;
+    BOOL resized = (width != (int)currentBounds.width || height != (int)currentBounds.height);
+    if (resized) {
+      uint64_t gen = ao_placement_gen(v);
+      uint64_t depth = ao_number(objc_getAssociatedObject(v, &kAOCaptureDepthKey));
+      NSValue *stored = objc_getAssociatedObject(v, &kAOCaptureSavedFrameKey);
+      NSRect baseFrame;
+      if (depth > 0 && stored != nil &&
+          ao_number(objc_getAssociatedObject(v, &kAOCaptureSavedGenKey)) == gen) {
+        baseFrame = [stored rectValue];
+      } else {
+        baseFrame = [v frame];
+        objc_setAssociatedObject(v, &kAOCaptureSavedFrameKey, [NSValue valueWithRect:baseFrame],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kAOCaptureSavedGenKey, @(gen),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
+      objc_setAssociatedObject(v, &kAOCaptureDepthKey, @(depth + 1),
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      int presented = ao_wkv_host_presented(view);
+      NSView *clip = ao_view_clip(v);
+      int flipped = (clip != nil && [clip isFlipped]) ? 1 : 0;
+      double fx = 0, fy = 0, fw = 0, fh = 0;
+      ao_wkv_capture_frame(baseFrame.origin.x, baseFrame.origin.y, baseFrame.size.width,
+                           baseFrame.size.height, page.width, page.height, (double)width,
+                           (double)height, presented, flipped, &fx, &fy, &fw, &fh);
+      [v setFrame:NSMakeRect((CGFloat)fx, (CGFloat)fy, (CGFloat)fw, (CGFloat)fh)];
+      [v setBoundsSize:NSMakeSize((CGFloat)width, (CGFloat)height)];
+    }
     WKSnapshotConfiguration *config = [[[WKSnapshotConfiguration alloc] init] autorelease];
     [config setAfterScreenUpdates:YES];
     [config setSnapshotWidth:@(width)];
+    // Under MRC, capturing capturedView in the block has the block runtime
+    // retain it when WebKit copies the block and release it when the block is
+    // destroyed, even if the completion handler is never invoked.
+    WKWebView *capturedView = resized ? v : nil;
     [v takeSnapshotWithConfiguration:config
                    completionHandler:^(NSImage *image, NSError *error) {
+                     if (capturedView != nil) {
+                       uint64_t depth =
+                           ao_number(objc_getAssociatedObject(capturedView, &kAOCaptureDepthKey));
+                       if (depth > 0) {
+                         depth -= 1;
+                         objc_setAssociatedObject(capturedView, &kAOCaptureDepthKey, @(depth),
+                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                       }
+                       if (depth == 0) {
+                         NSValue *saved =
+                             objc_getAssociatedObject(capturedView, &kAOCaptureSavedFrameKey);
+                         uint64_t savedGen = ao_number(
+                             objc_getAssociatedObject(capturedView, &kAOCaptureSavedGenKey));
+                         objc_setAssociatedObject(capturedView, &kAOCaptureSavedFrameKey, nil,
+                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                         objc_setAssociatedObject(capturedView, &kAOCaptureSavedGenKey, nil,
+                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                         if (saved != nil && ao_view_page_id(capturedView) != 0 &&
+                             ao_placement_gen(capturedView) == savedGen) {
+                           [capturedView setFrame:[saved rectValue]];
+                           [capturedView setBoundsSize:ao_page_size(capturedView)];
+                         }
+                       }
+                     }
                      if (error != nil) {
                        aoWKVSnapshotDone(call_id, NULL, 0, 0, 0,
                                          ao_dup([error localizedDescription]));
