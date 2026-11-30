@@ -433,7 +433,7 @@ func olderComputerSurface() (absent map[string]bool, reshape map[string]func(jso
 
 // settingsAfterV0019 are the Settings keys v0.0.19's Settings does not have.
 var settingsAfterV0019 = []string{
-	"agentNotes", "agentProfiles", "assistantsEnabled", "claudeOwnMemoryOff",
+	"agentNotes", "agentProfiles", "agyAllowAgentDelegation", "assistantsEnabled", "claudeOwnMemoryOff",
 	"codexOwnMemoryOff", "issueTrackersEnabled", "notifyThreadAttention", "sharedMemoryEnabled", "subThreadLevels",
 }
 

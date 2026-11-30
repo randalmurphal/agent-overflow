@@ -212,6 +212,9 @@ func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (setting
 		// running conversation gains or loses the tool list in place.
 		a.setThreadToolsEnabled(next.ThreadToolsEnabled)
 	}
+	if _, ok := patch["agyAllowAgentDelegation"]; ok && prev.AgyAllowAgentDelegation != next.AgyAllowAgentDelegation {
+		a.onAgyAllowAgentDelegationChanged(next.AgyAllowAgentDelegation)
+	}
 	if patchTouchesBrowserSettings(patch) {
 		// Disabling revokes tool calls synchronously; enabling publishes the
 		// tools after the manager accepts the new config. Process teardown and

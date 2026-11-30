@@ -474,6 +474,19 @@ describe("provider page — provider accounts", () => {
     expect(await expired.findByTestId("provider-accounts-login-agy")).toBeTruthy();
     expect(await expired.findByText(/Antigravity requires sign-in\./)).toBeTruthy();
   });
+
+  it("renders the Antigravity agent delegation toggle off by default and writes its host-tier key", async () => {
+    await seed({ agyAllowAgentDelegation: false });
+    const { findByRole } = render(AgySettings);
+    const toggle = (await findByRole("switch", {
+      name: "Allow Antigravity agent delegation and automation",
+    })) as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await fireEvent.click(toggle);
+    expect(getBindingMock("UpdateSettings")!.mock.calls.at(-1)![0]).toEqual({
+      agyAllowAgentDelegation: true,
+    });
+  });
 });
 
 describe("provider page: account auto-switch pool", () => {

@@ -16,6 +16,7 @@
   import {
     asProviderID,
     getProviderDefinition,
+    providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
   } from '../../providers/catalog';
@@ -42,7 +43,11 @@
   const SELECT_CLASS = 'min-w-0 flex-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-2 py-1.5 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60';
 
   let settings = $derived(getSettings(backend));
-  let providers = $derived(PROVIDER_MODEL_MENU_ORDER.filter((id) => providerIsEnabled(settings, id) || id === choice.provider));
+  let providers = $derived(
+    PROVIDER_MODEL_MENU_ORDER.filter(
+      (id) => (providerIsEnabled(settings, id) && providerAllowedForAgentDelegation(settings, id)) || id === choice.provider,
+    ),
+  );
   let provider = $derived(asProviderID(choice.provider));
   let models = $derived<ModelInfo[]>(
     provider ? pickerVisibleModels(settings, provider, getProviderModels(provider, backend), choice.model) : [],
