@@ -31,10 +31,20 @@ type forgeCacheEntry struct {
 type originIdentity struct {
 	url   string
 	known bool
-	// readErr is why an unknown identity could not be read: git failed, or
-	// the path is not a repository. Nil for a known identity and for a
-	// repository with no origin remote.
+	// notRepo marks a directory git confirmed is not inside a git repository
+	// (distinct from a repository with no origin remote, or a read failure).
+	notRepo bool
+	// readErr is why an unknown identity could not be read: git failed to run,
+	// cwd does not exist, or the repository configuration is unreadable. Nil
+	// for a known identity, a repository with no origin remote, and a
+	// directory that is not a git repository.
 	readErr error
+}
+
+// isNotGitRepositoryStderr reports whether git's C-locale stderr says the
+// target directory is not inside a git repository.
+func isNotGitRepositoryStderr(stderr string) bool {
+	return strings.Contains(strings.ToLower(stderr), "not a git repository")
 }
 
 // retargets reports whether o is a successfully-read identity that differs
@@ -50,12 +60,12 @@ const gitNoSuchRemoteExit = 2
 
 // readOriginRemote runs `git remote get-url origin` and reports the URL.
 // The returned identity is unknown when the cwd has no "origin" remote, is
-// not a repository, or git failed for any other reason; readErr says which
-// of the last two it was. Callers go through originRemote
-// (repo_meta_cache.go), which fronts this read with the per-repository TTL
-// cache.
+// not a repository (notRepo), or git failed for any other reason (readErr).
+// Callers go through originRemote (repo_meta_cache.go), which fronts this
+// read with the per-repository TTL cache.
 func (c *Core) readOriginRemote(cwd string) originIdentity {
-	spec := commandSpec{binary: "git", cwd: cwd, args: []string{"remote", "get-url", "origin"}}
+	// C locale: the non-repo branch below matches git's English message.
+	spec := commandSpec{binary: "git", cwd: cwd, extraEnv: localeCEnv, args: []string{"remote", "get-url", "origin"}}
 	result, err := c.runSpec(spec)
 	switch {
 	case err != nil:
@@ -63,6 +73,9 @@ func (c *Core) readOriginRemote(cwd string) originIdentity {
 	case result.exitCode == gitNoSuchRemoteExit:
 		return originIdentity{}
 	case result.exitCode != 0:
+		if isNotGitRepositoryStderr(result.stderr) {
+			return originIdentity{notRepo: true}
+		}
 		return originIdentity{readErr: fmt.Errorf("read the origin remote: %w", exitError(spec, result))}
 	}
 	return originIdentity{url: strings.TrimSpace(result.stdout), known: true}
@@ -341,6 +354,9 @@ func (e *OriginUnknownError) Is(target error) bool { return target == ErrOriginN
 // cached). The host is the bare hostname, as the remote names it, and
 // the project path is unescaped.
 func (c *Core) originCoordinates(cwd string) (forge, host, project string, err error) {
+	if cwd == "" {
+		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "no checkout path"}
+	}
 	origin := c.cachedOrigin(cwd)
 	if !origin.known {
 		origin = c.originRemote(cwd)
@@ -350,6 +366,8 @@ func (c *Core) originCoordinates(cwd string) (forge, host, project string, err e
 		// Not an OriginUnknownError: a checkout git cannot read says nothing
 		// about what its origin names.
 		return "", "", "", fmt.Errorf("origin remote of %s: %w", cwd, origin.readErr)
+	case origin.notRepo:
+		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "not a git repository"}
 	case !origin.known:
 		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "there is none"}
 	}

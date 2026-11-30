@@ -666,9 +666,13 @@ func recordedTicketPullRequest(pr store.ThreadPullRequest) (TicketPullRequest, b
 }
 
 // ticketBranches lists the branches of project whose name names key.
+// A project directory that is not a git repository has no branches.
 func (a *App) ticketBranches(project store.Project, key string) ([]TicketBranch, error) {
 	branches, err := a.gitCore().ListBranches(project.Path)
 	if err != nil {
+		if errors.Is(err, gitops.ErrNotGitRepository) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var out []TicketBranch

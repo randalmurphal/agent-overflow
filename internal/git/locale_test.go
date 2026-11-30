@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -82,14 +83,19 @@ func TestLocalePinningIsPerCommand(t *testing.T) {
 	if _, err := core.MergeTreeConflicts(cwd, "origin/main", "feature"); err != nil {
 		t.Fatalf("MergeTreeConflicts: %v", err)
 	}
+	if _, err := core.ListBranches(cwd); err != nil {
+		t.Fatalf("ListBranches: %v", err)
+	}
 
 	locales := commandLocales(t, logPath)
 
 	pinned := []string{
 		"status --porcelain=v2 --branch -z",
 		"rev-parse --absolute-git-dir",
+		"remote get-url origin",
 		"stash push -u -m ao-carry-test",
 		"merge-tree --write-tree --name-only origin/main feature",
+		"for-each-ref --sort=-committerdate --format=%(refname:lstrip=2)|%(HEAD)|%(worktreepath)|%(upstream:track,nobracket)|%(committerdate:unix) refs/heads refs/remotes",
 	}
 	for _, argv := range pinned {
 		got, ok := locales[argv]
@@ -102,7 +108,7 @@ func TestLocalePinningIsPerCommand(t *testing.T) {
 	}
 
 	// Control: a command nobody string-matches keeps the user's locale.
-	const unpinned = "remote get-url origin"
+	const unpinned = "symbolic-ref refs/remotes/origin/HEAD"
 	got, ok := locales[unpinned]
 	if !ok {
 		t.Fatalf("mock git never saw %q; log:\n%s", unpinned, readFile(t, logPath))
@@ -118,7 +124,7 @@ const localizedGit = `#!/bin/sh
 english=0
 [ "${LC_ALL-}" = "C" ] && english=1
 case "$1" in
-  status|rev-parse)
+  status|rev-parse|remote|for-each-ref)
     if [ "$english" = "1" ]; then
       echo "fatal: not a git repository (or any of the parent directories): .git" 1>&2
     else
@@ -188,5 +194,23 @@ func TestStashPushDetectsNothingToStashUnderLocalizedGit(t *testing.T) {
 	}
 	if created {
 		t.Error("created = true, want false when git reports nothing to stash")
+	}
+}
+
+// TestOriginRepositoryAndListBranchesClassifyNonRepoUnderLocalizedGit verifies
+// that non-repository directories still classify as ErrOriginNotForge and
+// ErrNotGitRepository when git runs under a non-English user locale.
+func TestOriginRepositoryAndListBranchesClassifyNonRepoUnderLocalizedGit(t *testing.T) {
+	installMockGit(t, localizedGit)
+	t.Setenv("LC_ALL", userLocale)
+	t.Setenv("LANG", userLocale)
+
+	cwd := t.TempDir()
+	core := NewCore()
+	if _, err := core.OriginRepository(t.Context(), cwd); !errors.Is(err, ErrOriginNotForge) {
+		t.Errorf("OriginRepository = %v, want ErrOriginNotForge under localized git", err)
+	}
+	if _, err := core.ListBranches(cwd); !errors.Is(err, ErrNotGitRepository) {
+		t.Errorf("ListBranches = %v, want ErrNotGitRepository under localized git", err)
 	}
 }

@@ -1,8 +1,10 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"agent-overflow/internal/testutil"
@@ -254,5 +256,19 @@ func TestIsDefaultBranchNameEdgeCases(t *testing.T) {
 				t.Fatalf("isDefaultBranchName(%q, %q) = %v, want %v", tt.branch, tt.dflt, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestListBranchesDistinguishesNonRepoFromMissingDirectory(t *testing.T) {
+	t.Parallel()
+	core := NewCore()
+	if _, err := core.ListBranches(""); !errors.Is(err, ErrNotGitRepository) {
+		t.Errorf("empty path: ListBranches = %v, want ErrNotGitRepository", err)
+	}
+	if _, err := core.ListBranches(t.TempDir()); !errors.Is(err, ErrNotGitRepository) {
+		t.Errorf("plain directory: ListBranches = %v, want ErrNotGitRepository", err)
+	}
+	if _, err := core.ListBranches(filepath.Join(t.TempDir(), "missing")); err == nil || errors.Is(err, ErrNotGitRepository) {
+		t.Errorf("missing directory: ListBranches = %v, want read error (not ErrNotGitRepository)", err)
 	}
 }
