@@ -92,6 +92,15 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			}
 		}
 
+		// Antigravity can write a plan artifact (ArtifactMetadata.RequestFeedback=true)
+		// while the thread is still in chat ("Build") mode without emitting an ACP
+		// current_mode_update. Follow onto plan mode after triage persists the plan.
+		if evt.Kind == provider.EventProposedPlan &&
+			providerType == string(provider.Agy) &&
+			strings.TrimSpace(evt.ParentToolUseID) == "" {
+			a.followAgyProposedPlanMode(threadID, sessionToken)
+		}
+
 		// Auto-reconnect makes one attempt per death and earns another only
 		// from wire-level proof that a session served: a turn start, or a
 		// top-level turn that completed without error. Codex reports both;

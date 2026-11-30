@@ -387,6 +387,9 @@ func (c *Conn) open(
 		s.availableModes = append([]SessionMode(nil), openRes.Modes.AvailableModes...)
 		s.currentModeID = openRes.Modes.CurrentModeID
 	}
+	if s.currentModeID == "" {
+		s.currentModeID = currentModeConfigValue(s.configOptions)
+	}
 	_, s.permissionPolicy = flavor.MapRuntimeMode(rtMode, imMode, s.availableModes)
 	if serverModel := currentConfigValue(s.configOptions, "model"); serverModel != "" {
 		s.model = serverModel
@@ -461,6 +464,17 @@ func (s *Session) Modes() (provider.RuntimeMode, provider.InteractionMode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.runtimeMode, s.interactionMode
+}
+
+// SupportsInteractionMode reports whether the server advertised an ACP mode
+// matching im for the session's current runtime mode.
+func (s *Session) SupportsInteractionMode(im provider.InteractionMode) bool {
+	s.mu.Lock()
+	rt := s.runtimeMode
+	available := append([]SessionMode(nil), s.availableModes...)
+	s.mu.Unlock()
+	modeID, _ := s.flavor.MapRuntimeMode(rt, im, available)
+	return modeID != ""
 }
 
 func (s *Session) PID() int {
@@ -2319,6 +2333,7 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 		s.handleAvailableCommands(u.AvailableCommands)
 
 	case "config_option_update":
+		var updatedModeID string
 		s.mu.Lock()
 		if len(u.ConfigOptions) > 0 {
 			s.configOptions = append([]ConfigOption(nil), u.ConfigOptions...)
@@ -2326,8 +2341,14 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 				s.model = m
 			}
 			s.reasoningEffort = currentConfigValue(s.configOptions, "thought_level")
+			if modeVal := currentModeConfigValue(s.configOptions); modeVal != "" && modeVal != s.currentModeID {
+				updatedModeID = modeVal
+			}
 		}
 		s.mu.Unlock()
+		if updatedModeID != "" {
+			s.handleCurrentModeUpdate(updatedModeID)
+		}
 
 	case "current_mode_update":
 		s.handleCurrentModeUpdate(u.CurrentModeID)
@@ -3932,11 +3953,10 @@ func (s *Session) handleCurrentModeUpdate(modeID string) {
 	}
 	s.mu.Lock()
 	echo := s.lastRequestedModeID == modeID
-	if echo {
-		s.lastRequestedModeID = ""
-	}
+	s.lastRequestedModeID = ""
+	unchanged := s.currentModeID == modeID
 	s.currentModeID = modeID
-	if !echo {
+	if !echo && !unchanged {
 		switch modeID {
 		case "plan":
 			s.interactionMode = provider.ModePlan
@@ -3961,7 +3981,7 @@ func (s *Session) handleCurrentModeUpdate(modeID string) {
 		_, s.permissionPolicy = s.flavor.MapRuntimeMode(s.runtimeMode, s.interactionMode, s.availableModes)
 	}
 	s.mu.Unlock()
-	if echo {
+	if echo || unchanged {
 		return
 	}
 	meta, _ := json.Marshal(provider.PermissionModeChangeMeta{Mode: modeID})
@@ -4121,6 +4141,17 @@ func currentConfigValue(opts []ConfigOption, id string) string {
 	for _, opt := range opts {
 		if opt.ID == id {
 			return opt.CurrentValue
+		}
+	}
+	return ""
+}
+
+func currentModeConfigValue(opts []ConfigOption) string {
+	for _, opt := range opts {
+		if opt.Category == "mode" || opt.ID == "mode" {
+			if v := strings.TrimSpace(opt.CurrentValue); v != "" {
+				return v
+			}
 		}
 	}
 	return ""
