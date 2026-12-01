@@ -16,7 +16,6 @@
   import {
     asProviderID,
     getProviderDefinition,
-    providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
   } from '../../providers/catalog';
@@ -49,8 +48,7 @@
       (id) =>
         (computerHasSetting(getProviderDefinition(id).settings.enabledKey, backend) &&
           providerIsEnabled(settings, id) &&
-          providerBinaryInstalled(id, backend) &&
-          providerAllowedForAgentDelegation(settings, id)) ||
+          providerBinaryInstalled(id, backend)) ||
         id === choice.provider,
     ),
   );

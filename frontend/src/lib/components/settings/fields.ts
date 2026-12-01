@@ -479,17 +479,6 @@ const STATIC_FIELDS = [
     keywords: ['disable tools', 'web search', 'schema'],
   },
 
-  // --- Antigravity (Antigravity-only controls) ----------------------------
-  {
-    id: 'agy.allow-agent-delegation',
-    section: 'agy',
-    heading: 'Setup',
-    label: 'Allow agent delegation and automation',
-    hint: 'Let other agents, workflows, assistants, and scheduled wakes/reminders invoke Antigravity threads. Keep off for personal consumer Google accounts: Google prohibits wrapping Antigravity inside third-party agents or unattended loops.',
-    assistantsOffHint: 'Let other agents, workflows, and scheduled reminders invoke Antigravity threads. Keep off for personal consumer Google accounts: Google prohibits wrapping Antigravity inside third-party agents or unattended loops.',
-    keywords: ['delegation', 'automation', 'thread_spawn', 'thread_send', 'workflows', 'loops', 'reminders', 'tos', 'agy'],
-  },
-
   // --- Commit messages ----------------------------------------------------
   {
     id: 'commit-messages.provider',

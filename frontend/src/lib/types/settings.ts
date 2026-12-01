@@ -464,12 +464,6 @@ export interface Settings {
   codexEnabled: boolean;
   agyEnabled: boolean;
   /**
-   * Allows other agents, workflows, assistants, and scheduled wakes/reminders
-   * to invoke Antigravity threads. Defaults to false (opt-in) so consumer
-   * Antigravity logins are not driven by external agent loops or automation.
-   */
-  agyAllowAgentDelegation: boolean;
-  /**
    * Surfaces the `claude-tui` provider (the real interactive Claude TUI) in
    * the model/provider pickers. Unlike the two flags above this one defaults
    * to FALSE — the TUI surface is opt-in — and it is ANDed with

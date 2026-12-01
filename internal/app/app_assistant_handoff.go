@@ -77,31 +77,9 @@ func (a *App) StartNextAssistantThread(ctx context.Context, threadID string) (st
 	}
 	defer endWork()
 	// Where an assistant's thread lives: outside every project, in the home.
-	// If the default provider is disallowed for agent delegation, keep the
-	// assistant on its current provider (when allowed) or the first offered
-	// provider that allows delegation.
-	nextProvider := ""
-	if defaults, defErr := a.GetThreadDefaults(CreateThreadOptions{Mode: string(threadmode.ModeChat)}); defErr == nil && defaults.Provider != "" && !a.providerAllowedForAgentDelegation(defaults.Provider) {
-		if a.providerAllowedForAgentDelegation(old.Provider) {
-			nextProvider = old.Provider
-		} else {
-			for _, candidate := range provider.StandaloneProviders() {
-				if a.providerOfferedForAgentDelegation(string(candidate)) {
-					nextProvider = string(candidate)
-					break
-				}
-			}
-		}
-	}
-	created, err := a.createThreadRow(ctx, CreateThreadOptions{Title: old.Title, Mode: string(threadmode.ModeChat), Provider: nextProvider, home: agent.Home}, false)
+	created, err := a.createThreadRow(ctx, CreateThreadOptions{Title: old.Title, Mode: string(threadmode.ModeChat), home: agent.Home}, false)
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("create the assistant's next thread: %w", err)
-	}
-	if err := a.refuseProviderAgentDelegation(created.Provider, "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
-		if deleteErr := a.deleteThread(created.ID); deleteErr != nil {
-			log.Printf("assistants: delete disallowed-provider next thread %s: %v", created.ID, deleteErr)
-		}
-		return store.Thread{}, err
 	}
 	next, set, err := a.store.SetAssistantNextThread(threadID, created.ID)
 	if err != nil || !set {
@@ -216,9 +194,6 @@ func (a *App) nextAssistantThread(ctx context.Context, threadID string) (store.T
 	old, err := a.store.GetThread(threadID)
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("read the assistant's thread: %w", err)
-	}
-	if err := a.refuseProviderAgentDelegation(old.Provider, "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
-		return store.Thread{}, err
 	}
 	if err := a.store.CheckThreadTransferAccess(threadID); err != nil {
 		return store.Thread{}, err
@@ -351,11 +326,6 @@ func (a *App) handOffToNextThread(ctx context.Context, threadID string) (*nextTh
 		return nil, err
 	}
 	if err := a.refuseAssistantsOff(); err != nil {
-		return nil, err
-	}
-	if nextRow, getErr := a.store.GetThread(threadID); getErr != nil {
-		return nil, getErr
-	} else if err := a.refuseProviderAgentDelegation(nextRow.Provider, "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
 		return nil, err
 	}
 	if err := a.requireScope(ctx, transport.ScopeThreadsAutonomy, "move the assistant to this thread"); err != nil {

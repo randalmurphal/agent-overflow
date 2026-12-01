@@ -564,22 +564,4 @@ describe('<ModelProviderMenu>', () => {
     await findByRole('menuitem', { name: /^Claude$/ });
     expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
   });
-
-  it('hides Antigravity on an assistant thread and its pending next thread when agyAllowAgentDelegation is off', async () => {
-    setBindingMock('GetSettings', async () => makeSettings({ agyEnabled: true, agyAllowAgentDelegation: false }));
-    await loadSettings();
-    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
-
-    for (const thread of [
-      makeThread({ id: 't-assistant', provider: 'claude', model: 'claude-sonnet-4-6', agentId: 'a1' }),
-      makeThread({ id: 't-next', provider: 'claude', model: 'claude-sonnet-4-6', nextOfAgentId: 'a1' }),
-    ]) {
-      const pane = await buildPane(thread);
-      const { getByTestId, findByRole, queryByRole, unmount } = render(ModelProviderMenu, { props: { pane } });
-      await fireEvent.click(getByTestId('composer-model-menu-trigger'));
-      await findByRole('menuitem', { name: /^Claude$/ });
-      expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
-      unmount();
-    }
-  });
 });

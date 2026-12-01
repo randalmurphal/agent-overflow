@@ -64,14 +64,7 @@ func enumValues(raw any) []string {
 func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 	atLimit := soloShape()
 	atLimit.Spawn = SpawnShape{Level: 1, Limit: 1}
-	noSchedule := soloShape()
-	noSchedule.SchedulingOff = true
-	noSchedulePaired := pairedShape()
-	noSchedulePaired.SchedulingOff = true
-	noScheduleNoAssistants := soloShape()
-	noScheduleNoAssistants.SchedulingOff = true
-	noScheduleNoAssistants.AssistantsOff = true
-	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit, noSchedule, noSchedulePaired, noScheduleNoAssistants} {
+	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit} {
 		names, properties, enums := schemaVocabulary(t, shape)
 		text := instructionsFor(shape)
 		for _, match := range backticked.FindAllStringSubmatch(text, -1) {
@@ -296,36 +289,6 @@ func TestInstructionsFitClaudesMCPDescriptionCap(t *testing.T) {
 			if n := jsLength(description); n > limit {
 				t.Errorf("paired=%v: %s's description is %d characters, over %d", shape.Paired(), tool["name"], n, limit)
 			}
-		}
-	}
-}
-
-func TestSchedulingOffOmitsSchedulingToolsAndGuideProse(t *testing.T) {
-	for _, base := range []Shape{soloShape(), pairedShape()} {
-		shape := base
-		shape.SchedulingOff = true
-		tools := toolsByName(t, shape)
-		for _, omitted := range []string{"thread_remind", "thread_loop", "thread_watch"} {
-			if _, ok := tools[omitted]; ok {
-				t.Errorf("paired=%v: SchedulingOff still lists %s", shape.Paired(), omitted)
-			}
-		}
-		for _, kept := range []string{"thread_search", "thread_show", "thread_item", "thread_options", "thread_spawn", "thread_send", "thread_ask", "thread_attention", "thread_cancel", "thread_status"} {
-			if _, ok := tools[kept]; !ok {
-				t.Errorf("paired=%v: SchedulingOff unexpectedly omitted %s", shape.Paired(), kept)
-			}
-		}
-		if _, hasLabel := schemaProperties(t, tools["thread_cancel"])["label"]; hasLabel {
-			t.Errorf("paired=%v: SchedulingOff still lists label on thread_cancel", shape.Paired())
-		}
-		text := instructionsFor(shape)
-		for _, forbidden := range []string{"`thread_remind`", "`thread_loop`", "`thread_watch`", "`label`", "Scheduling."} {
-			if strings.Contains(text, forbidden) {
-				t.Errorf("paired=%v: SchedulingOff guide still mentions %q", shape.Paired(), forbidden)
-			}
-		}
-		if !strings.Contains(text, "`thread_attention`") {
-			t.Errorf("paired=%v: SchedulingOff guide lost thread_attention", shape.Paired())
 		}
 	}
 }

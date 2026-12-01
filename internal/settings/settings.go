@@ -204,12 +204,6 @@ type Settings struct {
 	ClaudeEnabled     bool   `json:"claudeEnabled"`
 	CodexEnabled      bool   `json:"codexEnabled"`
 	AgyEnabled        bool   `json:"agyEnabled"`
-	// AgyAllowAgentDelegation allows other agents, workflows, assistants, and
-	// scheduled wakes/reminders to invoke Antigravity threads. Deliberately
-	// absent from DefaultSettings (defaults to false) so consumer Antigravity
-	// logins are not driven by external agent loops or automation unless the
-	// user explicitly opts in.
-	AgyAllowAgentDelegation bool `json:"agyAllowAgentDelegation"`
 
 	// ClaudeTUIEnabled surfaces the claude-tui provider — the real
 	// interactive Claude TUI driven inside a PTY — in the model/provider

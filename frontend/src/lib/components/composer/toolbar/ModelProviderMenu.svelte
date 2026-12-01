@@ -13,7 +13,6 @@
   import {
     asProviderID,
     getProviderDefinition,
-    providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
     type ProviderID,
@@ -176,14 +175,12 @@
     });
   });
 
-  let isAssistantThread = $derived(Boolean(pane.thread?.agentId || pane.thread?.nextOfAgentId));
-
   // This menu is where a new thread picks its provider, so it is where a
-  // provider disabled in Settings, missing on an older computer, not installed,
-  // or disallowed for assistant delegation has to disappear. The pane's OWN
-  // provider is exempt: turning a provider off is a statement about new work,
-  // and must never strand a live thread without a model picker (an existing
-  // claude-tui thread keeps every affordance it had).
+  // provider disabled in Settings, missing on an older computer, or not
+  // installed has to disappear. The pane's OWN provider is exempt: turning a
+  // provider off is a statement about new work, and must never strand a live
+  // thread without a model picker (an existing claude-tui thread keeps every
+  // affordance it had).
   function showProviderSubmenu(provider: ProviderID): boolean {
     if (activeProvider === provider) return true;
     if (isLocked) return false;
@@ -191,7 +188,6 @@
     if (!computerHasSetting(def.settings.enabledKey, backend)) return false;
     if (!providerIsEnabled(settings, provider)) return false;
     if (!providerBinaryInstalled(provider, backend)) return false;
-    if (isAssistantThread && !providerAllowedForAgentDelegation(settings, provider)) return false;
     return true;
   }
 </script>

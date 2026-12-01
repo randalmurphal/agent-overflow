@@ -59,18 +59,17 @@ const schemaVersionKey = "$schemaVersion"
 // map, so a new setting cannot ship without a tier decision.
 var tierByKey = map[string]Tier{
 	// ---- host: what this backend machine is and what it may do ----------
-	"network":                 TierHost,
-	"claudeBinaryPath":        TierHost,
-	"codexBinaryPath":         TierHost,
-	"agyBinaryPath":           TierHost,
-	"claudeCustomEnv":         TierHost,
-	"codexCustomEnv":          TierHost,
-	"agyCustomEnv":            TierHost,
-	"claudeEnabled":           TierHost,
-	"codexEnabled":            TierHost,
-	"agyEnabled":              TierHost,
-	"agyAllowAgentDelegation": TierHost,
-	"claudeTuiEnabled":        TierHost,
+	"network":          TierHost,
+	"claudeBinaryPath": TierHost,
+	"codexBinaryPath":  TierHost,
+	"agyBinaryPath":    TierHost,
+	"claudeCustomEnv":  TierHost,
+	"codexCustomEnv":   TierHost,
+	"agyCustomEnv":     TierHost,
+	"claudeEnabled":    TierHost,
+	"codexEnabled":     TierHost,
+	"agyEnabled":       TierHost,
+	"claudeTuiEnabled": TierHost,
 	// Shared memory makes the memory folders writable roots of every
 	// session: an authority granted to a provider session.
 	"sharedMemoryEnabled":          TierHost,

@@ -20,11 +20,7 @@ import (
 
 // Remind arms a clock-settled request that wakes the caller later.
 func (t threadToolsApp) Remind(_ context.Context, caller threadtools.Caller, call threadtools.RemindCall) (threadtools.RequestAck, error) {
-	thread, err := t.localThread(caller.ThreadID)
-	if err != nil {
-		return threadtools.RequestAck{}, err
-	}
-	if err := t.app.refuseProviderAgentDelegation(thread.Provider, ""); err != nil {
+	if _, err := t.localThread(caller.ThreadID); err != nil {
 		return threadtools.RequestAck{}, err
 	}
 	if call.DueAtUnixMs <= 0 {
@@ -80,7 +76,7 @@ func (a *App) fireDueThreadReminders(now time.Time) {
 		return
 	}
 	for _, row := range rows {
-		if err := a.fireThreadReminder(row, now); err != nil && !errors.Is(err, errAssistantsOff) && !errors.Is(err, errProviderDelegationDisabled) {
+		if err := a.fireThreadReminder(row, now); err != nil && !errors.Is(err, errAssistantsOff) {
 			logThreadRequestSweep("settle reminder "+row.Token, err)
 		}
 	}
@@ -109,14 +105,6 @@ func (a *App) settleThreadReminder(row store.ThreadRequest, now time.Time) (bool
 	defer unlock()
 
 	if err := a.refusePausedAssistantThread(row.CallerThreadID); err != nil {
-		return false, err
-	}
-	if err := a.refuseThreadAgentDelegation(row.CallerThreadID); err != nil {
-		if errors.Is(err, errProviderDelegationDisabled) {
-			if _, dropErr := a.dropThreadReminder(row); dropErr != nil {
-				logThreadRequestSweep("drop disallowed reminder "+row.Token, dropErr)
-			}
-		}
 		return false, err
 	}
 	settled, err := a.store.SettleThreadRequest(row.Token, []string{store.ThreadRequestAccepted}, store.ThreadRequestSettlement{

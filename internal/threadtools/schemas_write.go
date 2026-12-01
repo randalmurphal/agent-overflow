@@ -181,9 +181,6 @@ func statusSchema(shape Shape) map[string]any {
 		"cursor":  map[string]any{"type": "string"},
 	}
 	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, loops and watches."
-	if shape.SchedulingOff {
-		description = "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests."
-	}
 	return tool("thread_status", description, properties)
 }
 
@@ -191,14 +188,10 @@ func cancelSchema(shape Shape) map[string]any {
 	properties := map[string]any{
 		"token":     map[string]any{"type": "string"},
 		"thread_id": map[string]any{"type": "string"},
-	}
-	description := "Stop work you started (pass one of token, thread_id, label). Interrupts without reverting."
-	if shape.SchedulingOff {
-		description = "Stop work you started (pass token or thread_id). Interrupts without reverting."
-	} else {
-		properties["label"] = map[string]any{"type": "string", "description": "Loop or watch label."}
+		"label":     map[string]any{"type": "string", "description": "Loop or watch label."},
 	}
 	computerIDProperty(shape, properties, "the thread")
+	description := "Stop work you started (pass one of token, thread_id, label). Interrupts without reverting."
 	return tool("thread_cancel", description, properties)
 }
 
