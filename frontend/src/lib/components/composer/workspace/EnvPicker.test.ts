@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { tick } from 'svelte';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { flushMicrotasks } from '../../../../test/helpers/threadPane';
 
 import EnvPicker from './EnvPicker.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
@@ -442,18 +444,18 @@ describe('<EnvPicker>', () => {
     // A sibling thread starts a turn in that worktree while the popover
     // is still open — the list must refresh in place, not go stale.
     blocked = true;
-    emitWailsEvent('provider:turn_started', {
-      threadId: 'thread-sibling',
-      turnId: 'turn-1',
-      turnIndex: 0,
-    });
-
-    await waitFor(
-      () => {
-        expect(getBindingMock('GitListWorktrees')!.mock.calls.length).toBeGreaterThan(1);
-      },
-      { timeout: 2000 },
-    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      emitWailsEvent('provider:turn_started', {
+        threadId: 'thread-sibling',
+        turnId: 'turn-1',
+        turnIndex: 0,
+      });
+      await vi.advanceTimersByTimeAsync(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(getBindingMock('GitListWorktrees')!.mock.calls.length).toBeGreaterThan(1);
     await findByTestId('env-picker-busy-wt-feature');
     expect(await findByLabelText(/Remove worktree wt-feature/)).toBeDisabled();
   });
@@ -658,8 +660,14 @@ describe('<EnvPicker>', () => {
     expect(queryByLabelText(/Remove worktree wt-feature/)).toBeNull();
 
     failing = false;
-    emitWailsEvent('provider:turn_completed', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
-    await findByLabelText(/Remove worktree wt-feature/, {}, { timeout: 2000 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      emitWailsEvent('provider:turn_completed', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
+      await vi.advanceTimersByTimeAsync(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    await findByLabelText(/Remove worktree wt-feature/);
     expect(queryByTestId('env-picker-list-error')).toBeNull();
   });
 
@@ -701,8 +709,13 @@ describe('<EnvPicker>', () => {
     await waitFor(() => expect(getBindingMock('RemoveOtherWorktree')).toHaveBeenCalled());
     const listCalls = getBindingMock('GitListWorktrees')!.mock.calls.length;
 
-    emitWailsEvent('provider:turn_completed', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      emitWailsEvent('provider:turn_completed', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
+      await vi.advanceTimersByTimeAsync(600);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(queryByTestId('env-picker-list-error')).toBeNull();
     expect(getBindingMock('GitListWorktrees')!.mock.calls.length).toBe(listCalls);
     expect(getByTestId('env-picker-confirm-row').textContent ?? '').toMatch(/Removing/);
@@ -779,24 +792,32 @@ describe('<EnvPicker>', () => {
       });
       await fireEvent.click(getByTestId('env-picker-trigger'));
       await fireEvent.click(await findByLabelText(/Remove worktree wt-feature/));
-      emitWailsEvent('provider:turn_started', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
-      await waitFor(() => expect(releaseSlowRead).not.toBeNull(), { timeout: 2000 });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        emitWailsEvent('provider:turn_started', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
+        await vi.advanceTimersByTimeAsync(300);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(releaseSlowRead).not.toBeNull();
       await fireEvent.click(await findByTestId('env-picker-confirm-remove'));
       await waitFor(() => expect(getBindingMock('RemoveOtherWorktree')).toHaveBeenCalled());
 
       if (readAnswers === 'before') {
         releaseSlowRead!();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await flushMicrotasks();
+        await tick();
         expect(queryByTestId('env-picker-list-error')).toBeNull();
         expect(getByTestId('env-picker-confirm-row').textContent ?? '').toMatch(/Removing/);
         answer();
       } else {
         answer();
-        await findByLabelText(/Remove worktree wt-other/, {}, { timeout: 2000 });
+        await findByLabelText(/Remove worktree wt-other/);
         releaseSlowRead!();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await flushMicrotasks();
+        await tick();
       }
-      await findByLabelText(/Remove worktree wt-other/, {}, { timeout: 2000 });
+      await findByLabelText(/Remove worktree wt-other/);
       expect(queryByTestId('env-picker-list-error')).toBeNull();
     });
   }
@@ -827,13 +848,19 @@ describe('<EnvPicker>', () => {
     const listCalls = getBindingMock('GitListWorktrees')!.mock.calls.length;
 
     busy = true;
-    emitWailsEvent('provider:turn_started', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(getBindingMock('GitListWorktrees')!.mock.calls.length).toBe(listCalls);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      emitWailsEvent('provider:turn_started', { threadId: 'thread-sibling', turnId: 'turn-1', turnIndex: 0 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(getBindingMock('GitListWorktrees')!.mock.calls.length).toBe(listCalls);
 
-    refuse();
+      refuse();
+      await vi.advanceTimersByTimeAsync(300);
+    } finally {
+      vi.useRealTimers();
+    }
     await findByText(/occupancy changed during removal; retry/);
-    await waitFor(() => expect(getByTestId('env-picker-busy-wt-other')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(getByTestId('env-picker-busy-wt-other')).toBeTruthy());
     expect(getByTestId('env-picker-confirm-row').textContent ?? '').toMatch(/occupancy changed/);
   });
 
@@ -995,19 +1022,22 @@ describe('<EnvPicker>', () => {
       await fireEvent.click(getByTestId('env-picker-trigger'));
       await waitFor(() => expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(1));
 
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       // A gap on a different computer must not refresh this pane's worktree list.
       emitWailsEvent(
         'transport:gap',
         { channel: 'provider:turn_started', seq: 5 },
         backendById('laptop')!.backendId,
       );
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
       expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(1);
 
-      // A gap on this pane's own backend refreshes the list.
+      // A gap on this pane's own backend refreshes the list after the debounce window.
       emitWailsEvent('transport:gap', { channel: 'provider:turn_started', seq: 6 });
-      await waitFor(() => expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(2), { timeout: 2000 });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(2);
     } finally {
+      vi.useRealTimers();
       resetStagedBackends();
     }
   });

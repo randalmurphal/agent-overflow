@@ -686,6 +686,12 @@ describe('<TakeControlTerminal>', () => {
     expect(replayIdx).toBeGreaterThan(resetIdx);
   });
 
+  function emitStatus(status: 'reconnecting' | 'connected') {
+    for (const listener of mocks.statusListeners) {
+      listener('', { status, nextAttemptAt: null });
+    }
+  }
+
   it('drops take-control lease on disconnect and reattaches read-only with replay on reconnect', async () => {
     mocks.ProviderTerminalReplay
       .mockResolvedValueOnce({ data: b64('initial'), fromSequence: 1, throughSequence: 2 })
@@ -699,16 +705,12 @@ describe('<TakeControlTerminal>', () => {
     await waitFor(() => expect(getByRole('button', { name: 'Release control' })).toBeTruthy());
 
     // Socket drops: server released both attachment and control lease.
-    for (const listener of mocks.statusListeners) {
-      listener('', { status: 'reconnecting', nextAttemptAt: null });
-    }
+    emitStatus('reconnecting');
     await waitFor(() => expect(getByRole('button', { name: 'Take control' })).toBeTruthy());
 
     // Reconnect: reattaches read-only, replays missed output in stream order, does not re-acquire control.
     mocks.timeline.length = 0;
-    for (const listener of mocks.statusListeners) {
-      listener('', { status: 'connected', nextAttemptAt: null });
-    }
+    emitStatus('connected');
     await waitFor(() => expect(mocks.ProviderTerminalAttach).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(mocks.writes).toEqual(['initial', 'reconnected-frame']));
     expect(getByRole('button', { name: 'Take control' })).toBeTruthy();
@@ -728,12 +730,8 @@ describe('<TakeControlTerminal>', () => {
     await waitFor(() => expect(mocks.writes).toEqual(['initial']));
 
     mocks.ProviderTerminalAttach.mockRejectedValueOnce(new Error('session ended'));
-    for (const listener of mocks.statusListeners) {
-      listener('', { status: 'reconnecting', nextAttemptAt: null });
-    }
-    for (const listener of mocks.statusListeners) {
-      listener('', { status: 'connected', nextAttemptAt: null });
-    }
+    emitStatus('reconnecting');
+    emitStatus('connected');
     expect(await findByText(/Could not attach.*session ended/i)).toBeTruthy();
   });
 
@@ -753,12 +751,8 @@ describe('<TakeControlTerminal>', () => {
       });
       await waitFor(() => expect(mocks.writes).toEqual(['old-screen']));
 
-      for (const listener of mocks.statusListeners) {
-        listener('', { status: 'reconnecting', nextAttemptAt: null });
-      }
-      for (const listener of mocks.statusListeners) {
-        listener('', { status: 'connected', nextAttemptAt: null });
-      }
+      emitStatus('reconnecting');
+      emitStatus('connected');
 
       // Replay failed after reattach to term-new: visible error banner, no stale resume.
       expect(await findByTestId('take-control-replay-error')).toBeTruthy();

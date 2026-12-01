@@ -99,42 +99,29 @@ func eventChannelConstants(t *testing.T) map[string]eventchan.Channel {
 	return constants
 }
 
-// TestEveryEventChannelConstantHasAPolicyRow: a constant an emit site can
-// name must have a decided audience and retention. Without a row it lands
-// on unregisteredChannelPolicy — loopback-only, full ring — which is safe
-// but is nobody's decision.
-func TestEveryEventChannelConstantHasAPolicyRow(t *testing.T) {
+// TestEventChannelPolicyCorrespondence verifies the 1-to-1 bijection between
+// internal/eventchan constants and channelPolicies in a single AST parse:
+//   - every constant must have a ChannelPolicy row (no accidental fallback to
+//     unregisteredChannelPolicy);
+//   - every ChannelPolicy row must name a declared constant (no stale rows);
+//   - counts must match as an arithmetic backstop.
+func TestEventChannelPolicyCorrespondence(t *testing.T) {
 	constants := eventChannelConstants(t)
+
+	known := make(map[eventchan.Channel]string, len(constants))
 	for _, name := range sortedConstantNames(constants) {
 		channel := constants[name]
+		known[channel] = name
 		if _, registered := policyForChannel(string(channel)); !registered {
 			t.Errorf("eventchan.%s (%q) has no ChannelPolicy row: add one in event_channels.go deciding its Audience and Retention", name, channel)
 		}
-	}
-}
-
-// TestEveryChannelPolicyRowHasAConstant is the other direction. The row's
-// Channel field is already eventchan.Channel-typed, so a row cannot hold
-// an arbitrary string without an explicit conversion — this catches the
-// conversion, and a row left behind by a deleted constant.
-func TestEveryChannelPolicyRowHasAConstant(t *testing.T) {
-	constants := eventChannelConstants(t)
-	known := make(map[eventchan.Channel]string, len(constants))
-	for name, channel := range constants {
-		known[channel] = name
 	}
 	for _, policy := range channelPolicies {
 		if _, ok := known[policy.Channel]; !ok {
 			t.Errorf("channelPolicies row %q has no internal/eventchan constant: add one, or delete the row if the channel is gone", policy.Channel)
 		}
 	}
-}
-
-// TestEventChannelConstantCountMatchesRegistry is the cheap arithmetic
-// backstop for the two tests above: equal counts plus both containment
-// directions means the two tables are the same set.
-func TestEventChannelConstantCountMatchesRegistry(t *testing.T) {
-	if got, want := len(eventChannelConstants(t)), len(channelPolicies); got != want {
+	if got, want := len(constants), len(channelPolicies); got != want {
 		t.Errorf("internal/eventchan declares %d channels, channelPolicies holds %d rows", got, want)
 	}
 }

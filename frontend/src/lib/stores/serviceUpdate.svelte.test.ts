@@ -364,4 +364,43 @@ describe('serviceUpdate store', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it('reconciles unseen lastOutcome from a status push cancelling an in-flight pull and after restart while requesting', async () => {
+    const oldVerdict = { updateId: 'upd-old', outcome: 'committed', version: '1.1.0' };
+    const newVerdict = {
+      updateId: 'upd-new',
+      outcome: 'rolled-back',
+      version: '1.1.0',
+      target: '1.2.0',
+      reason: 'boot probe failed',
+    };
+    let resolvePull!: (value: ServiceUpdateStatus) => void;
+    setBindingMock('GetServiceUpdateStatus', () => new Promise<ServiceUpdateStatus>((resolve) => {
+      resolvePull = resolve;
+    }));
+    setBindingMock('RequestServiceUpdate', async () => undefined);
+
+    const stop = initServiceUpdates();
+    try {
+      // 1. Status push arriving before an in-flight pull resolves cancels the pull
+      // and must reconcile lastOutcome itself.
+      const pulling = loadMachineUpdate(HOME_BACKEND);
+      emitWailsEvent('service:update-status', status({ lastOutcome: oldVerdict }));
+      expect(machineUpdate(HOME_BACKEND).outcome).toEqual(oldVerdict);
+      resolvePull(status({ lastOutcome: oldVerdict }));
+      await pulling;
+      expect(machineUpdate(HOME_BACKEND).outcome).toEqual(oldVerdict);
+
+      // 2. Starting a new update clears the shown verdict while requesting stays true;
+      // a post-restart idle status carrying a new verdict must surface it even if
+      // intermediate pushes and the outcome frame were missed.
+      await requestServiceUpdate(HOME_BACKEND, 'v1.2.0');
+      expect(machineUpdate(HOME_BACKEND).requesting).toBe(true);
+      expect(machineUpdate(HOME_BACKEND).outcome).toBeNull();
+      emitWailsEvent('service:update-status', status({ lastOutcome: newVerdict }));
+      expect(machineUpdate(HOME_BACKEND).outcome).toEqual(newVerdict);
+    } finally {
+      stop();
+    }
+  });
+
 });

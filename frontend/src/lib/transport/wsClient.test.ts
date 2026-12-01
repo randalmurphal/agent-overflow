@@ -1751,6 +1751,8 @@ describe('WSClient', () => {
   // stranded above the new head and every live event on that channel is
   // discarded forever.
   it('honours a gap marker whose seq is below the tracked cursor', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
 
@@ -1758,7 +1760,7 @@ describe('WSClient', () => {
     const channel: unknown[] = [];
     client.subscribe(transportGapChannel, (data) => gaps.push(data));
     client.subscribe('thread:updated', (data) => channel.push(data));
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(0);
     const ws = MockWebSocket.instances[0]!;
     ws.acceptOpen();
     await flushMicrotasks();
@@ -1779,7 +1781,8 @@ describe('WSClient', () => {
     // The cursor was adopted downward, so the reconnect handshake asks
     // the new backend for events after ITS seq, not the stale 900.
     ws.triggerClose();
-    await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(MockWebSocket.instances).toHaveLength(2);
     const second = MockWebSocket.instances[1]!;
     second.acceptOpen();
     await flushMicrotasks();
@@ -1867,40 +1870,79 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('does not dispatch standalone null gap markers to channel subscribers, while preserving piggybacked data and ordinary null nudges', async () => {
+  it('routes standalone vs piggybacked gap frames according to gap-omits-data.v1 and payload nullability', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     const gaps: unknown[] = [];
     const ready: unknown[] = [];
     const errors: unknown[] = [];
-    const nudges: unknown[] = [];
+    const keybindings: unknown[] = [];
+    const threads: unknown[] = [];
     client.subscribe(transportGapChannel, (data) => gaps.push(data));
     client.subscribe('updater:ready', (data) => ready.push(data));
     client.subscribe('updater:error', (data) => errors.push(data));
-    client.subscribe('keybindings:updated', (data) => nudges.push(data));
+    client.subscribe('keybindings:updated', (data) => keybindings.push(data));
+    client.subscribe('thread:updated', (data) => threads.push(data));
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
     ws.acceptOpen();
     await flushMicrotasks();
 
-    // Standalone gap markers carry data:null or omit data: only transport:gap fires.
+    // Legacy backend (no `gap-omits-data.v1`): both seq:0 and positive-seq standalone
+    // markers carrying `data: null` or omitting `data` fire only `transport:gap`.
+    ws.pushFrame({
+      type: 'hello',
+      protocolVersion: 1,
+      capabilities: [],
+      backendId: 'home-id',
+      backendName: 'Home',
+      serverTimeMs: 0,
+      launchId: 'launch-legacy',
+    });
     ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 0, data: null, gap: true });
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 5, data: null, gap: true });
     ws.pushFrame({ type: 'event', channel: 'updater:error', seq: 5, gap: true });
     expect(ready).toEqual([]);
     expect(errors).toEqual([]);
     expect(gaps).toEqual([
       { channel: 'updater:ready', seq: 0 },
+      { channel: 'updater:ready', seq: 5 },
       { channel: 'updater:error', seq: 5 },
     ]);
 
-    // A piggybacked gap frame with real payload dispatches both.
+    // Piggybacked gap with real payload dispatches both; ordinary non-gap null Signal dispatches.
     ws.pushFrame({ type: 'event', channel: 'updater:error', seq: 6, data: { stage: 'download', message: 'boom' }, gap: true });
-    expect(errors).toEqual([{ stage: 'download', message: 'boom' }]);
-    expect(gaps).toHaveLength(3);
-
-    // An ordinary non-gap payload-less nudge (data: null) still reaches its subscriber.
     ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 1, data: null });
-    expect(nudges).toEqual([null]);
+    expect(errors).toEqual([{ stage: 'download', message: 'boom' }]);
+    expect(keybindings).toEqual([null]);
+
+    // Modern backend (`gap-omits-data.v1`): omitted-data standalone markers suppress channel dispatch;
+    // explicit `data: null` with seq > 0 on nullable channels IS a real piggybacked emission.
+    ws.pushFrame({
+      type: 'hello',
+      protocolVersion: 1,
+      capabilities: ['gap-omits-data.v1'],
+      backendId: 'home-id',
+      backendName: 'Home',
+      serverTimeMs: 0,
+      launchId: 'launch-modern',
+    });
+    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 5, gap: true });
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 1, gap: true });
+    // Even on a modern backend, seq: 0 with data: null is a ring-absent marker, not a real emission.
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 0, data: null, gap: true });
+    expect(keybindings).toEqual([null]);
+    expect(ready).toEqual([]);
+
+    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 6, data: null, gap: true });
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 2, data: null, gap: true });
+    expect(keybindings).toEqual([null, null]);
+    expect(ready).toEqual([null]);
+
+    // Non-nullable channel with data: null still suppresses data dispatch.
+    ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 3, data: null, gap: true });
+    expect(threads).toEqual([]);
+    expect(gaps).toHaveLength(10);
 
     client.close();
   });
@@ -1910,10 +1952,12 @@ describe('WSClient', () => {
   // directions. This is the same code path as above driven from the
   // opposite side, so a future "only reset downward" shortcut fails here.
   it('adopts the gap marker seq even when it moves the cursor forward', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     client.subscribe('thread:updated', () => {});
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(0);
     const ws = MockWebSocket.instances[0]!;
     ws.acceptOpen();
     await flushMicrotasks();
@@ -1921,7 +1965,8 @@ describe('WSClient', () => {
     ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 5, data: 'a' });
     ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 40, data: null, gap: true });
     ws.triggerClose();
-    await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(MockWebSocket.instances).toHaveLength(2);
     const second = MockWebSocket.instances[1]!;
     second.acceptOpen();
     await flushMicrotasks();
@@ -2049,73 +2094,6 @@ describe('WSClient', () => {
     // and the detection is armed again from there.
     ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 31, data: 'b' });
     expect(gaps).toHaveLength(1);
-
-    client.close();
-  });
-
-  it('distinguishes standalone omitted-data gap markers from piggybacked null-payload gaps', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
-
-    const gaps: unknown[] = [];
-    const keybindingsSeen: unknown[] = [];
-    const updaterSeen: unknown[] = [];
-    const threadSeen: unknown[] = [];
-    client.subscribe(transportGapChannel, (data) => gaps.push(data));
-    client.subscribe('keybindings:updated', (data) => keybindingsSeen.push(data));
-    client.subscribe('updater:ready', (data) => updaterSeen.push(data));
-    client.subscribe('thread:updated', (data) => threadSeen.push(data));
-    await flushMicrotasks();
-    const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
-    await flushMicrotasks();
-
-    // Legacy backend (without `gap-omits-data.v1`): positive-seq standalone gap
-    // markers carrying literal `data: null` on nullable channels like
-    // `updater:ready` MUST NOT dispatch to channel subscribers.
-    ws.pushFrame({
-      type: 'hello',
-      protocolVersion: 1,
-      capabilities: [],
-      backendId: 'home-id',
-      backendName: 'Home',
-      serverTimeMs: 0,
-      launchId: 'launch-legacy',
-    });
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 5, data: null, gap: true });
-    expect(gaps).toEqual([{ channel: 'updater:ready', seq: 5 }]);
-    expect(updaterSeen).toEqual([]);
-
-    // Modern backend advertising `gap-omits-data.v1`: omitted-data standalone
-    // markers never dispatch; explicit `data: null` with seq > 0 on nullable
-    // channels IS a real piggybacked emission and dispatches both.
-    ws.pushFrame({
-      type: 'hello',
-      protocolVersion: 1,
-      capabilities: ['gap-omits-data.v1'],
-      backendId: 'home-id',
-      backendName: 'Home',
-      serverTimeMs: 0,
-      launchId: 'launch-modern',
-    });
-
-    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 5, gap: true });
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 1, gap: true });
-    expect(keybindingsSeen).toEqual([]);
-    expect(updaterSeen).toEqual([]);
-
-    // Piggybacked gap riding a real Signal emission carries data: null: dispatches both.
-    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 6, data: null, gap: true });
-    expect(keybindingsSeen).toEqual([null]);
-
-    // Piggybacked gap riding a nullable pointer payload (e.g. *UpdaterRelease = nil) carries data: null: dispatches both.
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 2, data: null, gap: true });
-    expect(updaterSeen).toEqual([null]);
-
-    // Non-nullable channel with data: null suppresses data dispatch.
-    ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 3, data: null, gap: true });
-    expect(gaps).toHaveLength(6);
-    expect(threadSeen).toEqual([]);
 
     client.close();
   });
@@ -4673,22 +4651,26 @@ describe('WSClient', () => {
       await vi.waitFor(() => expect(mints).toBe(2));
 
       // The old socket's close arrives while that attempt is in flight.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       first.flushClose();
       await flushMicrotasks();
 
       // The stalled attempt proceeds and its socket opens.
       releaseMint!();
-      await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(1);
+      await flushMicrotasks();
+      expect(MockWebSocket.instances).toHaveLength(2);
       MockWebSocket.instances[1]!.acceptOpen();
       await flushMicrotasks();
 
       // No queued third attempt fires behind it (the ladder's first
-      // delay is well under this wait).
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // delay is well under this window).
+      await vi.advanceTimersByTimeAsync(500);
       expect(MockWebSocket.instances).toHaveLength(2);
       expect(MockWebSocket.instances[1]!.readyState).toBe(1);
       client.close();
     } finally {
+      vi.useRealTimers();
       clearPairedSession();
       vi.unstubAllGlobals();
     }

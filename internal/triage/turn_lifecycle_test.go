@@ -395,6 +395,15 @@ func TestHandleEventTurnComplete_UpdatesTurnRow(t *testing.T) {
 	if !payload.CountsAsActivity {
 		t.Error("payload.CountsAsActivity = false, want true for top-level turn complete")
 	}
+	var wire map[string]any
+	if raw, err := json.Marshal(payload); err != nil {
+		t.Fatalf("marshal TurnCompletedEvent: %v", err)
+	} else if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal TurnCompletedEvent: %v", err)
+	}
+	if usage, ok := wire["tokenUsage"].(map[string]any); !ok || usage["inputTokens"] != float64(123) {
+		t.Fatalf("TurnCompletedEvent.tokenUsage wire shape = %#v, want JSON object with inputTokens=123", wire["tokenUsage"])
+	}
 }
 
 func TestHandleEventTurnComplete_NestedEmissionDoesNotCountAsActivity(t *testing.T) {

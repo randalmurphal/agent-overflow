@@ -659,6 +659,13 @@ func TestEventBus_GapMarkerHasWireBytes(t *testing.T) {
 	if !frame.Gap || frame.Type != frameTypeEvent || frame.Channel != "ch1" {
 		t.Fatalf("gap WireBytes envelope unexpected: %+v", frame)
 	}
+	var raw map[string]any
+	if err := json.Unmarshal(gap.WireBytes, &raw); err != nil {
+		t.Fatalf("unmarshal replay gap marker: %v", err)
+	}
+	if _, hasData := raw["data"]; hasData {
+		t.Fatalf("standalone replay gap marker must omit data key, got %s", gap.WireBytes)
+	}
 }
 
 // TestEventBus_SubscribeMaintainsList pins the maintained-slice
@@ -1165,6 +1172,13 @@ func TestEventBus_DropOnOtherChannelFlushesStandaloneMarker(t *testing.T) {
 	if !frame.Gap || frame.Channel != "test:chB" {
 		t.Fatalf("marker envelope wrong: %+v", frame)
 	}
+	var raw map[string]any
+	if err := json.Unmarshal(marker.WireBytes, &raw); err != nil {
+		t.Fatalf("unmarshal flushed gap marker: %v", err)
+	}
+	if _, hasData := raw["data"]; hasData {
+		t.Fatalf("standalone flushed gap marker must omit data key, got %s", marker.WireBytes)
+	}
 	if evt.Gap || evt.Channel != "test:chA" || evt.Seq != 3 {
 		t.Fatalf("expected clean chA event after marker, got %+v", evt)
 	}
@@ -1300,47 +1314,6 @@ func TestEventBus_LatestOnlyStateDropCoalescesAndDeliversWithoutFurtherEmits(t *
 	}
 	if leftover := sub.takeDeferred(); leftover != nil {
 		t.Fatalf("superseding live emit should have cleared pending latest, got %+v", leftover)
-	}
-}
-
-// TestEventBus_StandaloneGapMarkerOmitsData verifies that standalone gap markers
-// (both replay and mid-connection flush) omit the wire "data" key so clients can
-// unambiguously distinguish them from a piggybacked gap riding a real null Signal.
-func TestEventBus_StandaloneGapMarkerOmitsData(t *testing.T) {
-	marker := replayGapMarker(string(eventchan.KeybindingsUpdated), 4)
-	var raw map[string]any
-	if err := json.Unmarshal(marker.WireBytes, &raw); err != nil {
-		t.Fatalf("unmarshal replay gap marker: %v", err)
-	}
-	if _, hasData := raw["data"]; hasData {
-		t.Fatalf("standalone replay gap marker must omit data key, got %s", marker.WireBytes)
-	}
-
-	bus := NewEventBus(10)
-	defer bus.Close()
-	bus.subBuf = 1
-	sub := bus.Subscribe()
-	defer sub.Close()
-	if _, err := bus.Emit(eventchan.ProviderItemEvent, map[string]string{"id": "fill"}); err != nil {
-		t.Fatalf("emit fill: %v", err)
-	}
-	if _, err := bus.Emit(eventchan.ThreadUpdated, map[string]string{"action": "patch"}); err != nil {
-		t.Fatalf("emit dropped: %v", err)
-	}
-	_ = drainEvents(t, sub, 1, time.Second)
-	if _, err := bus.Emit(eventchan.ProjectUpdated, map[string]string{"action": "updated"}); err != nil {
-		t.Fatalf("emit flush trigger: %v", err)
-	}
-	got := drainEvents(t, sub, 1, time.Second)
-	if len(got) != 1 || !got[0].Gap || got[0].Channel != string(eventchan.ThreadUpdated) {
-		t.Fatalf("expected flushed standalone gap marker for thread:updated, got %+v", got)
-	}
-	raw = nil
-	if err := json.Unmarshal(got[0].WireBytes, &raw); err != nil {
-		t.Fatalf("unmarshal flushed gap marker: %v", err)
-	}
-	if _, hasData := raw["data"]; hasData {
-		t.Fatalf("standalone flushed gap marker must omit data key, got %s", got[0].WireBytes)
 	}
 }
 

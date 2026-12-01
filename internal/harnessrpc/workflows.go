@@ -311,6 +311,20 @@ func (h *Harness) awaitSeedWorkflowTarget(subscriber *transport.Subscriber, item
 	return h.awaitSeedWorkflowTargetWithTimeout(subscriber, itemID, target, harnessWorkflowTargetTimeout)
 }
 
+func drainBufferedEvents(events <-chan transport.Event, handle func(transport.Event) (bool, error)) (bool, error) {
+	for range len(events) {
+		select {
+		case event := <-events:
+			if done, err := handle(event); done || err != nil {
+				return true, err
+			}
+		default:
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
 func (h *Harness) awaitSeedWorkflowTargetWithTimeout(
 	subscriber *transport.Subscriber,
 	itemID string,
@@ -355,20 +369,6 @@ func (h *Harness) awaitSeedWorkflowTargetWithTimeout(
 		return checkState(state.To, string(state.Reason))
 	}
 
-	drainBuffered := func() (bool, error) {
-		for range len(subscriber.Events()) {
-			select {
-			case event := <-subscriber.Events():
-				if done, err := handleEvent(event); done || err != nil {
-					return true, err
-				}
-			default:
-				return false, nil
-			}
-		}
-		return false, nil
-	}
-
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
@@ -380,7 +380,7 @@ func (h *Harness) awaitSeedWorkflowTargetWithTimeout(
 		case <-subscriber.DeferredReady():
 			// Drain at most one snapshot of buffered events so a busy stream
 			// cannot starve timeout or shutdown checks.
-			if done, err := drainBuffered(); done || err != nil {
+			if done, err := drainBufferedEvents(subscriber.Events(), handleEvent); done || err != nil {
 				return err
 			}
 			for _, event := range subscriber.TakeDeferred() {
