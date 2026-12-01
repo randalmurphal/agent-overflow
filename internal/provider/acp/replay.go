@@ -133,7 +133,7 @@ func ReplayUpdatesToEvents(updates []SessionUpdate, flavor Flavor) []provider.Pr
 						emitted = true
 					}
 				}
-				if tc.Status == "completed" || tc.Status == "failed" || tc.Status == "cancelled" {
+				if isTerminalToolCallStatus(tc.Status) {
 					completedTools[tc.ToolCallID] = true
 				} else {
 					suppressedTodoTools[tc.ToolCallID] = emitted
@@ -151,7 +151,7 @@ func ReplayUpdatesToEvents(updates []SessionUpdate, flavor Flavor) []provider.Pr
 			// In real ACP `session/load` replay, providers like `agy` emit a
 			// single `tool_call` frame already carrying its terminal status and
 			// rawOutput/content without a separate `tool_call_update`.
-			if tc.Status == "completed" || tc.Status == "failed" || tc.Status == "cancelled" {
+			if isTerminalToolCallStatus(tc.Status) {
 				doneNorm := flavor.NormalizeToolComplete(&tc, norm)
 				events = append(events, buildToolCompleteEvents("", "", tc.ToolCallID, doneNorm, zeroTime)...)
 				completedTools[tc.ToolCallID] = true
@@ -173,13 +173,13 @@ func ReplayUpdatesToEvents(updates []SessionUpdate, flavor Flavor) []provider.Pr
 						}
 					}
 				}
-				if tc.Status == "completed" || tc.Status == "failed" || tc.Status == "cancelled" {
+				if isTerminalToolCallStatus(tc.Status) {
 					delete(suppressedTodoTools, tc.ToolCallID)
 					completedTools[tc.ToolCallID] = true
 				}
 				continue
 			}
-			if tc.Status != "completed" && tc.Status != "failed" && tc.Status != "cancelled" {
+			if !isTerminalToolCallStatus(tc.Status) {
 				continue
 			}
 			if completedTools[tc.ToolCallID] {

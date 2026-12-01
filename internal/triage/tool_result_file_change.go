@@ -54,6 +54,13 @@ func (r *Router) persistFileChangeToolResult(evt provider.ProviderEvent, row sto
 	if evt.ItemID == "" || len(evt.Meta) == 0 {
 		return row, found, nil
 	}
+	// A tool call already settled as declined, errored, or killed (for example,
+	// user declined approval before the provider emitted a late completion)
+	// must not have a file-change diff payload attached to it.
+	if evt.Kind == provider.EventToolComplete && found && row.Kind == itemKindToolCall &&
+		(row.Status == statusDeclined || row.Status == statusErrored || row.Status == statusKilled) {
+		return row, found, nil
+	}
 
 	// Resolve the tool name. Codex and the Claude EventToolStart path
 	// stamp ItemType directly. Claude's EventToolComplete leaves
