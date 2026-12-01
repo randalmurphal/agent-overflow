@@ -79,7 +79,7 @@ import {
   type Cadence,
   type HeadlessBackend,
 } from './update-launcher-helpers.js';
-import { buildVersion, prepareRig, timed } from './upgrade-corpus-tools.js';
+import { buildVersion, dbQuery, prepareRig, timed } from './upgrade-corpus-tools.js';
 import { topUp } from './upgrade-corpus-topup.js';
 
 const previousBinary = process.env.AO_RELEASE_UPGRADE_PREVIOUS_BIN;
@@ -320,7 +320,16 @@ test('the candidate migrates a large previous-release database and boots on it',
     const reads = await timed(() => readCatalog(candidate!, swept));
     durations.readsMs = reads.ms;
     report.reads = reads.value;
-    expect(reads.value).toEqual(expectedCatalog(postTrial, swept));
+    const expectedReads = expectedCatalog(postTrial, swept);
+    if (reads.value.archived !== expectedReads.archived) {
+      // The counts alone do not say which thread: name the archived threads
+      // by their last write, newest first, so the one a boot archived leads.
+      const rows = await dbQuery<{ id: string; title: string; mode: string; updated_at: number }>(rig.dbPath,
+        `SELECT id, title, mode, updated_at FROM threads WHERE archived = 1 ORDER BY updated_at DESC LIMIT 12`);
+      throw new Error(`the candidate lists ${reads.value.archived} archived threads and the census after the trial counted ${expectedReads.archived}; ` +
+        `archived threads by last write: ${rows.map((row) => `${row.id} (${row.mode}, ${new Date(row.updated_at).toISOString()}${corpusRoot ? '' : `, ${row.title}`})`).join('; ')}`);
+    }
+    expect(reads.value).toEqual(expectedReads);
 
     // 6. The page: every project in the sidebar, rows, the largest thread.
     // Uncaught page errors are caught at the page as well as from the
