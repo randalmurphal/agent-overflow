@@ -171,9 +171,12 @@ made it: never commit it, attach it to a run, or publish it.
    selects (below).
 6. A real browser page shows every project, shows thread rows, and opens the
    largest thread through the sidebar search until its first timeline row
-   paints. No uncaught page error, and the frontend error log stays empty;
-   `console.error` lines are reported, not asserted, because a real
-   database's project paths do not exist on the checking machine.
+   paints. No uncaught page error, and the frontend error log stays empty
+   but for the first failed connection to each computer the corpus has
+   paired, none of which exists on the checking machine (the report counts
+   them in `ui.unreachableComputers`); `console.error` lines are reported,
+   not asserted, because a real database's project paths do not exist on
+   the checking machine.
 7. The deferred migration phases, which start once a client has read the
    catalog, finish without a recorded failure.
 8. The census is taken after the trial and again after the candidate

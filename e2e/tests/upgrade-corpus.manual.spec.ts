@@ -109,6 +109,8 @@ interface Report {
     visibleThreadRows: number;
     largestThread: { title: string; items: number; firstRowMs: number };
     consoleErrors: string[];
+    /** Paired computers of the corpus whose first failed connection the page reported. */
+    unreachableComputers?: number;
   };
   /** The store status right after the candidate boot, before any client read. */
   deferredAtBoot: StoreStatus;
@@ -354,7 +356,18 @@ test('the candidate migrates a large previous-release database and boots on it',
     report.deferred = deferred.value;
     const info = await candidate.rpc<{ frontendErrorsPath: string }>('HarnessInfo');
     const frontendErrors = (await readFile(info.frontendErrorsPath, 'utf8').catch(() => '')).split('\n').filter(Boolean);
-    expect(frontendErrors, 'the page recorded frontend errors').toEqual([]);
+    // A corpus carries the computers earlier top-ups paired, and none of them
+    // exists on the checking machine. The page reports the first failed
+    // connection of each one's outage (wsClient's recordPreSocketFailure),
+    // naming it; the home backend's failure names `home` and is never excused.
+    const paired = new Set((await candidate.rpc<Array<{ id: string }>>('ListBackends')).map((backend) => backend.id));
+    const unreachableComputer = (line: string): boolean => {
+      const entry = JSON.parse(line) as { kind?: string; message?: string; stack?: string };
+      const backend = /^backend=(\S+) /.exec(entry.stack ?? '')?.[1];
+      return entry.kind === 'diagnostic' && entry.message === 'transport: connection preparation failed' && backend !== undefined && paired.has(backend);
+    };
+    report.ui.unreachableComputers = frontendErrors.filter(unreachableComputer).length;
+    expect(frontendErrors.filter((line) => !unreachableComputer(line)), 'the page recorded frontend errors').toEqual([]);
     expect(pageErrors, 'the page threw an uncaught error').toEqual([]);
     await page.close();
     const stop = await timed(() => candidate!.stop());
