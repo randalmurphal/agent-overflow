@@ -8,7 +8,7 @@
   // header here.
 
   import { settingsComputer } from './settingsComputer';
-  const { updateSetting, updateSettingsPatch, getSettings } = settingsComputer();
+  const { backend, updateSetting, updateSettingsPatch, getSettings } = settingsComputer();
   import type { CommitMessageStyle, ReasoningEffort } from '../../types/settings';
   import {
     getProviderDefinition,
@@ -16,6 +16,8 @@
     type ProviderDefinition,
     type ProviderID,
   } from '../../providers/catalog';
+  import { providerBinaryInstalled } from '../../stores/providerStatus.svelte';
+  import { computerHasSetting } from '../../stores/settings.svelte';
   import SettingsField from './SettingsField.svelte';
   import { INPUT_CLASS, SELECT_CLASS } from './styles';
   import { TEXT_GENERATION_DEFAULT_FAMILIES } from '../../generated/settingsDefaults';
@@ -31,6 +33,14 @@
   ];
 
   let settings = $derived(getSettings());
+  let providers = $derived(
+    PROVIDERS.filter(
+      (provider) =>
+        (computerHasSetting(provider.settings.enabledKey, backend)
+          && providerBinaryInstalled(provider.id, backend))
+        || provider.id === settings.textGenerationProvider,
+    ),
+  );
   let textGenerationEffortOptions = $derived(
     getProviderDefinition(settings.textGenerationProvider).textGenerationEffortOptions,
   );
@@ -78,7 +88,7 @@
         updateTextGenerationProvider((e.target as HTMLSelectElement).value as ProviderID)}
       class={SELECT_CLASS}
     >
-      {#each PROVIDERS as provider (provider.id)}
+      {#each providers as provider (provider.id)}
         <option value={provider.id}>{provider.label}</option>
       {/each}
     </select>

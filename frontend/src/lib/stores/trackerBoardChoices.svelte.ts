@@ -27,7 +27,9 @@ import { untrack } from 'svelte';
 import { TrackerBoardChoices } from './bindings';
 import { captureError, type CapturedError } from './errorReports.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
+import { hasComputerSettings } from './settings.svelte';
 import { onTrackerBoardListsChanged } from './trackerBoardEvents';
+import { trackersOn } from './trackers.svelte';
 import { backendUnreachableSettled, onBackendStatusChange } from './transportStatus.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
@@ -71,8 +73,15 @@ function put(backend: BackendKey, next: Held): void {
   byComputer = map;
 }
 
+function drop(backend: BackendKey): void {
+  if (!byComputer.has(backend)) return;
+  const map = new Map(byComputer);
+  map.delete(backend);
+  byComputer = map;
+}
+
 function grants(backend: BackendKey): boolean {
-  return scopeGrant('tracker:read', backend) === 'granted';
+  return scopeGrant('tracker:read', backend) === 'granted' && trackersOn(backend);
 }
 
 async function readComputer(backend: BackendKey): Promise<void> {
@@ -119,7 +128,13 @@ export function acquireTrackerBoardChoices(): () => void {
             seen.add(backend);
             void readComputer(backend);
           }
-          for (const backend of seen) if (!granted.includes(backend)) seen.delete(backend);
+          for (const backend of seen) {
+            if (!granted.includes(backend)) {
+              seen.delete(backend);
+              started.delete(backend);
+              drop(backend);
+            }
+          }
         });
       });
     });
@@ -151,10 +166,11 @@ export function trackerBoardChoiceComputers(): readonly { readonly backend: Back
   for (const entry of getAttachedBackends()) {
     const grant = scopeGrant('tracker:read', entry.id);
     if (grant === 'refused') continue;
-    if (grant === 'pending') {
+    if (grant === 'pending' || (scopeGrant('settings:read', entry.id) !== 'refused' && !hasComputerSettings(entry.id))) {
       out.push({ backend: entry.id, state: backendUnreachableSettled(entry.id) ? OFFLINE : READING });
       continue;
     }
+    if (!trackersOn(entry.id)) continue;
     out.push({ backend: entry.id, state: byComputer.get(entry.id)?.state ?? READING });
   }
   return out;

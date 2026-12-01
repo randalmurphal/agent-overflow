@@ -184,6 +184,7 @@ func TestRestoreFromResetsSearchAndKeepsThreadRequests(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("accept receipt: %v", err)
 	}
+	mustExec(t, st.db, `INSERT INTO thread_receipt_nudges (token, link_token, target_thread_id, started_at, run_open, run_base_tool_calls, run_base_tokens, run_base_turn_ms) VALUES ('nudge-live', 'tok-receipt', 't1', 10, 1, 0, 0, 0)`)
 	if err := st.UpdateTitle("t1", "mutated"); err != nil {
 		t.Fatalf("UpdateTitle: %v", err)
 	}
@@ -197,6 +198,22 @@ func TestRestoreFromResetsSearchAndKeepsThreadRequests(t *testing.T) {
 	}
 	if _, found, err := st.GetThreadRequestReceipt("tok-receipt"); err != nil || !found {
 		t.Errorf("restore dropped a live receipt: found=%v err=%v", found, err)
+	}
+	var nudges int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM thread_receipt_nudges WHERE token = 'nudge-live' AND link_token = 'tok-receipt'`).Scan(&nudges); err != nil {
+		t.Fatalf("count receipt nudges: %v", err)
+	}
+	if nudges != 1 {
+		t.Errorf("live receipt nudges after restore = %d, want 1", nudges)
+	}
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin fk check: %v", err)
+	}
+	fkErr := assertForeignKeysIntact(context.Background(), tx)
+	_ = tx.Rollback()
+	if fkErr != nil {
+		t.Fatalf("foreign keys after restore: %v", fkErr)
 	}
 
 	indexing, err := st.SearchIndexing()

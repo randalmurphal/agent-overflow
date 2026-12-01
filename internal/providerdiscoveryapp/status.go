@@ -14,7 +14,11 @@ func (s *Service) ProviderStatuses() []provider.ProviderStatus {
 	statuses := make([]provider.ProviderStatus, 0, len(standalone))
 	for _, kind := range standalone {
 		name := string(kind)
-		statuses = append(statuses, s.deps.DetectProvider(name, s.deps.ProviderBinary(name)))
+		status := s.deps.DetectProvider(name, s.deps.ProviderBinary(name))
+		if status.Status != "ready" && status.ActionURL == "" {
+			status.ActionURL = providerstatus.ActionURL(status.Provider, status.Status)
+		}
+		statuses = append(statuses, status)
 	}
 	for _, status := range statuses {
 		if status.Status != "ready" && s.deps.EmitStatus != nil {

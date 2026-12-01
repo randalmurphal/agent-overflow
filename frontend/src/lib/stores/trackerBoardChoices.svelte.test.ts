@@ -3,9 +3,11 @@
 // store on every trigger, the newest read winning, "could not reach" kept
 // apart from "answered", and a detached computer's boards gone.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { BoardChoice } from '../../../bindings/agent-overflow/internal/trackerapp/models';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 import {
   acquireTrackerBoardChoices,
   isBoardChoiceOpenable,
@@ -45,6 +47,14 @@ function hold(): void {
   release = acquireTrackerBoardChoices();
 }
 
+function enableTrackers(backend = HOME_BACKEND, on = true): void {
+  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: on }), backend);
+}
+
+beforeEach(() => {
+  enableTrackers(HOME_BACKEND, true);
+});
+
 afterEach(() => {
   release?.();
   release = null;
@@ -55,6 +65,7 @@ describe('the boards the pane picks from', () => {
   it('reads nothing until held, then every computer, pinned to it, listed in attach order', async () => {
     stageBackend();
     setCarriedSessionScopes('laptop', ['tracker:read']);
+    enableTrackers('laptop', true);
     const pins: string[] = [];
     const read = setBindingMock('TrackerBoardChoices', async () => {
       const pin = String(takePinnedBackend() ?? '');
@@ -166,6 +177,7 @@ describe('the boards the pane picks from', () => {
       expect(read).toHaveBeenCalledTimes(1);
 
       setCarriedSessionScopes('laptop', ['tracker:read']);
+      enableTrackers('laptop', true);
       flushSync();
       await vi.advanceTimersByTimeAsync(0);
       expect(read).toHaveBeenCalledTimes(2);
@@ -186,5 +198,47 @@ describe('the boards the pane picks from', () => {
   it('opens no board whose connection is turned off', () => {
     expect(isBoardChoiceOpenable(board('1'))).toBe(true);
     expect(isBoardChoiceOpenable(board('1', { connection_enabled: false }))).toBe(false);
+  });
+
+  it('skips a paired computer whose issue trackers are turned off and purges its boards when toggled off', async () => {
+    stageBackend();
+    setCarriedSessionScopes('laptop', ['tracker:read']);
+    enableTrackers('laptop', false);
+    const pins: string[] = [];
+    setBindingMock('TrackerBoardChoices', async () => {
+      const pin = String(takePinnedBackend() ?? '');
+      pins.push(pin);
+      return pin === 'laptop' ? [board('2')] : [board('1')];
+    });
+    hold();
+    await settle();
+    expect(pins).toEqual([HOME_BACKEND]);
+    expect(trackerBoardChoiceComputers().map((c) => c.backend)).toEqual([HOME_BACKEND]);
+    expect(trackerBoardChoicesOf('laptop')).toBeNull();
+
+    // Turning laptop ON reads its boards; turning it back OFF drops them cleanly.
+    enableTrackers('laptop', true);
+    await settle();
+    expect(trackerBoardChoices().map((c) => [c.backend, c.choice.board])).toEqual([[HOME_BACKEND, '1'], ['laptop', '2']]);
+
+    enableTrackers('laptop', false);
+    await settle();
+    expect(trackerBoardChoices().map((c) => [c.backend, c.choice.board])).toEqual([[HOME_BACKEND, '1']]);
+    expect(trackerBoardChoicesOf('laptop')).toBeNull();
+  });
+
+  it('reports reading until settings load for a computer with settings:read before skipping it', async () => {
+    stageBackend();
+    setCarriedSessionScopes('laptop', ['tracker:read', 'settings:read']);
+    setBindingMock('TrackerBoardChoices', async () => [board('1')]);
+    hold();
+    await settle();
+    // Settings for laptop have not arrived yet, so it stays in reading rather than disappearing.
+    expect(trackerBoardChoicesOf('laptop')).toEqual({ kind: 'reading', rows: null });
+
+    // Once settings arrive with issue trackers off, laptop is dropped.
+    enableTrackers('laptop', false);
+    await settle();
+    expect(trackerBoardChoicesOf('laptop')).toBeNull();
   });
 });

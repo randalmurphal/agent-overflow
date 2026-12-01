@@ -19,6 +19,7 @@ import { getTransportHelloFor, getTransportStatusFor, onBackendHelloChange, onBa
 import { loadSettings, getSettings, mirrorFrontendPreferences } from './settings.svelte';
 import { preloadProviderModelsForSettings } from './providerModels.svelte';
 import { loadProviderAccounts, hydrateProviderLogins } from './providerAccounts.svelte';
+import { loadProviderStatuses } from './providerStatus.svelte';
 import { loadProviderUpdates } from './providerUpdates.svelte';
 import { hydrateRateLimitsSnapshots } from './eventsRateLimits';
 import { reconcileThreadLiveActivity } from './threadLiveActivity';
@@ -73,9 +74,15 @@ export function installComputerHydration(): () => void {
     if (isWorkflowOverlayLoaded()) void resyncWorkflowEngineState(backend);
     // Boot's initial read can fail while a computer is offline. Its first
     // successful connection must hydrate it just like a later reconnect.
+    // Run binary detection alongside settings and wait for both before
+    // preloading models so uninstalled providers are skipped on cold boot.
+    const statusesReady = hasScope('access:admin', backend)
+      ? loadProviderStatuses(backend)
+      : Promise.resolve();
     void (async () => {
       if (!hasScope('settings:read', backend)) return;
-      if (await loadSettings(backend)) {
+      const [settingsLoaded] = await Promise.all([loadSettings(backend), statusesReady]);
+      if (settingsLoaded) {
         await preloadProviderModelsForSettings(getSettings(backend), backend);
       }
     })();

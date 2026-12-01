@@ -14,6 +14,7 @@ import {
 } from "../../../test/mocks/bindings-app";
 import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
+import { settingsAsV0019 } from "../../../test/helpers/olderComputer";
 import { modelCatalog } from "../../../test/helpers/modelCatalog";
 import { resetForTest as resetProviderAccounts } from "../../stores/providerAccounts.svelte";
 import { OBSERVE_SCOPES, pairWithScopes, resetToLocalPage } from "../../../test/helpers/scopes";
@@ -870,5 +871,21 @@ describe("provider page: CLI updates", () => {
     await fireEvent.click(await findByTestId("settings-provider-update-notes-button"));
     expect(load).toHaveBeenCalledWith("codex");
     expect(providerUpdateNotes()?.provider).toBe("codex");
+  });
+
+  it("renders SettingsOlderComputer for Antigravity on a v0.0.19 computer without issuing provider RPCs", async () => {
+    setBindingMock("GetSettings", async () => settingsAsV0019());
+    await loadSettings();
+    const statuses = setBindingMock("GetProviderStatuses", async () => []);
+    const models = setBindingMock("GetModelsForProvider", async () => modelCatalog([], "shipped"));
+    const updates = setBindingMock("CheckProviderUpdates", async () => []);
+
+    const { queryByTestId, container } = render(AgySettings);
+    await tick();
+    expect(queryByTestId("settings-provider-agy")).toBeNull();
+    expect(container.textContent).toContain("Antigravity");
+    expect(statuses).not.toHaveBeenCalled();
+    expect(models).not.toHaveBeenCalled();
+    expect(updates).not.toHaveBeenCalled();
   });
 });

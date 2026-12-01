@@ -12,6 +12,8 @@ import {
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 const THREAD_NEW_ROWS = [
@@ -291,6 +293,32 @@ describe('<KeybindingsSettings> unbound bindings', () => {
     await waitFor(() => expect(backend.stored()).toHaveLength(2));
     expect(backend.stored().map((r) => r.key)).toEqual(['', '']);
     expect(getToasts().every((t) => t.type === 'info')).toBe(true);
+  });
+
+  it('hides issues.* rows and configuration issues while issueTrackersEnabled is off without breaking rebinding of visible rows', async () => {
+    const rows = [
+      { key: 'not-a-real-key', command: 'issues.escape', when: 'issuesPaneFocused && toolDetailOpen', defaultId: 'issues.escape', defaultKey: 'escape' },
+      ...THREAD_NEW_ROWS,
+    ];
+    const backend = mockBackend(rows);
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+
+    const { findByRole, getByRole, queryByTestId, queryByText } = render(KeybindingsSettings);
+    await findByRole('button', { name: 'Ctrl+N' });
+    expect(queryByTestId('keybinding-row-issues.escape')).toBeNull();
+    expect(queryByText('Configuration issues')).toBeNull();
+
+    // Rebinding thread.new must target thread.new (index 1 in full rules), not issues.escape (index 0).
+    await click(() => getByRole('button', { name: 'Ctrl+N' }));
+    await fireEvent.keyDown(
+      getByRole('button', { name: 'Press keys... (Esc to cancel)' }),
+      { key: 'x', ctrlKey: true },
+    );
+    await waitFor(() => expect(getByRole('button', { name: 'Ctrl+X' })).toBeInTheDocument());
+    expect(backend.stored()).toMatchObject([
+      { key: 'not-a-real-key', defaultId: 'issues.escape' },
+      { key: 'mod+x', defaultId: 'thread.new.primary' },
+    ]);
   });
 });
 

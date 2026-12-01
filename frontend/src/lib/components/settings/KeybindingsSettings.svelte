@@ -19,6 +19,7 @@
     type KeybindingRule,
   } from '../../stores/keybindings.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
+  import { anyTrackersOn } from '../../stores/trackers.svelte';
   import { errString } from '../../utils/errors';
   import SettingsCallout from './SettingsCallout.svelte';
   import { GHOST_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
@@ -28,11 +29,27 @@
   // whose chord fails to parse has no compiled form, and hiding it here
   // would make it uneditable — including un-clearable back to its default.
   let rules = $derived(getKeybindingRules());
+  let visibleRules = $derived.by(() => {
+    const showIssues = anyTrackersOn();
+    return rules
+      .map((rule, index) => ({ rule, index }))
+      .filter(({ rule }) => showIssues || !rule.command.startsWith('issues.'));
+  });
   let issues = $derived(getKeybindingIssues());
+  let visibleIssues = $derived.by(() => {
+    const showIssues = anyTrackersOn();
+    return issues.filter((issue) => showIssues || !issue.rule.command.startsWith('issues.'));
+  });
   let loadError = $derived(getKeybindingLoadError());
 
   let capturingFor = $state<number | null>(null);
   let saving = $state(false);
+
+  $effect(() => {
+    if (capturingFor !== null && !visibleRules.some((entry) => entry.index === capturingFor)) {
+      capturingFor = null;
+    }
+  });
 
   // Stamped on the capture control so dispatch can recognise it. Built
   // once so the spread has a stable identity across renders.
@@ -147,11 +164,11 @@
     </SettingsCallout>
   {/if}
 
-  {#if issues.length > 0}
+  {#if visibleIssues.length > 0}
     <SettingsCallout tone="error">
       <p class="font-semibold">Configuration issues</p>
       <ul class="mt-1.5 ml-4 list-disc space-y-0.5">
-        {#each issues as issue (issue.index)}
+        {#each visibleIssues as issue (issue.index)}
           <li>
             <span class="font-mono text-[0.71875rem]">{issue.rule.command}</span>
             — {issue.reason}
@@ -180,7 +197,7 @@
         </tr>
       </thead>
       <tbody class="@max-2xl/keys:block">
-        {#each rules as rule, i (keybindingIdentity(rule))}
+        {#each visibleRules as { rule, index: i } (keybindingIdentity(rule))}
           {@const state = chordState(rule)}
           <tr
             class="border-t border-border-subtle/60 @max-2xl/keys:grid @max-2xl/keys:grid-cols-[minmax(0,1fr)_auto_auto] @max-2xl/keys:items-center @max-2xl/keys:first:border-t-0"

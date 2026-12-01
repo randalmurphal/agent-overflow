@@ -81,7 +81,7 @@ it('keeps the focus on a select while its change saves and after, and changes th
     return { saved: true, stored };
   });
   select('10000').focus();
-  await userEvent.keyboard('{ArrowDown}');
+  await userEvent.selectOptions(select('10000'), 'backlog');
   await waitFor(() => expect(saves).toHaveLength(1));
   await raf();
   expect(document.activeElement, 'the focus stays while it saves').toBe(select('10000'));
@@ -92,7 +92,7 @@ it('keeps the focus on a select while its change saves and after, and changes th
 
   await userEvent.keyboard('{Tab}');
   expect(document.activeElement).toBe(select('10001'));
-  await userEvent.keyboard('{ArrowDown}');
+  await userEvent.selectOptions(select('10001'), 'backlog');
   await waitFor(() => expect(saves).toHaveLength(2));
   expect(saves[1].revision).toBe('r1');
   expect(saves[1].setup.status_groups).toEqual([{ tracker: 'jira', site: SITE, statuses: { 10000: 'backlog', 10001: 'backlog' } }]);
@@ -105,7 +105,7 @@ it('shows the stored group in a select whose change was refused, keeping its foc
   // Another window saved since, and this window has not heard it yet.
   stored = { revision: 'other', setup: { status_groups: [{ tracker: 'jira', site: SITE, statuses: { 10002: 'canceled' } }], ticket_pins: [], start_work: [] } } as SetupView;
   select('10000').focus();
-  await userEvent.keyboard('{ArrowDown}');
+  await userEvent.selectOptions(select('10000'), 'backlog');
   await screen.findByTestId('settings-tracker-statuses-save-note');
   await waitFor(() => expect(select('10000').disabled).toBe(false));
   expect(select('10000').value, 'the pick is not shown as made').toBe('');

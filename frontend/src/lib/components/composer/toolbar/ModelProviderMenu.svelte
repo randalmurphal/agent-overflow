@@ -13,6 +13,7 @@
   import {
     asProviderID,
     getProviderDefinition,
+    providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
     type ProviderID,
@@ -21,8 +22,9 @@
     ensureProviderModels,
     getProviderModels,
   } from '../../../stores/providerModels.svelte';
+  import { providerBinaryInstalled } from '../../../stores/providerStatus.svelte';
   import ProviderIcon from '../../shared/ProviderIcon.svelte';
-  import { getSettings } from '../../../stores/settings.svelte';
+  import { computerHasSetting, getSettings } from '../../../stores/settings.svelte';
   import { addErrorToast, addToast } from '../../../stores/toast.svelte';
   import { errString } from '../../../utils/errors';
   import { hiddenModelSlugs, pickerOffers } from '../../../utils/hiddenModels';
@@ -174,14 +176,23 @@
     });
   });
 
+  let isAssistantThread = $derived(Boolean(pane.thread?.agentId || pane.thread?.nextOfAgentId));
+
   // This menu is where a new thread picks its provider, so it is where a
-  // provider disabled in Settings has to disappear. The pane's OWN provider
-  // is exempt: turning a provider off is a statement about new work, and
-  // must never strand a live thread without a model picker (an existing
+  // provider disabled in Settings, missing on an older computer, not installed,
+  // or disallowed for assistant delegation has to disappear. The pane's OWN
+  // provider is exempt: turning a provider off is a statement about new work,
+  // and must never strand a live thread without a model picker (an existing
   // claude-tui thread keeps every affordance it had).
   function showProviderSubmenu(provider: ProviderID): boolean {
     if (activeProvider === provider) return true;
-    return !isLocked && providerIsEnabled(settings, provider);
+    if (isLocked) return false;
+    const def = getProviderDefinition(provider);
+    if (!computerHasSetting(def.settings.enabledKey, backend)) return false;
+    if (!providerIsEnabled(settings, provider)) return false;
+    if (!providerBinaryInstalled(provider, backend)) return false;
+    if (isAssistantThread && !providerAllowedForAgentDelegation(settings, provider)) return false;
+    return true;
   }
 </script>
 

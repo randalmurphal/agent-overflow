@@ -36,9 +36,10 @@ export const SCOPES_AT_V0_0_19 = [
 /** The App methods that answer a value in this build and `null` on v0.0.19. */
 export const RESULTLESS_AT_V0_0_19 = ['ArchiveThread', 'DeleteThread'] as const;
 
-/** The settings keys this build has and v0.0.19's Settings does not. */
+/** The non-omitempty settings keys this build has and v0.0.19's Settings does not. */
 export const SETTINGS_AFTER_V0_0_19 = [
-  'agentNotes', 'agentProfiles', 'agyAllowAgentDelegation', 'assistantsEnabled', 'claudeOwnMemoryOff',
+  'agentNotes', 'agentProfiles', 'agyAllowAgentDelegation', 'agyBinaryPath', 'agyEnabled',
+  'assistantsEnabled', 'claudeOwnMemoryOff',
   'codexOwnMemoryOff', 'issueTrackersEnabled', 'notifyThreadAttention', 'sharedMemoryEnabled', 'subThreadLevels',
 ] as const;
 

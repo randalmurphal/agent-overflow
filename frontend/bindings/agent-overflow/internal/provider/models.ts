@@ -783,6 +783,7 @@ export class ProviderStatus {
     "wrapperPath"?: string;
     "status": string;
     "message"?: string;
+    "actionUrl"?: string;
 
     /** Creates a new ProviderStatus instance. */
     constructor($$source: Partial<ProviderStatus> = {}) {

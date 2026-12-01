@@ -453,10 +453,22 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await say('report 2');
       await expect.poll(lastOutput, { timeout: 30_000 }).toContain('"report 2"');
       expect(queuedWakes()).toBe(1);
+      // Park the next watch tick before checking idle state and mending so a
+      // 1-second quiet retry cannot transiently flip sendsPending while this
+      // test inspects the idle indicators.
+      await hold();
       // The held wake waits on a start that keeps failing. Nothing is
-      // working on it, so the thread reads as idle on every surface.
-      const live = await harness.rpc<{ threadId: string; sendsPending?: boolean }[]>('ListThreadLiveActivity');
-      expect(live.find((row) => row.threadId === thread)?.sendsPending ?? false).toBe(false);
+      // working on it, so the thread reads as idle on every surface once the
+      // failed retry's sends-pending update settles.
+      await expect
+        .poll(
+          async () => {
+            const live = await harness.rpc<{ threadId: string; sendsPending?: boolean }[]>('ListThreadLiveActivity');
+            return live.find((row) => row.threadId === thread)?.sendsPending ?? false;
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(false);
       await harness.open(page);
       await page.getByTestId('thread-row-title').filter({ hasText: 'Retrying starter' }).first().click();
       await expect(page.getByTestId('chat-header-title').filter({ hasText: 'Retrying starter' })).toBeVisible();
@@ -475,9 +487,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       expect(retracts()).toBe(0);
       expect(reported('report 1')).toBe(0);
 
-      // Mended between two runs: the next run's start works, and the held
-      // wake and the run's own both arrive.
-      await hold();
+      // Mended between two runs (already parked by hold() above): the next
+      // run's start works, and the held wake and the run's own both arrive.
       await mend(`wakes-start-retry-mended-${provider}`);
       await say('report 3');
       await release();

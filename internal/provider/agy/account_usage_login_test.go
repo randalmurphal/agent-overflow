@@ -87,3 +87,55 @@ printf '{"token":{"access_token":"ya29.fresh","refresh_token":"1//fresh-ref"}}\n
 		t.Fatalf("unexpected stored credential: %+v err=%v", cred, err)
 	}
 }
+
+func TestAgyLoginSanitizesSubprocessErrors(t *testing.T) {
+	t.Parallel()
+	geminiDir := t.TempDir()
+	home, err := IsolatedHome(filepath.Join(geminiDir, "antigravity-cli"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	longDump := strings.Repeat("x", 300)
+
+	// StartLogin exiting early with multiline/oversized stderr must collapse newlines and cap at 256B.
+	earlyBin := filepath.Join(t.TempDir(), "fake-agy-early-fail.sh")
+	mockexec.Write(t, earlyBin, "#!/bin/bash\nprintf 'line1\\nline2 "+longDump+"\\n' >&2\nexit 1\n")
+	_, err = StartLogin(context.Background(), LoginConfig{
+		Binary:  earlyBin,
+		WorkDir: t.TempDir(),
+		Home:    home,
+		Reaper:  procutiltest.Reaper(),
+	})
+	if err == nil {
+		t.Fatal("StartLogin succeeded on failing binary, want error")
+	}
+	if strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "…(truncated)") {
+		t.Fatalf("StartLogin error = %q, want single-line truncated error from SanitizeChildStderr", err)
+	}
+
+	// SubmitCode failing with multiline/oversized stderr must also sanitize before returning.
+	submitBin := filepath.Join(t.TempDir(), "fake-agy-submit-fail.sh")
+	mockexec.Write(t, submitBin, `#!/bin/bash
+printf 'https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=https%%3A%%2F%%2Fantigravity.google%%2Foauth-callback&response_type=code&state=state-xyz\n'
+IFS= read -r _
+printf 'rejected\n`+longDump+`\n' >&2
+exit 1
+`)
+	sess, err := StartLogin(context.Background(), LoginConfig{
+		Binary:  submitBin,
+		WorkDir: t.TempDir(),
+		Home:    home,
+		Reaper:  procutiltest.Reaper(),
+	})
+	if err != nil {
+		t.Fatalf("StartLogin(submit): %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+	err = sess.SubmitCode(context.Background(), "4/0A-bad")
+	if err == nil {
+		t.Fatal("SubmitCode succeeded on failing binary, want error")
+	}
+	if strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "…(truncated)") {
+		t.Fatalf("SubmitCode error = %q, want single-line truncated error from SanitizeChildStderr", err)
+	}
+}

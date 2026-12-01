@@ -15,12 +15,13 @@
   import ErrorReportDetails from '../shared/ErrorReportDetails.svelte';
   import type { PaneErrorKind } from '../../stores/threadPaneShared';
   import {
+    applyProviderStatusesSnapshot,
     getProviderStatus,
     recordProviderStatus,
     type ProviderStatusEvent,
   } from '../../stores/providerStatus.svelte';
   import { handleExternalURL } from '../../utils/externalLinks';
-  import { withBackendTarget } from '../../transport/backends';
+  import { backendById, withBackendTarget } from '../../transport/backends';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import {
@@ -307,9 +308,15 @@
   // the boot probe takes.
   async function handleRecheckBinary() {
     if (rechecking || accountsUngranted) return;
+    const target = backend;
+    const targetEntry = backendById(target);
+    if (!targetEntry) return;
     rechecking = true;
     try {
-      await withBackendTarget(backend, () => GetProviderStatuses());
+      const list = await withBackendTarget(target, () => GetProviderStatuses());
+      if (backendById(target) === targetEntry) {
+        applyProviderStatusesSnapshot(list, target);
+      }
     } catch (err) {
       console.error('Failed to recheck provider status:', err);
     } finally {

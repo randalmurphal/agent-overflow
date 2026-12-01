@@ -17,6 +17,8 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { hasComputerSettings } from './settings.svelte';
+import { trackersOn } from './trackers.svelte';
 import {
   attachTrackerBoard,
   holdTrackerBoardPlan,
@@ -558,13 +560,17 @@ export interface BoardSelectionOptions {
 }
 
 /** Where a tracker's computer stands for a pane: `waiting` until the page
- * knows its grants, `gone` when it is not attached or refuses tracker:read
- * (it can never answer), else `ready`. Reactive. */
+ * knows its grants and settings, `gone` when it is not attached, refuses
+ * tracker:read, or has issue trackers turned off (it can never answer),
+ * else `ready`. Reactive. */
 export function trackerComputer(backend: string): 'waiting' | 'gone' | 'ready' {
   if (!pageGrantsKnownTracked()) return 'waiting';
   if (!getAttachedBackends().some((entry) => entry.id === backend)) return 'gone';
   const grant = scopeGrant('tracker:read', backend);
-  return grant === 'granted' ? 'ready' : grant === 'refused' ? 'gone' : 'waiting';
+  if (grant === 'refused') return 'gone';
+  if (grant !== 'granted') return 'waiting';
+  if (scopeGrant('settings:read', backend) !== 'refused' && !hasComputerSettings(backend)) return 'waiting';
+  return trackersOn(backend) ? 'ready' : 'gone';
 }
 
 /** Where a ticket trail keeps the ticket it shows and the tickets Back

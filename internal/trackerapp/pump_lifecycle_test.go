@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -216,6 +217,27 @@ func TestConnectionChangesEndSubscriptions(t *testing.T) {
 		}
 		if _, err := m.svc.SubscribeTicket(m.conn.ID, "10001", true, untied); !errors.Is(err, ErrDisabled) {
 			t.Fatalf("a ticket of a connection turned off: %v", err)
+		}
+	})
+	t.Run("subscribe and provider refused when feature is off under opMu", func(t *testing.T) {
+		t.Parallel()
+		m := newMirrorFixture(t)
+		var featureOn atomic.Bool
+		featureOn.Store(true)
+		m.svc.enabled = featureOn.Load
+		featureOn.Store(false)
+		m.svc.SyncEnabled()
+		if _, err := m.svc.SubscribeBoard(m.project(), m.scope(), nil, true, untied); !errors.Is(err, ErrDisabled) {
+			t.Fatalf("SubscribeBoard while feature off = %v, want ErrDisabled", err)
+		}
+		if _, err := m.svc.SubscribeTicket(m.conn.ID, "10001", true, untied); !errors.Is(err, ErrDisabled) {
+			t.Fatalf("SubscribeTicket while feature off = %v, want ErrDisabled", err)
+		}
+		if _, err := m.svc.Provider(t.Context(), m.conn.ID); !errors.Is(err, ErrDisabled) {
+			t.Fatalf("Provider while feature off = %v, want ErrDisabled", err)
+		}
+		if _, err := m.svc.Verify(t.Context(), m.conn.ID); !errors.Is(err, ErrDisabled) {
+			t.Fatalf("Verify while feature off = %v, want ErrDisabled", err)
 		}
 	})
 }

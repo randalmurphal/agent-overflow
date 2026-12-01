@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -66,29 +67,34 @@ func (a *App) providerDiscoveryService() *providerdiscoveryapp.Service {
 				return a.ensureProviderAccountManager().CheckAgyTransferAccount(ctx, binary)
 			},
 			RememberClaudeCatalog: a.rememberClaudeCatalog,
-			ProbeAgyModels: func(ctx context.Context, binary string) ([]provider.ModelInfo, error) {
-				// One decision for both: a warm server on this home, or a
-				// temporary one started on it.
-				home, err := a.ensureProviderAccountManager().AgyCanonicalHome(ctx)
-				if err != nil {
-					return nil, err
-				}
-				if conn, release := a.borrowAgyConnForCurrentAccount(binary, home); conn != nil {
-					defer release()
-					return agy.ProbeCatalogOnConn(ctx, conn, providerProbeWorkDir())
-				}
-				return agy.ProbeCatalog(
-					ctx,
-					binary,
-					providerProbeWorkDir(),
-					home.Source(),
-					a.ensureProviderAccountManager().ProbeEnv(string(provider.Agy), nil),
-					a.groupReaper("agy model catalog"),
-				)
-			},
+			ProbeAgyModels:        a.probeAgyModels,
 		}, caches)
 	})
 	return a.providerDiscovery
+}
+
+func (a *App) probeAgyModels(ctx context.Context, binary string) ([]provider.ModelInfo, error) {
+	if binary == "" || a.resolveLookPath()(binary) != nil {
+		return nil, fmt.Errorf("agy binary not found: %s", binary)
+	}
+	// One decision for both: a warm server on this home, or a
+	// temporary one started on it.
+	home, err := a.ensureProviderAccountManager().AgyCanonicalHome(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if conn, release := a.borrowAgyConnForCurrentAccount(binary, home); conn != nil {
+		defer release()
+		return agy.ProbeCatalogOnConn(ctx, conn, providerProbeWorkDir())
+	}
+	return agy.ProbeCatalog(
+		ctx,
+		binary,
+		providerProbeWorkDir(),
+		home.Source(),
+		a.ensureProviderAccountManager().ProbeEnv(string(provider.Agy), nil),
+		a.groupReaper("agy model catalog"),
+	)
 }
 
 func (a *App) providerLifecycleService() *providerlifecycleapp.Service {

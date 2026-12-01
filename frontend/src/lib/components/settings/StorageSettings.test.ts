@@ -46,11 +46,18 @@ describe('<StorageSettings> — Retention', () => {
     expect(input.value).toBe('30');
   });
 
-  it('says assistants are never cleaned up and that Claude sessions started here keep their files at least as long', async () => {
-    const { getByTestId } = render(StorageSettings);
-    const text = getByTestId('settings-retention').textContent ?? '';
-    expect(text).toContain('Assistants and their past threads are never cleaned up.');
-    expect(text).toContain('Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.');
+  it('mentions assistants only when assistants are enabled, and always mentions Claude transcript retention', async () => {
+    const off = render(StorageSettings);
+    const offText = off.getByTestId('settings-retention').textContent ?? '';
+    expect(offText).not.toContain('Assistants and their past threads are never cleaned up.');
+    expect(offText).toContain('Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.');
+    off.unmount();
+
+    await seed({ assistantsEnabled: true });
+    const on = render(StorageSettings);
+    const onText = on.getByTestId('settings-retention').textContent ?? '';
+    expect(onText).toContain('Assistants and their past threads are never cleaned up.');
+    expect(onText).toContain('Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.');
   });
 
   it('renders the retention input inert, saying why, off the host without a passkey', async () => {

@@ -237,10 +237,14 @@ func (p *boardPump) toldLocked() SyncView {
 	return v
 }
 
-// subscribableLocked is connection id's row, refusing a subscribe when it
-// is turned off, removed or a Tempo connection. A connection a tick holds is
-// on: any change to it drops the hold. The caller holds opMu.
+// subscribableLocked is connection id's row, refusing a subscribe when
+// issue trackers are turned off, or when the connection is turned off,
+// removed or a Tempo connection. A connection a tick holds is on: any
+// change to it drops the hold. The caller holds opMu.
 func (s *Service) subscribableLocked(id string) (store.TrackerConnection, error) {
+	if !s.isEnabled() {
+		return store.TrackerConnection{}, ErrDisabled
+	}
 	if h := s.heldLocked(id); h != nil {
 		return h.row, nil
 	}

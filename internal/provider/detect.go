@@ -34,6 +34,7 @@ type ProviderStatus struct {
 	WrapperPath string `json:"wrapperPath,omitempty"`
 	Status      string `json:"status"`
 	Message     string `json:"message,omitempty"`
+	ActionURL   string `json:"actionUrl,omitempty"`
 }
 
 // DetectProvider checks whether a provider binary exists on PATH (or at the

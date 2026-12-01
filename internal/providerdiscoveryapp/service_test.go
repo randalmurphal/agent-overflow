@@ -273,7 +273,7 @@ func TestProviderStatusesEmitsOnlyFailures(t *testing.T) {
 			}
 			status := "ready"
 			if name == string(provider.Codex) {
-				status = "missing"
+				status = "not_found"
 			}
 			return provider.ProviderStatus{Provider: name, Status: status}
 		},
@@ -283,6 +283,19 @@ func TestProviderStatusesEmitsOnlyFailures(t *testing.T) {
 	statuses := service.ProviderStatuses()
 	if len(statuses) != len(provider.StandaloneProviders()) || len(emitted) != 1 || emitted[0].Provider != string(provider.Codex) {
 		t.Fatalf("statuses = %+v, emitted = %+v", statuses, emitted)
+	}
+	wantCodexURL := providerstatus.ActionURL(string(provider.Codex), "not_found")
+	if wantCodexURL == "" {
+		t.Fatal("providerstatus.ActionURL(codex, not_found) is empty")
+	}
+	for _, st := range statuses {
+		if st.Provider == string(provider.Codex) {
+			if st.ActionURL != wantCodexURL {
+				t.Fatalf("codex ActionURL = %q, want %q", st.ActionURL, wantCodexURL)
+			}
+		} else if st.ActionURL != "" {
+			t.Fatalf("%s ready status unexpectedly populated ActionURL = %q", st.Provider, st.ActionURL)
+		}
 	}
 }
 
