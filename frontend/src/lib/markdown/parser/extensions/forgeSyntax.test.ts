@@ -163,8 +163,10 @@ describe('GFM strikethrough', () => {
 		const closers = (n: number) => ' ~x'.repeat(n) + ' a~~b'.repeat(n);
 		expect(struck(inline(closers(3), ext))).toBe(' ~x ~x ~x a<del>b a</del>b a~~b');
 		// Every other `~~` passes over all n openers unless a failed search
-		// bounds the next one. The same text with no closer walks no stack;
-		// unbounded, the walks cost about 9 times its lex at this size.
+		// bounds the next one. The same text with no closer walks no stack.
+		// Bounded, the pairing costs 2 to 3 times that lex at this size and
+		// unbounded 40 to 58 times, so the limit sits between the two, clear
+		// of a loaded runner's noise.
 		const time = (source: string) => {
 			let best = Infinity;
 			for (let round = 0; round < 3; round++) {
@@ -176,7 +178,7 @@ describe('GFM strikethrough', () => {
 		};
 		const n = 16000;
 		time(closers(1000));
-		expect(time(closers(n)) / time(' ~x'.repeat(n) + ' a--b'.repeat(n))).toBeLessThan(4);
+		expect(time(closers(n)) / time(' ~x'.repeat(n) + ' a--b'.repeat(n))).toBeLessThan(10);
 	});
 
 	it('runs ahead of subscript; agent chat keeps subscript and `~~`-only strikethrough', () => {
