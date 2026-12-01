@@ -48,7 +48,6 @@ export const SETTINGS_DEFAULTS = {
   claudeEnabled: true,
   codexEnabled: true,
   agyEnabled: true,
-  agyAllowAgentDelegation: false,
   claudeTuiEnabled: false,
   claudeHiddenModels: [],
   codexHiddenModels: [],

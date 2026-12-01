@@ -373,9 +373,6 @@ func (t threadToolsApp) forkSpawnOptions(ctx context.Context, origin threadReque
 	if err != nil {
 		return CreateThreadOptions{}, err
 	}
-	if err := t.app.refuseProviderAgentDelegation(source.Provider, "Use thread_show to read its transcript, or spawn a fresh thread on another provider."); err != nil {
-		return CreateThreadOptions{}, err
-	}
 	if !origin.foreign {
 		caller, err := t.localThread(origin.caller.ThreadID)
 		if err != nil {
@@ -441,18 +438,11 @@ func (t threadToolsApp) forkSpawnOptions(ctx context.Context, origin threadReque
 // spawn's only resolution and only refusal; the caller resolves first only
 // for a paired computer that predates families (checkSpawnChoice).
 func (t threadToolsApp) applySpawnModel(ctx context.Context, opts *CreateThreadOptions, call threadtools.SpawnCall) error {
-	spawner := threadtools.SpawnDefaults{Provider: opts.Provider, Model: opts.Model, Effort: opts.ReasoningEffort}
-	targetProvider := call.Provider
-	if targetProvider == "" {
-		targetProvider = spawner.Provider
-	}
-	if err := t.app.refuseProviderAgentDelegation(targetProvider, "Choose another provider such as Claude or Codex, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
-		return err
-	}
 	catalog, err := t.Catalog(ctx, threadtools.CatalogQuery{What: threadtools.OptionsModels})
 	if err != nil {
 		return err
 	}
+	spawner := threadtools.SpawnDefaults{Provider: opts.Provider, Model: opts.Model, Effort: opts.ReasoningEffort}
 	resolved, err := threadtools.ResolveSpawn(spawner, threadtools.CallChoice(call, nil, spawner), catalog.Providers, "this computer")
 	if err != nil {
 		return threadtools.RefuseSpawnChoice(call.Profile, err)

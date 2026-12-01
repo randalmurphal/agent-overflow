@@ -18,7 +18,6 @@
   import {
     asProviderID,
     getProviderDefinition,
-    providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
   } from '../../providers/catalog';
@@ -105,15 +104,13 @@
       const defaultUsable = defaultProvider !== null &&
         computerHasSetting(getProviderDefinition(defaultProvider).settings.enabledKey, target) &&
         providerIsEnabled(targetSettings, defaultProvider) &&
-        providerBinaryInstalled(defaultProvider, target) &&
-        providerAllowedForAgentDelegation(targetSettings, defaultProvider);
+        providerBinaryInstalled(defaultProvider, target);
       if (provider === '' && !defaultUsable) {
         const fallback = PROVIDER_MODEL_MENU_ORDER.find(
           (id) =>
             computerHasSetting(getProviderDefinition(id).settings.enabledKey, target) &&
             providerIsEnabled(targetSettings, id) &&
-            providerBinaryInstalled(id, target) &&
-            providerAllowedForAgentDelegation(targetSettings, id),
+            providerBinaryInstalled(id, target),
         );
         if (fallback) {
           void readDefaults(fallback);

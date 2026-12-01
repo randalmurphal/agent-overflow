@@ -98,15 +98,8 @@ func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtool
 		Mode:        thread.Mode,
 		RuntimeMode: thread.RuntimeMode,
 	}
-	shape.SchedulingOff = !a.providerAllowedForAgentDelegation(thread.Provider)
 	shape.MaxWaitSeconds = provider.CapabilitiesForProvider(thread.Provider).EffectiveMaxMCPWaitSeconds(threadtools.MaxWaitSeconds)
 	shape.Spawn = a.spawnShape(threadID, place, shape.Defaults)
-	if !a.providerAllowedForAgentDelegation(thread.Provider) {
-		// Do not advertise a disallowed provider as the default spawn target.
-		shape.Defaults.Provider = ""
-		shape.Defaults.Model = ""
-		shape.Defaults.Effort = ""
-	}
 	return shape
 }
 

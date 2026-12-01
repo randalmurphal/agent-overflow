@@ -54,12 +54,9 @@
   import SettingsHeader from './SettingsHeader.svelte';
   import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import { applyProviderStatusesSnapshot } from '../../stores/providerStatus.svelte';
-  import {
-    computerHasSetting,
-  } from '../../stores/settings.svelte';
+  import { computerHasSetting } from '../../stores/settings.svelte';
   import {
     providerFieldId,
-    settingsFieldHint,
     type SettingsFieldId,
     type SettingsProvider,
   } from './fields';
@@ -281,22 +278,6 @@
           onToggle={(value) => updateSetting(definition.settings.enabledKey, value)}
         />
       </SettingsField>
-
-      {#if provider === 'agy' && computerHasSetting('agyAllowAgentDelegation', backend)}
-        <SettingsField
-          id="agy.allow-agent-delegation"
-          label="Allow agent delegation and automation"
-          hint={settingsFieldHint('agy.allow-agent-delegation', backend)}
-        >
-          <ToggleSwitch
-            checked={settings.agyAllowAgentDelegation}
-            disabled={!hostWritable}
-            title={hostReason}
-            ariaLabel="Allow Antigravity agent delegation and automation"
-            onToggle={(value) => updateSetting('agyAllowAgentDelegation', value)}
-          />
-        </SettingsField>
-      {/if}
 
       <!--
         Providers spawned through this one's binary (today: Claude TUI)

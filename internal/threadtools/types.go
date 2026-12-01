@@ -31,10 +31,6 @@ type Shape struct {
 	// session has no tool, parameter or sentence of the guide that is about
 	// assistants (docs/specs/standing-agents.md, "Turning assistants off").
 	AssistantsOff bool
-	// SchedulingOff omits unattended scheduling tools (thread_remind,
-	// thread_loop, thread_watch) and their guide prose for providers that are
-	// not permitted to run scheduled wakes or reminders.
-	SchedulingOff bool
 	// MaxWaitSeconds caps wait_seconds advertised in schemas and instructions
 	// when the calling session's provider enforces a shorter MCP call timeout
 	// than MaxWaitSeconds. Zero uses MaxWaitSeconds.

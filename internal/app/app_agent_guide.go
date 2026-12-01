@@ -47,24 +47,14 @@ const (
 	agentGuideToolsClosing = " Load a server's tools when the task calls for them."
 )
 
-const agentGuideThreadToolsNoSchedule = "`" + threadMCPName + "` reads, starts, messages and asks other conversations, and flags the user (`thread_attention`)."
-
 // agentGuideText renders the guide for a session whose effective tool
 // servers are the names in `on`. With none on, the tools paragraph is
 // omitted rather than left as an empty heading.
 func agentGuideText(on map[string]bool) string {
-	return agentGuideTextWithOptions(on, false)
-}
-
-func agentGuideTextWithOptions(on map[string]bool, schedulingOff bool) string {
 	sentences := make([]string, 0, len(agentGuideServers))
 	for _, server := range agentGuideServers {
 		if on[server.name] {
-			sentence := server.sentence
-			if schedulingOff && server.name == threadMCPName {
-				sentence = agentGuideThreadToolsNoSchedule
-			}
-			sentences = append(sentences, sentence)
+			sentences = append(sentences, server.sentence)
 		}
 	}
 	if len(sentences) == 0 {
@@ -116,7 +106,7 @@ func (a *App) agentGuideFor(thread store.Thread, registered map[string]any) (str
 	if thread.Mode == threadmode.ModeWorkflow {
 		return "", nil
 	}
-	return agentGuideTextWithOptions(a.agentGuideServersOn(thread.ID, registered), !a.providerAllowedForAgentDelegation(thread.Provider)), nil
+	return agentGuideText(a.agentGuideServersOn(thread.ID, registered)), nil
 }
 
 // sessionPrompts is what one session appends to its provider's system
