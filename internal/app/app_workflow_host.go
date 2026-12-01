@@ -115,7 +115,7 @@ func (h workflowHostAdapter) RecordEnvelopeMemory(key engine.RunKey, drafts []me
 	h.app.recordEnvelopeMemory(key, drafts)
 }
 
-func (h workflowHostAdapter) Emit(name eventchan.Channel, data any) { h.app.emit(name, data) }
+func (h workflowHostAdapter) Emit(evt eventchan.Event) { h.app.emit(evt) }
 
 func (h workflowHostAdapter) RequireWorkflowEngine() (*engine.Engine, error) {
 	return h.app.requireWorkflowEngine()

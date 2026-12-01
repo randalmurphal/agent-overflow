@@ -16,7 +16,6 @@ import (
 
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -224,7 +223,7 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 		return ThreadTransferIntent{}, err
 	}
 	a.transfers.wake(row.ID)
-	a.emit(eventchan.ThreadTransfer, row)
+	a.emit(threadTransferChannel.With(row))
 	return a.transferIntent(row, details), nil
 }
 
@@ -343,7 +342,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 	if err != nil {
 		return transferclient.Offer{}, err
 	}
-	a.emit(eventchan.ThreadTransfer, row)
+	a.emit(threadTransferChannel.With(row))
 	return a.makeTransferOffer(row, grant)
 }
 
@@ -399,7 +398,7 @@ func (a *App) BindThreadTransferDestination(ctx context.Context, threadID string
 	row, err = a.store.BindThreadTransferPeer(row.ID, encoded)
 	if err == nil {
 		a.transfers.wake(row.ID)
-		a.emit(eventchan.ThreadTransfer, row)
+		a.emit(threadTransferChannel.With(row))
 	}
 	return row, err
 }
@@ -472,7 +471,7 @@ func (a *App) DiscardUnpreparedThreadTransfer(ctx context.Context, operationID s
 	if err != nil {
 		return err
 	}
-	a.emit(eventchan.ThreadTransfer, row)
+	a.emit(threadTransferChannel.With(row))
 	return nil
 }
 
@@ -502,7 +501,7 @@ func (a *App) CancelThreadTransfer(threadID, operationID string) error {
 		return err
 	}
 	a.transfers.wake(operationID)
-	a.emit(eventchan.ThreadTransfer, row)
+	a.emit(threadTransferChannel.With(row))
 	return nil
 }
 

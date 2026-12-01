@@ -267,9 +267,9 @@ func (h *fakeHost) RecordEnvelopeMemory(key engine.RunKey, drafts []memory.Draft
 	}
 }
 
-func (h *fakeHost) Emit(name eventchan.Channel, data any) {
+func (h *fakeHost) Emit(evt eventchan.Event) {
 	if h.emit != nil {
-		h.emit(name, data)
+		h.emit(evt.Name(), evt.Data())
 	}
 }
 

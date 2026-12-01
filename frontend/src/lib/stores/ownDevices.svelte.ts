@@ -63,7 +63,7 @@ export function installOwnDeviceSync(): () => void {
     const attempted = new Set<string>();
     try {
       const groups: { watch: Watch; current: () => boolean; group: Awaited<ReturnType<typeof ListOwnDevices>> }[] = [];
-      for (const watch of [...watches.values()]) {
+      for (const watch of Array.from(watches.values())) {
         if (!current(watch) || !hasOwnDeviceSession(watch.entry.id)) continue;
         const sponsorSession = pairedSessionId(watch.entry.id);
         const sponsorCurrent = () => current(watch) && pairedSessionId(watch.entry.id) === sponsorSession;
@@ -79,7 +79,7 @@ export function installOwnDeviceSync(): () => void {
       const available = groups.filter((sponsor) => sponsor.current());
       rememberOwnDeviceMemberships(available.flatMap(({ group }) => group.members));
       let policy = ownDeviceConnectionPolicy();
-      for (const entry of [...attachedBackends()]) {
+      for (const entry of Array.from(attachedBackends())) {
         if (policy.removed(entry.backendId)) retireOwnDeviceBackend(entry.id);
       }
       // A phone may be the device joining two existing groups. Let an
@@ -106,7 +106,7 @@ export function installOwnDeviceSync(): () => void {
       }
       rememberOwnDeviceMemberships(available.filter((sponsor) => sponsor.current()).flatMap(({ group }) => group.members));
       policy = ownDeviceConnectionPolicy();
-      for (const entry of [...attachedBackends()]) {
+      for (const entry of Array.from(attachedBackends())) {
         if (policy.removed(entry.backendId)) retireOwnDeviceBackend(entry.id);
       }
       // When the phone joins two computers that have never reached each
@@ -186,11 +186,14 @@ export function installOwnDeviceSync(): () => void {
 
   const stopBackends = onBackendsChanged(watchBackends);
   const stopEvents = wailsEventOn('own-devices:changed', schedule);
+  const stopGaps = wailsEventOn('transport:gap', (gap) => {
+    if (gap.channel === 'own-devices:changed') schedule();
+  });
   watchBackends();
   return () => {
     stopped = true;
     clearTimeout(retry);
-    stopBackends(); stopEvents();
+    stopBackends(); stopEvents(); stopGaps();
     for (const watch of watches.values()) watch.stop();
     watches.clear();
     waiting = [];

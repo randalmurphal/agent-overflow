@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -415,7 +414,7 @@ func (a *App) dismissRestingAsyncQuestions(threadID string) error {
 		return err
 	}
 	if dismissed > 0 {
-		a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+		a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	}
 	return nil
 }
@@ -463,7 +462,7 @@ func (a *App) returnWorkerAnswer(threadID, sendID string, byPerson bool) error {
 		return err
 	}
 	if len(reopened) > 0 {
-		a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+		a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	}
 	return nil
 }

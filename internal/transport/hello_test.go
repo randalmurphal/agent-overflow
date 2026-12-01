@@ -223,6 +223,7 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 		"pr-suggestions-reactions.v1",
 		"git-tags.v1",
 		"activity-runs.members-on-sight.v1",
+		"gap-omits-data.v1",
 	}
 	assertCapabilities(t, serverCapabilities, want)
 	assertCapabilities(t, serverCapabilitiesWithBrowser, append(append([]string{}, want...), "browser"))

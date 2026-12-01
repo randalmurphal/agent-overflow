@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -152,9 +151,9 @@ func (f *requestFixture) oweReports(t *testing.T, threads []string, count int) (
 		if err := f.app.store.UpdateWorkItemState(item.ID, string(engine.StateCancelled), string(engine.ReasonInterrupted), time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
-		service.HandleEngineEvent(eventchan.WorkflowItemState, engine.StateEvent{
+		service.HandleEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 			ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateCancelled,
-		}, f.app.emit)
+		}), f.app.emit)
 		items[i] = item.ID
 	}
 	for _, id := range threads {

@@ -352,9 +352,21 @@ func (a *Service) readThreadCost(parent context.Context, threadID, sessionToken 
 	// bump fired before this read returned, so the chip would show the
 	// rate-table figure until the next turn. This second, narrower nudge is
 	// what makes the provider figure appear on the turn it describes.
-	a.emit(eventchan.UsageThreadCost, map[string]any{"threadId": threadID})
+	a.emit(UsageThreadCostChannel.With(UsageThreadCostEvent{ThreadID: threadID}))
 	return true
 }
+
+// UsageThreadCostEvent announces an updated provider-reported thread cost
+// (eventchan.UsageThreadCost).
+type UsageThreadCostEvent struct {
+	ThreadID string `json:"threadId"`
+}
+
+// UsageThreadCostChannel publishes UsageThreadCostEvent frames.
+const UsageThreadCostChannel = eventchan.Typed[UsageThreadCostEvent](eventchan.UsageThreadCost)
+
+// EventThreadID reports the event's thread id without reflection.
+func (e UsageThreadCostEvent) EventThreadID() string { return e.ThreadID }
 
 // OverlayProviderThreadCost replaces exactly one ungrouped lifetime-thread
 // bucket with Codex's cumulative estimate when the stored provider-thread

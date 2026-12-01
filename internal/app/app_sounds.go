@@ -82,7 +82,7 @@ func (a *App) PutSoundFile(id string, wavBase64 string) error {
 	// The watcher's event for this write is suppressed, so the listing
 	// change has to be announced here or the OTHER screens attached to this
 	// backend would keep showing the old library.
-	a.emit(eventchan.SoundChanged, nil)
+	a.emit(eventchan.SoundChangedSignal.Event())
 	return nil
 }
 
@@ -109,7 +109,7 @@ func (a *App) DeleteSoundFile(id string) error {
 	if err := service.Delete(id); err != nil {
 		return err
 	}
-	a.emit(eventchan.SoundChanged, nil)
+	a.emit(eventchan.SoundChangedSignal.Event())
 	return nil
 }
 
@@ -119,7 +119,7 @@ func (a *App) DeleteSoundFile(id string) error {
 // it (the built-in cues ship with the frontend).
 func (a *App) startSoundWatcher(dir string) {
 	watcher, err := assetwatch.NewSoundWatcher(dir, func() {
-		a.emit(eventchan.SoundChanged, nil)
+		a.emit(eventchan.SoundChangedSignal.Event())
 	})
 	if err != nil {
 		log.Printf("sound watcher unavailable: %v", err)

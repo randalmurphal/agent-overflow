@@ -32,6 +32,10 @@ import {
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { adoptDiffSpanOwner } from '../utils/diffSpanCache.svelte';
 import { draftPlaceholderId } from './draftPlaceholderId';
+import {
+  cancelDraftDefaultsSeed,
+  pendingDraftDefaultsForMaterialize,
+} from './newThreadDefaults';
 import { errString } from '../utils/errors';
 import { sameNormalizedPath } from '../utils/path';
 import { seedContextWindow } from './threadContextWindow';
@@ -162,11 +166,16 @@ export function createThreadDraftPlaceholder(
 ) {
   const { paneId } = options;
   let draftPlaceholder: DraftThreadPlaceholder | null = $state.raw(null);
-  // materializingThreadPromise coalesces concurrent ensureMaterializedThread
-  // callers — composer input, paste/upload, send, toolbar pickers — into a
-  // single CreateThread call. Cleared in `finally` so a subsequent
-  // placeholder can materialize on its own.
-  let materializingThreadPromise: Promise<string | null> | null = null;
+  // Set once applyDraftPlaceholderWorkspace updates the branch explicitly
+  // (e.g., an in-place branch checkout or worktree pick) so a late
+  // GetThreadDefaults or defaults event for the same workspace path cannot
+  // revert the placeholder back to an older branch.
+  let explicitWorkspaceBranch = false;
+  // materializingThread coalesces concurrent ensureMaterializedThread callers
+  // for the SAME placeholder id into a single CreateThread call. Keyed by
+  // placeholderId so replacing a draft while a prior materialization is still
+  // waiting on recovery never hands the prior draft's promise to its successor.
+  let materializingThread: { placeholderId: string; token: object; promise: Promise<string | null> } | null = null;
   const invalidatedDraftTerminalIds = createBoundedStringSet(MAX_INVALIDATED_DRAFT_TERMINAL_IDS);
 
   function setDraftPlaceholderMode(mode: DraftPlaceholderMode): boolean {
@@ -195,6 +204,7 @@ export function createThreadDraftPlaceholder(
     // worktree, and the workspace pick owns the branch there.
     const sameWorkspace = Boolean(defaults.workspacePath)
       && sameNormalizedPath(defaults.workspacePath!, thread.workspacePath);
+    const adoptBranch = !explicitWorkspaceBranch && sameWorkspace;
     const next: Thread = {
       ...thread,
       provider,
@@ -207,7 +217,7 @@ export function createThreadDraftPlaceholder(
       autoCompactExtendedPercent: defaults.autoCompactExtendedPercent ?? thread.autoCompactExtendedPercent,
       runtimeMode: (defaults.runtimeMode ??
         thread.runtimeMode) as Thread['runtimeMode'],
-      branch: sameWorkspace ? (defaults.branch ?? thread.branch) : thread.branch,
+      branch: adoptBranch ? (defaults.branch ?? thread.branch) : thread.branch,
       updatedAt: Date.now(),
     };
     options.setThread(next);
@@ -227,6 +237,9 @@ export function createThreadDraftPlaceholder(
     if (!workspacePath) return false;
     if (!sameNormalizedPath(workspacePath, thread.workspacePath)) {
       options.switchLoad().closeDraftPlaceholderTerminals(draftPlaceholder.id);
+    }
+    if (workspace.branch !== undefined) {
+      explicitWorkspaceBranch = true;
     }
     options.setThread({
       ...thread,
@@ -256,6 +269,7 @@ export function createThreadDraftPlaceholder(
     };
     migrateWorktreeIntent(current.id, placeholder.id);
     draftPlaceholder = placeholder;
+    explicitWorkspaceBranch = false;
     // The settings carry over; what the removed row held goes with it.
     options.setThread(placeholderThread(placeholder, {
       provider: current.provider,
@@ -298,6 +312,7 @@ export function createThreadDraftPlaceholder(
       createdAt: now,
     };
     draftPlaceholder = placeholder;
+    explicitWorkspaceBranch = false;
     // Seed defaults mirror what CreateThread would have used. When the
     // caller couldn't fetch them (offline, race, etc.) we still render
     // a usable placeholder — the toolbar pickers fall back to their
@@ -309,12 +324,20 @@ export function createThreadDraftPlaceholder(
   async function materializeDraftPlaceholder(): Promise<Thread | null> {
     const placeholder = draftPlaceholder;
     if (!placeholder) return options.getThread();
+    const pending = pendingDraftDefaultsForMaterialize(placeholder.id, placeholder.projectId);
+    if (pending) {
+      await pending;
+      if (draftPlaceholder?.id !== placeholder.id) return null;
+    }
     return createDraftThread(placeholder.projectId, placeholder.mode, options.getThread());
   }
 
   function adoptMaterializedDraftThread(materializedThread: Thread): void {
     if (!draftPlaceholder) return;
+    const priorId = draftPlaceholder.id;
     draftPlaceholder = null;
+    explicitWorkspaceBranch = false;
+    cancelDraftDefaultsSeed(priorId);
     options.setThread(materializedThread);
     options.setContextWindow(seedContextWindow(materializedThread));
     options.bumpSwitchGeneration();
@@ -343,9 +366,12 @@ export function createThreadDraftPlaceholder(
     if (existingId) return existingId;
     const placeholder = draftPlaceholder;
     if (!placeholder) return null;
-    if (materializingThreadPromise) return materializingThreadPromise;
     const placeholderId = placeholder.id;
-    materializingThreadPromise = (async () => {
+    if (materializingThread?.placeholderId === placeholderId) {
+      return materializingThread.promise;
+    }
+    const token = {};
+    const run = (async () => {
       try {
         const mark = threadRowFrameMark();
         let created = await materializeDraftPlaceholder();
@@ -393,10 +419,13 @@ export function createThreadDraftPlaceholder(
         options.setGeneralError(`Failed to create thread: ${errString(err)}`, err);
         return null;
       } finally {
-        materializingThreadPromise = null;
+        if (materializingThread?.token === token) {
+          materializingThread = null;
+        }
       }
     })();
-    return materializingThreadPromise;
+    materializingThread = { placeholderId, token, promise: run };
+    return run;
   }
 
   function canAdoptOpenedTerminal(
@@ -452,7 +481,11 @@ export function createThreadDraftPlaceholder(
     },
     /** Drop the placeholder without touching intents (the pane's `clear()`). */
     reset(): void {
+      const priorId = draftPlaceholder?.id;
       draftPlaceholder = null;
+      explicitWorkspaceBranch = false;
+      materializingThread = null;
+      if (priorId) cancelDraftDefaultsSeed(priorId);
     },
     setDraftPlaceholderMode,
     applyDraftPlaceholderDefaults,

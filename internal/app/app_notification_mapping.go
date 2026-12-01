@@ -75,7 +75,8 @@ const notificationDrainTimeout = 2 * time.Second
 // The channel switch comes first and returns for everything else, which is
 // almost every call: the hot channels (`provider:item_event`, the streaming
 // deltas) fail it on length alone.
-func (a *App) tapNotification(name eventchan.Channel, data any) {
+func (a *App) tapNotification(evt eventchan.Event) {
+	name, data := evt.Name(), evt.Data()
 	switch name {
 	case eventchan.ProviderTurnCompleted:
 		event, ok := data.(triage.TurnCompletedEvent)

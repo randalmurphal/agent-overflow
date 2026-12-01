@@ -26,13 +26,13 @@ import (
 // Textual, the same shape as TestFrontendScopeVocabularyMatches: the
 // literal is a flat list of quoted strings by construction.
 func TestFrontendEntityFilteredChannelsMatch(t *testing.T) {
-	const modulePath = "../../frontend/src/lib/transport/entityFilteredChannels.ts"
+	const modulePath = "../../frontend/src/lib/generated/eventContracts.ts"
 	source, err := os.ReadFile(modulePath)
 	if err != nil {
 		t.Fatalf("read %s: %v", modulePath, err)
 	}
 	declared := frontendStringList(t, string(source),
-		"export const ENTITY_FILTERED_CHANNELS: readonly string[] = [")
+		"export const ENTITY_FILTERED_CHANNELS: readonly EventChannel[] = [")
 
 	want := EntityFilteredChannels()
 	if len(declared) != len(want) {

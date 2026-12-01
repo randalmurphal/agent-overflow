@@ -90,7 +90,7 @@ export function groupConsecutiveReads(nodes: TimelineNode[]): TimelineNode[] {
     let j = i + 1;
     while (j < nodes.length && isReadLeaf(nodes[j])) j += 1;
     const runLength = j - i;
-    const members: Item[] = new Array(runLength);
+    const members: Item[] = Array<Item>(runLength);
     for (let k = 0; k < runLength; k += 1) {
       members[k] = (nodes[i + k] as TimelineLeaf).item;
     }

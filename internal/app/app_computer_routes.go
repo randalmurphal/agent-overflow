@@ -173,7 +173,7 @@ func (a *App) publishComputerRoutes() publishedNetwork {
 		_ = a.closeComputerPairingWindow(retired.id, pairbootstrap.EndedNetworkChanged)
 	}
 	if routesChanged {
-		a.emit(eventchan.ComputerRoutesChanged, struct{}{})
+		a.emit(eventchan.ComputerRoutesChangedSignal.Event())
 		// The own-device reconciler runs on demand, not on a timer: a peer
 		// that was unreachable from the old addresses may be reachable now.
 		if a.backends != nil {

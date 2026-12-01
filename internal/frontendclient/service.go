@@ -6,6 +6,7 @@ import (
 	"log"
 	"sync"
 
+	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/assetwatch"
 	"agent-overflow/internal/attachedbackends"
@@ -81,15 +82,15 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	if err := s.sound.EnsureBoot(); err != nil {
 		log.Printf("frontend client: sound files: %v", err)
 	}
-	s.themeWatch, err = assetwatch.NewThemeWatcher(s.theme.Dir(), func() { s.emit(eventchan.ThemeChanged, nil) })
+	s.themeWatch, err = assetwatch.NewThemeWatcher(s.theme.Dir(), func() { s.emit(eventchan.ThemeChangedSignal.Event()) })
 	if err != nil {
 		log.Printf("frontend client: theme watcher: %v", err)
 	}
-	s.spinnerWatch, err = assetwatch.NewSpinnerWatcher(s.spinner.Dir(), func() { s.emit(eventchan.SpinnerChanged, nil) })
+	s.spinnerWatch, err = assetwatch.NewSpinnerWatcher(s.spinner.Dir(), func() { s.emit(eventchan.SpinnerChangedSignal.Event()) })
 	if err != nil {
 		log.Printf("frontend client: spinner watcher: %v", err)
 	}
-	s.soundWatch, err = assetwatch.NewSoundWatcher(s.sound.Dir(), func() { s.emit(eventchan.SoundChanged, nil) })
+	s.soundWatch, err = assetwatch.NewSoundWatcher(s.sound.Dir(), func() { s.emit(eventchan.SoundChangedSignal.Event()) })
 	if err != nil {
 		log.Printf("frontend client: sound watcher: %v", err)
 	}
@@ -107,7 +108,7 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	// One observer for every mutation of the set, the same shape the
 	// desktop with a backend emits (attachedbackends.SetChange).
 	computers.SetChanged(func(change attachedbackends.SetChange) {
-		s.emit(eventchan.BackendSetChanged, change)
+		s.emit(attachedbackends.SetChangedChannel.With(change))
 	})
 	if cfg.ConfigureUpdater != nil {
 		cfg.ConfigureUpdater(s.updater)
@@ -115,11 +116,11 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	return s, nil
 }
 
-func (s *service) emit(channel eventchan.Channel, value any) {
+func (s *service) emit(evt eventchan.Event) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	if _, err := s.bus.Emit(channel, value); err != nil {
+	if _, err := s.bus.EmitEvent(evt); err != nil {
 		log.Printf("frontend client: event: %v", err)
 	}
 }
@@ -163,18 +164,14 @@ func (s *service) AddBackend(link string) (attachedbackends.Attachment, error) {
 	}
 	s.jobs.Go(func() {
 		err := s.computers.Await(s.ctx, attachment.ID)
-		outcome := struct {
-			ID       string `json:"id"`
-			Attached bool   `json:"attached"`
-			Error    string `json:"error,omitempty"`
-		}{ID: attachment.ID, Attached: err == nil}
+		outcome := attachedbackends.AttachOutcome{ID: attachment.ID, Attached: err == nil}
 		if err != nil {
 			outcome.Error = err.Error()
 		}
 		if outcome.Attached {
 			s.computers.WakeOwnDevices()
 		}
-		s.emit(eventchan.BackendAttach, outcome)
+		s.emit(attachedbackends.AttachChannel.With(outcome))
 	})
 	return attachment, nil
 }
@@ -255,7 +252,7 @@ func (s *service) PutSoundFile(id string, wavBase64 string) error {
 	if err := s.sound.Put(id, wav); err != nil {
 		return err
 	}
-	s.emit(eventchan.SoundChanged, nil)
+	s.emit(eventchan.SoundChangedSignal.Event())
 	return nil
 }
 
@@ -269,7 +266,7 @@ func (s *service) DeleteSoundFile(id string) error {
 	if err := s.sound.Delete(id); err != nil {
 		return err
 	}
-	s.emit(eventchan.SoundChanged, nil)
+	s.emit(eventchan.SoundChangedSignal.Event())
 	return nil
 }
 
@@ -278,14 +275,14 @@ func (s *service) UpdateKeybindings(value []keybindings.Keybinding) error {
 	if err := s.keys.Update(value); err != nil {
 		return err
 	}
-	s.emit(eventchan.KeybindingsUpdated, nil)
+	s.emit(eventchan.KeybindingsUpdatedSignal.Event())
 	return nil
 }
 func (s *service) ResetKeybindings() error {
 	if err := s.keys.Reset(); err != nil {
 		return err
 	}
-	s.emit(eventchan.KeybindingsUpdated, nil)
+	s.emit(eventchan.KeybindingsUpdatedSignal.Event())
 	return nil
 }
 func (s *service) HighlightClassNames() []string  { return highlight.ClassNames() }
@@ -318,7 +315,7 @@ func (s *service) SetDeviceName(name string) error {
 
 func (s *service) deviceNameChanged(name string) {
 	s.computers.SyncDeviceName()
-	s.emit(eventchan.BackendNameChanged, map[string]string{"name": name})
+	s.emit(appidentity.BackendNameChangedChannel.With(appidentity.BackendNameChangedEvent{Name: name}))
 }
 
 func (s *service) DiscoverComputers(ctx context.Context) ([]attachedbackends.DiscoveredComputer, error) {

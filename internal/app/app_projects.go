@@ -352,6 +352,7 @@ func (a *App) DeleteProject(id string) (ProjectDeletionResult, error) {
 		}
 		return ProjectDeletionResult{}, err
 	}
+	a.forgetProjectNewThreadDefaults(id)
 	a.broadcastProjectDeleted(id)
 	// The same ID now belongs to another computer after a move. Returning its
 	// retired cache ID would make the frontend close that computer's live pane.

@@ -6,6 +6,8 @@ import {
   UpdateDiffReviewComment,
 } from './bindings';
 import { createDraftSourceCache } from './draftSourceCache.svelte';
+import { threadMachine } from './attachedBackends.svelte';
+import type { BackendKey } from '../transport/backendKey';
 import type {
   DiffReviewComment,
   DiffReviewCommentInput,
@@ -24,7 +26,13 @@ import type {
 // and trip Svelte's update-depth guard.
 const MAX_CACHED_DIFF_REVIEW_SOURCES = 16;
 const fetchSeqBySource = new Map<string, number>();
-const commentsBySource = createDraftSourceCache(MAX_CACHED_DIFF_REVIEW_SOURCES, (key) => fetchSeqBySource.delete(key));
+const sourceMetaByKey = new Map<string, { threadId: string; scope: DiffReviewScope; sourceKey: string }>();
+const holdCountByKey = new Map<string, number>();
+const inFlightByKey = new Map<string, number>();
+const commentsBySource = createDraftSourceCache(MAX_CACHED_DIFF_REVIEW_SOURCES, (key) => {
+  fetchSeqBySource.delete(key);
+  if (!holdCountByKey.has(key) && !inFlightByKey.has(key)) sourceMetaByKey.delete(key);
+});
 const activeSourceByThread = new SvelteMap<string, SourceDiffReview | null>();
 
 function cacheKey(threadId: string, scope: DiffReviewScope, sourceKey: string): string {
@@ -81,18 +89,56 @@ export async function refreshDiffReviewComments(
   const key = cacheKey(threadId, scope, sourceKey);
   const fetchSeq = (fetchSeqBySource.get(key) ?? 0) + 1;
   fetchSeqBySource.set(key, fetchSeq);
-  const comments = normalizeComments(await ListDiffReviewComments(threadId, scope, sourceKey));
-  if ((fetchSeqBySource.get(key) ?? 0) !== fetchSeq) {
-    return commentsBySource.get(key) ?? [];
+  // Register source metadata and track the in-flight read before awaiting so
+  // a review:comments-changed gap, live event, or last-hold release mid-fetch
+  // keeps metadata alive and fences out the stale initial reply.
+  sourceMetaByKey.set(key, { threadId, scope, sourceKey });
+  inFlightByKey.set(key, (inFlightByKey.get(key) ?? 0) + 1);
+  try {
+    const comments = normalizeComments(await ListDiffReviewComments(threadId, scope, sourceKey));
+    if ((fetchSeqBySource.get(key) ?? 0) !== fetchSeq) {
+      return commentsBySource.get(key) ?? [];
+    }
+    sourceMetaByKey.set(key, { threadId, scope, sourceKey });
+    commentsBySource.put(key, comments);
+    return comments;
+  } finally {
+    const remaining = (inFlightByKey.get(key) ?? 1) - 1;
+    if (remaining <= 0) {
+      inFlightByKey.delete(key);
+      if (!commentsBySource.has(key) && !holdCountByKey.has(key)) {
+        sourceMetaByKey.delete(key);
+        fetchSeqBySource.delete(key);
+      }
+    } else {
+      inFlightByKey.set(key, remaining);
+    }
   }
-  commentsBySource.put(key, comments);
-  return comments;
 }
 
 /** Keeps one set in the cache while a surface shows it (the review pane's
  * source, the composer's active one). Answers its release. */
 export function holdDiffReviewComments(threadId: string, scope: DiffReviewScope, sourceKey: string): () => void {
-  return commentsBySource.hold(cacheKey(threadId, scope, sourceKey));
+  const key = cacheKey(threadId, scope, sourceKey);
+  sourceMetaByKey.set(key, { threadId, scope, sourceKey });
+  holdCountByKey.set(key, (holdCountByKey.get(key) ?? 0) + 1);
+  const release = commentsBySource.hold(key);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    release();
+    const next = (holdCountByKey.get(key) ?? 1) - 1;
+    if (next <= 0) {
+      holdCountByKey.delete(key);
+      if (!commentsBySource.has(key) && !inFlightByKey.has(key)) {
+        sourceMetaByKey.delete(key);
+        fetchSeqBySource.delete(key);
+      }
+    } else {
+      holdCountByKey.set(key, next);
+    }
+  };
 }
 
 export async function createDiffReviewComment(
@@ -138,8 +184,24 @@ export async function resyncDiffReviewComments(
   sourceKey: string | null | undefined,
 ): Promise<void> {
   if (!threadId || !scope || !sourceKey) return;
-  if (!commentsBySource.has(cacheKey(threadId, scope, sourceKey))) return;
+  const key = cacheKey(threadId, scope, sourceKey);
+  if (!commentsBySource.has(key) && !sourceMetaByKey.has(key)) return;
   await refreshDiffReviewComments(threadId, scope, sourceKey);
+}
+
+/**
+ * Re-read every cached diff-review comment set belonging to `backend` after a
+ * `review:comments-changed` transport gap.
+ */
+export async function resyncHeldDiffReviewComments(backend: BackendKey): Promise<void> {
+  const targets = [...sourceMetaByKey.values()].filter(
+    (meta) => threadMachine(meta.threadId, null) === backend,
+  );
+  await Promise.all(targets.map((meta) =>
+    refreshDiffReviewComments(meta.threadId, meta.scope, meta.sourceKey).catch((err) => {
+      console.error('diffReviewComments: gap resync failed:', err);
+    }),
+  ));
 }
 
 export function replaceDiffReviewCommentsForTest(
@@ -148,11 +210,16 @@ export function replaceDiffReviewCommentsForTest(
   sourceKey: string,
   comments: readonly DiffReviewComment[],
 ): void {
-  commentsBySource.put(cacheKey(threadId, scope, sourceKey), normalizeComments(comments));
+  const key = cacheKey(threadId, scope, sourceKey);
+  sourceMetaByKey.set(key, { threadId, scope, sourceKey });
+  commentsBySource.put(key, normalizeComments(comments));
 }
 
 export function resetDiffReviewCommentsForTest(): void {
   commentsBySource.clear();
   fetchSeqBySource.clear();
+  sourceMetaByKey.clear();
+  holdCountByKey.clear();
+  inFlightByKey.clear();
   activeSourceByThread.clear();
 }

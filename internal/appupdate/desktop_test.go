@@ -242,9 +242,9 @@ func TestDesktopTrialReadyLandsAfterTheReleaseIsRecorded(t *testing.T) {
 	d.trial.takesTrial = true
 	record := d.deps.Emit
 	restarted := make(chan error, 1)
-	d.deps.Emit = func(name eventchan.Channel, data any) {
-		record(name, data)
-		if name == "updater:ready" {
+	d.deps.Emit = func(evt eventchan.Event) {
+		record(evt)
+		if evt.Name() == ReadyChannel.Channel() {
 			select {
 			case restarted <- d.RestartToUpdate(nil):
 			default:

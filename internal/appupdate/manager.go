@@ -22,7 +22,7 @@ import (
 type Deps struct {
 	Context              func() context.Context
 	IsShuttingDown       func() bool
-	Emit                 func(eventchan.Channel, any)
+	Emit                 func(eventchan.Event)
 	Exit                 func(int)
 	RestartWatchdogDelay time.Duration
 }
@@ -59,6 +59,26 @@ type appUpdaterState struct {
 	// desktop is the macOS and Linux desktop's trial, nil without one
 	// (ConfigureDesktopTrial).
 	desktop *desktopTrialMode
+
+	// statusMu guards the last emitted updater lifecycle snapshot so gap
+	// recovery (GetUpdaterStatus) can read authoritative state without
+	// colliding with a.updater.mu or probing the network.
+	statusMu sync.Mutex
+	status   UpdaterStatus
+}
+
+// UpdaterStatus is the process's current in-app updater lifecycle snapshot,
+// mirrored from emitted updater:* events so a client recovering from a
+// transport gap can converge without re-checking the release feed.
+type UpdaterStatus struct {
+	Phase        string `json:"phase"`
+	Written      int64  `json:"written,omitempty"`
+	Total        int64  `json:"total,omitempty"`
+	ErrorStage   string `json:"errorStage,omitempty"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
+	RestartPhase string `json:"restartPhase,omitempty"`
+	WaitingFor   string `json:"waitingFor,omitempty"`
+	RestartError string `json:"restartError,omitempty"`
 }
 
 // New returns an unconfigured updater service. Configure or ConfigureWSL must
@@ -78,10 +98,53 @@ func (a *Service) isShuttingDown() bool {
 	return a.deps.IsShuttingDown != nil && a.deps.IsShuttingDown()
 }
 
-func (a *Service) emit(name eventchan.Channel, data any) {
+func (a *Service) emit(evt eventchan.Event) {
+	a.recordEmittedStatus(evt)
 	if a.deps.Emit != nil {
-		a.deps.Emit(name, data)
+		a.deps.Emit(evt)
 	}
+}
+
+func (a *Service) recordEmittedStatus(evt eventchan.Event) {
+	a.updater.statusMu.Lock()
+	defer a.updater.statusMu.Unlock()
+	switch evt.Name() {
+	case eventchan.UpdaterDownloadStarted:
+		a.updater.status = UpdaterStatus{Phase: "downloading"}
+	case eventchan.UpdaterProgress:
+		if p, ok := evt.Data().(updater.Progress); ok {
+			a.updater.status.Phase = "downloading"
+			a.updater.status.Written = p.Written
+			a.updater.status.Total = p.Total
+			a.updater.status.ErrorStage = ""
+			a.updater.status.ErrorMessage = ""
+		}
+	case eventchan.UpdaterVerifying:
+		a.updater.status.Phase = "verifying"
+		a.updater.status.ErrorStage = ""
+		a.updater.status.ErrorMessage = ""
+	case eventchan.UpdaterInstalling:
+		a.updater.status.Phase = "installing"
+		a.updater.status.ErrorStage = ""
+		a.updater.status.ErrorMessage = ""
+	case eventchan.UpdaterReady:
+		a.updater.status.Phase = "ready"
+		a.updater.status.ErrorStage = ""
+		a.updater.status.ErrorMessage = ""
+	case eventchan.UpdaterError:
+		if info, ok := evt.Data().(updater.ErrorInfo); ok {
+			a.updater.status.Phase = "error"
+			a.updater.status.ErrorStage = string(info.Stage)
+			a.updater.status.ErrorMessage = info.Message
+		}
+	}
+}
+
+// Status returns the last emitted in-app updater phase for gap recovery.
+func (a *Service) Status() UpdaterStatus {
+	a.updater.statusMu.Lock()
+	defer a.updater.statusMu.Unlock()
+	return a.updater.status
 }
 
 // In-app self-update surface, shared by both builds. The native adapter passes
@@ -128,60 +191,6 @@ const updaterRepository = "randalmurphal/agent-overflow"
 // (no verification), which verifiedProvider then rejects.
 const updaterChecksumAsset = "SHASUMS256"
 
-// updaterEventBridge maps each Wails updater lifecycle event onto the transport
-// channel the Svelte UI subscribes to. Both hosts forward through this one
-// table so the two builds cannot drift on channel names.
-//
-// The desktop path receives these on the Wails application event bus
-// (pkg/updater/events.go); EventManager.Emit stores a single argument as
-// CustomEvent.Data, so e.Data is already the typed payload (updater.Progress
-// for progress, *updater.Release for the lifecycle events, updater.ErrorInfo
-// for errors) and we forward it verbatim. The WSL host receives the same
-// payloads as Host.Emit's first variadic argument.
-//
-// Check results (update-available / no-update) are deliberately NOT bridged:
-// the frontend drives Check via the CheckForUpdate RPC and uses its return
-// value, so re-emitting them as events would be redundant. The same holds for
-// a failed check, which the library both returns and emits as a check-stage
-// EventError; bridgedChannel drops that event (see there).
-var updaterEventBridge = map[string]eventchan.Channel{
-	updater.EventDownloadStarted:  eventchan.UpdaterDownloadStarted,
-	updater.EventDownloadProgress: eventchan.UpdaterProgress,
-	updater.EventVerifying:        eventchan.UpdaterVerifying,
-	updater.EventInstalling:       eventchan.UpdaterInstalling,
-	updater.EventUpdateReady:      eventchan.UpdaterReady,
-	updater.EventError:            eventchan.UpdaterError,
-}
-
-// BridgedEvents returns the Wails updater lifecycle events the desktop host
-// must subscribe to. A new slice prevents callers from mutating the mapping.
-func BridgedEvents() []string {
-	events := make([]string, 0, len(updaterEventBridge))
-	for event := range updaterEventBridge {
-		events = append(events, event)
-	}
-	return events
-}
-
-// bridgedChannel is the transport channel a library event is forwarded on, or
-// false when neither host forwards it. Both hosts decide through it.
-//
-// A check-stage EventError is not forwarded: Updater.Check emits it and also
-// returns the error, which CheckForUpdate reports as CheckError and a by-tag
-// DownloadUpdate reports through its own terminal updater:error once busy has
-// dropped. Forwarding it would push a failed background check to every client
-// as an error state, and send a by-tag resolve failure twice.
-func bridgedChannel(name string, data any) (eventchan.Channel, bool) {
-	channel, ok := updaterEventBridge[name]
-	if !ok {
-		return "", false
-	}
-	if info, isError := data.(updater.ErrorInfo); isError && name == updater.EventError && info.Stage == updater.StageCheck {
-		return "", false
-	}
-	return channel, true
-}
-
 // ForwardFrameworkEvent maps one Wails updater event onto the transport
 // channel shared by the desktop and WSL hosts.
 func (a *Service) ForwardFrameworkEvent(name string, data any) {
@@ -189,30 +198,9 @@ func (a *Service) ForwardFrameworkEvent(name string, data any) {
 		// desktopDownloaded emits it once the release is recorded.
 		return
 	}
-	if channel, ok := bridgedChannel(name, data); ok {
-		a.emit(channel, data)
+	if evt, ok := bridgedEvent(name, data); ok {
+		a.emit(evt)
 	}
-}
-
-// updaterReadyChannel and updaterErrorChannel name the two channels the service
-// emits on directly rather than through a host bridge: the WSL path raises its
-// own readiness (the framework's fires too early there), and both paths raise
-// errors for the failures the framework returns instead of emitting.
-//
-// They are resolved from updaterEventBridge so there is still exactly one
-// name↔channel table, and mustBridgedChannel makes deleting a row from it a
-// startup panic rather than a silent emit onto the empty channel.
-var (
-	updaterReadyChannel = mustBridgedChannel(updater.EventUpdateReady)
-	updaterErrorChannel = mustBridgedChannel(updater.EventError)
-)
-
-func mustBridgedChannel(event string) eventchan.Channel {
-	channel, ok := updaterEventBridge[event]
-	if !ok || channel == "" {
-		panic("updater: " + event + " has no transport channel in updaterEventBridge")
-	}
-	return channel
 }
 
 var (
@@ -446,6 +434,9 @@ func (a *Service) DownloadUpdate(tag string) error {
 		}
 	}
 	a.updater.busy = true
+	a.updater.statusMu.Lock()
+	a.updater.status = UpdaterStatus{Phase: "downloading"}
+	a.updater.statusMu.Unlock()
 	// Copy the resolved identity out under the busy fence. From here on the
 	// goroutine works from this local, so a CheckForUpdate that lands after the
 	// install settles (the busy flag only fences it until then) cannot retarget
@@ -551,7 +542,7 @@ func (a *Service) providerName() string {
 // not emit for us), so they land on the same after-the-fence edge as the
 // success event.
 func (a *Service) updaterErrorEmitter(info updater.ErrorInfo) func() {
-	return func() { a.emit(updaterErrorChannel, info) }
+	return func() { a.emit(ErrorChannel.With(info)) }
 }
 
 // defaultRestartExitWatchdogDelay preserves a safe fallback for standalone

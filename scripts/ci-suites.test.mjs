@@ -354,7 +354,7 @@ test('no job a pull request can run holds actions: write', () => {
 
 // The whole-tree gates run on every run of their job: a change selects the
 // job, and the gate's finding need not be in the change.
-const wholeTreeGates = { frontend: ['make frontend-deadcode'], 'go-lint': ['make go-lint-whole-tree'] };
+const wholeTreeGates = { frontend: ['make frontend-deadcode', 'make frontend-lint'], 'go-lint': ['make go-lint-whole-tree'] };
 
 test('each whole-tree gate is a step of its job with no condition of its own', () => {
   const found = ciJobs();

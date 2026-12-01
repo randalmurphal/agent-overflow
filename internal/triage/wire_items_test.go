@@ -140,7 +140,8 @@ type lastUpsertLog struct {
 	rows map[string]store.Item
 }
 
-func (l *lastUpsertLog) emit(channel eventchan.Channel, data any) {
+func (l *lastUpsertLog) emit(ev eventchan.Event) {
+	channel, data := ev.Name(), ev.Data()
 	if channel.String() != "provider:item_event" {
 		return
 	}
@@ -226,7 +227,7 @@ func TestWireItemRefreshDrainWaitsForSettles(t *testing.T) {
 // leaked or doubled refreshWG slot would hang or panic here.
 func TestWireItemRefreshAccountingUnderConcurrency(t *testing.T) {
 	st := storetest.Clone(t)
-	router := NewRouter(st, func(eventchan.Channel, any) {})
+	router := NewRouter(st, func(eventchan.Event) {})
 	t.Cleanup(router.flushAllUsage)
 	createTestThread(t, st, "t1")
 	if err := router.Handle(provider.ProviderEvent{

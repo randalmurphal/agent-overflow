@@ -17,7 +17,8 @@ import { ListThreadRemoteCommands, type RemoteJobRecord } from './bindings';
 import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
 import { wailsEventOn } from './wailsEvents';
 import { threadBackend } from '../transport/entityIndex';
-import type { BackgroundTasksChangedEvent } from '../types/events';
+import { threadMachine } from './attachedBackends.svelte';
+import type { BackendKey } from '../transport/backendKey';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 
 export type { RemoteJobRecord } from './bindings';
@@ -63,7 +64,7 @@ const store = createEntityStore<RemoteJobsView, void>({
         }
       },
     });
-    const cancel = wailsEventOn<BackgroundTasksChangedEvent>(
+    const cancel = wailsEventOn(
       'provider:background_tasks_changed',
       (evt) => {
         if (evt?.threadId === key) refresh.request();
@@ -97,6 +98,13 @@ export function remoteJobRecord(threadId: string, requestId: string): RemoteJobR
 export function remoteJobComputerName(threadId: string, computerId: string): string {
   if (!threadId || !computerId) return '';
   return store.peek(threadId)?.computerNames.get(computerId) ?? '';
+}
+
+/** Re-list every held thread on `backend` after a `provider:background_tasks_changed` gap. */
+export function resyncRemoteJobsAfterGap(backend: BackendKey): void {
+  for (const threadId of store.keys()) {
+    if (threadMachine(threadId, null) === backend) store.invalidate(threadId);
+  }
 }
 
 /** Test seam: drop every entry, as a fresh module load would. */

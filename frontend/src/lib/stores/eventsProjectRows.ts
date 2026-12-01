@@ -27,7 +27,7 @@ import { closeDraftPlaceholderPanes } from './panes.svelte';
 export interface ProjectUpdateEvent {
   /** 'full' | 'listed' | 'unlisted' | 'deleted' */
   action: string;
-  project?: Project;
+  project?: Project | null;
   id?: string;
 }
 

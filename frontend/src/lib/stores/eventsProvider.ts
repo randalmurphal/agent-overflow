@@ -48,7 +48,7 @@ import { bumpUsageRefresh } from './usageRefresh.svelte';
 import { applyTurnCompletedThreadUpdate, patchThreadDurableStatus, syncThreadActivity, updateThreadUsageCache } from './eventsThreadRows';
 
 import type { ErrorSurface, ThreadPaneIngest } from './threadPaneRoles';
-import type { UnsavedThreadRowsEvent } from '../../../bindings/agent-overflow/internal/app/models';
+import type { UnsavedThreadRowsEvent } from '../generated/eventContracts';
 import { getConnectionId } from '../transport/clientIdentity';
 
 // The provider fan-out writes the ingest surface AND the slice of the
@@ -420,10 +420,11 @@ export function applyThreadUnsavedRows(
   backend: BackendKey = HOME_BACKEND,
 ): void {
   if (!evt?.threadId) return;
+  const normalized = { ...evt, rows: evt.rows ?? [] };
   for (const pane of ingestPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     if (threadMachine(pane.threadId, pane.thread?.projectId) !== backend) continue;
-    pane.applyUnsavedRows(evt);
+    pane.applyUnsavedRows(normalized);
   }
 }
 

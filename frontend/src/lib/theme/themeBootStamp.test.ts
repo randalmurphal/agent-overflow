@@ -113,7 +113,7 @@ describe('boot stamp', () => {
     );
     expect(tryAt).toBeGreaterThan(scriptStart);
     expect(readAt).toBeGreaterThan(tryAt);
-    expect(bootScript.indexOf('} catch (err)', tryAt)).toBeGreaterThan(readAt);
+    expect(bootScript.indexOf('} catch {', tryAt)).toBeGreaterThan(readAt);
   });
 });
 

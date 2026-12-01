@@ -1,5 +1,6 @@
 import type { Item, SourceDiffReview, SourceProposedPlan } from '../types/models';
-import type { QueuedItem as WireQueuedItem, SendsPendingAnswer } from '../../../bindings/agent-overflow/internal/app/models';
+import type { SendsPendingAnswer } from '../../../bindings/agent-overflow/internal/app/models';
+import type { QueuedItem as WireQueuedItem } from '../generated/eventContracts';
 import type { OutgoingSendOptions } from '../utils/sendOptions';
 import { RegisterQueueItem } from './bindings';
 import {
@@ -94,7 +95,7 @@ export interface QueueItem {
  * consumer must render correctly from `undefined`. See
  * docs/references/claude-wire.md §command_lifecycle. */
 export interface FlushedLifecycle {
-  state: 'queued' | 'started' | 'completed' | 'cancelled';
+  state: 'queued' | 'started' | 'completed' | 'cancelled' | 'discarded';
   /** Set only alongside `started`; absent when it could not be derived. */
   delivery?: 'mid_turn' | 'new_turn';
 }

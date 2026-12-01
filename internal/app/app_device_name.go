@@ -5,7 +5,6 @@ import (
 
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/assetwatch"
-	"agent-overflow/internal/eventchan"
 )
 
 func SetDeviceNameIdentity(a *App, name *appidentity.DeviceName) { a.deviceName = name }
@@ -48,7 +47,7 @@ func (a *App) deviceNameChanged(name string) {
 	if a.backends != nil {
 		a.backends.SyncDeviceName()
 	}
-	a.emit(eventchan.BackendNameChanged, map[string]string{"name": name})
+	a.emit(appidentity.BackendNameChangedChannel.With(appidentity.BackendNameChangedEvent{Name: name}))
 }
 func (a *App) startDeviceNameWatcher() {
 	if a.deviceName == nil {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -124,14 +123,14 @@ func (r *Router) handleModelFallback(evt provider.ProviderEvent) error {
 	fallbackState.effectiveModelSet = true
 	revision := r.nextEffectiveModelRevisionLocked(evt.ThreadID)
 	r.mu.Unlock()
-	r.emit(eventchan.ProviderModelFallback, ModelFallbackEvent{
+	r.emit(ModelFallbackChannel.With(ModelFallbackEvent{
 		ThreadID:       evt.ThreadID,
 		RequestedModel: meta.OriginalModel,
 		EffectiveModel: meta.FallbackModel,
 		Reason:         reason,
 		Category:       meta.Category,
 		Revision:       revision,
-	})
+	}))
 	return nil
 }
 
@@ -197,7 +196,7 @@ func (r *Router) clearEffectiveModel(threadID string, expectedRevision *uint64) 
 	}
 	r.mu.Unlock()
 	if existed {
-		r.emit(eventchan.ProviderModelFallback, ModelFallbackEvent{ThreadID: threadID, Revision: revision})
+		r.emit(ModelFallbackChannel.With(ModelFallbackEvent{ThreadID: threadID, Revision: revision}))
 	}
 	return existed
 }

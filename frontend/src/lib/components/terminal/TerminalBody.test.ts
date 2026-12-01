@@ -3,7 +3,9 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import TerminalBody from './TerminalBody.svelte';
-import { createThreadTerminalState } from './terminalStore.svelte';
+import { createThreadTerminalState, PENDING_OUTPUT_LIMITS } from './terminalStore.svelte';
+import { resyncTerminalOutputs } from '../../stores/eventsTerminal';
+import { HOME_BACKEND } from '../../transport/backendKey';
 import type { TerminalSessionSummary } from '../../types/terminal';
 import { encodeTerminalInput } from '../../types/terminal';
 import { eventEscapesTerminalToCommand } from '../../stores/keybindings.svelte';
@@ -110,7 +112,11 @@ const mocks = vi.hoisted(() => {
         });
       }
     }
-    reset(): void {}
+    resets = 0;
+    reset(): void {
+      this.resets += 1;
+      timeline.push('reset');
+    }
     // The buffer find scans (terminalFind.svelte.ts): one row of text.
     // Its paint logs on timeline (`onRender`).
     bufferText = 'needle';
@@ -1281,5 +1287,281 @@ describe('TerminalBody with its find bar focused', () => {
     term.dataHandler!('\x1b[5;1R');
     await flushWrites();
     expect(mocks.WriteTerminal).toHaveBeenCalledWith('t-bar-reply', encodeTerminalInput('\x1b[5;1R'));
+  });
+});
+
+describe('TerminalBody transport gap recovery', () => {
+  beforeEach(() => {
+    mocks.writes.length = 0;
+    mocks.timeline.length = 0;
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('replays a mounted terminal in stream order on a terminal:output transport gap', async () => {
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-gap'));
+
+    let resolveGapReplay!: (value: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay
+      .mockResolvedValueOnce({ data: btoa('initial'), fromSequence: 1, throughSequence: 2 })
+      .mockReturnValueOnce(new Promise((resolve) => { resolveGapReplay = resolve; }));
+
+    const { unmount } = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-gap',
+        paneId: 'pane-gap',
+        findKey: terminalFindKey('pane-gap', 'term-gap'),
+      },
+    });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['initial']));
+
+    // Gap on another backend leaves this mounted terminal untouched.
+    resyncTerminalOutputs('other-computer');
+    expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(1);
+
+    // Gap on this backend detaches the live sink, fetches replay, and buffers live chunks.
+    mocks.timeline.length = 0;
+    resyncTerminalOutputs(HOME_BACKEND);
+    await vi.waitFor(() => expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(2));
+
+    handle.appendOutput('term-gap', encoder.encode('covered-by-replay'), 5);
+    handle.appendOutput('term-gap', encoder.encode('-tail'), 6);
+    expect(mocks.writes).toEqual(['initial']);
+
+    resolveGapReplay({ data: btoa('full-after-gap'), fromSequence: 1, throughSequence: 5 });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['initial', 'full-after-gap', '-tail']));
+    expect(mocks.getLastTerminal()!.resets).toBe(1);
+    const resetIdx = mocks.timeline.indexOf('reset');
+    const replayIdx = mocks.timeline.indexOf('write:full-after-gap');
+    expect(resetIdx).toBeGreaterThan(0);
+    expect(mocks.timeline[resetIdx - 1]).toBe('parsed');
+    expect(replayIdx).toBeGreaterThan(resetIdx);
+
+    // Live output sink is reattached after gap recovery.
+    handle.appendOutput('term-gap', encoder.encode('-live'), 7);
+    expect(mocks.writes).toEqual(['initial', 'full-after-gap', '-tail', '-live']);
+    unmount();
+  });
+
+  it('preserves scrollback on unaffected shells and drops pre-rollover chunks on affected shells', async () => {
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-ok'));
+    handle.addTab(makeSummary('term-rollover'));
+
+    // Unaffected shell: receives contiguous chunks 1..3 (and 4 mid-RPC).
+    let resolveOkReplay!: (value: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay
+      .mockResolvedValueOnce({ data: btoa('ok-init'), fromSequence: 1, throughSequence: 2 })
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOkReplay = resolve; }));
+
+    const mountedOk = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-ok',
+        paneId: 'pane-ok',
+        findKey: terminalFindKey('pane-ok', 'term-ok'),
+      },
+    });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['ok-init']));
+    const okTerm = mocks.getLastTerminal()!;
+    handle.appendOutput('term-ok', encoder.encode('-3'), 3);
+    expect(mocks.writes).toEqual(['ok-init', '-3']);
+
+    resyncTerminalOutputs(HOME_BACKEND);
+    await vi.waitFor(() => expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(2));
+    handle.appendOutput('term-ok', encoder.encode('-4'), 4);
+    resolveOkReplay({ data: btoa('256k-tail-only'), fromSequence: 3, throughSequence: 4 });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['ok-init', '-3', '-4']));
+    expect(okTerm.resets).toBe(0);
+    mountedOk.unmount();
+
+    // Affected shell whose replay rolled over past buffered older chunks (seq 10 and 12):
+    // neither old chunk may play after replay (12..50).
+    mocks.writes.length = 0;
+    let resolveRollover!: (value: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay
+      .mockResolvedValueOnce({ data: btoa('r-init'), fromSequence: 1, throughSequence: 2 })
+      .mockReturnValueOnce(new Promise((resolve) => { resolveRollover = resolve; }));
+
+    const mountedRoll = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-rollover',
+        paneId: 'pane-roll',
+        findKey: terminalFindKey('pane-roll', 'term-rollover'),
+      },
+    });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['r-init']));
+    const rollTerm = mocks.getLastTerminal()!;
+
+    resyncTerminalOutputs(HOME_BACKEND);
+    await vi.waitFor(() => expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(4));
+    handle.appendOutput('term-rollover', encoder.encode('OLD-BEFORE-FROM'), 10);
+    handle.appendOutput('term-rollover', encoder.encode('AT-FROM'), 12);
+    handle.appendOutput('term-rollover', encoder.encode('AFTER-REPLAY'), 51);
+    resolveRollover({ data: btoa('ROLLED-REPLAY'), fromSequence: 12, throughSequence: 50 });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['r-init', 'ROLLED-REPLAY', 'AFTER-REPLAY']));
+    expect(rollTerm.resets).toBe(1);
+    mountedRoll.unmount();
+  });
+
+  it('surfaces a retryable error banner if gap replay fails and recovers on Retry', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-retry'));
+
+    mocks.GetTerminalReplay
+      .mockResolvedValueOnce({ data: btoa('init'), fromSequence: 1, throughSequence: 2 })
+      .mockRejectedValueOnce(new Error('backend busy'))
+      .mockResolvedValueOnce({ data: btoa('recovered'), fromSequence: 1, throughSequence: 5 });
+
+    try {
+      const { findByTestId, queryByTestId, unmount } = render(TerminalBody, {
+        props: {
+          handle,
+          terminalID: 'term-retry',
+          paneId: 'pane-retry',
+          findKey: terminalFindKey('pane-retry', 'term-retry'),
+        },
+      });
+      await vi.waitFor(() => expect(mocks.writes).toEqual(['init']));
+
+      resyncTerminalOutputs(HOME_BACKEND);
+      expect(await findByTestId('terminal-resync-error')).toBeTruthy();
+
+      // Live chunks arriving while paused in error state stay buffered, not written onto a stale screen.
+      handle.appendOutput('term-retry', encoder.encode('-tail'), 6);
+      expect(mocks.writes).toEqual(['init']);
+
+      await fireEvent.click(await findByTestId('terminal-resync-retry'));
+      await vi.waitFor(() => expect(mocks.writes).toEqual(['init', 'recovered', '-tail']));
+      expect(queryByTestId('terminal-resync-error')).toBeNull();
+      unmount();
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('cold mount drops buffered chunk at fromSequence instead of replaying 1,2,1', async () => {
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-cold-from'));
+    let resolveReplay!: (val: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveReplay = resolve;
+    }));
+
+    const { unmount } = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-cold-from',
+        paneId: 'pane-cold-from',
+        findKey: terminalFindKey('pane-cold-from', 'term-cold-from'),
+      },
+    });
+    await vi.waitFor(() => expect(resolveReplay).toBeDefined());
+
+    // Chunk 1 (equal to fromSequence) and chunk 3 (> throughSequence) buffer
+    // while replay covering [1..2] is in flight. Chunk 1 must be dropped so
+    // cold mount writes REPLAY-1-2 then CHUNK-3 (never REPLAY-1-2 then CHUNK-1).
+    handle.appendOutput('term-cold-from', encoder.encode('CHUNK-1'), 1);
+    handle.appendOutput('term-cold-from', encoder.encode('CHUNK-3'), 3);
+    resolveReplay({ data: btoa('REPLAY-1-2'), fromSequence: 1, throughSequence: 2 });
+
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['REPLAY-1-2', 'CHUNK-3']));
+    unmount();
+  });
+
+  it('requests a fresh replay when pendingOutput evicts bytes past the replay watermark during resync', async () => {
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-evict'));
+
+    let resolveFirstResync!: (val: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay
+      .mockResolvedValueOnce({ data: btoa('init'), fromSequence: 1, throughSequence: 2 })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFirstResync = resolve;
+      }))
+      .mockResolvedValueOnce({ data: btoa('fresh-after-evict'), fromSequence: 5, throughSequence: 10 });
+
+    const { unmount } = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-evict',
+        paneId: 'pane-evict',
+        findKey: terminalFindKey('pane-evict', 'term-evict'),
+      },
+    });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['init']));
+
+    resyncTerminalOutputs(HOME_BACKEND);
+    await vi.waitFor(() => expect(resolveFirstResync).toBeDefined());
+
+    // Overflow pendingOutput past the 1 MB cap with chunks 6, 7, 8 while the
+    // replay covering throughSequence=5 is still in flight, evicting chunk 6 (> 5).
+    const halfCap = Math.floor(PENDING_OUTPUT_LIMITS.bytes / 2) + 1024;
+    handle.appendOutput('term-evict', new Uint8Array(halfCap).fill(65), 6);
+    handle.appendOutput('term-evict', new Uint8Array(halfCap).fill(66), 7);
+    handle.appendOutput('term-evict', encoder.encode('TAIL-8'), 8);
+
+    resolveFirstResync({ data: btoa('stale-through-5'), fromSequence: 1, throughSequence: 5 });
+
+    // Must discard discontinuous tail and pull the 3rd GetTerminalReplay cleanly.
+    await vi.waitFor(() => expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['init', 'fresh-after-evict']));
+    unmount();
+  });
+
+  it('unmounting during cold replay does not consume pending output or advance watermarks for a remount', async () => {
+    const encoder = new TextEncoder();
+    const handle = createThreadTerminalState();
+    handle.addTab(makeSummary('term-unmount'));
+
+    let resolveFirst!: (val: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.GetTerminalReplay
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ data: btoa('remount-replay'), fromSequence: 1, throughSequence: 5 });
+
+    const firstMount = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-unmount',
+        paneId: 'pane-unmount-1',
+        findKey: terminalFindKey('pane-unmount-1', 'term-unmount'),
+      },
+    });
+    await vi.waitFor(() => expect(resolveFirst).toBeDefined());
+
+    // Unmount first body while its replay RPC is still in flight.
+    firstMount.unmount();
+
+    // Chunk 6 arrives for the tab before the stale first replay resolves.
+    handle.appendOutput('term-unmount', encoder.encode('TAIL-6'), 6);
+    resolveFirst({ data: btoa('stale-replay'), fromSequence: 1, throughSequence: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Stale first mount must NOT have written, advanced watermarks to 10, or dropped chunk 6!
+    expect(mocks.writes).toEqual([]);
+    expect(handle.contiguousBufferedSequence('term-unmount')).toBe(0);
+
+    const secondMount = render(TerminalBody, {
+      props: {
+        handle,
+        terminalID: 'term-unmount',
+        paneId: 'pane-unmount-2',
+        findKey: terminalFindKey('pane-unmount-2', 'term-unmount'),
+      },
+    });
+    await vi.waitFor(() => expect(mocks.writes).toEqual(['remount-replay', 'TAIL-6']));
+    secondMount.unmount();
   });
 });

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/worktreesetupapp"
@@ -68,7 +67,7 @@ func (a *App) worktreeSetupService() *worktreesetupapp.Service {
 type appWorktreeSetupEvents struct{ app *App }
 
 func (e appWorktreeSetupEvents) Setup(event worktreesetupapp.Event) {
-	e.app.emitEvent(eventchan.WorktreeSetup, projectWorktreeSetupEvent(event))
+	e.app.emitEvent(worktreeSetupChannel.With(projectWorktreeSetupEvent(event)))
 }
 
 func (e appWorktreeSetupEvents) ThreadUpdated(threadID string) {

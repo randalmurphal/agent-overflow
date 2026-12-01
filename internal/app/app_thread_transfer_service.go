@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtransfer"
@@ -76,7 +75,7 @@ func (a *App) startThreadTransfers() error {
 
 // threadTransferChanged tells clients a transfer row moved.
 func (a *App) threadTransferChanged(row store.ThreadTransfer) {
-	a.emit(eventchan.ThreadTransfer, row)
+	a.emit(threadTransferChannel.With(row))
 	if err := a.announceTransferredDraft(row); err != nil {
 		log.Printf("app: announce transferred draft: %v", err)
 	}

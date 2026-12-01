@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -21,11 +20,11 @@ type ThreadRuntimeModeChangedEvent struct {
 }
 
 func (a *App) emitRuntimeModeChanged(threadID string, mode provider.RuntimeMode) {
-	a.emitEvent(eventchan.ThreadRuntimeModeChanged, ThreadRuntimeModeChangedEvent{
+	a.emitEvent(threadRuntimeModeChangedChannel.With(ThreadRuntimeModeChangedEvent{
 		ThreadID:       threadID,
 		RuntimeMode:    string(mode),
 		NeedsReconnect: false,
-	})
+	}))
 }
 
 func (a *App) applyRuntimeMode(threadID string, mode provider.RuntimeMode) error {

@@ -33,7 +33,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/transport"
 )
@@ -365,7 +364,7 @@ func (h *Harness) queryUI(spec json.RawMessage, timeout time.Duration) (json.Raw
 	h.ui.setWaiterPage(id, pageID)
 	defer h.ui.release(id)
 	if h.config.Host != nil {
-		h.config.Host.Emit(eventchan.HarnessUIQuery, harnessUIQueryEvent{ID: id, Spec: spec, PageID: pageID})
+		h.config.Host.Emit(harnessUIQueryChannel.With(harnessUIQueryEvent{ID: id, Spec: spec, PageID: pageID}))
 	}
 
 	if timeout > harnessUIQueryNoClientGrace {

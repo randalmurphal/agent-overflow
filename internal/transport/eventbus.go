@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -115,11 +116,12 @@ const DefaultSubscriberBuffer = 1024
 //     and latest-only channels — see event_visibility.go) and Replay is
 //     the authority.
 type EventBus struct {
-	mu       sync.RWMutex
-	rings    map[string]*ring
-	subs     map[*Subscriber]struct{}
-	subList  []*Subscriber
-	capacity int
+	mu        sync.RWMutex
+	rings     map[string]*ring
+	subs      map[*Subscriber]struct{}
+	subList   []*Subscriber
+	emitOrder uint64
+	capacity  int
 	// ringBytes is each ring's byte budget (RingByteBudget).
 	ringBytes int
 	subBuf    int
@@ -444,6 +446,7 @@ type Event struct {
 	WireBytes   []byte
 	EntityKey   string
 	EntityScope string
+	emitOrder   uint64
 }
 
 // NewEventBus returns a new bus with the given per-channel capacity.
@@ -532,6 +535,18 @@ func (b *EventBus) Emit(typedChannel eventchan.Channel, payload any) (Event, err
 	return b.EmitScoped(typedChannel, "", "", payload)
 }
 
+// EmitEvent publishes a typed eventchan.Event onto the bus with empty entity
+// and scope attribution.
+func (b *EventBus) EmitEvent(evt eventchan.Event) (Event, error) {
+	return b.EmitScopedEvent(evt, "", "")
+}
+
+// EmitScopedEvent publishes a typed eventchan.Event with entity and scope
+// attribution derived by the owning emit funnel.
+func (b *EventBus) EmitScopedEvent(evt eventchan.Event, entityKey, entityScope string) (Event, error) {
+	return b.EmitScoped(evt.Name(), entityKey, entityScope, evt.Data())
+}
+
 // ChannelSequence returns the last published sequence without creating a ring.
 // A destructive mutation can carry this boundary in both its event and RPC reply.
 func (b *EventBus) ChannelSequence(channel eventchan.Channel) uint64 {
@@ -605,6 +620,7 @@ func (b *EventBus) EmitScoped(typedChannel eventchan.Channel, entityKey, entityS
 		b.rings[channel] = r
 	}
 	r.seq++
+	b.emitOrder++
 	wire := r.appendEventWire(r.seq, data)
 	// Alias Data to the payload bytes inside WireBytes (full slice
 	// expression so an accidental append can't clobber the envelope's
@@ -618,6 +634,7 @@ func (b *EventBus) EmitScoped(typedChannel eventchan.Channel, entityKey, entityS
 		WireBytes:   wire,
 		EntityKey:   entityKey,
 		EntityScope: entityScope,
+		emitOrder:   b.emitOrder,
 	}
 	// The ring retains WireBytes only: replay splices it verbatim into
 	// its batch frames (or writes it through writeEventFrame's fast
@@ -697,9 +714,10 @@ func (b *EventBus) SubscribeWithReplayBaseline() (*Subscriber, map[string]uint64
 
 func (b *EventBus) subscribe(captureBaseline bool) (*Subscriber, map[string]uint64) {
 	s := &Subscriber{
-		ch:     make(chan Event, b.subBuf),
-		done:   make(chan struct{}),
-		gapped: make(map[string]map[string]struct{}),
+		ch:         make(chan Event, b.subBuf),
+		done:       make(chan struct{}),
+		gapped:     make(map[string]map[string]struct{}),
+		latestWake: make(chan struct{}, 1),
 	}
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -932,11 +950,12 @@ func (b *EventBus) Replay(lastSeqByChannel map[string]uint64) []Event {
 // marshal: the live-pump path is the hot path, but replay stays
 // symmetric with it.
 func replayGapMarker(channel string, seq uint64) Event {
+	// Standalone gap markers omit Data so clients can distinguish a control
+	// marker from a piggybacked gap stamped onto a real null-payload Signal.
 	gap := Event{
 		Channel: channel,
 		Seq:     seq,
 		Gap:     true,
-		Data:    json.RawMessage(`null`),
 	}
 	if wire, err := encodeEventFrame(gap); err == nil {
 		gap.WireBytes = wire
@@ -1022,10 +1041,13 @@ type Subscriber struct {
 	// gapped records the channels this subscriber has dropped events on
 	// since it last learned about the loss, each with the entity keys of
 	// the frames dropped (nil when the loss is not attributed, see
-	// noteDrop). Written only inside deliver, which runs under the bus
-	// mutex (Emit's fanout is its sole call site), so no extra locking.
-	// See the EventBus doc comment for the announce protocol.
-	gapped map[string]map[string]struct{}
+	// noteDropLocked). Guarded by latestMu alongside latestPending so both
+	// coalesced latest-only frames and standalone gap markers drain in global
+	// emitOrder even if no subsequent event ever arrives on any channel.
+	hasGapped   atomic.Bool
+	gapped      map[string]map[string]struct{}
+	gappedSeq   map[string]uint64
+	gappedOrder map[string]uint64
 	// withheld maps a channel to the newest seq deliver withheld from this
 	// subscriber by the connection's own election (its watch set or its
 	// background lease) since the pump last took it. The pump turns each
@@ -1036,6 +1058,14 @@ type Subscriber struct {
 	hasWithheld atomic.Bool
 	withheldMu  sync.Mutex
 	withheld    map[string]uint64
+	// latestPending coalesces the newest dropped frame per RetentionLatestOnly
+	// state channel when s.ch overflows, so a final toggle or outcome is still
+	// delivered once the queue drains even if no producer emits again.
+	// Periodic system:stats samples remain disposable.
+	hasLatestPending atomic.Bool
+	latestMu         sync.Mutex
+	latestPending    map[string]Event
+	latestWake       chan struct{}
 }
 
 type subscriberChannelFilter map[string]struct{}
@@ -1048,6 +1078,16 @@ func (s *Subscriber) Events() <-chan Event { return s.ch }
 // Done returns a channel that's closed when the subscriber has been
 // shut down. Receive returns immediately when closed.
 func (s *Subscriber) Done() <-chan struct{} { return s.done }
+
+// DeferredReady signals when coalesced RetentionLatestOnly frames or standalone
+// gap markers are waiting to be drained via TakeDeferred after Events() empties.
+func (s *Subscriber) DeferredReady() <-chan struct{} { return s.latestReady() }
+
+// TakeDeferred returns deferred RetentionLatestOnly frames and standalone gap
+// markers in global emission order once Events() is empty. If queued frames
+// still sit in Events(), it re-arms DeferredReady and returns nil so callers
+// drain Events() first.
+func (s *Subscriber) TakeDeferred() []Event { return s.takeDeferred() }
 
 // SetChannels opts this subscriber into a narrow event set. Before this is
 // called a subscriber receives every channel, preserving the existing SPA
@@ -1241,45 +1281,90 @@ func (s *Subscriber) deliver(e Event, policy ringDeliveryPolicy) {
 		s.noteWithheld(e)
 		return
 	}
-	if len(s.gapped) > 0 {
-		s.flushGapMarkers(e.Channel)
-	}
-	out := e
-	if threads, isGapped := s.gapped[e.Channel]; isGapped {
-		// Ride the loss announcement on this frame rather than spending
-		// a buffer slot on a standalone marker. Per-subscriber re-encode:
-		// WireBytes is shared across subscribers and must not be mutated.
-		stamped := e
-		stamped.Gap = true
-		stamped.GapThreads = gapThreadList(threads)
-		if wire, err := encodeEventFrame(stamped); err == nil {
-			stamped.WireBytes = wire
-			out = stamped
+	isCoalescedLatest := policy.retention == RetentionLatestOnly && e.Channel != string(eventchan.SystemStats)
+
+	// Fast path: nothing sits in latestPending or gapped, so no lock is needed
+	// unless s.ch overflows.
+	if !s.hasLatestPending.Load() && !s.hasGapped.Load() {
+		// Delivered or dropped, this frame's seq is above the channel's mark:
+		// a delivered one moves the client's cursor past the mark itself, and
+		// a dropped one must not be passed by it.
+		s.clearWithheld(e.Channel)
+		select {
+		case s.ch <- e:
+		case <-s.done:
+		default:
+			if isCoalescedLatest {
+				s.noteLatestDrop(e)
+			} else if policy.retention != RetentionLatestOnly {
+				s.noteDrop(e)
+			}
 		}
+		return
 	}
-	// Delivered or dropped, this frame's seq is above the channel's mark:
-	// a delivered one moves the client's cursor past the mark itself, and
-	// a dropped one must not be passed by it.
+
+	// Overflow-pending path: preserve global emission order across s.ch,
+	// latestPending, and standalone gap markers by serializing against
+	// takeDeferred() under latestMu.
+	// Invariant: while any deferred item exists, every frame in s.ch has
+	// emitOrder < min(deferred), and no newer frame enters s.ch until all
+	// older deferred frames/markers have moved into s.ch first.
+	s.latestMu.Lock()
+	defer s.latestMu.Unlock()
+	if isCoalescedLatest {
+		// Supersede any older dropped frame for this channel before flushing
+		// deferred items or pushing the newer frame into s.ch.
+		delete(s.latestPending, e.Channel)
+		s.hasLatestPending.Store(len(s.latestPending) > 0)
+	}
+	if !s.flushDeferredIntoChannelLocked(e.Channel) {
+		// s.ch is still full behind older deferred items; do not jump ahead.
+		s.clearWithheld(e.Channel)
+		if isCoalescedLatest {
+			s.storeLatestPendingLocked(e)
+		} else if policy.retention != RetentionLatestOnly {
+			s.noteDropLocked(e)
+		}
+		return
+	}
+	out, wasGapped := s.prepareDeliverEventLocked(e)
 	s.clearWithheld(e.Channel)
 	select {
 	case s.ch <- out:
-		if out.Gap {
-			delete(s.gapped, e.Channel)
+		if wasGapped {
+			s.clearGappedLocked(e.Channel)
 		}
 	case <-s.done:
 	default:
-		// Drop. A whole-state channel's next frame supersedes the lost
-		// one (the same reasoning as Replay's latest-only carve-out), so
-		// only deeper retentions need the loss announced.
-		if policy.retention != RetentionLatestOnly {
-			s.noteDrop(e)
+		if isCoalescedLatest {
+			s.storeLatestPendingLocked(e)
+		} else if policy.retention != RetentionLatestOnly {
+			s.noteDropLocked(e)
 		}
 	}
 }
 
+func (s *Subscriber) prepareDeliverEventLocked(e Event) (Event, bool) {
+	threads, isGapped := s.gapped[e.Channel]
+	if !isGapped {
+		return e, false
+	}
+	// Ride the loss announcement on this frame rather than spending
+	// a buffer slot on a standalone marker. Per-subscriber re-encode:
+	// WireBytes is shared across subscribers and must not be mutated.
+	stamped := e
+	stamped.Gap = true
+	stamped.GapThreads = gapThreadList(threads)
+	if wire, err := encodeEventFrame(stamped); err == nil {
+		stamped.WireBytes = wire
+		return stamped, true
+	}
+	return e, true
+}
+
 // noteWithheld records e as the newest frame on its channel this
 // subscriber elected not to receive, for the pump's next watermark. Runs
-// only from deliver, under the bus mutex, so s.gapped is safe to read.
+// only from deliver, under the bus mutex.
 //
 // A watermark must never advance the cursor past a frame this connection
 // LOST. A dropped frame is recovered by replay from the cursor, and a mark
@@ -1289,8 +1374,13 @@ func (s *Subscriber) deliver(e Event, policy ringDeliveryPolicy) {
 // frame that reaches the enqueue attempt (clearWithheld), delivered or
 // dropped.
 func (s *Subscriber) noteWithheld(e Event) {
-	if _, lost := s.gapped[e.Channel]; lost {
-		return
+	if s.hasGapped.Load() {
+		s.latestMu.Lock()
+		_, lost := s.gapped[e.Channel]
+		s.latestMu.Unlock()
+		if lost {
+			return
+		}
 	}
 	s.withheldMu.Lock()
 	if s.withheld == nil {
@@ -1328,6 +1418,166 @@ func (s *Subscriber) takeWithheld() map[string]uint64 {
 	return marks
 }
 
+func (s *Subscriber) latestReady() <-chan struct{} {
+	return s.latestWake
+}
+
+func (s *Subscriber) signalLatestWake() {
+	if s.latestWake != nil {
+		select {
+		case s.latestWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Subscriber) storeLatestPendingLocked(e Event) {
+	if s.latestPending == nil {
+		s.latestPending = make(map[string]Event)
+	}
+	s.latestPending[e.Channel] = e
+	s.hasLatestPending.Store(true)
+	s.signalLatestWake()
+}
+
+func (s *Subscriber) hasDeferred() bool {
+	return s.hasLatestPending.Load() || s.hasGapped.Load()
+}
+
+type deferredItem struct {
+	isGap   bool
+	channel string
+	order   uint64
+	event   Event
+}
+
+func (s *Subscriber) clearGappedLocked(channel string) {
+	delete(s.gapped, channel)
+	delete(s.gappedSeq, channel)
+	delete(s.gappedOrder, channel)
+	s.hasGapped.Store(len(s.gapped) > 0)
+}
+
+func (s *Subscriber) buildGapMarkerLocked(channel string, threads map[string]struct{}) (Event, bool) {
+	seq := s.gappedSeq[channel]
+	if seq == 0 && s.bus != nil {
+		if r, ok := s.bus.rings[channel]; ok {
+			seq = r.seq
+		}
+	}
+	marker := Event{
+		Channel:    channel,
+		Seq:        seq,
+		Gap:        true,
+		GapThreads: gapThreadList(threads),
+		emitOrder:  s.gappedOrder[channel],
+	}
+	wire, err := encodeEventFrame(marker)
+	if err != nil {
+		return Event{}, false
+	}
+	marker.WireBytes = wire
+	return marker, true
+}
+
+func (s *Subscriber) sortedDeferredLocked(skipGapChannel string) []deferredItem {
+	out := make([]deferredItem, 0, len(s.latestPending)+len(s.gapped))
+	for ch, evt := range s.latestPending {
+		out = append(out, deferredItem{isGap: false, channel: ch, order: evt.emitOrder, event: evt})
+	}
+	for ch, threads := range s.gapped {
+		if ch == skipGapChannel {
+			continue
+		}
+		marker, ok := s.buildGapMarkerLocked(ch, threads)
+		if !ok {
+			continue
+		}
+		out = append(out, deferredItem{isGap: true, channel: ch, order: marker.emitOrder, event: marker})
+	}
+	slices.SortFunc(out, func(a, b deferredItem) int {
+		switch {
+		case a.order < b.order:
+			return -1
+		case a.order > b.order:
+			return 1
+		default:
+			return strings.Compare(a.channel, b.channel)
+		}
+	})
+	return out
+}
+
+// flushDeferredIntoChannelLocked pushes older latestPending frames and
+// other-channel standalone gap markers into s.ch in ascending emitOrder.
+// Returns true iff every such item entered s.ch (so the caller's newer event
+// may now attempt to enter s.ch without jumping ahead).
+func (s *Subscriber) flushDeferredIntoChannelLocked(deliveringChannel string) bool {
+	items := s.sortedDeferredLocked(deliveringChannel)
+	for _, item := range items {
+		select {
+		case s.ch <- item.event:
+			if item.isGap {
+				s.clearGappedLocked(item.channel)
+			} else {
+				delete(s.latestPending, item.channel)
+				s.hasLatestPending.Store(len(s.latestPending) > 0)
+			}
+		case <-s.done:
+			clear(s.latestPending)
+			s.hasLatestPending.Store(false)
+			clear(s.gapped)
+			clear(s.gappedSeq)
+			clear(s.gappedOrder)
+			s.hasGapped.Store(false)
+			return false
+		default:
+			s.signalLatestWake()
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Subscriber) noteLatestDrop(e Event) {
+	s.latestMu.Lock()
+	s.storeLatestPendingLocked(e)
+	s.latestMu.Unlock()
+}
+
+// takeDeferred returns coalesced dropped RetentionLatestOnly frames and
+// standalone gap markers for dropped RetentionDefault channels in global
+// emission order once s.ch is empty. If lower-order frames still sit in s.ch,
+// it re-arms latestWake and returns nil so the pump drains s.ch first.
+func (s *Subscriber) takeDeferred() []Event {
+	if !s.hasDeferred() {
+		return nil
+	}
+	s.latestMu.Lock()
+	defer s.latestMu.Unlock()
+	if len(s.latestPending) == 0 && len(s.gapped) == 0 {
+		s.hasLatestPending.Store(false)
+		s.hasGapped.Store(false)
+		return nil
+	}
+	if len(s.ch) > 0 {
+		s.signalLatestWake()
+		return nil
+	}
+	items := s.sortedDeferredLocked("")
+	out := make([]Event, len(items))
+	for i, item := range items {
+		out[i] = item.event
+	}
+	clear(s.latestPending)
+	s.hasLatestPending.Store(false)
+	clear(s.gapped)
+	clear(s.gappedSeq)
+	clear(s.gappedOrder)
+	s.hasGapped.Store(false)
+	return out
+}
+
 // noteDrop records a frame this subscriber could not take. The channel's
 // set collects the dropped frames' entity keys so the announcement can
 // name the threads that lost frames. A frame with no key cannot be
@@ -1337,6 +1587,21 @@ func (s *Subscriber) takeWithheld() map[string]uint64 {
 // names, directly or through a scope: deliver drops only frames it would
 // have sent. A scoped frame is recorded by its thread, never its scope.
 func (s *Subscriber) noteDrop(e Event) {
+	s.latestMu.Lock()
+	s.noteDropLocked(e)
+	s.latestMu.Unlock()
+}
+
+func (s *Subscriber) noteDropLocked(e Event) {
+	if s.gapped == nil {
+		s.gapped = make(map[string]map[string]struct{})
+	}
+	if s.gappedSeq == nil {
+		s.gappedSeq = make(map[string]uint64)
+	}
+	if s.gappedOrder == nil {
+		s.gappedOrder = make(map[string]uint64)
+	}
 	threads, gapped := s.gapped[e.Channel]
 	switch {
 	case gapped && threads == nil:
@@ -1351,6 +1616,14 @@ func (s *Subscriber) noteDrop(e Event) {
 			s.gapped[e.Channel] = nil
 		}
 	}
+	if e.Seq > s.gappedSeq[e.Channel] {
+		s.gappedSeq[e.Channel] = e.Seq
+	}
+	if e.emitOrder > s.gappedOrder[e.Channel] {
+		s.gappedOrder[e.Channel] = e.emitOrder
+	}
+	s.hasGapped.Store(true)
+	s.signalLatestWake()
 }
 
 // gapThreadList is the wire form of a gapped channel's set: sorted, and
@@ -1365,43 +1638,6 @@ func gapThreadList(threads map[string]struct{}) []string {
 	}
 	slices.Sort(list)
 	return list
-}
-
-// flushGapMarkers enqueues a standalone {gap:true} marker — the same
-// shape Replay emits — for every gapped channel other than the one
-// being delivered, which announces its own loss by riding the delivered
-// frame. Non-blocking: a marker that doesn't fit stays flagged and is
-// retried on the next delivery. Runs under the bus mutex (see deliver),
-// which is what makes the s.bus.rings read safe.
-func (s *Subscriber) flushGapMarkers(deliveringChannel string) {
-	for channel, threads := range s.gapped {
-		if channel == deliveringChannel {
-			continue
-		}
-		r, ok := s.bus.rings[channel]
-		if !ok {
-			delete(s.gapped, channel)
-			continue
-		}
-		marker := Event{
-			Channel:    channel,
-			Seq:        r.seq,
-			Gap:        true,
-			GapThreads: gapThreadList(threads),
-			Data:       json.RawMessage(`null`),
-		}
-		wire, err := encodeEventFrame(marker)
-		if err != nil {
-			continue
-		}
-		marker.WireBytes = wire
-		select {
-		case s.ch <- marker:
-			delete(s.gapped, channel)
-		default:
-			// Still full; the flag survives for the next delivery.
-		}
-	}
 }
 
 // Close detaches the subscriber from the bus and signals Done. Safe

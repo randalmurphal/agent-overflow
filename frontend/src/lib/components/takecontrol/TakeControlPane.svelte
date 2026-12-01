@@ -12,7 +12,6 @@
   import { closeCompanion, getCompanionPane } from '../../stores/companionPanes.svelte';
   import { getPane } from '../../stores/panes.svelte';
   import { wailsEventOn } from '../../stores/wailsEvents';
-  import type { SessionDiedEvent } from '../../types/events';
   import Icon from '../primitives/Icon.svelte';
   import IconButton from '../primitives/IconButton.svelte';
   import PanePromoteButton from '../panes/PanePromoteButton.svelte';
@@ -57,7 +56,7 @@
   $effect(() => {
     const threadId = targetThreadId;
     if (!threadId) return;
-    return wailsEventOn<SessionDiedEvent>('provider:session_died', (evt) => {
+    return wailsEventOn('provider:session_died', (evt) => {
       if (evt.threadId === threadId) requestClose();
     });
   });

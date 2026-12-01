@@ -31,7 +31,7 @@ const maxFocusedThreadBytes = 128
 // start with the boot's unattended work (startActivity).
 func (a *App) initActivity() {
 	cfg := a.activityTiming
-	cfg.Changed = func(s activity.Status) { a.emit(eventchan.ActivityRecording, s) }
+	cfg.Changed = func(s activity.Status) { a.emit(activityRecordingChannel.With(s)) }
 	cfg.On = func() (bool, error) {
 		if !a.trackersEnabled() {
 			return false, nil
@@ -47,13 +47,13 @@ func (a *App) initActivity() {
 // at the recorder's next flush), and each change of the tracker
 // connections, which trackerapp announces after it commits. An App built
 // without the recorder (a test of another part) records none.
-func (a *App) tapActivity(name eventchan.Channel, data any) {
+func (a *App) tapActivity(evt eventchan.Event) {
 	if a.activity == nil {
 		return
 	}
-	switch name {
+	switch evt.Name() {
 	case eventchan.ProviderTurnStarted:
-		if event, ok := data.(triage.TurnStartedEvent); ok {
+		if event, ok := evt.Data().(triage.TurnStartedEvent); ok {
 			a.activity.Ran(event.ThreadID, event.StartedAt)
 		}
 	case eventchan.TrackerConnectionsUpdated:

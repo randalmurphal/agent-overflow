@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
@@ -242,13 +241,13 @@ func (a *App) emitApprovalResolution(threadID string, occurrence provider.Prompt
 			log.Printf("respond to approval triage update failed: %v", err)
 		}
 	} else {
-		a.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+		a.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 			Action:     "resolve",
 			ThreadID:   threadID,
 			RequestID:  requestID,
 			Decision:   decision,
 			Occurrence: occurrence,
-		})
+		}))
 	}
 }
 
@@ -257,14 +256,14 @@ func (a *App) emitApprovalResolution(threadID string, occurrence provider.Prompt
 // still open for everybody else and a banner saying otherwise is a lie on
 // every screen but the one that tried (see ApprovalEvent.ConnectionID).
 func (a *App) emitApprovalFailure(who transport.ClientIdentity, threadID, requestID string, err error) {
-	a.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+	a.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 		Action:       "fail",
 		ThreadID:     threadID,
 		RequestID:    requestID,
 		Decision:     "failed",
 		Detail:       err.Error(),
 		ConnectionID: who.ConnectionID,
-	})
+	}))
 }
 
 // emitUserInputResolution is emitApprovalResolution's twin.
@@ -288,25 +287,25 @@ func (a *App) emitUserInputResolution(threadID string, occurrence provider.Promp
 			log.Printf("respond to user input triage update failed: %v", err)
 		}
 	} else {
-		a.emit(eventchan.ProviderUserInput, provider.UserInputEvent{
+		a.emit(provider.UserInputChannel.With(provider.UserInputEvent{
 			Action:     "resolve",
 			ThreadID:   threadID,
 			RequestID:  requestID,
 			Decision:   decision,
 			Occurrence: occurrence,
-		})
+		}))
 	}
 }
 
 // emitUserInputFailure is emitApprovalFailure's twin, and carries the
 // connection for the same reason.
 func (a *App) emitUserInputFailure(who transport.ClientIdentity, threadID, requestID string, err error) {
-	a.emit(eventchan.ProviderUserInput, provider.UserInputEvent{
+	a.emit(provider.UserInputChannel.With(provider.UserInputEvent{
 		Action:       "fail",
 		ThreadID:     threadID,
 		RequestID:    requestID,
 		Decision:     "failed",
 		Detail:       err.Error(),
 		ConnectionID: who.ConnectionID,
-	})
+	}))
 }

@@ -100,7 +100,7 @@ func TestThreadTransferRefusesHistoryWithoutNativeResume(t *testing.T) {
 // job is a turn the session still owes, and it refuses the transfer.
 func TestThreadTransferNamesRecurringJobsInsteadOfRefusing(t *testing.T) {
 	a := newTestAppWithStore(t)
-	a.triage = triage.NewRouter(a.store, func(eventchan.Channel, any) {})
+	a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
 	thread := testThread(uuid.NewString())
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatal(err)

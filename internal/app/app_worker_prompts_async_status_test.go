@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
 )
@@ -61,7 +61,7 @@ func TestAWorkersOpenAsyncQuestionReadsAlikeEverywhere(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	dest.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": worker.ID})
+	dest.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: worker.ID}))
 	drain()
 
 	agree := func(routedTo string) {

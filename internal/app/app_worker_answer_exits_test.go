@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
@@ -147,7 +146,7 @@ func TestARevertsQueueClearReturnsASpawnerAnswer(t *testing.T) {
 	sendID := f.answered(t)
 	f.dispatchAnswer(t)
 	f.app.dropFlushQueue(f.worker.ID)
-	f.app.emit(eventchan.UserMessageReverted, UserMessageRevertedEvent{ThreadID: f.worker.ID})
+	f.app.emit(userMessageRevertedChannel.With(UserMessageRevertedEvent{ThreadID: f.worker.ID}))
 	f.drain(t)
 	f.requireReturned(t, sendID)
 	// The session the cut keeps still holds the write it never confirmed,
@@ -293,7 +292,7 @@ func TestAMovedWorkersQuestionLeavesItsSpawner(t *testing.T) {
 			source.waitAgentNoticeWork()
 		}
 	}
-	source.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": worker.ID})
+	source.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: worker.ID}))
 	drain()
 	if tokens := workerPromptTokens(t, source, spawner.ID); len(tokens) != 1 {
 		t.Fatalf("before the move the spawner holds %q, want the question's wake", tokens)

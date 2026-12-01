@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/slicesx"
 )
@@ -90,12 +89,12 @@ func (r *Router) emitProviderCommands(threadID string, commands []provider.Slash
 	if err != nil {
 		log.Printf("triage: provider commands attribution for %s: %v", threadID, err)
 	}
-	r.emit(eventchan.ProviderCommands, ProviderCommandsEvent{
+	r.emit(ProviderCommandsChannel.With(ProviderCommandsEvent{
 		ThreadID: threadID,
 		Provider: attribution.Provider,
 		Replace:  true,
 		// Explicit empty slice so the wire carries [] rather than null and a
 		// replace frame stays type-honest for a non-nullable frontend field.
 		Commands: slicesx.OrEmpty(commands),
-	})
+	}))
 }

@@ -165,7 +165,7 @@ func MergeOwnDeviceSource(a *App, source OwnDeviceList) (bool, error) {
 	return changed, nil
 }
 func NotifyOwnDevices(a *App) {
-	a.emit(eventchan.OwnDevicesChanged, struct{}{})
+	a.emit(eventchan.OwnDevicesChangedSignal.Event())
 	if a.backends != nil {
 		a.backends.WakeOwnDevices()
 	}

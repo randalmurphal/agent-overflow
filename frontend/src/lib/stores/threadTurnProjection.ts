@@ -75,17 +75,26 @@ export function turnRowToSettled(row: TurnRow): SettledTurn {
 }
 
 /**
- * Parse a token-usage JSON string produced by triage into the typed
- * summary the pane exposes. Accepts either snake_case (Claude wire shape)
- * or camelCase (what triage passes through); malformed / empty input
- * returns null without throwing so the event listener can swallow
- * garbage from a misbehaving provider rather than crashing the pane.
+ * Parse a token-usage payload produced by triage into the typed summary the
+ * pane exposes. Accepts either a decoded JSON object (what Go sends on live
+ * `provider:turn_completed` via `json.RawMessage`) or a JSON-encoded string
+ * (persisted `store.Turn.tokenUsageJson` from `ListRecentTurns`). Handles both
+ * snake_case (Claude wire shape) and camelCase; malformed / empty input
+ * returns null without throwing.
  */
-export function parseTokenUsage(raw: string | null | undefined): TokenUsageSummary | null {
+export function parseTokenUsage(raw: unknown): TokenUsageSummary | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    let parsed: Record<string, unknown>;
+    if (typeof raw === 'string') {
+      const decoded: unknown = JSON.parse(raw);
+      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null;
+      parsed = decoded as Record<string, unknown>;
+    } else if (typeof raw === 'object' && !Array.isArray(raw)) {
+      parsed = raw as Record<string, unknown>;
+    } else {
+      return null;
+    }
     const pickNumber = (...keys: string[]): number | undefined => {
       for (const key of keys) {
         const value = parsed[key];

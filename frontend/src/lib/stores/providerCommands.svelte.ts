@@ -36,7 +36,7 @@ export interface ProviderCommandsPayload {
    * consumer must never merge one frame into another.
    */
   replace?: boolean;
-  commands?: SlashCommand[];
+  commands?: SlashCommand[] | null;
 }
 
 /** The last frame a thread received. */

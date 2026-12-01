@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -146,7 +145,7 @@ func (r *Router) emitBackgroundTasksChangedNudge(threadID string) {
 	if strings.TrimSpace(threadID) == "" {
 		return
 	}
-	r.emit(eventchan.ProviderBackgroundTasksChanged, BackgroundTasksChangedEvent{ThreadID: threadID})
+	r.emit(BackgroundTasksChangedChannel.With(BackgroundTasksChangedEvent{ThreadID: threadID}))
 }
 
 // emitCodexBackgroundChanged announces a change to a Codex thread's live

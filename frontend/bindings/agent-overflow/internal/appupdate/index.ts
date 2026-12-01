@@ -3,5 +3,6 @@
 
 export {
     ReleaseSummary,
-    UpdateAvailability
+    UpdateAvailability,
+    UpdaterStatus
 } from "./models.js";

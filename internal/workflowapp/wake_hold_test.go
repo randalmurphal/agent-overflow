@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/workflow/engine"
@@ -61,10 +60,10 @@ func (f *holdFixture) emit(from engine.State) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.service.AfterEngineEvent(eventchan.WorkflowItemState, engine.StateEvent{
+	f.service.AfterEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: item.ID, ProjectID: item.ProjectID,
 		From: from, To: engine.State(item.State), Reason: engine.Reason(item.Reason),
-	})
+	}))
 }
 
 // write changes the run's stored state without emitting anything: the

@@ -12,13 +12,13 @@ func collectErrorItemUpserts(t *testing.T, app *App, buffer int) chan store.Item
 	t.Helper()
 
 	items := make(chan store.Item, buffer)
-	app.triage = triage.NewRouter(app.store, func(eventName eventchan.Channel, data any) {
-		if eventName != "provider:item_event" {
+	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+		if evt.Name() != eventchan.ProviderItemEvent {
 			return
 		}
-		event, ok := data.(triage.ItemStreamEvent)
+		event, ok := evt.Data().(triage.ItemStreamEvent)
 		if !ok {
-			t.Fatalf("provider:item_event payload type = %T, want triage.ItemStreamEvent", data)
+			t.Fatalf("provider:item_event payload type = %T, want triage.ItemStreamEvent", evt.Data())
 		}
 		if event.Action != "upsert" || event.Item == nil {
 			return

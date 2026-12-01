@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -238,7 +237,7 @@ func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 	if plan, found, err := r.store.GetThreadProposedPlanItem(evt.ThreadID, item.ID); err != nil {
 		return fmt.Errorf("plan decorated item %s: %w", item.ID, err)
 	} else if found {
-		r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(plan))
+		r.emit(ItemStreamChannel.With(NewItemStreamUpsert(plan)))
 	}
 	// AFTER the item upsert, preserving the order a pane already sees. The
 	// plan row is what makes hasActionableProposedPlan true, and that

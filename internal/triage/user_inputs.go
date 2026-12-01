@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/stringsx"
 )
@@ -116,12 +115,12 @@ func (r *Router) handleUserInputRequest(evt provider.ProviderEvent) error {
 	// not on this request, so they don't bump separately.
 	requestedAt := eventTimestampMillis(evt)
 	r.bumpThreadActivity(evt.ThreadID, requestedAt, "user_input request")
-	r.emit(eventchan.ProviderUserInput, provider.UserInputEvent{
+	r.emit(provider.UserInputChannel.With(provider.UserInputEvent{
 		Action:      "request",
 		ThreadID:    evt.ThreadID,
 		Request:     &request,
 		RequestedAt: requestedAt,
-	})
+	}))
 	return nil
 }
 
@@ -148,13 +147,13 @@ func (r *Router) handleUserInputResolved(evt provider.ProviderEvent) error {
 			persistErr = fmt.Errorf("user input %s resolved %s: %w", requestID, decision, err)
 		}
 	}
-	r.emit(eventchan.ProviderUserInput, provider.UserInputEvent{
+	r.emit(provider.UserInputChannel.With(provider.UserInputEvent{
 		Action:     "resolve",
 		ThreadID:   evt.ThreadID,
 		RequestID:  requestID,
 		Decision:   decision,
 		Occurrence: occurrence,
-	})
+	}))
 	return persistErr
 }
 

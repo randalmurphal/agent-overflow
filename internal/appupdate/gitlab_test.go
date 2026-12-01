@@ -420,8 +420,8 @@ func TestGitLabDownloadUpdateErrorNamesTheGitLabProvider(t *testing.T) {
 	publishTypical(f)
 	a := newGitLabService(t, f, "0.1.0")
 	got := make(chan updater.ErrorInfo, 1)
-	a.deps.Emit = func(name eventchan.Channel, data any) {
-		if info, ok := data.(updater.ErrorInfo); ok && name == updaterErrorChannel {
+	a.deps.Emit = func(evt eventchan.Event) {
+		if info, ok := evt.Data().(updater.ErrorInfo); ok && evt.Name() == ErrorChannel.Channel() {
 			select {
 			case got <- info:
 			default:

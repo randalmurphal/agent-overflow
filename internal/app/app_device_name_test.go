@@ -14,7 +14,7 @@ func TestDeviceNameFacadeUsesConfiguredInstallationAndEmits(t *testing.T) {
 	var emitted string
 	a.testEmitHook = func(name string, data any) {
 		if name == eventchan.BackendNameChanged.String() {
-			emitted = data.(map[string]string)["name"]
+			emitted = data.(appidentity.BackendNameChangedEvent).Name
 		}
 	}
 	if err := a.SetDeviceName(" Studio "); err != nil {

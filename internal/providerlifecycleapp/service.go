@@ -91,7 +91,7 @@ type Deps struct {
 	// poll's tick. Nil or zero keeps the product tick; only a harness boot
 	// sets one.
 	PollInterval func() time.Duration
-	Emit         func(eventchan.Channel, any)
+	Emit         func(eventchan.Event)
 	// OnReading is called once per reading merged into the cache, for any
 	// account, outside the cache lock and before the reading is published.
 	// It runs on the emitter's goroutine and must not block. Optional.

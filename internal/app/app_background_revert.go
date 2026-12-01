@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -89,6 +88,6 @@ func (a *App) markConfirmedBackgroundTasksInactiveAfterProviderCleanup(threadID 
 // work that no tray delta carries (a remote job, a teardown's inactive
 // mark): the provider:background_tasks_changed nudge, and a tray refresh.
 func (a *App) emitBackgroundChanged(threadID string) {
-	a.emit(eventchan.ProviderBackgroundTasksChanged, triage.BackgroundTasksChangedEvent{ThreadID: threadID})
-	a.emit(eventchan.ProviderBackgroundTray, triage.BackgroundTrayEvent{ThreadID: threadID, Refresh: true})
+	a.emit(triage.BackgroundTasksChangedChannel.With(triage.BackgroundTasksChangedEvent{ThreadID: threadID}))
+	a.emit(triage.BackgroundTrayChannel.With(triage.BackgroundTrayEvent{ThreadID: threadID, Refresh: true}))
 }

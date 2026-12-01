@@ -3,6 +3,7 @@ package treecheck
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"sort"
 	"strings"
@@ -174,4 +175,166 @@ func emitCallName(fun ast.Expr) string {
 	default:
 		return ""
 	}
+}
+
+var allowedRawEventFiles = map[string]bool{
+	"internal/app/app_emit.go":       true,
+	"internal/app/app_harness.go":    true,
+	"internal/harnessrpc/harness.go": true,
+	"internal/harnessrpc/host.go":    true,
+	"internal/harnessrpc/replay.go":  true,
+}
+
+var allowedUntypedBusEmitFiles = map[string]bool{
+	"internal/transport/eventbus.go": true,
+}
+
+const eventchanImportPath = "agent-overflow/internal/eventchan"
+
+// eventchanImportAliases returns the local identifier aliases bound to
+// internal/eventchan in file, plus whether the package was dot-imported.
+func eventchanImportAliases(file *ast.File) (map[string]bool, bool) {
+	var aliases map[string]bool
+	dotImported := false
+	for _, imp := range file.Imports {
+		if strings.Trim(imp.Path.Value, `"`) != eventchanImportPath {
+			continue
+		}
+		if imp.Name == nil {
+			if aliases == nil {
+				aliases = map[string]bool{}
+			}
+			aliases["eventchan"] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+		case ".":
+			dotImported = true
+		default:
+			if aliases == nil {
+				aliases = map[string]bool{}
+			}
+			aliases[imp.Name.Name] = true
+		}
+	}
+	return aliases, dotImported
+}
+
+// rawEventEmissionCheck locks down the untyped event escape hatches
+// (`eventchan.Raw`, `emitRaw`, `EmitRaw`, 2-arg `Emit`, `EmitEntity`,
+// `EmitScoped`) in production code so new producers must publish through
+// compile-time typed `eventchan.Typed`/`Signal`/`EmptySignal` declarations
+// verified by `internal/eventgen`.
+func rawEventEmissionCheck() goFileCheck {
+	var offenders []string
+	return goFileCheck{
+		name: "RawEventEmissionRestrictedToHarness",
+		visit: func(fset *token.FileSet, path string, file *ast.File) {
+			offenders = append(offenders, collectRawEventEmissionOffenders(fset, path, file)...)
+		},
+		report: func(t *testing.T) {
+			if len(offenders) == 0 {
+				return
+			}
+			sort.Strings(offenders)
+			t.Errorf("%d production site(s) use raw untyped event emission outside the harness adapters:\n  %s\n\n"+
+				"Declare an eventchan.Typed[P], eventchan.Signal, or eventchan.EmptySignal constant "+
+				"in the owning package and publish a typed eventchan.Event instead.",
+				len(offenders), strings.Join(offenders, "\n  "))
+		},
+	}
+}
+
+func collectRawEventEmissionOffenders(fset *token.FileSet, path string, file *ast.File) []string {
+	if strings.HasSuffix(path, "_test.go") {
+		return nil
+	}
+	normalized := strings.ReplaceAll(path, "\\", "/")
+	allowRaw := allowedRawEventFiles[normalized]
+	allowUntypedBus := allowedUntypedBusEmitFiles[normalized]
+	if allowRaw && allowUntypedBus {
+		return nil
+	}
+	var offenders []string
+	aliases, dotImported := eventchanImportAliases(file)
+	selIdents := map[*ast.Ident]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.CallExpr:
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+				if !allowUntypedBus && sel.Sel.Name == "Emit" && len(n.Args) == 2 {
+					offenders = append(offenders, fmt.Sprintf("%s: %s(…)", fset.Position(n.Pos()), sel.Sel.Name))
+				}
+			}
+		case *ast.SelectorExpr:
+			selIdents[n.Sel] = true
+			if !allowRaw {
+				if pkg, ok := n.X.(*ast.Ident); ok && aliases[pkg.Name] && n.Sel.Name == "Raw" {
+					offenders = append(offenders, fmt.Sprintf("%s: %s.Raw", fset.Position(n.Pos()), pkg.Name))
+					return true
+				}
+				if n.Sel.Name == "emitRaw" || n.Sel.Name == "EmitRaw" {
+					offenders = append(offenders, fmt.Sprintf("%s: %s", fset.Position(n.Pos()), n.Sel.Name))
+					return true
+				}
+			}
+			if !allowUntypedBus && (n.Sel.Name == "EmitEntity" || n.Sel.Name == "EmitScoped") {
+				offenders = append(offenders, fmt.Sprintf("%s: %s", fset.Position(n.Pos()), n.Sel.Name))
+			}
+		case *ast.Ident:
+			if selIdents[n] {
+				return true
+			}
+			if !allowRaw && ((dotImported && n.Name == "Raw") || n.Name == "emitRaw" || n.Name == "EmitRaw") {
+				offenders = append(offenders, fmt.Sprintf("%s: %s", fset.Position(n.Pos()), n.Name))
+			}
+		}
+		return true
+	})
+	return offenders
+}
+
+func TestRawEventEmissionCheck(t *testing.T) {
+	t.Parallel()
+	parse := func(t *testing.T, src string) (*token.FileSet, *ast.File) {
+		t.Helper()
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "sample.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		return fset, file
+	}
+
+	t.Run("rejects untyped 2-arg Emit and raw helpers in production packages", func(t *testing.T) {
+		src := `package sample
+import ec "agent-overflow/internal/eventchan"
+func f(bus any, a any) {
+	bus.Emit("ch", 123)
+	bus.EmitEntity("ch", "t1", 123)
+	bus.EmitScoped("ch", "t1", "", 123)
+	a.emitRaw("ch", 123)
+	_ = ec.Raw("ch", 123)
+	_ = bus.EmitScoped
+	_ = ec.Raw
+}`
+		fset, file := parse(t, src)
+		got := collectRawEventEmissionOffenders(fset, "internal/sample/sample.go", file)
+		if len(got) != 7 {
+			t.Fatalf("got %d offenders (%v), want 7", len(got), got)
+		}
+	})
+
+	t.Run("permits 1-arg typed Emit in production packages", func(t *testing.T) {
+		src := `package sample
+func f(bus any, evt any) {
+	bus.Emit(evt)
+}`
+		fset, file := parse(t, src)
+		got := collectRawEventEmissionOffenders(fset, "internal/sample/sample.go", file)
+		if len(got) != 0 {
+			t.Fatalf("unexpected offenders for 1-arg Emit: %v", got)
+		}
+	})
 }

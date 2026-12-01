@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
 )
@@ -224,13 +223,13 @@ func TestRemoveActiveProviderAccountSelectsNextWithoutChangingRunningCodexSessio
 			Email: "second@example.com",
 		},
 	})
-	app.providerLifecycleService().RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{
+	app.providerLifecycleService().RememberEvent(provider.UsageChannel.With(provider.UsageEvent{
 		Action: "rate_limits",
 		RateLimits: &provider.RateLimitsSnapshot{
 			Provider: string(provider.Codex), AccountID: "second",
 			Limits: []provider.RateLimitEntry{{LimitID: "session", WindowMins: 300}},
 		},
-	})
+	}))
 
 	if err := app.RemoveProviderAccount(string(provider.Codex), "second"); err != nil {
 		t.Fatalf("RemoveProviderAccount() error = %v", err)

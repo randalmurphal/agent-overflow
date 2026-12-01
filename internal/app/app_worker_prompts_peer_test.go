@@ -428,7 +428,7 @@ func TestALinkedWorkersAsyncQuestionIsHeldForItsSpawner(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": worker})
+		f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: worker}))
 		f.drain(t)
 	}
 	record("question:old")

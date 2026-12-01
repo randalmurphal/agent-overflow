@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -75,11 +74,11 @@ func (r *Router) handleCompactionStatus(evt provider.ProviderEvent) error {
 	if already {
 		return nil
 	}
-	r.emit(eventchan.ProviderCompacting, CompactingStateEvent{
+	r.emit(CompactingChannel.With(CompactingStateEvent{
 		ThreadID:    evt.ThreadID,
 		Active:      true,
 		SinceUnixMs: since,
-	})
+	}))
 	return nil
 }
 
@@ -105,6 +104,6 @@ func (r *Router) clearCompacting(threadID string) {
 	}
 	r.mu.Unlock()
 	if active {
-		r.emit(eventchan.ProviderCompacting, CompactingStateEvent{ThreadID: threadID, Active: false})
+		r.emit(CompactingChannel.With(CompactingStateEvent{ThreadID: threadID, Active: false}))
 	}
 }

@@ -4,8 +4,8 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -17,7 +17,7 @@ import (
 // the item-meta fallback candidates (resolveMessageAnchor synthesizes
 // one from the item row when no anchor exists).
 func (a *App) recordMessageAnchor(userItem store.Item) {
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": userItem.ThreadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: userItem.ThreadID}))
 	anchor := store.MessageAnchor{
 		ThreadID:   userItem.ThreadID,
 		UserItemID: userItem.ID,

@@ -32,7 +32,7 @@ import { wailsEventOn } from '../../stores/wailsEvents';
 import { getTransportStatusFor, onBackendStatusChange } from '../../stores/transportStatus.svelte';
 import { threadBackend } from '../../transport/entityIndex';
 import { backendKeyForOrigin } from '../../transport/backends';
-import { transportGapChannel, type TransportGap } from '../../transport/wsClient';
+import { transportGapChannel } from '../../transport/wsClient';
 import type { BackgroundTrayEvent } from '../../types/events';
 import type { Item } from '../../types/models';
 import { asProviderID, type ProviderID } from '../../types/providers';
@@ -265,7 +265,7 @@ export function createBackgroundController(
         refresh.reset();
         if (status.status === 'connected') refresh.request({ immediate: true });
       });
-      const cancelGap = wailsEventOn<TransportGap>(transportGapChannel, (gap, origin) => {
+      const cancelGap = wailsEventOn(transportGapChannel, (gap, origin) => {
         if (!threadId || threadBackend(threadId) !== backendKeyForOrigin(origin.backendId)) return;
         if (gap?.channel !== 'provider:background_tray' && gap?.channel !== 'provider:item_event') return;
         // Every row this tray reads is its own thread's: a loss the

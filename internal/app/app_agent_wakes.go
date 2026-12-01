@@ -401,15 +401,15 @@ func (a *App) turnTookOnlyWakesLocked(threadID string, turnIndex int) (took, tic
 // tapAgentWakeTurns keeps the marks that say which of a thread's turns are
 // ticks, from the turn starts and ends on the emit funnel. It runs before
 // the notification tap, which reads a start's mark (agentWakeTickStarted).
-func (a *App) tapAgentWakeTurns(name eventchan.Channel, data any) {
-	switch name {
+func (a *App) tapAgentWakeTurns(evt eventchan.Event) {
+	switch evt.Name() {
 	case eventchan.ProviderTurnStarted:
-		if event, ok := data.(triage.TurnStartedEvent); ok {
+		if event, ok := evt.Data().(triage.TurnStartedEvent); ok {
 			a.noteAgentWakeTurnStart(event.ThreadID, event.TurnIndex)
 		}
 	case eventchan.ProviderTurnCompleted:
 		// CountsAsActivity is a top-level turn's end, not a subagent's.
-		if event, ok := data.(triage.TurnCompletedEvent); ok && event.CountsAsActivity {
+		if event, ok := evt.Data().(triage.TurnCompletedEvent); ok && event.CountsAsActivity {
 			a.endAgentWakeTickTurn(event.ThreadID, event.TurnIndex)
 		}
 	}

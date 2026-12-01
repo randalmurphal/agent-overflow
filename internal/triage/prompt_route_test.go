@@ -27,7 +27,8 @@ type promptRouteFixture struct {
 func newPromptRouteFixture(t *testing.T) *promptRouteFixture {
 	t.Helper()
 	f := &promptRouteFixture{routes: map[string]string{}, announced: map[string][]string{}}
-	f.router = NewRouter(nil, func(name eventchan.Channel, data any) {
+	f.router = NewRouter(nil, func(evt eventchan.Event) {
+		data := evt.Data()
 		var requestID string
 		var route *provider.PromptRoute
 		switch event := data.(type) {
@@ -236,7 +237,8 @@ func TestAClientIsToldEachPromptsOccurrence(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var announced []string
-	router := NewRouter(nil, func(_ eventchan.Channel, data any) {
+	router := NewRouter(nil, func(evt eventchan.Event) {
+		_, data := evt.Name(), evt.Data()
 		raw, err := json.Marshal(data)
 		if err != nil {
 			t.Error(err)

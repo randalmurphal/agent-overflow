@@ -14,8 +14,8 @@ import (
 	"agent-overflow/internal/transport"
 )
 
-// emit publishes an event onto the transport's event bus. The bus
-// assigns a per-channel monotonic seq when it accepts the event; the
+// emit publishes a typed eventchan.Event onto the transport's event bus.
+// The bus assigns a per-channel monotonic seq when it accepts the event; the
 // frontend's WS client peels seq + data back out of the wire frame.
 //
 // When a.eventBus is unset AND no test hook is installed, the helper
@@ -24,13 +24,14 @@ import (
 // fields they need. Tests that want to observe emissions install
 // testEmitHook; it sees the same (name, data) pair the bus would have
 // published, with the channel in its wire spelling.
-//
-// The channel is an eventchan.Channel, so a call site cannot name a
-// channel the policy registry has never heard of without an explicit
-// eventchan.Channel(...) conversion — which only the harness escape
-// hatches (app_harness.go, app_harness_replay.go) spell.
-func (a *App) emit(name eventchan.Channel, data any) {
-	a.emitKeyed(name, data)
+func (a *App) emit(evt eventchan.Event) {
+	a.emitKeyed(evt)
+}
+
+// emitRaw publishes an untyped channel and payload. Reserved for the harness
+// escape hatches (HarnessEmit and recorded event-log replay).
+func (a *App) emitRaw(name eventchan.Channel, data any) {
+	a.emitKeyed(eventchan.Raw(name, data))
 }
 
 // entityFilteredChannels is the set of channels whose frames are addressed
@@ -71,22 +72,23 @@ var transcriptScopeFilteredChannels = func() map[string]bool {
 // bus's half — narrowing it to EntityFiltered channels alone would silently
 // stop attributing replay records for everything else, which is the whole
 // content of that log.
-func (a *App) emitKeyed(name eventchan.Channel, data any) string {
-	a.rememberRateLimitsEvent(name, data)
+func (a *App) emitKeyed(evt eventchan.Event) string {
+	name, data := evt.Name(), evt.Data()
+	a.rememberRateLimitsEvent(evt)
 	// The marks of which turns are ticks come first: the notification tap
 	// reads them (app_agent_wakes.go).
-	a.tapAgentWakeTurns(name, data)
+	a.tapAgentWakeTurns(evt)
 	// A turn start names its thread's day for the time draft, and a
 	// change of the tracker connections turns the recorder on or off
 	// (app_activity.go).
-	a.tapActivity(name, data)
+	a.tapActivity(evt)
 	// The OS-notification mapping taps the same funnel: four moments are
 	// worth interrupting a person for and all four are announced here
 	// (app_notification_mapping.go). It projects and queues; it never
 	// blocks this goroutine.
-	a.tapNotification(name, data)
-	a.tapWorkerPrompt(name, data)
-	a.tapThreadAgentRows(name, data)
+	a.tapNotification(evt)
+	a.tapWorkerPrompt(evt)
+	a.tapThreadAgentRows(evt)
 	// A turn's end may be what a merged pull request's worktree cleanup is
 	// waiting for (app_worktree_merge_cleanup.go). A flag read unless one is.
 	if name == eventchan.ProviderTurnCompleted {
@@ -118,7 +120,7 @@ func (a *App) emitKeyed(name eventchan.Channel, data any) string {
 		return entityKey
 	}
 	if bus != nil {
-		if _, err := bus.EmitScoped(name, entityKey, entityScope, data); err != nil {
+		if _, err := bus.EmitScopedEvent(evt, entityKey, entityScope); err != nil {
 			// json.Marshal failure on a payload we own — log and drop.
 			// The bus is best-effort by design (drops on full subscriber
 			// channels) so we don't propagate an error to callers.
@@ -163,16 +165,16 @@ func (a *App) emitRateLimitsSnapshot(snap provider.RateLimitsSnapshot) {
 // could have made it two — the bus wants the same value for entity
 // addressing, and eventscope's lookup ends in a JSON round trip for the
 // anonymous-struct payloads that dominate this funnel.
-func (a *App) emitWithReplay() func(eventchan.Channel, any) {
-	return func(eventName eventchan.Channel, data any) {
-		threadID := a.emitKeyed(eventName, data)
+func (a *App) emitWithReplay() func(eventchan.Event) {
+	return func(evt eventchan.Event) {
+		threadID := a.emitKeyed(evt)
 		if a.replay == nil || !a.replay.Enabled() {
 			return
 		}
 		if threadID == "" {
 			return
 		}
-		rec, err := replay.NewRecord(time.Now(), threadID, eventName.String(), data)
+		rec, err := replay.NewRecord(time.Now(), threadID, evt.Name().String(), evt.Data())
 		if err != nil {
 			log.Printf("replay: NewRecord failed: %v", err)
 			return

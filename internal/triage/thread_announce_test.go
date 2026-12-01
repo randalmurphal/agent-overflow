@@ -23,7 +23,7 @@ func TestAnnounceWithinGivesUpWhenItsContextEnds(t *testing.T) {
 	emitted := 0
 	done := make(chan struct{})
 	go func() {
-		announcer.AnnounceWithin(ctx, func(eventchan.Channel, any) { emitted++ }, ThreadActionFull, "t1")
+		announcer.AnnounceWithin(ctx, func(eventchan.Event) { emitted++ }, ThreadActionFull, "t1")
 		close(done)
 	}()
 	select {
@@ -44,7 +44,7 @@ func TestAnnounceHandOffReadsTheRowUnderTheLock(t *testing.T) {
 	announcer := NewThreadAnnouncer(func(string) (store.Thread, error) { return stored, nil }, nil)
 	release := announcer.Hold("old")
 	frames := make(chan ThreadUpdateEvent, 1)
-	go announcer.AnnounceHandOff(func(_ eventchan.Channel, payload any) { frames <- payload.(ThreadUpdateEvent) }, "old", "next")
+	go announcer.AnnounceHandOff(func(evt eventchan.Event) { frames <- evt.Data().(ThreadUpdateEvent) }, "old", "next")
 	for announcer.Refs("old") < 2 {
 		time.Sleep(time.Millisecond)
 	}
@@ -65,7 +65,7 @@ func TestAnnounceHandOffReadsTheRowUnderTheLock(t *testing.T) {
 	// Unarchived since the handoff: the row stays listed, and the frame
 	// still names the successor.
 	stored.Archived = false
-	announcer.AnnounceHandOff(func(_ eventchan.Channel, payload any) { got = payload.(ThreadUpdateEvent) }, "old", "next")
+	announcer.AnnounceHandOff(func(evt eventchan.Event) { got = evt.Data().(ThreadUpdateEvent) }, "old", "next")
 	if got.Action != ThreadActionFull || got.HandOffTo != "next" || got.Thread == nil || got.Thread.Archived {
 		t.Fatalf("handoff frame of an unarchived row = %+v, want full, handing off to next", got)
 	}
@@ -99,7 +99,7 @@ func TestAnnouncePlacedFollowsTheListing(t *testing.T) {
 		announcer := NewThreadAnnouncer(func(string) (store.Thread, error) { return stored, nil },
 			func(string) (bool, error) { return tc.listed, tc.listErr })
 		var got []ThreadUpdateEvent
-		announcer.AnnouncePlaced(func(_ eventchan.Channel, payload any) { got = append(got, payload.(ThreadUpdateEvent)) }, "worker")
+		announcer.AnnouncePlaced(func(evt eventchan.Event) { got = append(got, evt.Data().(ThreadUpdateEvent)) }, "worker")
 		if len(got) != 1 || got[0].Action != tc.want || got[0].Thread == nil || got[0].Thread.Placement != tc.placement {
 			t.Errorf("%s: frames = %+v, want one %s frame carrying the row", tc.name, got, tc.want)
 		}
@@ -112,7 +112,7 @@ func TestAnnouncePatchCarriesTheStoredFields(t *testing.T) {
 	stored := store.Thread{ID: "t1", Title: "stored title", Model: "stored-model", SessionRef: "stored-ref"}
 	announcer := NewThreadAnnouncer(func(string) (store.Thread, error) { return stored, nil }, nil)
 	var got ThreadUpdateEvent
-	emit := func(_ eventchan.Channel, payload any) { got = payload.(ThreadUpdateEvent) }
+	emit := func(evt eventchan.Event) { got = evt.Data().(ThreadUpdateEvent) }
 	title, model, ref := "caller title", "caller-model", "caller-ref"
 	announcer.AnnouncePatch(emit, "t1", ThreadUpdateEvent{Title: &title, Model: &model, SessionRef: &ref})
 	if got.Action != ThreadActionPatch || got.ID != "t1" || *got.Title != stored.Title || *got.Model != stored.Model || *got.SessionRef != stored.SessionRef {

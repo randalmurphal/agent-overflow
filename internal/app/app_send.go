@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/agentmeta"
 	attachmentstore "agent-overflow/internal/attachment"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/planrevision"
 	"agent-overflow/internal/provider"
@@ -901,7 +900,7 @@ func (a *App) sendMessageLocked(
 	userMsgKept = true
 	if opts.onUserMessageReady != nil {
 		opts.onUserMessageReady(userItem)
-		a.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(userItem))
+		a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(userItem)))
 	}
 	if !hasPriorItems {
 		// The first item admits the row to the sidebar list and flips its
@@ -1769,7 +1768,7 @@ func (a *App) refreshProposedPlanItem(threadID, itemID string) {
 	if !found {
 		return
 	}
-	a.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(plan))
+	a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(plan)))
 }
 
 // providerSendIdentity is the ONE constructor of a user send's wire

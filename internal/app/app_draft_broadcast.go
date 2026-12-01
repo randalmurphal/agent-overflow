@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtransfer"
 	"agent-overflow/internal/transport"
@@ -180,7 +179,7 @@ func (a *App) removeThreadDraft(who transport.ClientIdentity, threadID string, s
 func (a *App) broadcastDraft(who transport.ClientIdentity, evt DraftUpdatedEvent) {
 	evt.DeviceID = who.DeviceID
 	evt.ConnectionID = who.ConnectionID
-	a.emitEvent(eventchan.DraftUpdated, evt)
+	a.emitEvent(draftUpdatedChannel.With(evt))
 }
 
 // writeRecoveredThreadDraft atomically consumes a recovery row with its draft write.

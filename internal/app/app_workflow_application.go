@@ -71,10 +71,10 @@ func (a *App) workflowApplication() *workflowapp.Service {
 				}
 			},
 			EmitState: func(event engine.StateEvent) {
-				a.emit(eventchan.WorkflowItemState, event)
+				a.emit(engine.ItemStateChannel.With(event))
 			},
 			EmitError: func(event engine.ErrorEvent) {
-				a.emit(eventchan.WorkflowError, event)
+				a.emit(engine.ErrorChannel.With(event))
 			},
 			EnsureWorkflowReady: func() error {
 				_, err := a.requireWorkflowEngine()
@@ -182,7 +182,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 // callback onto the stable typed frontend event channel.
 func (a *App) startWorkflowDefinitionsWatcher(root string) {
 	a.workflowApplication().StartDefinitionsWatcher(root, func() {
-		a.emit(eventchan.WorkflowDefinitionsChanged, nil)
+		a.emit(eventchan.WorkflowDefinitionsChangedSignal.Event())
 	})
 }
 

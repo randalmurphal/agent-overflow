@@ -84,7 +84,7 @@ func (a *Service) desktopDownloaded(rel *updater.Release) (terminal func()) {
 	a.updater.mu.Lock()
 	a.updater.desktop.downloaded = rel
 	a.updater.mu.Unlock()
-	return func() { a.emit(updaterReadyChannel, rel) }
+	return func() { a.emit(ReadyChannel.With(rel)) }
 }
 
 // desktopRestartTargetLocked is the downloaded release a restart would

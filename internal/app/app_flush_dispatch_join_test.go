@@ -1199,7 +1199,7 @@ func TestSessionDeathRestoresTheTextWithoutItsReviewComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	rebooted := newTestAppAtStorePath(t, d.dbPath)
-	rebooted.triage = triage.NewRouter(rebooted.store, func(eventchan.Channel, any) {})
+	rebooted.triage = triage.NewRouter(rebooted.store, func(eventchan.Event) {})
 	rebooted.settlePriorInstance()
 	wantRestored(rebooted, "after a boot")
 }

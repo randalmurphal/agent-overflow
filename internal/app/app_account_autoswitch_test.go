@@ -115,13 +115,13 @@ func (r *autoSwitchRig) reported() []accountswitch.Report {
 
 // reading publishes a complete usage reading of one account, taken now.
 func (r *autoSwitchRig) reading(accountID string, limits ...provider.RateLimitEntry) {
-	r.app.emit(eventchan.ProviderUsage, provider.UsageEvent{
+	r.app.emit(provider.UsageChannel.With(provider.UsageEvent{
 		Action: "rate_limits",
 		RateLimits: &provider.RateLimitsSnapshot{
 			Provider: r.provider, AccountID: accountID, Limits: limits,
 			UpdatedAt: time.Now().UnixMilli(), Complete: true,
 		},
-	})
+	}))
 }
 
 func usageLimit(id string, percent float64, resetsIn time.Duration) provider.RateLimitEntry {

@@ -10,6 +10,8 @@ import (
 
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/eventchan"
+
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 // fakeRestartHandoff stands in for the updater's half of a restart.
@@ -403,4 +405,69 @@ func TestRestartToUpdateAnnouncesEachWaitingReasonOnce(t *testing.T) {
 			t.Fatalf("frames = %+v, want one waiting frame then restarting", frames)
 		}
 	})
+}
+
+func TestGetUpdaterStatusMirrorsEmittedPhasesAndRestartState(t *testing.T) {
+	t.Parallel()
+	rig := newRestartRig(t)
+
+	rig.app.updater.ForwardFrameworkEvent(updater.EventDownloadProgress, updater.Progress{Written: 512, Total: 2048})
+	st, err := rig.app.GetUpdaterStatus()
+	if err != nil {
+		t.Fatalf("GetUpdaterStatus(progress): %v", err)
+	}
+	if st.Phase != "downloading" || st.Written != 512 || st.Total != 2048 {
+		t.Fatalf("progress status = %+v, want downloading 512/2048", st)
+	}
+
+	rig.app.updater.ForwardFrameworkEvent(updater.EventUpdateReady, &updater.Release{Version: "1.1.0"})
+	st, err = rig.app.GetUpdaterStatus()
+	if err != nil {
+		t.Fatalf("GetUpdaterStatus(ready): %v", err)
+	}
+	if st.Phase != "ready" {
+		t.Fatalf("ready status = %+v, want phase=ready", st)
+	}
+
+	release := rig.holdWork()
+	if err := rig.app.RestartToUpdate(); err != nil {
+		release()
+		t.Fatalf("RestartToUpdate: %v", err)
+	}
+	rig.await(restartPhaseWaiting)
+	st, err = rig.app.GetUpdaterStatus()
+	if err != nil {
+		release()
+		t.Fatalf("GetUpdaterStatus(waiting): %v", err)
+	}
+	if st.Phase != "ready" || st.RestartPhase != restartPhaseWaiting || st.WaitingFor == "" {
+		release()
+		t.Fatalf("waiting status = %+v, want phase=ready restartPhase=waiting non-empty waitingFor", st)
+	}
+
+	if err := rig.app.CancelRestartToUpdate(); err != nil {
+		release()
+		t.Fatalf("CancelRestartToUpdate: %v", err)
+	}
+	rig.await(restartPhaseCanceled)
+	release()
+	st, err = rig.app.GetUpdaterStatus()
+	if err != nil {
+		t.Fatalf("GetUpdaterStatus(canceled): %v", err)
+	}
+	if st.RestartPhase != restartPhaseCanceled {
+		t.Fatalf("canceled status = %+v, want restartPhase=canceled", st)
+	}
+
+	rig.app.updater.ForwardFrameworkEvent(updater.EventError, updater.ErrorInfo{
+		Stage:   updater.StageVerify,
+		Message: "checksum mismatch",
+	})
+	st, err = rig.app.GetUpdaterStatus()
+	if err != nil {
+		t.Fatalf("GetUpdaterStatus(error): %v", err)
+	}
+	if st.Phase != "error" || st.ErrorStage != string(updater.StageVerify) || st.ErrorMessage != "checksum mismatch" {
+		t.Fatalf("error status = %+v, want error verify/checksum mismatch", st)
+	}
 }

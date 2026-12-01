@@ -6,7 +6,6 @@ import (
 	"log"
 	"sync"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/settings"
 )
@@ -192,7 +191,7 @@ func (a *App) publishNotificationSound(current settings.Settings, kind notify.Ki
 	if cue == settings.NotifyCueSystem {
 		return
 	}
-	a.emit(eventchan.NotificationSound, notify.SoundCue{Event: event, Cue: cue})
+	a.emit(notificationSoundChannel.With(notify.SoundCue{Event: event, Cue: cue}))
 }
 
 // notificationSoundCueIn answers "does this screen play a cue for this event,
@@ -512,7 +511,7 @@ func (a *App) activateNotificationTarget(target notify.Target) error {
 	if err := notify.ValidateTarget(target); err != nil {
 		return err
 	}
-	a.emit(eventchan.NotificationActivated, target)
+	a.emit(notificationActivatedChannel.With(target))
 	return nil
 }
 
@@ -548,7 +547,7 @@ func (s *transportNotificationSender) send(payload notify.Send) error {
 			log.Printf("notifications: bridge accepted notification with no connected launcher subscriber")
 		})
 	}
-	if _, err := bus.Emit(eventchan.NotificationSend, payload); err != nil {
+	if _, err := bus.EmitEvent(notificationSendChannel.With(payload)); err != nil {
 		return fmt.Errorf("publish notification to launcher: %w", err)
 	}
 	return nil

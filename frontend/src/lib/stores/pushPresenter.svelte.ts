@@ -52,7 +52,7 @@ export async function startPushPresenter(): Promise<() => void> {
   plugin = await pushPlugin();
   if (plugin === null) return stopPushPresenter;
 
-  cancel = wailsEventOn<NotificationSend>('notification:send', (send, origin) => {
+  cancel = wailsEventOn('notification:send', (send, origin) => {
     void present(send, origin.backendId);
   });
   return stopPushPresenter;

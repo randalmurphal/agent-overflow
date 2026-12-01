@@ -2,7 +2,7 @@
 // arrived on, and the frame's own sequence and replay mark. Driven through
 // the runtime mock, which delivers them the way the production shim does.
 import { describe, expect, it, vi } from 'vitest';
-import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
+import { emitTypedWailsEvent, emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { wailsEventOn } from './wailsEvents';
 
@@ -12,13 +12,13 @@ describe('wailsEventOn', () => {
   it('unwraps the payload and names the connection it arrived on', () => {
     setBackendIdentityFromBootstrap(BACKEND, 'gen-1');
     const handler = vi.fn();
-    const off = wailsEventOn<{ id: string }>('thread:updated', handler);
+    const off = wailsEventOn('thread:updated', handler);
 
-    emitWailsEvent('thread:updated', { id: 'thread-a' });
+    emitTypedWailsEvent('thread:updated', { action: 'deleted', id: 'thread-a' });
 
-    expect(handler).toHaveBeenCalledWith({ id: 'thread-a' }, { backendId: BACKEND }, undefined, false);
+    expect(handler).toHaveBeenCalledWith({ action: 'deleted', id: 'thread-a' }, { backendId: BACKEND }, undefined, false);
     off();
-    emitWailsEvent('thread:updated', { id: 'thread-b' });
+    emitTypedWailsEvent('thread:updated', { action: 'deleted', id: 'thread-b' });
     expect(handler).toHaveBeenCalledTimes(1);
   });
 

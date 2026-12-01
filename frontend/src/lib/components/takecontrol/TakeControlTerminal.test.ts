@@ -13,9 +13,11 @@ import { setResolvedThemeForTest } from '../../../test/mocks/resolvedThemeMock.s
 // handler so we can drive input. Mirrors TerminalBody.test.ts's fake.
 const mocks = vi.hoisted(() => {
   const writes: string[] = [];
+  const timeline: string[] = [];
   const resizes: Array<[number, number]> = [];
   const decoder = new TextDecoder();
   let lastTerminal: FakeTerminal | null = null;
+  const statusListeners = new Set<(backend: string, status: { status: string; nextAttemptAt: number | null }) => void>();
   const track = (terminal: FakeTerminal): void => {
     lastTerminal = terminal;
   };
@@ -64,16 +66,24 @@ const mocks = vi.hoisted(() => {
     // only waits for the writes before it.
     write(data: Uint8Array | string, parsed?: () => void): void {
       const text = typeof data === 'string' ? data : decoder.decode(data);
-      if (text !== '') writes.push(text);
+      if (text !== '') {
+        writes.push(text);
+        timeline.push(`write:${text}`);
+      }
       if (parsed) {
         setTimeout(() => {
           searches.push('parsed');
+          timeline.push('parsed');
           parsed();
         });
       }
     }
     clear(): void {}
-    reset(): void {}
+    resets = 0;
+    reset(): void {
+      this.resets += 1;
+      timeline.push('reset');
+    }
     // The buffer find scans (terminalFind.svelte.ts): one row of text.
     // Its paint logs on searches (`onRender`).
     bufferText = 'needle needle';
@@ -137,8 +147,10 @@ const mocks = vi.hoisted(() => {
   const searches: string[] = [];
   return {
     writes,
+    timeline,
     resizes,
     searches,
+    statusListeners,
     FakeTerminal,
     getLastTerminal: (): FakeTerminal | null => lastTerminal,
     // Reset between tests so a test waiting on `getLastTerminal()` observes its
@@ -190,6 +202,15 @@ vi.mock('../../stores/themeMode.svelte', async () => ({
   getResolvedTheme: (await import('../../../test/mocks/resolvedThemeMock.svelte')).getResolvedThemeMock,
 }));
 vi.mock('../../stores/wailsEvents', () => ({ wailsEventOn: mocks.wailsEventOn }));
+vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stores/transportStatus.svelte')>()),
+  onBackendStatusChange: (listener: (backend: string, status: { status: string; nextAttemptAt: number | null }) => void) => {
+    mocks.statusListeners.add(listener);
+    return () => {
+      mocks.statusListeners.delete(listener);
+    };
+  },
+}));
 vi.mock('../../stores/bindings', () => ({
   ProviderTerminalAttach: mocks.ProviderTerminalAttach,
   ProviderTerminalReplay: mocks.ProviderTerminalReplay,
@@ -204,9 +225,14 @@ function b64(text: string): string {
 }
 
 let outputHandler: ((payload: unknown) => void) | null = null;
+let gapHandler: ((gap: { channel: string; seq: number }, origin: { backendId: string }) => void) | null = null;
 
-function emit(sequence: number, text: string, threadID = 'thread-1'): void {
-  outputHandler?.({ terminalID: 'term-1', threadID, sequence, data: b64(text) });
+function emit(sequence: number, text: string, threadID = 'thread-1', terminalID = 'term-1'): void {
+  outputHandler?.({ terminalID, threadID, sequence, data: b64(text) });
+}
+
+function emitGap(channel: string, backendId = ''): void {
+  gapHandler?.({ channel, seq: 10 }, { backendId });
 }
 
 function deferred<T>() {
@@ -222,16 +248,22 @@ describe('<TakeControlTerminal>', () => {
 
   beforeEach(() => {
     mocks.writes.length = 0;
+    mocks.timeline.length = 0;
     mocks.resizes.length = 0;
+    mocks.statusListeners.clear();
     outputHandler = null;
+    gapHandler = null;
     mocks.resetLastTerminal();
     vi.clearAllMocks();
     mocks.ProviderTerminalInput.mockImplementation(async () => {});
     mocks.ProviderTerminalResize.mockImplementation(async () => {});
     mocks.ProviderTerminalSetControl.mockImplementation(async () => {});
     mocks.ProviderTerminalDetach.mockImplementation(async () => {});
-    mocks.wailsEventOn.mockImplementation((name: string, handler: (p: unknown) => void) => {
-      if (name === 'provider:terminal_output') outputHandler = handler;
+    mocks.wailsEventOn.mockImplementation((name: string, handler: (...args: unknown[]) => void) => {
+      if (name === 'provider:terminal_output') outputHandler = handler as (p: unknown) => void;
+      if (name === 'transport:gap') {
+        gapHandler = handler as (gap: { channel: string; seq: number }, origin: { backendId: string }) => void;
+      }
       return () => {};
     });
     mocks.ProviderTerminalAttach.mockResolvedValue({
@@ -616,5 +648,222 @@ describe('<TakeControlTerminal>', () => {
     // The unmount clears its matches.
     expect(mocks.searches).toEqual(['unpaint']);
     resetPaneFindForTest();
+  });
+
+  it('replays and resets the terminal on a provider:terminal_output transport gap', async () => {
+    mocks.ProviderTerminalReplay.mockResolvedValueOnce({
+      data: b64('initial'),
+      fromSequence: 1,
+      throughSequence: 2,
+    });
+    const gapReplay = deferred<{ data: string; fromSequence: number; throughSequence: number }>();
+    mocks.ProviderTerminalReplay.mockReturnValueOnce(gapReplay.promise);
+
+    render(TakeControlTerminal, { props: { paneId: 'tc-gap', threadId: 'thread-1' } });
+    await waitFor(() => expect(mocks.writes).toEqual(['initial']));
+
+    // Unrelated gap channel does nothing.
+    emitGap('terminal:output');
+    expect(mocks.ProviderTerminalReplay).toHaveBeenCalledTimes(1);
+
+    // Gap on provider:terminal_output re-fetches replay, buffering live chunks until it settles.
+    emitGap('provider:terminal_output');
+    await waitFor(() => expect(mocks.ProviderTerminalReplay).toHaveBeenCalledTimes(2));
+
+    emit(5, 'covered-by-replay');
+    emit(6, '-tail');
+    expect(mocks.writes).toEqual(['initial']);
+
+    gapReplay.resolve({ data: b64('full-after-gap'), fromSequence: 1, throughSequence: 5 });
+    await waitFor(() => expect(mocks.writes).toEqual(['initial', 'full-after-gap', '-tail']));
+    expect(mocks.getLastTerminal()!.resets).toBe(1);
+    // Reset must run strictly AFTER xterm's async parser flushes prior writes,
+    // never synchronously ahead of them.
+    const resetIdx = mocks.timeline.indexOf('reset');
+    const replayIdx = mocks.timeline.indexOf('write:full-after-gap');
+    expect(resetIdx).toBeGreaterThan(0);
+    expect(mocks.timeline[resetIdx - 1]).toBe('parsed');
+    expect(replayIdx).toBeGreaterThan(resetIdx);
+  });
+
+  it('drops take-control lease on disconnect and reattaches read-only with replay on reconnect', async () => {
+    mocks.ProviderTerminalReplay
+      .mockResolvedValueOnce({ data: b64('initial'), fromSequence: 1, throughSequence: 2 })
+      .mockResolvedValueOnce({ data: b64('reconnected-frame'), fromSequence: 1, throughSequence: 4 });
+
+    const { getByRole } = render(TakeControlTerminal, { props: { paneId: 'tc-reconnect', threadId: 'thread-1' } });
+    await waitFor(() => expect(mocks.writes).toEqual(['initial']));
+
+    const button = getByRole('button', { name: 'Take control' });
+    await fireEvent.click(button);
+    await waitFor(() => expect(getByRole('button', { name: 'Release control' })).toBeTruthy());
+
+    // Socket drops: server released both attachment and control lease.
+    for (const listener of mocks.statusListeners) {
+      listener('', { status: 'reconnecting', nextAttemptAt: null });
+    }
+    await waitFor(() => expect(getByRole('button', { name: 'Take control' })).toBeTruthy());
+
+    // Reconnect: reattaches read-only, replays missed output in stream order, does not re-acquire control.
+    mocks.timeline.length = 0;
+    for (const listener of mocks.statusListeners) {
+      listener('', { status: 'connected', nextAttemptAt: null });
+    }
+    await waitFor(() => expect(mocks.ProviderTerminalAttach).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.writes).toEqual(['initial', 'reconnected-frame']));
+    expect(getByRole('button', { name: 'Take control' })).toBeTruthy();
+    expect(mocks.ProviderTerminalSetControl).toHaveBeenCalledTimes(1);
+    const resetIdx = mocks.timeline.indexOf('reset');
+    expect(resetIdx).toBeGreaterThan(0);
+    expect(mocks.timeline[resetIdx - 1]).toBe('parsed');
+  });
+
+  it('surfaces an attach error visibly if reattach fails after reconnect', async () => {
+    mocks.ProviderTerminalReplay.mockResolvedValueOnce({
+      data: b64('initial'),
+      fromSequence: 1,
+      throughSequence: 2,
+    });
+    const { findByText } = render(TakeControlTerminal, { props: { paneId: 'tc-reattach-fail', threadId: 'thread-1' } });
+    await waitFor(() => expect(mocks.writes).toEqual(['initial']));
+
+    mocks.ProviderTerminalAttach.mockRejectedValueOnce(new Error('session ended'));
+    for (const listener of mocks.statusListeners) {
+      listener('', { status: 'reconnecting', nextAttemptAt: null });
+    }
+    for (const listener of mocks.statusListeners) {
+      listener('', { status: 'connected', nextAttemptAt: null });
+    }
+    expect(await findByText(/Could not attach.*session ended/i)).toBeTruthy();
+  });
+
+  it('ignores old-PTY chunks and recovers cleanly on a replacement PTY and failed replay retry', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.ProviderTerminalAttach
+      .mockResolvedValueOnce({ terminalID: 'term-old', summary: { cols: 80, rows: 24 } })
+      .mockResolvedValueOnce({ terminalID: 'term-new', summary: { cols: 80, rows: 24 } });
+    mocks.ProviderTerminalReplay
+      .mockResolvedValueOnce({ data: b64('old-screen'), fromSequence: 1, throughSequence: 50 })
+      .mockRejectedValueOnce(new Error('replay timeout'))
+      .mockResolvedValueOnce({ data: b64('new-screen'), fromSequence: 1, throughSequence: 1 });
+
+    try {
+      const { findByTestId, queryByTestId } = render(TakeControlTerminal, {
+        props: { paneId: 'tc-replace', threadId: 'thread-1' },
+      });
+      await waitFor(() => expect(mocks.writes).toEqual(['old-screen']));
+
+      for (const listener of mocks.statusListeners) {
+        listener('', { status: 'reconnecting', nextAttemptAt: null });
+      }
+      for (const listener of mocks.statusListeners) {
+        listener('', { status: 'connected', nextAttemptAt: null });
+      }
+
+      // Replay failed after reattach to term-new: visible error banner, no stale resume.
+      expect(await findByTestId('take-control-replay-error')).toBeTruthy();
+
+      // An old-PTY chunk with a high sequence AND a new-PTY chunk with seq 2 arrive while paused.
+      emit(99, 'STALE-OLD-PTY', 'thread-1', 'term-old');
+      emit(2, '-new-tail', 'thread-1', 'term-new');
+      expect(mocks.writes).toEqual(['old-screen']);
+
+      // Retry succeeds: drops old-PTY chunk, writes replacement PTY replay + seq 2 tail.
+      await fireEvent.click(await findByTestId('take-control-replay-retry'));
+      await waitFor(() => expect(mocks.writes).toEqual(['old-screen', 'new-screen', '-new-tail']));
+      expect(queryByTestId('take-control-replay-error')).toBeNull();
+
+      // Post-recovery live chunk from old PTY stays ignored; live chunk from new PTY renders.
+      emit(100, 'LATE-OLD', 'thread-1', 'term-old');
+      emit(3, '-live', 'thread-1', 'term-new');
+      expect(mocks.writes).toEqual(['old-screen', 'new-screen', '-new-tail', '-live']);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('blocks keystrokes while failed replay freezes display and retries when pending output evicts past watermark', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let resolveEvictedReplay!: (val: { data: string; fromSequence: number; throughSequence: number }) => void;
+    mocks.ProviderTerminalReplay
+      .mockResolvedValueOnce({ data: b64('initial'), fromSequence: 1, throughSequence: 2 })
+      .mockRejectedValueOnce(new Error('replay failed'))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveEvictedReplay = resolve;
+      }))
+      .mockResolvedValueOnce({ data: b64('fresh-after-evict'), fromSequence: 5, throughSequence: 10 });
+
+    try {
+      const { getByRole, findByTestId, queryByTestId } = render(TakeControlTerminal, {
+        props: { paneId: 'tc-frozen-evict', threadId: 'thread-1' },
+      });
+      await waitFor(() => expect(mocks.writes).toEqual(['initial']));
+
+      // Acquire control so typing normally forwards to ProviderTerminalInput.
+      await fireEvent.click(getByRole('button', { name: 'Take control' }));
+      await waitFor(() => expect(getByRole('button', { name: 'Release control' })).toBeTruthy());
+      const term = mocks.getLastTerminal()!;
+
+      // Gap replay fails while control is still held: typing must NOT forward blindly.
+      emitGap('provider:terminal_output');
+      expect(await findByTestId('take-control-replay-error')).toBeTruthy();
+      mocks.ProviderTerminalInput.mockClear();
+      term.dataHandler!('blind-keystroke');
+      expect(mocks.ProviderTerminalInput).not.toHaveBeenCalled();
+
+      // Click Retry; while replay (throughSequence=5) is in flight, flood >1 MB
+      // so chunk 6 (> 5) is evicted from pendingOutput.
+      await fireEvent.click(await findByTestId('take-control-replay-retry'));
+      await waitFor(() => expect(resolveEvictedReplay).toBeDefined());
+      const bigPayload = 'A'.repeat(600_000);
+      emit(6, bigPayload, 'thread-1', 'term-1');
+      emit(7, bigPayload, 'thread-1', 'term-1');
+      emit(8, 'TAIL-8', 'thread-1', 'term-1');
+
+      resolveEvictedReplay({ data: b64('stale-through-5'), fromSequence: 1, throughSequence: 5 });
+
+      // Must discard discontinuous tail and pull the 4th replay cleanly.
+      await waitFor(() => expect(mocks.ProviderTerminalReplay).toHaveBeenCalledTimes(4));
+      await waitFor(() => expect(mocks.writes).toEqual(['initial', 'fresh-after-evict']));
+      expect(queryByTestId('take-control-replay-error')).toBeNull();
+
+      // Once recovered, typing resumes forwarding.
+      term.dataHandler!('ok');
+      expect(mocks.ProviderTerminalInput).toHaveBeenCalledWith('thread-1', encodeTerminalInput('ok'));
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('surfaces retry state and blocks blind input when initial cold-mount replay fails', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.ProviderTerminalReplay
+      .mockRejectedValueOnce(new Error('initial replay unavailable'))
+      .mockResolvedValueOnce({ data: b64('cold-recovered'), fromSequence: 1, throughSequence: 3 });
+
+    try {
+      const { getByRole, findByTestId, queryByTestId } = render(TakeControlTerminal, {
+        props: { paneId: 'tc-cold-fail', threadId: 'thread-1' },
+      });
+
+      expect(await findByTestId('take-control-replay-error')).toBeTruthy();
+
+      // Even if user acquires control, typing stays blocked while initial replay is failed.
+      await fireEvent.click(getByRole('button', { name: 'Take control' }));
+      await waitFor(() => expect(getByRole('button', { name: 'Release control' })).toBeTruthy());
+      const term = mocks.getLastTerminal()!;
+      mocks.ProviderTerminalInput.mockClear();
+      term.dataHandler!('blind');
+      expect(mocks.ProviderTerminalInput).not.toHaveBeenCalled();
+
+      // Retry recovers replay and unlocks typing.
+      await fireEvent.click(await findByTestId('take-control-replay-retry'));
+      await waitFor(() => expect(mocks.writes).toEqual(['cold-recovered']));
+      expect(queryByTestId('take-control-replay-error')).toBeNull();
+      term.dataHandler!('live');
+      expect(mocks.ProviderTerminalInput).toHaveBeenCalledWith('thread-1', encodeTerminalInput('live'));
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 });

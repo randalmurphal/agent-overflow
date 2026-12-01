@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/appdirs"
-	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/workflow/engine"
 	workflowrunner "agent-overflow/internal/workflow/runner"
 )
 
@@ -48,10 +48,10 @@ import (
 func (r *Runner) settleAttemptNarrative(attempt *workflowAttempt, authored string, envelope json.RawMessage) {
 	if err := r.writeAttemptNarrative(attempt, authored, envelope); err != nil {
 		log.Printf("workflow narrative %s: %v", workflowRunKey(attempt.key), err)
-		r.host.Emit(eventchan.WorkflowError, map[string]any{
-			"itemId": attempt.key.ItemID,
-			"error":  "workflow narrative could not be written from the phase's final envelope; inspect local diagnostics",
-		})
+		r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+			ItemID: attempt.key.ItemID,
+			Error:  "workflow narrative could not be written from the phase's final envelope; inspect local diagnostics",
+		}))
 	}
 }
 

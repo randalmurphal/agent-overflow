@@ -219,7 +219,7 @@ type codexQueue struct {
 func newCodexQueue(t *testing.T) *codexQueue {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 	thread := testThread("withdrawal-codex-" + entityid.New())
 	thread.Provider = string(provider.Codex)

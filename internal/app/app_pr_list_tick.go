@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
@@ -378,7 +377,7 @@ func (a *App) publishPRList(pump *prListPump) (PRListSnapshot, bool, time.Time) 
 	snapshot.FetchedAt = time.Now().UTC().Format(time.RFC3339)
 	pump.snapshot = snapshot
 	a.prUpdates.mu.Unlock()
-	a.emitPumpEvent(&pump.pumpCore, eventchan.PullsUpdated, snapshot)
+	a.emitPumpEvent(&pump.pumpCore, pullsUpdatedChannel.With(snapshot))
 	return snapshot, failing, release
 }
 

@@ -238,6 +238,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetPayloadData", ID: 3448919335, Scope: "threads:read", Route: "thread"},                                                         // main.App.GetPayloadData
 	{Name: "GetPayloadPatchSpans", ID: 3582798556, Scope: "threads:read", Route: "thread"},                                                   // main.App.GetPayloadPatchSpans
 	{Name: "GetPayloadPreview", ID: 4070214921, Scope: "threads:read", Route: "thread"},                                                      // main.App.GetPayloadPreview
+	{Name: "GetProjectNewThreadDefaults", ID: 2990267520, Scope: "threads:operate", Route: "selected"},                                       // main.App.GetProjectNewThreadDefaults
 	{Name: "GetProjectWorktreeSetup", ID: 471350242, Scope: "terminal:operate", Route: "project"},                                            // main.App.GetProjectWorktreeSetup
 	{Name: "GetProviderLoginState", ID: 84914540, Scope: "access:admin", Route: "home"},                                                      // main.App.GetProviderLoginState
 	{Name: "GetProviderStatuses", ID: 3829328996, Scope: "access:admin", Route: "home"},                                                      // main.App.GetProviderStatuses
@@ -279,6 +280,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetTicketWork", ID: 1106773146, Scope: "git:operate", Route: "home"},                                                             // main.App.GetTicketWork
 	{Name: "GetTimelineUserMessageTicks", ID: 3815301456, Scope: "threads:read", Route: "thread"},                                            // main.App.GetTimelineUserMessageTicks
 	{Name: "GetUIState", ID: 3380106838, Scope: "session", Route: "home"},                                                                    // main.App.GetUIState
+	{Name: "GetUpdaterStatus", ID: 1305652590, Scope: "host", Route: "home"},                                                                 // main.App.GetUpdaterStatus
 	{Name: "GetUsageStats", ID: 3135466533, Scope: "threads:read", Route: "all"},                                                             // main.App.GetUsageStats
 	{Name: "GetWSLDistroPreference", ID: 294719565, Scope: "host", Route: "home"},                                                            // main.App.GetWSLDistroPreference
 	{Name: "GetWebviewGPUVsyncDisabled", ID: 1563269625, Scope: "host", Route: "home"},                                                       // main.App.GetWebviewGPUVsyncDisabled

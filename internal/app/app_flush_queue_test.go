@@ -33,7 +33,7 @@ import (
 func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-codex-ok")
@@ -353,7 +353,7 @@ func TestDispatchFlush_EmitsQueueFlushedBeforeQueueDrainedSnapshot(t *testing.T)
 func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-codex-fallback")
@@ -479,7 +479,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 func TestDispatchFlush_NoSession_DoesNotPersistUserRow(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-no-session")
@@ -819,7 +819,7 @@ func TestEnqueueFlushDispatch_SerializesBatchesForOneThread(t *testing.T) {
 func TestDispatchFlush_StaleGenerationAfterRollbackDropsBatch(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 
 	thread := testThread("flush-stale-generation")
 	thread.Provider = string(provider.Codex)
@@ -1602,9 +1602,9 @@ func (r *emitRecorder) capture(channel string, data any) {
 }
 
 // captureChannel is capture as the triage.Router emit callback takes it:
-// same recorder, typed channel.
-func (r *emitRecorder) captureChannel(channel eventchan.Channel, data any) {
-	r.capture(channel.String(), data)
+// same recorder, typed event.
+func (r *emitRecorder) captureChannel(evt eventchan.Event) {
+	r.capture(evt.Name().String(), evt.Data())
 }
 
 func (r *emitRecorder) snapshot() []emittedCall {

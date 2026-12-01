@@ -594,8 +594,11 @@ type App struct {
 	// sessions, git subprocesses, and destructive cleanup stay behind shell adapters.
 	threadAppOnce sync.Once
 	threadApp     *threadapp.Service
-	// Serializes user profile read/modify/write operations across threads.
-	chatModelProfileMu sync.Mutex
+	// Serializes user profile read/modify/write operations across threads, and
+	// guards per-project new-thread defaults snapshots for gap recovery.
+	chatModelProfileMu       sync.Mutex
+	projectDefaultsRev       uint64
+	projectNewThreadDefaults map[string]NewThreadDefaultsChangedEvent
 	// Client send identities serialize across RPC shapes before action locks.
 	// Entries disappear when their last holder/waiter releases them.
 	sendAdmissionsOnce sync.Once

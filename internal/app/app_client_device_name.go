@@ -23,7 +23,7 @@ func (a *App) UpdateClientDeviceName(ctx context.Context, name, platform string)
 		return err
 	}
 	if changed {
-		a.emit(eventchan.AccessDevicesChanged, struct{}{})
+		a.emit(eventchan.AccessDevicesChangedSignal.Event())
 	}
 	return nil
 }

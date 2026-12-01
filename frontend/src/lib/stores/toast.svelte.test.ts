@@ -5,7 +5,7 @@ describe('toast store', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     // Drain any state from prior tests.
-    for (const t of [...getToasts()]) removeToast(t.id);
+    for (const t of Array.from(getToasts())) removeToast(t.id);
   });
 
   afterEach(() => {

@@ -77,7 +77,7 @@ func newTestRouterWithTelemetry(t *testing.T) (*Router, *turnTelemetryProbe, *st
 		t.Fatalf("seed thread: %v", err)
 	}
 
-	r := NewRouter(st, func(eventchan.Channel, any) {})
+	r := NewRouter(st, func(eventchan.Event) {})
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })

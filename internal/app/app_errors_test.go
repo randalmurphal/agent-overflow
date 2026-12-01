@@ -44,7 +44,7 @@ func TestEmitWireErrorToThreadRespectsStoppedGate(t *testing.T) {
 	if err := app.store.CreateThread(testThread("thread-stopped")); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 
 	app.triage.CleanupThread("thread-stopped")
 
@@ -102,7 +102,8 @@ func TestRouteErrorToThreadEmitsTheErrorNotice(t *testing.T) {
 	}
 
 	notices := make(chan triage.ThreadErrorNoticeEvent, 4)
-	app.triage = triage.NewRouter(app.store, func(name eventchan.Channel, data any) {
+	app.triage = triage.NewRouter(app.store, func(ev eventchan.Event) {
+		name, data := ev.Name(), ev.Data()
 		if name != eventchan.ThreadErrorNotice {
 			return
 		}

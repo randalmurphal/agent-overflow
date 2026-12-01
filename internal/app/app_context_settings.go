@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"agent-overflow/internal/chatmodel"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -108,10 +107,10 @@ func (a *App) updateThreadContextSettings(threadID string, update ContextSetting
 	if err := a.store.ClearLastTokenUsage(threadID); err != nil {
 		log.Printf("updateThreadContextSettings: clear last token usage: %v", err)
 	}
-	a.emit(eventchan.ProviderUsage, provider.UsageEvent{
+	a.emit(provider.UsageChannel.With(provider.UsageEvent{
 		Action:   "reset",
 		ThreadID: threadID,
-	})
+	}))
 	refreshed, err := a.restartSessionIfAffected(threadID, "contextSettings")
 	if err != nil {
 		return store.Thread{}, err

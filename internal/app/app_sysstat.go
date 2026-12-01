@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/sysstat"
 )
 
@@ -88,10 +87,10 @@ func (a *App) emitSystemStats(ctx context.Context) {
 		log.Printf("sysstat: sample: %v", err)
 		return
 	}
-	a.emit(eventchan.SystemStats, SystemStats{
+	a.emit(systemStatsChannel.With(SystemStats{
 		IsWSL:         wslIsWSL(),
 		CPUPercent:    reading.CPUPercent,
 		MemUsedBytes:  reading.MemUsedBytes,
 		MemTotalBytes: reading.MemTotalBytes,
-	})
+	}))
 }

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/triage"
 )
 
@@ -162,7 +161,7 @@ func (a *App) deliverUnsavedThreadRow(row triage.UnsavedRow, saveErr error) {
 		entry.Omitted += over
 	}
 	entry.Rows = kept
-	a.emit(eventchan.ThreadUnsavedRows, *cloneUnsavedRows(entry))
+	a.emit(threadUnsavedRowsChannel.With(*cloneUnsavedRows(entry)))
 }
 
 // withdrawSavedThreadRow drops the entry of a row whose write has now
@@ -204,10 +203,10 @@ func removeUnsavedRows(entry *UnsavedThreadRowsEvent, drop func(UnsavedThreadRow
 func (s *appUnsavedRowState) publishLocked(a *App, entry *UnsavedThreadRowsEvent) {
 	if len(entry.Rows) == 0 {
 		s.forgetLocked(entry.ThreadID)
-		a.emit(eventchan.ThreadUnsavedRows, UnsavedThreadRowsEvent{ThreadID: entry.ThreadID, Rows: []UnsavedThreadRow{}})
+		a.emit(threadUnsavedRowsChannel.With(UnsavedThreadRowsEvent{ThreadID: entry.ThreadID, Rows: []UnsavedThreadRow{}}))
 		return
 	}
-	a.emit(eventchan.ThreadUnsavedRows, *cloneUnsavedRows(entry))
+	a.emit(threadUnsavedRowsChannel.With(*cloneUnsavedRows(entry)))
 }
 
 // GetThreadUnsavedRows returns the thread's errors and notices AO could

@@ -23,7 +23,7 @@ export function keyedReorderPermutation(
 ): number[] {
   const prevIndexByKey = new Map<unknown, number>();
   for (let i = 0; i < prev.length; i++) prevIndexByKey.set(prev[i], i);
-  const permutation = new Array<number>(next.length);
+  const permutation = Array<number>(next.length);
   for (let i = 0; i < next.length; i++) {
     permutation[i] = prevIndexByKey.get(next[i]) ?? -1;
   }

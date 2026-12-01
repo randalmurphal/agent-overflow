@@ -63,7 +63,7 @@ func (a *App) UpdateKeybindings(bindings []keybindings.Keybinding) error {
 // a boot is not a change, and there is nobody listening yet.
 func (a *App) announceKeybindingsChange() {
 	a.refreshBrowserAccelerators()
-	a.emit(eventchan.KeybindingsUpdated, nil)
+	a.emit(eventchan.KeybindingsUpdatedSignal.Event())
 }
 
 // refreshBrowserAccelerators recomputes the bound-chord set the browser's

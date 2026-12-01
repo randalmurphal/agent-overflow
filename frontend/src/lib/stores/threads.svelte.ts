@@ -16,7 +16,7 @@ import { threadItemCache } from './threadItemCache';
 import { removeReplicaWindow } from '../replica';
 import { invalidateReplicaCatalog } from '../replica/session';
 
-import { clearLiveUsageSnapshot } from './threadContextWindow';
+import { forgetLiveUsageSnapshot } from './threadContextWindow';
 import { clearThreadStatus } from './threadStatuses.svelte';
 import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
@@ -285,7 +285,7 @@ export function removeThread(id: string): void {
   evictDiffSpansForThread(id);
   clearItemProjectionSourcesForThread(id);
   clearPayloadCacheForThread(id);
-  clearLiveUsageSnapshot(id);
+  forgetLiveUsageSnapshot(id);
   releaseThreadTerminalState(id);
   for (const observer of threadRemovedObservers) observer(id);
 }

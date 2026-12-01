@@ -33,15 +33,15 @@ func TestEmitAttributesItemEventsToTheirScope(t *testing.T) {
 	child := store.Item{ID: "child", ThreadID: "t1", ParentID: "toolu_parent", Kind: "assistant_text"}
 	top := store.Item{ID: "top", ThreadID: "t1", Kind: "assistant_text"}
 	scoped := map[string]string{"threadId": "t1", "parentId": "toolu_parent"}
-	app.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(child))
-	app.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(top))
+	app.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(child)))
+	app.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(top)))
 	// EntityFiltered but not TranscriptScopeFiltered: the thread is derived, a
 	// parentId in the payload is not read.
-	app.emit(eventchan.HighlightDiffSeed, scoped)
+	app.emitRaw(eventchan.HighlightDiffSeed, scoped)
 	// A subagent row's live code spans are addressed like its text.
-	app.emit(eventchan.HighlightLive, HighlightLiveCodeEvent{ThreadID: "t1", ItemID: "child", ParentID: "toolu_parent"})
+	app.emit(highlightLiveChannel.With(HighlightLiveCodeEvent{ThreadID: "t1", ItemID: "child", ParentID: "toolu_parent"}))
 	// Neither column: nothing is derived for the bus.
-	app.emit(eventchan.ThreadUpdated, scoped)
+	app.emitRaw(eventchan.ThreadUpdated, scoped)
 
 	type address struct{ channel, key, scope string }
 	want := []address{

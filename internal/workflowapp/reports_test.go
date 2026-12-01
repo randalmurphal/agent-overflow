@@ -63,9 +63,9 @@ func newReportFixture(t *testing.T) *reportFixture {
 // thread was held when the event could first be observed.
 func (f *reportFixture) transition(from, to engine.State) {
 	f.t.Helper()
-	f.service.HandleEngineEvent(eventchan.WorkflowItemState, engine.StateEvent{
+	f.service.HandleEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: f.item.ID, ProjectID: f.item.ProjectID, From: from, To: to,
-	}, func(eventchan.Channel, any) {
+	}), func(eventchan.Event) {
 		owed := f.owed()
 		f.mu.Lock()
 		defer f.mu.Unlock()

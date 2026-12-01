@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
@@ -678,12 +677,12 @@ func (a *App) finishWorktreeRemoval(removal *worktreeRemoval, reattached []store
 	for _, thread := range reattached {
 		ids = append(ids, thread.ID)
 	}
-	a.emit(eventchan.WorktreeRemoved, WorktreeRemovedEvent{
+	a.emit(worktreeRemovedChannel.With(WorktreeRemovedEvent{
 		ProjectID: removal.projectID,
 		Path:      removal.path,
 		Branch:    removal.projectBranch(a.gitCore()),
 		ThreadIDs: ids,
-	})
+	}))
 	return closeErr
 }
 

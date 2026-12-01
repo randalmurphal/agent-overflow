@@ -176,11 +176,11 @@ func TestRememberEventMergesBeforePersisting(t *testing.T) {
 		Provider: string(provider.Codex), AccountID: "account",
 		Limits: []provider.RateLimitEntry{{LimitID: "session", WindowMins: 300, UsedPercent: 20, ResetsAt: 1_784_823_600}},
 	}
-	service.RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{Action: "rate_limits", RateLimits: &first})
+	service.RememberEvent(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: &first}))
 	second := CloneSnapshot(first)
 	second.Limits[0].UsedPercent = 10
 	second.Limits[0].ResetsAt = 1_784_820_000 // older window: merge rejects, nothing re-persists
-	service.RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{Action: "rate_limits", RateLimits: &second})
+	service.RememberEvent(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: &second}))
 	if len(persisted) != 1 || persisted[0].Limits[0].UsedPercent != 20 {
 		t.Fatalf("persisted = %+v", persisted)
 	}
@@ -193,8 +193,8 @@ func TestRememberEventMergesBeforePersisting(t *testing.T) {
 // server holds, and tells clients each reading is gone.
 func TestResetForgetsReadingsActivityAndHolds(t *testing.T) {
 	var removed []provider.RateLimitsSnapshot
-	service := New(Deps{Emit: func(channel eventchan.Channel, data any) {
-		if event, ok := data.(provider.UsageEvent); ok && channel == eventchan.ProviderUsage && event.Action == "rate_limits_removed" {
+	service := New(Deps{Emit: func(evt eventchan.Event) {
+		if event, ok := evt.Data().(provider.UsageEvent); ok && evt.Name() == eventchan.ProviderUsage && event.Action == "rate_limits_removed" {
 			removed = append(removed, *event.RateLimits)
 		}
 	}})
@@ -204,7 +204,7 @@ func TestResetForgetsReadingsActivityAndHolds(t *testing.T) {
 		Provider: string(provider.Codex),
 		Limits:   []provider.RateLimitEntry{{LimitID: "session", WindowMins: 300, UsedPercent: 64, ResetsAt: 1_784_823_600}},
 	}
-	service.RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{Action: "rate_limits", RateLimits: &reading})
+	service.RememberEvent(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: &reading}))
 	mark := time.Now().Add(-time.Second)
 	service.NoteTurnActivity(string(provider.Codex))
 	service.Note(string(provider.Claude), "", &claudeprovider.RateLimitedError{RetryAfter: time.Hour})
@@ -290,9 +290,9 @@ func TestConcurrentCacheAndActivityAccess(t *testing.T) {
 					LimitID: "session", WindowMins: 300, UsedPercent: float64(worker),
 				}},
 			}
-			service.RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{
+			service.RememberEvent(provider.UsageChannel.With(provider.UsageEvent{
 				Action: "rate_limits", RateLimits: &snapshot,
-			})
+			}))
 			_ = service.Snapshots()
 			_ = service.TurnCompletedSince(providerName, time.Time{})
 		}(worker)

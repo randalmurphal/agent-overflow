@@ -457,6 +457,7 @@ export interface DraftPlaceholderDefaults {
   runtimeMode?: string;
   branch?: string;
   workspacePath?: string;
+  defaultsRevision?: number;
 }
 
 export interface ThreadPaneOptions {

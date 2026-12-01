@@ -160,10 +160,14 @@ func (h *harnessHost) ListVisibleThreads() ([]store.Thread, error) {
 	return h.app.threadApplication().List()
 }
 
-func (h *harnessHost) Emit(channel eventchan.Channel, data any) {
+func (h *harnessHost) Emit(evt eventchan.Event) {
+	h.app.emit(evt)
+}
+
+func (h *harnessHost) EmitRaw(channel eventchan.Channel, data any) {
 	// Dynamic harness and replay channels deliberately flow through the same
 	// transport-aware App helper as every production event.
-	h.app.emit(channel, data)
+	h.app.emitRaw(channel, data)
 }
 
 // Notify drives the send pipe and the activation pipe from one RPC, which is

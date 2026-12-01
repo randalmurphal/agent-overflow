@@ -11,6 +11,11 @@ import {
 import { buildPane as buildRegisteredPane, makeThread as makeBaseThread } from '../../../../test/helpers/chat';
 import { idleWorkspaceActivity, makeWorkspaceLock } from '../../../../test/helpers/workspaceLock';
 import { emitWailsEvent } from '../../../../test/mocks/wailsio-runtime';
+import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../../../test/helpers/backends';
+import { setBackendIdentityFromBootstrap } from '../../../transport/backendIdentity';
+import { backendById } from '../../../transport/backends';
+import { noteThread } from '../../../transport/entityIndex';
+import { HOME_BACKEND } from '../../../transport/backendKey';
 import { registerPaneForTest } from '../../../stores/panes.svelte';
 import { withEmptyDraftCleanup } from '../../../stores/emptyDraftCleanup';
 
@@ -958,5 +963,52 @@ describe('<EnvPicker>', () => {
     await waitFor(() => {
       expect(getBindingMock('RemoveOtherWorktree')?.mock.calls[0]).toEqual([WS, '/tmp/release', true]);
     });
+  });
+
+  it('scopes transport:gap worktree list refreshes to the pane\'s own backend', async () => {
+    stageBackend({
+      hello: {
+        protocolVersion: 1,
+        capabilities: [],
+        backendId: REMOTE_BACKEND_UUID,
+        backendName: 'Laptop',
+        serverTimeMs: 0,
+        clockSkewMs: 0,
+        bundleId: '',
+        bundleVersion: '',
+        minShellBuild: 0,
+        launchId: 'laptop-envpicker-1',
+      },
+    });
+    setBackendIdentityFromBootstrap(REMOTE_BACKEND_UUID, 'gen-laptop', 'Laptop', 'laptop');
+    const thread = makeThread({ workspacePath: '/repo', projectPath: '/repo' });
+    noteThread(thread.id, HOME_BACKEND);
+    const pane = await buildPane(thread);
+    setBindingMock('GitListWorktrees', async () => [
+      { path: '/repo', branch: 'main', head: 'abc' },
+    ]);
+
+    try {
+      const { getByTestId } = render(EnvPicker, {
+        props: { pane, workspaceLock: makeWorkspaceLock() },
+      });
+      await fireEvent.click(getByTestId('env-picker-trigger'));
+      await waitFor(() => expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(1));
+
+      // A gap on a different computer must not refresh this pane's worktree list.
+      emitWailsEvent(
+        'transport:gap',
+        { channel: 'provider:turn_started', seq: 5 },
+        backendById('laptop')!.backendId,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(1);
+
+      // A gap on this pane's own backend refreshes the list.
+      emitWailsEvent('transport:gap', { channel: 'provider:turn_started', seq: 6 });
+      await waitFor(() => expect(getBindingMock('GitListWorktrees')).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    } finally {
+      resetStagedBackends();
+    }
   });
 });

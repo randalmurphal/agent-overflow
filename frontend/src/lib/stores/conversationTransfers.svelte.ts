@@ -237,7 +237,7 @@ export async function refreshComputerTransfers(backend: BackendKey): Promise<voi
 }
 
 export function initConversationTransfers(): () => void {
-  const stopEvent = wailsEventOn<ConversationTransfer>('thread:transfer', (row, origin) => {
+  const stopEvent = wailsEventOn('thread:transfer', (row, origin) => {
     if (!origin.backendId || !row?.id) return;
     const backend = backendById(origin.backendId);
     if (!backend || getBackendIdentity(backend.id).backendId !== origin.backendId) return;

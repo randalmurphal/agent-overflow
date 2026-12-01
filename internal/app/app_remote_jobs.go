@@ -234,7 +234,7 @@ func (a *App) SetAgentComputerEnabled(ctx context.Context, id string, enabled bo
 		return err
 	}
 	a.signalRemotePeers()
-	a.emit(eventchan.AgentComputersChanged, struct{}{})
+	a.emit(eventchan.AgentComputersChangedSignal.Event())
 	return nil
 }
 

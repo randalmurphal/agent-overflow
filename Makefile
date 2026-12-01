@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -19,7 +19,7 @@ help:
 		'Release: make release-upgrade-check [PREVIOUS_RELEASE=vX.Y.Z] [RELEASE_UPGRADE_BOOTSTRAP=1 RELEASE_UPGRADE_SCALE=0.02] [RELEASE_UPGRADE_ARCHIVE_OUT=FILE] [RELEASE_UPGRADE_CORPUS=/data-root]' \
 		'Import:  make import-corpus-smoke AO_IMPORT_CORPUS_CLAUDE=/copy AO_IMPORT_CORPUS_CODEX=/copy' \
 		'Docs:    make ao-harness-docs' \
-		'Codegen: make methodgen | make older-release TAG=<tag> | make forge-schemas | make linear-schema'
+		'Codegen: make methodgen | make eventgen | make older-release TAG=<tag> | make forge-schemas | make linear-schema'
 
 ao-harness-docs:
 	go generate ./cmd/ao-harness
@@ -31,6 +31,13 @@ ao-harness-docs:
 # TestMethodsGen_InSync fails on either being stale and names this target.
 methodgen:
 	go run ./internal/transport/methodgen
+
+# Regenerate the event channel registry list and TypeScript event contracts
+# from Go's typed channel declarations and transport policy table:
+# internal/eventchan/all_gen.go and frontend/src/lib/generated/eventContracts.ts.
+# `make go-test`'s TestEventGen_InSync fails on either being stale.
+eventgen:
+	go run ./internal/eventgen
 
 # Write internal/olderrelease/methods.txt, the bound App methods of the
 # release a paired computer may still run, from that release's tag.
@@ -388,7 +395,8 @@ go-vuln:
 bindings-check:
 	wails3 generate bindings -f '-tags production' -clean=true -ts
 	$(MAKE) methodgen
-	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts
+	$(MAKE) eventgen
+	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated/eventContracts.ts
 
 # The frontend build follows the lockfile. pnpm records the lockfile it
 # installed at node_modules/.pnpm/lock.yaml; when the checked-in lockfile is
@@ -400,12 +408,11 @@ FRONTEND_DEPS := frontend/node_modules/.pnpm/lock.yaml
 $(FRONTEND_DEPS): frontend/pnpm-lock.yaml
 	cd frontend && pnpm install --frozen-lockfile
 
-# frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json).
-# OXLINT_FLAGS carries extra flags; CI lints only the files a change touched
-# with --deny-warnings until the warning backlog is cleared.
+# frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json)
+# with warnings denied across the whole tree.
 OXLINT_FLAGS ?=
 frontend-lint: $(FRONTEND_DEPS)
-	cd frontend && pnpm exec oxlint $(OXLINT_FLAGS)
+	cd frontend && pnpm exec oxlint --deny-warnings $(OXLINT_FLAGS)
 
 # frontend-deadcode runs knip over the frontend, counting the Playwright
 # suite's imports (knip.config.ts): a file, export, type or dependency

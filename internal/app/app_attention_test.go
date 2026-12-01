@@ -30,7 +30,7 @@ func quietTurnCompleted(a *App, quiet bool, failed bool) func() {
 		if failed {
 			event.ErrorMessage = "boom"
 		}
-		a.emit(eventchan.ProviderTurnCompleted, event)
+		a.emit(triage.TurnCompletedChannel.With(event))
 	}
 }
 

@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/models';
 import {
   activeAutoCompactPercent,
+  clearLiveUsageSnapshot,
+  forgetLiveUsageSnapshot,
+  liveUsageSnapshotRevision,
   normalizeContextWindowForThread,
+  recordLiveUsageSnapshot,
+  resetLiveUsageSnapshotsForTest,
   seedContextWindow,
 } from './threadContextWindow';
 
@@ -157,5 +162,27 @@ describe('threadContextWindow', () => {
       maxTokens: 1048576,
       usedPercentage: 0,
     });
+  });
+
+  it('tracks monotonic revisions across record/clear and releases entries on forget', () => {
+    resetLiveUsageSnapshotsForTest();
+    const thread = makeThread({ id: 't-rev', contextWindow: 100 });
+    expect(liveUsageSnapshotRevision('t-rev')).toBe(0);
+
+    recordLiveUsageSnapshot('t-rev', '{"usedTokens":10,"maxTokens":100,"contextPercent":10}');
+    const afterRecord = liveUsageSnapshotRevision('t-rev');
+    expect(afterRecord).toBeGreaterThan(0);
+    expect(seedContextWindow(thread)?.usedTokens).toBe(10);
+
+    // Clearing keeps advancing the per-thread revision so an in-flight GetThread
+    // started before a live reset sees the revision mismatch.
+    clearLiveUsageSnapshot('t-rev');
+    const afterClear = liveUsageSnapshotRevision('t-rev');
+    expect(afterClear).toBeGreaterThan(afterRecord);
+    expect(seedContextWindow(thread)?.usedTokens).toBe(0);
+
+    // Forgetting on thread removal releases the revision map entry too.
+    forgetLiveUsageSnapshot('t-rev');
+    expect(liveUsageSnapshotRevision('t-rev')).toBe(0);
   });
 });

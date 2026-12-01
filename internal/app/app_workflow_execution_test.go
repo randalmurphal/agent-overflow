@@ -346,12 +346,12 @@ commands:
 	// And it is loud: a slipped commit contract must not be a silent retention.
 	retained := ""
 	for _, event := range bus.allEvents() {
-		payload, ok := event.Data.(map[string]any)
-		if event.Name != "workflow:error" || !ok || payload["itemId"] != item.ID {
+		payload, ok := event.Data.(engine.ErrorEvent)
+		if event.Name != "workflow:error" || !ok || payload.ItemID != item.ID {
 			continue
 		}
-		if message, _ := payload["error"].(string); strings.Contains(message, "untidy") {
-			retained = message
+		if strings.Contains(payload.Error, "untidy") {
+			retained = payload.Error
 		}
 	}
 	if retained == "" {
@@ -1091,8 +1091,8 @@ func TestWorkflowArtifactFailureDoesNotChangePhaseOutcome(t *testing.T) {
 	bus.mu.Unlock()
 	found := false
 	for _, event := range events {
-		payload, ok := event.Data.(map[string]any)
-		if event.Name == "workflow:error" && ok && payload["output"] == "report" {
+		payload, ok := event.Data.(engine.ErrorEvent)
+		if event.Name == "workflow:error" && ok && payload.Output == "report" {
 			found = true
 		}
 	}

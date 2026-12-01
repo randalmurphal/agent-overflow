@@ -10,7 +10,6 @@ import (
 
 	"agent-overflow/internal/diffreview"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -38,20 +37,20 @@ type ReviewCommentsChangedEvent struct {
 // announcePlanCommentsChanged tells every client holding one plan's comment
 // set that it moved.
 func (a *App) announcePlanCommentsChanged(threadID, planItemID string) {
-	a.emit(eventchan.ReviewCommentsChanged, ReviewCommentsChangedEvent{
+	a.emit(reviewCommentsChangedChannel.With(ReviewCommentsChangedEvent{
 		ThreadID:   threadID,
 		PlanItemID: planItemID,
-	})
+	}))
 }
 
 // announceDiffCommentsChanged is the same for one diff-review set, which is
 // identified by the scope + source key pair its read RPC takes.
 func (a *App) announceDiffCommentsChanged(threadID, scope, sourceKey string) {
-	a.emit(eventchan.ReviewCommentsChanged, ReviewCommentsChangedEvent{
+	a.emit(reviewCommentsChangedChannel.With(ReviewCommentsChangedEvent{
 		ThreadID:  threadID,
 		Scope:     scope,
 		SourceKey: sourceKey,
-	})
+	}))
 }
 
 // ListProposedPlanComments returns inline comments for one immutable plan
@@ -241,7 +240,7 @@ func (a *App) emitProposedPlanUpsert(threadID, planItemID string) error {
 		return err
 	}
 	if found {
-		a.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(plan))
+		a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(plan)))
 		return nil
 	}
 	return fmt.Errorf("proposed plan %s not found on thread %s", planItemID, threadID)

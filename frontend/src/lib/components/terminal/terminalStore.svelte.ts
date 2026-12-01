@@ -1,4 +1,5 @@
 import type { TerminalSessionSummary } from '../../types/terminal';
+import type { BackendKey } from '../../transport/backendKey';
 import { dropPaneFindRegion } from '../../stores/paneFind.svelte';
 import {
   clearWarmTerminals,
@@ -59,25 +60,37 @@ function appendPendingOutput(
   existingBytes: number,
   chunk: Uint8Array,
   sequence: number,
-): { output: Uint8Array[]; sequences: number[]; bytes: number; overflowed: boolean } {
+): { output: Uint8Array[]; sequences: number[]; bytes: number; overflowed: boolean; evictedMaxSeq: number } {
   if (chunk.length === 0) {
-    return { output: existing, sequences: existingSequences, bytes: existingBytes, overflowed: false };
+    return { output: existing, sequences: existingSequences, bytes: existingBytes, overflowed: false, evictedMaxSeq: 0 };
   }
   if (chunk.length >= PENDING_OUTPUT_BYTE_CAP) {
+    let evictedMaxSeq = 0;
+    for (let i = 0; i < existingSequences.length; i += 1) {
+      const seq = existingSequences[i]!;
+      if (seq > evictedMaxSeq) evictedMaxSeq = seq;
+    }
+    if (chunk.length > PENDING_OUTPUT_BYTE_CAP && sequence > evictedMaxSeq) {
+      evictedMaxSeq = sequence;
+    }
     return {
       output: [chunk.slice(chunk.length - PENDING_OUTPUT_BYTE_CAP)],
       sequences: [sequence],
       bytes: PENDING_OUTPUT_BYTE_CAP,
       overflowed: existing.length > 0 || chunk.length > PENDING_OUTPUT_BYTE_CAP,
+      evictedMaxSeq,
     };
   }
   const output = [...existing, chunk];
   const sequences = [...existingSequences, sequence];
   let size = existingBytes + chunk.length;
   let overflowed = false;
+  let evictedMaxSeq = 0;
   let dropCount = 0;
   while (size > PENDING_OUTPUT_BYTE_CAP && dropCount < output.length) {
     size -= output[dropCount]!.length;
+    const droppedSeq = sequences[dropCount]!;
+    if (droppedSeq > evictedMaxSeq) evictedMaxSeq = droppedSeq;
     dropCount += 1;
     overflowed = true;
   }
@@ -87,9 +100,10 @@ function appendPendingOutput(
       sequences: sequences.slice(dropCount),
       bytes: size,
       overflowed,
+      evictedMaxSeq,
     };
   }
-  return { output, sequences, bytes: size, overflowed };
+  return { output, sequences, bytes: size, overflowed, evictedMaxSeq: 0 };
 }
 
 /**
@@ -104,7 +118,13 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
   let released = false;
   const pendingSequencesByTerminal = new Map<string, number[]>();
   const pendingBytesByTerminal = new Map<string, number>();
+  const pendingEvictedMaxSeqByTerminal = new Map<string, number>();
   const replayWatermarkByTerminal = new Map<string, number>();
+  // Highest contiguous per-terminal sequence (1..N) observed without a skip.
+  // Used on a shared `terminal:output` gap to leave unaffected shells'
+  // scrollback untouched while forcing a replay reset on any shell that
+  // skipped a chunk or trails the backend's current sequence.
+  const contiguousSeqByTerminal = new Map<string, number>();
   // The mounted xterm per tab, registered by TerminalBody while it lives.
   // Plain Map, not $state: nothing renders from it, commands just call into it.
   const xtermByTerminal = new Map<string, TerminalXtermActions>();
@@ -143,7 +163,9 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     ];
     pendingSequencesByTerminal.set(summary.terminalID, []);
     pendingBytesByTerminal.set(summary.terminalID, 0);
+    pendingEvictedMaxSeqByTerminal.set(summary.terminalID, 0);
     replayWatermarkByTerminal.set(summary.terminalID, 0);
+    contiguousSeqByTerminal.set(summary.terminalID, 0);
     if (activate || activeTerminalID === null) activeTerminalID = summary.terminalID;
   }
 
@@ -157,7 +179,9 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     tabs = nextTabs;
     pendingSequencesByTerminal.delete(terminalID);
     pendingBytesByTerminal.delete(terminalID);
+    pendingEvictedMaxSeqByTerminal.delete(terminalID);
     replayWatermarkByTerminal.delete(terminalID);
+    contiguousSeqByTerminal.delete(terminalID);
     xtermByTerminal.delete(terminalID);
     outputSinkByTerminal.delete(terminalID);
     if (activeTerminalID === terminalID) {
@@ -211,6 +235,10 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       const sink = outputSinkByTerminal.get(terminalID);
       if (sink) {
         if (sequence > watermark) replayWatermarkByTerminal.set(terminalID, sequence);
+        const contiguous = contiguousSeqByTerminal.get(terminalID) ?? 0;
+        if (sequence > 0 && sequence === contiguous + 1) {
+          contiguousSeqByTerminal.set(terminalID, sequence);
+        }
         sink(data);
         return;
       }
@@ -226,6 +254,9 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       );
       pendingSequencesByTerminal.set(terminalID, next.sequences);
       pendingBytesByTerminal.set(terminalID, next.bytes);
+      if (next.evictedMaxSeq > (pendingEvictedMaxSeqByTerminal.get(terminalID) ?? 0)) {
+        pendingEvictedMaxSeqByTerminal.set(terminalID, next.evictedMaxSeq);
+      }
       if (next.overflowed) evictWarmTerminal(terminalID);
       const nextTabs = tabs.slice();
       nextTabs[idx] = { ...tab, pendingOutput: next.output };
@@ -241,14 +272,18 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       const sequences = pendingSequencesByTerminal.get(terminalID);
       if (sequences && sequences.length > 0) {
         let maxSeq = replayWatermarkByTerminal.get(terminalID) ?? 0;
+        let contiguous = contiguousSeqByTerminal.get(terminalID) ?? 0;
         for (let i = 0; i < sequences.length; i += 1) {
           const s = sequences[i]!;
           if (s > maxSeq) maxSeq = s;
+          if (s > 0 && s === contiguous + 1) contiguous = s;
         }
         if (maxSeq > 0) replayWatermarkByTerminal.set(terminalID, maxSeq);
+        if (contiguous > 0) contiguousSeqByTerminal.set(terminalID, contiguous);
       }
       pendingSequencesByTerminal.set(terminalID, []);
       pendingBytesByTerminal.set(terminalID, 0);
+      pendingEvictedMaxSeqByTerminal.set(terminalID, 0);
       const nextTabs = tabs.slice();
       nextTabs[idx] = { ...match, pendingOutput: [] };
       tabs = nextTabs;
@@ -256,15 +291,20 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     },
 
     markReplayed(terminalID: string, fromSequence: number, throughSequence: number): void {
+      const idx = tabs.findIndex((t) => t.terminalID === terminalID);
+      if (idx < 0) return;
       const previous = replayWatermarkByTerminal.get(terminalID) ?? 0;
       const nextWatermark = Math.max(previous, throughSequence);
       replayWatermarkByTerminal.set(terminalID, nextWatermark);
+      const prevContiguous = contiguousSeqByTerminal.get(terminalID) ?? 0;
+      if (throughSequence > prevContiguous) {
+        contiguousSeqByTerminal.set(terminalID, throughSequence);
+      }
       if (fromSequence <= 0 || nextWatermark <= 0) return;
 
       const sequences = pendingSequencesByTerminal.get(terminalID) ?? [];
-      const idx = tabs.findIndex((t) => t.terminalID === terminalID);
-      const match = idx >= 0 ? tabs[idx] : undefined;
-      if (!match || match.pendingOutput.length === 0 || sequences.length === 0) return;
+      const match = tabs[idx]!;
+      if (match.pendingOutput.length === 0 || sequences.length === 0) return;
 
       const nextOutput: Uint8Array[] = [];
       const nextSequences: number[] = [];
@@ -281,6 +321,69 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       pendingBytesByTerminal.set(terminalID, nextBytes);
       const nextTabs = tabs.slice();
       nextTabs[idx] = { ...match, pendingOutput: nextOutput };
+      tabs = nextTabs;
+    },
+
+    contiguousBufferedSequence(terminalID: string): number {
+      let contiguous = contiguousSeqByTerminal.get(terminalID) ?? 0;
+      const sequences = pendingSequencesByTerminal.get(terminalID);
+      if (sequences && sequences.length > 0) {
+        for (let i = 0; i < sequences.length; i += 1) {
+          const s = sequences[i]!;
+          if (s > 0 && s === contiguous + 1) contiguous = s;
+        }
+      }
+      return contiguous;
+    },
+
+    markGapReplayed(terminalID: string, throughSequence: number): void {
+      const idx = tabs.findIndex((t) => t.terminalID === terminalID);
+      if (idx < 0) return;
+      const nextWatermark = Math.max(replayWatermarkByTerminal.get(terminalID) ?? 0, throughSequence);
+      replayWatermarkByTerminal.set(terminalID, nextWatermark);
+      contiguousSeqByTerminal.set(terminalID, Math.max(contiguousSeqByTerminal.get(terminalID) ?? 0, throughSequence));
+      if (throughSequence <= 0) return;
+
+      const sequences = pendingSequencesByTerminal.get(terminalID) ?? [];
+      const match = tabs[idx]!;
+      if (match.pendingOutput.length === 0 || sequences.length === 0) return;
+
+      // After resetting the terminal and writing a replay through `throughSequence`,
+      // drop EVERY buffered chunk at or below `throughSequence` — even chunks at or
+      // below `fromSequence` after a ring rollover — so older PTY bytes never play
+      // after newer replay output.
+      const nextOutput: Uint8Array[] = [];
+      const nextSequences: number[] = [];
+      let nextBytes = 0;
+      for (let i = 0; i < match.pendingOutput.length; i += 1) {
+        const sequence = sequences[i] ?? 0;
+        if (sequence > 0 && sequence <= throughSequence) continue;
+        const chunk = match.pendingOutput[i]!;
+        nextOutput.push(chunk);
+        nextSequences.push(sequence);
+        nextBytes += chunk.length;
+      }
+      pendingSequencesByTerminal.set(terminalID, nextSequences);
+      pendingBytesByTerminal.set(terminalID, nextBytes);
+      const nextTabs = tabs.slice();
+      nextTabs[idx] = { ...match, pendingOutput: nextOutput };
+      tabs = nextTabs;
+    },
+
+    hasPendingEvictionAfter(terminalID: string, afterSequence: number): boolean {
+      return (pendingEvictedMaxSeqByTerminal.get(terminalID) ?? 0) > afterSequence;
+    },
+
+    discardPendingOutput(terminalID: string): void {
+      pendingSequencesByTerminal.set(terminalID, []);
+      pendingBytesByTerminal.set(terminalID, 0);
+      pendingEvictedMaxSeqByTerminal.set(terminalID, 0);
+      const idx = tabs.findIndex((t) => t.terminalID === terminalID);
+      if (idx < 0) return;
+      const match = tabs[idx]!;
+      if (match.pendingOutput.length === 0) return;
+      const nextTabs = tabs.slice();
+      nextTabs[idx] = { ...match, pendingOutput: [] };
       tabs = nextTabs;
     },
 
@@ -325,7 +428,9 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       activeTerminalID = null;
       pendingSequencesByTerminal.clear();
       pendingBytesByTerminal.clear();
+      pendingEvictedMaxSeqByTerminal.clear();
       replayWatermarkByTerminal.clear();
+      contiguousSeqByTerminal.clear();
       xtermByTerminal.clear();
       outputSinkByTerminal.clear();
     },
@@ -368,6 +473,14 @@ export interface ThreadTerminalStateHandle {
   appendOutput(terminalID: string, data: Uint8Array, sequence?: number): void;
   drainOutput(terminalID: string): Uint8Array[];
   markReplayed(terminalID: string, fromSequence: number, throughSequence: number): void;
+  /** Highest contiguous per-terminal sequence already delivered or buffered. */
+  contiguousBufferedSequence(terminalID: string): number;
+  /** Advance watermarks after a gap reset+replay and drop all buffered chunks <= throughSequence. */
+  markGapReplayed(terminalID: string, throughSequence: number): void;
+  /** True when pendingOutput evicted bytes with sequence > afterSequence. */
+  hasPendingEvictionAfter(terminalID: string, afterSequence: number): boolean;
+  /** Clear buffered pending chunks without advancing replay/contiguous watermarks. */
+  discardPendingOutput(terminalID: string): void;
   updateSummary(summary: TerminalSessionSummary): void;
   setDrawerHeight(height: number): void;
   /**
@@ -536,6 +649,35 @@ export function registerTerminalSurface(threadID: string, relist: () => Promise<
 
 export function getMountedTerminalSurfaces(): MountedTerminalSurface[] {
   return [...mountedTerminalSurfaces];
+}
+
+/** A mounted terminal body: its terminal id, current backend, and gap-replay handler. */
+export interface MountedTerminalBody {
+  readonly terminalID: string;
+  getBackend(): BackendKey;
+  resyncOutput(): Promise<void>;
+}
+
+const mountedTerminalBodies = new Set<MountedTerminalBody>();
+
+/**
+ * Register a mounted TerminalBody so a `terminal:output` gap on its backend
+ * replays missed PTY bytes in stream order (../../stores/eventsTerminal.ts).
+ */
+export function registerMountedTerminalBody(
+  terminalID: string,
+  getBackend: () => BackendKey,
+  resyncOutput: () => Promise<void>,
+): () => void {
+  const body: MountedTerminalBody = { terminalID, getBackend, resyncOutput };
+  mountedTerminalBodies.add(body);
+  return () => {
+    mountedTerminalBodies.delete(body);
+  };
+}
+
+export function getMountedTerminalBodies(): MountedTerminalBody[] {
+  return [...mountedTerminalBodies];
 }
 
 export function resetThreadTerminalStatesForTest(): void {

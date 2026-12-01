@@ -25,7 +25,7 @@ type Deps struct {
 	// holds from its stop through its start.
 	LockThread func(ctx context.Context, threadID string) (unlock func(), err error)
 	Store      *store.Store
-	Emit       func(eventchan.Channel, any)
+	Emit       func(eventchan.Event)
 }
 
 // Service owns Codex provider-thread reconciliation and cumulative-cost reads.
@@ -78,9 +78,9 @@ func (a *Service) session(threadID string) (LiveSession, bool) {
 	return a.deps.Session(threadID)
 }
 
-func (a *Service) emit(channel eventchan.Channel, payload any) {
+func (a *Service) emit(evt eventchan.Event) {
 	if a != nil && a.deps.Emit != nil {
-		a.deps.Emit(channel, payload)
+		a.deps.Emit(evt)
 	}
 }
 

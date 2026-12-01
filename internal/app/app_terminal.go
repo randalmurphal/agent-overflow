@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/terminal"
 )
 
@@ -112,7 +111,7 @@ func (a *App) announceTerminalOpened(summary terminal.SessionSummary) TerminalHa
 		ThreadID:   summary.ThreadID,
 		Summary:    summary,
 	}
-	a.emit(eventchan.TerminalOpened, handle)
+	a.emit(terminalOpenedChannel.With(handle))
 	return handle
 }
 
@@ -258,12 +257,12 @@ func (a *App) GetTerminalReplay(terminalID string) (TerminalReplay, error) {
 
 // terminalOutputCallback emits a `terminal:output` event to the frontend.
 func (a *App) terminalOutputCallback(threadID, terminalID string, sequence uint64, data []byte) {
-	a.emit(eventchan.TerminalOutput, TerminalOutputEvent{
+	a.emit(terminalOutputChannel.With(TerminalOutputEvent{
 		TerminalID: terminalID,
 		ThreadID:   threadID,
 		Sequence:   sequence,
 		Data:       base64.StdEncoding.EncodeToString(data),
-	})
+	}))
 }
 
 // terminalExitCallback emits a `terminal:exit` event to the frontend, which
@@ -271,11 +270,11 @@ func (a *App) terminalOutputCallback(threadID, terminalID string, sequence uint6
 // thread's last shell. The manager has already dropped the session, so the
 // end sees the thread's remaining terminals.
 func (a *App) terminalExitCallback(threadID, terminalID string, status terminal.ExitStatus) {
-	a.emit(eventchan.TerminalExit, TerminalExitEvent{
+	a.emit(terminalExitChannel.With(TerminalExitEvent{
 		TerminalID: terminalID,
 		ThreadID:   threadID,
 		Code:       status.Code,
 		Reason:     status.Reason,
-	})
+	}))
 	a.endTerminalThreadAfterExit(threadID)
 }

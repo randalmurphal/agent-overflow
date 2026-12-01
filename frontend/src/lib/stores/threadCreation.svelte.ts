@@ -1,4 +1,9 @@
 import { GetThreadDefaults, StartTerminal } from './bindings';
+import {
+  beginDraftDefaultsSeed,
+  finishDraftDefaultsSeed,
+} from './newThreadDefaults';
+import { getTransportHelloFor } from './transportStatus.svelte';
 import { getProject, getProjects } from './projects.svelte';
 import {
   ensurePaneInLayout,
@@ -24,7 +29,6 @@ import { moveDraftProject } from './draftProjectMove';
 
 interface DraftDefaultsRequest {
   token: object;
-  switchGeneration: number;
   threadId: string | null;
 }
 
@@ -35,17 +39,16 @@ function beginDraftDefaultsRequest(pane: ThreadPane): DraftDefaultsRequest {
   latestDraftDefaultsRequest.set(pane, token);
   return {
     token,
-    switchGeneration: pane.switchGeneration,
     threadId: pane.thread?.id ?? null,
   };
 }
 
-function draftDefaultsRequestIsCurrent(
+function draftDefaultsRequestOwnsDraft(
   pane: ThreadPane,
   request: DraftDefaultsRequest,
 ): boolean {
   return latestDraftDefaultsRequest.get(pane) === request.token
-    && pane.switchGeneration === request.switchGeneration
+    && pane.hasDraftPlaceholder
     && (pane.thread?.id ?? null) === request.threadId;
 }
 
@@ -111,21 +114,31 @@ async function loadAndStartDraftPlaceholder(
     groupId && getThreadGroupById(groupId) ? groupId : undefined,
   );
   const request = beginDraftDefaultsRequest(pane);
+  beginDraftDefaultsSeed(pane, request.token, projectBackend(project.id));
+  let backend: ReturnType<typeof requireEntityBackend> | undefined;
+  let launchIdAtStart = '';
   let defaults: DraftPlaceholderDefaults | undefined;
   try {
-    defaults = await withBackendTarget(requireEntityBackend(projectBackend(project.id)),
+    backend = requireEntityBackend(projectBackend(project.id));
+    launchIdAtStart = getTransportHelloFor(backend)?.launchId ?? '';
+    defaults = await withBackendTarget(backend,
       () => GetThreadDefaults({ projectId: project.id, mode: 'chat' }));
   } catch (err) {
     reportFrontendDiagnostic('thread defaults fetch failed', errString(err));
   }
 
-  if (!draftDefaultsRequestIsCurrent(pane, request)) {
-    finishDraftDefaultsRequest(pane, request);
+  const stillOwns = draftDefaultsRequestOwnsDraft(pane, request);
+  finishDraftDefaultsRequest(pane, request);
+  if (!stillOwns) {
+    finishDraftDefaultsSeed(pane, request.token, undefined);
     return false;
   }
 
-  if (defaults) pane.applyDraftPlaceholderDefaults(defaults);
-  finishDraftDefaultsRequest(pane, request);
+  finishDraftDefaultsSeed(
+    pane,
+    request.token,
+    backend !== undefined ? { backend, launchIdAtStart, defaults } : undefined,
+  );
   return true;
 }
 
@@ -139,6 +152,7 @@ export async function switchDraftProject(
 ): Promise<boolean> {
   return moveDraftProject(pane, project, async () => {
     const backend = requireEntityBackend(projectBackend(project.id));
+    const launchIdAtStart = getTransportHelloFor(backend)?.launchId ?? '';
     const source = pane.thread!;
     const selected: DraftPlaceholderDefaults = {
       provider: source.provider, model: source.model, reasoningEffort: source.reasoningEffort,
@@ -148,13 +162,27 @@ export async function switchDraftProject(
     };
     pane.startDraftPlaceholder(project, source.mode === 'plan' ? 'plan' : 'chat', selected);
     const request = beginDraftDefaultsRequest(pane);
+    beginDraftDefaultsSeed(pane, request.token, backend);
+    let defaults: DraftPlaceholderDefaults | undefined;
     try {
-      const defaults = await withBackendTarget(backend,
+      defaults = await withBackendTarget(backend,
         () => GetThreadDefaults({ projectId: project.id, mode: source.mode }));
-      if (!draftDefaultsRequestIsCurrent(pane, request)) return false;
-      pane.applyDraftPlaceholderDefaults({ ...defaults, ...(source.model ? selected : {}) });
-      return true;
-    } finally { finishDraftDefaultsRequest(pane, request); }
+    } catch (err) {
+      reportFrontendDiagnostic('thread defaults fetch failed', errString(err));
+    }
+    const stillOwns = draftDefaultsRequestOwnsDraft(pane, request);
+    finishDraftDefaultsRequest(pane, request);
+    if (!stillOwns) {
+      finishDraftDefaultsSeed(pane, request.token, undefined);
+      return false;
+    }
+    finishDraftDefaultsSeed(pane, request.token, {
+      backend,
+      launchIdAtStart,
+      defaults,
+      carriedSelected: source.model ? selected : undefined,
+    });
+    return true;
   });
 }
 

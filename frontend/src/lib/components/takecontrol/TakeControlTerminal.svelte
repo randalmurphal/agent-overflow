@@ -41,6 +41,9 @@
   } from '../terminal/terminalIoQueue';
   import { terminalFocusRegion } from '../terminal/terminalStore.svelte';
   import { wailsEventOn } from '../../stores/wailsEvents';
+  import { backendKeyForOrigin } from '../../transport/backends';
+  import { threadMachine } from '../../stores/attachedBackends.svelte';
+  import { onBackendStatusChange } from '../../stores/transportStatus.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import Icon from '../primitives/Icon.svelte';
@@ -61,6 +64,17 @@
   let resizeObserver: ResizeObserver | null = null;
   let dataDisposable: { dispose(): void } | null = null;
   let cancelOutput: (() => void) | null = null;
+  let cancelGap: (() => void) | null = null;
+  let cancelStatus: (() => void) | null = null;
+  let initialHydrateDone = false;
+  let gapResyncRunning = false;
+  let gapResyncQueued = false;
+  let sawDisconnect = false;
+  let reattachNeeded = false;
+  // The terminalID returned by the current ProviderTerminalAttach, so chunks
+  // from a superseded PTY (with high sequence numbers) cannot land on a
+  // replacement PTY after reconnect.
+  let activeTerminalId: string | null = null;
   // The mirror's find, registered under this pane once the replay is parsed.
   let find: TerminalFindRegistration | null = null;
   // True once find is registered: the find button needs it.
@@ -74,6 +88,7 @@
   let controlTransitionPending = $state(false);
   let attaching = $state(true);
   let attachError = $state<string | null>(null);
+  let replayError = $state<string | null>(null);
 
   const inputWriter = createTerminalInputWriter(
     (data) => ProviderTerminalInput(threadId, encodeTerminalInput(data)),
@@ -92,21 +107,64 @@
   // across attach — events in the attach→replay window appear in BOTH the live
   // stream AND the replay snapshot, so the drain must drop those at/under the
   // watermark (the arrival-time guard can't, since replayThrough is still 0 then).
+  const MAX_PENDING_BYTES = 1_000_000;
   let hydrated = false;
-  const pendingOutput: Array<{ sequence: number; bytes: Uint8Array }> = [];
+  const pendingOutput: Array<{ terminalID: string; sequence: number; bytes: Uint8Array }> = [];
+  let pendingOutputBytes = 0;
+  let pendingEvictedMaxSeq = 0;
   let replayThrough = 0;
 
+  function pushPendingOutput(terminalID: string, sequence: number, bytes: Uint8Array): void {
+    pendingOutput.push({ terminalID, sequence, bytes });
+    pendingOutputBytes += bytes.length;
+    while (pendingOutputBytes > MAX_PENDING_BYTES && pendingOutput.length > 1) {
+      const dropped = pendingOutput.shift()!;
+      pendingOutputBytes -= dropped.bytes.length;
+      if ((activeTerminalId === null || dropped.terminalID === activeTerminalId) && dropped.sequence > pendingEvictedMaxSeq) {
+        pendingEvictedMaxSeq = dropped.sequence;
+      }
+    }
+  }
+
+  function discardPendingOutput(): void {
+    pendingOutput.splice(0);
+    pendingOutputBytes = 0;
+    pendingEvictedMaxSeq = 0;
+  }
+
+  function drainPendingForActiveTerminal(): Array<{ terminalID: string; sequence: number; bytes: Uint8Array }> {
+    const drained = pendingOutput.splice(0);
+    pendingOutputBytes = 0;
+    pendingEvictedMaxSeq = 0;
+    return drained.filter(
+      (chunk) =>
+        (activeTerminalId === null || chunk.terminalID === activeTerminalId)
+        && chunk.sequence > replayThrough,
+    );
+  }
+
   function writeInput(data: string): void {
-    // Read-only attach: drop keystrokes entirely rather than round-trip to a
-    // backend that would reject them.
-    if (!controlHeld || destroyed) return;
+    // Read-only attach, mid-resync flush/reset, or frozen display after replay
+    // failure: drop keystrokes rather than forwarding blind input to a live PTY.
+    if (!controlHeld || destroyed || !hydrated || replayError !== null) return;
     inputWriter.write(data);
+  }
+
+  function flushXtermWrites(target: Terminal): Promise<void> {
+    return new Promise<void>((resolve) => {
+      target.write('', resolve);
+    });
   }
 
   function handleOutput(payload: TerminalOutputEventPayload): void {
     if (payload.threadID !== threadId) return;
-    // Replay already carried everything up to its watermark; skip the overlap.
-    if (payload.sequence <= replayThrough) return;
+    // Once hydrated, ignore chunks from superseded PTYs or covered by replay.
+    // While hydrating or resyncing, buffer with terminalID so chunks are
+    // filtered against the active PTY and fresh replay watermark afterward.
+    if (hydrated) {
+      if (activeTerminalId !== null && payload.terminalID !== activeTerminalId) return;
+      if (payload.sequence <= replayThrough) return;
+    }
     // Decode defensively so one malformed chunk can't throw out of the event
     // callback and strand the live stream (the replay path is already guarded).
     let bytes: Uint8Array;
@@ -117,10 +175,137 @@
       return;
     }
     if (!hydrated) {
-      pendingOutput.push({ sequence: payload.sequence, bytes });
+      pushPendingOutput(payload.terminalID, payload.sequence, bytes);
       return;
     }
     if (term && !destroyed) term.write(bytes);
+  }
+
+  function failReattach(err: unknown): void {
+    attachError = errString(err);
+    controlHeld = false;
+    termReady = false;
+    cancelOutput?.();
+    cancelOutput = null;
+    cancelGap?.();
+    cancelGap = null;
+    cancelStatus?.();
+    cancelStatus = null;
+    dataDisposable?.dispose();
+    dataDisposable = null;
+    find?.release();
+    find = null;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    built?.dispose();
+    built = null;
+    term = null;
+    fit = null;
+  }
+
+  async function resyncOutputAfterGap(): Promise<void> {
+    if (destroyed || !term) return;
+    if (!initialHydrateDone || gapResyncRunning) {
+      gapResyncQueued = true;
+      return;
+    }
+    const MAX_EVICTION_RETRIES = 3;
+    let evictionRetries = 0;
+    let retryForceReset = false;
+    gapResyncRunning = true;
+    try {
+      do {
+        gapResyncQueued = false;
+        hydrated = false;
+        const needsReattach = reattachNeeded;
+        reattachNeeded = false;
+        let forceReset = retryForceReset || replayError !== null;
+        retryForceReset = false;
+        if (needsReattach) {
+          try {
+            const handle = await ProviderTerminalAttach(threadId);
+            if (destroyed || !term) return;
+            if (handle.terminalID && handle.terminalID !== activeTerminalId) {
+              activeTerminalId = handle.terminalID;
+              replayThrough = 0;
+              pendingEvictedMaxSeq = 0;
+            }
+            const cols = handle.summary.cols ?? 0;
+            const rows = handle.summary.rows ?? 0;
+            if (cols > 0 && rows > 0 && (cols !== term.cols || rows !== term.rows)) {
+              try {
+                term.resize(cols, rows);
+              } catch (err) {
+                console.error('take-control: pre-reattach resize failed', err);
+              }
+            }
+            forceReset = true;
+          } catch (err) {
+            if (!destroyed) failReattach(err);
+            return;
+          }
+        }
+        let replay: ReturnType<typeof normalizeTerminalReplay>;
+        try {
+          replay = normalizeTerminalReplay(await ProviderTerminalReplay(threadId));
+        } catch (err) {
+          console.error('take-control: ProviderTerminalReplay after gap failed', err);
+          if (!destroyed) replayError = errString(err);
+          return;
+        }
+        if (destroyed || !term) return;
+        replayError = null;
+        const needsReset =
+          forceReset
+          || replay.throughSequence !== replayThrough
+          || pendingEvictedMaxSeq > replay.throughSequence;
+        if (needsReset) {
+          // Wait for xterm's async parser to finish any writes queued before
+          // hydrated became false so reset() runs strictly in stream order.
+          await flushXtermWrites(term);
+          if (destroyed || !term) return;
+          if (pendingEvictedMaxSeq > replay.throughSequence) {
+            discardPendingOutput();
+            evictionRetries += 1;
+            if (evictionRetries > MAX_EVICTION_RETRIES) {
+              if (!destroyed) replayError = 'Terminal output overflowed during resync.';
+              return;
+            }
+            retryForceReset = true;
+            gapResyncQueued = true;
+            continue;
+          }
+          term.reset();
+          if (replay.data) {
+            term.write(decodeTerminalOutput(replay.data));
+          }
+          replayThrough = replay.throughSequence;
+          if (forceReset) scheduleFit();
+        } else if (pendingEvictedMaxSeq > replayThrough) {
+          discardPendingOutput();
+          evictionRetries += 1;
+          if (evictionRetries > MAX_EVICTION_RETRIES) {
+            if (!destroyed) replayError = 'Terminal output overflowed during resync.';
+            return;
+          }
+          retryForceReset = true;
+          gapResyncQueued = true;
+          continue;
+        }
+        if (destroyed || !term) return;
+        for (const chunk of drainPendingForActiveTerminal()) {
+          try {
+            term.write(chunk.bytes);
+          } catch (err) {
+            console.error('take-control: write during gap drain failed', err);
+          }
+        }
+        hydrated = true;
+      } while ((gapResyncQueued || reattachNeeded) && !destroyed && term);
+    } finally {
+      gapResyncRunning = false;
+      if (!destroyed && term && replayError === null) hydrated = true;
+    }
   }
 
   async function hydrate(): Promise<void> {
@@ -128,14 +313,37 @@
 
     // Subscribe to output BEFORE attaching so no chunk is missed between the
     // backend installing its fan-out sink (on attach) and our handler existing.
-    cancelOutput = wailsEventOn<TerminalOutputEventPayload>(
+    cancelOutput = wailsEventOn(
       'provider:terminal_output',
       handleOutput,
     );
+    cancelGap = wailsEventOn('transport:gap', (gap, origin) => {
+      if (gap.channel !== 'provider:terminal_output') return;
+      if (backendKeyForOrigin(origin.backendId) !== threadMachine(threadId, null)) return;
+      void resyncOutputAfterGap();
+    });
+    // The server releases connection-bound attachments and take-control leases
+    // on socket close (app_claudetui_terminal.go releaseProviderTerminalsFor).
+    // Clear the local control indicator immediately on disconnect and reattach
+    // read-only once the connection returns.
+    cancelStatus = onBackendStatusChange((backend, next) => {
+      if (destroyed) return;
+      if (backend !== threadMachine(threadId, null)) return;
+      if (next.status !== 'connected') {
+        sawDisconnect = true;
+        controlHeld = false;
+        return;
+      }
+      if (!sawDisconnect) return;
+      sawDisconnect = false;
+      reattachNeeded = true;
+      void resyncOutputAfterGap();
+    });
 
     let summary: { cols: number; rows: number } | null = null;
     try {
       const handle = await ProviderTerminalAttach(threadId);
+      activeTerminalId = handle.terminalID || null;
       // SessionSummary.cols/rows are optional on the wire; 0 falls through the
       // `> 0` guard below to leave xterm at its default until the first fit().
       summary = { cols: handle.summary.cols ?? 0, rows: handle.summary.rows ?? 0 };
@@ -144,6 +352,10 @@
       attachError = errString(err);
       cancelOutput?.();
       cancelOutput = null;
+      cancelGap?.();
+      cancelGap = null;
+      cancelStatus?.();
+      cancelStatus = null;
       return;
     }
     if (destroyed) return;
@@ -176,31 +388,42 @@
     let wrote = false;
     try {
       const replay = normalizeTerminalReplay(await ProviderTerminalReplay(threadId));
-      if (!destroyed && replay.data) {
+      if (destroyed || !term) return;
+      if (replay.data) {
         term.write(decodeTerminalOutput(replay.data));
         wrote = true;
       }
       replayThrough = replay.throughSequence;
     } catch (err) {
       console.error('take-control: ProviderTerminalReplay failed', err);
+      if (!destroyed) replayError = errString(err);
     }
 
     if (destroyed || !term) return;
 
-    // Drain output buffered during the await, after the replay so dedup by the
-    // watermark holds. Chunks at/under the watermark are already in the replay
-    // frame just written, so skip them. Guard each write so a throw can't strand
-    // the gate shut.
-    for (const chunk of pendingOutput.splice(0)) {
-      if (chunk.sequence <= replayThrough) continue;
-      try {
-        term.write(chunk.bytes);
-        wrote = true;
-      } catch (err) {
-        console.error('take-control: write during hydrate drain failed', err);
+    if (replayError === null) {
+      // Drain output buffered during the await, after the replay so dedup by the
+      // watermark and terminalID holds. If pending output evicted chunks past the
+      // replay watermark, discard the discontinuous tail and run an immediate resync.
+      if (pendingEvictedMaxSeq > replayThrough) {
+        discardPendingOutput();
+        gapResyncQueued = true;
+      } else {
+        for (const chunk of drainPendingForActiveTerminal()) {
+          try {
+            term.write(chunk.bytes);
+            wrote = true;
+          } catch (err) {
+            console.error('take-control: write during hydrate drain failed', err);
+          }
+        }
       }
+      hydrated = true;
     }
-    hydrated = true;
+    initialHydrateDone = true;
+    if (replayError === null && (gapResyncQueued || reattachNeeded)) {
+      void resyncOutputAfterGap();
+    }
 
     // As in TerminalBody: find registers a frame after the grid is fitted
     // to the parsed buffer, so a restored search keeps its match in view.
@@ -320,7 +543,7 @@
       if (destroyed) {
         console.error('take-control: control transition failed after destroy', err);
       } else {
-        if (releasing) controlHeld = true;
+        if (releasing && !sawDisconnect) controlHeld = true;
         addErrorToast(`Take control failed: ${errString(err)}`, err);
       }
     } finally {
@@ -344,6 +567,10 @@
     destroyed = true;
     cancelOutput?.();
     cancelOutput = null;
+    cancelGap?.();
+    cancelGap = null;
+    cancelStatus?.();
+    cancelStatus = null;
     // Detach releases this connection's take-control lease and drops it from
     // the output fan-out in one call. Another pane attached to the same
     // session keeps both.
@@ -408,6 +635,23 @@
       Could not attach to the Claude TUI session: {attachError}
     </div>
   {:else}
+    {#if replayError}
+      <div
+        class="flex items-center justify-between gap-2 border-b border-error/40 bg-error/10 px-2.5 py-1 text-xs text-error shrink-0"
+        data-testid="take-control-replay-error"
+        role="alert"
+      >
+        <span class="truncate">Could not sync terminal output: {replayError}</span>
+        <button
+          type="button"
+          class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[11px] font-medium hover:bg-error/20"
+          data-testid="take-control-replay-retry"
+          onclick={() => void resyncOutputAfterGap()}
+        >
+          Retry
+        </button>
+      </div>
+    {/if}
     <!-- Static under compact, so the bar places against the root and covers
          the header row there. -->
     <div class="relative compact:static flex flex-1 min-h-0 min-w-0 flex-col" data-terminal-find-host>

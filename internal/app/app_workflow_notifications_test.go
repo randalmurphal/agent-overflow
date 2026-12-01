@@ -72,11 +72,11 @@ func TestWorkflowStateEmitterPersistsTemplateAndSendsTypedNotifications(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	emitter := workflowEmitter{app: app, emit: func(eventchan.Channel, any) {}}
-	emitter.Emit("workflow:item-state", engine.StateEvent{
+	emitter := workflowEmitter{app: app, emit: func(eventchan.Event) {}}
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: item.ID, ProjectID: item.ProjectID,
 		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonQuestion,
-	})
+	}))
 
 	select {
 	case <-sender.wake:
@@ -122,8 +122,8 @@ func TestDoneItemSendsNoNotification(t *testing.T) {
 	if err := app.store.CreateWorkItem(item); err != nil {
 		t.Fatal(err)
 	}
-	workflowEmitter{app: app, emit: func(eventchan.Channel, any) {}}.Emit(
-		"workflow:item-state", engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone},
+	workflowEmitter{app: app, emit: func(eventchan.Event) {}}.Emit(
+		engine.ItemStateChannel.With(engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone}),
 	)
 	select {
 	case <-sender.wake:
@@ -188,10 +188,10 @@ func TestWorkflowDigestAsyncUpgradePersistsAndReemits(t *testing.T) {
 		t.Fatal(err)
 	}
 	workflowEmitter{app: app, emit: app.emitWithReplay()}.Emit(
-		"workflow:item-state", engine.StateEvent{
+		engine.ItemStateChannel.With(engine.StateEvent{
 			ItemID: item.ID, ProjectID: item.ProjectID,
 			From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonGate,
-		},
+		}),
 	)
 	select {
 	case <-called:
@@ -254,7 +254,7 @@ func TestWorkflowDigestAsyncFailureAndStaleResultKeepTemplate(t *testing.T) {
 				t.Fatal(err)
 			}
 			workflowEmitter{app: app, emit: app.emitWithReplay()}.Emit(
-				"workflow:item-state", engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonGate},
+				engine.ItemStateChannel.With(engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonGate}),
 			)
 			select {
 			case <-called:
@@ -296,7 +296,7 @@ func TestWorkflowDigestAsyncFailureAndStaleResultKeepTemplate(t *testing.T) {
 // taken, and the run's bound thread hears about it without anything parking.
 
 func (h *wakeHarness) notify(event engine.NotifyEvent) {
-	h.app.afterWorkflowEngineEvent("workflow:gate-notify", event)
+	h.app.afterWorkflowEngineEvent(engine.GateNotifyChannel.With(event))
 	h.drain()
 }
 

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/workflow/def"
 )
@@ -595,15 +594,15 @@ func (e *Engine) loadParked(itemID string) (*runtimeItem, error) {
 }
 
 func (e *Engine) emitError(itemID string, err error) {
-	e.emitter.Emit(eventchan.WorkflowError, ErrorEvent{
+	e.emitter.Emit(ErrorChannel.With(ErrorEvent{
 		ItemID: itemID,
 		Error:  "workflow operation failed; inspect the item's typed state and local diagnostics",
 		detail: err,
-	})
+	}))
 }
 
 func (e *Engine) emitEngineState() {
-	e.emitter.Emit(eventchan.WorkflowEngineState, EngineState{Paused: e.paused})
+	e.emitter.Emit(EngineStateChannel.With(EngineState{Paused: e.paused}))
 }
 
 // emitItemState is the single place a lifecycle transition reaches the wire,
@@ -612,9 +611,9 @@ func (e *Engine) emitEngineState() {
 // rather than a resident run, and a phase read back from the row could name the
 // phase the run moved on to rather than the one the transition happened in.
 func (e *Engine) emitItemState(itemID, projectID string, from, to State, reason Reason) {
-	e.emitter.Emit(eventchan.WorkflowItemState, StateEvent{
+	e.emitter.Emit(ItemStateChannel.With(StateEvent{
 		ItemID: itemID, ProjectID: projectID, From: from, To: to, Reason: reason,
-	})
+	}))
 }
 
 // emitPhaseState is the single place a phase-attempt or unit status reaches the
@@ -635,7 +634,7 @@ func (e *Engine) emitPhaseState(event PhaseEvent) {
 	if event.OccurredAt == 0 {
 		event.OccurredAt = e.timestamp()
 	}
-	e.emitter.Emit(eventchan.WorkflowPhaseState, event)
+	e.emitter.Emit(phaseStateChannel.With(event))
 }
 
 // emitItemStateAt is emitItemState for the transitions taken with the run
@@ -643,8 +642,8 @@ func (e *Engine) emitPhaseState(event PhaseEvent) {
 // rests on that attempt, so its cause and its narrative are filed under this
 // coordinate and an observer needs it to read either.
 func (e *Engine) emitItemStateAt(item *runtimeItem, from, to State, reason Reason) {
-	e.emitter.Emit(eventchan.WorkflowItemState, StateEvent{
+	e.emitter.Emit(ItemStateChannel.With(StateEvent{
 		ItemID: item.item.ID, ProjectID: item.item.ProjectID, From: from, To: to, Reason: reason,
 		PhaseID: item.phaseID, Attempt: item.attempt,
-	})
+	}))
 }

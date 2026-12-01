@@ -13,6 +13,7 @@
 
 import {
   CheckForUpdate,
+  GetUpdaterStatus,
   ListReleases,
   DownloadUpdate,
   RestartToUpdate,
@@ -51,24 +52,6 @@ export type UpdaterPhase =
   // handoff fails, and success kills the process.
   | 'restarting'
   | 'error';
-
-interface ProgressPayload {
-  written?: number;
-  total?: number;
-  rate?: number;
-}
-
-interface ErrorPayload {
-  stage?: string;
-  message?: string;
-}
-
-// updater:restart, the backend's RestartUpdateStatus.
-interface RestartPayload {
-  phase?: 'waiting' | 'restarting' | 'canceled' | 'failed' | 'idle';
-  waitingFor?: string;
-  error?: string;
-}
 
 const restartFailedMessage = 'Could not restart to apply the update.';
 const checkFailedMessage = 'Could not check for updates.';
@@ -393,6 +376,7 @@ export async function startUpdateDownload(tag = ''): Promise<void> {
   } else if (isUpdateFlowBusy(state.phase)) {
     return;
   }
+  liveEventSeq += 1;
   state.error = '';
   state.written = 0;
   state.total = 0;
@@ -412,6 +396,7 @@ export async function startUpdateDownload(tag = ''): Promise<void> {
  */
 export async function restartForUpdate(): Promise<void> {
   if (state.phase !== 'ready') return;
+  liveEventSeq += 1;
   // Latch out of 'ready' before the RPC so the button cannot double-fire; see
   // the 'restarting' phase comment for why the process may outlive this call.
   state.phase = 'restarting';
@@ -435,6 +420,7 @@ export async function restartForUpdate(): Promise<void> {
  */
 export async function cancelRestartForUpdate(): Promise<void> {
   if (state.phase !== 'waiting' || state.canceling) return;
+  liveEventSeq += 1;
   state.canceling = true;
   state.cancelError = '';
   try {
@@ -451,6 +437,70 @@ export async function cancelRestartForUpdate(): Promise<void> {
 }
 
 let initialized = false;
+let liveEventSeq = 0;
+let resyncRequestSeq = 0;
+
+/**
+ * Re-read the host's authoritative in-app updater/restart phase after an
+ * `updater:*` transport gap so a dropped terminal frame (`updater:ready`,
+ * `updater:error`, `updater:restart`) never strands the UI in an earlier phase.
+ */
+export async function resyncUpdaterAfterGap(): Promise<void> {
+  if (!hasScope('host')) return;
+  const seqAtStart = liveEventSeq;
+  resyncRequestSeq += 1;
+  const reqSeq = resyncRequestSeq;
+  try {
+    const status = await GetUpdaterStatus();
+    if (liveEventSeq !== seqAtStart || resyncRequestSeq !== reqSeq || !status) return;
+    switch (status.restartPhase) {
+      case 'waiting':
+        state.phase = 'waiting';
+        state.waitingFor = status.waitingFor ?? '';
+        return;
+      case 'restarting':
+        state.phase = 'restarting';
+        state.waitingFor = '';
+        return;
+      case 'failed':
+        state.waitingFor = '';
+        fail(userFacingError(status.restartError, restartFailedMessage));
+        return;
+      case 'canceled':
+        if (status.phase === 'ready' || state.phase === 'waiting' || state.phase === 'restarting') {
+          state.phase = 'ready';
+          state.waitingFor = '';
+          return;
+        }
+        break;
+    }
+    state.waitingFor = '';
+    switch (status.phase) {
+      case 'downloading':
+        state.phase = 'downloading';
+        state.written = status.written ?? 0;
+        state.total = status.total ?? 0;
+        break;
+      case 'verifying':
+        state.phase = 'verifying';
+        break;
+      case 'installing':
+        state.phase = 'installing';
+        break;
+      case 'ready':
+        state.phase = 'ready';
+        break;
+      case 'error': {
+        const stage = status.errorStage ? `${status.errorStage} ` : '';
+        fail(status.errorMessage ? `Update ${stage}failed: ${status.errorMessage}` : 'Update failed.');
+        break;
+      }
+    }
+  } catch (err) {
+    if (isScopeRefusal(err) || isMethodUnavailableError(err) || isPassiveConnectionFailure(err)) return;
+    console.warn('updates: resync updater status after gap failed:', err);
+  }
+}
 
 /**
  * initUpdates subscribes to the backend updater event channels, runs the
@@ -464,23 +514,29 @@ export function initUpdates(): () => void {
 
   const cancels = [
     wailsEventOn('updater:download-started', () => {
+      liveEventSeq += 1;
       state.phase = 'downloading';
     }),
-    wailsEventOn<ProgressPayload>('updater:progress', (p) => {
+    wailsEventOn('updater:progress', (p) => {
+      liveEventSeq += 1;
       state.phase = 'downloading';
       state.written = p?.written ?? 0;
       state.total = p?.total ?? 0;
     }),
     wailsEventOn('updater:verifying', () => {
+      liveEventSeq += 1;
       state.phase = 'verifying';
     }),
     wailsEventOn('updater:installing', () => {
+      liveEventSeq += 1;
       state.phase = 'installing';
     }),
     wailsEventOn('updater:ready', () => {
+      liveEventSeq += 1;
       state.phase = 'ready';
     }),
-    wailsEventOn<RestartPayload>('updater:restart', (e) => {
+    wailsEventOn('updater:restart', (e) => {
+      liveEventSeq += 1;
       switch (e?.phase) {
         case 'waiting':
           state.phase = 'waiting';
@@ -499,7 +555,8 @@ export function initUpdates(): () => void {
       }
       state.waitingFor = '';
     }),
-    wailsEventOn<ErrorPayload>('updater:error', (e) => {
+    wailsEventOn('updater:error', (e) => {
+      liveEventSeq += 1;
       const stage = e?.stage ? `${e.stage} ` : '';
       fail(e?.message ? `Update ${stage}failed: ${e.message}` : 'Update failed.');
     }),
@@ -542,6 +599,8 @@ export function resetForTest(): void {
   state.selectedTag = '';
   errorFromCheck = false;
   checkSeq += 1;
+  liveEventSeq = 0;
+  resyncRequestSeq = 0;
   newestCheck = Promise.resolve();
   initialized = false;
 }

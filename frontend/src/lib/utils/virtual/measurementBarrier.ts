@@ -33,12 +33,12 @@ export function createMeasurementBarrier<T>() {
     measured,
     removed: measured,
     commit(): void {
-      for (const request of [...requests]) {
+      for (const request of Array.from(requests)) {
         if (request.pending.size === 0) request.finish();
       }
     },
     cancel(): void {
-      for (const request of [...requests]) request.finish();
+      for (const request of Array.from(requests)) request.finish();
     },
   };
 }

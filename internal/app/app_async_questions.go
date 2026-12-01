@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -91,7 +91,7 @@ func (a *App) queueAsyncAnswers(threadID, sendID string, answers []store.AsyncQu
 	if err != nil {
 		return err
 	}
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	return nil
 }
 
@@ -110,6 +110,6 @@ func (a *App) SetAsyncQuestionDismissed(ctx context.Context, threadID, itemID st
 		}
 		return err
 	}
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	return nil
 }

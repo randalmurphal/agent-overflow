@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -52,7 +51,7 @@ func TestAWorkerRowRefreshesAsItsCountsMove(t *testing.T) {
 		t.Fatalf("row %+v; want both calls counted", row)
 	}
 	framed("usage progress", func() {
-		f.app.tapThreadAgentRows(eventchan.ProviderUsage, provider.UsageEvent{Action: "progress", ThreadID: worker.ID, UsedTokens: 10})
+		f.app.tapThreadAgentRows(provider.UsageChannel.With(provider.UsageEvent{Action: "progress", ThreadID: worker.ID, UsedTokens: 10}))
 	})
 	// A child and a child of it spend, live and then on their completion
 	// records: the worker's tokens stay where they were.

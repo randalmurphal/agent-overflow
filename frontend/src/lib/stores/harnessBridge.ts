@@ -62,12 +62,6 @@ import { wailsEventOn } from './wailsEvents';
 import { onTransportStatusChange } from './transportStatus.svelte';
 import { randomId } from '../utils/randomId';
 
-interface UIQueryEvent {
-	id?: unknown;
-	spec?: unknown;
-	pageId?: unknown;
-}
-
 type BridgeModule = typeof import('../harness/bridge');
 
 let bridgeModule: Promise<BridgeModule> | null = null;
@@ -154,7 +148,7 @@ export function installHarnessBridge(): () => void {
   let active = true;
   const subscribe = () => {
     if (!active || stopSubscription !== null) return;
-    stopSubscription = wailsEventOn<UIQueryEvent>('harness:ui-query', (event) => {
+    stopSubscription = wailsEventOn('harness:ui-query', (event) => {
       if (!active) return;
       const id = typeof event?.id === 'string' ? event.id : '';
       const pageId = typeof event?.pageId === 'string' ? event.pageId : '';

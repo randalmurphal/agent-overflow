@@ -47,7 +47,7 @@ type TurnMetrics struct {
 // Router classifies provider events and routes them.
 type Router struct {
 	store *store.Store
-	emit  func(channel eventchan.Channel, data any) // wraps app.Event.Emit
+	emit  func(eventchan.Event) // wraps app.emit
 	// announcer builds the router's thread:updated row frames; the App
 	// replaces it with the process's shared one (SetThreadAnnouncer).
 	announcer *ThreadAnnouncer
@@ -382,7 +382,7 @@ func (r *Router) SetQuietTurnClassifier(fn func(threadID string, turnIndex int) 
 
 // NewRouter creates a triage router. Telemetry is off by default; wire a
 // tracer and metrics via SetTelemetry to enable spans and counters.
-func NewRouter(st *store.Store, emit func(eventchan.Channel, any)) *Router {
+func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
 	noopMeter := metricnoop.NewMeterProvider().Meter("triage/router")
 	ts, _ := noopMeter.Int64Counter("turns.started")
 	tc, _ := noopMeter.Int64Counter("turns.completed")
@@ -1112,7 +1112,7 @@ func (r *Router) handleRateLimits(evt provider.ProviderEvent) error {
 			usage.RateLimits = &snap
 		}
 	}
-	r.emit(eventchan.ProviderUsage, usage)
+	r.emit(provider.UsageChannel.With(usage))
 	return nil
 }
 
@@ -1530,10 +1530,10 @@ func (r *Router) emitErrorNotice(item store.Item) {
 	if item.Kind != ItemKindError || item.ThreadID == "" {
 		return
 	}
-	r.emit(eventchan.ThreadErrorNotice, ThreadErrorNoticeEvent{
+	r.emit(ThreadErrorNoticeChannel.With(ThreadErrorNoticeEvent{
 		ThreadID: item.ThreadID,
 		ItemID:   item.ID,
-	})
+	}))
 }
 
 // bumpThreadActivity is the single chokepoint for advancing

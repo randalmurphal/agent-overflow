@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -83,13 +82,13 @@ func (r *Router) handleSubagentProgress(evt provider.ProviderEvent) error {
 		return nil
 	}
 
-	r.emit(eventchan.ProviderSubagentProgress, SubagentProgressEvent{
+	r.emit(SubagentProgressChannel.With(SubagentProgressEvent{
 		ThreadID:  evt.ThreadID,
 		ItemID:    itemID,
 		ParentID:  eventParentID(evt),
 		Progress:  merged,
 		UpdatedAt: eventTimestampMillis(evt),
-	})
+	}))
 	return nil
 }
 

@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"agent-overflow/internal/accountswitch"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/threadmode"
@@ -200,7 +199,7 @@ func (a *App) continueAfterUsageLimit(ctx context.Context, threadID string, admi
 // reportAccountAutoSwitch publishes a switch. The Manager audits a switch
 // it made; a failed one is audited here.
 func (a *App) reportAccountAutoSwitch(report accountswitch.Report) {
-	a.emit(eventchan.ProviderAccountAutoSwitch, report)
+	a.emit(providerAccountAutoSwitchChannel.With(report))
 	if report.Error != "" && a.providerAccounts != nil {
 		a.providerAccounts.AuditFailedAutoSwitch(report.Provider, report.FromAccountID, report.ToAccountID, report.Error)
 	}

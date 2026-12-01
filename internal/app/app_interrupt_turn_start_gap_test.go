@@ -21,7 +21,7 @@ import (
 func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App, threadID string) error) []string {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 	thread := testThread(name)
 	thread.Provider = string(provider.Codex)

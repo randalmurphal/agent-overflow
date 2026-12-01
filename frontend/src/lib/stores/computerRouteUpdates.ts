@@ -124,7 +124,7 @@ export function installComputerRouteUpdates(): () => void {
     for (const watch of watches.values()) if (watch.entry.client.getHello()?.backendId === id) invalidate(watch);
   };
   const stopEvents = wailsEventOn(CHANNEL, (_, origin) => onOrigin(origin.backendId));
-  const stopGaps = wailsEventOn<{ channel: string }>('transport:gap', (gap, origin) => {
+  const stopGaps = wailsEventOn('transport:gap', (gap, origin) => {
     if (gap.channel === CHANNEL) onOrigin(origin.backendId);
   });
   const stopBackends = onBackendsChanged(reconcile);

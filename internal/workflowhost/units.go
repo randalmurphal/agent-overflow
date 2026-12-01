@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"agent-overflow/internal/appdirs"
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -451,10 +450,10 @@ func (r *Runner) retireUnitWorktrees(done workflowCompletion) {
 
 func (r *Runner) reportUnitCleanupFailure(itemID string, cause error) {
 	log.Printf("workflow unit worktree cleanup %s: %v", itemID, cause)
-	r.host.Emit(eventchan.WorkflowError, map[string]any{
-		"itemId": itemID,
-		"error":  "workflow fan-out unit worktrees could not be cleaned up; inspect local diagnostics",
-	})
+	r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+		ItemID: itemID,
+		Error:  "workflow fan-out unit worktrees could not be cleaned up; inspect local diagnostics",
+	}))
 }
 
 // reportUnitWorktreeRetained names a unit checkout the retirement kept because
@@ -469,10 +468,10 @@ func (r *Runner) reportUnitWorktreeRetained(itemID string, unit store.WorkItemUn
 		unit.UnitID, gitops.RetainedDirtyReason(changes), unit.WorktreePath, unit.Branch,
 	)
 	log.Printf("workflow unit worktree retained %s: %s", itemID, message)
-	r.host.Emit(eventchan.WorkflowError, map[string]any{
-		"itemId": itemID,
-		"error":  message,
-	})
+	r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+		ItemID: itemID,
+		Error:  message,
+	}))
 }
 
 // reportUnitGitStateFailure reports informational git reads that failed while
@@ -480,8 +479,8 @@ func (r *Runner) reportUnitWorktreeRetained(itemID string, unit store.WorkItemUn
 // absent — so this exists to keep "the count is missing" from being silent.
 func (r *Runner) reportUnitGitStateFailure(itemID string, cause error) {
 	log.Printf("workflow join unit git state %s: %v", itemID, cause)
-	r.host.Emit(eventchan.WorkflowError, map[string]any{
-		"itemId": itemID,
-		"error":  "some fan-out unit branch or worktree state could not be read for the join; inspect local diagnostics",
-	})
+	r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+		ItemID: itemID,
+		Error:  "some fan-out unit branch or worktree state could not be read for the join; inspect local diagnostics",
+	}))
 }

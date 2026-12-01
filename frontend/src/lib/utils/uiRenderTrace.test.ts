@@ -215,7 +215,7 @@ describe('uiRenderTrace', () => {
     const records = getUiRenderTraceRecords();
     const marker = records.find((r) => r.label === 'user.bugReport');
     expect(marker).toBeDefined();
-    expect((marker?.data as { stickState: { marker: string } }).stickState.marker)
+    expect((marker!.data as { stickState: { marker: string } }).stickState.marker)
       .toBe('sentinel');
     expect(JSON.stringify(marker)).toContain('t=[redacted]&access_token=[redacted]&safe=1');
     expect(JSON.stringify(marker)).not.toContain('supersecret');
@@ -253,9 +253,9 @@ describe('uiRenderTrace', () => {
     const records = getUiRenderTraceRecords();
     const marker = records.find((r) => r.label === 'user.bugReport');
     expect(marker).toBeDefined();
-    const recId = (marker?.data as { capturedAt: number }).capturedAt;
+    const recId = (marker!.data as { capturedAt: number }).capturedAt;
     // Marker carries only the count, not the payload.
-    expect((marker?.data as { paneGeometryRecordingFrames: number }).paneGeometryRecordingFrames).toBe(3);
+    expect((marker!.data as { paneGeometryRecordingFrames: number }).paneGeometryRecordingFrames).toBe(3);
     expect(JSON.stringify(marker)).not.toContain('bottomRenderedIndex');
 
     // Three frame lines, each correlated to the marker and carrying its payload.
@@ -263,7 +263,7 @@ describe('uiRenderTrace', () => {
     expect(frameLines).toHaveLength(3);
     expect(frameLines.every((r) => (r.data as { recId: number }).recId === recId)).toBe(true);
     expect(frameLines.map((r) => (r.data as { t: number }).t)).toEqual([0, 100, 200]);
-    expect((frameLines[0]?.data as { panes: { main?: unknown } }).panes.main).toBeDefined();
+    expect((frameLines[0]!.data as { panes: { main?: unknown } }).panes.main).toBeDefined();
 
     delete window.__paneGeometryRecording;
   });

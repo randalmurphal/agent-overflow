@@ -62,7 +62,7 @@ func newUnsavedRowRouter(t *testing.T) (*Router, *store.Store, *sql.DB, *unsaved
 		}
 	})
 	emissions := &emissionLog{}
-	router := NewRouter(st, func(name eventchan.Channel, data any) { emissions.add(emitted{name.String(), data}) })
+	router := NewRouter(st, func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) })
 	t.Cleanup(router.DrainWireItemRefresh)
 	recorder := &unsavedRowRecorder{}
 	router.SetUnsavedRowObserver(recorder)

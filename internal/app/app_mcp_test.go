@@ -800,11 +800,11 @@ func TestHandleCodexMCPOAuthCompleted_SuccessInvalidatesAndEmits(t *testing.T) {
 		switch e.name {
 		case "mcp:oauth-completed":
 			oauthCount++
-			payload, ok := e.data.(map[string]any)
+			payload, ok := e.data.(mcpapp.OAuthCompletedEvent)
 			if !ok {
 				t.Fatalf("oauth-completed payload type %T", e.data)
 			}
-			if payload["serverName"] != "linear" || payload["success"] != true {
+			if payload.ServerName != "linear" || !payload.Success {
 				t.Errorf("unexpected payload: %+v", payload)
 			}
 		case "mcp:status":
@@ -844,7 +844,7 @@ func TestHandleCodexMCPOAuthCompleted_FailurePayloadCarriesError(t *testing.T) {
 
 	var (
 		mu       sync.Mutex
-		captured map[string]any
+		captured *mcpapp.OAuthCompletedEvent
 	)
 	app.testEmitHook = func(name string, data any) {
 		if name != "mcp:oauth-completed" {
@@ -852,8 +852,8 @@ func TestHandleCodexMCPOAuthCompleted_FailurePayloadCarriesError(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if payload, ok := data.(map[string]any); ok {
-			captured = payload
+		if payload, ok := data.(mcpapp.OAuthCompletedEvent); ok {
+			captured = &payload
 		}
 	}
 
@@ -868,14 +868,14 @@ func TestHandleCodexMCPOAuthCompleted_FailurePayloadCarriesError(t *testing.T) {
 	if captured == nil {
 		t.Fatal("expected an mcp:oauth-completed emission")
 	}
-	if captured["success"] != false {
-		t.Errorf("expected success=false in payload, got %v", captured["success"])
+	if captured.Success {
+		t.Errorf("expected success=false in payload, got %v", captured.Success)
 	}
-	if captured["error"] != "browser closed before redirect" {
-		t.Errorf("expected verbatim error message, got %q", captured["error"])
+	if captured.Error != "browser closed before redirect" {
+		t.Errorf("expected verbatim error message, got %q", captured.Error)
 	}
-	if captured["serverName"] != "linear" {
-		t.Errorf("expected serverName=linear, got %v", captured["serverName"])
+	if captured.ServerName != "linear" {
+		t.Errorf("expected serverName=linear, got %v", captured.ServerName)
 	}
 }
 
@@ -1041,18 +1041,18 @@ func TestPollClaudeMCPAfterOAuth_ConnectedFlipPutsCacheAndEmits(t *testing.T) {
 			if len(emissions) != 1 {
 				t.Fatalf("expected one mcp:oauth-completed emission, got %d: %+v", len(emissions), emissions)
 			}
-			oauthEvent, _ := emissions[0].data.(map[string]any)
-			if oauthEvent["success"] != true {
-				t.Errorf("success = %v, want true", oauthEvent["success"])
+			oauthEvent, _ := emissions[0].data.(mcpapp.OAuthCompletedEvent)
+			if !oauthEvent.Success {
+				t.Errorf("success = %v, want true", oauthEvent.Success)
 			}
-			if oauthEvent["provider"] != "claude" {
-				t.Errorf("provider = %v, want claude", oauthEvent["provider"])
+			if oauthEvent.Provider != "claude" {
+				t.Errorf("provider = %v, want claude", oauthEvent.Provider)
 			}
-			if oauthEvent["serverName"] != "sentry" {
-				t.Errorf("serverName = %v, want sentry", oauthEvent["serverName"])
+			if oauthEvent.ServerName != "sentry" {
+				t.Errorf("serverName = %v, want sentry", oauthEvent.ServerName)
 			}
-			if oauthEvent["threadId"] != "thread-1" {
-				t.Errorf("threadId = %v, want thread-1", oauthEvent["threadId"])
+			if oauthEvent.ThreadID != "thread-1" {
+				t.Errorf("threadId = %v, want thread-1", oauthEvent.ThreadID)
 			}
 		})
 	}
@@ -1100,12 +1100,12 @@ func TestPollClaudeMCPAfterOAuth_FailedFlipEmitsFailure(t *testing.T) {
 	if len(emissions) != 1 {
 		t.Fatalf("expected 1 mcp:oauth-completed, got %d: %+v", len(emissions), emissions)
 	}
-	payload, _ := emissions[0].data.(map[string]any)
-	if payload["success"] != false {
-		t.Errorf("success = %v, want false", payload["success"])
+	payload, _ := emissions[0].data.(mcpapp.OAuthCompletedEvent)
+	if payload.Success {
+		t.Errorf("success = %v, want false", payload.Success)
 	}
-	if payload["error"] != "connection refused" {
-		t.Errorf("error = %v, want connection refused", payload["error"])
+	if payload.Error != "connection refused" {
+		t.Errorf("error = %v, want connection refused", payload.Error)
 	}
 }
 
@@ -1156,15 +1156,15 @@ func TestPollClaudeMCPAfterOAuth_TimeoutEmitsNotConfirmed(t *testing.T) {
 	if len(oauth) != 1 {
 		t.Fatalf("expected 1 mcp:oauth-completed on timeout, got %d", len(oauth))
 	}
-	payload, _ := oauth[0].data.(map[string]any)
-	if payload["success"] != false {
-		t.Errorf("success = %v, want false", payload["success"])
+	payload, _ := oauth[0].data.(mcpapp.OAuthCompletedEvent)
+	if payload.Success {
+		t.Errorf("success = %v, want false", payload.Success)
 	}
-	if payload["timedOut"] != true {
-		t.Errorf("timedOut = %v, want true", payload["timedOut"])
+	if payload.TimedOut == nil || !*payload.TimedOut {
+		t.Errorf("timedOut = %v, want true", payload.TimedOut)
 	}
-	if payload["serverName"] != "stuck" {
-		t.Errorf("serverName = %v, want stuck", payload["serverName"])
+	if payload.ServerName != "stuck" {
+		t.Errorf("serverName = %v, want stuck", payload.ServerName)
 	}
 	if statusSentinels != 1 {
 		t.Errorf("expected 1 mcp:status invalidation sentinel, got %d", statusSentinels)
@@ -1407,8 +1407,8 @@ func TestPollClaudeMCPAfterOAuth_ErrorIsSanitized(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("expected 1 mcp:oauth-completed, got %d", len(events))
 	}
-	payload, _ := events[0].data.(map[string]any)
-	gotErr, _ := payload["error"].(string)
+	payload, _ := events[0].data.(mcpapp.OAuthCompletedEvent)
+	gotErr := payload.Error
 	if strings.ContainsAny(gotErr, "\n\r") {
 		t.Errorf("sanitized error must not contain newlines, got %q", gotErr)
 	}

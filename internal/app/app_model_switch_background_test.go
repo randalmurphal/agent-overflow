@@ -28,7 +28,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 		for _, activeTurn := range []bool{false, true} {
 			t.Run(providerName+"/active="+strconv.FormatBool(activeTurn), func(t *testing.T) {
 				app := newTestAppWithStore(t)
-				app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+				app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 				thread := testThread("model-background")
 				thread.Provider = providerName
 				thread.WorkspacePath = t.TempDir()

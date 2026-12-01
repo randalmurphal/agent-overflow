@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitdiff"
@@ -784,7 +783,7 @@ func (a *App) pumpPRUpdates(pump *prUpdatePump) {
 		event, changed := a.pollPRUpdate(ctx, pump)
 		scheduleRetry()
 		if changed {
-			a.emitPumpEvent(&pump.pumpCore, eventchan.PRUpdated, event)
+			a.emitPumpEvent(&pump.pumpCore, prUpdatedChannel.With(event))
 		}
 	}
 	// ctx is the pump's, marked interactive when a person's request asked
@@ -793,7 +792,7 @@ func (a *App) pumpPRUpdates(pump *prUpdatePump) {
 		missedCI = false
 		delay := a.runCIPhase(ctx, &pump.ciPhase, forced, pollPipeline, func(ctx context.Context) {
 			if event, changed := a.pollPRCI(ctx, pump); changed {
-				a.emitPumpEvent(&pump.pumpCore, eventchan.PRCIUpdated, event)
+				a.emitPumpEvent(&pump.pumpCore, prCIUpdatedChannel.With(event))
 			}
 		})
 		if delay > 0 {

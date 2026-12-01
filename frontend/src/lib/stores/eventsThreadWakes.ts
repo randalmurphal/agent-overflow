@@ -32,7 +32,10 @@ export function onThreadWakesChanged(handler: ThreadWakesHandler): () => void {
   };
 }
 
-export function applyThreadWakesChanged(evt: Partial<ThreadWakeChange> | undefined, backend: string): void {
+export function applyThreadWakesChanged(
+  evt: (Partial<Omit<ThreadWakeChange, 'row'>> & { row?: ThreadWakeRow | null }) | undefined,
+  backend: string,
+): void {
   if (!evt || typeof evt.threadId !== 'string' || !evt.threadId || typeof evt.id !== 'string' || !evt.id) return;
   const change: ThreadWakeChange = { threadId: evt.threadId, id: evt.id };
   if (evt.row && typeof evt.row === 'object') change.row = evt.row;

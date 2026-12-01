@@ -31,7 +31,8 @@ type announcementProbe struct {
 	readErr       error
 }
 
-func (p *announcementProbe) emit(channel eventchan.Channel, _ any) {
+func (p *announcementProbe) emit(evt eventchan.Event) {
+	channel, _ := evt.Name(), evt.Data()
 	if channel != eventchan.ProviderTurnCompleted {
 		return
 	}

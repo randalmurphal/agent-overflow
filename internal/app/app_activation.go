@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-
-	"agent-overflow/internal/eventchan"
 )
 
 // errNoSupervisor is the answer for an install whose backend nobody
@@ -312,7 +310,8 @@ func ActivateUnattendedWork(a *App, outcome ServiceUpdateOutcome) {
 	if outcome.UpdateID == "" && outcome.Outcome == "" {
 		return
 	}
-	a.emit(eventchan.ServiceUpdateOutcome, outcome)
+	a.recordServiceUpdateOutcome(outcome)
+	a.emit(serviceUpdateOutcomeChannel.With(outcome))
 }
 
 // ServiceUpdateOutcome is what a boot says about the update that produced it.

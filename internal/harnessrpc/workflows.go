@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/eventchan"
 	projectconfig "agent-overflow/internal/project"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
@@ -296,6 +297,7 @@ func (h *Harness) startSeedWorkflowItem(projectID string, spec HarnessSeedWorkfl
 		return "", fmt.Errorf("cannot drive target %q without the harness event bus", target)
 	}
 	defer subscriber.Close()
+	subscriber.SetChannels([]string{string(eventchan.WorkflowItemState)})
 	item, err := h.config.Host.StartWorkflowRun(projectID, spec.Workflow, spec.Goal, seeds, spec.StepMode)
 	if err != nil {
 		return "", err
@@ -306,26 +308,85 @@ func (h *Harness) startSeedWorkflowItem(projectID string, spec HarnessSeedWorkfl
 const harnessWorkflowTargetTimeout = 30 * time.Second
 
 func (h *Harness) awaitSeedWorkflowTarget(subscriber *transport.Subscriber, itemID string, target engine.State) error {
-	timer := time.NewTimer(harnessWorkflowTargetTimeout)
+	return h.awaitSeedWorkflowTargetWithTimeout(subscriber, itemID, target, harnessWorkflowTargetTimeout)
+}
+
+func (h *Harness) awaitSeedWorkflowTargetWithTimeout(
+	subscriber *transport.Subscriber,
+	itemID string,
+	target engine.State,
+	timeout time.Duration,
+) error {
+	checkState := func(state engine.State, reason string) (bool, error) {
+		if state == target {
+			return true, nil
+		}
+		if state == engine.StateDone || state == engine.StateFailed || state == engine.StateCancelled || state == engine.StateNeedsHuman {
+			return true, fmt.Errorf("reached terminal/resting state %q (%s) before target %q", state, reason, target)
+		}
+		return false, nil
+	}
+	reconcileDurable := func(contextLabel string) (bool, error) {
+		item, getErr := h.store().GetWorkItem(itemID)
+		if getErr != nil {
+			return true, fmt.Errorf("%s: reload item %s failed: %w", contextLabel, itemID, getErr)
+		}
+		return checkState(engine.State(item.State), item.Reason)
+	}
+	handleEvent := func(event transport.Event) (bool, error) {
+		if event.Channel != string(eventchan.WorkflowItemState) {
+			return false, nil
+		}
+		if event.Gap {
+			if done, err := reconcileDurable("workflow:item-state gap"); done || err != nil {
+				return true, err
+			}
+			if len(event.Data) == 0 {
+				return false, nil
+			}
+		}
+		var state engine.StateEvent
+		if err := json.Unmarshal(event.Data, &state); err != nil {
+			return true, fmt.Errorf("decode workflow:item-state while waiting for item %s target %q: %w", itemID, target, err)
+		}
+		if state.ItemID != itemID {
+			return false, nil
+		}
+		return checkState(state.To, string(state.Reason))
+	}
+
+	drainBuffered := func() (bool, error) {
+		for range len(subscriber.Events()) {
+			select {
+			case event := <-subscriber.Events():
+				if done, err := handleEvent(event); done || err != nil {
+					return true, err
+				}
+			default:
+				return false, nil
+			}
+		}
+		return false, nil
+	}
+
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
 		select {
 		case event := <-subscriber.Events():
-			if event.Channel != "workflow:item-state" {
-				continue
+			if done, err := handleEvent(event); done || err != nil {
+				return err
 			}
-			var state engine.StateEvent
-			if err := json.Unmarshal(event.Data, &state); err != nil {
-				return fmt.Errorf("decode workflow:item-state while waiting for item %s target %q: %w", itemID, target, err)
+		case <-subscriber.DeferredReady():
+			// Drain at most one snapshot of buffered events so a busy stream
+			// cannot starve timeout or shutdown checks.
+			if done, err := drainBuffered(); done || err != nil {
+				return err
 			}
-			if state.ItemID != itemID {
-				continue
-			}
-			if state.To == target {
-				return nil
-			}
-			if state.To == engine.StateDone || state.To == engine.StateFailed || state.To == engine.StateCancelled || state.To == engine.StateNeedsHuman {
-				return fmt.Errorf("reached terminal/resting state %q (%s) before target %q", state.To, state.Reason, target)
+			for _, event := range subscriber.TakeDeferred() {
+				if done, err := handleEvent(event); done || err != nil {
+					return err
+				}
 			}
 		case <-subscriber.Done():
 			return fmt.Errorf("event bus closed before item reached target %q", target)
@@ -333,6 +394,9 @@ func (h *Harness) awaitSeedWorkflowTarget(subscriber *transport.Subscriber, item
 			item, getErr := h.store().GetWorkItem(itemID)
 			if getErr != nil {
 				return fmt.Errorf("timed out waiting for target %q and reloading the item failed: %w", target, getErr)
+			}
+			if done, err := checkState(engine.State(item.State), item.Reason); done {
+				return err
 			}
 			return fmt.Errorf("timed out waiting for target %q; item rests at %s (%s)", target, item.State, item.Reason)
 		}

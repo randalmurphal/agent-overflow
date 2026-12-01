@@ -159,3 +159,36 @@ export class UpdateAvailability {
         return new UpdateAvailability($$parsedSource as Partial<UpdateAvailability>);
     }
 }
+
+/**
+ * UpdaterStatus is the process's current in-app updater lifecycle snapshot,
+ * mirrored from emitted updater:* events so a client recovering from a
+ * transport gap can converge without re-checking the release feed.
+ */
+export class UpdaterStatus {
+    "phase": string;
+    "written"?: number;
+    "total"?: number;
+    "errorStage"?: string;
+    "errorMessage"?: string;
+    "restartPhase"?: string;
+    "waitingFor"?: string;
+    "restartError"?: string;
+
+    /** Creates a new UpdaterStatus instance. */
+    constructor($$source: Partial<UpdaterStatus> = {}) {
+        if (!("phase" in $$source)) {
+            this["phase"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new UpdaterStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): UpdaterStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new UpdaterStatus($$parsedSource as Partial<UpdaterStatus>);
+    }
+}

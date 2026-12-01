@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/loopback"
 )
@@ -25,7 +24,7 @@ func (h *Harness) onForgeInvocation(inv forgefake.Invocation) {
 	if h.config.Host == nil {
 		return
 	}
-	h.config.Host.Emit(eventchan.HarnessForge, inv)
+	h.config.Host.Emit(harnessForgeChannel.With(inv))
 }
 
 // HarnessForgeSeed adds repositories, pull or merge requests, comments,

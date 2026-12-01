@@ -122,7 +122,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 	}
 	app.triage.CleanupThread(thread.ID)
 	waitSendsPendingIdle(t, app)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 
 	state, err := app.GetThreadLiveState(thread.ID)
@@ -147,7 +147,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 func TestGetThreadLiveStateSurvivesAnUnreadableTodo(t *testing.T) {
 	t.Parallel()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	app.configureTriageQueueCallbacks()
 	thread := seedLiveStateTodoThread(t, app, "live-todo-corrupt")
 

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/mcpstatus"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
@@ -185,14 +184,15 @@ func (a *Service) finishWorkspaceMCPAuth(
 	if outcome.Success {
 		a.applyWorkspaceMCPAuthToLiveSessions(key)
 	}
-	a.emit(eventchan.MCPOAuthCompleted, map[string]any{
-		"threadId":   "",
-		"provider":   key.provider,
-		"serverName": key.server,
-		"success":    outcome.Success,
-		"timedOut":   outcome.TimedOut,
-		"error":      sanitizeMCPError(outcome.Error),
-	})
+	timedOut := outcome.TimedOut
+	a.emit(OAuthCompletedChannel.With(OAuthCompletedEvent{
+		ThreadID:   "",
+		Provider:   key.provider,
+		ServerName: key.server,
+		Success:    outcome.Success,
+		TimedOut:   &timedOut,
+		Error:      sanitizeMCPError(outcome.Error),
+	}))
 }
 
 // claudeWorkspaceAuthConfig is the process a Claude MCP sign-in runs in.

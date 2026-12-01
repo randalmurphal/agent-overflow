@@ -219,7 +219,8 @@ func (a *App) drainThreadAgentEmits() {
 // its background work, loops, watches or reminders did
 // (noteWorkerWaiting); a running target's or a live worker's title
 // changed, or it did something new.
-func (a *App) tapThreadAgentRows(name eventchan.Channel, data any) {
+func (a *App) tapThreadAgentRows(evt eventchan.Event) {
+	name, data := evt.Name(), evt.Data()
 	// A thread row frame is told by its payload, so this reader names no
 	// thread:updated channel: only the announcer emits on it.
 	if event, ok := data.(triage.ThreadUpdateEvent); ok {
@@ -270,8 +271,8 @@ func (a *App) tapThreadAgentRows(name eventchan.Channel, data any) {
 			a.noteWorkerWaiting(change.ThreadID)
 		}
 	case eventchan.ProviderAsyncQuestionsChanged:
-		if change, ok := data.(map[string]string); ok {
-			a.noteWorkerWaiting(change["threadId"])
+		if change, ok := data.(triage.AsyncQuestionsChangedEvent); ok {
+			a.noteWorkerWaiting(change.ThreadID)
 		}
 	case eventchan.WorkflowItemState:
 		if event, ok := data.(engine.StateEvent); ok && event.ItemID != "" {

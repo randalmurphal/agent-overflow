@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -1120,13 +1119,13 @@ func (r *Router) stashBackgroundTaskTerminal(evt provider.ProviderEvent, meta ba
 		return fmt.Errorf("triage: stash background terminal %s/%s: %w", evt.ThreadID, meta.TaskID, err)
 	}
 
-	r.emit(eventchan.ProviderBackgroundTaskState, BackgroundTaskStateEvent{
+	r.emit(BackgroundTaskStateChannel.With(BackgroundTaskStateEvent{
 		ThreadID:  evt.ThreadID,
 		TaskID:    meta.TaskID,
 		LaunchID:  toolUseID,
 		State:     "exited",
 		UpdatedAt: now,
-	})
+	}))
 	// The state event above is gated on `threads:read` and carries the
 	// local command, so a client whose grants stop short of it learns this
 	// transition only here. Same nudge, same refetch, no command data.
@@ -1547,13 +1546,13 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	r.TakeSubagentProgress(launch.ThreadID, launch.ID)
 
 	if stashWasDrained {
-		r.emit(eventchan.ProviderBackgroundTaskState, BackgroundTaskStateEvent{
+		r.emit(BackgroundTaskStateChannel.With(BackgroundTaskStateEvent{
 			ThreadID:  evt.ThreadID,
 			TaskID:    meta.TaskID,
 			LaunchID:  launch.ID,
 			State:     "drained",
 			UpdatedAt: now,
-		})
+		}))
 	}
 	// Unconditional, unlike the drained event above: the completion sibling
 	// is what drops this launch out of CountLiveRunningBackgroundToolCalls,

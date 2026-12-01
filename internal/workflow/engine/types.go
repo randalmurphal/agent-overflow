@@ -492,7 +492,7 @@ type Runner interface {
 // the engine owner goroutine and must return promptly; it must not call back
 // into Engine synchronously.
 type Emitter interface {
-	Emit(channel eventchan.Channel, payload any)
+	Emit(evt eventchan.Event)
 }
 
 // ResolvedDefinition is one validated workflow plus the two facts only a
@@ -760,6 +760,7 @@ type PhaseEvent struct {
 
 type ErrorEvent struct {
 	ItemID          string `json:"itemId,omitempty"`
+	Output          string `json:"output,omitempty"`
 	Error           string `json:"error"`
 	Spend           *Spend `json:"spend,omitempty"`
 	WallClockMillis int64  `json:"wallClockMillis,omitempty"`

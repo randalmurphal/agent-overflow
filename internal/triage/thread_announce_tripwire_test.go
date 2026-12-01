@@ -37,17 +37,13 @@ const (
 var threadUpdatedNamers = []string{
 	threadFrameEmitter,
 	"internal/eventchan/channels.go",
+	"internal/eventchan/all_gen.go",
 	"internal/transport/event_channels.go",
-	"cmd/ao-harness/channels.go",
 }
 
 // channelForwarders may pass a channel that is not a constant. Each one's
-// channels come from where the name check still sees them, or forging
-// frames is its purpose.
+// purpose is forging or replaying untyped harness frames.
 var channelForwarders = map[string]string{
-	"internal/appupdate/desktop.go":  "updater channels resolved from updaterEventBridge's constants",
-	"internal/appupdate/manager.go":  "updater channels resolved from updaterEventBridge's constants",
-	"internal/appupdate/wsl.go":      "updater channels resolved from updaterEventBridge's constants",
 	"internal/harnessrpc/harness.go": "the harness's frame-forging escape hatch (--harness/--soak only)",
 	"internal/harnessrpc/replay.go":  "the harness's recorded-log replay (--harness/--soak only)",
 }
@@ -235,6 +231,14 @@ func typedThreadFrameViolations(fset *token.FileSet, file *ast.File, info *types
 				report(node, "converts a value to ThreadUpdateEvent")
 			}
 			if _, forwards := channelForwarders[path]; !forwards && !slices.Contains(threadUpdatedNamers, path) {
+				// Reject runtime conversion to Channel / Typed[P] / Signal / EmptySignal
+				// outside eventchan's own typed wrapper methods.
+				if path != "internal/eventchan/typed.go" {
+					if tv, ok := info.Types[node.Fun]; ok && tv.IsType() && len(node.Args) == 1 &&
+						isEventchanTokenType(tv.Type) && info.Types[node.Args[0]].Value == nil {
+						report(node.Args[0], "builds a channel token from a non-constant value")
+					}
+				}
 				for _, arg := range nonConstantChannelArgs(node, info, params) {
 					report(arg, "passes a channel that is not a constant")
 				}
@@ -244,7 +248,7 @@ func typedThreadFrameViolations(fset *token.FileSet, file *ast.File, info *types
 			return true // the name check above judges it
 		}
 		if expr, ok := node.(ast.Expr); ok && path != "internal/eventchan/channels.go" &&
-			!isEventchanThreadUpdated(identUse(info, expr)) {
+			path != threadFrameEmitter && !isEventchanThreadUpdated(identUse(info, expr)) {
 			if tv := info.Types[expr]; tv.Value != nil && tv.Value.Kind() == constant.String &&
 				constant.StringVal(tv.Value) == string(threadUpdatedChannelValue) {
 				report(node, "spells the thread:updated channel")
@@ -341,9 +345,32 @@ func nonConstantChannelArgs(call *ast.CallExpr, info *types.Info, params map[typ
 		if id, ok := ast.Unparen(arg).(*ast.Ident); ok && params[info.Uses[id]] {
 			continue
 		}
+		// Forwarding evt.Name() from an unmutated eventchan.Event parameter
+		// preserves the caller's typed Event invariant: Event values can only
+		// be constructed from a constant Typed/Signal/EmptySignal or Raw(ch),
+		// whose channel argument is checked separately.
+		if isEventNameFromParam(arg, info, params) {
+			continue
+		}
 		found = append(found, arg)
 	}
 	return found
+}
+
+func isEventNameFromParam(expr ast.Expr, info *types.Info, params map[types.Object]bool) bool {
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Name" {
+		return false
+	}
+	recv, ok := ast.Unparen(sel.X).(*ast.Ident)
+	if !ok || !params[info.Uses[recv]] {
+		return false
+	}
+	return isEventchanNamed(info.Types[recv].Type, "Event")
 }
 
 // parameterObjects collects every function and method parameter declared in
@@ -377,8 +404,27 @@ func parameterObjects(file *ast.File, info *types.Info, writes map[*ast.Ident]bo
 }
 
 func isEventchanChannel(typ types.Type) bool {
+	return isEventchanNamed(typ, "Channel")
+}
+
+func isEventchanTokenType(typ types.Type) bool {
 	named, ok := types.Unalias(typ).(*types.Named)
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == eventchanPkgPath && named.Obj().Name() == "Channel"
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != eventchanPkgPath {
+		return false
+	}
+	switch named.Obj().Name() {
+	case "Channel", "Typed", "Signal", "EmptySignal":
+		return true
+	}
+	return false
+}
+
+func isEventchanNamed(typ types.Type, name string) bool {
+	if typ == nil {
+		return false
+	}
+	named, ok := types.Unalias(typ).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == eventchanPkgPath && named.Obj().Name() == name
 }
 
 func isEventchanThreadUpdated(obj types.Object) bool {

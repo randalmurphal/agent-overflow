@@ -56,14 +56,6 @@ export interface GitStatusCtx {
   readonly workspace: WorkspaceRef | null;
 }
 
-// Wire payload shape for "git:status" events. Wails generates no TS type for
-// event payloads, so the shape is declared locally and kept in sync with
-// GitStatusEvent in app_gitwatch.go.
-interface GitStatusEvent {
-  cwd: string;
-  status: GitStatus;
-}
-
 // `${backendId} ${canonical cwd}` → the local keys subscribed through it,
 // each stamped with the source RUN that installed it. One-to-many because
 // two spellings of one directory (a symlinked path and its resolution)
@@ -243,7 +235,7 @@ let gitStatusEventOff: (() => void) | null = null;
 
 function installGitStatusEventListener(): void {
   gitStatusEventOff?.();
-  gitStatusEventOff = wailsEventOn<GitStatusEvent>('git:status', (payload, origin) => {
+  gitStatusEventOff = wailsEventOn('git:status', (payload, origin) => {
     if (!payload?.cwd) return;
     // The frame names a directory; the connection it arrived on names the
     // machine. Neither is enough alone.

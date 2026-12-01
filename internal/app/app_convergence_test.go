@@ -281,6 +281,63 @@ func TestUpdateNewThreadDefaultsAnnouncesTheSeed(t *testing.T) {
 	if frame.Defaults != defaults {
 		t.Errorf("frame defaults = %+v, want the RPC's %+v", frame.Defaults, defaults)
 	}
+	if frame.Revision == 0 {
+		t.Error("frame revision = 0, want > 0")
+	}
+
+	// GetProjectNewThreadDefaults returns the updated project's snapshot and
+	// nil for an unrelated project that has not had a defaults write.
+	otherRepo := initMainGitRepo(t)
+	otherProject, err := app.ensureProjectForWorkspace(otherRepo)
+	if err != nil {
+		t.Fatalf("ensureProjectForWorkspace(other) error = %v", err)
+	}
+	got, err := app.GetProjectNewThreadDefaults(project.ID)
+	if err != nil {
+		t.Fatalf("GetProjectNewThreadDefaults(updated) error = %v", err)
+	}
+	if got == nil || *got != frame {
+		t.Fatalf("GetProjectNewThreadDefaults(updated) = %+v, want %+v", got, frame)
+	}
+	untouched, err := app.GetProjectNewThreadDefaults(otherProject.ID)
+	if err != nil {
+		t.Fatalf("GetProjectNewThreadDefaults(untouched) error = %v", err)
+	}
+	if untouched != nil {
+		t.Fatalf("GetProjectNewThreadDefaults(untouched) = %+v, want nil", untouched)
+	}
+
+	// A second write advances the monotonic revision, and GetThreadDefaults on
+	// an untouched project carries that process-wide baseline so historical
+	// snapshots on other projects cannot overwrite a fresh draft.
+	if _, err := app.UpdateNewThreadDefaults(context.Background(), NewThreadDefaultsUpdate{
+		ProjectID: otherProject.ID,
+		Provider:  "codex",
+		Model:     "gpt-5.4",
+	}); err != nil {
+		t.Fatalf("second UpdateNewThreadDefaults() error = %v", err)
+	}
+	got2, err := app.GetProjectNewThreadDefaults(otherProject.ID)
+	if err != nil || got2 == nil || got2.Revision <= frame.Revision {
+		t.Fatalf("second GetProjectNewThreadDefaults = (%+v, %v), want revision > %d", got2, err, frame.Revision)
+	}
+	freshDefaults, err := app.GetThreadDefaults(CreateThreadOptions{ProjectID: project.ID, Mode: "chat"})
+	if err != nil {
+		t.Fatalf("GetThreadDefaults(project) error = %v", err)
+	}
+	if freshDefaults.DefaultsRevision != got2.Revision {
+		t.Fatalf("GetThreadDefaults.DefaultsRevision = %d, want %d (> historical project rev %d)",
+			freshDefaults.DefaultsRevision, got2.Revision, frame.Revision)
+	}
+
+	// Deleting the project clears its cached defaults snapshot.
+	if _, err := app.DeleteProject(project.ID); err != nil {
+		t.Fatalf("DeleteProject() error = %v", err)
+	}
+	cleared, err := app.GetProjectNewThreadDefaults(project.ID)
+	if err != nil || cleared != nil {
+		t.Fatalf("GetProjectNewThreadDefaults(deleted) = (%+v, %v), want (nil, nil)", cleared, err)
+	}
 }
 
 // A removal or a rename of an attached machine told nobody, so a second page

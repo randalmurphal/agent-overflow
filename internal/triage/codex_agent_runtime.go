@@ -6,7 +6,6 @@ import (
 	"sort"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -44,7 +43,7 @@ func (r *Router) setCodexAgentRuntime(current store.Item, sessionToken string) e
 	progress := r.state(current.ThreadID).subagentProgress[current.ID]
 	r.mu.Unlock()
 	projected := itemwire.ProjectItems([]store.Item{current}, true)[0]
-	r.emit(eventchan.ProviderSubagentProgress, SubagentProgressEvent{ThreadID: current.ThreadID, ItemID: current.ID, ParentID: current.ParentID, Progress: progress, UpdatedAt: current.UpdatedAt, CodexAgent: &projected})
+	r.emit(SubagentProgressChannel.With(SubagentProgressEvent{ThreadID: current.ThreadID, ItemID: current.ID, ParentID: current.ParentID, Progress: progress, UpdatedAt: current.UpdatedAt, CodexAgent: &projected}))
 	return nil
 }
 

@@ -513,7 +513,7 @@ func TestAFailedStopRowWriteLeavesTheTurnUnstopped(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	router := NewRouter(st, func(eventchan.Channel, any) {})
+	router := NewRouter(st, func(eventchan.Event) {})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 1)

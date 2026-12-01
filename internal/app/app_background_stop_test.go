@@ -53,12 +53,12 @@ done
 
 func newClaudeStopFixture(t *testing.T, refused string) (*agentKillFixture, string) {
 	t.Helper()
-	return newClaudeStopFixtureEmitting(t, refused, func(eventchan.Channel, any) {})
+	return newClaudeStopFixtureEmitting(t, refused, func(eventchan.Event) {})
 }
 
 // newClaudeStopFixtureEmitting is newClaudeStopFixture with the router's
 // emissions going to emit.
-func newClaudeStopFixtureEmitting(t *testing.T, refused string, emit func(eventchan.Channel, any)) (*agentKillFixture, string) {
+func newClaudeStopFixtureEmitting(t *testing.T, refused string, emit func(eventchan.Event)) (*agentKillFixture, string) {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
 	app.triage = triage.NewRouter(app.store, emit)
@@ -264,13 +264,13 @@ type trayFrameRecorder struct {
 	frames []triage.BackgroundTrayEvent
 }
 
-func (r *trayFrameRecorder) emit(name eventchan.Channel, data any) {
-	if name != eventchan.ProviderBackgroundTray {
+func (r *trayFrameRecorder) emit(evt eventchan.Event) {
+	if evt.Name() != eventchan.ProviderBackgroundTray {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.frames = append(r.frames, data.(triage.BackgroundTrayEvent))
+	r.frames = append(r.frames, evt.Data().(triage.BackgroundTrayEvent))
 }
 
 func (r *trayFrameRecorder) reset() {

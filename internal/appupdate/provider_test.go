@@ -683,11 +683,11 @@ func recordUpdaterErrors(a *Service) (records func() []updaterErrorRecord, arriv
 	var mu sync.Mutex
 	var got []updaterErrorRecord
 	signal := make(chan struct{}, 16)
-	a.deps.Emit = func(name eventchan.Channel, data any) {
-		if name != updaterErrorChannel {
+	a.deps.Emit = func(evt eventchan.Event) {
+		if evt.Name() != ErrorChannel.Channel() {
 			return
 		}
-		info, _ := data.(updater.ErrorInfo)
+		info, _ := evt.Data().(updater.ErrorInfo)
 		busy := true
 		if a.updater.mu.TryLock() {
 			busy = a.updater.busy

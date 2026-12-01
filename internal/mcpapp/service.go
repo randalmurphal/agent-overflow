@@ -61,7 +61,7 @@ type Deps struct {
 	// transcript sweep (claude.Config.Retention).
 	ClaudeRetention      func(workDir string) claude.Retention
 	ReadClaudeCredential func() ([]byte, error)
-	Emit                 func(eventchan.Channel, any)
+	Emit                 func(eventchan.Event)
 	EmitThreadError      func(threadID, message string)
 	EmitWireError        func(threadID, message string)
 	Store                *store.Store
@@ -121,9 +121,9 @@ func (a *Service) lifeCtx() context.Context {
 	return context.Background()
 }
 
-func (a *Service) emit(channel eventchan.Channel, data any) {
+func (a *Service) emit(evt eventchan.Event) {
 	if a != nil && a.deps.Emit != nil {
-		a.deps.Emit(channel, data)
+		a.deps.Emit(evt)
 	}
 }
 
@@ -236,7 +236,7 @@ func (b *appMCPStatusBus) Emit(s mcpstatus.ServerStatus) {
 	if b.app == nil {
 		return
 	}
-	b.app.emit(eventchan.MCPStatus, s)
+	b.app.emit(StatusChannel.With(s))
 }
 
 // claudeConfig returns the lazy-init Claude config-file adapter bound

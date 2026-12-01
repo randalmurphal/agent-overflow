@@ -92,7 +92,8 @@ func (a *App) routeWorkerPrompt(threadID string) *provider.PromptRoute {
 // moves a thread away. Such a frame also routes the thread's open prompts
 // again (routeWorkerPromptsAgain), and a turn's start puts to the thread
 // the prompts parked for it (redeliverParkedPrompts).
-func (a *App) tapWorkerPrompt(name eventchan.Channel, data any) {
+func (a *App) tapWorkerPrompt(evt eventchan.Event) {
+	name, data := evt.Name(), evt.Data()
 	if event, ok := data.(triage.ThreadUpdateEvent); ok {
 		if event.Action != triage.ThreadActionPatch {
 			id := event.ID
@@ -120,8 +121,8 @@ func (a *App) tapWorkerPrompt(name eventchan.Channel, data any) {
 		}
 		return
 	case eventchan.ProviderAsyncQuestionsChanged:
-		if event, ok := data.(map[string]string); ok {
-			a.syncAsyncQuestionPrompts(event["threadId"])
+		if event, ok := data.(triage.AsyncQuestionsChangedEvent); ok {
+			a.syncAsyncQuestionPrompts(event.ThreadID)
 		}
 		return
 	case eventchan.UserMessageReverted:

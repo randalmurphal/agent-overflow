@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
@@ -90,9 +89,9 @@ func (a *App) applyAgyProposedPlanMode(threadID, sessionToken string) {
 			"Antigravity proposed a plan, but the thread mode could not be updated to plan: %v", err))
 		return
 	}
-	a.emitEvent(eventchan.ThreadModeChanged, ThreadModeChangedEvent{
+	a.emitEvent(threadModeChangedChannel.With(ThreadModeChangedEvent{
 		ThreadID: threadID, Mode: update.Mode, NeedsReconnect: false,
-	})
+	}))
 	a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, threadID)
 }
 
@@ -198,9 +197,9 @@ func (a *App) applyAgyPermissionMode(threadID, sessionToken string) {
 		}
 		opts.Mode = nextIM
 		a.sessionManager().updateLaunchOpts(threadID, sessionToken, opts)
-		a.emitEvent(eventchan.ThreadModeChanged, ThreadModeChangedEvent{
+		a.emitEvent(threadModeChangedChannel.With(ThreadModeChangedEvent{
 			ThreadID: threadID, Mode: update.Mode, NeedsReconnect: false,
-		})
+		}))
 		a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, threadID)
 	}
 }
