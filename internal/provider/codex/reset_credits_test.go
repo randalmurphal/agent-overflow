@@ -343,3 +343,37 @@ func TestSpendResetSendsNothingWhenTheAdmissionRunsPastTheCutoff(t *testing.T) {
 		t.Fatal("the consume was sent after the cutoff")
 	}
 }
+
+// A JSON-RPC error on account/read before the consume fails SpendReset without
+// invoking BeforeConsume or sending consume.
+func TestSpendResetFailsWhenAccountReadErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "transcript.jsonl")
+	binary := filepath.Join(dir, "mock-codex-account-err")
+	mockexec.Write(t, binary, "#!/bin/bash\n"+
+		`log="`+transcript+`"`+"\n"+
+		"while IFS= read -r line; do\n"+
+		"  printf '%s\\n' \"$line\" >> \"$log\"\n"+
+		"  case \"$line\" in\n"+
+		`    *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}' ;;`+"\n"+
+		`    *'"method":"account/read"'*) printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"workspace routing discovery failed"}}' ;;`+"\n"+
+		"  esac\n"+
+		"done\n")
+	cfg := spendConfig(binary, "key-7", "c")
+	admitted := false
+	cfg.BeforeConsume = func(provider.AccountInfo) (ResetSpend, error) {
+		admitted = true
+		return ResetSpend{IdempotencyKey: "key-7", CreditID: "c"}, nil
+	}
+	outcome, _, err := SpendReset(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "workspace routing discovery failed") || outcome != "" {
+		t.Fatalf("SpendReset = %q, %v; want account/read RPC error", outcome, err)
+	}
+	if admitted {
+		t.Fatal("BeforeConsume was called after an account/read RPC error")
+	}
+	if consumeSent(t, transcript) {
+		t.Fatal("consume was sent after an account/read RPC error")
+	}
+}

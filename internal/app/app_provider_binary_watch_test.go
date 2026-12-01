@@ -248,14 +248,16 @@ func TestProviderBinaryUpgradeDropsLearnedClaudeModels(t *testing.T) {
 }
 
 // writeCodexProbeMockAt writes a `codex app-server` stand-in that answers the
-// zero-token probe: drain the four request lines, then answer the id=2
-// account/rateLimits/read. `noise` changes the file's bytes so a rewrite is
-// a new stat identity.
+// zero-token probe: drain the four request lines, then answer id=3
+// account/read and id=2 account/rateLimits/read. `noise` changes the file's
+// bytes so a rewrite is a new stat identity.
 func writeCodexProbeMockAt(t *testing.T, path, noise string) {
 	t.Helper()
+	account := `{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}`
 	response := `{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{},"secondary":{}}}}`
 	writeProviderBinaryFile(t, path,
 		"# "+noise+"\nread -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
+			"printf '%s\\n' '"+account+"'\n"+
 			"printf '%s\\n' '"+response+"'\nexit 0")
 }
 

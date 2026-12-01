@@ -42,7 +42,7 @@ type ProbeConfig struct {
 	// inherited cwd is not an acceptable default here.
 	WorkDir string
 	Env     provider.EnvInput
-	Timeout time.Duration // default: 20s, mirroring the Claude probe.
+	Timeout time.Duration // default: 25s, matching the Claude probe.
 
 	// OnSnapshot, when non-nil, fires once with the rate-limit snapshot
 	// extracted from the same `account/rateLimits/read` response that
@@ -78,22 +78,17 @@ type ProbeConfig struct {
 }
 
 const (
-	// defaultProbeTimeout shares the Claude probe's rationale — a cold
-	// app-server start can take double-digit seconds on a slow host, and a
-	// timed-out probe fails the operation that needed it, so tight is worse
-	// than slow. The value is deliberately not slaved to Claude's: Claude's
-	// larger deadline covers external-credential backends whose SDK runs a
-	// credential-refresh hook before it can answer initialize, and no
-	// equivalent pre-handshake exchange has been observed on the Codex
-	// app-server. Raise this when one is.
-	defaultProbeTimeout = 20 * time.Second
+	// defaultProbeTimeout covers a cold app-server start plus Codex's remote
+	// workspace-routing discovery during account/read (15s internal bound) and
+	// account/rateLimits/read.
+	defaultProbeTimeout = 25 * time.Second
 
 	// ResetSettleTimeout bounds a spend from the consume's write to its end:
 	// the app-server's own 10 s bound on the backend call, then the
 	// rate-limit read after it.
 	ResetSettleTimeout = 20 * time.Second
 
-	// DefaultProbeTTL — process-global cache lifetime for a successful
+	// DefaultProbeTTL is the process-global cache lifetime for a successful
 	// probe result. Matches the Claude probe so both providers share
 	// the same staleness window.
 	DefaultProbeTTL = 5 * time.Minute
@@ -102,7 +97,6 @@ const (
 	probeRateLimitsID = 2
 	probeAccountID    = 3
 	probeConsumeID    = 4
-	accountReadGrace  = 150 * time.Millisecond
 )
 
 // ProbeAccount runs the JSON-RPC handshake against `codex app-server`
@@ -265,10 +259,10 @@ func runAccountProbe(ctx context.Context, cfg ProbeConfig, spend bool) (_ provid
 		}
 	}
 
-	// 4) account/read request, unless a spend already read it. We do not
-	// wait for it independently: the rate-limit response remains the
-	// completion boundary so older/fake app-servers that do not implement
-	// account/read still probe cleanly.
+	// 4) account/read request, unless a spend already read it. Both
+	// account/read and account/rateLimits/read are pipelined and awaited
+	// under probeCtx; account/read performs remote workspace-routing
+	// discovery in current Codex releases and must not be cut short.
 	if confirmed == nil {
 		if err := writeAccountRead(proc); err != nil {
 			return provider.AccountInfo{}, outcome, err
@@ -307,8 +301,9 @@ func writeAccountRead(proc *provider.Process) error {
 	return nil
 }
 
-// awaitAccountResponse reads up to the account/read answer. An answer that
-// names no login reads as a zero identity, for the caller to refuse.
+// awaitAccountResponse reads up to the account/read answer. A JSON-RPC error
+// or undecodable payload fails the probe; only an explicit identity-less
+// result (such as apiKey or null email) returns a blank email with nil error.
 func awaitAccountResponse(ctx context.Context, lines <-chan readResult) (provider.AccountInfo, error) {
 	for {
 		select {
@@ -318,7 +313,11 @@ func awaitAccountResponse(ctx context.Context, lines <-chan readResult) (provide
 			if r.err != nil {
 				return provider.AccountInfo{}, fmt.Errorf("codex: probe: app-server ended before the account/read answer: %w", r.err)
 			}
-			if info, matched := tryParseAccountResponse(r.line); matched {
+			info, matched, err := tryParseAccountResponse(r.line)
+			if err != nil {
+				return provider.AccountInfo{}, err
+			}
+			if matched {
 				return info, nil
 			}
 		}
@@ -397,19 +396,15 @@ func awaitConsumeResponse(ctx context.Context, lines <-chan readResult) (string,
 	}
 }
 
-// readRateLimitsResponse reads stdout, ignores any frames whose id
-// doesn't match the rateLimits request, and returns the parsed
-// account info from the first matching response. Errors on
-// JSON-RPC error replies, EOF, ctx cancellation; an error still returns
-// the account/read answer when one arrived, so the caller knows whose
-// credential the app-server ran.
+// readRateLimitsResponse reads stdout until both account/read (when account is
+// nil) and account/rateLimits/read have answered. Errors on JSON-RPC error
+// replies, undecodable responses, EOF before both answers arrive, or ctx
+// cancellation; an error still returns the account/read answer when one
+// arrived, so the caller knows whose credential the app-server ran.
 //
 // onSnapshot, when non-nil, fires once with the rate-limit snapshot
-// extracted from the same response, and onResetCredits with its earned-reset
-// summary. Once rate limits arrive, the probe gives
-// account/read a short grace period to arrive out of order so saved-account
-// deduplication gets the email without making older app-servers a hard
-// dependency.
+// extracted from the rate-limits response, and onResetCredits with its
+// earned-reset summary, only once both answers succeed.
 func readRateLimitsResponse(
 	ctx context.Context,
 	ch <-chan readResult,
@@ -426,13 +421,6 @@ func readRateLimitsResponse(
 	if accountReady {
 		accountInfo = *account
 	}
-	var graceTimer *time.Timer
-	var grace <-chan time.Time
-	defer func() {
-		if graceTimer != nil {
-			graceTimer.Stop()
-		}
-	}()
 	finish := func() (provider.AccountInfo, error) {
 		if onSnapshot != nil {
 			if snap, ok := buildRateLimitsSnapshot(rateLimitRaw, time.Now().UnixMilli()); ok {
@@ -459,15 +447,16 @@ func readRateLimitsResponse(
 	for {
 		select {
 		case <-ctx.Done():
+			if rateLimitsReady {
+				return accountInfo, fmt.Errorf("codex: probe: no account/read answer: %w", ctx.Err())
+			}
 			return accountInfo, fmt.Errorf("codex: probe: %w", ctx.Err())
-		case <-grace:
-			return finish()
 		case r := <-ch:
 			if r.err != nil {
-				if rateLimitsReady {
-					return finish()
-				}
 				if errors.Is(r.err, io.EOF) {
+					if rateLimitsReady {
+						return accountInfo, fmt.Errorf("codex: probe: app-server exited before emitting account/read response")
+					}
 					return accountInfo, fmt.Errorf("codex: probe: app-server exited before emitting rateLimits response")
 				}
 				return accountInfo, fmt.Errorf("codex: probe read: %w", r.err)
@@ -475,13 +464,19 @@ func readRateLimitsResponse(
 			if len(r.line) == 0 {
 				continue
 			}
-			if info, matched := tryParseAccountResponse(r.line); matched {
-				accountInfo = info
-				accountReady = true
-				if rateLimitsReady {
-					return finish()
+			if !accountReady {
+				info, matched, err := tryParseAccountResponse(r.line)
+				if err != nil {
+					return provider.AccountInfo{}, err
 				}
-				continue
+				if matched {
+					accountInfo = info
+					accountReady = true
+					if rateLimitsReady {
+						return finish()
+					}
+					continue
+				}
 			}
 			info, raw, matched, err := tryParseRateLimitsResponse(r.line)
 			if err != nil {
@@ -496,34 +491,43 @@ func readRateLimitsResponse(
 			if accountReady {
 				return finish()
 			}
-			graceTimer = time.NewTimer(accountReadGrace)
-			grace = graceTimer.C
 		}
 	}
 }
 
-func tryParseAccountResponse(line []byte) (provider.AccountInfo, bool) {
+func tryParseAccountResponse(line []byte) (provider.AccountInfo, bool, error) {
 	var envelope struct {
 		ID     *json.Number    `json:"id,omitempty"`
 		Result json.RawMessage `json:"result,omitempty"`
+		Error  *rpcError       `json:"error,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
 	if err := dec.Decode(&envelope); err != nil || envelope.ID == nil {
-		return provider.AccountInfo{}, false
+		return provider.AccountInfo{}, false, nil
 	}
 	id, err := envelope.ID.Int64()
 	if err != nil || id != probeAccountID {
-		return provider.AccountInfo{}, false
+		return provider.AccountInfo{}, false, nil
+	}
+	if envelope.Error != nil {
+		return provider.AccountInfo{}, true, fmt.Errorf(
+			"codex: probe account/read error %d: %s",
+			envelope.Error.Code,
+			envelope.Error.Message,
+		)
 	}
 	info, err := decodeAccountInfo(envelope.Result)
 	if err != nil {
-		return provider.AccountInfo{APIProvider: "openai"}, true
+		return provider.AccountInfo{}, true, fmt.Errorf(
+			"codex: probe account/read response: %w",
+			err,
+		)
 	}
 	if info.APIProvider == "" {
 		info.APIProvider = "openai"
 	}
-	return info, true
+	return info, true, nil
 }
 
 // tryParseRateLimitsResponse classifies one NDJSON frame.
