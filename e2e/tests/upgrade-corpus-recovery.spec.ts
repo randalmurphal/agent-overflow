@@ -822,6 +822,11 @@ test('the release upgrade check tells a dead process\'s recovered rows from alte
 // the request; the fingerprint must classify that settlement over the store
 // the migrations left, not fail on the snapshot's older schema.
 const BEFORE_WAKE_CARRIER = 148;
+// The tables the migrations after it drop. The spec names them itself: the
+// configured list loses a migration's entries once a release's corpus has
+// crossed it.
+const DROPPED_SINCE_WAKE_CARRIER: MigrationException[] = ['automation_cursors', 'automations', 'channel_messages', 'channels', 'discussion_definitions']
+  .map((table) => ({ version: 154, table, dropped: true, reason: 'v154 removes discussions and the workflow scheduler' }));
 
 test('the release upgrade check classifies a boot recovery on a snapshot older than the rules', async () => {
   test.setTimeout(3 * 60_000);
@@ -847,7 +852,7 @@ test('the release upgrade check classifies a boot recovery on a snapshot older t
     const snapshotDB = path.join(rig.dataRoot, 'agent-overflow', 'runtime', 'app-update', 'snapshot', 'agent-overflow.db');
     const [{ schema }] = await dbQuery<{ schema: number }>(rig.dbPath, 'SELECT MAX(version) AS schema FROM migration_versions');
     const result = await fingerprint(rig.dbPath, snapshotDB, BEFORE_WAKE_CARRIER, schema,
-      () => migrateAlone(snapshotDB, path.join(root, 'migrated-alone')));
+      () => migrateAlone(snapshotDB, path.join(root, 'migrated-alone')), DROPPED_SINCE_WAKE_CARRIER);
     expect(result.failures).toEqual([]);
     expect(Object.fromEntries(result.recovery.map((entry) => [entry.rule, entry.rows]))).toMatchObject({ 'open-local-requests': 1 });
     expect(await dbQuery(rig.dbPath, `SELECT state FROM thread_requests WHERE token = 'req-old'`)).toEqual([{ state: 'interrupted' }]);

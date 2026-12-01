@@ -40,9 +40,15 @@ export interface LaunchOptions {
    * launch omits it and that release scans as it always did.
    */
   savedRelease?: boolean;
-  /** ao-mockprovider path. Default: $AO_MOCKPROVIDER, else next to the binary. */
+  /**
+   * ao-mockprovider path. Default: $AO_MOCKPROVIDER, else <repo>/bin's for
+   * this build's backend, else next to `binary`.
+   */
   mockProvider?: string;
-  /** ao-mockforge path. Default: $AO_MOCKFORGE, else next to the binary. */
+  /**
+   * ao-mockforge path. Default: $AO_MOCKFORGE, else <repo>/bin's for this
+   * build's backend, else next to `binary` when one is there.
+   */
   mockForge?: string;
   /** Data root. Default: a fresh temp dir, removed on close(). */
   dataDir?: string;

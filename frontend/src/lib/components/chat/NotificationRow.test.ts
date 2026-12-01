@@ -3,6 +3,10 @@ import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { fireEvent, render } from '@testing-library/svelte';
 import NotificationRow from './NotificationRow.svelte';
+// NotificationRow imports the time draft card lazily. Loaded with the file,
+// the case waits for the mount rather than for a first import transforming
+// the card's component graph, which is load-dependent.
+import '../issues/TimeDraftCard.svelte';
 import MessageTimeline from './MessageTimeline.svelte';
 import type { Item } from '../../types/models';
 import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } from '../../../test/helpers/chat';

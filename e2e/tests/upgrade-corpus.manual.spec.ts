@@ -79,7 +79,7 @@ import {
   type Cadence,
   type HeadlessBackend,
 } from './update-launcher-helpers.js';
-import { buildVersion, prepareRig, timed } from './upgrade-corpus-tools.js';
+import { buildVersion, dbQuery, prepareRig, settleProviders, timed } from './upgrade-corpus-tools.js';
 import { topUp } from './upgrade-corpus-topup.js';
 
 const previousBinary = process.env.AO_RELEASE_UPGRADE_PREVIOUS_BIN;
@@ -109,6 +109,8 @@ interface Report {
     visibleThreadRows: number;
     largestThread: { title: string; items: number; firstRowMs: number };
     consoleErrors: string[];
+    /** Paired computers of the corpus whose first failed connection the page reported. */
+    unreachableComputers?: number;
   };
   /** The store status right after the candidate boot, before any client read. */
   deferredAtBoot: StoreStatus;
@@ -223,6 +225,8 @@ test('the candidate migrates a large previous-release database and boots on it',
     const updateID = newUpdateID();
     // The census after the trial, and what the later boots' sweeps select,
     // which the census and the reads allow.
+    // The launcher-style boots below find the corpus's transcripts and no provider to run.
+    await settleProviders(rig);
     let postTrial = before;
     let swept: SweepBaseline = { threads: {}, rows: [] };
     const gateBoot = async (name: 'gatedBoot' | 'readyBoot') => {
@@ -318,7 +322,16 @@ test('the candidate migrates a large previous-release database and boots on it',
     const reads = await timed(() => readCatalog(candidate!, swept));
     durations.readsMs = reads.ms;
     report.reads = reads.value;
-    expect(reads.value).toEqual(expectedCatalog(postTrial, swept));
+    const expectedReads = expectedCatalog(postTrial, swept);
+    if (reads.value.archived !== expectedReads.archived) {
+      // The counts alone do not say which thread: name the archived threads
+      // by their last write, newest first, so the one a boot archived leads.
+      const rows = await dbQuery<{ id: string; title: string; mode: string; updated_at: number }>(rig.dbPath,
+        `SELECT id, title, mode, updated_at FROM threads WHERE archived = 1 ORDER BY updated_at DESC LIMIT 12`);
+      throw new Error(`the candidate lists ${reads.value.archived} archived threads and the census after the trial counted ${expectedReads.archived}; ` +
+        `archived threads by last write: ${rows.map((row) => `${row.id} (${row.mode}, ${new Date(row.updated_at).toISOString()}${corpusRoot ? '' : `, ${row.title}`})`).join('; ')}`);
+    }
+    expect(reads.value).toEqual(expectedReads);
 
     // 6. The page: every project in the sidebar, rows, the largest thread.
     // Uncaught page errors are caught at the page as well as from the
@@ -354,7 +367,18 @@ test('the candidate migrates a large previous-release database and boots on it',
     report.deferred = deferred.value;
     const info = await candidate.rpc<{ frontendErrorsPath: string }>('HarnessInfo');
     const frontendErrors = (await readFile(info.frontendErrorsPath, 'utf8').catch(() => '')).split('\n').filter(Boolean);
-    expect(frontendErrors, 'the page recorded frontend errors').toEqual([]);
+    // A corpus carries the computers earlier top-ups paired, and none of them
+    // exists on the checking machine. The page reports the first failed
+    // connection of each one's outage (wsClient's recordPreSocketFailure),
+    // naming it; the home backend's failure names `home` and is never excused.
+    const paired = new Set((await candidate.rpc<Array<{ id: string }>>('ListBackends')).map((backend) => backend.id));
+    const unreachableComputer = (line: string): boolean => {
+      const entry = JSON.parse(line) as { kind?: string; message?: string; stack?: string };
+      const backend = /^backend=(\S+) /.exec(entry.stack ?? '')?.[1];
+      return entry.kind === 'diagnostic' && entry.message === 'transport: connection preparation failed' && backend !== undefined && paired.has(backend);
+    };
+    report.ui.unreachableComputers = frontendErrors.filter(unreachableComputer).length;
+    expect(frontendErrors.filter((line) => !unreachableComputer(line)), 'the page recorded frontend errors').toEqual([]);
     expect(pageErrors, 'the page threw an uncaught error').toEqual([]);
     await page.close();
     const stop = await timed(() => candidate!.stop());

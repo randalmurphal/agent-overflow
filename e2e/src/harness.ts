@@ -112,8 +112,12 @@ function dataRootParent(): string {
  */
 export async function launchHarness(opts: LaunchOptions = {}): Promise<HarnessApp> {
   const binary = opts.binary ?? productBinary('agent-overflow');
-  const mockProvider = opts.mockProvider ?? process.env.AO_MOCKPROVIDER;
-  const mockForge = opts.mockForge ?? process.env.AO_MOCKFORGE;
+  // This build's backend runs this build's mock tools wherever it is: the
+  // release workflow's AO_HARNESS_BIN sits in a directory without them. A
+  // binary the caller names keeps the tools beside it unless told otherwise.
+  const ownBuild = opts.binary === undefined;
+  const mockProvider = opts.mockProvider ?? process.env.AO_MOCKPROVIDER ?? (ownBuild ? productBinary('ao-mockprovider') : undefined);
+  const mockForge = opts.mockForge ?? process.env.AO_MOCKFORGE ?? (ownBuild ? productBinary('ao-mockforge') : undefined);
   const ownsDataDir = !opts.dataDir;
 
   if (process.env.AO_E2E_CONTAINED !== '1' && process.env.AO_E2E_FUNCTIONAL_MANAGED !== '1') {

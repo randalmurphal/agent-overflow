@@ -39,41 +39,7 @@ export interface MigrationException {
   reason: string;
 }
 
-export const migrationExceptions: MigrationException[] = [
-  { version: 154, table: 'channels', dropped: true, reason: 'v154 removes discussions and their channels' },
-  { version: 154, table: 'channel_messages', dropped: true, reason: 'v154 removes discussions and their channel messages' },
-  { version: 154, table: 'discussion_definitions', dropped: true, reason: 'v154 removes discussion definitions' },
-  { version: 154, table: 'threads', columns: ['mode'], reason: 'v154 turns a former discussion thread into a chat thread' },
-  { version: 154, table: 'scratch_threads', columns: ['return_mode'], reason: 'v154 returns a side chat opened from a discussion to chat mode' },
-  { version: 154, table: 'chat_bar_favorites', rowsMayShrink: true, reason: 'v154 keeps only model favorites; discussion favorites are removed' },
-  { version: 154, table: 'automations', dropped: true, reason: 'v154 removes the workflow scheduler and drops its automations' },
-  { version: 154, table: 'automation_cursors', dropped: true, reason: "v154 drops the scheduler's per-source cursors with its automations" },
-  { version: 154, table: 'work_items', columns: ['source', 'source_ref'], reason: 'v154 rewrites a run an automation started as a manual run with an empty source_ref, which named a dropped automation' },
-  { version: 154, table: 'remote_watches', rowsMayShrink: true, reason: 'v154 rebuilds remote_watches to cascade from its thread and deletes the watches whose thread is already gone' },
-  { version: 158, table: 'thread_requests', columns: ['next_check'], reason: 'v158 makes the acknowledgement it owes again for an answer from a paired computer due at once' },
-  { version: 165, table: 'tracker_cache_issue_details', dropped: true, reason: 'v165 drops the documents of opened tracker issues; each ticket body is read again into tracker_cache_issue_bodies at its next opening' },  // v167 empties the tracker mirror as a restore leaves it: its cards gain a title column their blob no longer carries, and every card is read again whole.
-  { version: 167, table: 'tracker_cache_board_column_statuses', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_board_columns', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_board_issues', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_board_unexplained', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_boards', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_changes', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_issue_bodies', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_issue_sprints', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_issues', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_open_tickets', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_roots', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_sprints', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_statuses', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_sync', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_users', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_worklog_days', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 167, table: 'tracker_cache_worklogs', rowsMayShrink: true, reason: 'v167 empties the tracker mirror, a cache every connection reads again' },
-  { version: 168, table: 'tracker_cache_worklog_days', rowsMayShrink: true, reason: 'v168 deletes logged time read before it, since nothing records which time source read it; a refresh reads it again' },
-  { version: 168, table: 'tracker_cache_worklogs', rowsMayShrink: true, reason: 'v168 deletes logged time read before it, since nothing records which time source read it; a refresh reads it again' },
-  { version: 169, table: 'tracker_cache_worklog_days', rowsMayShrink: true, reason: 'v169 deletes logged time read before it, which holds no ticket names; a refresh reads it again' },
-  { version: 169, table: 'tracker_cache_worklogs', rowsMayShrink: true, reason: 'v169 deletes logged time read before it, which holds no ticket names; a refresh reads it again' },
-];
+export const migrationExceptions: MigrationException[] = [];
 
 /**
  * Tables the old-row comparison skips, with the reason. Row counts are

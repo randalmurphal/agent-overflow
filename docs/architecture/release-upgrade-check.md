@@ -14,6 +14,10 @@ Playwright config; the corpus generator, census, top-up, coverage and
 archive modules are the `e2e/tests/upgrade-corpus-*.ts` beside it, and the
 launcher's side of the update (sandbox, update commands, gated boot) is
 `e2e/tests/update-launcher-helpers.ts`, shared with `update-trial.spec.ts`.
+Before those boots the check links the corpus's Claude transcripts into the
+sandbox's home and names provider binaries that do not exist
+(`settleProviders`), so a loop or watch that came due finds its session's
+transcript and starts no provider.
 `scripts/release-upgrade-check.sh`
 resolves and downloads the previous release and starts the suite through
 `bin/ao-harness-e2e`, so every process runs inside the harness memory
@@ -171,9 +175,12 @@ made it: never commit it, attach it to a run, or publish it.
    selects (below).
 6. A real browser page shows every project, shows thread rows, and opens the
    largest thread through the sidebar search until its first timeline row
-   paints. No uncaught page error, and the frontend error log stays empty;
-   `console.error` lines are reported, not asserted, because a real
-   database's project paths do not exist on the checking machine.
+   paints. No uncaught page error, and the frontend error log stays empty
+   but for the first failed connection to each computer the corpus has
+   paired, none of which exists on the checking machine (the report counts
+   them in `ui.unreachableComputers`); `console.error` lines are reported,
+   not asserted, because a real database's project paths do not exist on
+   the checking machine.
 7. The deferred migration phases, which start once a client has read the
    catalog, finish without a recorded failure.
 8. The census is taken after the trial and again after the candidate
