@@ -14,6 +14,10 @@ Playwright config; the corpus generator, census, top-up, coverage and
 archive modules are the `e2e/tests/upgrade-corpus-*.ts` beside it, and the
 launcher's side of the update (sandbox, update commands, gated boot) is
 `e2e/tests/update-launcher-helpers.ts`, shared with `update-trial.spec.ts`.
+Before those boots the check links the corpus's Claude transcripts into the
+sandbox's home and names provider binaries that do not exist
+(`settleProviders`), so a loop or watch that came due finds its session's
+transcript and starts no provider.
 `scripts/release-upgrade-check.sh`
 resolves and downloads the previous release and starts the suite through
 `bin/ao-harness-e2e`, so every process runs inside the harness memory

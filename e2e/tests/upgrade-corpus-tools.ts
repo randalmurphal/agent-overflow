@@ -2,7 +2,7 @@
 // sandbox at its fixed root, the stamped version, and a read-only query of
 // a database through `ao-harness db`. The harness tools themselves are
 // productBinary's (src/product-process.ts).
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { execProduct, productBinary } from '../src/product-process.js';
 import { buildSandbox, type Sandbox } from './update-launcher-helpers.js';
@@ -21,6 +21,39 @@ export async function prepareRig(parent: string | undefined): Promise<Sandbox> {
   await rm(root, { recursive: true, force: true });
   await mkdir(root, { recursive: true });
   return buildSandbox(root);
+}
+
+/**
+ * settleProviders gives the check's launcher-style boots the provider state
+ * a real update finds, and no provider to run. Those boots start loops and
+ * watches that came due, each of which starts its thread's session.
+ *
+ * The corpus's Claude transcripts are in the home its harness boots use
+ * (`<dataRoot>/home`), not in the sandbox's, so the sandbox's home links
+ * them: without one, an assistant's resume reads as a session the provider
+ * cleaned up and the assistant moves to a new thread, archiving its old one
+ * between two of the check's censuses.
+ *
+ * The settings name provider binaries that do not exist. A lineage corpus's
+ * name the mock of the machine that built it, which runs wherever the
+ * checkout sits at the same path, as on a CI runner; a clone carries no
+ * settings, so the sandbox's recording CLIs would resolve. A harness boot
+ * names its own mock again at every start.
+ */
+export async function settleProviders(rig: Sandbox): Promise<void> {
+  const transcripts = path.join(rig.dataRoot, 'home', '.claude');
+  if (await stat(transcripts).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  })) await symlink(transcripts, path.join(rig.env.HOME, '.claude'));
+  const settingsPath = path.join(rig.dataRoot, 'agent-overflow', 'settings.json');
+  const saved = await readFile(settingsPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '{}';
+    throw error;
+  });
+  const absent = path.join(rig.root, 'no-provider');
+  const settings = { ...(JSON.parse(saved) as Record<string, unknown>), claudeBinaryPath: absent, codexBinaryPath: absent };
+  await writeFile(settingsPath, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }
 
 /** The version `make harness-build` stamps into the candidate. */

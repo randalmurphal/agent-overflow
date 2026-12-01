@@ -79,7 +79,7 @@ import {
   type Cadence,
   type HeadlessBackend,
 } from './update-launcher-helpers.js';
-import { buildVersion, dbQuery, prepareRig, timed } from './upgrade-corpus-tools.js';
+import { buildVersion, dbQuery, prepareRig, settleProviders, timed } from './upgrade-corpus-tools.js';
 import { topUp } from './upgrade-corpus-topup.js';
 
 const previousBinary = process.env.AO_RELEASE_UPGRADE_PREVIOUS_BIN;
@@ -225,6 +225,8 @@ test('the candidate migrates a large previous-release database and boots on it',
     const updateID = newUpdateID();
     // The census after the trial, and what the later boots' sweeps select,
     // which the census and the reads allow.
+    // The launcher-style boots below find the corpus's transcripts and no provider to run.
+    await settleProviders(rig);
     let postTrial = before;
     let swept: SweepBaseline = { threads: {}, rows: [] };
     const gateBoot = async (name: 'gatedBoot' | 'readyBoot') => {
