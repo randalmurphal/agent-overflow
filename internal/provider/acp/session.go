@@ -2263,6 +2263,9 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 			s.mu.Unlock()
 		}
 		s.handleToolCallStart(&tc, parentID)
+		if isTerminalToolCallStatus(tc.Status) {
+			s.handleToolCallComplete(&tc, parentID)
+		}
 
 	case "tool_call_update":
 		tc := u.toToolCallUpdate()
@@ -2273,16 +2276,16 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 		if !isChild {
 			s.flushChunks()
 		}
-		switch tc.Status {
-		case "completed", "failed", "cancelled":
+		switch {
+		case isTerminalToolCallStatus(tc.Status):
 			s.handleToolCallComplete(&tc, parentID)
-		case "pending":
+		case tc.Status == "pending":
 			if !isChild {
 				s.closeActiveContentBlock()
 				s.ensureSpontaneousTurnOpen()
 			}
 			s.handleToolCallPending(&tc, parentID)
-		case "in_progress":
+		case tc.Status == "in_progress":
 			s.handleToolCallInProgress(&tc, parentID)
 		}
 
@@ -3452,7 +3455,7 @@ func buildToolCompleteEvents(threadID, turnID, toolCallID string, norm Normalize
 	// and insertion/deletion tallies directly on the Edit/Write row. Only emit a
 	// standalone EventDiff when the tool isn't already a file_change row with
 	// structured changes.
-	if norm.DiffPatch != "" && (norm.ItemType != "file_change" || len(norm.DiffChanges) == 0) {
+	if !norm.DidNotApply() && norm.DiffPatch != "" && (norm.ItemType != "file_change" || len(norm.DiffChanges) == 0) {
 		diffMeta, _ := json.Marshal(map[string]any{
 			"filePath": norm.DiffFilePath,
 			"toolName": norm.ToolName,
@@ -3494,7 +3497,7 @@ func buildToolCompleteEvents(threadID, turnID, toolCallID string, norm Normalize
 			Timestamp: now,
 		})
 	}
-	if norm.ProposedPlan != "" {
+	if !norm.DidNotApply() && norm.ProposedPlan != "" {
 		events = append(events, provider.ProviderEvent{
 			Kind:      provider.EventProposedPlan,
 			ThreadID:  threadID,
@@ -3532,7 +3535,7 @@ func buildToolCompleteEvents(threadID, turnID, toolCallID string, norm Normalize
 	if norm.OutputFile != "" {
 		metaFields["output_file"] = norm.OutputFile
 	}
-	if norm.ItemType == "file_change" && len(norm.DiffChanges) > 0 {
+	if !norm.DidNotApply() && norm.ItemType == "file_change" && len(norm.DiffChanges) > 0 {
 		changes := make([]map[string]any, 0, len(norm.DiffChanges))
 		for _, ch := range norm.DiffChanges {
 			kindType := ch.Kind

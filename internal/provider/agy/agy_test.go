@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1056,5 +1057,125 @@ func TestAgyExtractTodoUpdate(t *testing.T) {
 		if entries[i] != want[i] {
 			t.Errorf("entries[%d] = %+v, want %+v", i, entries[i], want[i])
 		}
+	}
+}
+
+func TestFailedOrCancelledFileToolsDoNotSynthesizeDiffOrPlan(t *testing.T) {
+	t.Parallel()
+	f := NewFlavor("")
+	workDir := t.TempDir()
+	targetPath := filepath.Join(workDir, "main.go")
+	planPath := filepath.Join(workDir, "plan.md")
+	if err := os.WriteFile(planPath, []byte("# Existing Plan On Disk\n"), 0o600); err != nil {
+		t.Fatalf("write plan file: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		toolName string
+		rawInput string
+	}{
+		{
+			name:     "edit_file",
+			toolName: "edit_file",
+			rawInput: `{"Path":` + strconv.Quote(targetPath) + `,"Target":"old","Replacement":"new"}`,
+		},
+		{
+			name:     "write_file",
+			toolName: "write_file",
+			rawInput: `{"Path":` + strconv.Quote(targetPath) + `,"Content":"package main\n"}`,
+		},
+		{
+			name:     "write_to_file",
+			toolName: "write_to_file",
+			rawInput: `{"TargetFile":` + strconv.Quote(targetPath) + `,"CodeContent":"package main\n"}`,
+		},
+		{
+			name:     "replace_file_content",
+			toolName: "replace_file_content",
+			rawInput: `{"TargetFile":` + strconv.Quote(targetPath) + `,"TargetContent":"old","ReplacementContent":"new"}`,
+		},
+		{
+			name:     "multi_replace_file_content",
+			toolName: "multi_replace_file_content",
+			rawInput: `{"TargetFile":` + strconv.Quote(targetPath) + `,"ReplacementChunks":[{"TargetContent":"old","ReplacementContent":"new"}]}`,
+		},
+		{
+			name:     "write_file_plan_artifact",
+			toolName: "write_file",
+			rawInput: `{"Path":` + strconv.Quote(planPath) + `,"Content":"# Plan","ArtifactMetadata":{"RequestFeedback":true,"UserFacing":true}}`,
+		},
+		{
+			name:     "edit_file_plan_artifact_on_disk",
+			toolName: "edit_file",
+			rawInput: `{"Path":` + strconv.Quote(planPath) + `,"Target":"Existing","Replacement":"Updated","ArtifactMetadata":{"RequestFeedback":true,"UserFacing":true}}`,
+		},
+	}
+
+	for _, status := range []string{"failed", "cancelled"} {
+		for _, tc := range cases {
+			t.Run(tc.name+"_"+status, func(t *testing.T) {
+				startUpdate := &acp.ToolCallUpdate{
+					ToolCallID: "call-" + tc.name + "-" + status,
+					Name:       tc.toolName,
+					Kind:       "edit",
+					Status:     "in_progress",
+					RawInput:   json.RawMessage(tc.rawInput),
+				}
+				started := f.NormalizeToolStart(startUpdate)
+				compUpdate := &acp.ToolCallUpdate{
+					ToolCallID: startUpdate.ToolCallID,
+					Name:       tc.toolName,
+					Kind:       "edit",
+					Status:     status,
+					RawInput:   json.RawMessage(tc.rawInput),
+					Content: []acp.ToolContentItem{{
+						Type:    "content",
+						Content: &acp.ContentBlock{Type: "text", Text: "target not found"},
+					}},
+				}
+				comp := f.NormalizeToolComplete(compUpdate, started)
+				if comp.DiffPatch != "" || comp.DiffFilePath != "" || len(comp.DiffChanges) != 0 {
+					t.Fatalf("expected no synthesized diff for %s (%s), got patch=%q path=%q changes=%+v",
+						tc.name, status, comp.DiffPatch, comp.DiffFilePath, comp.DiffChanges)
+				}
+				if comp.ProposedPlan != "" {
+					t.Fatalf("expected no ProposedPlan for %s (%s), got %q", tc.name, status, comp.ProposedPlan)
+				}
+				if comp.Content != "target not found" {
+					t.Fatalf("content = %q, want %q", comp.Content, "target not found")
+				}
+
+				evts := acp.BuildToolCompleteEvents("t1", "turn-1", startUpdate.ToolCallID, comp, time.Now())
+				if len(evts) != 1 || evts[0].Kind != provider.EventToolComplete {
+					t.Fatalf("expected single EventToolComplete for %s (%s), got %+v", tc.name, status, evts)
+				}
+				if _, _, ok := triage.ExtractFileChangeToolResult(evts[0].Meta, workDir); ok {
+					t.Fatalf("triage unexpectedly extracted a file_change diff payload for %s (%s): %s",
+						tc.name, status, string(evts[0].Meta))
+				}
+			})
+		}
+	}
+
+	// Control: a completed edit_file without ACP diff content still synthesizes a fallback diff.
+	okUpdate := &acp.ToolCallUpdate{
+		ToolCallID: "call-edit-ok",
+		Name:       "edit_file",
+		Kind:       "edit",
+		Status:     "completed",
+		RawInput:   json.RawMessage(`{"Path":` + strconv.Quote(targetPath) + `,"Target":"old","Replacement":"new"}`),
+	}
+	okStarted := f.NormalizeToolStart(okUpdate)
+	okComp := f.NormalizeToolComplete(okUpdate, okStarted)
+	if len(okComp.DiffChanges) != 1 {
+		t.Fatalf("completed edit_file DiffChanges = %+v, want 1 entry", okComp.DiffChanges)
+	}
+	okEvts := acp.BuildToolCompleteEvents("t1", "turn-1", okUpdate.ToolCallID, okComp, time.Now())
+	if len(okEvts) != 1 || okEvts[0].Kind != provider.EventToolComplete {
+		t.Fatalf("completed edit_file events = %+v, want single EventToolComplete", okEvts)
+	}
+	if res, diff, ok := triage.ExtractFileChangeToolResult(okEvts[0].Meta, workDir); !ok || res.InlineDiff == nil || len(diff) == 0 {
+		t.Fatalf("completed edit_file triage extract failed: ok=%v res=%+v diffLen=%d", ok, res, len(diff))
 	}
 }

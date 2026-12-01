@@ -88,6 +88,30 @@ type NormalizedToolComplete struct {
 	ExtraMeta        map[string]any
 }
 
+// DidNotApply reports whether the tool completion represents a failed,
+// cancelled/killed, or declined invocation whose file changes or plan
+// outputs did not take effect.
+func (n NormalizedToolComplete) DidNotApply() bool {
+	if n.IsError {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(n.ItemStatus)) {
+	case "failed", "errored", "error", "killed", "cancelled", "canceled", "declined":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTerminalToolCallStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled", "declined":
+		return true
+	default:
+		return false
+	}
+}
+
 // PromptOutcomeOverride lets a flavor override a prompt's stop outcome when a
 // provider surfaces an upstream failure out-of-band (for example, agy writing
 // step_type=17 error records into its conversation SQLite DB while returning
@@ -286,6 +310,9 @@ func (DefaultFlavor) NormalizeToolComplete(u *ToolCallUpdate, started Normalized
 	for _, item := range u.Content {
 		switch item.Type {
 		case "diff":
+			if out.DidNotApply() {
+				continue
+			}
 			patch := BuildUnifiedDiff(item.Path, item.OldText, item.NewText)
 			if patch != "" {
 				if out.DiffPatch != "" {

@@ -2448,3 +2448,227 @@ func TestSessionModeUpdatesViaConfigOptionAndStaleEchoReset(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestFailedOrCancelledToolCompleteDropsDiffAndPlan(t *testing.T) {
+	t.Parallel()
+	df := DefaultFlavor{}
+	started := NormalizedToolStart{
+		ToolName: "Edit",
+		ItemType: "file_change",
+	}
+
+	for _, tc := range []struct {
+		name       string
+		status     string
+		wantError  bool
+		wantStatus string
+	}{
+		{name: "failed", status: "failed", wantError: true, wantStatus: "failed"},
+		{name: "cancelled", status: "cancelled", wantError: false, wantStatus: "killed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := df.NormalizeToolComplete(&ToolCallUpdate{
+				ToolCallID: "call-1",
+				Name:       "edit_file",
+				Kind:       "edit",
+				Status:     tc.status,
+				Content: []ToolContentItem{
+					{Type: "diff", Path: "/repo/a.go", OldText: "old\n", NewText: "new\n"},
+					{Type: "content", Content: &ContentBlock{Type: "text", Text: "target not found"}},
+				},
+			}, started)
+			if comp.IsError != tc.wantError || comp.ItemStatus != tc.wantStatus {
+				t.Fatalf("status=%q: got IsError=%v ItemStatus=%q, want IsError=%v ItemStatus=%q",
+					tc.status, comp.IsError, comp.ItemStatus, tc.wantError, tc.wantStatus)
+			}
+			if comp.DiffPatch != "" || comp.DiffFilePath != "" || len(comp.DiffChanges) != 0 {
+				t.Fatalf("status=%q: expected no diff fields, got patch=%q path=%q changes=%+v",
+					tc.status, comp.DiffPatch, comp.DiffFilePath, comp.DiffChanges)
+			}
+			if comp.Content != "target not found" {
+				t.Fatalf("status=%q: content = %q, want %q", tc.status, comp.Content, "target not found")
+			}
+		})
+	}
+
+	// BuildToolCompleteEvents must also refuse to emit EventDiff, EventProposedPlan,
+	// or meta.item.changes when norm.DidNotApply() is true, even if a flavor populated them.
+	for _, norm := range []NormalizedToolComplete{
+		{
+			ToolName:     "Edit",
+			ItemType:     "file_change",
+			IsError:      true,
+			ItemStatus:   "failed",
+			DiffPatch:    "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n",
+			DiffFilePath: "/repo/a.go",
+			DiffChanges:  []FileDiffChange{{Path: "/repo/a.go", Kind: "update", Diff: "@@ -1 +1 @@\n-old\n+new"}},
+			ProposedPlan: "# Plan",
+		},
+		{
+			ToolName:     "Write",
+			ItemType:     "file_change",
+			ItemStatus:   "killed",
+			DiffPatch:    "--- /dev/null\n+++ b/a.go\n@@ -0,0 +1 @@\n+new\n",
+			DiffFilePath: "/repo/a.go",
+			DiffChanges:  []FileDiffChange{{Path: "/repo/a.go", Kind: "add", Diff: "new\n"}},
+			ProposedPlan: "# Plan",
+		},
+		{
+			ToolName:     "Edit",
+			ItemType:     "file_change",
+			ItemStatus:   "declined",
+			DiffPatch:    "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n",
+			DiffFilePath: "/repo/a.go",
+			DiffChanges:  []FileDiffChange{{Path: "/repo/a.go", Kind: "update", Diff: "@@ -1 +1 @@\n-old\n+new"}},
+		},
+		// Standalone EventDiff path (DiffPatch without DiffChanges).
+		{
+			ToolName:     "Edit",
+			ItemType:     "file_change",
+			IsError:      true,
+			ItemStatus:   "failed",
+			DiffPatch:    "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n",
+			DiffFilePath: "/repo/a.go",
+		},
+	} {
+		evts := BuildToolCompleteEvents("t1", "turn-1", "call-guard", norm, time.Now())
+		if len(evts) != 1 || evts[0].Kind != provider.EventToolComplete {
+			t.Fatalf("ItemStatus=%q IsError=%v: got events %+v, want single EventToolComplete", norm.ItemStatus, norm.IsError, evts)
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(evts[0].Meta, &meta); err != nil {
+			t.Fatalf("unmarshal meta: %v", err)
+		}
+		if _, hasItem := meta["item"]; hasItem {
+			t.Fatalf("ItemStatus=%q IsError=%v: unexpected meta.item on failed/cancelled completion: %s", norm.ItemStatus, norm.IsError, string(evts[0].Meta))
+		}
+	}
+
+	// Control: completed DiffPatch-only completion still emits standalone EventDiff.
+	okDiffEvts := BuildToolCompleteEvents("t1", "turn-1", "call-diff-ok", NormalizedToolComplete{
+		ToolName:     "Edit",
+		ItemType:     "file_change",
+		ItemStatus:   "completed",
+		DiffPatch:    "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n",
+		DiffFilePath: "/repo/a.go",
+	}, time.Now())
+	if len(okDiffEvts) != 2 || okDiffEvts[0].Kind != provider.EventDiff || okDiffEvts[1].Kind != provider.EventToolComplete {
+		t.Fatalf("completed DiffPatch-only events = %+v, want [EventDiff, EventToolComplete]", okDiffEvts)
+	}
+
+	// Replay path: inline failed tool_call AND two-frame tool_call + tool_call_update (failed/declined)
+	// must not emit EventDiff or item.changes.
+	replayContent, err := json.Marshal([]ToolContentItem{
+		{Type: "diff", Path: "/repo/a.go", OldText: "old\n", NewText: "new\n"},
+		{Type: "content", Content: &ContentBlock{Type: "text", Text: "edit failed"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal replay content: %v", err)
+	}
+	replayed := ReplayUpdatesToEvents([]SessionUpdate{
+		{
+			SessionUpdate: "tool_call",
+			ToolCallID:    "call-replay-fail",
+			Name:          "edit_file",
+			Kind:          "edit",
+			Status:        "failed",
+			Content:       replayContent,
+		},
+		{
+			SessionUpdate: "tool_call",
+			ToolCallID:    "call-replay-declined",
+			Name:          "edit_file",
+			Kind:          "edit",
+			Status:        "in_progress",
+		},
+		{
+			SessionUpdate: "tool_call_update",
+			ToolCallID:    "call-replay-declined",
+			Name:          "edit_file",
+			Kind:          "edit",
+			Status:        "declined",
+			Content:       replayContent,
+		},
+	}, df)
+	completedIDs := map[string]bool{}
+	for _, evt := range replayed {
+		if evt.Kind == provider.EventDiff || evt.Kind == provider.EventProposedPlan {
+			t.Fatalf("replay emitted unexpected %s for failed/declined edit: %+v", evt.Kind, evt)
+		}
+		if evt.Kind == provider.EventToolComplete {
+			completedIDs[evt.ItemID] = true
+			var meta map[string]any
+			if err := json.Unmarshal(evt.Meta, &meta); err != nil {
+				t.Fatalf("unmarshal replay meta: %v", err)
+			}
+			if _, hasItem := meta["item"]; hasItem {
+				t.Fatalf("replay meta for %s unexpectedly carried item.changes: %s", evt.ItemID, string(evt.Meta))
+			}
+		}
+	}
+	if !completedIDs["call-replay-fail"] || !completedIDs["call-replay-declined"] {
+		t.Fatalf("replay missing completions: got %+v", completedIDs)
+	}
+
+	// Live handleUpdate path: inline terminal tool_call (failed) and tool_call_update (declined)
+	// must complete cleanly without emitting EventDiff or item.changes.
+	var liveMu sync.Mutex
+	var liveEvents []provider.ProviderEvent
+	liveSession := &Session{
+		threadID:          "t-live",
+		activeTurnID:      "turn-1",
+		flavor:            df,
+		startedTools:      make(map[string]NormalizedToolStart),
+		childStartedTools: make(map[string]NormalizedToolStart),
+		onEvent: func(ev provider.ProviderEvent) {
+			liveMu.Lock()
+			liveEvents = append(liveEvents, ev)
+			liveMu.Unlock()
+		},
+	}
+	liveSession.handleUpdate(SessionUpdate{
+		SessionUpdate: "tool_call",
+		ToolCallID:    "live-inline-fail",
+		Name:          "edit_file",
+		Kind:          "edit",
+		Status:        "failed",
+		Content:       replayContent,
+	})
+	liveSession.handleUpdate(SessionUpdate{
+		SessionUpdate: "tool_call",
+		ToolCallID:    "live-declined",
+		Name:          "edit_file",
+		Kind:          "edit",
+		Status:        "in_progress",
+	})
+	liveSession.handleUpdate(SessionUpdate{
+		SessionUpdate: "tool_call_update",
+		ToolCallID:    "live-declined",
+		Name:          "edit_file",
+		Kind:          "edit",
+		Status:        "declined",
+		Content:       replayContent,
+	})
+	liveMu.Lock()
+	capturedLive := append([]provider.ProviderEvent(nil), liveEvents...)
+	liveMu.Unlock()
+	liveCompleted := map[string]bool{}
+	for _, evt := range capturedLive {
+		if evt.Kind == provider.EventDiff || evt.Kind == provider.EventProposedPlan {
+			t.Fatalf("live handleUpdate emitted unexpected %s: %+v", evt.Kind, evt)
+		}
+		if evt.Kind == provider.EventToolComplete {
+			liveCompleted[evt.ItemID] = true
+			var meta map[string]any
+			if err := json.Unmarshal(evt.Meta, &meta); err != nil {
+				t.Fatalf("unmarshal live meta: %v", err)
+			}
+			if _, hasItem := meta["item"]; hasItem {
+				t.Fatalf("live meta for %s unexpectedly carried item.changes: %s", evt.ItemID, string(evt.Meta))
+			}
+		}
+	}
+	if !liveCompleted["live-inline-fail"] || !liveCompleted["live-declined"] {
+		t.Fatalf("live handleUpdate missing completions: got %+v", liveCompleted)
+	}
+}

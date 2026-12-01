@@ -1167,3 +1167,55 @@ func TestCommandOutputWithoutItemIDIsDropped(t *testing.T) {
 		t.Fatalf("cmd-1's output = %q, want only its own", data)
 	}
 }
+
+func TestLateFileChangeCompletionDoesNotAttachDiffToSettledFailedOrDeclinedRow(t *testing.T) {
+	for _, terminalStatus := range []string{statusDeclined, statusErrored, statusKilled} {
+		t.Run(terminalStatus, func(t *testing.T) {
+			router, st, _ := newTestRouter(t)
+			createToolResultThread(t, st, "t1", t.TempDir())
+
+			itemID := "edit-" + terminalStatus
+			insertToolCallItem(t, st, "t1", itemID, "Edit: main.go", "Edit", terminalStatus)
+
+			meta, err := json.Marshal(map[string]any{
+				"toolName":    "Edit",
+				"item_status": "completed",
+				"item": map[string]any{
+					"id":     itemID,
+					"type":   "file_change",
+					"status": "completed",
+					"changes": []map[string]any{{
+						"path": "main.go",
+						"kind": map[string]any{"type": "update"},
+						"diff": "@@ -1 +1 @@\n-old\n+new",
+					}},
+				},
+			})
+			if err != nil {
+				t.Fatalf("marshal meta: %v", err)
+			}
+
+			if err := router.Handle(provider.ProviderEvent{
+				Kind:      provider.EventToolComplete,
+				ThreadID:  "t1",
+				ItemID:    itemID,
+				ItemType:  "file_change",
+				Meta:      meta,
+				Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("handle late completion: %v", err)
+			}
+
+			got, found, err := st.GetThreadItem("t1", itemID)
+			if err != nil || !found {
+				t.Fatalf("get item: found=%v err=%v", found, err)
+			}
+			if got.Status != terminalStatus {
+				t.Fatalf("status = %q, want %q", got.Status, terminalStatus)
+			}
+			if got.PayloadID != "" {
+				t.Fatalf("late completion attached payload %q to %s row", got.PayloadID, terminalStatus)
+			}
+		})
+	}
+}

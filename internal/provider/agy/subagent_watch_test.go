@@ -988,3 +988,84 @@ func TestWatchSubagentFallsBackToCompactTranscriptAndEmitsReportInPane(t *testin
 		t.Fatalf("expected compact fallback model=%v and reportText=%v; events=%+v", sawModel, sawReportText, events)
 	}
 }
+
+func TestWatchSubagentFailedAndCancelledEditSuppressesDiff(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "99999999-9999-9999-9999-999999999999"
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "0001.json"), map[string]any{
+		"sender": parentID,
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_edit_child", "name": "invoke_subagent"},
+			},
+		},
+	})
+
+	fullPath := filepath.Join(appDataDir, "brain", childID, ".system_generated", "logs", "transcript_full.jsonl")
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-medium", "input_tokens": 500, "output_tokens": 40,
+		"tool_calls": []map[string]any{
+			{"name": "edit_file", "args": map[string]any{"Path": "/repo/a.go", "Target": "old1", "Replacement": "new1"}},
+			{"name": "write_file", "args": map[string]any{"Path": "/repo/b.go", "Content": "package b\n"}},
+			{"name": "edit_file", "args": map[string]any{"Path": "/repo/c.go", "Target": "old3", "Replacement": "new3"}},
+		},
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 2, "type": "GENERIC", "status": "ERROR",
+		"error": "target not found",
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 3, "type": "GENERIC", "status": "CANCELLED",
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 4, "type": "GENERIC", "status": "DECLINED",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report.json"), map[string]any{
+		"sender":  childID,
+		"content": "Finished.",
+	})
+
+	flavor := NewFlavor(appDataDir)
+	flavor.subagentPollInterval = 10 * time.Millisecond
+	var events []provider.ProviderEvent
+	flavor.WatchSubagent(context.Background(), acp.SubagentLaunchContext{
+		SessionID:  parentID,
+		ThreadID:   "t1",
+		TurnID:     "turn-1",
+		ToolCallID: "call_edit_child",
+		Started:    acp.NormalizedToolStart{SubagentType: "self"},
+		Emit: func(evt provider.ProviderEvent) {
+			events = append(events, evt)
+		},
+	})
+
+	gotStatuses := map[string]int{}
+	for _, ev := range events {
+		if ev.Kind == provider.EventDiff || ev.Kind == provider.EventProposedPlan {
+			t.Fatalf("watcher emitted unexpected %s for non-applied child edits: %+v", ev.Kind, ev)
+		}
+		if ev.Kind == provider.EventToolComplete && ev.ParentToolUseID == "call_edit_child" {
+			var meta map[string]any
+			if err := json.Unmarshal(ev.Meta, &meta); err != nil {
+				t.Fatalf("unmarshal child meta: %v", err)
+			}
+			if _, hasItem := meta["item"]; hasItem {
+				t.Fatalf("child edit %s unexpectedly attached item.changes: %s", ev.ItemID, string(ev.Meta))
+			}
+			status, _ := meta["item_status"].(string)
+			gotStatuses[status]++
+		}
+	}
+	if gotStatuses["failed"] != 1 || gotStatuses["killed"] != 1 || gotStatuses["declined"] != 1 {
+		t.Fatalf("child completion statuses = %+v, want failed=1 killed=1 declined=1", gotStatuses)
+	}
+}

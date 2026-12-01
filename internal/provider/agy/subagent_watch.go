@@ -450,11 +450,20 @@ func (f *Flavor) WatchSubagent(ctx context.Context, launch acp.SubagentLaunchCon
 					}
 					status := "completed"
 					content := step.Content
-					if strings.EqualFold(strings.TrimSpace(step.Status), "ERROR") || strings.TrimSpace(step.Error) != "" {
+					switch strings.ToUpper(strings.TrimSpace(step.Status)) {
+					case "ERROR", "FAILED":
 						status = "failed"
-						if strings.TrimSpace(content) == "" {
-							content = step.Error
+					case "CANCELLED", "CANCELED", "KILLED", "ABORTED":
+						status = "cancelled"
+					case "DECLINED", "REJECTED", "DENIED":
+						status = "declined"
+					default:
+						if strings.TrimSpace(step.Error) != "" {
+							status = "failed"
 						}
+					}
+					if status != "completed" && strings.TrimSpace(content) == "" {
+						content = step.Error
 					}
 					acpUpdate := acp.ToolCallUpdate{
 						ToolCallID: pt.id,

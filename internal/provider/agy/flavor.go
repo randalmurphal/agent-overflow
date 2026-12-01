@@ -582,9 +582,11 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 
 	// Plan-mode artifact write_file/edit_file carries ArtifactMetadata.RequestFeedback=true,
 	// and edit/write/replace tools get a fallback inline diff when ACP omitted content[{type:"diff"}].
-	if rawName == "write_file" || rawName == "write_to_file" || rawName == "edit_file" ||
+	// Skip both when the tool call failed or was cancelled so failed edits never
+	// surface fabricated diffs or plans from unapplied inputs.
+	if !norm.DidNotApply() && (rawName == "write_file" || rawName == "write_to_file" || rawName == "edit_file" ||
 		rawName == "replace_file_content" || rawName == "multi_replace_file_content" ||
-		started.ItemType == "file_change" {
+		started.ItemType == "file_change") {
 		var params struct {
 			Path               string `json:"Path"`
 			TargetFile         string `json:"TargetFile"`
