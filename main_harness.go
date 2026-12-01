@@ -19,6 +19,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -201,6 +202,18 @@ func runHarness(flags cliFlags) {
 	// instance can never lose a real sender to it (app_push_harness.go).
 	appservice.InstallHarnessPushSender(appService.App)
 
+	// HarnessShutdown ends this process by signalling it, and a client can
+	// call it once it has the bootstrap line. The signal is taken before
+	// that line goes out, so one that lands before the wait below is held
+	// for it; untaken, it ended the process where it stood, with no
+	// shutdown line and the deferred teardown unrun. A windowed boot takes
+	// its signals in runWindowedShell.
+	var stopSignals chan os.Signal
+	if !flags.window {
+		stopSignals = takeStopSignals()
+		defer signal.Stop(stopSignals)
+	}
+
 	if !bootstrapWritten {
 		if err := writeHarnessBootstrap(bootstrapOut, srv, paths, nil, identity); err != nil {
 			shutdownHeadless(appService, srv)
@@ -225,7 +238,7 @@ func runHarness(flags cliFlags) {
 		}
 		return
 	}
-	waitForHeadlessShutdown(appService, srv, nil)
+	waitForHeadlessStop(appService, srv, stopSignals, nil, nil)
 }
 
 // harnessHoldPoll is how often a held harness boot looks for its release

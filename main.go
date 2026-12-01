@@ -917,9 +917,23 @@ func waitForHeadlessShutdown(appService *App, srv *transport.Server, shutdown <-
 func waitForHeadlessShutdownOrRestart(appService *App, srv *transport.Server, restart, shutdown <-chan struct{}) bool {
 	// Wait for SIGINT / SIGTERM. Wails' Run() handles this for us in
 	// the desktop path; here we own the loop directly.
+	sigCh := takeStopSignals()
+	defer signal.Stop(sigCh)
+	return waitForHeadlessStop(appService, srv, sigCh, restart, shutdown)
+}
+
+// takeStopSignals routes this process's SIGINT and SIGTERM to the returned
+// channel from now on. It holds one, so a signal that arrives before its
+// reader is kept for it.
+func takeStopSignals() chan os.Signal {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	return sigCh
+}
+
+// waitForHeadlessStop is waitForHeadlessShutdownOrRestart over stop signals
+// the caller already takes.
+func waitForHeadlessStop(appService *App, srv *transport.Server, sigCh <-chan os.Signal, restart, shutdown <-chan struct{}) bool {
 	restarting := false
 	select {
 	case sig := <-sigCh:
