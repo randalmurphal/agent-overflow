@@ -24,9 +24,9 @@ var probeWorkDir = os.TempDir()
 // mimics `codex app-server` during a probe. The probe sends four
 // NDJSON lines (initialize request, initialized notification,
 // account/read, account/rateLimits/read); the script reads enough to let
-// the probe proceed, emits a
-// noisy id=1 init reply (which the probe must skip), then emits the
-// id=2 response carrying the supplied rate-limits payload.
+// the probe proceed, emits a noisy id=1 init reply (which the probe must
+// skip), emits a minimal id=3 account/read reply, then emits the id=2
+// response carrying the supplied rate-limits payload.
 //
 // rateLimitsJSON is the inner `result` object — pass an empty string to
 // omit the result field entirely (modeling the wire's absent-data
@@ -57,6 +57,8 @@ func writeMockCodexAppServerScript(t *testing.T, tmpDir, rateLimitsJSON, errMsg 
 		`printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}\n'` + "\n" +
 		// A bare notification — probe must skip (no id).
 		`printf '{"jsonrpc":"2.0","method":"some/notification","params":{}}\n'` + "\n" +
+		// Minimal account/read reply (id=3) so ProbeAccount has both answers.
+		`printf '{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}\n'` + "\n" +
 		// The matching id=2 response.
 		`printf '%s\n' '` + idTwoFrame + `'` + "\n" +
 		`exit 0` + "\n"
@@ -65,12 +67,16 @@ func writeMockCodexAppServerScript(t *testing.T, tmpDir, rateLimitsJSON, errMsg 
 	return path
 }
 
-func TestProbeAccountWaitsBrieflyForOutOfOrderAccountIdentity(t *testing.T) {
+// ProbeAccount waits for a slow out-of-order account/read reply (such as
+// Codex's remote workspace-routing discovery) past the old 150ms grace window
+// instead of returning a blank-email AccountInfo.
+func TestProbeAccountWaitsForSlowOutOfOrderAccountIdentity(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "mock-codex-out-of-order")
 	script := "#!/bin/bash\n" +
 		"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n" +
 		`printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"planType":"pro"}}}'` + "\n" +
+		"sleep 0.35\n" +
 		`printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"chatgpt","email":"person@example.com","planType":"pro"}}}'` + "\n"
 	mockexec.Write(t, path, script)
 
@@ -109,29 +115,104 @@ func TestProbeAccountCarriesWorkspaceName(t *testing.T) {
 	}
 }
 
-// A probe answer whose account/read failed, or never arrived before the
-// rate-limits answer settled it, says nothing about the workspace name.
-func TestProbeAccountWithoutAccountReadDoesNotReportWorkspaceName(t *testing.T) {
+// A failed, undecodable, missing, or timed-out account/read must fail
+// ProbeAccount instead of returning a nil error with blank Email (which
+// callers treat as an identity-less login such as an API key).
+func TestProbeAccountFailsWhenAccountReadFailsOrMissing(t *testing.T) {
+	t.Parallel()
+	const rateLimitsFrame = `printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"team","primary":{"usedPercent":10,"windowDurationMins":300,"resetsAt":1778479200}}}}'` + "\n"
+	cases := []struct {
+		name    string
+		body    string
+		timeout time.Duration
+		wantErr string
+	}{
+		{
+			name: "account/read error before rateLimits",
+			body: `printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"workspace routing discovery failed"}}'` + "\n" +
+				rateLimitsFrame,
+			wantErr: "workspace routing discovery failed",
+		},
+		{
+			name: "account/read error after rateLimits",
+			body: rateLimitsFrame +
+				`printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"workspace routing discovery failed"}}'` + "\n",
+			wantErr: "workspace routing discovery failed",
+		},
+		{
+			name: "undecodable account/read",
+			body: `printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"account":"not an object"}}'` + "\n" +
+				rateLimitsFrame,
+			wantErr: "account/read response",
+		},
+		{
+			name:    "no account/read before EOF",
+			body:    rateLimitsFrame,
+			wantErr: "before emitting account/read response",
+		},
+		{
+			name:    "account/read times out after rateLimits",
+			body:    rateLimitsFrame + "sleep 5\n",
+			timeout: 500 * time.Millisecond,
+			wantErr: "no account/read answer",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "mock-codex-bad-account")
+			script := "#!/bin/bash\n" +
+				"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n" +
+				tc.body
+			mockexec.Write(t, path, script)
+			snapshotFired := false
+			resetsFired := false
+			_, err := ProbeAccount(context.Background(), ProbeConfig{
+				Reaper:  procutiltest.Reaper(),
+				WorkDir: probeWorkDir,
+				Binary:  path,
+				Timeout: tc.timeout,
+				OnSnapshot: func(provider.RateLimitsSnapshot) {
+					snapshotFired = true
+				},
+				OnResetCredits: func(*ResetCredits) {
+					resetsFired = true
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ProbeAccount err = %v, want substring %q", err, tc.wantErr)
+			}
+			if snapshotFired || resetsFired {
+				t.Fatalf("callbacks fired on failed account/read: snapshot=%v resets=%v", snapshotFired, resetsFired)
+			}
+		})
+	}
+}
+
+// Explicit identity-less account/read replies (API key, null account, or null
+// email) remain valid answers with blank Email and OrgNameReported=false.
+func TestProbeAccountIdentitylessAccountReadDoesNotReportWorkspaceName(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
-		"account/read error": `printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"boom"}}'` + "\n",
-		"no account/read":    "",
+		"api key":    `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}`,
+		"null email": `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"chatgpt","email":null,"planType":"team"},"requiresOpenaiAuth":true}}`,
+		"no account": `{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}`,
 	}
 	for name, accountFrame := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "mock-codex-no-account")
+			path := filepath.Join(t.TempDir(), "mock-codex-identityless")
 			script := "#!/bin/bash\n" +
 				"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n" +
-				accountFrame +
+				`printf '%s\n' '` + accountFrame + `'` + "\n" +
 				`printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"planType":"team"}}}'` + "\n"
 			mockexec.Write(t, path, script)
 			info, err := ProbeAccount(context.Background(), ProbeConfig{Reaper: procutiltest.Reaper(), WorkDir: probeWorkDir, Binary: path})
 			if err != nil {
 				t.Fatalf("ProbeAccount: %v", err)
 			}
-			if info.OrgNameReported || info.OrgName != "" || info.SubscriptionType != "team" {
-				t.Fatalf("info = %+v, want plan team and no reported workspace name", info)
+			if info.Email != "" || info.OrgNameReported || info.OrgName != "" || info.SubscriptionType != "team" {
+				t.Fatalf("info = %+v, want blank email, plan team, and no reported workspace name", info)
 			}
 		})
 	}

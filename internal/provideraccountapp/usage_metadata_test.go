@@ -1,6 +1,7 @@
 package provideraccountapp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/testutil/mockexec"
 )
@@ -140,18 +142,21 @@ func TestCodexUsageRefreshRecordsObservedWorkspaceName(t *testing.T) {
 }
 
 // Only a successful chatgpt account/read that names the login says whether a
-// workspace name exists. Any other answer leaves the saved name alone.
+// workspace name exists. Explicit identity-less answers leave the saved name
+// alone; failed or undecodable account/read replies fail the refresh without
+// mutating saved metadata.
 func TestCodexUsageRefreshKeepsWorkspaceNameWithoutAnAccountRead(t *testing.T) {
 	codexName := string(provider.Codex)
 	cases := []struct {
-		name  string
-		frame string
+		name    string
+		frame   string
+		wantErr string
 	}{
-		{"failed account/read", `{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"boom"}}`},
-		{"api key account", `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}`},
-		{"null email", `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"chatgpt","email":null,"planType":"team"},"requiresOpenaiAuth":true}}`},
-		{"no account", `{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}`},
-		{"undecodable account/read", `{"jsonrpc":"2.0","id":3,"result":{"account":"not an object"}}`},
+		{"failed account/read", `{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"boom"}}`, "boom"},
+		{"api key account", `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}`, ""},
+		{"null email", `{"jsonrpc":"2.0","id":3,"result":{"account":{"type":"chatgpt","email":null,"planType":"team"},"requiresOpenaiAuth":true}}`, ""},
+		{"no account", `{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}`, ""},
+		{"undecodable account/read", `{"jsonrpc":"2.0","id":3,"result":{"account":"not an object"}}`, "account/read response"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,7 +165,12 @@ func TestCodexUsageRefreshKeepsWorkspaceNameWithoutAnAccountRead(t *testing.T) {
 				OrgName: "Acme", SubscriptionType: "team", APIProvider: "openai",
 			})
 			writeAccountReadFrame(t, accountFrame, tc.frame)
-			if err := manager.RefreshProviderAccountUsage(codexName, "inactive"); err != nil {
+			err := manager.RefreshProviderAccountUsage(codexName, "inactive")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("RefreshProviderAccountUsage = %v, want substring %q", err, tc.wantErr)
+				}
+			} else if err != nil {
 				t.Fatalf("RefreshProviderAccountUsage: %v", err)
 			}
 			saved, _ := store.Get(codexName, "inactive", time.Now())
@@ -204,5 +214,159 @@ func TestCodexUsageRefreshRecordsMetadataOnTheAccountItObserved(t *testing.T) {
 	if len(sink.listings) != 1 || len(sink.published) != 0 {
 		t.Fatalf("listing changes = %v, cards published = %+v; want one listing change and no selected-account card",
 			sink.listings, sink.published)
+	}
+}
+
+// A startup Codex account probe whose account/read fails (or ends before
+// answering) must fail the probe without marking the canonical credential
+// unresolved, so later sends and usage refreshes still reconcile cleanly.
+func TestRunAccountProbeCodexAccountReadErrorDoesNotPoisonCanonicalLogin(t *testing.T) {
+	codexName := string(provider.Codex)
+	const credJSON = `{"auth_mode":"chatgpt","tokens":{"access_token":"tok","refresh_token":"ref","account_id":"ws-1"}}`
+	const rateLimits = `{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":4102444800}}}}`
+
+	cases := []struct {
+		name      string
+		badReply  string
+		wantError string
+	}{
+		{
+			name:      "account/read RPC error",
+			badReply:  `{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"workspace routing discovery failed"}}`,
+			wantError: "workspace routing discovery failed",
+		},
+		{
+			name:      "no account/read before EOF",
+			badReply:  "",
+			wantError: "before emitting account/read response",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, store, credentials := newTestManager(t)
+			if _, err := store.UpsertAndActivate(provideraccounts.Account{
+				ID: "selected", Provider: codexName, Email: "person@example.com",
+				OrgID: "ws-1", SubscriptionType: "pro", APIProvider: "openai",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := credentials.WriteAccountCredential(codexName, "selected", []byte(credJSON)); err != nil {
+				t.Fatal(err)
+			}
+			activePath, err := credentials.ActiveCredentialPath(codexName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(activePath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(activePath, []byte(credJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			dir := t.TempDir()
+			accountFile := filepath.Join(dir, "account-read.json")
+			if tc.badReply == "" {
+				if err := os.WriteFile(accountFile, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeAccountReadFrame(t, accountFile, tc.badReply)
+			}
+			binary := mockexec.Write(t, filepath.Join(dir, "mock-codex"), "#!/bin/bash\n"+
+				"while IFS= read -r line; do\n"+
+				"  case \"$line\" in\n"+
+				`    *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}' ;;`+"\n"+
+				"    *'\"method\":\"account/read\"'*) [ -s "+shellQuoteForTest(accountFile)+" ] && cat "+shellQuoteForTest(accountFile)+" ;;\n"+
+				"    *'\"method\":\"account/rateLimits/read\"'*) printf '%s\\n' '"+rateLimits+"'; exit 0 ;;\n"+
+				"  esac\n"+
+				"done\n")
+			manager.deps.ProviderBinary = func(string) string { return binary }
+
+			key, cfg := manager.CodexAccountProbe(binary, "selected")
+			cache := provider.NewProbeCache(time.Minute)
+			_, err = manager.RunAccountProbe(ProbeRequest{
+				ProviderName: codexName,
+				Cache:        cache,
+				Key:          key,
+				Probe: func(ctx context.Context) (provider.AccountInfo, error) {
+					return codex.ProbeAccount(ctx, cfg)
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("RunAccountProbe err = %v, want substring %q", err, tc.wantError)
+			}
+			if _, hit := cache.Get(key); hit {
+				t.Fatal("failed account/read poisoned the probe cache")
+			}
+
+			// Once account/read recovers, sends and usage refreshes must
+			// reconcile and succeed rather than hitting a cached unresolved error.
+			writeAccountReadFrame(t, accountFile, chatgptAccountFrame("person@example.com", "pro", `,"workspaceName":"Personal"`))
+			if err := manager.ReconcileBeforeSend(codexName); err != nil {
+				t.Fatalf("ReconcileBeforeSend after transient account/read failure: %v", err)
+			}
+			if err := manager.RefreshProviderAccountUsage(codexName, "selected"); err != nil {
+				t.Fatalf("RefreshProviderAccountUsage after transient account/read failure: %v", err)
+			}
+		})
+	}
+}
+
+// A startup Codex probe whose account/read arrives >150ms after
+// account/rateLimits/read (matching remote workspace-routing discovery) must
+// wait for account/read and record the canonical login instead of marking it
+// unresolved.
+func TestRunAccountProbeCodexSlowAccountReadAdoptsCanonicalLogin(t *testing.T) {
+	codexName := string(provider.Codex)
+	const credJSON = `{"auth_mode":"chatgpt","tokens":{"access_token":"tok","refresh_token":"ref","account_id":"ws-1"}}`
+	const rateLimits = `{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":4102444800}}}}`
+
+	manager, store, credentials := newTestManager(t)
+	if _, err := store.UpsertAndActivate(provideraccounts.Account{
+		ID: "selected", Provider: codexName, Email: "person@example.com",
+		OrgID: "ws-1", SubscriptionType: "pro", APIProvider: "openai",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := credentials.WriteAccountCredential(codexName, "selected", []byte(credJSON)); err != nil {
+		t.Fatal(err)
+	}
+	activePath, err := credentials.ActiveCredentialPath(codexName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(activePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(activePath, []byte(credJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	binary := mockexec.Write(t, filepath.Join(dir, "mock-codex-slow-account"), "#!/bin/bash\n"+
+		"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
+		"printf '%s\\n' '"+rateLimits+"'\n"+
+		"sleep 0.35\n"+
+		"printf '%s\\n' '"+chatgptAccountFrame("person@example.com", "pro", `,"workspaceName":"Personal"`)+"'\n")
+	manager.deps.ProviderBinary = func(string) string { return binary }
+
+	key, cfg := manager.CodexAccountProbe(binary, "selected")
+	info, err := manager.RunAccountProbe(ProbeRequest{
+		ProviderName: codexName,
+		Key:          key,
+		Probe: func(ctx context.Context) (provider.AccountInfo, error) {
+			return codex.ProbeAccount(ctx, cfg)
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunAccountProbe: %v", err)
+	}
+	if info.Email != "person@example.com" {
+		t.Fatalf("Email = %q, want person@example.com", info.Email)
+	}
+	if err := manager.ReconcileBeforeSend(codexName); err != nil {
+		t.Fatalf("ReconcileBeforeSend after slow startup probe: %v", err)
 	}
 }

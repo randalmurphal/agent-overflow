@@ -25,9 +25,9 @@ func resetCodexProbeCacheForTest(t testing.TB) {
 
 // writeCodexProbeMockBinary writes a script that mimics `codex app-server`
 // for the probe handshake: drain all four NDJSON requests from stdin so no
-// probe write meets a closed pipe, then emit an init reply (id=1) followed by
-// an `account/rateLimits/read` response (id=2) carrying the supplied
-// rateLimitsJSON.
+// probe write meets a closed pipe, then emit an init reply (id=1), a minimal
+// `account/read` reply (id=3), and an `account/rateLimits/read` response
+// (id=2) carrying the supplied rateLimitsJSON.
 func writeCodexProbeMockBinary(t *testing.T, rateLimitsJSON string) string {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -44,6 +44,7 @@ func writeCodexProbeMockBinary(t *testing.T, rateLimitsJSON string) string {
 		`read -r _ || true` + "\n" +
 		`read -r _ || true` + "\n" +
 		`printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}\n'` + "\n" +
+		`printf '{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}\n'` + "\n" +
 		`printf '%s\n' '` + idTwoFrame + `'` + "\n" +
 		`exit 0` + "\n"
 	mockexec.Write(t, path, script)
@@ -115,6 +116,7 @@ func TestProbeCodexAccountCachesByBinary(t *testing.T) {
 		"#!/bin/bash\n"+
 			"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
 			`printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}\n'`+"\n"+
+			`printf '{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}\n'`+"\n"+
 			`printf '%s\n' '`+idTwoFrame+`'`+"\n"+
 			"exit 0\n",
 	)
@@ -308,6 +310,7 @@ func TestRecheckCodexAccountBypassesCache(t *testing.T) {
 		"#!/bin/bash\n"+
 			"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
 			`printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}\n'`+"\n"+
+			`printf '{"jsonrpc":"2.0","id":3,"result":{"account":null,"requiresOpenaiAuth":true}}\n'`+"\n"+
 			`printf '%s\n' '`+idTwoFrame+`'`+"\n"+
 			"exit 0\n",
 	)
