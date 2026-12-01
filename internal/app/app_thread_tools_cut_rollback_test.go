@@ -145,7 +145,12 @@ func TestACancelledSpawnTakesBackOnlyWhatItsCutStillOwns(t *testing.T) {
 		if !branchExists(repo, branch) {
 			t.Errorf("the branch %s checked out in the kept checkout was deleted", branch)
 		}
-		for _, want := range []string{checkout, branch, "1 uncommitted or untracked file"} {
+		// On macOS, `pwd -P` in the hook resolves /var -> /private/var while
+		// the app's refusal names the worktree path under t.TempDir().
+		if !strings.Contains(err.Error(), checkout) && !strings.Contains(err.Error(), strings.TrimPrefix(checkout, "/private")) {
+			t.Errorf("the spawn's refusal %q does not name %q", err, checkout)
+		}
+		for _, want := range []string{branch, "1 uncommitted or untracked file"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the spawn's refusal %q does not name %q", err, want)
 			}

@@ -3,6 +3,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { render, fireEvent } from "@testing-library/svelte";
 import CommitMessageSettings from "./CommitMessageSettings.svelte";
+import { applyProviderStatusesSnapshot } from "../../stores/providerStatus.svelte";
 import { loadSettings } from "../../stores/settings.svelte";
 import {
   setBindingMock,
@@ -10,6 +11,7 @@ import {
 } from "../../../test/mocks/bindings-app";
 import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
+import { settingsAsV0019 } from "../../../test/helpers/olderComputer";
 
 const BASE_SETTINGS: Settings = makeSettings();
 
@@ -100,5 +102,46 @@ describe("<CommitMessageSettings>", () => {
       textGenerationProvider: "claude",
       textGenerationReasoningEffort: "low",
     });
+  });
+
+  it("hides uninstalled providers unless currently selected, and hides Antigravity on v0.0.19", async () => {
+    await seed({ textGenerationProvider: "claude" });
+    applyProviderStatusesSnapshot([
+      { provider: "claude", status: "ready" },
+      { provider: "codex", status: "not_found" },
+      { provider: "agy", status: "not_found" },
+    ]);
+    const view1 = render(CommitMessageSettings);
+    const values1 = Array.from(
+      (view1.getByTestId("settings-textgen-provider") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(values1).toEqual(["claude"]);
+    view1.unmount();
+
+    // Currently selected uninstalled provider remains visible so the <select> stays consistent.
+    await seed({ textGenerationProvider: "codex" });
+    const view2 = render(CommitMessageSettings);
+    const values2 = Array.from(
+      (view2.getByTestId("settings-textgen-provider") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(values2.sort()).toEqual(["claude", "codex"]);
+    view2.unmount();
+
+    // Older v0.0.19 backend omits agyEnabled, so Antigravity is hidden even if status is ready.
+    applyProviderStatusesSnapshot([
+      { provider: "claude", status: "ready" },
+      { provider: "codex", status: "ready" },
+      { provider: "agy", status: "ready" },
+    ]);
+    setBindingMock("GetSettings", async () =>
+      settingsAsV0019({ textGenerationProvider: "claude" }),
+    );
+    await loadSettings();
+    const view3 = render(CommitMessageSettings);
+    const values3 = Array.from(
+      (view3.getByTestId("settings-textgen-provider") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(values3.sort()).toEqual(["claude", "codex"]);
+    view3.unmount();
   });
 });

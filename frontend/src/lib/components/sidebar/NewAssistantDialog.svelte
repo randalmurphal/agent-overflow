@@ -13,8 +13,11 @@
   import { CreateAssistant, GetThreadDefaults } from '../../stores/bindings';
   import { closeNewAssistantDialog, getNewAssistantRequest, isNewAssistantOpening } from '../../stores/newAssistant.svelte';
   import { assistantsOn } from '../../stores/assistants.svelte';
-  import { getSettings } from '../../stores/settings.svelte';
+  import { providerBinaryInstalled } from '../../stores/providerStatus.svelte';
+  import { computerHasSetting, getSettings } from '../../stores/settings.svelte';
   import {
+    asProviderID,
+    getProviderDefinition,
     providerAllowedForAgentDelegation,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
@@ -98,9 +101,19 @@
       }));
       if (read !== choiceVersion) return;
       const targetSettings = getSettings(target);
-      if (provider === '' && !providerAllowedForAgentDelegation(targetSettings, defaults.provider)) {
+      const defaultProvider = asProviderID(defaults.provider);
+      const defaultUsable = defaultProvider !== null &&
+        computerHasSetting(getProviderDefinition(defaultProvider).settings.enabledKey, target) &&
+        providerIsEnabled(targetSettings, defaultProvider) &&
+        providerBinaryInstalled(defaultProvider, target) &&
+        providerAllowedForAgentDelegation(targetSettings, defaultProvider);
+      if (provider === '' && !defaultUsable) {
         const fallback = PROVIDER_MODEL_MENU_ORDER.find(
-          (id) => providerIsEnabled(targetSettings, id) && providerAllowedForAgentDelegation(targetSettings, id),
+          (id) =>
+            computerHasSetting(getProviderDefinition(id).settings.enabledKey, target) &&
+            providerIsEnabled(targetSettings, id) &&
+            providerBinaryInstalled(id, target) &&
+            providerAllowedForAgentDelegation(targetSettings, id),
         );
         if (fallback) {
           void readDefaults(fallback);

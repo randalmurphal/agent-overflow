@@ -228,4 +228,27 @@ describe('activity recorder', () => {
     expect(record).toHaveBeenCalledTimes(3);
     expect(diagnostics).toHaveLength(1);
   });
+
+  it('schedules no pending timer on input when issue trackers are turned off', () => {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    input('keydown');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('cancels pending timers and schedules none on focus changes once issue trackers turn off', async () => {
+    input();
+    await settle();
+    expect(record).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    input();
+    expect(vi.getTimerCount()).toBe(1);
+
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    show('t-b');
+    noteActivityFocus();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(REPORT_EVERY_MS);
+    expect(record).toHaveBeenCalledTimes(1);
+  });
 });

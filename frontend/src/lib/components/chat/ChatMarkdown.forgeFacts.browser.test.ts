@@ -479,6 +479,8 @@ describe('geometry when facts arrive', () => {
     const linked = inlineWidth(root.querySelector('p')!);
     await answer((keys) => keys.map((each) => ({ key: each, status: 'absent' as const })));
     await waitFor(() => expect(root.querySelector('a')).toBeNull());
-    expect(inlineWidth(root.querySelector('p')!)).toBe(linked);
+    // Subpixel inline box rounding on CoreText (macOS) can differ by 1/64px
+    // between `<a>#12</a>` and bare `#12`; any real geometry shift is >>0.05px.
+    expect(inlineWidth(root.querySelector('p')!)).toBeCloseTo(linked, 1);
   });
 });

@@ -1,8 +1,17 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import {
+  applyProviderStatusesSnapshot,
   getProviderStatus,
+  loadProviderStatuses,
+  providerBinaryInstalled,
+  recordProviderStatus,
   type ProviderStatusEvent,
 } from './providerStatus.svelte';
+import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
+import { pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
+import { detachBackend } from '../transport/backends';
+import { setCarriedSessionScopes } from '../transport/scopes';
 import { setupEventListeners } from './events';
 import { emitWailsEvent, wailsListenerCount } from '../../test/mocks/wailsio-runtime';
 
@@ -136,6 +145,110 @@ describe('providerStatus store', () => {
       // Completely missing payload.
       emitWailsEvent('provider:status', null);
       expect(getProviderStatus('claude')).toBeNull();
+    });
+  });
+
+  describe('snapshot hydration and installation predicate', () => {
+    it('tracks not_found and ready binaries via applyProviderStatusesSnapshot without clobbering unauthenticated', () => {
+      expect(providerBinaryInstalled('claude')).toBe(true);
+      expect(providerBinaryInstalled('claude-tui')).toBe(true);
+      expect(providerBinaryInstalled('agy')).toBe(true);
+
+      applyProviderStatusesSnapshot([
+        { provider: 'claude', status: 'not_found', message: 'Claude not installed' },
+        { provider: 'agy', status: 'not_found', message: 'Antigravity not installed' },
+      ]);
+      expect(providerBinaryInstalled('claude')).toBe(false);
+      // Dependent provider inherits parent binary installation state.
+      expect(providerBinaryInstalled('claude-tui')).toBe(false);
+      expect(providerBinaryInstalled('agy')).toBe(false);
+      expect(providerBinaryInstalled('codex')).toBe(true);
+
+      // Re-checking after install transitions not_found back to ready.
+      applyProviderStatusesSnapshot([
+        { provider: 'claude', status: 'ready', version: '2.1.0' },
+      ]);
+      expect(providerBinaryInstalled('claude')).toBe(true);
+      expect(providerBinaryInstalled('claude-tui')).toBe(true);
+
+      // Binary ready does not overwrite an active unauthenticated banner.
+      recordProviderStatus({ provider: 'claude', status: 'unauthenticated', actionable: true, message: 'Sign in' });
+      applyProviderStatusesSnapshot([
+        { provider: 'claude', status: 'ready', version: '2.1.0' },
+      ]);
+      expect(getProviderStatus('claude')?.status).toBe('unauthenticated');
+    });
+
+    it('loadProviderStatuses hydrates only when access:admin is granted', async () => {
+      const mock = setBindingMock('GetProviderStatuses', async () => [
+        { provider: 'agy', status: 'not_found', message: 'missing' },
+      ]);
+      await pairWithScopes(['threads:read']);
+      try {
+        await loadProviderStatuses();
+        expect(mock).not.toHaveBeenCalled();
+        expect(providerBinaryInstalled('agy')).toBe(true);
+      } finally {
+        resetToLocalPage();
+      }
+
+      await loadProviderStatuses();
+      expect(mock).toHaveBeenCalledTimes(1);
+      expect(providerBinaryInstalled('agy')).toBe(false);
+    });
+
+    it('preserves actionUrl from snapshots or matching prior status', () => {
+      applyProviderStatusesSnapshot([
+        {
+          provider: 'claude',
+          status: 'not_found',
+          message: 'Claude not installed',
+          actionUrl: 'https://docs.anthropic.com/en/docs/claude-code/setup',
+        },
+      ]);
+      expect(getProviderStatus('claude')?.actionUrl).toBe('https://docs.anthropic.com/en/docs/claude-code/setup');
+
+      // Snapshot without actionUrl preserves existing actionUrl for the same status.
+      applyProviderStatusesSnapshot([
+        { provider: 'claude', status: 'not_found', message: 'Still missing' },
+      ]);
+      expect(getProviderStatus('claude')?.actionUrl).toBe('https://docs.anthropic.com/en/docs/claude-code/setup');
+
+      // Transitioning to ready clears the old actionUrl.
+      applyProviderStatusesSnapshot([
+        { provider: 'claude', status: 'ready', version: '2.1.0' },
+      ]);
+      expect(getProviderStatus('claude')?.actionUrl).toBeUndefined();
+    });
+
+    it('drops stale loadProviderStatuses replies after newer events or backend detach', async () => {
+      // 1. Live provider:status arriving while loadProviderStatuses is in flight wins.
+      let resolveHome!: (list: Array<{ provider: string; status: string; message?: string }>) => void;
+      setBindingMock('GetProviderStatuses', () => new Promise((resolve) => {
+        resolveHome = resolve;
+      }));
+      const homeLoad = loadProviderStatuses();
+      recordProviderStatus({ provider: 'codex', status: 'ready', actionable: false });
+      resolveHome([{ provider: 'codex', status: 'not_found', message: 'stale' }]);
+      await homeLoad;
+      expect(getProviderStatus('codex')?.status).toBe('ready');
+
+      // 2. Detaching a paired backend while loadProviderStatuses is in flight discards the reply.
+      stageBackend();
+      try {
+        setCarriedSessionScopes('laptop', ['access:admin']);
+        let resolveLaptop!: (list: Array<{ provider: string; status: string; message?: string }>) => void;
+        setBindingMock('GetProviderStatuses', () => new Promise((resolve) => {
+          resolveLaptop = resolve;
+        }));
+        const laptopLoad = loadProviderStatuses('laptop');
+        detachBackend('laptop');
+        resolveLaptop([{ provider: 'agy', status: 'not_found', message: 'missing' }]);
+        await laptopLoad;
+        expect(getProviderStatus('agy', 'laptop')).toBeNull();
+      } finally {
+        resetStagedBackends();
+      }
     });
   });
 });

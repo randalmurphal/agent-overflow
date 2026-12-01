@@ -45,6 +45,9 @@ func (s *Service) Provider(ctx context.Context, id string) (tracker.Provider, er
 // generation the provider was built for (every connection change holds
 // opMu).
 func (s *Service) providerLocked(row store.TrackerConnection) (tracker.Provider, *clients, string, error) {
+	if !s.isEnabled() {
+		return nil, nil, "", ErrDisabled
+	}
 	if err := usable(row); err != nil {
 		return nil, nil, "", err
 	}

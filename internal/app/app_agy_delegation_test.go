@@ -342,3 +342,120 @@ func TestDisablingAgyDelegationCancelsExistingAgyWakesAndReminders(t *testing.T)
 		t.Fatalf("direct agy wake after refused fire = (%+v, found=%v, err=%v), want cancelled", refetched, found, err)
 	}
 }
+
+func TestAgyDelegationGateCoversAssistantNextThreadAndModelSwitch(t *testing.T) {
+	f := newAssistantFixture(t)
+	f.mockClaude(t, "ready")
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{
+		"assistantsEnabled":       true,
+		"agyAllowAgentDelegation": false,
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	// Make agy the global new-thread default while delegation is off.
+	if _, err := f.app.UpdateNewThreadDefaults(t.Context(), NewThreadDefaultsUpdate{
+		ProjectID: f.caller.ProjectID,
+		Provider:  string(provider.Agy),
+		Model:     "gemini-3-pro-high",
+	}); err != nil {
+		t.Fatalf("UpdateNewThreadDefaults(agy): %v", err)
+	}
+
+	// Create an unlocked assistant thread (no items yet) via createAssistant directly
+	// so UpdateThreadModelSelection exercises provider switching on an assistant thread.
+	assistantThread, _, err := f.app.createAssistant(t.Context(), assistantSpec{
+		name:        "Ops",
+		projects:    assistantProjects{ids: []string{f.caller.ProjectID}},
+		provider:    string(provider.Claude),
+		model:       "claude-opus-4-7",
+		effort:      string(provider.EffortHigh),
+		runtimeMode: "full-access",
+	})
+	if err != nil {
+		t.Fatalf("createAssistant(claude): %v", err)
+	}
+
+	// 1. UpdateThreadModelSelection refuses switching an unused assistant thread to agy (including whitespace-padded).
+	if _, err := f.app.UpdateThreadModelSelection(assistantThread.ID, string(provider.Agy), "gemini-3-pro-high"); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("UpdateThreadModelSelection(assistant -> agy) = %v, want errProviderDelegationDisabled", err)
+	}
+	if _, err := f.app.UpdateThreadModelSelection(assistantThread.ID, " agy ", "gemini-3-pro-high"); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("UpdateThreadModelSelection(assistant -> ' agy ') = %v, want errProviderDelegationDisabled", err)
+	}
+
+	// 2. StartNextAssistantThread must not inherit agy from global defaults when delegation is off.
+	nextThread, err := f.app.StartNextAssistantThread(t.Context(), assistantThread.ID)
+	if err != nil {
+		t.Fatalf("StartNextAssistantThread: %v", err)
+	}
+	if nextThread.Provider == string(provider.Agy) {
+		t.Fatalf("StartNextAssistantThread created provider=%q while agyAllowAgentDelegation=false", nextThread.Provider)
+	}
+
+	// 3. UpdateThreadModelSelection also refuses switching the pending next thread to agy.
+	if _, err := f.app.UpdateThreadModelSelection(nextThread.ID, string(provider.Agy), "gemini-3-pro-high"); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("UpdateThreadModelSelection(nextThread -> agy) = %v, want errProviderDelegationDisabled", err)
+	}
+
+	// 4. If delegation was enabled to select agy on the next thread and then disabled before send, handOffToNextThread refuses.
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{"agyAllowAgentDelegation": true}); err != nil {
+		t.Fatalf("enable delegation: %v", err)
+	}
+	if _, err := f.app.UpdateThreadModelSelection(nextThread.ID, string(provider.Agy), "gemini-3-pro-high"); err != nil {
+		t.Fatalf("UpdateThreadModelSelection(nextThread -> agy while enabled): %v", err)
+	}
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{"agyAllowAgentDelegation": false}); err != nil {
+		t.Fatalf("disable delegation: %v", err)
+	}
+	if _, err := f.app.handOffToNextThread(t.Context(), nextThread.ID); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("handOffToNextThread(agy while disabled) = %v, want errProviderDelegationDisabled", err)
+	}
+
+	// 5. Session-loss recovery (nextAssistantThread) refuses an agy assistant when delegation is off
+	//    and refuses any assistant when assistantsEnabled is off.
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{"agyAllowAgentDelegation": true}); err != nil {
+		t.Fatalf("re-enable delegation: %v", err)
+	}
+	agyAssistant, _, err := f.app.createAssistant(t.Context(), assistantSpec{
+		name:        "AgyOps",
+		projects:    assistantProjects{ids: []string{f.caller.ProjectID}},
+		provider:    string(provider.Agy),
+		model:       "gemini-3-pro-high",
+		effort:      string(provider.EffortHigh),
+		runtimeMode: "full-access",
+	})
+	if err != nil {
+		t.Fatalf("createAssistant(agy while enabled): %v", err)
+	}
+	if _, err := f.app.UpdateSettings(t.Context(), map[string]any{"agyAllowAgentDelegation": false}); err != nil {
+		t.Fatalf("disable delegation: %v", err)
+	}
+	if _, err := f.app.nextAssistantThread(t.Context(), agyAssistant.ID); !errors.Is(err, errProviderDelegationDisabled) {
+		t.Fatalf("nextAssistantThread(agy while delegation off) = %v, want errProviderDelegationDisabled", err)
+	}
+	f.app.store.PauseAssistants(true)
+	if _, err := f.app.nextAssistantThread(t.Context(), assistantThread.ID); !errors.Is(err, errAssistantsOff) {
+		t.Fatalf("nextAssistantThread(while assistants off) = %v, want errAssistantsOff", err)
+	}
+}
+
+func TestProbeAgyModelsSkipsMissingBinary(t *testing.T) {
+	app := newTestApp(t)
+	lookedUp := ""
+	app.lookPathFn = func(bin string) error {
+		lookedUp = bin
+		return errors.New("executable file not found in $PATH")
+	}
+	// Call the ProbeAgyModels callback directly so the test exercises the lookPath
+	// guard even though newTestApp disables live model probes in default caches.
+	models, err := app.providerDiscoveryService().AgyModelsForBinary(t.Context(), "agy")
+	if models != nil || err {
+		t.Fatalf("AgyModelsForBinary with default test cache = (%v, %v)", models, err)
+	}
+	if _, probeErr := app.probeAgyModels(t.Context(), "agy"); probeErr == nil {
+		t.Fatal("probeAgyModels(agy) succeeded with missing binary, want error")
+	}
+	if lookedUp != "agy" {
+		t.Fatalf("lookPathFn called with %q, want %q", lookedUp, "agy")
+	}
+}

@@ -8,10 +8,12 @@ import { compositeKey } from '../utils/compositeKey';
 import type { ModelCatalog, ModelInfo } from '../types/settings';
 import { asProviderID, PROVIDER_IDS, type ProviderID } from '../types/providers';
 import {
-  providerIsEnabled, PROVIDER_SETTINGS_ORDER, type ProviderEnablementSettings,
+  getProviderDefinition, providerIsEnabled, PROVIDER_SETTINGS_ORDER, type ProviderEnablementSettings,
 } from '../providers/catalog';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { iterPanes } from './panes.svelte';
+import { providerBinaryInstalled } from './providerStatus.svelte';
+import { computerHasSetting } from './settings.svelte';
 import { threadMachine } from './attachedBackends.svelte';
 import { addToast } from './toast.svelte';
 import { catalogWithdrawals, describeWithdrawals } from '../utils/catalogWithdrawals';
@@ -48,7 +50,12 @@ function cancelRetry(key: string): void {
 }
 
 function scheduleRetry(provider: ProviderID, backend: BackendKey, key: string): void {
-  if (models.get(key) || retryTimers.has(key) || !hasScope('threads:operate', backend)) return;
+  if (
+    models.get(key)
+    || retryTimers.has(key)
+    || !hasScope('threads:operate', backend)
+    || !providerBinaryInstalled(provider, backend)
+  ) return;
   const attempt = retryAttempts.get(key) ?? 0;
   retryAttempts.set(key, attempt + 1);
   retrying.set(key, true);
@@ -143,7 +150,12 @@ export async function preloadProviderModelsForSettings(
   settings: ProviderEnablementSettings, backend: BackendKey = HOME_BACKEND,
 ): Promise<void> {
   if (backend === HOME_BACKEND) await pageGrantsResolved();
-  const providers = PROVIDER_SETTINGS_ORDER.filter((provider) => providerIsEnabled(settings, provider));
+  const providers = PROVIDER_SETTINGS_ORDER.filter(
+    (provider) =>
+      computerHasSetting(getProviderDefinition(provider).settings.enabledKey, backend) &&
+      providerIsEnabled(settings, provider) &&
+      providerBinaryInstalled(provider, backend),
+  );
   const results = await Promise.allSettled(providers.map((provider) => ensureProviderModels(provider, backend)));
   for (const [index, result] of results.entries()) {
     if (result.status === 'rejected') console.warn(`Failed to preload ${providers[index]} models:`, result.reason);

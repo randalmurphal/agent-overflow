@@ -16,6 +16,8 @@ import {
   makeThread as makeBaseThread,
 } from '../../../../test/helpers/chat';
 import { setChatBarFavorite } from '../../../stores/chatBarFavorites.svelte';
+import { applyProviderStatusesSnapshot } from '../../../stores/providerStatus.svelte';
+import { settingsAsV0019 } from '../../../../test/helpers/olderComputer';
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
@@ -528,5 +530,56 @@ describe('<ModelProviderMenu>', () => {
     setBindingMock('GetSettings', async () => makeSettings({ claudeTuiEnabled: true }));
     await loadSettings();
     await findByRole('menuitem', { name: /Opus 4\.8/i });
+  });
+
+  it('hides providers whose CLI binary is reported not_found (including dependent claude-tui), keeping the active provider', async () => {
+    const pane = await buildPane(makeThread({ provider: 'codex', model: 'gpt-5.4' }));
+    setBindingMock('GetSettings', async () => makeSettings({ claudeTuiEnabled: true }));
+    await loadSettings();
+    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
+    applyProviderStatusesSnapshot([
+      { provider: 'claude', status: 'not_found', message: 'missing' },
+      { provider: 'codex', status: 'ready', version: '0.160.0' },
+      { provider: 'agy', status: 'not_found', message: 'missing' },
+    ]);
+
+    const { getByTestId, findByRole, queryByRole } = render(ModelProviderMenu, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
+
+    await findByRole('menuitem', { name: /Codex/i });
+    expect(queryByRole('menuitem', { name: /^Claude$/ })).toBeNull();
+    expect(queryByRole('menuitem', { name: 'Claude TUI' })).toBeNull();
+    expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
+  });
+
+  it('hides Antigravity on an older v0.0.19 computer that lacks agyEnabled', async () => {
+    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    setBindingMock('GetSettings', async () => settingsAsV0019());
+    await loadSettings();
+    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
+
+    const { getByTestId, findByRole, queryByRole } = render(ModelProviderMenu, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
+
+    await findByRole('menuitem', { name: /^Claude$/ });
+    expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
+  });
+
+  it('hides Antigravity on an assistant thread and its pending next thread when agyAllowAgentDelegation is off', async () => {
+    setBindingMock('GetSettings', async () => makeSettings({ agyEnabled: true, agyAllowAgentDelegation: false }));
+    await loadSettings();
+    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
+
+    for (const thread of [
+      makeThread({ id: 't-assistant', provider: 'claude', model: 'claude-sonnet-4-6', agentId: 'a1' }),
+      makeThread({ id: 't-next', provider: 'claude', model: 'claude-sonnet-4-6', nextOfAgentId: 'a1' }),
+    ]) {
+      const pane = await buildPane(thread);
+      const { getByTestId, findByRole, queryByRole, unmount } = render(ModelProviderMenu, { props: { pane } });
+      await fireEvent.click(getByTestId('composer-model-menu-trigger'));
+      await findByRole('menuitem', { name: /^Claude$/ });
+      expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
+      unmount();
+    }
   });
 });

@@ -257,7 +257,7 @@ func (s *Service) ReadWorklogDays(id, timeZone string) error {
 // The caller holds worklogs.mu and is inside the service (enter), so Stop
 // waits for the run it starts.
 func (s *Service) startWorklogsLocked(id string, c *worklogConn) {
-	if c.run != nil || len(c.queued) == 0 || s.worklogs.halted {
+	if c.run != nil || len(c.queued) == 0 || s.worklogs.halted || !s.isEnabled() {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.life)

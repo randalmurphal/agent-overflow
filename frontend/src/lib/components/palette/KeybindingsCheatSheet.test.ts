@@ -6,6 +6,8 @@ import {
   clearCommandRegistry,
 } from '../../stores/commandRegistry.svelte';
 import { setKeybindingsForTest, resetKeybindingsStore } from '../../stores/keybindings.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { makeSettings } from '../../../test/helpers/settings';
 import { installAnimateShim } from '../../../test/integration/_helpers';
 
 beforeAll(installAnimateShim);
@@ -199,5 +201,19 @@ describe('<KeybindingsCheatSheet> — chord display', () => {
     const { getByTestId } = render(KeybindingsCheatSheet, { open: true, onClose: vi.fn() });
     const chord = getByTestId('keybindings-cheatsheet-chord-x');
     expect(chord.textContent?.trim()).toBe('K');
+  });
+
+  it('hides issues.* commands while issueTrackersEnabled is off and shows them when on', () => {
+    registerCommand({ id: 'thread.new', label: 'Thread: New', run: () => {} });
+    registerCommand({ id: 'issues.toggle', label: 'Issues: Open', run: () => {} });
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    const off = render(KeybindingsCheatSheet, { open: true, onClose: vi.fn() });
+    expect(off.queryByTestId('keybindings-cheatsheet-row-issues.toggle')).toBeNull();
+    expect(off.queryByTestId('keybindings-cheatsheet-group-Issues')).toBeNull();
+    off.unmount();
+
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+    const on = render(KeybindingsCheatSheet, { open: true, onClose: vi.fn() });
+    expect(on.getByTestId('keybindings-cheatsheet-row-issues.toggle')).toBeTruthy();
   });
 });

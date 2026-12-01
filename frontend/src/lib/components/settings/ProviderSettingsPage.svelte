@@ -52,11 +52,14 @@
   import ProviderPromptSection from './ProviderPromptSection.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
+  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
+  import { applyProviderStatusesSnapshot } from '../../stores/providerStatus.svelte';
   import {
     computerHasSetting,
   } from '../../stores/settings.svelte';
   import {
     providerFieldId,
+    settingsFieldHint,
     type SettingsFieldId,
     type SettingsProvider,
   } from './fields';
@@ -75,6 +78,7 @@
   };
 
   let definition = $derived(getProviderDefinition(provider));
+  let supported = $derived(computerHasSetting(definition.settings.enabledKey, backend));
   // The enable flags and the binary path are host tier: they decide which
   // binaries THIS backend spawns (internal/settings/tier.go).
   let hostWritable = $derived(hostTierWritable());
@@ -102,6 +106,7 @@
       try {
         const all = ((await call(() => GetProviderStatuses())) ?? []) as ProviderStatus[];
         if (generation !== statusGeneration) return;
+        applyProviderStatusesSnapshot(all, backend);
         status = all.find((s) => s.provider === provider);
       } catch (err) {
         if (generation !== statusGeneration) return;
@@ -112,12 +117,14 @@
   }
 
   $effect(() => {
+    if (!supported) return;
     void binaryPath;
     readStatus();
   });
 
   let initialBinaryPathSeen = false;
   $effect(() => {
+    if (!supported) return;
     void binaryPath;
     const isInitialMount = !initialBinaryPathSeen;
     initialBinaryPathSeen = true;
@@ -143,7 +150,7 @@
 
   // A fresh check whenever the page is shown with the grant.
   $effect(() => {
-    if (admin) untrack(() => void checkProviderUpdates(backend));
+    if (supported && admin) untrack(() => void checkProviderUpdates(backend));
   });
 
   // A finished update changes the installed version, and the pill re-reads
@@ -151,6 +158,7 @@
   let installedVersion = $derived(update?.installedVersion ?? '');
   let seenInstalledVersion = '';
   $effect(() => {
+    if (!supported) return;
     const version = installedVersion;
     if (version === '') return;
     const previous = seenInstalledVersion;
@@ -192,6 +200,9 @@
 </script>
 
 <div class="settings-sections">
+  {#if !supported}
+    <SettingsOlderComputer {backend} lacks={definition.label} />
+  {:else}
   <section data-testid="settings-provider-{provider}">
     <SettingsHeader
       title="Setup"
@@ -275,7 +286,7 @@
         <SettingsField
           id="agy.allow-agent-delegation"
           label="Allow agent delegation and automation"
-          hint="Let other agents, workflows, assistants, and scheduled wakes/reminders invoke Antigravity threads. Keep off for personal consumer Google accounts: Google prohibits wrapping Antigravity inside third-party agents or unattended loops."
+          hint={settingsFieldHint('agy.allow-agent-delegation', backend)}
         >
           <ToggleSwitch
             checked={settings.agyAllowAgentDelegation}
@@ -400,5 +411,6 @@
       <SettingsHeader title="Cross-session messaging" />
       <ClaudeCrossSessionEditor />
     </section>
+  {/if}
   {/if}
 </div>

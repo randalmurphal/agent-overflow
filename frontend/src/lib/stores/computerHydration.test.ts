@@ -125,6 +125,7 @@ it('reads provider update state on a connection edge only for a computer this se
   setBindingMock('GetRateLimitsSnapshots', async () => []);
   const settlement = setBindingMock('ListUnsettledFlushes', async () => ({ flushedThrough: 0, unsettledThreadIds: [] }));
   const updates = setBindingMock('GetProviderUpdates', async () => []);
+  const statuses = setBindingMock('GetProviderStatuses', async () => []);
   const gpu = stageBackend({
     id: 'gpu',
     status: 'reconnecting',
@@ -138,11 +139,13 @@ it('reads provider update state on a connection edge only for a computer this se
   gpu.setStatus('connected');
   await vi.waitFor(() => expect(settlement).toHaveBeenCalledTimes(1));
   expect(updates).not.toHaveBeenCalled();
+  expect(statuses).not.toHaveBeenCalled();
 
   setCarriedSessionScopes('gpu', ['threads:read', 'threads:operate', 'access:admin']);
   gpu.setStatus('reconnecting');
   gpu.setStatus('connected');
   await vi.waitFor(() => expect(updates).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
 });
 
 it('rechecks the owning computer grants on every reconnect', async () => {
@@ -179,6 +182,7 @@ it('reads the browser state again on every home connection edge, and on no other
   // update status again too.
   setBindingMock('GetKeybindings', async () => ({ bindings: [] }));
   setBindingMock('GetProviderUpdates', async () => []);
+  setBindingMock('GetProviderStatuses', async () => []);
   stop = installComputerHydration();
   await Promise.resolve();
   vi.mocked(refreshBrowserCompanionStates).mockClear();

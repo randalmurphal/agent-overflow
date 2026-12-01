@@ -531,6 +531,27 @@ func (a *App) UpdateThreadModelSelection(threadID string, providerName string, m
 		return store.Thread{}, err
 	}
 	defer unlock()
+	if a.store != nil {
+		trimmedProvider := strings.TrimSpace(providerName)
+		current, getErr := a.store.GetThread(threadID)
+		if getErr != nil {
+			return store.Thread{}, fmt.Errorf("update provider: %w", getErr)
+		}
+		isAssistant := current.AgentID != ""
+		isNext := false
+		if !isAssistant {
+			var nextErr error
+			_, isNext, nextErr = a.store.AssistantOfNextThread(threadID)
+			if nextErr != nil {
+				return store.Thread{}, fmt.Errorf("check assistant next thread: %w", nextErr)
+			}
+		}
+		if (isAssistant || isNext) && trimmedProvider != "" && (trimmedProvider != current.Provider || isNext) {
+			if err := a.refuseProviderAgentDelegation(trimmedProvider, "Choose another provider for the assistant, or enable Antigravity agent delegation in Settings -> Antigravity."); err != nil {
+				return store.Thread{}, err
+			}
+		}
+	}
 	update, err := a.threadApplication().UpdateModelSelection(threadID, providerName, model)
 	if err != nil {
 		return store.Thread{}, err

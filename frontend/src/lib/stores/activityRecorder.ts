@@ -54,6 +54,7 @@ function shown(): { thread: string; phone: boolean } {
 function onInput(): void {
   const now = Date.now();
   lastInput = now;
+  if (!anyTrackersOn()) return;
   if (pending === null) schedule(Math.max(0, lastReport + REPORT_EVERY_MS - now));
 }
 
@@ -88,6 +89,13 @@ function send(): void {
  */
 export function noteActivityFocus(): void {
   const { thread, phone } = shown();
+  if (!anyTrackersOn()) {
+    if (pending !== null) {
+      clearTimeout(pending);
+      pending = null;
+    }
+    return;
+  }
   if (reportedThread === null || (thread === reportedThread && phone === reportedPhone)) return;
   if (pending !== null) clearTimeout(pending);
   schedule(0);

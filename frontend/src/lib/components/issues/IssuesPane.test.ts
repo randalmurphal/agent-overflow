@@ -9,6 +9,7 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import type {
@@ -180,7 +181,9 @@ function project(id: string, name: string, sortPosition: number, updatedAt = 1):
 }
 
 function mount() {
-  applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+  for (const entry of getAttachedBackends()) {
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }), entry.id);
+  }
   return render(IssuesPane, { paneId: PANE });
 }
 
@@ -1117,6 +1120,28 @@ describe('which board the pane holds', () => {
     }
   });
 
+  it('drops a paired computer board and switches cleanly when that computer turns issue trackers off', async () => {
+    stageBackend();
+    setCarriedSessionScopes('laptop', ['tracker:read', 'settings:read']);
+    localStorage.setItem(BOARD_KEY, JSON.stringify(boardRef('7', 'p9', 'laptop')));
+    const mocks = install();
+    setBindingMock('TrackerBoardChoices', async () => {
+      if (takePinnedBackend() === 'laptop') return [choice('7', { project: 'p9', opens_first: true })];
+      return [choice('1', { project: 'p1', opens_first: true })];
+    });
+    try {
+      const view = mount();
+      await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith('p9', 'c1', '7', [], true));
+      // Turning trackers off on laptop drops its subscription and falls back to home's board cleanly.
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }), 'laptop');
+      await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith('p1', 'c1', '1', [], true));
+      expect(view.queryByTestId('issues-subscribe-error')).toBeNull();
+      view.unmount();
+    } finally {
+      resetStagedBackends();
+    }
+  });
+
   it("opens an active project's board before an archived one's that its computer lists first", async () => {
     // Alpha is archived; its computer still lists it first, by name.
     const mocks = install({ choices: [choice('1', { project: 'alpha', project_archived: true }), choice('2', { project: 'zulu' })] });
@@ -1492,6 +1517,7 @@ describe('the ticket in the pane', () => {
       // nested find surface reads presses from.
       const host = document.body.appendChild(document.createElement('div'));
       host.dataset.paneId = PANE;
+      applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
       const view = render(IssuesPane, { props: { paneId: PANE }, target: host });
       await openCard(view, '1');
       await fireEvent.click(await workRow(view));

@@ -377,6 +377,9 @@ func (s *Service) leave() { s.inflight.Done() }
 // row, building it on first use. The caller holds opMu and has read row
 // under it, so a connection turned off since cannot gain a client.
 func (s *Service) use(row store.TrackerConnection) (*clients, error) {
+	if !s.isEnabled() {
+		return nil, ErrDisabled
+	}
 	if !row.Enabled {
 		return nil, fmt.Errorf("%w: %s", ErrDisabled, row.ID)
 	}

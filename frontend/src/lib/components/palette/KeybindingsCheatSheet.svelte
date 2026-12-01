@@ -4,6 +4,7 @@
   import Kbd from '../primitives/Kbd.svelte';
   import { listCommands, type Command } from '../../stores/commandRegistry.svelte';
   import { formatChord, keybindingForCommand } from '../../stores/keybindings.svelte';
+  import { anyTrackersOn } from '../../stores/trackers.svelte';
 
   interface Props {
     open: boolean;
@@ -44,7 +45,8 @@
   // reactivity — listCommands and keybindingForCommand are both derived from
   // $state-backed stores.
   let allRows = $derived.by<Row[]>(() => {
-    const cmds = listCommands();
+    const showIssues = anyTrackersOn();
+    const cmds = listCommands().filter((command) => showIssues || !command.id.startsWith('issues.'));
     const rows: Row[] = cmds.map((command) => ({
       command,
       chord: keybindingForCommand(command.id),

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { HOST_TIER_REASON, settingsComputer } from './settingsComputer';
-  const { getSettings, updateSetting, hostTierWritable } = settingsComputer();
+  const { getSettings, updateSetting, hostTierWritable, backend } = settingsComputer();
+  import { assistantsOn } from '../../stores/assistants.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import ArchivedThreads from './ArchivedThreads.svelte';
@@ -26,7 +27,9 @@
         label="Retention (days)"
         hint={settings.retention.days === 0
           ? 'Automatic cleanup is disabled. Nothing will be removed automatically.'
-          : 'Threads (with their attachments and replay logs), provider-event logs, and bug-report bookmarks older than this are cleaned up automatically. Set to 0 to disable. Assistants and their past threads are never cleaned up. Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.'}
+          : assistantsOn(backend)
+            ? 'Threads (with their attachments and replay logs), provider-event logs, and bug-report bookmarks older than this are cleaned up automatically. Set to 0 to disable. Assistants and their past threads are never cleaned up. Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.'
+            : 'Threads (with their attachments and replay logs), provider-event logs, and bug-report bookmarks older than this are cleaned up automatically. Set to 0 to disable. Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.'}
         htmlFor="retention-days"
       >
         <input
