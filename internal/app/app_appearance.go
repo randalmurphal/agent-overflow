@@ -107,7 +107,7 @@ func (a *App) SetWindowBackgroundColor(hex string) error {
 // without it (the frontend still reads themes on demand).
 func (a *App) startThemeWatcher(dir string) {
 	watcher, err := assetwatch.NewThemeWatcher(dir, func() {
-		a.emit(eventchan.ThemeChanged, nil)
+		a.emit(eventchan.ThemeChangedSignal.Event())
 	})
 	if err != nil {
 		log.Printf("theme watcher unavailable: %v", err)
@@ -165,7 +165,7 @@ func (a *App) GetSpinnerFiles() (spinner.Files, error) {
 // usable without it (built-in sprites ship with the frontend).
 func (a *App) startSpinnerWatcher(dir string) {
 	watcher, err := assetwatch.NewSpinnerWatcher(dir, func() {
-		a.emit(eventchan.SpinnerChanged, nil)
+		a.emit(eventchan.SpinnerChangedSignal.Event())
 	})
 	if err != nil {
 		log.Printf("spinner watcher unavailable: %v", err)

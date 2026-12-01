@@ -100,14 +100,28 @@ func TestBackendSetChangeEmitsCarryTheTypedFrame(t *testing.T) {
 					}
 				}
 				call, ok := n.(*ast.CallExpr)
-				if !ok || !eventEmitFuncNames[emitCallName(call.Fun)] || len(call.Args) < 2 {
+				if !ok || !eventEmitFuncNames[emitCallName(call.Fun)] {
 					return true
 				}
-				if types.ExprString(call.Args[0]) != "eventchan.BackendSetChanged" {
+				var payload ast.Expr
+				switch {
+				case len(call.Args) == 1:
+					withCall, ok := call.Args[0].(*ast.CallExpr)
+					if !ok || len(withCall.Args) != 1 {
+						return true
+					}
+					sel, ok := withCall.Fun.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "With" || types.ExprString(sel.X) != "attachedbackends.SetChangedChannel" {
+						return true
+					}
+					payload = withCall.Args[0]
+				case len(call.Args) >= 2 && types.ExprString(call.Args[0]) == "eventchan.BackendSetChanged":
+					payload = call.Args[1]
+				default:
 					return true
 				}
 				sites++
-				switch arg := call.Args[1].(type) {
+				switch arg := payload.(type) {
 				case *ast.CompositeLit:
 					if !setChangeTypeSpellings[types.ExprString(arg.Type)] {
 						t.Errorf("%s: backend:set-changed emitted as %s, not attachedbackends.SetChange", fset.Position(call.Pos()), types.ExprString(arg.Type))

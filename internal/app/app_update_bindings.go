@@ -26,6 +26,27 @@ type UpdateAvailability = appupdate.UpdateAvailability
 // are surfaced — anything else can't be installed here, so it's omitted.
 type ReleaseSummary = appupdate.ReleaseSummary
 
+// UpdaterStatus is the host's current in-app updater lifecycle snapshot.
+type UpdaterStatus = appupdate.UpdaterStatus
+
+// GetUpdaterStatus returns the host's current in-app updater and restart state
+// without probing the network. Used by gap recovery when an updater:* frame is
+// dropped under backpressure.
+//
+//ao:scope host
+//ao:route home
+func (a *App) GetUpdaterStatus() (UpdaterStatus, error) {
+	var status UpdaterStatus
+	if a.updater != nil {
+		status = a.updater.Status()
+	}
+	restart := a.lastRestartStatus()
+	status.RestartPhase = restart.Phase
+	status.WaitingFor = restart.WaitingFor
+	status.RestartError = restart.Error
+	return status, nil
+}
+
 // CheckForUpdate asks the configured provider whether a newer release exists.
 // It only reads metadata — nothing is downloaded or installed. Returns
 // Supported=false (no error) on builds without an updater so the caller can
@@ -101,7 +122,11 @@ func (a *App) DownloadUpdate(tag string) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
 	}
-	return a.updater.DownloadUpdate(tag)
+	if err := a.updater.DownloadUpdate(tag); err != nil {
+		return err
+	}
+	a.clearRestartStatus()
+	return nil
 }
 
 // ReportUpdateInstallStatus is how the Windows launcher answers an

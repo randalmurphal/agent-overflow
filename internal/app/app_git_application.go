@@ -3,7 +3,6 @@ package app
 import (
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/gitapp"
 )
 
@@ -18,7 +17,7 @@ func (a *App) gitApplication() *gitapp.Service {
 			},
 			IsShuttingDown: a.shuttingDown.Load,
 			EmitStatus: func(event gitapp.StatusEvent) {
-				a.emit(eventchan.GitStatus, GitStatusEvent(event))
+				a.emit(gitStatusChannel.With(GitStatusEvent(event)))
 			},
 			Logf:              log.Printf,
 			ShuttingDownError: ErrShuttingDown,

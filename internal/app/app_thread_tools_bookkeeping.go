@@ -3,8 +3,8 @@ package app
 import (
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/triage"
 )
 
 // Triage reports a delivery fact once: the turn a request's message was
@@ -128,7 +128,7 @@ func (a *App) confirmOwnedEcho(sendID string, echo ownedEcho) error {
 	} else if isWorkerAnswer(sendID) {
 		var confirmed bool
 		if confirmed, err = a.store.ConfirmAsyncAnswer(echo.threadID, sendID, echo.itemID); confirmed {
-			a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": echo.threadID})
+			a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: echo.threadID}))
 		}
 	} else {
 		return nil

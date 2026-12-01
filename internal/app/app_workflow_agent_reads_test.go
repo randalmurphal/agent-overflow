@@ -528,10 +528,10 @@ func (h *watchHarness) move(t *testing.T, itemID, phaseID string, attempt int, f
 	if err := h.app.store.UpdateWorkItemState(itemID, string(to), string(reason), 0); err != nil {
 		t.Fatal(err)
 	}
-	h.app.afterWorkflowEngineEvent("workflow:item-state", engine.StateEvent{
+	h.app.afterWorkflowEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: itemID, ProjectID: defaultTestProjectID, From: from, To: to,
 		Reason: reason, PhaseID: phaseID, Attempt: attempt,
-	})
+	}))
 }
 
 // A watch with no cursor answers immediately with where the run is and the

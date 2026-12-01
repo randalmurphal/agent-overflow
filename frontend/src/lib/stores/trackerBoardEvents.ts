@@ -20,7 +20,7 @@ export interface TrackerBoardEvent {
   read_again?: boolean;
   /** One project's pins that changed (trackerapp.ProjectPins): only that
    * project's subscriptions hold them. */
-  pins?: { project: string; pins: string[] } | null;
+  pins?: { project: string; pins: string[] | null } | null;
   /** One project's dashboards of the board changed
    * (trackerapp.ProjectDashboards), and with `counts` what they count:
    * only that project's subscriptions take it. */

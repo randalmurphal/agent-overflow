@@ -47,12 +47,117 @@ import type { ThreadHistoryStamp } from './threadHistoryStamps';
 import { itemEventQueued, itemEventsSettled } from './itemEventSettlement';
 
 import { loadSystems } from './systems.svelte';
-import { resetToLocalPage, pairViewOnly } from '../../test/helpers/scopes';
-import { stageBackend, resetStagedBackends } from '../../test/helpers/backends';
+import { resetToLocalPage, pairViewOnly, grantBackendScopes, revokeBackendScopes } from '../../test/helpers/scopes';
+import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
+import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { onBackendRecovery } from './transportRecovery';
 import { backendById } from '../transport/backends';
+import { noteThread } from '../transport/entityIndex';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
+import {
+  computerTransfers,
+  resetConversationTransfersForTest,
+} from './conversationTransfers.svelte';
+import {
+  getDiffReviewComments,
+  holdDiffReviewComments,
+  refreshDiffReviewComments,
+  replaceDiffReviewCommentsForTest,
+  resetDiffReviewCommentsForTest,
+} from './diffReviewComments.svelte';
+import {
+  getPlanComments,
+  refreshPlanComments,
+  resetProposedPlanCacheForTests,
+} from './proposedPlans.svelte';
+import {
+  liveUsageSnapshotRevision,
+  resetLiveUsageSnapshotsForTest,
+} from './threadContextWindow';
+import { applyUsageEvent } from './eventsProvider';
+import {
+  applyNewThreadDefaults,
+  resetNewThreadDefaultsForTest,
+} from './newThreadDefaults';
+import {
+  loadMachineUpdate,
+  machineUpdate,
+  requestServiceUpdate,
+  resetServiceUpdatesForTest,
+} from './serviceUpdate.svelte';
+import {
+  getUpdateState,
+  initUpdates,
+  resetForTest as resetUpdatesForTest,
+} from './updates.svelte';
+import {
+  getProviderRateLimits,
+  getRateLimitsTrackedMutationCountForTest,
+  resetForTest as resetRateLimitsForTest,
+  setProviderRateLimits,
+} from './rateLimitsInfo.svelte';
+import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
+import {
+  getUsageRefreshVersion,
+  onThreadUsageRefresh,
+  resetUsageRefreshForTest,
+} from './usageRefresh.svelte';
+import {
+  attachMcpServers,
+  __resetMcpServersStoreForTest,
+} from './mcpServers.svelte';
+import {
+  attachRemoteJobs,
+  __resetRemoteJobsForTest,
+} from './remoteJobs.svelte';
+import {
+  applySubagentProgress,
+  liveSubagentProgress,
+  resetForTest as resetSubagentProgressForTest,
+} from './subagentProgress.svelte';
+import {
+  ensureEditorsLoaded,
+  resetEditorsForTest,
+} from './editors.svelte';
+import {
+  refreshDictationSources,
+} from './dictation.svelte';
+import {
+  refreshReadAloudSource,
+  resetReadAloudSourcesForTest,
+} from './readAloudSource.svelte';
+import { createThreadPane } from './thread.svelte';
+import { registerPaneForTest } from './panes.svelte';
+import {
+  getProviderStatus,
+  resetForTest as resetProviderStatusForTest,
+} from './providerStatus.svelte';
+import { onTrackerSetupUpdated } from './trackerBoardEvents';
+import { composeWorkspaceKey } from '../utils/workspaceKey';
+
+async function flushMicrotasks(rounds = 8): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
+function stageLaptop(launchId: string, capabilities: string[] = []) {
+  const laptop = stageBackend({
+    hello: {
+      protocolVersion: 1,
+      capabilities,
+      backendId: REMOTE_BACKEND_UUID,
+      backendName: 'Laptop',
+      serverTimeMs: 0,
+      clockSkewMs: 0,
+      bundleId: '',
+      bundleVersion: '',
+      minShellBuild: 0,
+      launchId,
+    },
+  });
+  setBackendIdentityFromBootstrap(REMOTE_BACKEND_UUID, `gen-${launchId}`, 'Laptop', 'laptop');
+  return laptop;
+}
 
 it('starts a gap snapshot after older queued replay mutations settle', async () => {
   resetPanesForTest();
@@ -279,7 +384,7 @@ describe('transport gap — attributed item-event loss', () => {
     expect(surfaceRefresh.other).not.toHaveBeenCalled();
     expect(threadItemCache.get('named-thread')?.historyStamp).toBeNull();
     expect(threadItemCache.get('other-thread')?.historyStamp).toEqual({ epoch: 1, rev: 31, attested: false });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
     expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
   });
 
@@ -668,6 +773,594 @@ describe('transport gap — the tracker board channel', () => {
       board.release();
       off();
       resetStagedBackends();
+    }
+  });
+});
+
+describe('transport gap — targeted surface recovery', () => {
+  beforeEach(() => {
+    resetPanesForTest();
+    setBindingMock('ListThreads', async () => []);
+    setBindingMock('ListProjects', async () => []);
+    setBindingMock('ListThreadGroups', async () => []);
+  });
+
+  afterEach(() => {
+    resetPanesForTest();
+    resetConversationTransfersForTest();
+    resetDiffReviewCommentsForTest();
+    resetProposedPlanCacheForTests();
+    resetUsageRefreshForTest();
+    __resetMcpServersStoreForTest();
+    __resetRemoteJobsForTest();
+    resetSubagentProgressForTest();
+    resetEditorsForTest();
+    resetReadAloudSourcesForTest();
+    resetProviderStatusForTest();
+    resetLiveUsageSnapshotsForTest();
+    resetNewThreadDefaultsForTest();
+    resetServiceUpdatesForTest();
+    resetUpdatesForTest();
+    resetRateLimitsForTest();
+    __setTransportHelloForTest(null);
+    resetStagedBackends();
+  });
+
+  it('thread:transfer refreshes transfers on the origin computer and holds recovery until settled', async () => {
+    const laptop = stageLaptop('laptop-launch-1', ['conversation.transfer.v1']);
+    await grantBackendScopes('laptop', ['threads:read']);
+    const phases: string[] = [];
+    const off = onBackendRecovery((backend, phase) => phases.push(`${backend}:${phase}`));
+    let answer!: (rows: unknown[]) => void;
+    const read = setBindingMock('GetThreadTransfers', () => new Promise<unknown[]>((resolve) => {
+      answer = resolve;
+    }));
+    try {
+      laptop.replay('start');
+      applyTransportGap(
+        { channel: 'thread:transfer', seq: 4 },
+        { backendId: backendById('laptop')!.backendId },
+      );
+      laptop.replay('complete');
+      expect(read).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(phases).toEqual(['laptop:start']);
+
+      answer([{
+        id: 'op-1',
+        direction: 'outgoing',
+        kind: 'move',
+        threadId: 'thread-1',
+        targetThreadId: 'thread-2',
+        peerBackendId: 'home-id',
+        phase: 'complete',
+        needsDestination: false,
+        ownershipEpoch: 1,
+        createdAt: 100,
+        updatedAt: 500,
+      }]);
+      await vi.waitFor(() => expect(phases).toEqual(['laptop:start', 'laptop:complete']));
+      expect(computerTransfers('laptop').rows.find((row) => row.id === 'op-1')?.phase).toBe('complete');
+    } finally {
+      off();
+      revokeBackendScopes('laptop');
+    }
+  });
+
+  it('review:comments-changed re-reads held diff and plan comments without a blanket pane refresh', async () => {
+    const diffRead = setBindingMock('ListDiffReviewComments', async () => [
+      { id: 'c-2', threadId: 't-rev', scope: 'workspace', sourceKey: 'HEAD', filePath: 'a.ts', oldLine: 0, newLine: 5, body: 'updated', status: 'draft', createdAt: 2 },
+    ]);
+    const planRead = setBindingMock('ListProposedPlanComments', async () => []);
+
+    replaceDiffReviewCommentsForTest('t-rev', 'workspace', 'HEAD', []);
+    await refreshPlanComments('t-rev', 'plan-1');
+    expect(planRead).toHaveBeenCalledTimes(1);
+
+    applyTransportGap({ channel: 'review:comments-changed', seq: 2 });
+
+    await vi.waitFor(() => expect(diffRead).toHaveBeenCalledWith('t-rev', 'workspace', 'HEAD'));
+    await vi.waitFor(() => expect(planRead).toHaveBeenCalledTimes(2));
+    expect(getDiffReviewComments('t-rev', 'workspace', 'HEAD').map((c) => c.id)).toEqual(['c-2']);
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('review:comments-changed during the first diff-comment read fences out the stale initial reply', async () => {
+    let resolveFirst!: (rows: unknown[]) => void;
+    let resolveSecond!: (rows: unknown[]) => void;
+    let calls = 0;
+    setBindingMock('ListDiffReviewComments', () => new Promise<unknown[]>((resolve) => {
+      calls += 1;
+      if (calls === 1) resolveFirst = resolve;
+      else resolveSecond = resolve;
+    }));
+
+    const first = refreshDiffReviewComments('t-race', 'workspace', 'HEAD');
+    expect(calls).toBe(1);
+
+    // Gap lands before the initial read resolves: must see the in-flight source and start a fresher read.
+    applyTransportGap({ channel: 'review:comments-changed', seq: 3 });
+    await vi.waitFor(() => expect(calls).toBe(2));
+
+    resolveSecond([
+      { id: 'c-fresh', threadId: 't-race', scope: 'workspace', sourceKey: 'HEAD', filePath: 'a.ts', oldLine: 0, newLine: 5, body: 'fresh', status: 'draft', createdAt: 2 },
+    ]);
+    await vi.waitFor(() => expect(getDiffReviewComments('t-race', 'workspace', 'HEAD').map((c) => c.id)).toEqual(['c-fresh']));
+
+    // Late resolution of the pre-gap read must not overwrite the fresher list.
+    resolveFirst([
+      { id: 'c-stale', threadId: 't-race', scope: 'workspace', sourceKey: 'HEAD', filePath: 'a.ts', oldLine: 0, newLine: 1, body: 'stale', status: 'draft', createdAt: 1 },
+    ]);
+    await first;
+    expect(getDiffReviewComments('t-race', 'workspace', 'HEAD').map((c) => c.id)).toEqual(['c-fresh']);
+  });
+
+  it('review:comments-changed still refreshes a cached source whose hold was released during initial load', async () => {
+    let resolveInitial!: (rows: unknown[]) => void;
+    let calls = 0;
+    setBindingMock('ListDiffReviewComments', () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<unknown[]>((resolve) => {
+          resolveInitial = resolve;
+        });
+      }
+      return Promise.resolve([
+        { id: 'c-after-gap', threadId: 't-hold', scope: 'workspace', sourceKey: 'HEAD', filePath: 'a.ts', oldLine: 0, newLine: 9, body: 'updated', status: 'draft', createdAt: 2 },
+      ]);
+    });
+
+    const release = holdDiffReviewComments('t-hold', 'workspace', 'HEAD');
+    const initial = refreshDiffReviewComments('t-hold', 'workspace', 'HEAD');
+    // Unmount releases the hold while the first fetch is still in flight; the
+    // entry stays in the bounded LRU cache when the fetch completes, so a later
+    // gap must still know its metadata and refresh it.
+    release();
+    resolveInitial([
+      { id: 'c-initial', threadId: 't-hold', scope: 'workspace', sourceKey: 'HEAD', filePath: 'a.ts', oldLine: 0, newLine: 1, body: 'initial', status: 'draft', createdAt: 1 },
+    ]);
+    await initial;
+    expect(getDiffReviewComments('t-hold', 'workspace', 'HEAD').map((c) => c.id)).toEqual(['c-initial']);
+
+    applyTransportGap({ channel: 'review:comments-changed', seq: 4 });
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await vi.waitFor(() => expect(getDiffReviewComments('t-hold', 'workspace', 'HEAD').map((c) => c.id)).toEqual(['c-after-gap']));
+  });
+
+  it('review:comments-changed preserves already-loaded plan comments when the gap refresh fails', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const existing = [
+      { id: 'pc-1', threadId: 't-plan', planItemId: 'plan-1', quote: 'step 1', body: 'keep me', status: 'draft', createdAt: 1 },
+    ];
+    let fail = false;
+    setBindingMock('ListProposedPlanComments', async () => {
+      if (fail) throw new Error('transient disconnect');
+      return existing;
+    });
+    try {
+      await refreshPlanComments('t-plan', 'plan-1');
+      expect(getPlanComments('t-plan', 'plan-1').map((c) => c.id)).toEqual(['pc-1']);
+
+      fail = true;
+      applyTransportGap({ channel: 'review:comments-changed', seq: 4 });
+      await vi.waitFor(() => expect(errSpy).toHaveBeenCalled());
+      expect(getPlanComments('t-plan', 'plan-1').map((c) => c.id)).toEqual(['pc-1']);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('usage:thread_cost bumps usage version and notifies mounted listeners without a blanket refresh', async () => {
+    threadItemCache.set('t-cost-stamp', snapshot('t-cost-stamp', { epoch: 1, rev: 12, attested: false }));
+    const before = getUsageRefreshVersion();
+    const notified = vi.fn();
+    const stop = onThreadUsageRefresh('thread-cost', notified);
+    try {
+      applyTransportGap({ channel: 'usage:thread_cost', seq: 5 });
+      await flushMicrotasks();
+      expect(getUsageRefreshVersion()).toBe(before + 1);
+      expect(notified).toHaveBeenCalledTimes(1);
+      expect(threadItemCache.get('t-cost-stamp')?.historyStamp).toEqual({ epoch: 1, rev: 12, attested: false });
+      expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it('mcp:oauth-completed re-lists held MCP servers on the origin computer without refreshing panes', async () => {
+    const list = setBindingMock('ListWorkspaceMcpServers', async () => []);
+    const key = composeWorkspaceKey(HOME_BACKEND, '/repo');
+    const hold = attachMcpServers(key, {
+      backend: HOME_BACKEND,
+      provider: 'claude',
+      threadId: '',
+      workspacePath: '/repo',
+    });
+    try {
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      applyTransportGap({ channel: 'mcp:oauth-completed', seq: 3 });
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+      expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+    } finally {
+      hold.release();
+    }
+  });
+
+  it('settings:updated re-reads loaded editor, dictation, and read-aloud sources on the origin computer only', async () => {
+    stageLaptop('laptop-settings-1');
+    setBindingMock('GetSettings', async () => ({}));
+    setBindingMock('GetProviderMemory', async () => ({ files: [] }));
+    setBindingMock('ListAvailableEditors', async () => []);
+    const editorSettings = setBindingMock('GetEditorSettings', async () => ({ preference: 'vscode' }));
+    const dictation = setBindingMock('DictationSources', async () => ({ subscription: true, live: false, chatGPTSignIn: true }));
+    const readAloud = setBindingMock('ReadAloudSource', async () => ({ available: true, voices: [] }));
+
+    await ensureEditorsLoaded(HOME_BACKEND);
+    await refreshDictationSources(HOME_BACKEND);
+    await refreshReadAloudSource(HOME_BACKEND);
+    expect(editorSettings).toHaveBeenCalledTimes(1);
+    expect(dictation).toHaveBeenCalledTimes(1);
+    expect(readAloud).toHaveBeenCalledTimes(1);
+
+    // Gap originating on the peer computer must not refetch home's loaded stores.
+    applyTransportGap(
+      { channel: 'settings:updated', seq: 7 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await flushMicrotasks();
+    expect(editorSettings).toHaveBeenCalledTimes(1);
+    expect(dictation).toHaveBeenCalledTimes(1);
+    expect(readAloud).toHaveBeenCalledTimes(1);
+
+    // Gap originating on home refetches all three loaded stores.
+    applyTransportGap({ channel: 'settings:updated', seq: 8 });
+    await vi.waitFor(() => expect(editorSettings).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(dictation).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(readAloud).toHaveBeenCalledTimes(2));
+  });
+
+  it('provider:usage scopes recovery to the origin computer and preserves newer live usage ticks and resets', async () => {
+    stageLaptop('laptop-usage-1');
+    noteThread('t-usage', HOME_BACKEND);
+    const thread = makeThread({ id: 't-usage', contextWindow: 200_000 });
+    prependThread(thread);
+    const pane = await buildPane(thread, [], 'main');
+
+    const resolvers: Array<(row: unknown) => void> = [];
+    const getThread = setBindingMock('GetThread', () => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    const getRateLimits = setBindingMock('GetRateLimitsSnapshots', async () => []);
+
+    try {
+      // A gap from the remote computer must not query home's open thread.
+      applyTransportGap(
+        { channel: 'provider:usage', seq: 1 },
+        { backendId: backendById('laptop')!.backendId },
+      );
+      await vi.waitFor(() => expect(getRateLimits).toHaveBeenCalledTimes(1));
+      expect(getThread).not.toHaveBeenCalled();
+
+      // 1. Live usage tick overtakes an in-flight GetThread: late reply must not overwrite it.
+      applyUsageEvent({ threadId: 't-usage', action: 'usage', usedTokens: 10_000, maxTokens: 200_000, contextPercent: 5 });
+      applyTransportGap({ channel: 'provider:usage', seq: 2 });
+      await vi.waitFor(() => expect(getThread).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(getRateLimits).toHaveBeenCalledTimes(2));
+
+      applyUsageEvent({ threadId: 't-usage', action: 'usage', usedTokens: 90_000, maxTokens: 200_000, contextPercent: 45 });
+      resolvers.shift()!({
+        ...thread,
+        lastTokenUsage: JSON.stringify({ usedTokens: 20_000, maxTokens: 200_000, contextPercent: 10 }),
+      });
+      await flushMicrotasks();
+      expect(pane.contextWindow?.usedTokens).toBe(90_000);
+
+      // 2. Live reset overtakes an in-flight GetThread: late reply carrying pre-reset
+      // lastTokenUsage must NOT restore usage onto pane.thread or pane.contextWindow.
+      applyTransportGap({ channel: 'provider:usage', seq: 3 });
+      await vi.waitFor(() => expect(getThread).toHaveBeenCalledTimes(2));
+
+      applyUsageEvent({ threadId: 't-usage', action: 'reset' });
+      expect(pane.contextWindow?.usedTokens).toBe(0);
+      expect(pane.thread?.lastTokenUsage).toBe('');
+
+      resolvers.shift()!({
+        ...thread,
+        lastTokenUsage: JSON.stringify({ usedTokens: 95_000, maxTokens: 200_000, contextPercent: 47.5 }),
+      });
+      await flushMicrotasks();
+      expect(pane.contextWindow?.usedTokens).toBe(0);
+      expect(pane.thread?.lastTokenUsage).toBe('');
+
+      // 3. Removing the thread releases its revision tracking entry.
+      expect(liveUsageSnapshotRevision('t-usage')).toBeGreaterThan(0);
+      removeThread('t-usage');
+      expect(liveUsageSnapshotRevision('t-usage')).toBe(0);
+    } finally {
+      removeThread('t-usage');
+    }
+  });
+
+  it('provider:background_tasks_changed re-lists held remote jobs and hydrates live agents without wiping active ones', async () => {
+    await buildPane(makeThread({ id: 't-bg' }), [], 'main');
+    const listJobs = setBindingMock('ListThreadRemoteCommands', async () => []);
+    const liveState = setBindingMock('GetThreadLiveState', async () => ({
+      threadId: 't-bg',
+      subagentProgress: [
+        {
+          threadId: 't-bg',
+          itemId: 'agent-active',
+          progress: { toolUses: 2, totalTokens: 100 },
+          updatedAt: 10,
+        },
+      ],
+      codexAgents: [],
+    }));
+    applySubagentProgress({
+      threadId: 't-bg',
+      itemId: 'agent-active',
+      progress: { toolUses: 2, totalTokens: 100 },
+      updatedAt: 10,
+    });
+    applySubagentProgress({
+      threadId: 't-bg',
+      itemId: 'agent-settled',
+      progress: { toolUses: 1, totalTokens: 50 },
+      updatedAt: 9,
+    });
+    expect(liveSubagentProgress('t-bg', 'agent-active')).toBeDefined();
+    expect(liveSubagentProgress('t-bg', 'agent-settled')).toBeDefined();
+
+    const hold = attachRemoteJobs('t-bg');
+    try {
+      await vi.waitFor(() => expect(listJobs).toHaveBeenCalledTimes(1));
+      applyTransportGap({ channel: 'provider:background_tasks_changed', seq: 6 });
+      await vi.waitFor(() => expect(listJobs).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(liveState).toHaveBeenCalled());
+      await vi.waitFor(() => expect(liveSubagentProgress('t-bg', 'agent-settled')).toBeUndefined());
+      // Active quiet agent survives gap recovery intact.
+      expect(liveSubagentProgress('t-bg', 'agent-active')).toBeDefined();
+      expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+    } finally {
+      hold.release();
+    }
+  });
+
+  it('chatbar:new-thread-defaults recovers updated project drafts while leaving unrelated projects untouched and fencing stale replies', async () => {
+    const paneA = createThreadPane({ paneId: 'draft-pane-a' });
+    paneA.startDraftPlaceholder(
+      { id: 'proj-a', path: '/repo-a', name: 'Repo A', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false },
+      'chat',
+      { provider: 'claude', model: 'claude-sonnet', runtimeMode: 'approval-required', workspacePath: '/repo-a', branch: 'main' },
+    );
+    const paneB = createThreadPane({ paneId: 'draft-pane-b' });
+    paneB.startDraftPlaceholder(
+      { id: 'proj-b', path: '/repo-b', name: 'Repo B', sortPosition: 1, createdAt: 0, updatedAt: 0, archived: false },
+      'chat',
+      { provider: 'codex', model: 'gpt-5-codex', runtimeMode: 'full-access', workspacePath: '/repo-b', branch: 'main' },
+    );
+    registerPaneForTest('draft-pane-a', paneA);
+    registerPaneForTest('draft-pane-b', paneB);
+
+    const recoveredDefaults = {
+      provider: 'claude',
+      model: 'claude-opus-4-6',
+      reasoningEffort: 'high',
+      fastMode: false,
+      contextWindow: 0,
+      runtimeMode: 'auto',
+      branch: 'main',
+      workspacePath: '/repo-a',
+    };
+    const readProjectDefaults = setBindingMock('GetProjectNewThreadDefaults', async (projectId: string) =>
+      projectId === 'proj-a' ? { projectId: 'proj-a', defaults: recoveredDefaults, revision: 1 } : null,
+    );
+
+    applyTransportGap({ channel: 'chatbar:new-thread-defaults', seq: 2 });
+    await vi.waitFor(() => expect(paneA.thread?.model).toBe('claude-opus-4-6'));
+    expect(paneA.thread?.runtimeMode).toBe('auto');
+    expect(readProjectDefaults).toHaveBeenCalledWith('proj-a');
+    expect(readProjectDefaults).toHaveBeenCalledWith('proj-b');
+    expect(paneB.thread?.model).toBe('gpt-5-codex');
+    expect(paneB.thread?.runtimeMode).toBe('full-access');
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+
+    // Deferred gap reply fenced by a newer live event.
+    let resolveDeferredLive!: (val: unknown) => void;
+    setBindingMock('GetProjectNewThreadDefaults', (projectId: string) =>
+      projectId === 'proj-a' ? new Promise((resolve) => { resolveDeferredLive = resolve; }) : Promise.resolve(null),
+    );
+    applyTransportGap({ channel: 'chatbar:new-thread-defaults', seq: 3 });
+    await vi.waitFor(() => expect(resolveDeferredLive).toBeDefined());
+    applyNewThreadDefaults({
+      projectId: 'proj-a',
+      revision: 3,
+      defaults: { ...recoveredDefaults, model: 'claude-live-newest', runtimeMode: 'full-access' },
+    });
+    resolveDeferredLive({
+      projectId: 'proj-a',
+      revision: 2,
+      defaults: { ...recoveredDefaults, model: 'claude-stale-gap', runtimeMode: 'approval-required' },
+    });
+    await flushMicrotasks();
+    expect(paneA.thread?.model).toBe('claude-live-newest');
+    expect(paneA.thread?.runtimeMode).toBe('full-access');
+  });
+
+  it('service:update-outcome gap recovers lastOutcome verdict without resurrecting it after a new request', async () => {
+    const rollbackVerdict = {
+      updateId: 'upd-rb-1',
+      outcome: 'rolled-back',
+      version: '1.2.0',
+      target: '1.3.0',
+      reason: 'health check failed',
+    };
+    const readStatus = setBindingMock('GetServiceUpdateStatus', async () => ({
+      supervised: true,
+      available: true,
+      currentVersion: '1.2.0',
+      phase: 'idle',
+      lastOutcome: rollbackVerdict,
+    }));
+    setBindingMock('RequestServiceUpdate', async () => undefined);
+
+    applyTransportGap({ channel: 'service:update-outcome', seq: 1 });
+    await vi.waitFor(() => expect(readStatus).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(machineUpdate(HOME_BACKEND).outcome).toEqual(rollbackVerdict));
+
+    // Starting a new update clears the shown verdict; a later status read still
+    // carrying the previous boot's lastOutcome must NOT resurrect it.
+    await requestServiceUpdate(HOME_BACKEND, 'v1.4.0');
+    expect(machineUpdate(HOME_BACKEND).outcome).toBeNull();
+    await loadMachineUpdate(HOME_BACKEND);
+    expect(readStatus).toHaveBeenCalledTimes(2);
+    expect(machineUpdate(HOME_BACKEND).outcome).toBeNull();
+  });
+
+  it('updater:* gap recovers authoritative terminal ready and error phases via GetUpdaterStatus', async () => {
+    setBindingMock('CheckForUpdate', async () => ({ supported: true, available: true, currentVersion: '1.0.0', latestVersion: '1.1.0' }));
+    let statusAnswer: Record<string, unknown> = { phase: 'ready' };
+    const readUpdater = setBindingMock('GetUpdaterStatus', async () => statusAnswer);
+    const stop = initUpdates();
+    try {
+      // Unrelated no-op channels must NOT fall through into GetUpdaterStatus.
+      applyTransportGap({ channel: 'system:stats', seq: 1 });
+      applyTransportGap({ channel: 'notification:sound', seq: 1 });
+      await flushMicrotasks();
+      expect(readUpdater).not.toHaveBeenCalled();
+
+      emitWailsEvent('updater:progress', { written: 512, total: 1024 });
+      expect(getUpdateState().phase).toBe('downloading');
+
+      // Overlapping GetUpdaterStatus pulls: an older downloading reply resolving
+      // late must NOT overwrite a newer ready reply.
+      let resolveOldPull!: (value: unknown) => void;
+      let pullCalls = 0;
+      setBindingMock('GetUpdaterStatus', () => {
+        pullCalls += 1;
+        if (pullCalls === 1) {
+          return new Promise((resolve) => { resolveOldPull = resolve; });
+        }
+        return Promise.resolve(statusAnswer);
+      });
+      applyTransportGap({ channel: 'updater:progress', seq: 2 });
+      await vi.waitFor(() => expect(resolveOldPull).toBeDefined());
+      applyTransportGap({ channel: 'updater:ready', seq: 1 });
+      await vi.waitFor(() => expect(getUpdateState().phase).toBe('ready'));
+      resolveOldPull({ phase: 'downloading', written: 512, total: 1024 });
+      await flushMicrotasks();
+      expect(getUpdateState().phase).toBe('ready');
+
+      // Dropped updater:error gap recovers 'error' and message.
+      statusAnswer = { phase: 'error', errorStage: 'verify', errorMessage: 'checksum mismatch' };
+      applyTransportGap({ channel: 'updater:error', seq: 2 });
+      await vi.waitFor(() => expect(getUpdateState().phase).toBe('error'));
+      expect(getUpdateState().error).toContain('checksum mismatch');
+    } finally {
+      stop();
+    }
+  });
+
+  it('provider:usage gap reconciles removed quota accounts and fences against newer live removals and overlapping hydrations', async () => {
+    const futureReset = Math.floor(Date.now() / 1000) + 3600;
+    const acct1Snapshot = {
+      provider: 'claude',
+      accountId: 'acct-1',
+      limits: [{ limitId: 'primary', limitName: '5h', usedPercent: 40, windowMins: 300, resetsAt: futureReset }],
+      updatedAt: 100,
+    };
+    setProviderRateLimits(acct1Snapshot, HOME_BACKEND);
+    expect(getProviderRateLimits('claude', 'acct-1', HOME_BACKEND)).toHaveLength(1);
+
+    // 1. Missed rate_limits_removed: GetRateLimitsSnapshots answers [] and clears stale acct-1.
+    setBindingMock('GetRateLimitsSnapshots', async () => []);
+    applyTransportGap({ channel: 'provider:usage', seq: 1 });
+    await vi.waitFor(() => expect(getProviderRateLimits('claude', 'acct-1', HOME_BACKEND)).toEqual([]));
+
+    // 2. Live rate_limits_removed lands while GetRateLimitsSnapshots is in flight:
+    // the late snapshot containing pre-removal acct-1 must NOT reinsert it.
+    setProviderRateLimits(acct1Snapshot, HOME_BACKEND);
+    let resolveSnapshots!: (rows: unknown[]) => void;
+    setBindingMock('GetRateLimitsSnapshots', () => new Promise<unknown[]>((resolve) => {
+      resolveSnapshots = resolve;
+    }));
+    applyTransportGap({ channel: 'provider:usage', seq: 2 });
+    await vi.waitFor(() => expect(resolveSnapshots).toBeDefined());
+
+    applyUsageEvent({
+      threadId: '',
+      action: 'rate_limits_removed',
+      rateLimits: { provider: 'claude', accountId: 'acct-1', limits: [], updatedAt: 200 },
+    });
+    expect(getProviderRateLimits('claude', 'acct-1', HOME_BACKEND)).toEqual([]);
+
+    resolveSnapshots([acct1Snapshot]);
+    await flushMicrotasks();
+    expect(getProviderRateLimits('claude', 'acct-1', HOME_BACKEND)).toEqual([]);
+
+    // 3. Overlapping hydrations: older read resolving AFTER newer empty read
+    // must NOT resurrect the removed account.
+    let resolveFirstHydrate!: (rows: unknown[]) => void;
+    let resolveSecondHydrate!: (rows: unknown[]) => void;
+    let hydrateCalls = 0;
+    setBindingMock('GetRateLimitsSnapshots', () => new Promise<unknown[]>((resolve) => {
+      hydrateCalls += 1;
+      if (hydrateCalls === 1) resolveFirstHydrate = resolve;
+      else resolveSecondHydrate = resolve;
+    }));
+    applyTransportGap({ channel: 'provider:usage', seq: 3 });
+    await vi.waitFor(() => expect(resolveFirstHydrate).toBeDefined());
+    applyTransportGap({ channel: 'provider:usage', seq: 4 });
+    await vi.waitFor(() => expect(resolveSecondHydrate).toBeDefined());
+
+    resolveSecondHydrate([]);
+    await flushMicrotasks();
+    resolveFirstHydrate([acct1Snapshot]);
+    await flushMicrotasks();
+    expect(getProviderRateLimits('claude', 'acct-1', HOME_BACKEND)).toEqual([]);
+    expect(getRateLimitsTrackedMutationCountForTest()).toBe(0);
+  });
+
+  it('provider:status refreshes computer-wide provider binary statuses on gap', async () => {
+    const statuses = setBindingMock('GetProviderStatuses', async () => [
+      { provider: 'codex', status: 'not_found', message: 'missing binary' },
+    ]);
+
+    applyTransportGap({ channel: 'provider:status', seq: 4 });
+
+    await vi.waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(getProviderStatus('codex', HOME_BACKEND)?.status).toBe('not_found'));
+  });
+
+  it('keybindings:updated and tracker:setup_updated run targeted recovery without a blanket refresh', async () => {
+    const kb = setBindingMock('GetKeybindings', async () => ({ bindings: {}, warnings: [] }));
+    const trackerSeen: string[] = [];
+    onTrackerSetupUpdated((backend) => trackerSeen.push(backend));
+
+    applyTransportGap({ channel: 'keybindings:updated', seq: 1 });
+    applyTransportGap({ channel: 'tracker:setup_updated', seq: 2 });
+
+    await vi.waitFor(() => expect(kb).toHaveBeenCalledTimes(1));
+    expect(trackerSeen).toContain(HOME_BACKEND);
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('owner-handled and backend-only channels do not warn or trigger a blanket pane refresh', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const channel of [
+        'workflow:gate-notify',
+        'provider:background_tray',
+        'computer-routes:changed',
+        'provider:terminal_output',
+      ] as const) {
+        applyTransportGap({ channel, seq: 8 });
+      }
+      await flushMicrotasks();
+      expect(warn).not.toHaveBeenCalled();
+      expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
   });
 });

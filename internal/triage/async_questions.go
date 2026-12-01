@@ -4,11 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/userquestion"
 )
+
+// AsyncQuestionsChangedEvent announces that a thread's persisted async
+// questions changed (eventchan.ProviderAsyncQuestionsChanged).
+type AsyncQuestionsChangedEvent struct {
+	ThreadID string `json:"threadId"`
+}
+
+// EventThreadID reports the event's thread id without reflection.
+func (e AsyncQuestionsChangedEvent) EventThreadID() string { return e.ThreadID }
 
 func (r *Router) handleAsyncQuestions(evt provider.ProviderEvent) (bool, error) {
 	meta, structured, err := userquestion.Decode(evt.Meta)
@@ -47,7 +55,7 @@ func (r *Router) handleAsyncQuestions(evt provider.ProviderEvent) (bool, error) 
 	if err != nil {
 		return true, err
 	}
-	r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(item))
-	r.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": evt.ThreadID})
+	r.emit(ItemStreamChannel.With(NewItemStreamUpsert(item)))
+	r.emit(AsyncQuestionsChangedChannel.With(AsyncQuestionsChangedEvent{ThreadID: evt.ThreadID}))
 	return true, nil
 }

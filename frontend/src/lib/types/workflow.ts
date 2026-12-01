@@ -53,7 +53,8 @@ export type WorkflowRunReason =
 export interface WorkflowItemStateEvent {
   itemId: string;
   projectId: string;
-  from: WorkflowRunState;
+  /** Empty string on initial run creation before the run had a prior state. */
+  from: WorkflowRunState | '';
   to: WorkflowRunState;
   reason?: WorkflowRunReason;
   /**
@@ -66,52 +67,12 @@ export interface WorkflowItemStateEvent {
   attempt?: number;
 }
 
-/**
- * WorkflowSoftStopEvent is the `workflow:soft-stop` payload: a run tree's
- * standing request to stop at its next call boundary was armed or withdrawn.
- * It is not an item-state transition because nothing about the run's state
- * changed — the run is still running, it simply now has an appointment.
- */
-export interface WorkflowSoftStopEvent {
-  itemId: string;
-  armed: boolean;
-}
-
-/**
- * WorkflowEngineStateEvent is the `workflow:engine-state` payload: the live
- * global pause flag. There is no queue, so this is the whole engine-wide
- * control surface.
- */
-export interface WorkflowEngineStateEvent {
-  paused: boolean;
-}
-
-export interface WorkflowPhaseStateEvent {
-  itemId: string;
-  phaseId: string;
-  attempt: number;
-  status: string;
-  /** Set when the event reports one fan-out unit inside the attempt. */
-  unitId?: string;
-  unitIndex?: number;
-  unitKind?: string;
-  /**
-   * The engine's own event time in Unix milliseconds, stamped on the single
-   * emit path (`engine.emitPhaseState`) so no site can forget it. A consumer
-   * patching a live view reads it as the transition's moment: a `running`
-   * status starts the attempt or unit, a terminal one ends it. Client time
-   * would drift across reconnects and replay, where an event's ARRIVAL says
-   * nothing about when it happened.
-   */
-  occurredAt: number;
-}
-
-export interface WorkflowErrorEvent {
-  itemId?: string;
-  error: string;
-  spend?: number;
-  wallClockMillis?: number;
-}
+export type {
+  WorkflowEngineStateEvent,
+  WorkflowErrorEvent,
+  WorkflowPhaseStateEvent,
+  WorkflowSoftStopEvent,
+} from '../generated/eventContracts';
 
 export interface WorkflowDigest {
   whatHappened: string;

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"agent-overflow/internal/appdirs"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/safecopy"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -48,10 +47,10 @@ func (r *Runner) captureArtifacts(done workflowCompletion, envelope json.RawMess
 	}
 	if err := json.Unmarshal(envelope, &control); err != nil {
 		log.Printf("workflow artifact capture %s: decode validated envelope: %v", done.key.ItemID, err)
-		r.host.Emit(eventchan.WorkflowError, map[string]any{
-			"itemId": done.key.ItemID,
-			"error":  "workflow artifact capture could not decode the validated envelope; inspect local diagnostics",
-		})
+		r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+			ItemID: done.key.ItemID,
+			Error:  "workflow artifact capture could not decode the validated envelope; inspect local diagnostics",
+		}))
 		return
 	}
 	vars := make(map[string]any, len(control.Outputs))
@@ -82,11 +81,11 @@ func (r *Runner) captureArtifacts(done workflowCompletion, envelope json.RawMess
 
 func (r *Runner) emitArtifactError(itemID, output string, err error) {
 	log.Printf("workflow artifact capture %s output %q: %v", itemID, output, err)
-	r.host.Emit(eventchan.WorkflowError, map[string]any{
-		"itemId": itemID,
-		"output": output,
-		"error":  fmt.Sprintf("workflow artifact %q capture failed; inspect local diagnostics", output),
-	})
+	r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+		ItemID: itemID,
+		Output: output,
+		Error:  fmt.Sprintf("workflow artifact %q capture failed; inspect local diagnostics", output),
+	}))
 }
 
 // CaptureArtifact copies one declared file deliverable out of a phase

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/projectapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -33,7 +32,7 @@ import (
 // creates a project row announces it here, so none has to know the watcher
 // exists (app_worktree_watch.go).
 func (a *App) broadcastProjectRow(action string, row store.Project) {
-	a.emitEvent(eventchan.ProjectUpdated, triage.ProjectUpdateEvent{Action: action, Project: &row})
+	a.emitEvent(triage.ProjectUpdatedChannel.With(triage.ProjectUpdateEvent{Action: action, Project: &row}))
 	a.syncWorktreeWatch()
 }
 
@@ -55,9 +54,9 @@ func (a *App) broadcastProjectWrite(action string, write projectapp.Write) {
 // first — so a client learns to close those panes before it learns the project
 // is gone, which is the order the deleting client's own sequence produces.
 func (a *App) broadcastProjectDeleted(projectID string) {
-	a.emitEvent(eventchan.ProjectUpdated, triage.ProjectUpdateEvent{
+	a.emitEvent(triage.ProjectUpdatedChannel.With(triage.ProjectUpdateEvent{
 		Action: triage.ProjectActionDeleted,
 		ID:     projectID,
-	})
+	}))
 	a.syncWorktreeWatch()
 }

@@ -8,7 +8,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/pump"
@@ -416,7 +415,7 @@ func (a *App) pumpPipeline(pump *pipelinePump) {
 		missed = false
 		arm(a.runCIPhase(ctx, &pump.ciPhase, forced, poll, func(ctx context.Context) {
 			if event, changed := a.pollPipeline(ctx, pump); changed {
-				a.emitPumpEvent(&pump.pumpCore, eventchan.PipelineUpdated, event)
+				a.emitPumpEvent(&pump.pumpCore, pipelineUpdatedChannel.With(event))
 			}
 		}))
 	}

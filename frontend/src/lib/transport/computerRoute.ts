@@ -4,18 +4,32 @@ export interface ComputerRoute { endpoint: string; certFingerprint?: string }
 export const MAX_COMPUTER_ROUTES = 4;
 const PIN = /^sha256:[0-9a-f]{64}$/;
 
+function hasControlOrSpace(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) <= 0x20) return true;
+  }
+  return false;
+}
+
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
+
 function normalizeComputerRoute(value: unknown): ComputerRoute | null {
   if (!value || typeof value !== 'object') return null;
   const route = value as Record<string, unknown>;
   if (typeof route.endpoint !== 'string' || route.endpoint.length > 2048 || route.endpoint.includes('\\')) return null;
   const text = route.endpoint.trim();
   // Validate the raw origin before URL can erase tabs or normalize /a/.. .
-  if (!/^https:\/\/[^/?#]+\/?$/.test(text) || /[\x00-\x20]/.test(text)) return null;
+  if (!/^https:\/\/[^/?#]+\/?$/.test(text) || hasControlOrSpace(text)) return null;
   try {
     const url = new URL(text);
     if (!url.hostname || url.username || url.password || url.pathname !== '/' || text.includes('?') || text.includes('#')) return null;
     const authority = text.slice('https://'.length).split('/')[0];
-    if (authority.endsWith(':') || url.port === '0' || /[^\x00-\x7f]/.test(authority)) return null;
+    if (authority.endsWith(':') || url.port === '0' || hasNonAscii(authority)) return null;
     if (!url.hostname.startsWith('[') && (url.hostname.length > 253 || url.hostname.split('.').some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) return null;
     if (route.certFingerprint !== undefined && route.certFingerprint !== '' && (typeof route.certFingerprint !== 'string' || !PIN.test(route.certFingerprint))) return null;
     return { endpoint: url.origin, ...(route.certFingerprint ? { certFingerprint: route.certFingerprint as string } : {}) };

@@ -40,7 +40,8 @@ type revWitness struct {
 	seen []revEmission
 }
 
-func (w *revWitness) emit(channel eventchan.Channel, data any) {
+func (w *revWitness) emit(ev eventchan.Event) {
+	channel, data := ev.Name(), ev.Data()
 	if channel.String() != "provider:item_event" {
 		return
 	}

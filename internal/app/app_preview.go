@@ -212,7 +212,7 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 	a.preview.last = servers
 	a.preview.mu.Unlock()
 
-	a.emit(eventchan.DevServerList, a.devServerList(servers))
+	a.emit(devServerListChannel.With(a.devServerList(servers)))
 	return servers, nil
 }
 

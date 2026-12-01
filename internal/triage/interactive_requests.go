@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -249,10 +248,10 @@ func (r *Router) RouteThreadPrompts(threadID string, fromPerson bool, skip func(
 	}
 	r.mu.Unlock()
 	for _, event := range approvals {
-		r.emit(eventchan.ProviderApproval, event)
+		r.emit(provider.ApprovalChannel.With(event))
 	}
 	for _, event := range questions {
-		r.emit(eventchan.ProviderUserInput, event)
+		r.emit(provider.UserInputChannel.With(event))
 	}
 	return len(approvals) + len(questions)
 }
@@ -347,10 +346,10 @@ func (r *Router) reroutePrompts(from string, refs []PromptRef, reject bool) int 
 	}
 	r.mu.Unlock()
 	for _, event := range approvals {
-		r.emit(eventchan.ProviderApproval, event)
+		r.emit(provider.ApprovalChannel.With(event))
 	}
 	for _, event := range questions {
-		r.emit(eventchan.ProviderUserInput, event)
+		r.emit(provider.UserInputChannel.With(event))
 	}
 	return len(approvals) + len(questions)
 }

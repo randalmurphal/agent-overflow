@@ -1,6 +1,7 @@
 import type { EventOrigin } from '../transport/handle';
 import { backendKeyForOrigin } from '../transport/backends';
 import type { PRListSnapshot } from './bindings';
+import type { PRListSnapshot as WirePRListSnapshot } from '../generated/eventContracts';
 import {
   applyPipelineCILogEvent,
   applyPipelineUpdatedEvent,
@@ -14,9 +15,13 @@ import {
 // stores with the computer that sent them. A pipeline's followed logs ride pr:ci_log with a pipelineKey
 // and no prKey (eventsPRReview.ts forwards them here).
 
-export function applyPullsUpdated(snapshot: PRListSnapshot | null | undefined, origin?: EventOrigin): void {
+export function applyPullsUpdated(snapshot: WirePRListSnapshot | null | undefined, origin?: EventOrigin): void {
   if (!snapshot || !Array.isArray(snapshot.projects)) return;
-  applyPullsUpdatedEvent(snapshot, backendKeyForOrigin(origin?.backendId ?? ''));
+  const normalized: PRListSnapshot = {
+    ...snapshot,
+    projects: snapshot.projects.map((p) => ({ ...p, rows: p.rows ?? [] })),
+  };
+  applyPullsUpdatedEvent(normalized, backendKeyForOrigin(origin?.backendId ?? ''));
 }
 
 export function applyPipelineUpdated(event: PipelineUpdatedEvent | null | undefined, origin?: EventOrigin): void {

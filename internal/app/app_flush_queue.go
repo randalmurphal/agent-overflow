@@ -12,7 +12,6 @@ import (
 
 	"agent-overflow/internal/agentmeta"
 	attachmentstore "agent-overflow/internal/attachment"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
@@ -1156,7 +1155,7 @@ func (a *App) publishFlushDispatch(threadID string, group []triage.QueuedFlushIt
 	// when it found them there. The frame owed for this flush needs a
 	// publish either way.
 	a.markSendsPendingDirty(threadID)
-	a.emit(eventchan.ProviderQueueFlushed, QueueFlushedEvent{ThreadID: threadID, Items: items})
+	a.emit(providerQueueFlushedChannel.With(QueueFlushedEvent{ThreadID: threadID, Items: items}))
 }
 
 // settleFlushGroup ends a group the provider write carried, or that had
@@ -1833,7 +1832,7 @@ func (a *App) dropDurableFlushQueue(threadID string) (held []ownedMessage) {
 	if a.queueDroppedForTest != nil {
 		a.queueDroppedForTest(threadID)
 	}
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	return held
 }
 
@@ -2182,10 +2181,10 @@ func (a *App) emitQueueStateChanged(threadID string) {
 	if items == nil {
 		items = []QueuedItem{}
 	}
-	a.emit(eventchan.ProviderQueueStateChanged, QueueStateChangedEvent{
+	a.emit(providerQueueStateChangedChannel.With(QueueStateChangedEvent{
 		ThreadID: threadID,
 		Items:    items,
-	})
+	}))
 }
 
 // maxQueueAttachmentCount caps the per-item attachment count at the

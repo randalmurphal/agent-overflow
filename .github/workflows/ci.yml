@@ -210,24 +210,7 @@ jobs:
       - run: pnpm --dir frontend run check
       - run: pnpm --dir frontend run build
       - run: make frontend-deadcode
-      - name: Resolve the change under test
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-change.sh "$RUNNER_TEMP/change"
-      - name: oxlint the changed frontend files
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          # Only the files a change touches are gated, with warnings denied,
-          # until the warning backlog is cleared; then the whole tree is.
-          files=$(grep -E '^frontend/(src|scripts)/.*\.(ts|js|mjs|cjs|svelte)$' "$RUNNER_TEMP/change/files" | sed 's|^frontend/||' | tr '\n' ' ' || true)
-          if [[ -z "$files" ]]; then
-            echo "No frontend sources changed."
-            exit 0
-          fi
-          # shellcheck disable=SC2086
-          make frontend-lint OXLINT_FLAGS="--deny-warnings $files"
+      - run: make frontend-lint
 
   # Four shards: internal/store is the longest package by far, app and
   # triage are the next two, and the rest fits beside them. The noremote

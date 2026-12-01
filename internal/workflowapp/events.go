@@ -19,11 +19,11 @@ import (
 // The engine emits from its command-loop goroutine, so nothing here may block
 // or re-enter the engine. Everything past the classification below runs on the
 // per-App serial queues.
-func (s *Service) prepareEngineEvent(name eventchan.Channel, payload any) {
-	if name != eventchan.WorkflowItemState {
+func (s *Service) prepareEngineEvent(evt eventchan.Event) {
+	if evt.Name() != eventchan.WorkflowItemState {
 		return
 	}
-	event, ok := payload.(engine.StateEvent)
+	event, ok := evt.Data().(engine.StateEvent)
 	if !ok {
 		return
 	}
@@ -46,10 +46,10 @@ func (s *Service) prepareEngineEvent(name eventchan.Channel, payload any) {
 	}
 }
 
-func (s *Service) afterEngineEvent(name eventchan.Channel, payload any) {
-	switch name {
+func (s *Service) afterEngineEvent(evt eventchan.Event) {
+	switch evt.Name() {
 	case eventchan.WorkflowItemState:
-		event, ok := payload.(engine.StateEvent)
+		event, ok := evt.Data().(engine.StateEvent)
 		if !ok {
 			return
 		}
@@ -66,7 +66,7 @@ func (s *Service) afterEngineEvent(name eventchan.Channel, payload any) {
 		// A gate took a `notify:` route and the run continued (K1). It is the
 		// one surface that reports without a park, so it is decided from its own
 		// event rather than from a transition that never happens.
-		if event, ok := payload.(engine.NotifyEvent); ok {
+		if event, ok := evt.Data().(engine.NotifyEvent); ok {
 			s.afterWorkflowGateNotify(event)
 		}
 	}
@@ -74,8 +74,8 @@ func (s *Service) afterEngineEvent(name eventchan.Channel, payload any) {
 
 // AfterEngineEvent exposes the post-emission half for integration tests and
 // host adapters that already emitted through another controlled path.
-func (s *Service) AfterEngineEvent(name eventchan.Channel, payload any) {
-	s.afterEngineEvent(name, payload)
+func (s *Service) AfterEngineEvent(evt eventchan.Event) {
+	s.afterEngineEvent(evt)
 }
 
 func (s *Service) AfterStateEvent(event engine.StateEvent) {

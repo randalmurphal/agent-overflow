@@ -87,10 +87,10 @@ type Service struct {
 // HandleEngineEvent preserves the engine-event ordering contract: prepare
 // durable projection state, emit to the transport/replay bus, then schedule
 // application reactions.
-func (s *Service) HandleEngineEvent(name eventchan.Channel, payload any, emit func(eventchan.Channel, any)) {
-	s.prepareEngineEvent(name, payload)
-	emit(name, payload)
-	s.afterEngineEvent(name, payload)
+func (s *Service) HandleEngineEvent(evt eventchan.Event, emit func(eventchan.Event)) {
+	s.prepareEngineEvent(evt)
+	emit(evt)
+	s.afterEngineEvent(evt)
 }
 
 func (s *Service) WaitWake() { s.wake.Wait() }

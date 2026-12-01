@@ -52,8 +52,8 @@ export const clamp = (value: number, minValue: number, maxValue: number): number
 export function initSizeStore(length: number, estimate: (index: number) => number): SizeStore {
   return {
     length,
-    sizes: new Array<number>(length).fill(UNMEASURED),
-    offsets: new Array<number>(length + 1).fill(UNMEASURED),
+    sizes: Array<number>(length).fill(UNMEASURED),
+    offsets: Array<number>(length + 1).fill(UNMEASURED),
     offsetWatermark: -1,
     estimate,
   };
@@ -236,13 +236,13 @@ export function remapSizes(store: SizeStore, prevIndexByNewIndex: readonly numbe
   }
 
   const oldSizes = store.sizes;
-  const sizes = new Array<number>(newLength);
+  const sizes = Array<number>(newLength);
   for (let i = 0; i < newLength; i++) {
     const prev = prevIndexByNewIndex[i];
     sizes[i] = prev >= 0 && prev < oldLength ? oldSizes[prev] : UNMEASURED;
   }
 
-  const offsets = new Array<number>(newLength + 1).fill(UNMEASURED);
+  const offsets = Array<number>(newLength + 1).fill(UNMEASURED);
   const keepWatermark = Math.min(store.offsetWatermark, firstChanged);
   for (let i = 0; i <= keepWatermark; i++) {
     offsets[i] = store.offsets[i];
@@ -276,12 +276,12 @@ function prependHead(store: SizeStore, count: number): number {
   const oldOffsets = store.offsets;
   const oldWatermark = store.offsetWatermark;
   store.length += count;
-  store.sizes = new Array<number>(count).fill(UNMEASURED).concat(store.sizes);
+  store.sizes = Array<number>(count).fill(UNMEASURED).concat(store.sizes);
 
   // Rebuild the memo in one pass instead of discarding it: the new head
   // rows are estimate-sized prefix entries, and every previously computed
   // offset shifts by exactly their sum.
-  const offsets = new Array<number>(store.length + 1).fill(UNMEASURED);
+  const offsets = Array<number>(store.length + 1).fill(UNMEASURED);
   let top = 0;
   for (let i = 0; i < count; i++) {
     offsets[i] = top;
@@ -307,7 +307,7 @@ function removeHead(store: SizeStore, count: number): number {
     const newWatermark = store.offsetWatermark - count;
     store.length -= count;
     store.sizes = store.sizes.slice(count);
-    const offsets = new Array<number>(store.length + 1).fill(UNMEASURED);
+    const offsets = Array<number>(store.length + 1).fill(UNMEASURED);
     for (let i = 0; i <= newWatermark; i++) {
       offsets[i] = oldOffsets[i + count] - removedSize;
     }
@@ -325,7 +325,7 @@ function removeHead(store: SizeStore, count: number): number {
   }
   store.length -= count;
   store.sizes = store.sizes.slice(count);
-  store.offsets = new Array<number>(store.length + 1).fill(UNMEASURED);
+  store.offsets = Array<number>(store.length + 1).fill(UNMEASURED);
   store.offsetWatermark = -1;
   return -removedSize;
 }

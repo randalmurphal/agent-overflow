@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"agent-overflow/internal/composerdraft"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
@@ -249,12 +248,12 @@ func (a *App) giveBackTeardownRequests(threadID string, owed teardownRequests) {
 		a.redeliverMovedAgentWake(threadID, w)
 	}
 	if len(userItemIDs)+len(queueItemIDs) > 0 {
-		a.emit(eventchan.ProviderQueueRestored, QueueRestoredEvent{
+		a.emit(providerQueueRestoredChannel.With(QueueRestoredEvent{
 			ThreadID:     threadID,
 			Reason:       queueRestoredReasonRequestRequeued,
 			QueueItemIDs: queueItemIDs,
 			UserItemIDs:  userItemIDs,
-		})
+		}))
 	}
 	requeued := false
 	for _, r := range requests {

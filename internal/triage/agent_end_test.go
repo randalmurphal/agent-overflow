@@ -307,7 +307,7 @@ func TestSessionDiedReportsAFailedBackgroundSettle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	router := NewRouter(st, func(eventchan.Channel, any) {})
+	router := NewRouter(st, func(eventchan.Event) {})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	parkHandle(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 1})

@@ -54,6 +54,17 @@ describe('applyCommandLifecycle', () => {
     expect(getFlushedForThread('t1')[0].lifecycle?.state).toBe('cancelled');
   });
 
+  it('records a discarded message', () => {
+    seedFlushed();
+    applyCommandLifecycle({
+      threadId: 't1',
+      commandUuid: 'uuid-1',
+      userItemId: 'user:0:flush:1',
+      state: 'discarded',
+    });
+    expect(getFlushedForThread('t1')[0].lifecycle?.state).toBe('discarded');
+  });
+
   // An ack whose row the backend could not correlate has nothing to
   // attach to. Attaching it anywhere would label the wrong message.
   it('ignores an ack with no resolved row', () => {

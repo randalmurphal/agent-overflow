@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
@@ -683,7 +682,7 @@ func TestAWithdrawnRemoteWakeEndsItsOwnHold(t *testing.T) {
 	// The holder's next turn puts it to the holder again, as a new delivery.
 	// This fixture's spawner computer has no event bus, so its turn start is
 	// handed to the prompts' observer as its bus would.
-	p.source.tapWorkerPrompt(eventchan.ProviderTurnStarted, triage.TurnStartedEvent{ThreadID: next.ID, TurnID: next.ID + ":next"})
+	p.source.tapWorkerPrompt(triage.TurnStartedChannel.With(triage.TurnStartedEvent{ThreadID: next.ID, TurnID: next.ID + ":next"}))
 	p.drain(t)
 	if again := p.wakesFor(t, next.ID, 1)[0]; again.token != current.token || again.delivery == current.delivery {
 		t.Fatalf("the holder's next turn was given %+v after %+v, want the prompt under a new delivery", again, current)

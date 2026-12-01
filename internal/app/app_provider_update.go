@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/providerupdate"
@@ -95,7 +94,7 @@ func (a *App) providerUpdateService() *providerupdate.Service {
 			AfterRun: a.sweepProviderBinaries,
 			Client:   a.providerUpdateClient,
 			Emit: func(statuses []providerupdate.Status) {
-				a.emit(eventchan.ProviderUpdates, statuses)
+				a.emit(providerUpdatesChannel.With(statuses))
 			},
 			Now: time.Now,
 		})

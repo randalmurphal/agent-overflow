@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/activity"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/trackerapp"
@@ -189,8 +188,8 @@ func TestATurnStartNamesItsThreadsDay(t *testing.T) {
 	nine := time.Date(2026, 11, 24, 9, 0, 0, 0, time.Local)
 	a := activityApp(t, &activityClock{t: nine.Add(-time.Minute)})
 	at := nine.UnixMilli()
-	a.emit(eventchan.ProviderTurnStarted, triage.TurnStartedEvent{ThreadID: "t1", TurnIndex: 0, StartedAt: at})
-	a.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{ThreadID: "t2", TurnIndex: 0})
+	a.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{ThreadID: "t1", TurnIndex: 0, StartedAt: at}))
+	a.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{ThreadID: "t2", TurnIndex: 0}))
 	days, err := a.activity.Days("2026-11-24", "2026-11-24")
 	if err != nil {
 		t.Fatal(err)

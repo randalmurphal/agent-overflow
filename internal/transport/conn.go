@@ -1093,6 +1093,8 @@ func (h *connHandler) pumpEvents(ctx context.Context) {
 			h.sendWatermarks(buf, &deltas)
 		case e := <-h.sub.Events():
 			h.pumpEvent(e, buf, &deltas)
+		case <-h.sub.latestReady():
+			h.flushDeferred(buf, &deltas)
 		case r := <-h.replies:
 			h.flushQueued(buf, &deltas)
 			r.err = h.writeRaw(r.ctx, r.frame)
@@ -1159,9 +1161,8 @@ func (h *connHandler) replyError(ctx context.Context, id string, fe *FrameError)
 	h.writeReply(ctx, ServerFrame{Type: frameTypeRPC, ID: id, Error: fe})
 }
 
-// drainQueued moves every event queued in the subscriber when it is called
-// into buf, through the path a live event takes.
-func (h *connHandler) drainQueued(buf *coalesceBuffer, deltas *deltaCoalescer) {
+// drainEvents moves every event currently buffered in h.sub.Events() into buf.
+func (h *connHandler) drainEvents(buf *coalesceBuffer, deltas *deltaCoalescer) {
 drain:
 	for range len(h.sub.Events()) {
 		select {
@@ -1169,6 +1170,32 @@ drain:
 			h.pumpEvent(e, buf, deltas)
 		default:
 			break drain
+		}
+	}
+}
+
+// flushDeferred drains queued events first so lower-order buffered frames
+// precede any coalesced dropped RetentionLatestOnly frames or standalone gap
+// markers, then pumps each deferred item in global emission order.
+func (h *connHandler) flushDeferred(buf *coalesceBuffer, deltas *deltaCoalescer) {
+	if !h.sub.hasDeferred() {
+		return
+	}
+	h.drainEvents(buf, deltas)
+	for _, e := range h.sub.takeDeferred() {
+		h.pumpEvent(e, buf, deltas)
+	}
+}
+
+// drainQueued moves every event queued in the subscriber (including any
+// coalesced latest-only frames and standalone gap markers) into buf, through
+// the path a live event takes.
+func (h *connHandler) drainQueued(buf *coalesceBuffer, deltas *deltaCoalescer) {
+	for range 2 {
+		h.drainEvents(buf, deltas)
+		h.flushDeferred(buf, deltas)
+		if len(h.sub.Events()) == 0 && !h.sub.hasDeferred() {
+			return
 		}
 	}
 }

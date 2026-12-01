@@ -22,7 +22,7 @@ it('ignores isolated dropped frames and suspension, then learns a sustained slow
 });
 
 it('steps by the frame timestamp while its clock tracks delivery, including dropped frames', () => {
-  const { step: step } = createFrameStep();
+  const { step } = createFrameStep();
   const jitter = [0, 2.4, -2.4, 0.6, -0.6, 1.5, -1.5];
   for (let i = 0; i < 16; i++) expect(step(6.06 + jitter[i % jitter.length], 6.06)).toBe(6.06);
   expect(step(9.0, 6.06)).toBe(6.06);
@@ -47,7 +47,7 @@ it('does not treat late callbacks under load as a foreign clock', () => {
 });
 
 it('follows a refresh-rate change without evidence of a foreign clock', () => {
-  const { step: step } = createFrameStep();
+  const { step } = createFrameStep();
   for (let i = 0; i < 16; i++) step(16.67, 16.67);
   for (let i = 0; i < 40; i++) expect(step(4.17, 4.17)).toBe(4.17);
   for (let i = 0; i < 40; i++) expect(step(8.33, 8.33)).toBe(8.33);
@@ -78,7 +78,7 @@ it('holds whole delivered frames under a foreign timestamp clock and releases af
 });
 
 it('falls back to elapsed time before the clocks are known', () => {
-  const { step: step } = createFrameStep();
+  const { step } = createFrameStep();
   expect(step(7, 0)).toBe(7);
   expect(step(7, 6)).toBe(6);
   expect(() => step(Number.NaN, 1)).toThrow(RangeError);

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/pathlinks"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -852,7 +851,7 @@ func (r *Router) enrichStreamingPathRefsAndEmit(item store.Item, updatedAt int64
 	state.lastMerged = merged
 	state.lastRefs = refs
 	state.lastMetaBase = item.Meta
-	r.emit(eventchan.ProviderItemEvent, newItemStreamMeta(item.ThreadID, item.ID, item.ParentID, item.Kind, merged, updatedAt))
+	r.emit(ItemStreamChannel.With(newItemStreamMeta(item.ThreadID, item.ID, item.ParentID, item.Kind, merged, updatedAt)))
 }
 
 func (r *Router) loadProviderWorkspace(threadID string) (providerName, workspacePath string, err error) {

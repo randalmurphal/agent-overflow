@@ -19,6 +19,10 @@
 
   let { pane }: Props = $props();
 
+  function isUndelivered(lifecycle: FlushedLifecycle | undefined): boolean {
+    return lifecycle?.state === 'cancelled' || lifecycle?.state === 'discarded';
+  }
+
   // Hover copy for a provider delivery ack. Undefined lifecycle — the
   // only state an older Claude CLI or a Codex thread ever has — gets the
   // unchanged pre-ack wording, so this channel can only ever add detail.
@@ -34,17 +38,18 @@
       case 'completed':
         return 'The agent finished with this message';
       case 'cancelled':
+      case 'discarded':
         return 'The agent will not deliver this message';
     }
   }
 
   // Terse trailing hint. Only the two states the user can act on say
-  // anything: cancelled (it is never arriving) and a mid-turn delivery
-  // (the running turn just changed course). Everything else stays silent
-  // — the row itself already means "pending".
+  // anything: cancelled/discarded (it is never arriving) and a mid-turn
+  // delivery (the running turn just changed course). Everything else stays
+  // silent — the row itself already means "pending".
   function lifecycleHint(lifecycle: FlushedLifecycle | undefined): string {
     if (!lifecycle) return '';
-    if (lifecycle.state === 'cancelled') return 'not delivered';
+    if (isUndelivered(lifecycle)) return 'not delivered';
     if (lifecycle.state === 'started' && lifecycle.delivery === 'mid_turn') return 'steering';
     return '';
   }
@@ -113,13 +118,13 @@
         >
           <span
             class="select-none pt-px font-mono text-fg-hint/60"
-            class:animate-pulse={item.state === 'flushed' && item.lifecycle?.state !== 'cancelled'}
+            class:animate-pulse={item.state === 'flushed' && !isUndelivered(item.lifecycle)}
             aria-hidden="true"
           >→</span>
           <span
             class="line-clamp-3 flex-1 italic text-fg-muted/85"
-            class:line-through={item.lifecycle?.state === 'cancelled'}
-            class:opacity-60={item.lifecycle?.state === 'cancelled'}
+            class:line-through={isUndelivered(item.lifecycle)}
+            class:opacity-60={isUndelivered(item.lifecycle)}
           >
             {item.message}
           </span>

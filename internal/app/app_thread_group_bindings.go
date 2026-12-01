@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -22,7 +21,7 @@ type ThreadGroupUpdateEvent struct {
 }
 
 func (a *App) emitThreadGroup(action string, group store.ThreadGroup) {
-	a.emitEvent(eventchan.ThreadGroupUpdated, ThreadGroupUpdateEvent{Action: action, Group: group})
+	a.emitEvent(threadGroupUpdatedChannel.With(ThreadGroupUpdateEvent{Action: action, Group: group}))
 }
 
 // ListThreadGroups returns every sidebar thread group. The frontend loads

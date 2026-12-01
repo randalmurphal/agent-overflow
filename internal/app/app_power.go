@@ -39,7 +39,6 @@ package app
 import (
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/power"
 	"agent-overflow/internal/settings"
 )
@@ -86,5 +85,5 @@ func (a *App) applyKeepAwake(cfg settings.Settings) {
 	if err := apply(mode); err != nil {
 		log.Printf("keep awake: apply mode %s: %v", mode, err)
 	}
-	a.emit(eventchan.PowerKeepAwake, keepAwakeDirective{Mode: mode.String()})
+	a.emit(powerKeepAwakeChannel.With(keepAwakeDirective{Mode: mode.String()}))
 }

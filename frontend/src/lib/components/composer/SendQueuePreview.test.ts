@@ -176,6 +176,18 @@ describe('<SendQueuePreview>', () => {
       ).not.toContain('animate-pulse');
     });
 
+    it('stops the pulse and marks a discarded message as undelivered', async () => {
+      const { getByTestId } = await renderFlushed({ state: 'discarded' });
+      const row = getByTestId('send-queue-preview-row');
+      expect(row.getAttribute('data-lifecycle')).toBe('discarded');
+      expect(row.getAttribute('title')).toBe('The agent will not deliver this message');
+      expect(row.textContent).toContain('not delivered');
+      expect(
+        row.querySelector('span[aria-hidden="true"]')?.className,
+      ).not.toContain('animate-pulse');
+      expect(row.querySelector('.line-through')).not.toBeNull();
+    });
+
     it('stays quiet for a plain queued ack', async () => {
       const { getByTestId } = await renderFlushed({ state: 'queued' });
       const row = getByTestId('send-queue-preview-row');

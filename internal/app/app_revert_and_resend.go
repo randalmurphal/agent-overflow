@@ -210,7 +210,7 @@ func (a *App) RevertConversationAndResendMessage(
 		// Startup or persistence can fail after the native cut. Publish that cut
 		// and return its outcome explicitly even if the event arrives after the RPC.
 		if !published {
-			a.emit(eventchan.UserMessageReverted, cutEvent)
+			a.emit(userMessageRevertedChannel.With(cutEvent))
 		}
 
 	}()
@@ -229,7 +229,7 @@ func (a *App) RevertConversationAndResendMessage(
 		onUserMessageReady: func(replacement store.Item) {
 			projected := itemwire.Project(replacement, true)
 			cutEvent.Replacement = &projected
-			a.emit(eventchan.UserMessageReverted, cutEvent)
+			a.emit(userMessageRevertedChannel.With(cutEvent))
 			published = true
 		},
 	}, sendMessagePrepared{}); sendErr != nil {

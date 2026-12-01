@@ -486,8 +486,8 @@ export function initDevServers(): () => void {
   if (cancel !== null) return stopDevServers;
   installPreviewLinkActions({ open: openPreview, allow: allowPreviewPort });
   const cancels = [
-    wailsEventOn<DevServerList>('devserver:list', (list, origin) => {
-      applyFrame(backendKeyForOrigin(origin.backendId), list);
+    wailsEventOn('devserver:list', (list, origin) => {
+      applyFrame(backendKeyForOrigin(origin.backendId), { ...list, servers: list.servers ?? [] });
     }),
     onBackendHelloChange((key, hello) => {
       if (hello !== null) {

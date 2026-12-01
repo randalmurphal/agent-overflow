@@ -50,7 +50,7 @@ type capturedEventBus struct {
 	ch  chan capturedEvent
 	all []capturedEvent
 	// tap, when set, sees each router emission as a.emit's taps would.
-	tap func(eventchan.Channel, any)
+	tap func(eventchan.Event)
 }
 
 func newCapturedEventBus() *capturedEventBus {
@@ -72,14 +72,14 @@ func (b *capturedEventBus) emit(name string, data any) {
 // channel. Two methods rather than one because testEmitHook observes
 // a.emit's wire spelling (a string) while the router emits eventchan
 // constants.
-func (b *capturedEventBus) emitChannel(name eventchan.Channel, data any) {
+func (b *capturedEventBus) emitChannel(evt eventchan.Event) {
 	b.mu.Lock()
 	tap := b.tap
 	b.mu.Unlock()
 	if tap != nil {
-		tap(name, data)
+		tap(evt)
 	}
-	b.emit(name.String(), data)
+	b.emit(evt.Name().String(), evt.Data())
 }
 
 // observeRouterEvent is the router.SetEventHook callback. Each Handle

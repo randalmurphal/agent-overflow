@@ -46,6 +46,8 @@
   } from '../../../stores/worktreeIntent.svelte';
   import type { WorkspaceChangeLockState } from '../../../stores/workspaceChangeLock.svelte';
   import { wailsEventOn } from '../../../stores/wailsEvents';
+  import { backendKeyForOrigin } from '../../../transport/backends';
+  import { threadMachine } from '../../../stores/attachedBackends.svelte';
   import {
     createRefreshScheduler,
     type RefreshScheduler,
@@ -210,6 +212,20 @@
       wailsEventOn('provider:turn_completed', request),
       wailsEventOn('provider:background_tasks_changed', request),
       wailsEventOn('provider:background_task_state', request),
+      wailsEventOn('transport:gap', (gap, origin) => {
+        if (
+          gap.channel !== 'provider:turn_started'
+          && gap.channel !== 'provider:turn_completed'
+          && gap.channel !== 'provider:background_tasks_changed'
+          && gap.channel !== 'provider:background_task_state'
+        ) {
+          return;
+        }
+        if (backendKeyForOrigin(origin.backendId) !== threadMachine(pane.threadId ?? '', pane.thread?.projectId)) {
+          return;
+        }
+        request();
+      }),
     ];
     // The open's first fetch, through the same scheduler as everything else.
     scheduler.request({ immediate: true });

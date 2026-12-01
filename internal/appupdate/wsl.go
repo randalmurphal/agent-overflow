@@ -51,7 +51,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/selfupdate"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -359,7 +358,7 @@ func (a *Service) stageWSLUpdate(rel *updater.Release) (terminal func()) {
 	// The same channel and payload shape the desktop bridge forwards for
 	// EventUpdateReady, because it means the same thing to the frontend: the
 	// bytes are in place and the only step left is the user's restart.
-	return func() { a.emit(updaterReadyChannel, rel) }
+	return func() { a.emit(ReadyChannel.With(rel)) }
 }
 
 // removeFrameworkDownload removes the folder the framework downloaded src
@@ -447,11 +446,11 @@ func (a *Service) restartToUpdateWSL(onAbandoned func()) error {
 	a.updater.mu.Unlock()
 
 	log.Printf("updater: handing %s (%s) to the Windows launcher", filename, version)
-	a.emit(eventchan.UpdaterInstall, selfupdate.InstallDirective{
+	a.emit(InstallChannel.With(selfupdate.InstallDirective{
 		Filename: filename,
 		SHA256:   hex.EncodeToString(digest),
 		Version:  version,
-	})
+	}))
 	return nil
 }
 
@@ -699,11 +698,11 @@ func (a *Service) emitWSLInstallFailure(message string, onAbandoned func()) {
 	if onAbandoned != nil {
 		onAbandoned()
 	}
-	a.emit(updaterErrorChannel, updater.ErrorInfo{
+	a.emit(ErrorChannel.With(updater.ErrorInfo{
 		Stage:    updater.StageInstall,
 		Message:  message,
 		Provider: selfupdate.ProviderName,
-	})
+	}))
 }
 
 // launcherFailureMessage normalizes what the launcher said into something the
@@ -765,8 +764,8 @@ func (h wslUpdaterHost) Emit(name string, data ...any) bool {
 	}
 	// Not a failure when nothing is bridged: the framework emits several events
 	// that are redundant with the CheckForUpdate RPC's return value.
-	if channel, ok := bridgedChannel(name, payload); ok {
-		h.service.emit(channel, payload)
+	if evt, ok := bridgedEvent(name, payload); ok {
+		h.service.emit(evt)
 	}
 	return true
 }

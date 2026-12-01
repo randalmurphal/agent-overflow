@@ -322,11 +322,6 @@ export interface UsageEvent {
   rateLimits?: RateLimitsSnapshot;
 }
 
-export interface BackgroundTasksChangedEvent {
-  resetCodexAgents?: boolean;
-  threadId: string;
-}
-
 /**
  * `provider:background_tray` payload (Go: triage.BackgroundTrayEvent). A
  * delta answers for the launches in `launchIds` and for every launch a row
@@ -565,12 +560,11 @@ export interface TurnCompletedEvent {
    */
   assistantMessageId?: string;
   /**
-   * JSON-encoded string carrying the provider's `usage` snapshot. Triage
-   * round-trips it through SQLite so the shape matches the Go-side
-   * `json.RawMessage`. The listener parses this into TokenUsageSummary
-   * before exposing it to panes.
+   * Provider `usage` snapshot from `triage.TurnCompletedEvent.TokenUsage`
+   * (`json.RawMessage`). Arrives as a decoded JSON object on live frames (and
+   * may be a JSON string in legacy fixtures); `parseTokenUsage` accepts both.
    */
-  tokenUsage?: string;
+  tokenUsage?: unknown;
   errorMessage?: string;
   /** True when the turn ended via interruption / truncation / abort. */
   aborted?: boolean;
@@ -750,12 +744,7 @@ export interface ShellCommandEvent {
  * `thread:updated`; `branch` is the root's branch, for draft composers that
  * move there.
  */
-export interface WorktreeRemovedEvent {
-  projectId: string;
-  path: string;
-  branch: string;
-  threadIds: string[];
-}
+export type { WorktreeRemovedEvent } from '../generated/eventContracts';
 
 /** One resolved step of a setup run, in execution order. */
 export interface WorktreeSetupStepFrame {
@@ -788,7 +777,7 @@ export interface SubagentProgress {
 
 /** `provider:subagent_progress` payload (Go: triage.SubagentProgressEvent). */
 export interface SubagentProgressEvent {
-  codexAgent?: Item;
+  codexAgent?: Item | null;
   threadId: string;
   /** The launch tool_use the tick belongs to. */
   itemId: string;
@@ -796,20 +785,6 @@ export interface SubagentProgressEvent {
   parentId?: string;
   progress: SubagentProgress;
   updatedAt: number;
-}
-
-/**
- * `settings:updated` payload (Go: app.SettingsUpdatedEvent). One frame per
- * TIER a persisted settings write moved.
- *
- * Values never ride this channel — settings carry redacted fields with no read
- * path, so the frame names the changed keys and every client re-reads through
- * `GetSettings` (see `resyncSettings`). `tier` is "host" | "user" | "device":
- * whose preference moved (the backend machine's, the person's, this screen's).
- */
-export interface SettingsUpdatedEvent {
-  tier: string;
-  keys: string[];
 }
 
 /**

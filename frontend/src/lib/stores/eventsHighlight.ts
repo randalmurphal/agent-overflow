@@ -160,7 +160,7 @@ export function applyHighlightLive(evt: HighlightLiveCodeEvent, origin?: EventOr
  * for keyframes; a thread leaving the watched set takes its rows along.
  */
 export function setupHighlightLiveEvents(): () => void {
-  const offLive = wailsEventOn<HighlightLiveCodeEvent>('highlight:live', enqueueHighlightLive);
+  const offLive = wailsEventOn('highlight:live', enqueueHighlightLive);
   const offRecovery = onBackendRecovery((backend, phase) => {
     if (phase === 'complete') {
       flushPendingHighlightLive();

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 )
 
@@ -89,7 +88,7 @@ func (r *Router) emitItemDelta(evt ItemDeltaEvent) {
 	if evt.Kind == itemKindAssistantText && r.assistantTextDelta != nil {
 		r.assistantTextDelta(evt.ThreadID, evt.ItemID, evt.ParentID, evt.Delta)
 	}
-	r.emit(eventchan.ProviderItemEvent, newItemStreamDelta(evt))
+	r.emit(ItemStreamChannel.With(newItemStreamDelta(evt)))
 }
 
 func (r *Router) stageTextPersistenceForEmit(threadID, itemID, payloadID, delta string, updatedAt int64) bool {

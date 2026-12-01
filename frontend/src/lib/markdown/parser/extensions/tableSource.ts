@@ -69,7 +69,7 @@ export const tableStart = (src: string): number | undefined => {
 };
 
 const processAlignment = (alignRow: string[]): TableAlignment[] => {
-    const alignment: TableAlignment[] = new Array(alignRow.length);
+    const alignment: TableAlignment[] = Array(alignRow.length);
     for (let i = 0; i < alignRow.length; i++) {
         const cell = alignRow[i];
         alignment[i] = RIGHT_ALIGNMENT.test(cell)
@@ -160,7 +160,7 @@ export const parseTableSource = (src: string, detectFooter: boolean): ParsedTabl
         if (headerEndIndex === -1) {
             bodyRows = allRows;
             colCount = bodyRows[0].split('|').filter((cell) => cell.trim() !== '').length;
-            alignment = new Array(colCount).fill(null);
+            alignment = Array<TableAlignment>(colCount).fill(null);
         }
         else {
             headerRows = allRows.slice(0, headerEndIndex).filter((row) => row.trim() !== '');
@@ -174,7 +174,7 @@ export const parseTableSource = (src: string, detectFooter: boolean): ParsedTabl
     else {
         bodyRows = allRows;
         colCount = bodyRows[0].split('|').filter((cell) => cell.trim() !== '').length;
-        alignment = new Array(colCount).fill(null);
+        alignment = Array<TableAlignment>(colCount).fill(null);
     }
 
     let hasFooter = false;

@@ -131,7 +131,7 @@ func TestListLiveBackgroundTasks_RetentionCutoffUsesWallClock(t *testing.T) {
 func TestListLiveBackgroundTasks_ProjectsActiveCodexSubagentAsRunning(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	thread, err := createTestThread(t, app, "codex", "/tmp/w-codex-subagent", "gpt-5.3-codex", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)

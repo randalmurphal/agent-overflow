@@ -85,13 +85,13 @@ func turnCompleted(a *App, failed bool) func() {
 		if failed {
 			event.ErrorMessage = "the provider returned 529 while streaming the answer"
 		}
-		a.emit(eventchan.ProviderTurnCompleted, event)
+		a.emit(triage.TurnCompletedChannel.With(event))
 	}
 }
 
 func approvalRequested(a *App) func() {
 	return func() {
-		a.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+		a.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 			Action: "request",
 			Request: &provider.ApprovalRequest{
 				RequestID:   "req-1",
@@ -100,7 +100,7 @@ func approvalRequested(a *App) func() {
 				Description: "rm -rf ./build && pnpm run build",
 				Input:       json.RawMessage(`{"command":"rm -rf ./build"}`),
 			},
-		})
+		}))
 	}
 }
 
@@ -139,9 +139,9 @@ func TestASubagentRoundDoesNotInterruptAnyone(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{
+		app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{
 			ThreadID: mappingThreadID, TurnID: "turn-1", CountsAsActivity: false,
-		})
+		}))
 	})
 	if len(sends) != 0 {
 		t.Fatalf("a subagent round notified: %#v", sends)
@@ -157,9 +157,9 @@ func TestResumingAThreadWithdrawsItsRestNotification(t *testing.T) {
 	sends := settled(t, app, recorder,
 		turnCompleted(app, false),
 		func() {
-			app.emit(eventchan.ProviderTurnStarted, triage.TurnStartedEvent{
+			app.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{
 				ThreadID: mappingThreadID, TurnID: "turn-2",
-			})
+			}))
 		},
 	)
 	if len(sends) != 2 {
@@ -186,12 +186,12 @@ func TestAFailedTurnAndADeadProviderReplaceEachOtherAndSayNothingSpecific(t *tes
 	sends := settled(t, app, recorder,
 		turnCompleted(app, true),
 		func() {
-			app.emit(eventchan.ProviderSessionDied, triage.SessionDiedEvent{
+			app.emit(triage.SessionDiedChannel.With(triage.SessionDiedEvent{
 				ThreadID:   mappingThreadID,
 				Reason:     "process exited",
 				ExitCode:   137,
 				StderrTail: "panic: cannot open /home/dev/.config/secret-token.json",
-			})
+			}))
 		},
 	)
 	if len(sends) != 2 {
@@ -223,10 +223,10 @@ func TestAnApprovalIsPresentedThenWithdrawnWhenItIsAnswered(t *testing.T) {
 	sends := settled(t, app, recorder,
 		approvalRequested(app),
 		func() {
-			app.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+			app.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 				Action: "resolve", ThreadID: mappingThreadID,
 				RequestID: "req-1", Decision: "approved",
-			})
+			}))
 		},
 	)
 	if len(sends) != 2 {
@@ -253,10 +253,10 @@ func TestAFailedApprovalStillWithdrawsThePrompt(t *testing.T) {
 	sends := settled(t, app, recorder,
 		approvalRequested(app),
 		func() {
-			app.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+			app.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 				Action: "fail", ThreadID: mappingThreadID,
 				RequestID: "req-1", Decision: "lost",
-			})
+			}))
 		},
 	)
 	if len(sends) != 2 || !sends[1].Retract {
@@ -272,10 +272,10 @@ func TestProviderSignOutIsAnEdgeNotALevel(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	signedOut := func() {
-		app.emit(eventchan.ProviderStatus, providerstatus.Event{
+		app.emit(providerStatusChannel.With(providerstatus.Event{
 			Provider: "claude", Status: "unauthenticated",
 			Message: "Run `claude login` to authenticate",
-		})
+		}))
 	}
 	sends := settled(t, app, recorder, signedOut, signedOut, signedOut)
 	if len(sends) != 1 {
@@ -297,9 +297,9 @@ func TestProviderSignOutIsAnEdgeNotALevel(t *testing.T) {
 
 	// A sign-in that lands beside the selected account leaves it standing.
 	sends = settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderAccountSignIn, provideraccountapp.SignIn{
+		app.emit(providerAccountSignInChannel.With(provideraccountapp.SignIn{
 			Provider: "claude", Added: true,
-		})
+		}))
 	})
 	if len(sends) != 1 {
 		t.Fatalf("sends = %#v, want the alert still standing", sends)
@@ -307,9 +307,9 @@ func TestProviderSignOutIsAnEdgeNotALevel(t *testing.T) {
 
 	// And signing the selected account back in takes it away.
 	sends = settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderAccountSignIn, provideraccountapp.SignIn{
+		app.emit(providerAccountSignInChannel.With(provideraccountapp.SignIn{
 			Provider: "claude", Renewed: true, Active: true,
-		})
+		}))
 	})
 	if len(sends) != 2 || !sends[1].Retract || sends[1].ID != send.ID {
 		t.Fatalf("sends = %#v, want the alert withdrawn", sends)
@@ -323,9 +323,9 @@ func TestAnOrdinarySignInRetractsNothing(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderAccountSignIn, provideraccountapp.SignIn{
+		app.emit(providerAccountSignInChannel.With(provideraccountapp.SignIn{
 			Provider: "codex", Added: true, Active: true,
-		})
+		}))
 	})
 	if len(sends) != 0 {
 		t.Fatalf("an ordinary sign-in sent something: %#v", sends)
@@ -340,14 +340,14 @@ func TestASucceededLoginFlowIsNotASignIn(t *testing.T) {
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder,
 		func() {
-			app.emit(eventchan.ProviderStatus, providerstatus.Event{
+			app.emit(providerStatusChannel.With(providerstatus.Event{
 				Provider: "claude", Status: "unauthenticated",
-			})
+			}))
 		},
 		func() {
-			app.emit(eventchan.ProviderLogin, provideraccountapp.LoginState{
+			app.emit(providerLoginChannel.With(provideraccountapp.LoginState{
 				Provider: "claude", Phase: provideraccountapp.LoginPhaseSucceeded,
-			})
+			}))
 		},
 	)
 	if len(sends) != 1 || sends[0].Retract {
@@ -363,14 +363,14 @@ func TestAReadyStatusIsNotASignIn(t *testing.T) {
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder,
 		func() {
-			app.emit(eventchan.ProviderStatus, providerstatus.Event{
+			app.emit(providerStatusChannel.With(providerstatus.Event{
 				Provider: "claude", Status: "unauthenticated",
-			})
+			}))
 		},
 		func() {
-			app.emit(eventchan.ProviderStatus, providerstatus.Event{
+			app.emit(providerStatusChannel.With(providerstatus.Event{
 				Provider: "claude", Status: "ready", Version: "claude 2.1.0",
-			})
+			}))
 		},
 	)
 	if len(sends) != 1 || sends[0].Retract {
@@ -451,9 +451,9 @@ func TestTheMasterSwitchSilencesEveryKind(t *testing.T) {
 		approvalRequested(app),
 		turnCompleted(app, true),
 		func() {
-			app.emit(eventchan.ProviderStatus, providerstatus.Event{
+			app.emit(providerStatusChannel.With(providerstatus.Event{
 				Provider: "claude", Status: "unauthenticated",
-			})
+			}))
 		},
 	)
 	if len(sends) != 0 {
@@ -511,9 +511,9 @@ func TestARetractionIsNeverSuppressed(t *testing.T) {
 		t.Fatalf("update settings: %v", err)
 	}
 	sends = settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderTurnStarted, triage.TurnStartedEvent{
+		app.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{
 			ThreadID: mappingThreadID, TurnID: "turn-2",
-		})
+		}))
 	})
 	if len(sends) != 2 || !sends[1].Retract {
 		t.Fatalf("sends = %#v, want the retraction to survive the toggle", sends)
@@ -540,9 +540,9 @@ func TestAThreadWithNoRowIsNotInTheSidebar(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	completed := func() {
-		app.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{
+		app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{
 			ThreadID: "thread-that-was-deleted", CountsAsActivity: true,
-		})
+		}))
 	}
 	if sends := settled(t, app, recorder, completed); len(sends) != 0 {
 		t.Fatalf("a thread with no row notified by default: %#v", sends)
@@ -579,26 +579,26 @@ func TestAWorkflowThreadIsSilentUntilTheScreenOptsIn(t *testing.T) {
 	}
 	moments := []func(){
 		func() {
-			app.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{
+			app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{
 				ThreadID: workflowThreadID, TurnID: "turn-1", CountsAsActivity: true,
-			})
+			}))
 		},
 		func() {
-			app.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{
+			app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{
 				ThreadID: workflowThreadID, TurnID: "turn-2", CountsAsActivity: true,
 				ErrorMessage: "the provider returned 529",
-			})
+			}))
 		},
 		func() {
-			app.emit(eventchan.ProviderSessionDied, triage.SessionDiedEvent{ThreadID: workflowThreadID})
+			app.emit(triage.SessionDiedChannel.With(triage.SessionDiedEvent{ThreadID: workflowThreadID}))
 		},
 		func() {
-			app.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+			app.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 				Action: "request",
 				Request: &provider.ApprovalRequest{
 					RequestID: "req-1", ThreadID: workflowThreadID, ToolName: "Bash",
 				},
-			})
+			}))
 		},
 	}
 	if sends := settled(t, app, recorder, moments...); len(sends) != 0 {
@@ -689,16 +689,16 @@ func TestAHiddenThreadsRetractionIsNeverGated(t *testing.T) {
 	}
 	hiddenThreads(t, app, true)
 	sends := settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderTurnCompleted, triage.TurnCompletedEvent{
+		app.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{
 			ThreadID: workflowThreadID, TurnID: "turn-1", CountsAsActivity: true,
-		})
+		}))
 	})
 	if len(sends) != 1 {
 		t.Fatalf("sends = %#v, want the opted-in completion", sends)
 	}
 	hiddenThreads(t, app, false)
 	sends = settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderTurnStarted, triage.TurnStartedEvent{ThreadID: workflowThreadID, TurnID: "turn-2"})
+		app.emit(triage.TurnStartedChannel.With(triage.TurnStartedEvent{ThreadID: workflowThreadID, TurnID: "turn-2"}))
 	})
 	if len(sends) != 2 || !sends[1].Retract || sends[1].ID != sends[0].ID {
 		t.Fatalf("sends = %#v, want the retraction to survive the opt-in being turned off", sends)
@@ -713,8 +713,8 @@ func TestTheHotChannelsAreNotMapped(t *testing.T) {
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder, func() {
 		for range 100 {
-			app.emit(eventchan.ProviderItemEvent, map[string]any{"threadId": mappingThreadID})
-			app.emit(eventchan.ProviderSubagentProgress, map[string]any{"threadId": mappingThreadID})
+			app.emit(triage.ItemStreamChannel.With(triage.ItemStreamEvent{ThreadID: mappingThreadID}))
+			app.emit(triage.SubagentProgressChannel.With(triage.SubagentProgressEvent{ThreadID: mappingThreadID}))
 		}
 	})
 	if len(sends) != 0 {
@@ -728,9 +728,9 @@ func TestAMismatchedPayloadIsIgnored(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	sends := settled(t, app, recorder, func() {
-		app.emit(eventchan.ProviderTurnCompleted, map[string]any{"threadId": mappingThreadID})
-		app.emit(eventchan.ProviderApproval, "not an approval")
-		app.emit(eventchan.ProviderStatus, nil)
+		app.emitRaw(eventchan.ProviderTurnCompleted, map[string]any{"threadId": mappingThreadID})
+		app.emitRaw(eventchan.ProviderApproval, "not an approval")
+		app.emitRaw(eventchan.ProviderStatus, nil)
 	})
 	if len(sends) != 0 {
 		t.Fatalf("a mismatched payload notified: %#v", sends)

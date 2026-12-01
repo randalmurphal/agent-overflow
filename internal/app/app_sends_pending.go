@@ -167,7 +167,7 @@ func (a *App) publishSendsPending(threadID string) SendsPendingAnswer {
 		} else {
 			delete(s.pending, threadID)
 		}
-		a.emit(eventchan.ProviderSendsPending, SendsPendingEvent{ThreadID: threadID, Pending: pending, FlushedThrough: flushedThrough})
+		a.emit(providerSendsPendingChannel.With(SendsPendingEvent{ThreadID: threadID, Pending: pending, FlushedThrough: flushedThrough}))
 	}
 	return SendsPendingAnswer{Pending: pending, Sequence: a.eventSequence(eventchan.ProviderSendsPending)}
 }

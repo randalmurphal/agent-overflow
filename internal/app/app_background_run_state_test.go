@@ -18,7 +18,7 @@ import (
 func TestListLiveBackgroundTasks_ServesAParkedClaudeAgentsRunState(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	thread, err := createTestThread(t, app, "claude", "/tmp/w-park", "claude-sonnet-4-6", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)

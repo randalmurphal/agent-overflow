@@ -29,7 +29,7 @@ func TestForkRejectsSourceFlushFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedMidTurnSourceRows(t, a.store, source.ID)
-			a.triage = triage.NewRouter(a.store, func(eventchan.Channel, any) {})
+			a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
 			t.Cleanup(func() {
 				if err := a.triage.Wait(context.Background()); err != nil {
 					t.Error(err)

@@ -68,7 +68,7 @@ func TestCounterBuiltRowIDsSkipSavedRows(t *testing.T) {
 			return r
 		}},
 		{"restart", func(t *testing.T, _ *Router, st *store.Store) *Router {
-			next := NewRouter(st, func(eventchan.Channel, any) {})
+			next := NewRouter(st, func(eventchan.Event) {})
 			t.Cleanup(next.DrainWireItemRefresh)
 			return next
 		}},

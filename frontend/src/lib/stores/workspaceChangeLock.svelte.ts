@@ -72,6 +72,7 @@ import {
   workspaceKeyForThread,
   workspaceKeyPath,
 } from '../utils/workspaceKey';
+import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 
 // Turn and background-task events burst — a thread cycling wire rounds emits
@@ -314,6 +315,13 @@ export function createWorkspaceChangeLockState(
       if (workspaceKey) store.invalidate(workspaceKey);
     },
   };
+}
+
+/** Re-check every held workspace on `backend` after a turn or background-task gap. */
+export function resyncWorkspaceChangeLockAfterGap(backend: BackendKey): void {
+  for (const key of store.keys()) {
+    if (workspaceKeyBackend(key) === backend) store.invalidate(key);
+  }
 }
 
 /**

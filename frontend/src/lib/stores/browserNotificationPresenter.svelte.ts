@@ -109,7 +109,7 @@ export function browserNotificationPermission(): NotificationPermission | 'unava
  */
 export function startBrowserNotificationPresenter(): () => void {
   if (!pagePresentsNotificationsLocally() || cancel !== null) return stopBrowserNotificationPresenter;
-  cancel = wailsEventOn<NotificationSend>('notification:send', present);
+  cancel = wailsEventOn('notification:send', present);
   return stopBrowserNotificationPresenter;
 }
 

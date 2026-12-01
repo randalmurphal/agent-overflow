@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/textgen"
@@ -37,10 +36,10 @@ func (a *App) threadTitleApplication() *threadtitleapp.Service {
 				a.syncPeerSessionNameAsync(applied.ThreadID)
 			},
 			Completed: func(completion threadtitleapp.Completion) {
-				a.emitEvent(eventchan.ThreadTitleGeneration, ThreadTitleGenerationEvent{
+				a.emitEvent(threadTitleGenerationChannel.With(ThreadTitleGenerationEvent{
 					ThreadID: completion.ThreadID,
 					Error:    completion.Error,
-				})
+				}))
 			},
 		})
 	})

@@ -74,12 +74,12 @@ func (h *Harness) replayerEngine() *harness.Replayer {
 			// receiver (2026-08-25 security review, finding 3).
 			func(kind string, data json.RawMessage) {
 				if h.config.Host != nil {
-					h.config.Host.Emit(eventchan.Channel(kind), data)
+					h.config.Host.EmitRaw(eventchan.Channel(kind), data)
 				}
 			},
 			func(st harness.ReplayStatus) {
 				if h.config.Host != nil {
-					h.config.Host.Emit(eventchan.HarnessReplay, st)
+					h.config.Host.Emit(harnessReplayChannel.With(st))
 				}
 			},
 		)

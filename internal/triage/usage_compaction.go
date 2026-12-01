@@ -11,7 +11,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
@@ -296,7 +295,7 @@ func (r *Router) throttledEmitUsage(threadID string, evt provider.UsageEvent) {
 	if remaining <= 0 {
 		event, _ := takeUsagePending(throttle)
 		r.mu.Unlock()
-		r.emit(eventchan.ProviderUsage, event)
+		r.emit(provider.UsageChannel.With(event))
 		return
 	}
 	if throttle.timer == nil {
@@ -313,7 +312,7 @@ func (r *Router) throttledEmitUsage(threadID string, evt provider.UsageEvent) {
 			event, ok := takeUsagePending(throttle)
 			r.mu.Unlock()
 			if ok {
-				r.emit(eventchan.ProviderUsage, event)
+				r.emit(provider.UsageChannel.With(event))
 			}
 		})
 	}
@@ -359,10 +358,10 @@ func (r *Router) FlushUsageEmitThrottle(threadID string) {
 	}
 	r.mu.Unlock()
 	if hasContext {
-		r.emit(eventchan.ProviderUsage, context)
+		r.emit(provider.UsageChannel.With(context))
 	}
 	if hasProgress {
-		r.emit(eventchan.ProviderUsage, progress)
+		r.emit(provider.UsageChannel.With(progress))
 	}
 }
 
@@ -392,6 +391,6 @@ func (r *Router) flushAllUsage() {
 	}
 	r.mu.Unlock()
 	for _, event := range events {
-		r.emit(eventchan.ProviderUsage, event)
+		r.emit(provider.UsageChannel.With(event))
 	}
 }

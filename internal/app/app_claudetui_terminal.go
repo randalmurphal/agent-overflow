@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/transport"
@@ -171,12 +170,12 @@ func (a *App) ProviderTerminalAttach(ctx context.Context, threadID string) (Prov
 		return ProviderTerminalHandle{}, err
 	}
 	attachment, summary, err := sess.AttachTerminal(func(terminalID string, seq uint64, data []byte) {
-		a.emit(eventchan.ProviderTerminalOutput, ProviderTerminalOutputEvent{
+		a.emit(providerTerminalOutputChannel.With(ProviderTerminalOutputEvent{
 			TerminalID: terminalID,
 			ThreadID:   threadID,
 			Sequence:   seq,
 			Data:       base64.StdEncoding.EncodeToString(data),
-		})
+		}))
 	})
 	if err != nil {
 		return ProviderTerminalHandle{}, err

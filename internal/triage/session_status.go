@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -98,14 +97,14 @@ func (r *Router) handleSessionDied(evt provider.ProviderEvent) error {
 	}
 
 	if firstReport && r.claimDeathAnnouncement(evt.ThreadID, deathID, evt.SessionToken) {
-		r.emit(eventchan.ProviderSessionDied, SessionDiedEvent{
+		r.emit(SessionDiedChannel.With(SessionDiedEvent{
 			ThreadID:   evt.ThreadID,
 			Reason:     info.Reason,
 			ExitCode:   info.ExitCode,
 			Signal:     info.Signal,
 			StderrTail: info.StderrTail,
 			OccurredAt: now,
-		})
+		}))
 	}
 	return nil
 }

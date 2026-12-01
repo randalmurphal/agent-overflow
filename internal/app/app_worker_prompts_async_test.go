@@ -106,7 +106,7 @@ func (f asyncQuestionFixture) ask(t *testing.T, itemID string, meta string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": f.worker.ID})
+	f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: f.worker.ID}))
 	f.drain(t)
 }
 
@@ -496,7 +496,7 @@ func TestAQuestionAskedBeforeTheRestartIsThePersons(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": f.worker.ID})
+	f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: f.worker.ID}))
 	f.drain(t)
 	f.wake(t, f.spawner.ID)
 
@@ -611,7 +611,7 @@ func (f asyncQuestionFixture) askAt(t *testing.T, itemID, meta string, at time.T
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": f.worker.ID})
+	f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: f.worker.ID}))
 	f.drain(t)
 }
 
@@ -1107,7 +1107,7 @@ func TestAThreadFrameReconcilesItsThreadInOneRead(t *testing.T) {
 	frame := func(action, id string) (int, map[string]int) {
 		t.Helper()
 		reads := readsUnder(f.app.store, "app.(*App).reconcileAsyncQuestions")
-		f.app.tapWorkerPrompt(eventchan.ThreadUpdated, triage.ThreadUpdateEvent{Action: action, ID: id})
+		f.app.tapWorkerPrompt(eventchan.Raw(eventchan.ThreadUpdated, triage.ThreadUpdateEvent{Action: action, ID: id}))
 		f.drain(t)
 		return reads()
 	}
@@ -1239,7 +1239,7 @@ func TestNoAsyncQuestionReconcileRunsAfterShutdownBegins(t *testing.T) {
 	f.app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain triage" {
 			// Shutdown has begun; the prompts' queue is not yet joined.
-			f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": f.worker.ID})
+			f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: f.worker.ID}))
 			if err := f.app.drainWorkerPrompts(context.Background(), 10*time.Second); err != nil {
 				during = err
 			}
@@ -1251,7 +1251,7 @@ func TestNoAsyncQuestionReconcileRunsAfterShutdownBegins(t *testing.T) {
 	if during != nil {
 		t.Fatal(during)
 	}
-	f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": f.worker.ID})
+	f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: f.worker.ID}))
 	f.app.workerPrompts.run(func() { f.app.reconcileAsyncQuestions(f.worker.ID, false) })
 	f.app.workerPrompts.queue.Wait()
 	if total, by := reads(); total != 0 {

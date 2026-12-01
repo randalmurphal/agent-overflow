@@ -129,15 +129,15 @@ func (s providerAccountEventSink) PublishAccount(
 	info provider.AccountInfo,
 	generation uint64,
 ) {
-	s.app.emit(eventchan.ProviderAccount, ProviderAccountEvent{
+	s.app.emit(providerAccountChannel.With(ProviderAccountEvent{
 		Provider: providerName, AccountID: account.ID, Account: info, Generation: generation,
-	})
+	}))
 }
 
 func (s providerAccountEventSink) PublishCleared(providerName string, generation uint64) {
-	s.app.emit(eventchan.ProviderAccount, ProviderAccountEvent{
+	s.app.emit(providerAccountChannel.With(ProviderAccountEvent{
 		Provider: providerName, Generation: generation, Cleared: true,
-	})
+	}))
 }
 
 // PublishAccountsChanged is a payload-less refetch nudge: the listing carries
@@ -146,7 +146,7 @@ func (s providerAccountEventSink) PublishCleared(providerName string, generation
 // be a second, divergent projection of it. Auto-switch forgets only the
 // changed provider's sign-in results.
 func (s providerAccountEventSink) PublishAccountsChanged(providerName string) {
-	s.app.emit(eventchan.ProviderAccountsChanged, nil)
+	s.app.emit(eventchan.ProviderAccountsChangedSignal.Event())
 	s.app.accountSwitch().AccountsChanged(provider.UsageProviderFamily(providerName))
 }
 
@@ -156,7 +156,7 @@ func (s providerAccountEventSink) PublishAccountsChanged(providerName string) {
 // not auto-switch's sign-in results, the Claude command catalogs or the
 // dictation sources.
 func (s providerAccountEventSink) PublishListingChanged(string) {
-	s.app.emit(eventchan.ProviderAccountListing, nil)
+	s.app.emit(eventchan.ProviderAccountListingSignal.Event())
 }
 
 func (s providerAccountEventSink) PublishLimitsReset(providerName, accountID string) {
@@ -164,20 +164,30 @@ func (s providerAccountEventSink) PublishLimitsReset(providerName, accountID str
 }
 
 func (s providerAccountEventSink) PublishSignIn(signIn provideraccountapp.SignIn) {
-	s.app.emit(eventchan.ProviderAccountSignIn, signIn)
+	s.app.emit(providerAccountSignInChannel.With(signIn))
+}
+
+// ProviderAccountUsageErrorEvent announces a provider account usage probe
+// error (eventchan.ProviderAccountUsageError).
+type ProviderAccountUsageErrorEvent struct {
+	Provider  string `json:"provider"`
+	AccountID string `json:"accountId"`
+	Message   string `json:"message"`
 }
 
 func (s providerAccountEventSink) PublishUsageError(providerName, accountID string, err error) {
-	s.app.emit(eventchan.ProviderAccountUsageError, map[string]string{
-		"provider": providerName, "accountId": accountID, "message": err.Error(),
-	})
+	s.app.emit(providerAccountUsageErrorChannel.With(ProviderAccountUsageErrorEvent{
+		Provider:  providerName,
+		AccountID: accountID,
+		Message:   err.Error(),
+	}))
 }
 
 // PublishLogin pushes one sign-in transition. The state is already the wire
 // shape GetProviderLoginState answers with, so a client that missed a frame
 // and one that polled see the same thing.
 func (s providerAccountEventSink) PublishLogin(state provideraccountapp.LoginState) {
-	s.app.emit(eventchan.ProviderLogin, state)
+	s.app.emit(providerLoginChannel.With(state))
 }
 
 func newProviderAccountManager(app *App) *provideraccountapp.Manager {

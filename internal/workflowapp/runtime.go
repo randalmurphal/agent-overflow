@@ -23,16 +23,16 @@ type EngineRuntimeConfig struct {
 	Spend       engine.SpendSource
 	Paused      bool
 	Log         engine.LogSink
-	Emit        func(eventchan.Channel, any)
+	Emit        func(eventchan.Event)
 }
 
 type runtimeEmitter struct {
 	service *Service
-	emit    func(eventchan.Channel, any)
+	emit    func(eventchan.Event)
 }
 
-func (e runtimeEmitter) Emit(name eventchan.Channel, payload any) {
-	e.service.HandleEngineEvent(name, payload, e.emit)
+func (e runtimeEmitter) Emit(evt eventchan.Event) {
+	e.service.HandleEngineEvent(evt, e.emit)
 }
 
 // StartEngine creates, publishes, and starts the one workflow engine. Publishing

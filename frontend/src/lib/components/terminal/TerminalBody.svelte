@@ -14,6 +14,7 @@
   import { getXtermTheme, sameXtermTheme, xtermPaletteIdentity } from './terminalTheme';
   import { registerTerminalFind, type TerminalFindRegistration } from './terminalFind.svelte';
   import {
+    registerMountedTerminalBody,
     terminalFocusRegion,
     type ThreadTerminalStateHandle,
   } from './terminalStore.svelte';
@@ -61,6 +62,12 @@
   // Direct live output sink registered once hydrated, avoiding reactive `tabs`
   // array cloning on every PTY output chunk.
   let detachOutputSink: (() => void) | null = null;
+  // Unregisters this mounted body from backend-scoped `terminal:output` gap recovery.
+  let detachResync: (() => void) | null = null;
+  let initialHydrateDone = false;
+  let gapResyncRunning = false;
+  let gapResyncQueued = false;
+  let resyncError = $state<string | null>(null);
   // The xterm's registered find. Null until hydrate()'s writes are parsed.
   let find: TerminalFindRegistration | null = null;
   let destroyed = false;
@@ -149,8 +156,121 @@
       });
   }
 
+  function flushXtermWrites(target: Terminal): Promise<void> {
+    return new Promise<void>((resolve) => {
+      target.write('', resolve);
+    });
+  }
+
+  function attachLiveOutputSink(): void {
+    detachOutputSink?.();
+    detachOutputSink = handle.attachOutputSink(terminalID, (chunk) => {
+      if (term && !destroyed) term.write(chunk);
+    });
+  }
+
+  async function resyncOutputAfterGap(): Promise<void> {
+    if (destroyed || !term) return;
+    if (!initialHydrateDone || gapResyncRunning) {
+      gapResyncQueued = true;
+      return;
+    }
+    const MAX_EVICTION_RETRIES = 3;
+    let evictionRetries = 0;
+    let forceReset = false;
+    gapResyncRunning = true;
+    try {
+      do {
+        gapResyncQueued = false;
+        // Detach the live sink and close the drain gate so incoming chunks buffer
+        // in tab.pendingOutput with sequence numbers until the fresh replay lands.
+        detachOutputSink?.();
+        detachOutputSink = null;
+        hydrated = false;
+        let replay: ReturnType<typeof normalizeTerminalReplay>;
+        try {
+          replay = normalizeTerminalReplay(await GetTerminalReplay(terminalID) as unknown);
+        } catch (err) {
+          console.error('terminal: GetTerminalReplay after gap failed', err);
+          if (!destroyed) resyncError = errString(err);
+          return;
+        }
+        if (destroyed || !term) return;
+        resyncError = null;
+        // Skip resetting unaffected shells whose contiguous delivered+buffered
+        // stream already reaches the backend's current sequence, preserving
+        // scrollback older than the 256 KiB replay ring.
+        const needsReset =
+          forceReset
+          || replay.throughSequence > handle.contiguousBufferedSequence(terminalID)
+          || handle.hasPendingEvictionAfter(terminalID, replay.throughSequence);
+        forceReset = false;
+        if (needsReset) {
+          // Flush already-queued xterm writes before synchronous reset() so
+          // pre-gap bytes cannot parse after reset and duplicate output.
+          await flushXtermWrites(term);
+          if (destroyed || !term) return;
+          // If pendingOutput evicted bytes past the replay watermark during
+          // the RPC or xterm flush, discard the discontinuous tail and fetch
+          // a fresh replay rather than writing a silent gap.
+          if (handle.hasPendingEvictionAfter(terminalID, replay.throughSequence)) {
+            handle.discardPendingOutput(terminalID);
+            evictionRetries += 1;
+            if (evictionRetries > MAX_EVICTION_RETRIES) {
+              if (!destroyed) resyncError = 'Terminal output overflowed during resync.';
+              return;
+            }
+            forceReset = true;
+            gapResyncQueued = true;
+            continue;
+          }
+          term.reset();
+          if (replay.data) {
+            term.write(decodeTerminalOutput(replay.data));
+          }
+          handle.markGapReplayed(terminalID, replay.throughSequence);
+        } else if (handle.hasPendingEvictionAfter(terminalID, replay.throughSequence)) {
+          handle.discardPendingOutput(terminalID);
+          evictionRetries += 1;
+          if (evictionRetries > MAX_EVICTION_RETRIES) {
+            if (!destroyed) resyncError = 'Terminal output overflowed during resync.';
+            return;
+          }
+          forceReset = true;
+          gapResyncQueued = true;
+          continue;
+        }
+        if (destroyed || !term) return;
+        for (const chunk of handle.drainOutput(terminalID)) {
+          try {
+            term.write(chunk);
+          } catch (err) {
+            console.error('terminal: write during gap drain failed', err);
+          }
+        }
+        attachLiveOutputSink();
+        hydrated = true;
+      } while (gapResyncQueued && !destroyed && term);
+    } finally {
+      gapResyncRunning = false;
+      if (!destroyed && term && resyncError === null) {
+        if (!detachOutputSink) attachLiveOutputSink();
+        hydrated = true;
+      }
+    }
+  }
+
   async function hydrate() {
     if (!mountEl || destroyed) return;
+
+    detachResync = registerMountedTerminalBody(
+      terminalID,
+      () => {
+        const threadID = handle.tabs.find((t) => t.terminalID === terminalID)?.summary.threadID ?? '';
+        return terminalBackend(terminalID) ?? threadMachine(threadID, null);
+      },
+      resyncOutputAfterGap,
+    );
 
     const callbacks = {
       onInput: writeInput,
@@ -224,41 +344,56 @@
       }
 
       // Load replay buffer before draining pending output so order is correct.
+      let replayThrough = 0;
       try {
         const replay = normalizeTerminalReplay(await GetTerminalReplay(terminalID) as unknown);
-        if (!destroyed && replay.data) {
+        if (destroyed || !term) return;
+        replayThrough = replay.throughSequence;
+        if (replay.data) {
           term.write(decodeTerminalOutput(replay.data));
           wrote = true;
         }
-        handle.markReplayed(terminalID, replay.fromSequence, replay.throughSequence);
+        // Drop every buffered chunk <= throughSequence (including fromSequence)
+        // so cold mount never replays an older chunk after newer replay bytes.
+        handle.markGapReplayed(terminalID, replay.throughSequence);
       } catch (err) {
         console.error('terminal: GetTerminalReplay failed', err);
       }
 
       if (destroyed || !term) return;
 
-      // Drain output buffered during the await, after markReplayed so
-      // replay-covered chunks are already dropped. Each write is guarded: a throw
-      // escaping here would reject the un-awaited hydrate() silently and leave the
-      // gate (`hydrated`, set below) shut forever, stranding all future output.
-      for (const chunk of handle.drainOutput(terminalID)) {
-        try {
-          term.write(chunk);
-          wrote = true;
-        } catch (err) {
-          console.error('terminal: write during hydrate drain failed', err);
+      // If pendingOutput overflowed past the replay watermark while the initial
+      // replay RPC was in flight, discard the discontinuous tail and run an
+      // immediate resync instead of writing a silent gap.
+      if (handle.hasPendingEvictionAfter(terminalID, replayThrough)) {
+        handle.discardPendingOutput(terminalID);
+        gapResyncQueued = true;
+      } else {
+        // Drain output buffered during the await, after markGapReplayed so
+        // replay-covered chunks are already dropped. Each write is guarded: a throw
+        // escaping here would reject the un-awaited hydrate() silently and leave the
+        // gate (`hydrated`, set below) shut forever, stranding all future output.
+        for (const chunk of handle.drainOutput(terminalID)) {
+          try {
+            term.write(chunk);
+            wrote = true;
+          } catch (err) {
+            console.error('terminal: write during hydrate drain failed', err);
+          }
         }
       }
     }
 
     // Route subsequent live output directly to xterm without reactive `tabs` cloning.
-    detachOutputSink = handle.attachOutputSink(terminalID, (chunk) => {
-      if (term && !destroyed) term.write(chunk);
-    });
+    attachLiveOutputSink();
 
     // Replay applied and we're caught up — open the drain gate for any chunks
     // already queued in tabs before the sink attached.
+    initialHydrateDone = true;
     hydrated = true;
+    if (gapResyncQueued) {
+      void resyncOutputAfterGap();
+    }
 
     // Find registers once the grid is fitted to the parsed buffer, a frame
     // after the fit: a change of rows after the search drops its match, and
@@ -380,6 +515,8 @@
 
   onDestroy(() => {
     destroyed = true;
+    detachResync?.();
+    detachResync = null;
     dataDisposable?.dispose();
     dataDisposable = null;
     // Before the xterm goes: the release clears the provider's paint.
@@ -435,6 +572,23 @@
 </script>
 
 <div class="flex-1 min-h-0 flex flex-col bg-terminal-bg" data-testid={`terminal-body-${terminalID}`}>
+  {#if resyncError}
+    <div
+      class="flex items-center justify-between gap-2 border-b border-error/40 bg-error/10 px-2.5 py-1 text-xs text-error shrink-0"
+      data-testid="terminal-resync-error"
+      role="alert"
+    >
+      <span class="truncate">Terminal output could not resync after a connection gap: {resyncError}</span>
+      <button
+        type="button"
+        class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[11px] font-medium hover:bg-error/20"
+        data-testid="terminal-resync-retry"
+        onclick={() => void resyncOutputAfterGap()}
+      >
+        Retry
+      </button>
+    </div>
+  {/if}
   <div bind:this={mountEl} class="relative flex flex-1 min-h-0 flex-col bg-terminal-bg" {@attach terminalFocusRegion(paneId)}></div>
   {#if compact}
     <TerminalKeyRow onKey={pressKeyRow} {ctrlArmed} onToggleCtrl={toggleStickyCtrl} onPaste={pasteKeyRow} {findFocused} />

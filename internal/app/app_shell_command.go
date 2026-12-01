@@ -11,7 +11,6 @@ import (
 
 	"agent-overflow/internal/appimage"
 	attachmentstore "agent-overflow/internal/attachment"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
@@ -116,12 +115,12 @@ func (a *App) initShellCommands(dataDir string) error {
 }
 
 func (a *App) emitShellCommandEvent(event shellrun.Event) {
-	a.emitEvent(eventchan.ShellCommand, ShellCommandEvent{
+	a.emitEvent(shellCommandChannel.With(ShellCommandEvent{
 		Phase: event.Phase, ThreadID: event.ThreadID, RunID: event.RunID, Command: event.Command,
 		Seq: event.Seq, Chunk: event.Chunk, Terminal: event.Terminal, TerminalSeq: event.TerminalSeq,
 		State: event.State, Error: event.Error,
 		ExitCode: event.ExitCode, StartedAt: event.StartedAt, FinishedAt: event.FinishedAt,
-	})
+	}))
 }
 
 func projectShellCommandRun(state shellrun.RunState) ShellCommandRun {

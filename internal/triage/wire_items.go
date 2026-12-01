@@ -4,7 +4,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/store"
 )
@@ -77,7 +76,7 @@ func (r *Router) emitItemUpserts(threadID string, items []store.Item) {
 	var tray []string
 	for _, item := range items {
 		if item.Rev == store.UnstampedItemRev {
-			r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(item))
+			r.emit(ItemStreamChannel.With(NewItemStreamUpsert(item)))
 			r.emitFirstChildAnchors(item)
 			tray = appendTrayLaunches(tray, threadID, item, true)
 			continue
@@ -86,7 +85,7 @@ func (r *Router) emitItemUpserts(threadID string, items []store.Item) {
 		if probe.NeedsDecoration {
 			item.Rev = store.UnstampedItemRev
 		}
-		r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(item))
+		r.emit(ItemStreamChannel.With(NewItemStreamUpsert(item)))
 		r.noteWireItemEmitted(threadID, item.ID, item.Rev)
 		r.emitFirstChildAnchors(item)
 		tray = appendTrayLaunches(tray, threadID, item, probe.Anchors)
@@ -117,7 +116,7 @@ func (r *Router) emitFirstChildAnchors(child store.Item) {
 	}
 	var nested []string
 	for _, anchor := range anchors {
-		r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(anchor))
+		r.emit(ItemStreamChannel.With(NewItemStreamUpsert(anchor)))
 		r.noteWireItemEmitted(anchor.ThreadID, anchor.ID, anchor.Rev)
 		if isNestedTrayCandidate(anchor) {
 			nested = append(nested, anchor.ID)
@@ -163,7 +162,7 @@ func (r *Router) probeWireItem(item store.Item) store.WireItemProbe {
 }
 
 func (r *Router) emitItemRemove(threadID, itemID, kind string) {
-	r.emit(eventchan.ProviderItemEvent, newItemStreamRemove(threadID, itemID, kind))
+	r.emit(ItemStreamChannel.With(newItemStreamRemove(threadID, itemID, kind)))
 }
 
 // emitItemPatch sends a lightweight patch event carrying only the fields
@@ -177,7 +176,7 @@ func (r *Router) emitItemRemove(threadID, itemID, kind string) {
 // write's transaction. Taking it here means a new patch emitter has to go
 // and get it (ItemPatch.Rev explains why a client needs it).
 func (r *Router) emitItemPatch(threadID, itemID, parentID, kind string, rev int64, patch ItemPatchFields) {
-	r.emit(eventchan.ProviderItemEvent, newItemStreamPatch(threadID, itemID, parentID, kind, rev, patch))
+	r.emit(ItemStreamChannel.With(newItemStreamPatch(threadID, itemID, parentID, kind, rev, patch)))
 	r.noteWireItemEmitted(threadID, itemID, rev)
 }
 
@@ -207,7 +206,7 @@ func (r *Router) persistItemFieldsAndPatch(item store.Item, update store.ItemPar
 	probe := r.probeWireItem(stored)
 	if probe.NeedsDecoration {
 		stored.Rev = store.UnstampedItemRev
-		r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(stored))
+		r.emit(ItemStreamChannel.With(NewItemStreamUpsert(stored)))
 		r.noteWireItemEmitted(stored.ThreadID, stored.ID, stored.Rev)
 	} else {
 		patch := patchFromPartial(update)
@@ -358,7 +357,7 @@ func (r *Router) refreshWireItems(threadID string, emitted map[string]int64) {
 	}
 	var nested []string
 	for _, row := range rows {
-		r.emit(eventchan.ProviderItemEvent, NewItemStreamUpsert(row))
+		r.emit(ItemStreamChannel.With(NewItemStreamUpsert(row)))
 		if isNestedTrayCandidate(row) {
 			nested = append(nested, row.ID)
 		}

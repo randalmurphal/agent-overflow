@@ -122,7 +122,8 @@ func TestCleanupRefusesAFrameAfterItsSynthesizedComplete(t *testing.T) {
 		reopenOnce sync.Once
 		reopenErr  error
 	)
-	router = NewRouter(st, func(channel eventchan.Channel, data any) {
+	router = NewRouter(st, func(evt eventchan.Event) {
+		channel, data := evt.Name(), evt.Data()
 		emissions.add(emitted{channel.String(), data})
 		// Deliver the dying session’s next frame from the completion callback.
 		if channel == eventchan.ProviderTurnCompleted {

@@ -72,6 +72,7 @@ import {
   extractRpcIdFromOversizedFrame,
 } from './frames';
 import { isEntityFilteredChannel } from './entityFilteredChannels';
+import { isNullablePayloadEventChannel } from '../generated/eventContracts';
 import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS, METHOD_BUDGETS_MS } from './methodRoutes';
 import {
   RECONNECT_FLOOR_MS,
@@ -3419,7 +3420,20 @@ export class WSClient {
         `${clampString(evt.channel)} seq ${evt.seq}`,
       );
       this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, this.gapEvent(evt));
-      this.dispatchToSubscribers(evt.channel, evt.data, evt.seq);
+      // Standalone gap markers (replayGapMarker / flushGapMarkers) omit data
+      // on backends advertising `gap-omits-data.v1`. Older backends emit
+      // literal `data: null` with a positive seq on standalone markers, so
+      // `data: null` on a gap frame is dispatched as a piggybacked nullable
+      // payload only when the server negotiated `gap-omits-data.v1` and seq > 0.
+      if (
+        evt.data !== undefined
+        && (
+          evt.data !== null
+          || (evt.seq > 0 && this.hasCapability('gap-omits-data.v1') && isNullablePayloadEventChannel(evt.channel))
+        )
+      ) {
+        this.dispatchToSubscribers(evt.channel, evt.data, evt.seq);
+      }
       return;
     }
     const cursor = this.lastSeqByChannel.get(evt.channel);
@@ -3668,6 +3682,9 @@ function sameHello(a: TransportHello, b: TransportHello): boolean {
   return a.protocolVersion === b.protocolVersion
     && a.backendId === b.backendId
     && a.backendName === b.backendName
+    // A same-build backend restart mints a new launchId and resets process-scoped
+    // counters (e.g. project defaults revisions), so subscribers must see it.
+    && a.launchId === b.launchId
     // A backend that rebuilt its SPA between two connections is a real
     // change and the one the shell is subscribed for.
     && a.bundleId === b.bundleId

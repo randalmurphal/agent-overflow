@@ -34,8 +34,6 @@ package app
 import (
 	"log"
 	"time"
-
-	"agent-overflow/internal/eventchan"
 )
 
 // webviewTrimMinInterval is the backend-side floor between two accepted trim
@@ -91,7 +89,7 @@ func (a *App) RequestWebviewMemoryTrim(inputSinceLastTrim bool) (string, error) 
 		return "skipped-recent", nil
 	}
 	log.Printf("webview trim: idle trim directive emitted")
-	a.emit(eventchan.WebviewTrim, webviewTrimDirective{Reason: "idle"})
+	a.emit(webviewTrimChannel.With(webviewTrimDirective{Reason: "idle"}))
 	return "requested", nil
 }
 

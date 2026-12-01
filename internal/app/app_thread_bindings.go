@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
@@ -76,14 +75,15 @@ type StartTerminalOptions struct {
 // is already normalized; reasoning effort is already coerced to a
 // supported value for (provider, model).
 type ThreadDefaults struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoningEffort"`
-	FastMode        bool   `json:"fastMode"`
-	ContextWindow   int    `json:"contextWindow"`
-	RuntimeMode     string `json:"runtimeMode"`
-	Branch          string `json:"branch"`
-	WorkspacePath   string `json:"workspacePath"`
+	Provider         string `json:"provider"`
+	Model            string `json:"model"`
+	ReasoningEffort  string `json:"reasoningEffort"`
+	FastMode         bool   `json:"fastMode"`
+	ContextWindow    int    `json:"contextWindow"`
+	RuntimeMode      string `json:"runtimeMode"`
+	Branch           string `json:"branch"`
+	WorkspacePath    string `json:"workspacePath"`
+	DefaultsRevision uint64 `json:"defaultsRevision,omitempty"`
 }
 
 // ThreadModeChangedEvent is emitted whenever a thread's mode is updated
@@ -301,6 +301,14 @@ func (a *App) GetThreadDefaults(opts CreateThreadOptions) (ThreadDefaults, error
 	ctx, cancel := context.WithTimeout(context.Background(), threadDefaultsTimeout)
 	defer cancel()
 
+	// Capture the process's defaults revision BEFORE reading the profile so
+	// it is a conservative lower bound: any write that already finished before
+	// this read is <= defaultsRev (so historical per-project snapshots cannot
+	// overwrite this freshly seeded draft), while a concurrent write that
+	// lands during or after this read gets a strictly higher revision and
+	// still converges the draft.
+	defaultsRev := a.currentProjectDefaultsRev()
+
 	defaults, err := a.threadApplication().Defaults(ctx, threadapp.CreateOptions{
 		ProjectID: opts.ProjectID,
 		Provider:  opts.Provider,
@@ -311,14 +319,15 @@ func (a *App) GetThreadDefaults(opts CreateThreadOptions) (ThreadDefaults, error
 		return ThreadDefaults{}, boundedStoreReadError(ctx, "thread defaults", threadDefaultsTimeout, err)
 	}
 	return ThreadDefaults{
-		Provider:        defaults.Provider,
-		Model:           defaults.Model,
-		ReasoningEffort: defaults.ReasoningEffort,
-		FastMode:        defaults.FastMode,
-		ContextWindow:   defaults.ContextWindow,
-		RuntimeMode:     defaults.RuntimeMode,
-		Branch:          defaults.Branch,
-		WorkspacePath:   defaults.WorkspacePath,
+		Provider:         defaults.Provider,
+		Model:            defaults.Model,
+		ReasoningEffort:  defaults.ReasoningEffort,
+		FastMode:         defaults.FastMode,
+		ContextWindow:    defaults.ContextWindow,
+		RuntimeMode:      defaults.RuntimeMode,
+		Branch:           defaults.Branch,
+		WorkspacePath:    defaults.WorkspacePath,
+		DefaultsRevision: defaultsRev,
 	}, nil
 }
 
@@ -725,9 +734,9 @@ func (a *App) UpdateThreadMode(threadID string, mode string) (store.Thread, erro
 	if sessionActive {
 		needsReconnect = a.applyActiveModeChange(threadID, sess, provider.NormalizeInteractionMode(update.Mode))
 	}
-	a.emitEvent(eventchan.ThreadModeChanged, ThreadModeChangedEvent{
+	a.emitEvent(threadModeChangedChannel.With(ThreadModeChangedEvent{
 		ThreadID: threadID, Mode: update.Mode, NeedsReconnect: needsReconnect,
-	})
+	}))
 	return update.Thread, nil
 }
 

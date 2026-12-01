@@ -81,7 +81,7 @@ func newFullyWiredTestApp(t *testing.T) (*App, *shutdownRecorder) {
 	app.telemetry = tel
 	// The triage router does not expose in-flight work today; Shutdown
 	// still dispatches drainTriage under a timeout and records the step.
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	// gitwatch.Manager has no real watchers in this test (no Subscribe
 	// calls), but Close() still records the "close gitwatch" step, so
 	// we wire it for parity with production.

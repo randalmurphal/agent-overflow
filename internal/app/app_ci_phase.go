@@ -8,7 +8,6 @@ import (
 	"math"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/pump"
@@ -304,7 +303,7 @@ func (a *App) runCIPhase(ctx context.Context, phase *ciPhase, forced map[string]
 		pollPipeline(ctx)
 	}
 	for _, event := range a.pollCILogs(ctx, phase, forced) {
-		a.emitPumpEvent(phase.core, eventchan.PRCILog, event)
+		a.emitPumpEvent(phase.core, prCILogChannel.With(event))
 	}
 	return a.ciInterval(phase)
 }

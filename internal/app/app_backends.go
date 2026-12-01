@@ -38,16 +38,7 @@ type BackendAttachment = attachedbackends.Attachment
 
 // BackendAttachOutcome is the frame the backend:attach channel carries:
 // how one pairing ended, minutes after the RPC that started it returned.
-type BackendAttachOutcome struct {
-	ID string `json:"id"`
-	// Attached is true when the owner of the far machine confirmed the
-	// number. False means it ended some other way, and Error says how.
-	Attached bool `json:"attached"`
-	// Error is the reason, empty on success. Carried as text because
-	// there is nothing for a client to branch on: every failure here ends
-	// with the same remedy, which is to pair again.
-	Error string `json:"error,omitempty"`
-}
+type BackendAttachOutcome = attachedbackends.AttachOutcome
 
 // BackendSetChange is the frame the backend:set-changed channel carries.
 // The shape and its action vocabulary live in internal/attachedbackends,
@@ -145,9 +136,9 @@ func (a *App) awaitAttachment(id string) {
 		if outcome.Attached {
 			a.backends.WakeOwnDevices()
 		}
-		a.emit(eventchan.BackendAttach, outcome)
+		a.emit(attachedbackends.AttachChannel.With(outcome))
 		a.signalRemotePeers()
-		a.emit(eventchan.AgentComputersChanged, struct{}{})
+		a.emit(eventchan.AgentComputersChangedSignal.Event())
 	}()
 }
 
@@ -356,8 +347,8 @@ func (a *App) backendSetChanged(change attachedbackends.SetChange) {
 		a.forgetUnpairedPeerAgentRows()
 	case attachedbackends.SetRenamed, attachedbackends.SetDeviceNameSync:
 	}
-	a.emit(eventchan.BackendSetChanged, change)
+	a.emit(attachedbackends.SetChangedChannel.With(change))
 	a.signalRemotePeers()
 	a.nudgeThreadRequestSweep()
-	a.emit(eventchan.AgentComputersChanged, struct{}{})
+	a.emit(eventchan.AgentComputersChangedSignal.Event())
 }

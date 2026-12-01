@@ -54,24 +54,6 @@ import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey'
 import { wailsEventOn } from './wailsEvents';
 import { addToast } from './toast.svelte';
 
-// Backend-emitted payload for the `mcp:oauth-completed` channel.
-// Mirrors the map shape in app_mcp_auth.go.
-interface MCPOAuthCompletedPayload {
-  threadId: string;
-  provider: string;
-  serverName: string;
-  success: boolean;
-  /**
-   * True when the Claude-side poll exhausted its budget without a
-   * terminal answer — "not confirmed", not a provider-reported
-   * failure; the sign-in may still have landed and the re-list this
-   * event triggers will show it. Absent on Codex events and on real
-   * terminal outcomes.
-   */
-  timedOut?: boolean;
-  error?: string;
-}
-
 /** The computer-wide Codex configuration entity, before adding its owner. */
 const MCP_CODEX_KEY = 'codex';
 
@@ -308,10 +290,10 @@ let mcpEventOffs: Array<() => void> = [];
 function installMcpEventListeners(): void {
   for (const off of mcpEventOffs) off();
   mcpEventOffs = [
-    wailsEventOn<MCPServerStatus>('mcp:status', (payload, origin) => {
+    wailsEventOn('mcp:status', (payload, origin) => {
       if (payload) patchStatus(payload, backendKeyForOrigin(origin.backendId));
     }),
-    wailsEventOn<MCPOAuthCompletedPayload>('mcp:oauth-completed', (payload, origin) => {
+    wailsEventOn('mcp:oauth-completed', (payload, origin) => {
       if (!payload?.serverName || !payload?.provider) return;
       // Signing in changes what the next listing reports for that server on
       // every entity that carries it, not just the thread the popup ran in.

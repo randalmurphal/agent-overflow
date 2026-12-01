@@ -15,17 +15,12 @@
 import { resyncDiffReviewComments } from './diffReviewComments.svelte';
 import { resyncPlanComments } from './proposedPlans.svelte';
 import type { DiffReviewScope } from '../types/models';
+import type { ReviewCommentsChangedEvent } from '../generated/eventContracts';
 
-/**
- * What the `review:comments-changed` channel carries (internal/app
- * ReviewCommentsChangedEvent): the SET that moved, in the shape of its read
- * RPC's arguments. Exactly one of the two forms is filled.
- */
-export interface ReviewCommentsChangedEvent {
-  threadId: string;
-  planItemId?: string;
-  scope?: DiffReviewScope;
-  sourceKey?: string;
+export type { ReviewCommentsChangedEvent };
+
+function isDiffReviewScope(value: string): value is DiffReviewScope {
+  return value === 'workspace' || value === 'branch' || value === 'pr' || value === 'edits';
 }
 
 export function applyReviewCommentsChanged(evt: ReviewCommentsChangedEvent): void {
@@ -37,7 +32,7 @@ export function applyReviewCommentsChanged(evt: ReviewCommentsChangedEvent): voi
     });
     return;
   }
-  if (evt.scope && evt.sourceKey) {
+  if (evt.scope && isDiffReviewScope(evt.scope) && evt.sourceKey) {
     void resyncDiffReviewComments(threadId, evt.scope, evt.sourceKey).catch((err) => {
       console.error('review comments: re-read diff review comments failed:', err);
     });

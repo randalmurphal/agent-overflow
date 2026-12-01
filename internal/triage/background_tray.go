@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -54,6 +53,9 @@ type BackgroundTrayEvent struct {
 	Refresh   bool         `json:"refresh,omitempty"`
 }
 
+// EventThreadID reports the event's thread id without reflection.
+func (e BackgroundTrayEvent) EventThreadID() string { return e.ThreadID }
+
 // emitBackgroundTray announces the tray rows of the named launches.
 func (r *Router) emitBackgroundTray(threadID string, launchIDs ...string) {
 	threadID = strings.TrimSpace(threadID)
@@ -91,14 +93,14 @@ func (r *Router) emitBackgroundTrayRows(threadID string, ids []string) {
 	rows, err := r.store.ListBackgroundTrayRows(threadID, cutoff, ids)
 	if err != nil {
 		log.Printf("triage: read the background tray rows of %v on %s: %v", ids, threadID, err)
-		r.emit(eventchan.ProviderBackgroundTray, BackgroundTrayEvent{ThreadID: threadID, Refresh: true})
+		r.emit(BackgroundTrayChannel.With(BackgroundTrayEvent{ThreadID: threadID, Refresh: true}))
 		return
 	}
-	r.emit(eventchan.ProviderBackgroundTray, BackgroundTrayEvent{
+	r.emit(BackgroundTrayChannel.With(BackgroundTrayEvent{
 		ThreadID:  threadID,
 		LaunchIDs: ids,
 		Rows:      itemwire.ProjectItems(r.DecorateBackgroundTrayRows(threadID, rows), true),
-	})
+	}))
 }
 
 // TrayTailAvailableKey is the served-only meta key a tray row carries
@@ -137,7 +139,7 @@ func (r *Router) emitBackgroundTrayRefresh(threadID string) {
 	if strings.TrimSpace(threadID) == "" {
 		return
 	}
-	r.emit(eventchan.ProviderBackgroundTray, BackgroundTrayEvent{ThreadID: threadID, Refresh: true})
+	r.emit(BackgroundTrayChannel.With(BackgroundTrayEvent{ThreadID: threadID, Refresh: true}))
 }
 
 // appendTrayLaunches appends the tray launches a pushed row of threadID

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -134,11 +133,11 @@ func TestOnReadingFiresOncePerMergedReadingOutsideTheLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		service.RememberEvent(eventchan.ProviderUsage, reading("selected", 20))
-		service.RememberEvent(eventchan.ProviderUsage, reading("other", 70))
-		service.RememberEvent(eventchan.ProviderUsage, reading("selected", 30))
+		service.RememberEvent(provider.UsageChannel.With(reading("selected", 20)))
+		service.RememberEvent(provider.UsageChannel.With(reading("other", 70)))
+		service.RememberEvent(provider.UsageChannel.With(reading("selected", 30)))
 		// Not a reading: no listener call.
-		service.RememberEvent(eventchan.ProviderUsage, provider.UsageEvent{Action: "rate_limits_removed"})
+		service.RememberEvent(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits_removed"}))
 	}()
 	select {
 	case <-done:

@@ -11,20 +11,19 @@ import (
 	"agent-overflow/internal/triage"
 )
 
-// emitEvent sends an arbitrary event to the frontend. Prefer this over
+// emitEvent sends a typed event to the frontend. Prefer this over
 // reaching for the transport bus directly so tests can intercept
 // emissions via emitEventFn without wiring a real transport bus.
-// The channel is typed for the same reason a.emit's is; emitEventFn
-// stays string-typed because it is a test observation seam, not an emit
-// site of its own.
-func (a *App) emitEvent(eventName eventchan.Channel, data any) {
+// emitEventFn stays string-typed because it is a test observation seam,
+// not an emit site of its own.
+func (a *App) emitEvent(evt eventchan.Event) {
 	if a.emitEventFn != nil {
-		a.emitEventFn(string(eventName), data)
+		a.emitEventFn(evt.Name().String(), evt.Data())
 		return
 	}
 	// Route through a.emit so the transport bus stamps its per-channel
 	// seq alongside every other wire emission.
-	a.emit(eventName, data)
+	a.emit(evt)
 }
 
 // emitErrorToThread persists a provider error item for the given thread

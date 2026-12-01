@@ -38,7 +38,7 @@ export function uniqueEachKeys<T>(
   items: readonly T[],
   keyOf: (item: T) => string,
 ): string[] {
-  const keys: string[] = new Array<string>(items.length);
+  const keys: string[] = Array<string>(items.length);
   // One pass, and no Set at all below 2 entries: these lists are option rows
   // and command rows, so the fixed cost matters more than the asymptotics.
   if (items.length === 0) return keys;

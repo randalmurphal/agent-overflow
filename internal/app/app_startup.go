@@ -15,7 +15,6 @@ import (
 	"agent-overflow/internal/attachment"
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitwatch"
 	"agent-overflow/internal/logging"
@@ -812,7 +811,7 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	a.refreshBrowserAccelerators()
 	a.browser.manager = a.newBrowserManager(dbDir, browserSettings)
 	a.browser.manager.SetEventSink(func(event appbrowser.CompanionEvent) {
-		a.emit(eventchan.BrowserCompanionState, event)
+		a.emit(browserCompanionStateChannel.With(event))
 	})
 	// No engine, no browser MCP server. A deployment with neither a window
 	// nor a headless engine hosts no pages (spec §9), so offering a thread 28

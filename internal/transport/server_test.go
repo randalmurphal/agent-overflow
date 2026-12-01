@@ -769,6 +769,246 @@ func TestServer_ReplayCursorAboveHeadGapsLatestOnlyChannel(t *testing.T) {
 	}
 }
 
+func attachedSingleSubscriber(t *testing.T, conn *websocket.Conn, bus *EventBus) *Subscriber {
+	t.Helper()
+	// runConnHandler subscribes before sending the opening hello frame, so
+	// reading hello guarantees the subscriber is attached without polling.
+	_ = readFirstFrame(t, conn)
+	bus.mu.RLock()
+	defer bus.mu.RUnlock()
+	if len(bus.subList) != 1 {
+		t.Fatalf("subscriber count after hello = %d, want 1", len(bus.subList))
+	}
+	return bus.subList[0]
+}
+
+func forEachFrameEvent(t *testing.T, raw []byte, visit func(ch string, seq uint64, gap bool, data json.RawMessage) bool) bool {
+	t.Helper()
+	var env struct {
+		Type    string            `json:"type"`
+		Channel string            `json:"channel"`
+		Seq     uint64            `json:"seq"`
+		Data    json.RawMessage   `json:"data"`
+		Gap     bool              `json:"gap"`
+		Events  []batchEventEntry `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal frame: %v", err)
+	}
+	switch env.Type {
+	case frameTypeEvent:
+		return visit(env.Channel, env.Seq, env.Gap, env.Data)
+	case frameTypeBatch:
+		for _, e := range env.Events {
+			if visit(e.Channel, e.Seq, e.Gap, e.Data) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestServer_LatestOnlyStateDropDeliversFinalToggleOverWebSocket verifies that
+// when a live WebSocket subscriber's buffer overflows during an unrelated burst
+// and a final RetentionLatestOnly state toggle drops, the connection pump still
+// delivers that real toggle payload once the queue drains with zero subsequent
+// emissions.
+func TestServer_LatestOnlyStateDropDeliversFinalToggleOverWebSocket(t *testing.T) {
+	bus := NewEventBus(DefaultRingCapacity)
+	bus.subBuf = 2
+	f := newServerFixtureWith(t, func(cfg *Config) {
+		cfg.EventBus = bus
+	})
+	conn := f.dial(t)
+	sub := attachedSingleSubscriber(t, conn, bus)
+
+	// Saturate sub.ch and emit a two-step toggle (paused=true -> paused=false).
+	// The live pump may drain a slot concurrently while we deliver, so the client
+	// must observe either the final coalesced seq=2 alone or seq=1 followed by
+	// seq=2, never a gap or out-of-order toggle.
+	var order uint64
+	deliver := func(ch eventchan.Channel, seq uint64, raw string) {
+		order++
+		data := json.RawMessage(raw)
+		wire, err := encodeEventFrame(Event{Channel: string(ch), Seq: seq, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub.deliver(Event{
+			Channel:   string(ch),
+			Seq:       seq,
+			Data:      data,
+			WireBytes: wire,
+			emitOrder: order,
+		}, deliveryPolicyForChannel(string(ch)))
+	}
+	for i := range 4 {
+		deliver(eventchan.ProviderItemEvent, uint64(i+1), `{"action":"delta"}`)
+	}
+	deliver(eventchan.WorkflowEngineState, 1, `{"paused":true}`)
+	deliver(eventchan.WorkflowEngineState, 2, `{"paused":false}`)
+
+	readWorkflowState := func(ctx context.Context, wantSeq uint64, wantData string) {
+		var lastSeq uint64
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("did not receive workflow:engine-state seq=%d: %v", wantSeq, err)
+			}
+			done := forEachFrameEvent(t, raw, func(ch string, seq uint64, gap bool, data json.RawMessage) bool {
+				if ch != string(eventchan.WorkflowEngineState) {
+					return false
+				}
+				if gap {
+					t.Fatalf("expected real payload without gap marker, got gap=true seq=%d", seq)
+				}
+				if seq <= lastSeq {
+					t.Fatalf("workflow:engine-state out of order: seq=%d after seq=%d", seq, lastSeq)
+				}
+				lastSeq = seq
+				if seq == 1 && string(data) != `{"paused":true}` {
+					t.Fatalf("got seq=1 data=%s, want {\"paused\":true}", data)
+				}
+				if seq == wantSeq {
+					if string(data) != wantData {
+						t.Fatalf("got seq=%d data=%s, want %s", seq, data, wantData)
+					}
+					return true
+				}
+				if seq > wantSeq {
+					t.Fatalf("got unexpected seq=%d > wantSeq=%d data=%s", seq, wantSeq, data)
+				}
+				return false
+			})
+			if done {
+				return
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	readWorkflowState(ctx, 2, `{"paused":false}`)
+
+	// Deterministically verify that a coalesced deferred frame wakes an idle pump
+	// and arrives over the WebSocket with no subsequent emissions.
+	order++
+	idleData := json.RawMessage(`{"paused":true}`)
+	idleWire, err := encodeEventFrame(Event{Channel: string(eventchan.WorkflowEngineState), Seq: 3, Data: idleData})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub.noteLatestDrop(Event{
+		Channel:   string(eventchan.WorkflowEngineState),
+		Seq:       3,
+		Data:      idleData,
+		WireBytes: idleWire,
+		emitOrder: order,
+	})
+	readWorkflowState(ctx, 3, `{"paused":true}`)
+}
+
+// TestServer_LatestOnlyOverflowPreservesOrderingOnOneSlotQueue exercises the
+// live WebSocket pump with a one-slot subscriber queue under both cross-channel
+// (updater:progress -> updater:ready) and same-channel (power:keepawake) bursts.
+// Stale pending frames must never arrive after newer frames, and the final
+// RetentionLatestOnly value must still arrive without further emissions.
+func TestServer_LatestOnlyOverflowPreservesOrderingOnOneSlotQueue(t *testing.T) {
+	bus := NewEventBus(DefaultRingCapacity)
+	bus.subBuf = 1
+	f := newServerFixtureWith(t, func(cfg *Config) {
+		cfg.EventBus = bus
+	})
+	conn := f.dial(t)
+	_ = attachedSingleSubscriber(t, conn, bus)
+
+	const rounds = 80
+	go func() {
+		for i := 1; i <= rounds; i++ {
+			_, _ = bus.Emit(eventchan.ProviderItemEvent, map[string]any{"round": i})
+			_, _ = bus.Emit(eventchan.UpdaterProgress, map[string]any{"written": i, "total": rounds, "rate": 1})
+			_, _ = bus.Emit(eventchan.UpdaterReady, map[string]any{"version": fmt.Sprintf("v%d", i)})
+			mode := "off"
+			if i%2 == 0 {
+				mode = "on"
+			}
+			_, _ = bus.Emit(eventchan.PowerKeepAwake, map[string]any{"mode": mode})
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var maxReadySeq, lastReadySeq, lastKeepAwakeSeq uint64
+	var lastKeepAwakeMode string
+
+	for lastKeepAwakeSeq < rounds || lastReadySeq < rounds {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read ws frame (lastKeepAwakeSeq=%d lastReadySeq=%d): %v", lastKeepAwakeSeq, lastReadySeq, err)
+		}
+		forEachFrameEvent(t, raw, func(ch string, seq uint64, gap bool, data json.RawMessage) bool {
+			switch ch {
+			case string(eventchan.UpdaterProgress):
+				if gap {
+					t.Fatalf("unexpected gap on updater:progress seq=%d", seq)
+				}
+				var p struct {
+					Written uint64 `json:"written"`
+				}
+				if err := json.Unmarshal(data, &p); err != nil {
+					t.Fatalf("unmarshal updater:progress: %v", err)
+				}
+				if p.Written <= maxReadySeq {
+					t.Fatalf("stale updater:progress written=%d arrived after updater:ready seq=%d", p.Written, maxReadySeq)
+				}
+			case string(eventchan.UpdaterReady):
+				if seq > lastReadySeq {
+					lastReadySeq = seq
+				}
+				if seq > maxReadySeq {
+					maxReadySeq = seq
+				}
+				if len(data) == 0 {
+					return false
+				}
+				var r struct {
+					Version string `json:"version"`
+				}
+				if err := json.Unmarshal(data, &r); err != nil {
+					t.Fatalf("unmarshal updater:ready: %v", err)
+				}
+				var round uint64
+				if _, err := fmt.Sscanf(r.Version, "v%d", &round); err == nil && round > maxReadySeq {
+					maxReadySeq = round
+				}
+			case string(eventchan.PowerKeepAwake):
+				if gap {
+					t.Fatalf("unexpected gap on power:keepawake seq=%d", seq)
+				}
+				if seq <= lastKeepAwakeSeq {
+					t.Fatalf("power:keepawake delivered out of order: seq=%d after seq=%d", seq, lastKeepAwakeSeq)
+				}
+				var k struct {
+					Mode string `json:"mode"`
+				}
+				if err := json.Unmarshal(data, &k); err != nil {
+					t.Fatalf("unmarshal power:keepawake: %v", err)
+				}
+				lastKeepAwakeSeq = seq
+				lastKeepAwakeMode = k.Mode
+			}
+			return false
+		})
+	}
+	if lastKeepAwakeSeq != rounds || lastKeepAwakeMode != "on" {
+		t.Fatalf("final power:keepawake = (seq=%d mode=%q), want (seq=%d mode=\"on\")", lastKeepAwakeSeq, lastKeepAwakeMode, rounds)
+	}
+	if lastReadySeq != rounds {
+		t.Fatalf("final updater:ready seq = %d, want %d (payload or gap recovery trigger)", lastReadySeq, rounds)
+	}
+}
+
 // A client that vanishes mid-replay must tear the connection down, not
 // wedge the handler: every write goes through writeRaw's bound and the
 // read loop owns teardown. The connection's subscriber going away is

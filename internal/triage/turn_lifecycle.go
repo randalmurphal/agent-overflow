@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 
@@ -110,7 +109,7 @@ func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, erro
 	if !r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
 		return openErr
 	}
-	r.emit(eventchan.ProviderTurnStarted, TurnStartedEvent(snapshot))
+	r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
 	return openErr
 }
 
@@ -471,7 +470,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 			// so a reader between the two reads the turn as its row
 			// does.
 			r.endRound(evt.ThreadID, round.TurnID)
-			r.emit(eventchan.ProviderTurnCompleted, event)
+			r.emit(TurnCompletedChannel.With(event))
 		}()
 	}
 
@@ -774,7 +773,7 @@ func (r *Router) reopenSoftClosedTurn(evt provider.ProviderEvent) (bool, error) 
 		StartedAt: eventTimestampMillis(evt),
 	}
 	if r.setOpenRoundSnapshot(snapshot, evt.SessionToken) {
-		r.emit(eventchan.ProviderTurnStarted, TurnStartedEvent(snapshot))
+		r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
 	}
 	return true, err
 }
@@ -1552,7 +1551,7 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 	if !r.setOpenRoundSnapshot(snapshot, sessionToken) {
 		return
 	}
-	r.emit(eventchan.ProviderTurnStarted, TurnStartedEvent(snapshot))
+	r.emit(TurnStartedChannel.With(TurnStartedEvent(snapshot)))
 }
 
 // predecessorStopReason is the stop reason of an open turn a new turn
@@ -2450,18 +2449,18 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 		// No turns row settles for this round, so it must not move the
 		// read clock a client derives unread from.
 		completed.CountsAsActivity = false
-		r.emit(eventchan.ProviderTurnCompleted, completed)
+		r.emit(TurnCompletedChannel.With(completed))
 	}
 
 	if hadEffectiveModel {
-		r.emit(eventchan.ProviderModelFallback, ModelFallbackEvent{ThreadID: threadID, Revision: effectiveModelRevision})
+		r.emit(ModelFallbackChannel.With(ModelFallbackEvent{ThreadID: threadID, Revision: effectiveModelRevision}))
 	}
 
 	if hasPendingProgress {
-		r.emit(eventchan.ProviderUsage, pendingProgress)
+		r.emit(provider.UsageChannel.With(pendingProgress))
 	}
 	if hasPendingUsage {
-		r.emit(eventchan.ProviderUsage, pendingUsage)
+		r.emit(provider.UsageChannel.With(pendingUsage))
 	}
 
 	if orphanSpan != nil {
@@ -2472,7 +2471,7 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 	// answerless before the runtime it belonged to is forgotten.
 	r.persistHeldCodexCompletionsAnswerless(threadID, heldCodexCompletions)
 	r.finishClosedCodexAgents(closedCodexAgents, cleanupAt)
-	r.emit(eventchan.ProviderBackgroundTasksChanged, BackgroundTasksChangedEvent{ThreadID: threadID, ResetCodexAgents: true})
+	r.emit(BackgroundTasksChangedChannel.With(BackgroundTasksChangedEvent{ThreadID: threadID, ResetCodexAgents: true}))
 	r.emitBackgroundTrayRefresh(threadID)
 
 	return true
@@ -2602,7 +2601,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	}
 	r.mu.Unlock()
 	if hadEffectiveModel {
-		r.emit(eventchan.ProviderModelFallback, ModelFallbackEvent{ThreadID: threadID, Revision: effectiveModelRevision})
+		r.emit(ModelFallbackChannel.With(ModelFallbackEvent{ThreadID: threadID, Revision: effectiveModelRevision}))
 	}
 }
 

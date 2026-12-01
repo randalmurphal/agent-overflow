@@ -13,9 +13,22 @@
 // `events.ts` re-exports `wailsEventOn` so existing `./events` import sites keep
 // their path; new low-level subscribers should import it from here directly.
 import { Events } from '@wailsio/runtime';
-// Type-only, so the leaf stays a leaf: the transport handle that defines
-// EventOrigin imports the WS client, and this module must not.
+// Type-only imports, so the leaf stays a runtime leaf: neither the WS client
+// nor the generated event contract table is pulled into the module init graph.
+import type { EventPayloadMap } from '../generated/eventContracts';
 import type { EventOrigin } from '../transport/handle';
+import type { TransportGap } from '../transport/wsClient';
+
+/**
+ * Every event channel a frontend subscriber can listen to, combining the
+ * Go-generated server-to-client channels with the client-side synthetic
+ * `transport:gap` marker emitted by `wsClient.ts`.
+ */
+export type ClientEventMap = EventPayloadMap & {
+  'transport:gap': TransportGap;
+};
+
+export type ClientEventChannel = keyof ClientEventMap;
 
 /**
  * Origin handed to a subscriber when the runtime delivered an event
@@ -77,12 +90,17 @@ interface DeliveredEvent {
  * moment and a replayed moment has already passed. False means live, which
  * is also the answer a transport that never buffered gives.
  */
-export function wailsEventOn<T = unknown>(
-  name: string,
-  handler: (data: T, origin: EventOrigin, sequence: number | undefined, replayed: boolean) => void,
+export function wailsEventOn<K extends ClientEventChannel>(
+  name: K,
+  handler: (data: ClientEventMap[K], origin: EventOrigin, sequence: number | undefined, replayed: boolean) => void,
 ): () => void {
   return Events.On(name, (ev) => {
     const delivered = ev as DeliveredEvent;
-    handler(delivered.data as T, delivered.origin ?? UNKNOWN_EVENT_ORIGIN, delivered.sequence, delivered.replayed === true);
+    handler(
+      delivered.data as ClientEventMap[K],
+      delivered.origin ?? UNKNOWN_EVENT_ORIGIN,
+      delivered.sequence,
+      delivered.replayed === true,
+    );
   });
 }

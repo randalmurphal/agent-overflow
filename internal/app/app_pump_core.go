@@ -62,11 +62,11 @@ func (a *App) newPumpRetry(interval time.Duration) pump.Retry {
 
 // emitPumpEvent emits on behalf of a pump unless it was stopped in the
 // meantime.
-func (a *App) emitPumpEvent(core *pumpCore, channel eventchan.Channel, event any) {
+func (a *App) emitPumpEvent(core *pumpCore, evt eventchan.Event) {
 	select {
 	case <-core.Done():
 		return
 	default:
 	}
-	a.emit(channel, event)
+	a.emit(evt)
 }

@@ -5,6 +5,8 @@ import { onItemUpsert } from './eventsItemStream';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { onWatchedThreadsComposed } from './watchedThreads';
 import { itemsAreEqual } from './threadItems';
+import { threadMachine } from './attachedBackends.svelte';
+import type { BackendKey } from '../transport/backendKey';
 
 const REFRESH_DEBOUNCE_MS = 100;
 const MAX_CACHED_THREADS = 64;
@@ -37,6 +39,7 @@ const listenerThreadScopes = new Set<() => string | null | undefined>();
 
 const commentCache = $state<Record<string, ProposedPlanCommentCacheEntry>>({});
 const commentCacheAccess = new Map<string, number>();
+const commentMetaByKey = new Map<string, { threadId: string; planItemId: string }>();
 interface CachedPlanMarkdown {
   readonly version: string;
   readonly markdown: string;
@@ -137,6 +140,7 @@ function entryForPlanComments(threadId: string, planItemId: string): ProposedPla
     fetchSeq: 0,
     loaded: false,
   };
+  commentMetaByKey.set(key, { threadId, planItemId });
   commentCacheAccess.set(key, Date.now());
   return commentCache[key];
 }
@@ -241,7 +245,9 @@ export async function refreshPlanComments(
   } catch (err) {
     if (entry.fetchSeq !== seq) return;
     console.error('proposedPlans: ListProposedPlanComments failed:', err);
-    entry.comments = [];
+    if (!entry.loaded) {
+      entry.comments = [];
+    }
     entry.loaded = true;
     commentCacheAccess.set(key, Date.now());
   }
@@ -263,6 +269,17 @@ export async function resyncPlanComments(
   if (!threadId || !planItemId) return;
   if (!commentCache[commentCacheKey(threadId, planItemId)]) return;
   await refreshPlanComments(threadId, planItemId);
+}
+
+/**
+ * Re-read every cached plan comment set belonging to `backend` after a
+ * `review:comments-changed` transport gap.
+ */
+export async function resyncHeldPlanComments(backend: BackendKey): Promise<void> {
+  const targets = [...commentMetaByKey.entries()]
+    .filter(([key, meta]) => Boolean(commentCache[key]) && threadMachine(meta.threadId, null) === backend)
+    .map(([, meta]) => meta);
+  await Promise.all(targets.map(({ threadId, planItemId }) => refreshPlanComments(threadId, planItemId)));
 }
 
 function evictOldPlanCacheEntries(): void {
@@ -290,6 +307,7 @@ function evictOldPlanCommentCacheEntries(): void {
   for (const [key] of evictionCandidates.slice(0, entries.length - MAX_CACHED_PLAN_COMMENTS)) {
     delete commentCache[key];
     commentCacheAccess.delete(key);
+    commentMetaByKey.delete(key);
   }
 }
 
@@ -426,6 +444,7 @@ export function resetProposedPlanCacheForTests(): void {
   }
   cacheAccess.clear();
   commentCacheAccess.clear();
+  commentMetaByKey.clear();
   planMarkdownCache.clear();
   cancelItemUpsert?.();
   cancelItemUpsert = null;

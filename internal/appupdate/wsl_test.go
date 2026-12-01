@@ -41,9 +41,9 @@ type recordedEvent struct {
 
 func newEventRecorder(a *Service) *eventRecorder {
 	r := &eventRecorder{}
-	a.deps.Emit = func(name eventchan.Channel, data any) {
+	a.deps.Emit = func(evt eventchan.Event) {
 		r.mu.Lock()
-		ev := recordedEvent{channel: string(name), data: data}
+		ev := recordedEvent{channel: string(evt.Name()), data: evt.Data()}
 		r.events = append(r.events, ev)
 		waits := r.waits
 		r.waits = nil
@@ -363,9 +363,9 @@ func TestWSLReadyEventLandsAfterTheDownloadFenceDrops(t *testing.T) {
 
 	record := a.deps.Emit
 	restarted := make(chan error, 1)
-	a.deps.Emit = func(name eventchan.Channel, data any) {
-		record(name, data)
-		if name != "updater:ready" {
+	a.deps.Emit = func(evt eventchan.Event) {
+		record(evt)
+		if evt.Name() != ReadyChannel.Channel() {
 			return
 		}
 		select {

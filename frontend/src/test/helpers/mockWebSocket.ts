@@ -82,17 +82,17 @@ export class MockWebSocket {
 
   acceptOpen(): void {
     this.readyState = 1; // OPEN
-    for (const fn of [...this.listeners.open]) fn();
+    for (const fn of Array.from(this.listeners.open)) fn();
   }
 
   pushFrame(frame: unknown): void {
     const ev = new MessageEvent('message', { data: JSON.stringify(frame) });
-    for (const fn of [...this.listeners.message]) fn(ev);
+    for (const fn of Array.from(this.listeners.message)) fn(ev);
   }
 
   pushRawText(text: string): void {
     const ev = new MessageEvent('message', { data: text });
-    for (const fn of [...this.listeners.message]) fn(ev);
+    for (const fn of Array.from(this.listeners.message)) fn(ev);
   }
 
   // Default code 1006 (abnormal closure) — the shape of a network
@@ -106,7 +106,7 @@ export class MockWebSocket {
     if (this.readyState === 3) return;
     this.readyState = 3; // CLOSED
     const ev = new CloseEvent('close', { code, reason });
-    for (const fn of [...this.listeners.close]) fn(ev);
+    for (const fn of Array.from(this.listeners.close)) fn(ev);
   }
 
   // `detail` stands in for the richer error object a non-browser socket
@@ -114,7 +114,7 @@ export class MockWebSocket {
   // nothing.
   triggerError(detail?: Event): void {
     const ev = detail ?? new Event('error');
-    for (const fn of [...this.listeners.error]) fn(ev);
+    for (const fn of Array.from(this.listeners.error)) fn(ev);
   }
 }
 

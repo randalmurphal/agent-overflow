@@ -375,8 +375,8 @@ func TestHandleEngineEventPersistsDigestBeforeEmission(t *testing.T) {
 		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonGate,
 	}
 	emitted := false
-	f.service.HandleEngineEvent(eventchan.WorkflowItemState, event, func(name eventchan.Channel, payload any) {
-		emitted = name == eventchan.WorkflowItemState && payload == event
+	f.service.HandleEngineEvent(engine.ItemStateChannel.With(event), func(evt eventchan.Event) {
+		emitted = evt.Name() == eventchan.WorkflowItemState && evt.Data() == event
 		persisted, err := f.store.GetWorkItem(item.ID)
 		if err != nil {
 			t.Fatal(err)

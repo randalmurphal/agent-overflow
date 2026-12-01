@@ -38,7 +38,10 @@ type Host interface {
 	ExpectedOrigin() string
 	ConnectedClients() (count int, available bool)
 	ListVisibleThreads() ([]store.Thread, error)
-	Emit(eventchan.Channel, any)
+	Emit(eventchan.Event)
+	// EmitRaw forwards an untyped channel and JSON payload for harness frame
+	// forging (HarnessEmit) and recorded event-log replay.
+	EmitRaw(eventchan.Channel, any)
 	Notify(title, body string, target notify.Target) error
 	// BrowserPressKey delivers one key chord to a browser page's NATIVE view
 	// through the window's own event path, as if the user had clicked into

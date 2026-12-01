@@ -138,6 +138,12 @@ const CapabilityGitTags = "git-tags.v1"
 // groups both by the absorbed rule and does not set the field.
 const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 
+// CapabilityGapOmitsData guarantees that standalone gap markers omit the JSON
+// `data` key entirely, so a `gap: true` frame carrying literal `data: null` on
+// a nullable channel (Signal or pointer-typed payload) is unambiguously a real
+// piggybacked emission rather than a legacy standalone marker.
+const CapabilityGapOmitsData = "gap-omits-data.v1"
+
 var serverCapabilities = []string{
 	CapabilityRemoteNotifications,
 	CapabilityPasskeys,
@@ -160,6 +166,7 @@ var serverCapabilities = []string{
 	CapabilityPRSuggestionsReactions,
 	CapabilityGitTags,
 	CapabilityRunMembersOnSight,
+	CapabilityGapOmitsData,
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose

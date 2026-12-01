@@ -121,17 +121,15 @@ func TestPhaseStateEventsHaveOneConstructionPath(t *testing.T) {
 	// channel to police rather than two. A future unit-only channel joins this
 	// list and gets the same treatment.
 	for _, channel := range []eventchan.Channel{eventchan.WorkflowPhaseState} {
-		requireSingleChannelSite(t, channel, "WorkflowPhaseState", "emitPhaseState")
+		requireSingleChannelSite(t, channel, "WorkflowPhaseState", "phaseStateChannel", "emitPhaseState")
 	}
 }
 
-// requireSingleChannelSite fails unless the channel occurs exactly once in the
-// package's non-test sources, inside the named function. Both spellings count:
-// the `eventchan.<constant>` selector every emit site uses, and a bare string
-// literal equal to the channel's wire name — the latter would still compile
-// (Go assigns an untyped literal to any string type), so it stays policed here
-// as well as by the repo-wide TestEveryGoFile/EmitSitesNameAnEventChannelConstant.
-func requireSingleChannelSite(t *testing.T, channel eventchan.Channel, constant, emitter string) {
+// requireSingleChannelSite fails unless the channel's eventchan constant is
+// bound once at package level in event_channels.go (as the unexported typed
+// channel token) and that token is used solely inside the named emitter
+// function, with no bare string literal spelling of the channel anywhere else.
+func requireSingleChannelSite(t *testing.T, channel eventchan.Channel, constant, tokenName, emitter string) {
 	t.Helper()
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool {
@@ -140,22 +138,61 @@ func requireSingleChannelSite(t *testing.T, channel eventchan.Channel, constant,
 	if err != nil {
 		t.Fatalf("parse engine package: %v", err)
 	}
-	sites := map[string][]string{}
+	channelDeclSites := map[string][]string{}
+	tokenUseSites := map[string][]string{}
 	for _, pkg := range pkgs {
 		for _, file := range pkg.Files {
 			for _, hit := range channelSites(file, channel, constant) {
 				owner := enclosingFunc(file, hit)
-				sites[owner] = append(sites[owner], fset.Position(hit).String())
+				channelDeclSites[owner] = append(channelDeclSites[owner], fset.Position(hit).String())
+			}
+			for _, hit := range tokenSites(file, tokenName) {
+				owner := enclosingFunc(file, hit)
+				tokenUseSites[owner] = append(tokenUseSites[owner], fset.Position(hit).String())
 			}
 		}
 	}
-	if len(sites) != 1 || len(sites[emitter]) != 1 {
+	if len(channelDeclSites) != 1 || len(channelDeclSites["(package level)"]) != 1 {
 		t.Fatalf(
-			"%q occurs in %v, want %s alone — route the new site through it so its "+
-				"OccurredAt cannot be forgotten, and do not lift the channel into a shared constant",
-			channel, sites, emitter,
+			"%q occurs in %v, want exactly one package-level declaration (%s)",
+			channel, channelDeclSites, tokenName,
 		)
 	}
+	if len(tokenUseSites) != 1 || len(tokenUseSites[emitter]) != 1 {
+		t.Fatalf(
+			"%s is referenced in %v, want %s alone — route the new site through it so its OccurredAt cannot be forgotten",
+			tokenName, tokenUseSites, emitter,
+		)
+	}
+}
+
+// tokenSites reports every reference to the unexported typed channel identifier
+// outside its own const declaration ValueSpec.
+func tokenSites(file *ast.File, tokenName string) []token.Pos {
+	var hits []token.Pos
+	ast.Inspect(file, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.ValueSpec); ok {
+			for _, name := range spec.Names {
+				if name.Name == tokenName {
+					// Walk Values (in case something references it) without counting the declared name.
+					for _, val := range spec.Values {
+						ast.Inspect(val, func(n ast.Node) bool {
+							if id, ok := n.(*ast.Ident); ok && id.Name == tokenName {
+								hits = append(hits, id.Pos())
+							}
+							return true
+						})
+					}
+					return false
+				}
+			}
+		}
+		if id, ok := node.(*ast.Ident); ok && id.Name == tokenName {
+			hits = append(hits, id.Pos())
+		}
+		return true
+	})
+	return hits
 }
 
 // channelSites reports every position in one file where the channel is named:

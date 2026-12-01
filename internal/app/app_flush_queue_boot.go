@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/composerdraft"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
@@ -174,7 +173,7 @@ func (a *App) restoreThreadQueueAtBoot(threadID string, unconfirmedIDs []string)
 		// whole point of the message being durable.
 		return fmt.Errorf("restore into the draft: %w", err)
 	}
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	if len(parts) > 0 {
 		log.Printf("app: restored %d queued message(s) into the composer for thread %s", len(parts), threadID)
 	}

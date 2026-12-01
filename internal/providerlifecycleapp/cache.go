@@ -18,12 +18,12 @@ const rateLimitResetJitterTolerance = time.Minute
 // Persistence remains synchronous and precedes bus emission, matching the
 // original event ordering. Deps.OnReading follows persistence, on the
 // emitter's goroutine.
-func (s *Service) RememberEvent(name eventchan.Channel, data any) {
-	if name != eventchan.ProviderUsage {
+func (s *Service) RememberEvent(evt eventchan.Event) {
+	if evt.Name() != eventchan.ProviderUsage {
 		return
 	}
 	var usage provider.UsageEvent
-	switch value := data.(type) {
+	switch value := evt.Data().(type) {
 	case provider.UsageEvent:
 		usage = value
 	case *provider.UsageEvent:
@@ -205,12 +205,12 @@ func (s *Service) Forget(providerName, accountID string) {
 	delete(s.cache, CacheKey(providerName, accountID))
 	s.cacheMu.Unlock()
 	if s.deps.Emit != nil {
-		s.deps.Emit(eventchan.ProviderUsage, provider.UsageEvent{
+		s.deps.Emit(provider.UsageChannel.With(provider.UsageEvent{
 			Action: "rate_limits_removed",
 			RateLimits: &provider.RateLimitsSnapshot{
 				Provider: providerName, AccountID: accountID,
 			},
-		})
+		}))
 	}
 }
 
@@ -234,7 +234,7 @@ func (s *Service) Reset() {
 		return
 	}
 	for i := range cleared {
-		s.deps.Emit(eventchan.ProviderUsage, provider.UsageEvent{Action: "rate_limits_removed", RateLimits: &cleared[i]})
+		s.deps.Emit(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits_removed", RateLimits: &cleared[i]}))
 	}
 }
 

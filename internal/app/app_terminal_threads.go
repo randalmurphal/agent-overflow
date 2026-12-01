@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/threadmode"
 )
 
@@ -171,7 +170,7 @@ func (a *App) reportTerminalEndFailed(threadID, title string, err error) {
 	if !errors.Is(readErr, sql.ErrNoRows) {
 		message = name + " ended, but it could not be removed. Delete it from the sidebar to try again."
 	}
-	a.emit(eventchan.TerminalEndFailed, TerminalEndFailedEvent{ThreadID: threadID, Message: message})
+	a.emit(terminalEndFailedChannel.With(TerminalEndFailedEvent{ThreadID: threadID, Message: message}))
 }
 
 // terminalThreadEnded is terminalThreadEndedLocked under the thread's

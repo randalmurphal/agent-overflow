@@ -14,7 +14,6 @@ import (
 	"runtime/metrics"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/procrss"
 )
 
@@ -109,7 +108,7 @@ func (h *Harness) emitPerfSample(run *harnessPerfRun, collect json.RawMessage, t
 	h.perf.mu.Unlock()
 
 	if h.config.Host != nil {
-		h.config.Host.Emit(eventchan.HarnessPerf, event)
+		h.config.Host.Emit(harnessPerfChannel.With(event))
 	}
 }
 

@@ -320,3 +320,44 @@ func TestClientAdmissionFollowsTrialCommit(t *testing.T) {
 		t.Fatal("committed trial refused clients", err)
 	}
 }
+
+func TestActivateUnattendedWorkRetainsLastOutcomeInServiceUpdateStatus(t *testing.T) {
+	t.Parallel()
+	app := &App{version: "1.2.0"}
+
+	// Empty outcome leaves LastOutcome nil.
+	ActivateUnattendedWork(app, ServiceUpdateOutcome{})
+	st, err := app.GetServiceUpdateStatus()
+	if err != nil {
+		t.Fatalf("GetServiceUpdateStatus() error = %v", err)
+	}
+	if st.LastOutcome != nil {
+		t.Fatalf("LastOutcome after empty activation = %+v, want nil", st.LastOutcome)
+	}
+
+	want := ServiceUpdateOutcome{
+		UpdateID: "upd-rollback-1",
+		Outcome:  "rolled-back",
+		Version:  "1.2.0",
+		Target:   "1.3.0",
+		Reason:   "health check failed",
+	}
+	ActivateUnattendedWork(app, want)
+	st, err = app.GetServiceUpdateStatus()
+	if err != nil {
+		t.Fatalf("GetServiceUpdateStatus() error = %v", err)
+	}
+	if st.LastOutcome == nil || *st.LastOutcome != want {
+		t.Fatalf("LastOutcome = %+v, want %+v", st.LastOutcome, want)
+	}
+
+	// Returned LastOutcome is a copy; mutating it must not alter stored state.
+	st.LastOutcome.Reason = "mutated"
+	st2, err := app.GetServiceUpdateStatus()
+	if err != nil {
+		t.Fatalf("second GetServiceUpdateStatus() error = %v", err)
+	}
+	if st2.LastOutcome == nil || st2.LastOutcome.Reason != want.Reason {
+		t.Fatalf("stored LastOutcome was mutated: got %+v, want reason %q", st2.LastOutcome, want.Reason)
+	}
+}

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-
-	"agent-overflow/internal/eventchan"
 )
 
 // A batch keeps the changes that must be projected before the owner can acknowledge them.
@@ -92,7 +90,7 @@ func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 		if err != nil {
 			failed = errors.Join(failed, err)
 			for _, caller := range frameCallers {
-				a.emit(eventchan.ThreadAgentRowsChanged, ThreadAgentRowChange{ThreadID: caller})
+				a.emit(threadAgentRowsChangedChannel.With(ThreadAgentRowChange{ThreadID: caller}))
 			}
 		} else {
 			for _, thread := range rest {
@@ -103,7 +101,7 @@ func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 				liveness[thread] = true
 			}
 			for _, frame := range frames {
-				a.emit(eventchan.ThreadAgentRowsChanged, ThreadAgentRowChange{ThreadID: frame.ThreadID, ID: frame.Token})
+				a.emit(threadAgentRowsChangedChannel.With(ThreadAgentRowChange{ThreadID: frame.ThreadID, ID: frame.Token}))
 			}
 		}
 	}

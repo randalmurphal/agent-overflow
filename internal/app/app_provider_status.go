@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/providerstatus"
 )
 
@@ -10,7 +9,7 @@ import (
 // seq it stamps on every other wire emission. Safe to call even when
 // the status is "ready" — the UI treats ready as a clear-banner signal.
 func (a *App) emitProviderStatus(evt providerstatus.Event) {
-	a.emit(eventchan.ProviderStatus, evt)
+	a.emit(providerStatusChannel.With(evt))
 }
 
 // probeStartupProviderStatuses runs DetectProvider for every known

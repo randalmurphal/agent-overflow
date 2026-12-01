@@ -7,32 +7,25 @@ import (
 )
 
 // TestFrontendEntityFilteredChannelsMatch pins
-// frontend/src/lib/transport/entityFilteredChannels.ts to this package's
-// EntityFiltered column, in both directions.
+// frontend/src/lib/generated/eventContracts.ts to this package's
+// EntityFiltered column in both directions.
 //
-// The two lists are not redundant copies of one fact — they are two halves
-// of one, and the failure modes are asymmetric enough that both directions
-// have to be checked:
-//
-//   - A channel this package filters and the module omits is a RESYNC
-//     STORM. A withheld frame still spent its channel's sequence number, so
-//     the next delivered one skips forward; without the exemption the
-//     client reads every skip as dropped events and answers with a full
-//     resync — on the busiest channels in the app.
-//   - A channel the module lists and this package does not filter is a
-//     BLIND SPOT. The client would suppress a real drop's only signal on a
-//     channel where nothing is being withheld.
+// The two lists have asymmetric failure modes:
+//   - A channel this package filters and the frontend omits triggers a resync
+//     storm when withheld frames advance sequence numbers.
+//   - A channel the frontend lists and this package does not filter suppresses
+//     drop detection on a channel where nothing is withheld.
 //
 // Textual, the same shape as TestFrontendScopeVocabularyMatches: the
 // literal is a flat list of quoted strings by construction.
 func TestFrontendEntityFilteredChannelsMatch(t *testing.T) {
-	const modulePath = "../../frontend/src/lib/transport/entityFilteredChannels.ts"
+	const modulePath = "../../frontend/src/lib/generated/eventContracts.ts"
 	source, err := os.ReadFile(modulePath)
 	if err != nil {
 		t.Fatalf("read %s: %v", modulePath, err)
 	}
 	declared := frontendStringList(t, string(source),
-		"export const ENTITY_FILTERED_CHANNELS: readonly string[] = [")
+		"export const ENTITY_FILTERED_CHANNELS: readonly EventChannel[] = [")
 
 	want := EntityFilteredChannels()
 	if len(declared) != len(want) {

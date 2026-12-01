@@ -67,7 +67,9 @@ type testHost struct {
 	onPause         func()
 	onResume        func()
 	// trackerResets counts ResetTrackerConnections.
-	trackerResets int
+	trackerResets    int
+	startWorkflowRun func(projectID, workflow, goal string, seeds json.RawMessage, stepMode bool) (store.WorkItem, error)
+	onSubscribe      func(*transport.Subscriber)
 }
 
 func newHarnessTestHost(t *testing.T) (*Harness, *testHost) {
@@ -117,7 +119,12 @@ func (h *testHost) ConnectedClients() (int, bool) {
 func (h *testHost) ListVisibleThreads() ([]store.Thread, error) {
 	return h.store.ListThreads()
 }
-func (h *testHost) Emit(channel eventchan.Channel, data any) {
+func (h *testHost) Emit(evt eventchan.Event) {
+	if h.emit != nil {
+		h.emit(evt.Name(), evt.Data())
+	}
+}
+func (h *testHost) EmitRaw(channel eventchan.Channel, data any) {
 	if h.emit != nil {
 		h.emit(channel, data)
 	}
@@ -265,10 +272,20 @@ func (h *testHost) RequireWorkflowEngine() error { return fmt.Errorf("workflow e
 func (h *testHost) ResolveProjectWorkflow(string, string) error {
 	return fmt.Errorf("workflow engine unavailable")
 }
-func (h *testHost) StartWorkflowRun(string, string, string, json.RawMessage, bool) (store.WorkItem, error) {
+func (h *testHost) StartWorkflowRun(projectID, workflow, goal string, seeds json.RawMessage, stepMode bool) (store.WorkItem, error) {
+	if h.startWorkflowRun != nil {
+		return h.startWorkflowRun(projectID, workflow, goal, seeds, stepMode)
+	}
 	return store.WorkItem{}, fmt.Errorf("workflow engine unavailable")
 }
 func (h *testHost) SubscribeEvents() (*transport.Subscriber, error) {
+	if h.eventBus != nil {
+		sub := h.eventBus.Subscribe()
+		if h.onSubscribe != nil {
+			h.onSubscribe(sub)
+		}
+		return sub, nil
+	}
 	return nil, fmt.Errorf("event bus unavailable")
 }
 func (h *testHost) HoldWorkflowStarts() error                        { return nil }

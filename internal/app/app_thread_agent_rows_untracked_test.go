@@ -89,9 +89,9 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 	f.watchAgentRows()
 	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
 	f.bus.mu.Lock()
-	f.bus.tap = func(name eventchan.Channel, data any) {
-		f.app.tapThreadAgentRows(name, data)
-		f.app.tapWorkerPrompt(name, data)
+	f.bus.tap = func(evt eventchan.Event) {
+		f.app.tapThreadAgentRows(evt)
+		f.app.tapWorkerPrompt(evt)
 	}
 	f.bus.mu.Unlock()
 	worker := f.plainThread(t)

@@ -35,10 +35,30 @@ describe('threadTurnProjection', () => {
     });
   });
 
+  it('parses decoded object payloads from live provider:turn_completed frames', () => {
+    expect(parseTokenUsage({
+      inputTokens: 120,
+      outputTokens: 45,
+      cacheReadInputTokens: 10,
+      totalCostUsd: 0.03,
+    })).toEqual({
+      inputTokens: 120,
+      outputTokens: 45,
+      cacheReadInputTokens: 10,
+      totalCostUsd: 0.03,
+    });
+    expect(parseTokenUsage({ input_tokens: 7, output_tokens: 9 })).toEqual({
+      inputTokens: 7,
+      outputTokens: 9,
+    });
+  });
+
   it('returns null for missing or malformed token usage', () => {
     expect(parseTokenUsage('')).toBeNull();
     expect(parseTokenUsage(null)).toBeNull();
     expect(parseTokenUsage('{not json')).toBeNull();
+    expect(parseTokenUsage([])).toBeNull();
+    expect(parseTokenUsage(42)).toBeNull();
   });
 
   it('projects persisted turn rows into settled turns', () => {

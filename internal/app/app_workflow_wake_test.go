@@ -26,19 +26,19 @@ import (
 
 type workflowEmitter struct {
 	app  *App
-	emit func(eventchan.Channel, any)
+	emit func(eventchan.Event)
 }
 
-func (e workflowEmitter) Emit(name eventchan.Channel, payload any) {
+func (e workflowEmitter) Emit(evt eventchan.Event) {
 	if e.app == nil {
-		e.emit(name, payload)
+		e.emit(evt)
 		return
 	}
-	e.app.workflowApplication().HandleEngineEvent(name, payload, e.emit)
+	e.app.workflowApplication().HandleEngineEvent(evt, e.emit)
 }
 
-func (a *App) afterWorkflowEngineEvent(name eventchan.Channel, payload any) {
-	a.workflowApplication().AfterEngineEvent(name, payload)
+func (a *App) afterWorkflowEngineEvent(evt eventchan.Event) {
+	a.workflowApplication().AfterEngineEvent(evt)
 }
 
 func (a *App) afterWorkflowStateEvent(event engine.StateEvent) {

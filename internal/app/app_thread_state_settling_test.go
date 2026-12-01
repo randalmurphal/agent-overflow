@@ -278,9 +278,9 @@ func TestAWorkerReassessedOnItsCompletionReadsTheRoundEnded(t *testing.T) {
 
 	held := false
 	f.bus.mu.Lock()
-	f.bus.tap = func(name eventchan.Channel, data any) {
-		f.app.tapThreadAgentRows(name, data)
-		if event, ok := data.(triage.TurnCompletedEvent); ok && !held && event.ThreadID == worker.ID {
+	f.bus.tap = func(evt eventchan.Event) {
+		f.app.tapThreadAgentRows(evt)
+		if event, ok := evt.Data().(triage.TurnCompletedEvent); ok && !held && event.ThreadID == worker.ID {
 			held = true
 			// The frame's tap has queued the worker's reassessment; it
 			// runs to its end before the frame is let go.

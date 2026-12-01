@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/slicesx"
@@ -390,7 +389,7 @@ func (a *App) newSessionImportManager(config sessionimport.ManagerConfig) *sessi
 	var imported importedRowBroadcast
 	config.EmitProgress = func(frame sessionimport.ProgressEvent) {
 		imported.announce(a, frame)
-		a.emit(eventchan.SessionImportProgress, wireSessionImportProgress(frame))
+		a.emit(sessionImportProgressChannel.With(wireSessionImportProgress(frame)))
 	}
 	return sessionimport.NewManager(config)
 }

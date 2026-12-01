@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerapp"
 )
@@ -17,7 +16,7 @@ import (
 // emitTimeEntries tells every client that entries of a connection's
 // author changed on days, drafted by threads among others.
 func (a *App) emitTimeEntries(e trackerapp.TimeEntriesEvent) {
-	a.emit(eventchan.TrackerTimeEntriesUpdated, e)
+	a.emit(trackerTimeEntriesUpdatedChannel.With(e))
 }
 
 // ThreadTimeEntries are the time entries that one time_draft call of the

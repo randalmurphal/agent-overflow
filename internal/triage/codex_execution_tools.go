@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 )
 
@@ -92,13 +91,13 @@ func (r *Router) countCodexExecutionToolCall(item store.Item) {
 	progress.ToolUses = tools.count
 	r.putLiveSubagentProgressLocked(item.ThreadID, item.ParentID, progress)
 	r.mu.Unlock()
-	r.emit(eventchan.ProviderSubagentProgress, SubagentProgressEvent{
+	r.emit(SubagentProgressChannel.With(SubagentProgressEvent{
 		ThreadID:  item.ThreadID,
 		ItemID:    item.ParentID,
 		ParentID:  tools.parentID,
 		Progress:  progress,
 		UpdatedAt: item.UpdatedAt,
-	})
+	}))
 }
 
 // codexExecutionMember reports whether item, a row just written, belongs to

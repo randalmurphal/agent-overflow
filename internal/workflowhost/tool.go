@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/appdirs"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -395,10 +394,10 @@ func (r *Runner) writeToolNarrative(attempt *workflowToolAttempt, report workflo
 	report.Truncated = attempt.output.Truncated()
 	if err := os.WriteFile(attempt.narrativePath, []byte(workflowrunner.ToolNarrative(report)), appdirs.SensitiveFilePerm); err != nil {
 		log.Printf("workflow runner: write tool narrative %s: %v", attempt.narrativePath, err)
-		r.host.Emit(eventchan.WorkflowError, map[string]any{
-			"itemId": attempt.key.ItemID,
-			"error":  "workflow tool narrative could not be written; inspect local diagnostics",
-		})
+		r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
+			ItemID: attempt.key.ItemID,
+			Error:  "workflow tool narrative could not be written; inspect local diagnostics",
+		}))
 	}
 }
 

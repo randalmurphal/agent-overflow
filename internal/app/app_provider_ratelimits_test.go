@@ -395,7 +395,7 @@ func TestProbeClaudeRateLimits_ReplacesAWrongLaterBoundary(t *testing.T) {
 			UsedPercent: 28, ResetsAt: wrongReset.Unix(),
 		}},
 	}
-	app.emit("provider:usage", provider.UsageEvent{Action: "rate_limits", RateLimits: &poisoned})
+	app.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: &poisoned}))
 
 	srv := newUsageTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

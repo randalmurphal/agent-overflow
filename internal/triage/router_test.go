@@ -505,7 +505,8 @@ func newTestRouter(t *testing.T) (*Router, *store.Store, *emissionLog) {
 	st := storetest.Clone(t)
 
 	emissions := &emissionLog{}
-	emit := func(eventName eventchan.Channel, data any) {
+	emit := func(evt eventchan.Event) {
+		eventName, data := evt.Name(), evt.Data()
 		emissions.add(emitted{eventName.String(), data})
 	}
 
@@ -1046,7 +1047,7 @@ func TestCompactBoundarySequenceSkipsPersistedRowsAfterRouterRestart(t *testing.
 		t.Fatalf("handle initial compact: %v", err)
 	}
 
-	router = NewRouter(st, func(eventchan.Channel, any) {})
+	router = NewRouter(st, func(eventchan.Event) {})
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventCompactBoundary,
 		ThreadID:  "t1",
@@ -4478,7 +4479,7 @@ func TestCompactBoundaryPersistedTwiceKeepsOnePayload(t *testing.T) {
 		t.Fatalf("new store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	router := NewRouter(st, func(eventchan.Channel, any) {})
+	router := NewRouter(st, func(eventchan.Event) {})
 	createTestThread(t, st, "t1")
 
 	boundary := provider.ProviderEvent{

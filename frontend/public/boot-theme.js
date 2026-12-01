@@ -59,7 +59,7 @@
         open = false;
         continue;
       }
-      var m = /^ {2}--[a-z][a-z0-9]*(-[a-z0-9]+)*: ([-#()%,.\/+_ a-zA-Z0-9]+);$/.exec(line);
+      var m = /^ {2}--[a-z][a-z0-9]*(-[a-z0-9]+)*: ([-#()%,./+_ a-zA-Z0-9]+);$/.exec(line);
       if (!m) return false;
       var value = m[2];
       /* Mirror of themeResolve.ts REFUSED_FUNCTIONS: this CSS paints before
@@ -102,7 +102,7 @@
     if (typeof stamp.s === 'string' && stamp.s.length <= 32768 && okCss(stamp.s)) {
       document.getElementById('user-theme').textContent = stamp.s;
     }
-  } catch (err) {
+  } catch {
     /* A wrong-colored first frame is the whole cost of any failure here. */
   }
 })();

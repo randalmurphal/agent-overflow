@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -62,9 +61,9 @@ func TestAWorkerRowCountsWhatItsThreadDid(t *testing.T) {
 		t.Fatalf("put usage progress: %v", err)
 	}
 	// Its message, settled after the calls, as the item frame announces it.
-	f.app.tapThreadAgentRows(eventchan.ProviderItemEvent, triage.ItemStreamEvent{Action: "upsert", ThreadID: worker.ID, Item: &store.Item{
+	f.app.tapThreadAgentRows(triage.ItemStreamChannel.With(triage.ItemStreamEvent{Action: "upsert", ThreadID: worker.ID, Item: &store.Item{
 		ID: "said", ThreadID: worker.ID, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "The deploy check passes.",
-	}})
+	}}))
 	line := lastToolLine(t, f.app, worker.ID)
 	if line == "" {
 		t.Fatal("the tool call has no summary; this test needs one")

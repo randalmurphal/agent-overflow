@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log"
 	"sync"
-
-	"agent-overflow/internal/eventchan"
 )
 
 // A restart to update does not stop running work (docs/specs/app-update.md,
@@ -64,6 +62,27 @@ type restartUpdateState struct {
 	waitDone chan struct{}
 	// handoff overrides a.updater in tests.
 	handoff restartHandoff
+	// lastStatus mirrors the most recent updater:restart event for gap recovery.
+	lastStatus RestartUpdateStatus
+}
+
+func (a *App) emitRestartStatus(status RestartUpdateStatus) {
+	a.restartUpdate.mu.Lock()
+	a.restartUpdate.lastStatus = status
+	a.restartUpdate.mu.Unlock()
+	a.emit(updaterRestartChannel.With(status))
+}
+
+func (a *App) clearRestartStatus() {
+	a.restartUpdate.mu.Lock()
+	a.restartUpdate.lastStatus = RestartUpdateStatus{}
+	a.restartUpdate.mu.Unlock()
+}
+
+func (a *App) lastRestartStatus() RestartUpdateStatus {
+	a.restartUpdate.mu.Lock()
+	defer a.restartUpdate.mu.Unlock()
+	return a.restartUpdate.lastStatus
 }
 
 func (a *App) restartHandoff() restartHandoff {
@@ -151,12 +170,12 @@ func (a *App) waitThenRestartToUpdate(ctx context.Context, cancel context.Cancel
 	a.endRestartUpdate()
 	switch {
 	case canceled:
-		a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseCanceled})
+		a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseCanceled})
 	case errors.Is(err, context.Canceled):
 		// Shutdown ended the wait; nothing is left to tell.
 	default:
 		log.Printf("updater: waiting to restart: %v", err)
-		a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseFailed, Error: err.Error()})
+		a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseFailed, Error: err.Error()})
 	}
 }
 
@@ -172,7 +191,7 @@ func (a *App) handOffRestartToUpdate(ctx context.Context, cancel context.CancelF
 		a.workAdmission.reopen()
 		a.endRestartUpdate()
 		if canceled {
-			a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseCanceled})
+			a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseCanceled})
 			return nil
 		}
 		return err
@@ -181,12 +200,12 @@ func (a *App) handOffRestartToUpdate(ctx context.Context, cancel context.CancelF
 	a.restartUpdate.waitingFor = ""
 	a.restartUpdate.mu.Unlock()
 
-	a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseRestarting})
+	a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseRestarting})
 	if err := handoff.RestartToUpdate(a.restartToUpdateAbandoned); err != nil {
 		log.Printf("updater: restart to update: %v", err)
 		a.workAdmission.reopen()
 		a.endRestartUpdate()
-		a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseFailed, Error: err.Error()})
+		a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseFailed, Error: err.Error()})
 		return err
 	}
 	return nil
@@ -203,7 +222,7 @@ func (a *App) restartToUpdateAbandoned() {
 	}
 	a.workAdmission.reopen()
 	a.endRestartUpdate()
-	a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseIdle})
+	a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseIdle})
 }
 
 // endRestartUpdate releases the restart claim.
@@ -219,8 +238,9 @@ func (a *App) endRestartUpdate() {
 func (a *App) publishRestartWaiting(reason string) {
 	a.restartUpdate.mu.Lock()
 	a.restartUpdate.waitingFor = reason
+	a.restartUpdate.lastStatus = RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}
 	a.restartUpdate.mu.Unlock()
-	a.emit(eventchan.UpdaterRestart, RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason})
+	a.emit(updaterRestartChannel.With(RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}))
 }
 
 // restartWaitingFor is what a waiting restart waits for, or "".

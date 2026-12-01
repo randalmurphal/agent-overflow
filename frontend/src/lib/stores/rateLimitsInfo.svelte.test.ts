@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  beginRateLimitsHydration,
   clearProviderRateLimits,
+  finishRateLimitsHydration,
   getProviderRateLimits,
   getProviderRateLimitsForWindow,
   getComposerRateLimitWindows,
+  getRateLimitsTrackedMutationCountForTest,
   rateLimitDisplayName,
   rateLimitWindowLabel,
   setProviderRateLimits,
 } from './rateLimitsInfo.svelte';
+import { HOME_BACKEND } from '../transport/backendKey';
 import type { RateLimitEntry } from '../types/events';
 
 describe('rateLimitsInfo', () => {
@@ -638,5 +642,24 @@ describe('rateLimitsInfo', () => {
       limitId: 'weekly_scoped:fable',
       limitName: '',
     })).toBe('Fable');
+  });
+
+  it('tracks live account mutations only while a hydration is in flight and purges them when it finishes', () => {
+    clearProviderRateLimits('claude', 'idle-removed-1', HOME_BACKEND);
+    clearProviderRateLimits('claude', 'idle-removed-2', HOME_BACKEND);
+    expect(getRateLimitsTrackedMutationCountForTest()).toBe(0);
+
+    const h1 = beginRateLimitsHydration(HOME_BACKEND);
+    const h2 = beginRateLimitsHydration(HOME_BACKEND);
+    clearProviderRateLimits('claude', 'in-flight-removed', HOME_BACKEND);
+    expect(getRateLimitsTrackedMutationCountForTest()).toBe(1);
+
+    // Finishing the first overlapping hydration retains the fence for the second.
+    finishRateLimitsHydration(HOME_BACKEND, h1.requestSeq);
+    expect(getRateLimitsTrackedMutationCountForTest()).toBe(1);
+
+    // Finishing the last hydration clears all tracked mutation entries for that backend.
+    finishRateLimitsHydration(HOME_BACKEND, h2.requestSeq);
+    expect(getRateLimitsTrackedMutationCountForTest()).toBe(0);
   });
 });

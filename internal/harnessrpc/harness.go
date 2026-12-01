@@ -408,7 +408,7 @@ func (h *Harness) HarnessEmit(channel string, payload json.RawMessage) error {
 	if h.config.Host == nil {
 		return fmt.Errorf("harness host unavailable")
 	}
-	h.config.Host.Emit(eventchan.Channel(channel), payload)
+	h.config.Host.EmitRaw(eventchan.Channel(channel), payload)
 	return nil
 }
 

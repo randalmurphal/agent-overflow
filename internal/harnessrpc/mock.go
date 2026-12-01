@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
 )
@@ -219,13 +218,13 @@ func (h *Harness) onMockReport(info control.MockInfo, rep control.Report) {
 	if h.config.Host == nil {
 		return
 	}
-	h.config.Host.Emit(eventchan.HarnessMock, harnessMockEvent{
+	h.config.Host.Emit(harnessMockChannel.With(harnessMockEvent{
 		MockID:   info.MockID,
 		Protocol: info.Registration.Protocol,
 		Cwd:      info.Registration.Cwd,
 		Scenario: info.Scenario,
 		Report:   rep,
-	})
+	}))
 }
 
 // HarnessSetScenario installs (or replaces) a scenario assignment rule.

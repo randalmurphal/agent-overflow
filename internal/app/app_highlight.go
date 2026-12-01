@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/highlight"
 	"agent-overflow/internal/highlightapp"
 )
@@ -37,10 +36,10 @@ func (a *App) highlightService() *highlightapp.Service {
 			},
 			ReadWorkspaceFile: readWorkspaceFile,
 			EmitLiveCode: func(event highlightapp.LiveCodeEvent) {
-				a.emit(eventchan.HighlightLive, wireHighlightLiveCode(event))
+				a.emit(highlightLiveChannel.With(wireHighlightLiveCode(event)))
 			},
 			EmitDiffSeed: func(event highlightapp.DiffSeedEvent) {
-				a.emit(eventchan.HighlightDiffSeed, HighlightDiffSeedEvent{ThreadID: event.ThreadID, Files: wirePatchSpanSeeds(event.Files)})
+				a.emit(highlightDiffSeedChannel.With(HighlightDiffSeedEvent{ThreadID: event.ThreadID, Files: wirePatchSpanSeeds(event.Files)}))
 			},
 		})
 	})

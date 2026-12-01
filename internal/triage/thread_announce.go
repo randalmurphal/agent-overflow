@@ -9,6 +9,10 @@ import (
 	"agent-overflow/internal/store"
 )
 
+// threadUpdatedChannel is unexported and confined to this file so every
+// thread:updated frame is constructed under ThreadAnnouncer's per-thread lock.
+const threadUpdatedChannel = eventchan.Typed[ThreadUpdateEvent](eventchan.ThreadUpdated)
+
 // ThreadAnnouncer builds every thread:updated frame.
 //
 // Clients keep the last row they receive and apply a patch over it, so no
@@ -41,14 +45,14 @@ func NewThreadAnnouncer(read func(threadID string) (store.Thread, error), listed
 // Announce emits threadID's current row with action (ThreadActionFull,
 // Listed or Unlisted). A read failure is logged: the write that prompted the
 // frame already succeeded, and the client converges on its next list read.
-func (an *ThreadAnnouncer) Announce(emit func(eventchan.Channel, any), action, threadID string) {
+func (an *ThreadAnnouncer) Announce(emit func(eventchan.Event), action, threadID string) {
 	an.AnnounceWithin(context.Background(), emit, action, threadID)
 }
 
 // AnnounceWithin is Announce for a caller whose wait for the lock ctx bounds:
 // a ctx that ends first emits nothing, logged. Callers pass a context that
 // ends only at shutdown, when no client is left to read the frame.
-func (an *ThreadAnnouncer) AnnounceWithin(ctx context.Context, emit func(eventchan.Channel, any), action, threadID string) {
+func (an *ThreadAnnouncer) AnnounceWithin(ctx context.Context, emit func(eventchan.Event), action, threadID string) {
 	if threadID == "" {
 		return
 	}
@@ -63,7 +67,7 @@ func (an *ThreadAnnouncer) AnnounceWithin(ctx context.Context, emit func(eventch
 		log.Printf("announce thread %s: %v", threadID, err)
 		return
 	}
-	emit(eventchan.ThreadUpdated, ThreadUpdateEvent{Action: action, Thread: &row})
+	emit(threadUpdatedChannel.With(ThreadUpdateEvent{Action: action, Thread: &row}))
 }
 
 // AnnouncePlaced emits threadID's current row after a write that may have
@@ -77,7 +81,7 @@ func (an *ThreadAnnouncer) AnnounceWithin(ctx context.Context, emit func(eventch
 // thread with nothing that makes it real is listed by the write that does.
 // Never `unlisted`, which is an archive's frame and closes the panes that
 // show the thread; a pane on a worker stays open.
-func (an *ThreadAnnouncer) AnnouncePlaced(emit func(eventchan.Channel, any), threadID string) {
+func (an *ThreadAnnouncer) AnnouncePlaced(emit func(eventchan.Event), threadID string) {
 	if threadID == "" {
 		return
 	}
@@ -91,7 +95,7 @@ func (an *ThreadAnnouncer) AnnouncePlaced(emit func(eventchan.Channel, any), thr
 	if an.placedListed(row) {
 		action = ThreadActionListed
 	}
-	emit(eventchan.ThreadUpdated, ThreadUpdateEvent{Action: action, Thread: &row})
+	emit(threadUpdatedChannel.With(ThreadUpdateEvent{Action: action, Thread: &row}))
 }
 
 // placedListed reports whether the sidebar lists row. A failed listing read
@@ -114,7 +118,7 @@ func (an *ThreadAnnouncer) placedListed(row store.Thread) bool {
 // handoff leaves it, and `full` once an unarchive landed after the handoff,
 // so the frame never takes a listed row out of the sidebar. Announce after
 // the successor's `listed` frame, so a client has the row it moves to.
-func (an *ThreadAnnouncer) AnnounceHandOff(emit func(eventchan.Channel, any), threadID, successorID string) {
+func (an *ThreadAnnouncer) AnnounceHandOff(emit func(eventchan.Event), threadID, successorID string) {
 	if threadID == "" {
 		return
 	}
@@ -128,7 +132,7 @@ func (an *ThreadAnnouncer) AnnounceHandOff(emit func(eventchan.Channel, any), th
 	if row.Archived {
 		action = ThreadActionUnlisted
 	}
-	emit(eventchan.ThreadUpdated, ThreadUpdateEvent{Action: action, Thread: &row, HandOffTo: successorID})
+	emit(threadUpdatedChannel.With(ThreadUpdateEvent{Action: action, Thread: &row, HandOffTo: successorID}))
 }
 
 // AnnouncePatch emits the named fields of a write the caller has committed,
@@ -139,7 +143,7 @@ func (an *ThreadAnnouncer) AnnounceHandOff(emit func(eventchan.Channel, any), th
 // one field can announce in the opposite order to their commits, and the
 // last frame must carry the last write. patch carries no row; its Action
 // and ID are set here.
-func (an *ThreadAnnouncer) AnnouncePatch(emit func(eventchan.Channel, any), threadID string, patch ThreadUpdateEvent) {
+func (an *ThreadAnnouncer) AnnouncePatch(emit func(eventchan.Event), threadID string, patch ThreadUpdateEvent) {
 	if threadID == "" {
 		return
 	}
@@ -163,18 +167,18 @@ func (an *ThreadAnnouncer) AnnouncePatch(emit func(eventchan.Channel, any), thre
 			patch.SessionRef = &row.SessionRef
 		}
 	}
-	emit(eventchan.ThreadUpdated, patch)
+	emit(threadUpdatedChannel.With(patch))
 }
 
 // AnnounceDeleted emits the id-only `deleted` frame for a row the caller has
 // deleted. A row frame read before the delete leaves before it; one that
 // reads after it finds no row and emits nothing.
-func (an *ThreadAnnouncer) AnnounceDeleted(emit func(eventchan.Channel, any), threadID string) {
+func (an *ThreadAnnouncer) AnnounceDeleted(emit func(eventchan.Event), threadID string) {
 	if threadID == "" {
 		return
 	}
 	defer an.locks.Lock(threadID)()
-	emit(eventchan.ThreadUpdated, ThreadUpdateEvent{Action: ThreadActionDeleted, ID: threadID})
+	emit(threadUpdatedChannel.With(ThreadUpdateEvent{Action: ThreadActionDeleted, ID: threadID}))
 }
 
 // Hold takes threadID's announce lock and returns its release. Tests use it

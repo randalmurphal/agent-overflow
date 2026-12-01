@@ -22,10 +22,10 @@ func TestGetRateLimitsSnapshotsHydratesMissedUsageEvents(t *testing.T) {
 
 	// No event bus and no test hook: the event itself has no live consumer,
 	// but the backend must still retain the latest account snapshot.
-	app.emit("provider:usage", provider.UsageEvent{
+	app.emit(provider.UsageChannel.With(provider.UsageEvent{
 		Action:     "rate_limits",
 		RateLimits: &snapshot,
-	})
+	}))
 
 	got := app.GetRateLimitsSnapshots()
 	if len(got) != 1 || got[0].Provider != "codex" || len(got[0].Limits) != 2 {
@@ -41,8 +41,8 @@ func TestGetRateLimitsSnapshotsHydratesMissedUsageEvents(t *testing.T) {
 func TestGetRateLimitsSnapshotsIgnoresNonQuotaUsage(t *testing.T) {
 	t.Parallel()
 	app := &App{}
-	app.emit("provider:usage", provider.UsageEvent{Action: "usage", UsedTokens: 10})
-	app.emit("other", provider.UsageEvent{
+	app.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "usage", UsedTokens: 10}))
+	app.emitRaw("other", provider.UsageEvent{
 		Action: "rate_limits",
 		RateLimits: &provider.RateLimitsSnapshot{
 			Provider: "codex",
@@ -69,7 +69,7 @@ func TestGetRateLimitsSnapshotsMergesProviderWindows(t *testing.T) {
 			UpdatedAt: 20,
 		},
 	} {
-		app.emit("provider:usage", provider.UsageEvent{Action: "rate_limits", RateLimits: &snapshot})
+		app.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: &snapshot}))
 	}
 
 	got := app.GetRateLimitsSnapshots()
@@ -99,7 +99,7 @@ func TestGetRateLimitsSnapshotsRejectsStaleWindowUpdates(t *testing.T) {
 		Limits:   []provider.RateLimitEntry{{LimitID: "codex", WindowMins: 300, UsedPercent: 50, ResetsAt: 500}},
 	}
 	for _, snapshot := range []*provider.RateLimitsSnapshot{&fresh, &olderReset, &lowerReading} {
-		app.emit("provider:usage", provider.UsageEvent{Action: "rate_limits", RateLimits: snapshot})
+		app.emit(provider.UsageChannel.With(provider.UsageEvent{Action: "rate_limits", RateLimits: snapshot}))
 	}
 
 	got := app.GetRateLimitsSnapshots()

@@ -5,8 +5,8 @@ import (
 	"agent-overflow/internal/provider"
 )
 
-func (a *App) rememberRateLimitsEvent(name eventchan.Channel, data any) {
-	a.providerLifecycleService().RememberEvent(name, data)
+func (a *App) rememberRateLimitsEvent(evt eventchan.Event) {
+	a.providerLifecycleService().RememberEvent(evt)
 }
 
 // GetRateLimitsSnapshots returns the last known account-scoped quota for each

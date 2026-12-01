@@ -1,25 +1,32 @@
 # internal/eventchan
 
-Dependency-free typed constants for backend event-channel names.
+Dependency-free typed constants and event tokens for backend event channels.
 
 A registered channel requires:
 
-1. a `Channel` constant here;
+1. a `Channel` constant in `internal/eventchan/channels.go`;
 2. a `ChannelPolicy` row in `internal/transport/event_channels.go` defining
-   audience, scope, and retention; and
-3. a constant reference in `cmd/ao-harness/channels.go` when the harness CLI
-   may name it.
+   audience, scope, retention, and entity filtering;
+3. one package-level `eventchan.Typed[P]`, `eventchan.Signal`, or
+   `eventchan.EmptySignal` declaration in the package that owns the wire
+   contract (if `EntityFiltered` is true, `P` must implement
+   `eventscope.ThreadIDProvider`);
+4. running `make eventgen` to regenerate `internal/eventchan/all_gen.go` and
+   `frontend/src/lib/generated/eventContracts.ts`; and
+5. classifying the channel's gap recovery in
+   `frontend/src/lib/stores/eventsTransportGap.ts`.
 
-The registry and AST tests check these surfaces. Emit sites use constants rather
-than string literals. Wire-selected subscription names remain strings and are
-looked up in the registry; converting them to `Channel` does not register or
-authorize them.
+`internal/eventgen` and `internal/treecheck` enforce every channel binding,
+reject `Typed[any]`, raw map payloads, ad hoc token construction, and
+untyped emission outside the harness adapters. Wire-selected subscription
+names remain strings and are looked up in the registry; converting them to
+`Channel` does not register or authorize them.
 
 Keep this package free of imports so all emitting layers can depend on it. When
 another package exports the same cross-process channel name, derive that value
 from this constant rather than spelling it twice.
 
 Choose retention from the event semantics. A directive whose waiter expires
-should not replay; a time-series sample needed after reconnect should use the
-bounded replay ring. Transport policy details are in
-[transport.md](../../docs/architecture/transport.md).
+should not replay; a time-series sample or state update needed after reconnect
+uses the bounded replay ring or latest-only coalescing. Transport policy
+details are in [transport.md](../../docs/architecture/transport.md).

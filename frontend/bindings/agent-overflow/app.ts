@@ -2267,13 +2267,25 @@ export function GetPayloadPreview(threadID: string, payloadID: string, maxBytes:
 }
 
 /**
+ * GetProjectNewThreadDefaults returns the last chatbar:new-thread-defaults
+ * update emitted for projectID in this process, or nil when no update has been
+ * made for that project. Used by gap recovery so recovering project A's lost
+ * event never overwrites unrelated open drafts on project B.
+ */
+export function GetProjectNewThreadDefaults(projectID: string): $CancellablePromise<app$0.NewThreadDefaultsChangedEvent | null> {
+    return $Call.ByID(2990267520, projectID).then(($result: any) => {
+        return $$createType93($result);
+    });
+}
+
+/**
  * GetProjectWorktreeSetup returns the project's recipe. An unconfigured project
  * returns the empty recipe — the editor's starting state — rather than an
  * error, because "not configured yet" is the normal case, not a fault.
  */
 export function GetProjectWorktreeSetup(projectID: string): $CancellablePromise<app$0.WorktreeSetupConfig> {
     return $Call.ByID(471350242, projectID).then(($result: any) => {
-        return $$createType92($result);
+        return $$createType94($result);
     });
 }
 
@@ -2297,7 +2309,7 @@ export function GetProviderLoginState(providerName: string): $CancellablePromise
  */
 export function GetProviderStatuses(): $CancellablePromise<provider$0.ProviderStatus[]> {
     return $Call.ByID(3829328996).then(($result: any) => {
-        return $$createType94($result);
+        return $$createType96($result);
     });
 }
 
@@ -2307,7 +2319,7 @@ export function GetProviderStatuses(): $CancellablePromise<provider$0.ProviderSt
  */
 export function GetProviderUpdateNotes(providerName: string): $CancellablePromise<providerupdate$0.Notes> {
     return $Call.ByID(2744542956, providerName).then(($result: any) => {
-        return $$createType95($result);
+        return $$createType97($result);
     });
 }
 
@@ -2332,7 +2344,7 @@ export function GetProviderUpdates(): $CancellablePromise<providerupdate$0.Statu
  */
 export function GetPushSenderStatus(): $CancellablePromise<app$0.PushSenderStatus> {
     return $Call.ByID(447579616).then(($result: any) => {
-        return $$createType96($result);
+        return $$createType98($result);
     });
 }
 
@@ -2349,7 +2361,7 @@ export function GetPushSenderStatus(): $CancellablePromise<app$0.PushSenderStatu
  */
 export function GetQueueState(threadID: string): $CancellablePromise<app$0.QueuedItem[]> {
     return $Call.ByID(3079581691, threadID).then(($result: any) => {
-        return $$createType98($result);
+        return $$createType100($result);
     });
 }
 
@@ -2362,7 +2374,7 @@ export function GetQueueState(threadID: string): $CancellablePromise<app$0.Queue
  */
 export function GetRateLimitsSnapshots(): $CancellablePromise<provider$0.RateLimitsSnapshot[]> {
     return $Call.ByID(3325141610).then(($result: any) => {
-        return $$createType100($result);
+        return $$createType102($result);
     });
 }
 
@@ -2375,7 +2387,7 @@ export function GetRateLimitsSnapshots(): $CancellablePromise<provider$0.RateLim
  */
 export function GetReviewDiffFileSizes(ws: app$0.WorkspaceRef, handle: string, files: app$0.ReviewDiffFile[]): $CancellablePromise<app$0.ReviewDiffFileSizes[]> {
     return $Call.ByID(2795814304, ws, handle, files).then(($result: any) => {
-        return $$createType102($result);
+        return $$createType104($result);
     });
 }
 
@@ -2399,7 +2411,7 @@ export function GetReviewDiffImage(ws: app$0.WorkspaceRef, handle: string, file:
  */
 export function GetSSHConnection(id: string): $CancellablePromise<sshsetup$0.Status> {
     return $Call.ByID(324671375, id).then(($result: any) => {
-        return $$createType103($result);
+        return $$createType105($result);
     });
 }
 
@@ -2422,7 +2434,7 @@ export function GetSSHConnection(id: string): $CancellablePromise<sshsetup$0.Sta
  */
 export function GetServiceUpdateStatus(): $CancellablePromise<app$0.ServiceUpdateStatus> {
     return $Call.ByID(2230314013).then(($result: any) => {
-        return $$createType104($result);
+        return $$createType106($result);
     });
 }
 
@@ -2462,7 +2474,7 @@ export function GetSettings(): $CancellablePromise<settings$0.Settings> {
  */
 export function GetSoundFiles(): $CancellablePromise<soundlib$0.Files> {
     return $Call.ByID(3138117849).then(($result: any) => {
-        return $$createType105($result);
+        return $$createType107($result);
     });
 }
 
@@ -2483,7 +2495,7 @@ export function GetSoundFiles(): $CancellablePromise<soundlib$0.Files> {
  */
 export function GetSpinnerFiles(): $CancellablePromise<spinner$0.Files> {
     return $Call.ByID(2622552651).then(($result: any) => {
-        return $$createType106($result);
+        return $$createType108($result);
     });
 }
 
@@ -2493,7 +2505,7 @@ export function GetSpinnerFiles(): $CancellablePromise<spinner$0.Files> {
  */
 export function GetStandingAgent(threadID: string): $CancellablePromise<store$0.StandingAgent | null> {
     return $Call.ByID(634025932, threadID).then(($result: any) => {
-        return $$createType108($result);
+        return $$createType110($result);
     });
 }
 
@@ -2504,7 +2516,7 @@ export function GetStandingAgent(threadID: string): $CancellablePromise<store$0.
  */
 export function GetTerminalReplay(terminalID: string): $CancellablePromise<app$0.TerminalReplay> {
     return $Call.ByID(2329592604, terminalID).then(($result: any) => {
-        return $$createType109($result);
+        return $$createType111($result);
     });
 }
 
@@ -2525,7 +2537,7 @@ export function GetTerminalReplay(terminalID: string): $CancellablePromise<app$0
  */
 export function GetThemeFiles(): $CancellablePromise<theme$0.Files> {
     return $Call.ByID(2000462111).then(($result: any) => {
-        return $$createType110($result);
+        return $$createType112($result);
     });
 }
 
@@ -2548,7 +2560,7 @@ export function GetThread(id: string): $CancellablePromise<store$0.Thread> {
  */
 export function GetThreadAgentRows(threadID: string, tokens: string[]): $CancellablePromise<app$0.ThreadAgentRowRead[]> {
     return $Call.ByID(2599465033, threadID, tokens).then(($result: any) => {
-        return $$createType112($result);
+        return $$createType114($result);
     });
 }
 
@@ -2569,7 +2581,7 @@ export function GetThreadAgentRows(threadID: string, tokens: string[]): $Cancell
  */
 export function GetThreadContextUsage(threadID: string): $CancellablePromise<app$0.ThreadContextUsage> {
     return $Call.ByID(3852033265, threadID).then(($result: any) => {
-        return $$createType113($result);
+        return $$createType115($result);
     });
 }
 
@@ -2586,7 +2598,7 @@ export function GetThreadContextUsage(threadID: string): $CancellablePromise<app
  */
 export function GetThreadDefaults(opts: app$0.CreateThreadOptions): $CancellablePromise<app$0.ThreadDefaults> {
     return $Call.ByID(3362481473, opts).then(($result: any) => {
-        return $$createType114($result);
+        return $$createType116($result);
     });
 }
 
@@ -2599,7 +2611,7 @@ export function GetThreadDefaults(opts: app$0.CreateThreadOptions): $Cancellable
  */
 export function GetThreadItem(threadID: string, itemID: string): $CancellablePromise<store$0.Item> {
     return $Call.ByID(1969869112, threadID, itemID).then(($result: any) => {
-        return $$createType115($result);
+        return $$createType117($result);
     });
 }
 
@@ -2617,7 +2629,7 @@ export function GetThreadItem(threadID: string, itemID: string): $CancellablePro
  */
 export function GetThreadItemProjectionSource(threadID: string, itemID: string): $CancellablePromise<app$0.ItemProjectionSource> {
     return $Call.ByID(1848576136, threadID, itemID).then(($result: any) => {
-        return $$createType116($result);
+        return $$createType118($result);
     });
 }
 
@@ -2633,7 +2645,7 @@ export function GetThreadItemProjectionSource(threadID: string, itemID: string):
  */
 export function GetThreadLiveState(threadID: string): $CancellablePromise<app$0.ThreadLiveState> {
     return $Call.ByID(70226550, threadID).then(($result: any) => {
-        return $$createType117($result);
+        return $$createType119($result);
     });
 }
 
@@ -2644,7 +2656,7 @@ export function GetThreadLiveState(threadID: string): $CancellablePromise<app$0.
  */
 export function GetThreadRequestStates(threadID: string, tokens: string[]): $CancellablePromise<app$0.ThreadRequestState[]> {
     return $Call.ByID(2127058226, threadID, tokens).then(($result: any) => {
-        return $$createType119($result);
+        return $$createType121($result);
     });
 }
 
@@ -2659,7 +2671,7 @@ export function GetThreadRequestStates(threadID: string, tokens: string[]): $Can
  */
 export function GetThreadShellCommands(threadID: string): $CancellablePromise<app$0.ShellCommandRun[]> {
     return $Call.ByID(1598034249, threadID).then(($result: any) => {
-        return $$createType121($result);
+        return $$createType123($result);
     });
 }
 
@@ -2696,7 +2708,7 @@ export function GetThreadTransferStatus(threadID: string, operationID: string): 
  */
 export function GetThreadTransfers(): $CancellablePromise<store$0.ThreadTransfer[]> {
     return $Call.ByID(670257333).then(($result: any) => {
-        return $$createType122($result);
+        return $$createType124($result);
     });
 }
 
@@ -2710,7 +2722,7 @@ export function GetThreadTransfers(): $CancellablePromise<store$0.ThreadTransfer
  */
 export function GetThreadTurnPreview(threadID: string, itemID: string): $CancellablePromise<store$0.TurnPreview> {
     return $Call.ByID(1512475224, threadID, itemID).then(($result: any) => {
-        return $$createType123($result);
+        return $$createType125($result);
     });
 }
 
@@ -2722,7 +2734,7 @@ export function GetThreadTurnPreview(threadID: string, itemID: string): $Cancell
  */
 export function GetThreadUnsavedRows(threadID: string): $CancellablePromise<app$0.UnsavedThreadRowsEvent> {
     return $Call.ByID(2312582214, threadID).then(($result: any) => {
-        return $$createType124($result);
+        return $$createType126($result);
     });
 }
 
@@ -2735,7 +2747,7 @@ export function GetThreadUnsavedRows(threadID: string): $CancellablePromise<app$
  */
 export function GetThreadUserMessageHistory(threadID: string, limit: number): $CancellablePromise<store$0.UserMessageHistoryEntry[]> {
     return $Call.ByID(3340938325, threadID, limit).then(($result: any) => {
-        return $$createType126($result);
+        return $$createType128($result);
     });
 }
 
@@ -2748,7 +2760,7 @@ export function GetThreadUserMessageHistory(threadID: string, limit: number): $C
  */
 export function GetThreadUserMessageTicks(threadID: string): $CancellablePromise<store$0.UserMessageTick[]> {
     return $Call.ByID(556088547, threadID).then(($result: any) => {
-        return $$createType128($result);
+        return $$createType130($result);
     });
 }
 
@@ -2758,7 +2770,7 @@ export function GetThreadUserMessageTicks(threadID: string): $CancellablePromise
  */
 export function GetThreadWakeDetail(threadID: string, wakeID: string): $CancellablePromise<app$0.ThreadWakeDetail> {
     return $Call.ByID(3375683118, threadID, wakeID).then(($result: any) => {
-        return $$createType129($result);
+        return $$createType131($result);
     });
 }
 
@@ -2768,7 +2780,7 @@ export function GetThreadWakeDetail(threadID: string, wakeID: string): $Cancella
  */
 export function GetThreadWorkerSummary(threadID: string): $CancellablePromise<app$0.ThreadWorkerSummary> {
     return $Call.ByID(2442730827, threadID).then(($result: any) => {
-        return $$createType130($result);
+        return $$createType132($result);
     });
 }
 
@@ -2784,7 +2796,7 @@ export function GetThreadWorkerSummary(threadID: string): $CancellablePromise<ap
  */
 export function GetThreadWorktreeSetup(threadID: string): $CancellablePromise<app$0.WorktreeSetupRunState> {
     return $Call.ByID(49371251, threadID).then(($result: any) => {
-        return $$createType131($result);
+        return $$createType133($result);
     });
 }
 
@@ -2802,7 +2814,7 @@ export function GetThreadWorktreeSetup(threadID: string): $CancellablePromise<ap
  */
 export function GetTicketWork(connectionID: string, issueID: string): $CancellablePromise<app$0.TicketWork> {
     return $Call.ByID(1106773146, connectionID, issueID).then(($result: any) => {
-        return $$createType132($result);
+        return $$createType134($result);
     });
 }
 
@@ -2811,7 +2823,7 @@ export function GetTicketWork(connectionID: string, issueID: string): $Cancellab
  */
 export function GetTimelineUserMessageTicks(threadID: string, selection: store$0.TimelineSelection): $CancellablePromise<store$0.UserMessageTick[]> {
     return $Call.ByID(3815301456, threadID, selection).then(($result: any) => {
-        return $$createType128($result);
+        return $$createType130($result);
     });
 }
 
@@ -2821,7 +2833,18 @@ export function GetTimelineUserMessageTicks(threadID: string, selection: store$0
  */
 export function GetUIState(): $CancellablePromise<{ [_ in string]?: string }> {
     return $Call.ByID(3380106838).then(($result: any) => {
-        return $$createType133($result);
+        return $$createType135($result);
+    });
+}
+
+/**
+ * GetUpdaterStatus returns the host's current in-app updater and restart state
+ * without probing the network. Used by gap recovery when an updater:* frame is
+ * dropped under backpressure.
+ */
+export function GetUpdaterStatus(): $CancellablePromise<app$0.UpdaterStatus> {
+    return $Call.ByID(1305652590).then(($result: any) => {
+        return $$createType136($result);
     });
 }
 
@@ -2840,7 +2863,7 @@ export function GetUIState(): $CancellablePromise<{ [_ in string]?: string }> {
  */
 export function GetUsageStats(query: store$0.UsageQuery): $CancellablePromise<store$0.UsageBucket[]> {
     return $Call.ByID(3135466533, query).then(($result: any) => {
-        return $$createType135($result);
+        return $$createType138($result);
     });
 }
 
@@ -2891,7 +2914,7 @@ export function GetWebviewGPUVsyncDisabled(): $CancellablePromise<app$0.LaunchSe
  */
 export function GetWorkspaceActivity(workspacePath: string): $CancellablePromise<app$0.WorkspaceActivity> {
     return $Call.ByID(673985705, workspacePath).then(($result: any) => {
-        return $$createType136($result);
+        return $$createType139($result);
     });
 }
 
@@ -2910,7 +2933,7 @@ export function GetWorkspaceActivity(workspacePath: string): $CancellablePromise
  */
 export function GitCheckout(ws: app$0.WorkspaceRef, branch: string): $CancellablePromise<app$0.GitWorkspaceState> {
     return $Call.ByID(1598126927, ws, branch).then(($result: any) => {
-        return $$createType137($result);
+        return $$createType140($result);
     });
 }
 
@@ -2927,7 +2950,7 @@ export function GitCheckout(ws: app$0.WorkspaceRef, branch: string): $Cancellabl
  */
 export function GitCommit(ws: app$0.WorkspaceRef, subject: string, body: string, selection: app$0.CommitSelection, attemptID: string): $CancellablePromise<git$0.GitActionResult> {
     return $Call.ByID(1971060042, ws, subject, body, selection, attemptID).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType141($result);
     });
 }
 
@@ -2962,7 +2985,7 @@ export function GitCommit(ws: app$0.WorkspaceRef, subject: string, body: string,
  */
 export function GitCreateBranchFrom(ws: app$0.WorkspaceRef, name: string, baseBranch: string, carryLocalChanges: boolean): $CancellablePromise<app$0.GitWorkspaceState> {
     return $Call.ByID(429779991, ws, name, baseBranch, carryLocalChanges).then(($result: any) => {
-        return $$createType137($result);
+        return $$createType140($result);
     });
 }
 
@@ -2975,7 +2998,7 @@ export function GitCreateBranchFrom(ws: app$0.WorkspaceRef, name: string, baseBr
  */
 export function GitCreatePR(ws: app$0.WorkspaceRef, title: string, body: string, draft: boolean, attemptID: string): $CancellablePromise<git$0.GitActionResult> {
     return $Call.ByID(4106667105, ws, title, body, draft, attemptID).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType141($result);
     });
 }
 
@@ -2987,7 +3010,7 @@ export function GitCreatePR(ws: app$0.WorkspaceRef, title: string, body: string,
  */
 export function GitFetchOrigin(ws: app$0.WorkspaceRef): $CancellablePromise<git$0.GitActionResult> {
     return $Call.ByID(3703670631, ws).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType141($result);
     });
 }
 
@@ -3004,7 +3027,7 @@ export function GitFetchOrigin(ws: app$0.WorkspaceRef): $CancellablePromise<git$
  */
 export function GitListBranchPruneCandidates(ws: app$0.WorkspaceRef): $CancellablePromise<app$0.BranchPruneCandidates> {
     return $Call.ByID(3795082615, ws).then(($result: any) => {
-        return $$createType139($result);
+        return $$createType142($result);
     });
 }
 
@@ -3013,7 +3036,7 @@ export function GitListBranchPruneCandidates(ws: app$0.WorkspaceRef): $Cancellab
  */
 export function GitListBranches(ws: app$0.WorkspaceRef): $CancellablePromise<git$0.GitBranch[]> {
     return $Call.ByID(2693102179, ws).then(($result: any) => {
-        return $$createType141($result);
+        return $$createType144($result);
     });
 }
 
@@ -3024,7 +3047,7 @@ export function GitListBranches(ws: app$0.WorkspaceRef): $CancellablePromise<git
  */
 export function GitListTags(ws: app$0.WorkspaceRef): $CancellablePromise<git$0.GitTag[]> {
     return $Call.ByID(3443522126, ws).then(($result: any) => {
-        return $$createType143($result);
+        return $$createType146($result);
     });
 }
 
@@ -3034,7 +3057,7 @@ export function GitListTags(ws: app$0.WorkspaceRef): $CancellablePromise<git$0.G
  */
 export function GitListWorktrees(ws: app$0.WorkspaceRef): $CancellablePromise<app$0.WorktreeListItem[]> {
     return $Call.ByID(3232495403, ws).then(($result: any) => {
-        return $$createType145($result);
+        return $$createType148($result);
     });
 }
 
@@ -3065,7 +3088,7 @@ export function GitMaybeFetchRemotes(ws: app$0.WorkspaceRef): $CancellablePromis
  */
 export function GitPruneBranches(ws: app$0.WorkspaceRef, selections: app$0.BranchPruneSelection[]): $CancellablePromise<app$0.BranchPruneResult> {
     return $Call.ByID(3331815821, ws, selections).then(($result: any) => {
-        return $$createType146($result);
+        return $$createType149($result);
     });
 }
 
@@ -3076,7 +3099,7 @@ export function GitPruneBranches(ws: app$0.WorkspaceRef, selections: app$0.Branc
  */
 export function GitPull(ws: app$0.WorkspaceRef, attemptID: string): $CancellablePromise<git$0.GitActionResult> {
     return $Call.ByID(3933172764, ws, attemptID).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType141($result);
     });
 }
 
@@ -3087,7 +3110,7 @@ export function GitPull(ws: app$0.WorkspaceRef, attemptID: string): $Cancellable
  */
 export function GitPush(ws: app$0.WorkspaceRef, attemptID: string): $CancellablePromise<git$0.GitActionResult> {
     return $Call.ByID(4036251239, ws, attemptID).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType141($result);
     });
 }
 
@@ -3099,7 +3122,7 @@ export function GitPush(ws: app$0.WorkspaceRef, attemptID: string): $Cancellable
  */
 export function GitRefreshTags(ws: app$0.WorkspaceRef): $CancellablePromise<git$0.GitTag[]> {
     return $Call.ByID(1116232271, ws).then(($result: any) => {
-        return $$createType143($result);
+        return $$createType146($result);
     });
 }
 
@@ -3121,7 +3144,7 @@ export function GitRefreshTags(ws: app$0.WorkspaceRef): $CancellablePromise<git$
  */
 export function GitStatusSubscribe(ws: app$0.WorkspaceRef): $CancellablePromise<app$0.GitStatusSubscriptionResult> {
     return $Call.ByID(3282404643, ws).then(($result: any) => {
-        return $$createType147($result);
+        return $$createType150($result);
     });
 }
 
@@ -3147,7 +3170,7 @@ export function GitStatusUnsubscribe(subscriptionID: string): $CancellablePromis
  */
 export function GitSyncBranch(ws: app$0.WorkspaceRef, branch: string): $CancellablePromise<git$0.GitBranch[]> {
     return $Call.ByID(1057032236, ws, branch).then(($result: any) => {
-        return $$createType141($result);
+        return $$createType144($result);
     });
 }
 
@@ -3157,7 +3180,7 @@ export function GitSyncBranch(ws: app$0.WorkspaceRef, branch: string): $Cancella
  */
 export function GitWorktreeStatus(ws: app$0.WorkspaceRef, worktreePath: string): $CancellablePromise<app$0.WorktreeStatus> {
     return $Call.ByID(1333748060, ws, worktreePath).then(($result: any) => {
-        return $$createType148($result);
+        return $$createType151($result);
     });
 }
 
@@ -3169,7 +3192,7 @@ export function GitWorktreeStatus(ws: app$0.WorkspaceRef, worktreePath: string):
  */
 export function HighlightClassNames(): $CancellablePromise<string[]> {
     return $Call.ByID(2772816619).then(($result: any) => {
-        return $$createType149($result);
+        return $$createType152($result);
     });
 }
 
@@ -3180,7 +3203,7 @@ export function HighlightClassNames(): $CancellablePromise<string[]> {
  */
 export function HighlightCode(req: app$0.HighlightCodeRequest): $CancellablePromise<app$0.HighlightResult> {
     return $Call.ByID(4080150350, req).then(($result: any) => {
-        return $$createType150($result);
+        return $$createType153($result);
     });
 }
 
@@ -3192,7 +3215,7 @@ export function HighlightCode(req: app$0.HighlightCodeRequest): $CancellableProm
  */
 export function HighlightEditPatchWithContext(threadID: string, req: app$0.HighlightPatchContextRequest): $CancellablePromise<app$0.HighlightResult> {
     return $Call.ByID(3749810774, threadID, req).then(($result: any) => {
-        return $$createType150($result);
+        return $$createType153($result);
     });
 }
 
@@ -3205,7 +3228,7 @@ export function HighlightEditPatchWithContext(threadID: string, req: app$0.Highl
  */
 export function HighlightPatch(req: app$0.HighlightPatchRequest): $CancellablePromise<app$0.HighlightResult> {
     return $Call.ByID(834878499, req).then(($result: any) => {
-        return $$createType150($result);
+        return $$createType153($result);
     });
 }
 
@@ -3225,7 +3248,7 @@ export function HighlightPatch(req: app$0.HighlightPatchRequest): $CancellablePr
  */
 export function HighlightPatchWithContext(ws: app$0.WorkspaceRef, req: app$0.HighlightPatchContextRequest): $CancellablePromise<app$0.HighlightResult> {
     return $Call.ByID(3722752402, ws, req).then(($result: any) => {
-        return $$createType150($result);
+        return $$createType153($result);
     });
 }
 
@@ -3252,7 +3275,7 @@ export function HighlightSchemaVersion(): $CancellablePromise<string> {
  */
 export function ImportSessions(req: app$0.ImportSessionsRequest): $CancellablePromise<app$0.ImportRunHandle> {
     return $Call.ByID(786331585, req).then(($result: any) => {
-        return $$createType151($result);
+        return $$createType154($result);
     });
 }
 
@@ -3267,7 +3290,7 @@ export function ImportSessions(req: app$0.ImportSessionsRequest): $CancellablePr
  */
 export function ImportThreadUpdates(threadID: string): $CancellablePromise<app$0.ImportUpdateResult> {
     return $Call.ByID(535929682, threadID).then(($result: any) => {
-        return $$createType152($result);
+        return $$createType155($result);
     });
 }
 
@@ -3279,7 +3302,7 @@ export function ImportThreadUpdates(threadID: string): $CancellablePromise<app$0
  */
 export function InspectProjectFolder(path: string): $CancellablePromise<projectapp$0.FolderIdentity> {
     return $Call.ByID(969607096, path).then(($result: any) => {
-        return $$createType153($result);
+        return $$createType156($result);
     });
 }
 
@@ -3312,7 +3335,7 @@ export function InterruptTurn(threadID: string, confirmedAgents: string[]): $Can
 
 export function IntroduceOwnDevice(targetBackendID: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(2219602920, targetBackendID).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
@@ -3354,7 +3377,7 @@ export function LinkTrackerIssues(connectionID: string, $in: trackerapp$0.LinkRe
  */
 export function ListActivityRunMembers(threadID: string, req: app$0.ActivityRunMembersRequest): $CancellablePromise<store$0.ActivityRunMembers> {
     return $Call.ByID(1602023272, threadID, req).then(($result: any) => {
-        return $$createType155($result);
+        return $$createType158($result);
     });
 }
 
@@ -3373,7 +3396,7 @@ export function ListAgentComputers(): $CancellablePromise<app$0.AgentComputer[]>
  */
 export function ListArchivedThreads(): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(2451527188).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -3386,7 +3409,7 @@ export function ListArchivedThreads(): $CancellablePromise<store$0.Thread[]> {
  */
 export function ListAssistantPastThreads(agentID: string, after: store$0.PastThreadsCursor, limit: number): $CancellablePromise<store$0.PastThreadsPage> {
     return $Call.ByID(727823420, agentID, after, limit).then(($result: any) => {
-        return $$createType157($result);
+        return $$createType160($result);
     });
 }
 
@@ -3395,7 +3418,7 @@ export function ListAssistantPastThreads(agentID: string, after: store$0.PastThr
  */
 export function ListAsyncQuestions(threadID: string, itemID: string): $CancellablePromise<store$0.AsyncQuestion[]> {
     return $Call.ByID(3128666716, threadID, itemID).then(($result: any) => {
-        return $$createType159($result);
+        return $$createType162($result);
     });
 }
 
@@ -3404,7 +3427,7 @@ export function ListAsyncQuestions(threadID: string, itemID: string): $Cancellab
  */
 export function ListAttachments(threadID: string): $CancellablePromise<store$0.Attachment[]> {
     return $Call.ByID(1730798413, threadID).then(($result: any) => {
-        return $$createType161($result);
+        return $$createType164($result);
     });
 }
 
@@ -3424,7 +3447,7 @@ export function ListAttachments(threadID: string): $CancellablePromise<store$0.A
  */
 export function ListAvailableEditors(): $CancellablePromise<app$0.EditorInfo[]> {
     return $Call.ByID(2556802234).then(($result: any) => {
-        return $$createType163($result);
+        return $$createType166($result);
     });
 }
 
@@ -3438,7 +3461,7 @@ export function ListAvailableEditors(): $CancellablePromise<app$0.EditorInfo[]> 
  */
 export function ListBackends(): $CancellablePromise<app$0.AttachedBackend[]> {
     return $Call.ByID(130055792).then(($result: any) => {
-        return $$createType165($result);
+        return $$createType168($result);
     });
 }
 
@@ -3449,13 +3472,13 @@ export function ListBackends(): $CancellablePromise<app$0.AttachedBackend[]> {
  */
 export function ListBranchCommits(ws: app$0.WorkspaceRef, baseBranch: string): $CancellablePromise<app$0.BranchCommitList> {
     return $Call.ByID(352990129, ws, baseBranch).then(($result: any) => {
-        return $$createType166($result);
+        return $$createType169($result);
     });
 }
 
 export function ListChatBarFavorites(): $CancellablePromise<store$0.ChatBarFavorite[]> {
     return $Call.ByID(2114948965).then(($result: any) => {
-        return $$createType168($result);
+        return $$createType171($result);
     });
 }
 
@@ -3466,13 +3489,13 @@ export function ListChatBarFavorites(): $CancellablePromise<store$0.ChatBarFavor
  */
 export function ListCommitFiles(ws: app$0.WorkspaceRef): $CancellablePromise<app$0.CommitFiles> {
     return $Call.ByID(4062094959, ws).then(($result: any) => {
-        return $$createType169($result);
+        return $$createType172($result);
     });
 }
 
 export function ListDiffReviewComments(threadID: string, scope: string, sourceKey: string): $CancellablePromise<store$0.DiffReviewComment[]> {
     return $Call.ByID(3057473088, threadID, scope, sourceKey).then(($result: any) => {
-        return $$createType170($result);
+        return $$createType173($result);
     });
 }
 
@@ -3485,7 +3508,7 @@ export function ListDiffReviewComments(threadID: string, scope: string, sourceKe
  */
 export function ListForgeProjects(): $CancellablePromise<app$0.ForgeProject[]> {
     return $Call.ByID(3779338822).then(($result: any) => {
-        return $$createType172($result);
+        return $$createType175($result);
     });
 }
 
@@ -3499,7 +3522,7 @@ export function ListForgeProjects(): $CancellablePromise<app$0.ForgeProject[]> {
  */
 export function ListImportableSessions(req: app$0.ImportScanRequest): $CancellablePromise<app$0.ImportScanResult> {
     return $Call.ByID(99668597, req).then(($result: any) => {
-        return $$createType173($result);
+        return $$createType176($result);
     });
 }
 
@@ -3510,7 +3533,7 @@ export function ListImportableSessions(req: app$0.ImportScanRequest): $Cancellab
  */
 export function ListItemsAfterCursor(threadID: string, after: store$0.TimelineCursor, itemBudget: number, options: app$0.TimelinePageOptions): $CancellablePromise<store$0.PagedItems> {
     return $Call.ByID(2915892537, threadID, after, itemBudget, options).then(($result: any) => {
-        return $$createType174($result);
+        return $$createType177($result);
     });
 }
 
@@ -3523,7 +3546,7 @@ export function ListItemsAfterCursor(threadID: string, after: store$0.TimelineCu
  */
 export function ListItemsBeforeCursor(threadID: string, before: store$0.TimelineCursor, itemBudget: number, options: app$0.TimelinePageOptions): $CancellablePromise<store$0.PagedItems> {
     return $Call.ByID(162135710, threadID, before, itemBudget, options).then(($result: any) => {
-        return $$createType174($result);
+        return $$createType177($result);
     });
 }
 
@@ -3543,13 +3566,13 @@ export function ListItemsBeforeCursor(threadID: string, before: store$0.Timeline
  */
 export function ListLiveBackgroundTasks(threadID: string): $CancellablePromise<store$0.Item[]> {
     return $Call.ByID(320784263, threadID).then(($result: any) => {
-        return $$createType175($result);
+        return $$createType178($result);
     });
 }
 
 export function ListOwnDevices(): $CancellablePromise<app$0.OwnDeviceList> {
     return $Call.ByID(2775087950).then(($result: any) => {
-        return $$createType176($result);
+        return $$createType179($result);
     });
 }
 
@@ -3561,7 +3584,7 @@ export function ListOwnDevices(): $CancellablePromise<app$0.OwnDeviceList> {
  */
 export function ListPRCommits(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: git$0.PRRevision, userInitiated: boolean): $CancellablePromise<app$0.BranchCommitList> {
     return $Call.ByID(4110818691, ws, pr, rev, userInitiated).then(($result: any) => {
-        return $$createType166($result);
+        return $$createType169($result);
     });
 }
 
@@ -3570,7 +3593,7 @@ export function ListPRCommits(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev
  */
 export function ListPRDiffReviewComments(pr: git$0.PRReference, scope: string, sourceKey: string): $CancellablePromise<store$0.DiffReviewComment[]> {
     return $Call.ByID(4107523902, pr, scope, sourceKey).then(($result: any) => {
-        return $$createType170($result);
+        return $$createType173($result);
     });
 }
 
@@ -3579,7 +3602,7 @@ export function ListPRDiffReviewComments(pr: git$0.PRReference, scope: string, s
  */
 export function ListPRReviewThreads(pr: git$0.PRReference): $CancellablePromise<git$0.ReviewThread[]> {
     return $Call.ByID(763649720, pr).then(($result: any) => {
-        return $$createType178($result);
+        return $$createType181($result);
     });
 }
 
@@ -3588,7 +3611,7 @@ export function ListPRReviewThreads(pr: git$0.PRReference): $CancellablePromise<
  */
 export function ListPasskeys(): $CancellablePromise<app$0.PasskeySummary[]> {
     return $Call.ByID(3860831272).then(($result: any) => {
-        return $$createType179($result);
+        return $$createType182($result);
     });
 }
 
@@ -3599,7 +3622,7 @@ export function ListPasskeys(): $CancellablePromise<app$0.PasskeySummary[]> {
  */
 export function ListPendingInteractiveRequests(threadID: string): $CancellablePromise<provider$0.PendingInteractiveRequests> {
     return $Call.ByID(4186874978, threadID).then(($result: any) => {
-        return $$createType180($result);
+        return $$createType183($result);
     });
 }
 
@@ -3610,7 +3633,7 @@ export function ListPendingInteractiveRequests(threadID: string): $CancellablePr
  */
 export function ListProjectPipelines(projectID: string, filter: git$0.PipelineListFilter, interactive: boolean): $CancellablePromise<app$0.PipelineListResult> {
     return $Call.ByID(647538989, projectID, filter, interactive).then(($result: any) => {
-        return $$createType181($result);
+        return $$createType184($result);
     });
 }
 
@@ -3621,7 +3644,7 @@ export function ListProjectPipelines(projectID: string, filter: git$0.PipelineLi
  */
 export function ListProjects(): $CancellablePromise<store$0.ProjectWithCounts[]> {
     return $Call.ByID(2721360259).then(($result: any) => {
-        return $$createType183($result);
+        return $$createType186($result);
     });
 }
 
@@ -3632,13 +3655,13 @@ export function ListProjects(): $CancellablePromise<store$0.ProjectWithCounts[]>
  */
 export function ListProposedPlanComments(threadID: string, planItemID: string): $CancellablePromise<store$0.ProposedPlanComment[]> {
     return $Call.ByID(2030403250, threadID, planItemID).then(($result: any) => {
-        return $$createType184($result);
+        return $$createType187($result);
     });
 }
 
 export function ListProviderAccounts(): $CancellablePromise<app$0.ManagedProviderAccount[]> {
     return $Call.ByID(981125684).then(($result: any) => {
-        return $$createType186($result);
+        return $$createType189($result);
     });
 }
 
@@ -3650,7 +3673,7 @@ export function ListProviderAccounts(): $CancellablePromise<app$0.ManagedProvide
  */
 export function ListRecentCommits(ws: app$0.WorkspaceRef): $CancellablePromise<app$0.BranchCommit[]> {
     return $Call.ByID(1937809620, ws).then(($result: any) => {
-        return $$createType188($result);
+        return $$createType191($result);
     });
 }
 
@@ -3667,7 +3690,7 @@ export function ListRecentCommits(ws: app$0.WorkspaceRef): $CancellablePromise<a
  */
 export function ListRecentTurns(threadID: string, limit: number): $CancellablePromise<store$0.Turn[]> {
     return $Call.ByID(1083162294, threadID, limit).then(($result: any) => {
-        return $$createType190($result);
+        return $$createType193($result);
     });
 }
 
@@ -3677,7 +3700,7 @@ export function ListRecentTurns(threadID: string, limit: number): $CancellablePr
  */
 export function ListReleases(): $CancellablePromise<app$0.ReleaseSummary[]> {
     return $Call.ByID(397986043).then(($result: any) => {
-        return $$createType192($result);
+        return $$createType195($result);
     });
 }
 
@@ -3692,7 +3715,7 @@ export function ListReleases(): $CancellablePromise<app$0.ReleaseSummary[]> {
  */
 export function ListServiceReleases(): $CancellablePromise<app$0.ReleaseSummary[]> {
     return $Call.ByID(4211718354).then(($result: any) => {
-        return $$createType192($result);
+        return $$createType195($result);
     });
 }
 
@@ -3703,7 +3726,7 @@ export function ListServiceReleases(): $CancellablePromise<app$0.ReleaseSummary[
  */
 export function ListStandingAgentWakes(): $CancellablePromise<app$0.StandingAgentWakes[]> {
     return $Call.ByID(2939129659).then(($result: any) => {
-        return $$createType194($result);
+        return $$createType197($result);
     });
 }
 
@@ -3712,7 +3735,7 @@ export function ListStandingAgentWakes(): $CancellablePromise<app$0.StandingAgen
  */
 export function ListTerminals(threadID: string): $CancellablePromise<terminal$0.SessionSummary[]> {
     return $Call.ByID(2445206506, threadID).then(($result: any) => {
-        return $$createType196($result);
+        return $$createType199($result);
     });
 }
 
@@ -3725,7 +3748,7 @@ export function ListTerminals(threadID: string): $CancellablePromise<terminal$0.
  */
 export function ListThreadAgentRows(threadID: string): $CancellablePromise<app$0.ThreadAgentRows> {
     return $Call.ByID(2323998099, threadID).then(($result: any) => {
-        return $$createType197($result);
+        return $$createType200($result);
     });
 }
 
@@ -3735,7 +3758,7 @@ export function ListThreadAgentRows(threadID: string): $CancellablePromise<app$0
  */
 export function ListThreadEditDiffs(threadID: string): $CancellablePromise<app$0.EditDiffList> {
     return $Call.ByID(2243533007, threadID).then(($result: any) => {
-        return $$createType198($result);
+        return $$createType201($result);
     });
 }
 
@@ -3745,7 +3768,7 @@ export function ListThreadEditDiffs(threadID: string): $CancellablePromise<app$0
  */
 export function ListThreadGroups(): $CancellablePromise<store$0.ThreadGroup[]> {
     return $Call.ByID(2176447381).then(($result: any) => {
-        return $$createType199($result);
+        return $$createType202($result);
     });
 }
 
@@ -3767,7 +3790,7 @@ export function ListThreadGroups(): $CancellablePromise<store$0.ThreadGroup[]> {
  */
 export function ListThreadLiveActivity(): $CancellablePromise<app$0.ThreadLiveActivity[]> {
     return $Call.ByID(2177219062).then(($result: any) => {
-        return $$createType201($result);
+        return $$createType204($result);
     });
 }
 
@@ -3782,7 +3805,7 @@ export function ListThreadLiveActivity(): $CancellablePromise<app$0.ThreadLiveAc
  */
 export function ListThreadMcpServers(threadID: string): $CancellablePromise<app$0.ThreadMCPServer[]> {
     return $Call.ByID(245278513, threadID).then(($result: any) => {
-        return $$createType203($result);
+        return $$createType206($result);
     });
 }
 
@@ -3797,7 +3820,7 @@ export function ListThreadMcpServers(threadID: string): $CancellablePromise<app$
  */
 export function ListThreadPastAgentRows(threadID: string, after: store$0.PastAgentRowsCursor, limit: number): $CancellablePromise<app$0.PastAgentRows> {
     return $Call.ByID(1683641211, threadID, after, limit).then(($result: any) => {
-        return $$createType204($result);
+        return $$createType207($result);
     });
 }
 
@@ -3808,7 +3831,7 @@ export function ListThreadPastAgentRows(threadID: string, after: store$0.PastAge
  */
 export function ListThreadProposedPlans(threadID: string): $CancellablePromise<store$0.Item[]> {
     return $Call.ByID(2485050629, threadID).then(($result: any) => {
-        return $$createType175($result);
+        return $$createType178($result);
     });
 }
 
@@ -3821,7 +3844,7 @@ export function ListThreadProposedPlans(threadID: string): $CancellablePromise<s
  */
 export function ListThreadRecurringJobs(threadID: string): $CancellablePromise<app$0.ThreadRecurringJob[]> {
     return $Call.ByID(3375390768, threadID).then(($result: any) => {
-        return $$createType206($result);
+        return $$createType209($result);
     });
 }
 
@@ -3832,7 +3855,7 @@ export function ListThreadRecurringJobs(threadID: string): $CancellablePromise<a
  */
 export function ListThreadRemoteCommands(threadID: string): $CancellablePromise<app$0.RemoteJobRecord[]> {
     return $Call.ByID(1165681857, threadID).then(($result: any) => {
-        return $$createType208($result);
+        return $$createType211($result);
     });
 }
 
@@ -3850,7 +3873,7 @@ export function ListThreadRemoteCommands(threadID: string): $CancellablePromise<
  */
 export function ListThreadSliceAround(threadID: string, anchorItemID: string, targetItemCount: number, options: app$0.TimelinePageOptions): $CancellablePromise<store$0.PagedItems> {
     return $Call.ByID(4176102096, threadID, anchorItemID, targetItemCount, options).then(($result: any) => {
-        return $$createType174($result);
+        return $$createType177($result);
     });
 }
 
@@ -3860,7 +3883,7 @@ export function ListThreadSliceAround(threadID: string, anchorItemID: string, ta
  */
 export function ListThreadWakes(threadID: string): $CancellablePromise<app$0.ThreadWakes> {
     return $Call.ByID(1646300658, threadID).then(($result: any) => {
-        return $$createType209($result);
+        return $$createType212($result);
     });
 }
 
@@ -3871,7 +3894,7 @@ export function ListThreadWakes(threadID: string): $CancellablePromise<app$0.Thr
  */
 export function ListThreadWorkerSummaries(after: string): $CancellablePromise<app$0.ThreadWorkerSummaryPage> {
     return $Call.ByID(3558464261, after).then(($result: any) => {
-        return $$createType210($result);
+        return $$createType213($result);
     });
 }
 
@@ -3885,7 +3908,7 @@ export function ListThreadWorkerSummaries(after: string): $CancellablePromise<ap
  */
 export function ListThreads(): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(1090132042).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -3897,7 +3920,7 @@ export function ListThreads(): $CancellablePromise<store$0.Thread[]> {
  */
 export function ListThreadsOnPR(req: app$0.PRThreadsRequest): $CancellablePromise<app$0.PRThread[]> {
     return $Call.ByID(1924357569, req).then(($result: any) => {
-        return $$createType212($result);
+        return $$createType215($result);
     });
 }
 
@@ -3912,7 +3935,7 @@ export function ListThreadsOnPR(req: app$0.PRThreadsRequest): $CancellablePromis
  */
 export function ListUnsettledFlushes(): $CancellablePromise<app$0.FlushSettlement> {
     return $Call.ByID(3507874115).then(($result: any) => {
-        return $$createType213($result);
+        return $$createType216($result);
     });
 }
 
@@ -3923,7 +3946,7 @@ export function ListUnsettledFlushes(): $CancellablePromise<app$0.FlushSettlemen
  */
 export function ListWSLDistros(): $CancellablePromise<wsllauncher$0.Distro[]> {
     return $Call.ByID(2332614075).then(($result: any) => {
-        return $$createType215($result);
+        return $$createType218($result);
     });
 }
 
@@ -3941,7 +3964,7 @@ export function ListWSLDistros(): $CancellablePromise<wsllauncher$0.Distro[]> {
  */
 export function ListWorkspaceMcpServers(providerName: string, workspacePath: string): $CancellablePromise<app$0.ThreadMCPServer[]> {
     return $Call.ByID(2808137798, providerName, workspacePath).then(($result: any) => {
-        return $$createType203($result);
+        return $$createType206($result);
     });
 }
 
@@ -4006,7 +4029,7 @@ export function MarkThreadUnread(id: string): $CancellablePromise<void> {
  */
 export function MarkThreadsRead(ids: string[]): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(1726279585, ids).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -4073,7 +4096,7 @@ export function MintAttachmentUploadTicket(threadID: string, filename: string, m
  */
 export function MintDevicePairing(deviceClass: string, access: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(400809065, deviceClass, access).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
@@ -4084,7 +4107,7 @@ export function MintDevicePairing(deviceClass: string, access: string): $Cancell
  */
 export function MintDevicePairingOnNetwork(deviceClass: string, access: string, networkChoice: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(355445930, deviceClass, access, networkChoice).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
@@ -4108,7 +4131,7 @@ export function MintFilePreviewURL(path: string, workspacePath: string): $Cancel
 
 export function MintOwnDeviceIntroduction(keyThumbprint: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(1417567029, keyThumbprint).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
@@ -4118,13 +4141,13 @@ export function MintOwnDeviceIntroduction(keyThumbprint: string): $CancellablePr
  */
 export function MintOwnDevicePairing(deviceClass: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(939299731, deviceClass).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
 export function MintOwnDevicePairingOnNetwork(deviceClass: string, networkChoice: string): $CancellablePromise<app$0.PairingInvite> {
     return $Call.ByID(1802705420, deviceClass, networkChoice).then(($result: any) => {
-        return $$createType154($result);
+        return $$createType157($result);
     });
 }
 
@@ -4191,7 +4214,7 @@ export function MoveDraftToThread(threadID: string, destinationThreadID: string,
  */
 export function MoveThreadTerminals(fromThreadID: string, toThreadID: string): $CancellablePromise<terminal$0.SessionSummary[]> {
     return $Call.ByID(3013708277, fromThreadID, toThreadID).then(($result: any) => {
-        return $$createType196($result);
+        return $$createType199($result);
     });
 }
 
@@ -4241,7 +4264,7 @@ export function OpenAIKeyFile(): $CancellablePromise<app$0.OpenAIKeyFile> {
  */
 export function OpenBranchBaseDiff(ws: app$0.WorkspaceRef, baseBranch: string, ignoreWhitespace: boolean): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(2513613347, ws, baseBranch, ignoreWhitespace).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4251,7 +4274,7 @@ export function OpenBranchBaseDiff(ws: app$0.WorkspaceRef, baseBranch: string, i
  */
 export function OpenCommitDiff(ws: app$0.WorkspaceRef, sha: string, ignoreWhitespace: boolean): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(1949392079, ws, sha, ignoreWhitespace).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4262,7 +4285,7 @@ export function OpenCommitDiff(ws: app$0.WorkspaceRef, sha: string, ignoreWhites
  */
 export function OpenCommitFileDiff(ws: app$0.WorkspaceRef, paths: string[]): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(4066914461, ws, paths).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4272,7 +4295,7 @@ export function OpenCommitFileDiff(ws: app$0.WorkspaceRef, paths: string[]): $Ca
  */
 export function OpenComputerPairing(networkChoice: string, access: string): $CancellablePromise<app$0.ComputerPairingWindow> {
     return $Call.ByID(3980787304, networkChoice, access).then(($result: any) => {
-        return $$createType217($result);
+        return $$createType220($result);
     });
 }
 
@@ -4283,7 +4306,7 @@ export function OpenComputerPairing(networkChoice: string, access: string): $Can
  */
 export function OpenEditDiff(threadID: string, payloadID: string): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(2268491610, threadID, payloadID).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4343,7 +4366,7 @@ export function OpenInEditor(path: string, line: number, col: number, workspaceP
 
 export function OpenOwnComputerPairing(networkChoice: string): $CancellablePromise<app$0.ComputerPairingWindow> {
     return $Call.ByID(767864574, networkChoice).then(($result: any) => {
-        return $$createType217($result);
+        return $$createType220($result);
     });
 }
 
@@ -4359,7 +4382,7 @@ export function OpenOwnComputerPairing(networkChoice: string): $CancellablePromi
  */
 export function OpenPRCommitDiff(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: git$0.PRRevision, firstSHA: string, lastSHA: string, ignoreWhitespace: boolean, userInitiated: boolean): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(110447601, ws, pr, rev, firstSHA, lastSHA, ignoreWhitespace, userInitiated).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4371,7 +4394,7 @@ export function OpenPRCommitDiff(ws: app$0.WorkspaceRef, pr: git$0.PRReference, 
  */
 export function OpenPRDiff(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: git$0.PRRevision, ignoreWhitespace: boolean, userInitiated: boolean): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(4075510992, ws, pr, rev, ignoreWhitespace, userInitiated).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4391,7 +4414,7 @@ export function OpenPRDiff(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: g
  */
 export function OpenPRThread(req: app$0.OpenPRThreadRequest): $CancellablePromise<app$0.OpenPRThreadResult> {
     return $Call.ByID(2660387675, req).then(($result: any) => {
-        return $$createType218($result);
+        return $$createType221($result);
     });
 }
 
@@ -4402,7 +4425,7 @@ export function OpenPRThread(req: app$0.OpenPRThreadRequest): $CancellablePromis
  */
 export function OpenTerminal(threadID: string, opts: app$0.TerminalOpenOptions): $CancellablePromise<app$0.TerminalHandle> {
     return $Call.ByID(2247958725, threadID, opts).then(($result: any) => {
-        return $$createType219($result);
+        return $$createType222($result);
     });
 }
 
@@ -4422,7 +4445,7 @@ export function OpenTrackerTokenPage(connectionID: string): $CancellablePromise<
  */
 export function OpenTurnEditsDiff(threadID: string, turnIndex: number): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(4078889536, threadID, turnIndex).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4438,7 +4461,7 @@ export function OpenTurnEditsDiff(threadID: string, turnIndex: number): $Cancell
  */
 export function OpenWorkspaceDiff(ws: app$0.WorkspaceRef, ignoreWhitespace: boolean): $CancellablePromise<app$0.ReviewDiffOpened> {
     return $Call.ByID(3558532873, ws, ignoreWhitespace).then(($result: any) => {
-        return $$createType216($result);
+        return $$createType219($result);
     });
 }
 
@@ -4461,7 +4484,7 @@ export function PairAgentComputer(pairingLink: string): $CancellablePromise<app$
  */
 export function ParseCommentSuggestions(body: string): $CancellablePromise<mdsuggest$0.Block[]> {
     return $Call.ByID(3277517862, body).then(($result: any) => {
-        return $$createType221($result);
+        return $$createType224($result);
     });
 }
 
@@ -4512,7 +4535,7 @@ export function PostPRLineComment(pr: git$0.PRReference, req: app$0.PRLineCommen
  */
 export function PostTrackerTimeEntries(connectionID: string, $in: trackerapp$0.PostTimeRequest): $CancellablePromise<trackerapp$0.PostTimeView> {
     return $Call.ByID(4218259664, connectionID, $in).then(($result: any) => {
-        return $$createType222($result);
+        return $$createType225($result);
     });
 }
 
@@ -4584,7 +4607,7 @@ export function PreviewNotificationSound(event: string): $CancellablePromise<voi
  */
 export function ProjectDeletionPreview(projectID: string): $CancellablePromise<app$0.ProjectDeletionPreview> {
     return $Call.ByID(2575010484, projectID).then(($result: any) => {
-        return $$createType223($result);
+        return $$createType226($result);
     });
 }
 
@@ -4595,7 +4618,7 @@ export function ProjectDeletionPreview(projectID: string): $CancellablePromise<a
  */
 export function ProjectTrackerBoards(projectID: string): $CancellablePromise<trackerapp$0.BoardChoice[]> {
     return $Call.ByID(1066511111, projectID).then(($result: any) => {
-        return $$createType225($result);
+        return $$createType228($result);
     });
 }
 
@@ -4608,7 +4631,7 @@ export function ProjectTrackerBoards(projectID: string): $CancellablePromise<tra
  */
 export function ProjectTrackerPace(projectID: string): $CancellablePromise<trackerapp$0.BoardPace[]> {
     return $Call.ByID(342403521, projectID).then(($result: any) => {
-        return $$createType227($result);
+        return $$createType230($result);
     });
 }
 
@@ -4619,7 +4642,7 @@ export function ProjectTrackerPace(projectID: string): $CancellablePromise<track
  */
 export function ProjectTrackerSetup(projectID: string): $CancellablePromise<trackerapp$0.SetupView> {
     return $Call.ByID(3259060803, projectID).then(($result: any) => {
-        return $$createType228($result);
+        return $$createType231($result);
     });
 }
 
@@ -4634,7 +4657,7 @@ export function ProjectTrackerSetup(projectID: string): $CancellablePromise<trac
  */
 export function ProjectTrackerSiteFields(projectID: string, tracker: string, site: string): $CancellablePromise<trackerapp$0.PinField[]> {
     return $Call.ByID(1545287804, projectID, tracker, site).then(($result: any) => {
-        return $$createType230($result);
+        return $$createType233($result);
     });
 }
 
@@ -4649,7 +4672,7 @@ export function ProjectTrackerSiteFields(projectID: string, tracker: string, sit
  */
 export function ProjectTrackerStatuses(projectID: string): $CancellablePromise<trackerapp$0.ProjectStatuses> {
     return $Call.ByID(315742236, projectID).then(($result: any) => {
-        return $$createType231($result);
+        return $$createType234($result);
     });
 }
 
@@ -4663,7 +4686,7 @@ export function ProjectTrackerStatuses(projectID: string): $CancellablePromise<t
  */
 export function ProjectTrackerSupport(projectID: string, connectionID: string, board: string, issues: string[]): $CancellablePromise<trackerapp$0.SupportView> {
     return $Call.ByID(2932635909, projectID, connectionID, board, issues).then(($result: any) => {
-        return $$createType232($result);
+        return $$createType235($result);
     });
 }
 
@@ -4696,7 +4719,7 @@ export function PromoteScratchThread(threadID: string): $CancellablePromise<stor
  */
 export function ProviderTerminalAttach(threadID: string): $CancellablePromise<app$0.ProviderTerminalHandle> {
     return $Call.ByID(1393518281, threadID).then(($result: any) => {
-        return $$createType233($result);
+        return $$createType236($result);
     });
 }
 
@@ -4728,7 +4751,7 @@ export function ProviderTerminalInput(threadID: string, dataB64: string): $Cance
  */
 export function ProviderTerminalReplay(threadID: string): $CancellablePromise<app$0.TerminalReplay> {
     return $Call.ByID(907422467, threadID).then(($result: any) => {
-        return $$createType109($result);
+        return $$createType111($result);
     });
 }
 
@@ -4788,7 +4811,7 @@ export function RankTrackerIssues(connectionID: string, $in: trackerapp$0.RankRe
  */
 export function ReadAloudSource(): $CancellablePromise<app$0.ReadAloudSourceStatus> {
     return $Call.ByID(1797221017).then(($result: any) => {
-        return $$createType234($result);
+        return $$createType237($result);
     });
 }
 
@@ -4802,7 +4825,7 @@ export function ReadAloudSource(): $CancellablePromise<app$0.ReadAloudSourceStat
  */
 export function ReadPipelineStages(repo: git$0.RepoReference, ids: string[], interactive: boolean): $CancellablePromise<{ [_ in string]?: app$0.PipelineStages }> {
     return $Call.ByID(2036690300, repo, ids, interactive).then(($result: any) => {
-        return $$createType236($result);
+        return $$createType239($result);
     });
 }
 
@@ -4821,7 +4844,7 @@ export function ReadPipelineStages(repo: git$0.RepoReference, ids: string[], int
  */
 export function ReadReviewDiff(id: string, offset: number, maxBytes: number): $CancellablePromise<app$0.ReviewDiffChunk> {
     return $Call.ByID(2473150982, id, offset, maxBytes).then(($result: any) => {
-        return $$createType237($result);
+        return $$createType240($result);
     });
 }
 
@@ -4832,13 +4855,13 @@ export function ReadReviewDiff(id: string, offset: number, maxBytes: number): $C
  */
 export function ReadShellAttachmentOutput(threadID: string, attachmentID: string, offset: number, limit: number): $CancellablePromise<app$0.ShellOutputPage> {
     return $Call.ByID(3285994337, threadID, attachmentID, offset, limit).then(($result: any) => {
-        return $$createType238($result);
+        return $$createType241($result);
     });
 }
 
 export function ReadThreadRemoteLog(threadID: string, computerID: string, requestID: string, offset: number, maxBytes: number): $CancellablePromise<app$0.RemoteLogChunk> {
     return $Call.ByID(2424974671, threadID, computerID, requestID, offset, maxBytes).then(($result: any) => {
-        return $$createType239($result);
+        return $$createType242($result);
     });
 }
 
@@ -4860,7 +4883,7 @@ export function ReadTrackerWorklogDays(connectionID: string, timeZone: string): 
  */
 export function RecheckAgyAccount(): $CancellablePromise<provider$0.AccountInfo> {
     return $Call.ByID(4079519754).then(($result: any) => {
-        return $$createType240($result);
+        return $$createType243($result);
     });
 }
 
@@ -4878,7 +4901,7 @@ export function RecheckAgyAccount(): $CancellablePromise<provider$0.AccountInfo>
  */
 export function RecheckClaudeAccount(): $CancellablePromise<provider$0.AccountInfo> {
     return $Call.ByID(2274850917).then(($result: any) => {
-        return $$createType240($result);
+        return $$createType243($result);
     });
 }
 
@@ -4892,7 +4915,7 @@ export function RecheckClaudeAccount(): $CancellablePromise<provider$0.AccountIn
  */
 export function RecheckCodexAccount(): $CancellablePromise<provider$0.AccountInfo> {
     return $Call.ByID(227978482).then(($result: any) => {
-        return $$createType240($result);
+        return $$createType243($result);
     });
 }
 
@@ -4958,7 +4981,7 @@ export function RecordActivity(focused: string, phone: boolean, sinceInputMs: nu
  */
 export function RefreshMcpServerStatus(providerName: string, workspacePath: string): $CancellablePromise<mcpstatus$0.ServerStatus[]> {
     return $Call.ByID(2215279661, providerName, workspacePath).then(($result: any) => {
-        return $$createType241($result);
+        return $$createType244($result);
     });
 }
 
@@ -5056,7 +5079,7 @@ export function RefreshTrackerSubscription(subscriptionID: string): $Cancellable
  */
 export function RefreshTrackerWorklogs(connectionID: string, author: string, $from: string, to: string): $CancellablePromise<trackerapp$0.WorklogDays> {
     return $Call.ByID(2905282814, connectionID, author, $from, to).then(($result: any) => {
-        return $$createType242($result);
+        return $$createType245($result);
     });
 }
 
@@ -5085,7 +5108,7 @@ export function RegenerateThreadTitle(threadID: string): $CancellablePromise<voi
 
 export function RegisterOwnDevice(member: app$0.OwnDeviceMember): $CancellablePromise<app$0.OwnDeviceList> {
     return $Call.ByID(111779378, member).then(($result: any) => {
-        return $$createType176($result);
+        return $$createType179($result);
     });
 }
 
@@ -5127,7 +5150,7 @@ export function RegisterPushToken(platform: string, token: string): $Cancellable
  */
 export function RegisterQueueItem(threadID: string, message: string, opts: app$0.SendMessageOptions): $CancellablePromise<app$0.RegisteredQueueItem> {
     return $Call.ByID(1034543696, threadID, message, opts).then(($result: any) => {
-        return $$createType243($result);
+        return $$createType246($result);
     });
 }
 
@@ -5169,7 +5192,7 @@ export function ReleaseTrackerSubscription(subscriptionID: string): $Cancellable
  */
 export function RemoteCommandArtifact(id: string, request: app$0.RemoteArtifactRequest): $CancellablePromise<app$0.RemoteArtifactChunk> {
     return $Call.ByID(3940492954, id, request).then(($result: any) => {
-        return $$createType244($result);
+        return $$createType247($result);
     });
 }
 
@@ -5185,7 +5208,7 @@ export function RemoteCommandCancel(id: string): $CancellablePromise<app$0.Remot
  */
 export function RemoteCommandEnvironment(): $CancellablePromise<app$0.RemoteCommandEnvironment> {
     return $Call.ByID(753690041).then(($result: any) => {
-        return $$createType245($result);
+        return $$createType248($result);
     });
 }
 
@@ -5196,7 +5219,7 @@ export function RemoteCommandEnvironment(): $CancellablePromise<app$0.RemoteComm
  */
 export function RemoteCommandLogArtifact(id: string, request: app$0.RemoteArtifactRequest): $CancellablePromise<app$0.RemoteArtifactChunk> {
     return $Call.ByID(2569905104, id, request).then(($result: any) => {
-        return $$createType244($result);
+        return $$createType247($result);
     });
 }
 
@@ -5206,19 +5229,19 @@ export function RemoteCommandLogArtifact(id: string, request: app$0.RemoteArtifa
  */
 export function RemoteCommandProjects(): $CancellablePromise<app$0.RemoteCommandProject[]> {
     return $Call.ByID(3924589370).then(($result: any) => {
-        return $$createType247($result);
+        return $$createType250($result);
     });
 }
 
 export function RemoteCommandReadLog(id: string, offset: number, maxBytes: number): $CancellablePromise<app$0.RemoteLogChunk> {
     return $Call.ByID(859245422, id, offset, maxBytes).then(($result: any) => {
-        return $$createType239($result);
+        return $$createType242($result);
     });
 }
 
 export function RemoteCommandSearchLog(id: string, query: string, offset: number, maxBytes: number): $CancellablePromise<app$0.RemoteLogSearch> {
     return $Call.ByID(2470913686, id, query, offset, maxBytes).then(($result: any) => {
-        return $$createType248($result);
+        return $$createType251($result);
     });
 }
 
@@ -5270,7 +5293,7 @@ export function RemoveBackend(id: string, abandon: boolean): $CancellablePromise
  */
 export function RemoveOtherWorktree(ws: app$0.WorkspaceRef, worktreePath: string, force: boolean): $CancellablePromise<app$0.WorktreeRemoval> {
     return $Call.ByID(2899196344, ws, worktreePath, force).then(($result: any) => {
-        return $$createType249($result);
+        return $$createType252($result);
     });
 }
 
@@ -5300,7 +5323,7 @@ export function RemoveTrackerConnection(connectionID: string): $CancellablePromi
  */
 export function RemoveTrackerTimeEntries(connectionID: string, refs: trackerapp$0.TimeEntryRefView[]): $CancellablePromise<trackerapp$0.TimeEntryView[]> {
     return $Call.ByID(2493130714, connectionID, refs).then(($result: any) => {
-        return $$createType250($result);
+        return $$createType253($result);
     });
 }
 
@@ -5534,7 +5557,7 @@ export function ResizeTerminal(terminalID: string, rows: number, cols: number): 
  */
 export function ResolveForgeFacts(ws: app$0.WorkspaceRef, pr: git$0.PRReference, rev: git$0.PRRevision, keys: string[], fresh: boolean): $CancellablePromise<git$0.ForgeFacts> {
     return $Call.ByID(1279729209, ws, pr, rev, keys, fresh).then(($result: any) => {
-        return $$createType251($result);
+        return $$createType254($result);
     });
 }
 
@@ -5705,7 +5728,7 @@ export function RevealTrackerPoker(connectionID: string, issue: string): $Cancel
  */
 export function RevertConversationAndResendMessage(threadID: string, userItemID: string, opts: app$0.RevertAndResendOptions): $CancellablePromise<app$0.RevertAndResendResult> {
     return $Call.ByID(2059566413, threadID, userItemID, opts).then(($result: any) => {
-        return $$createType252($result);
+        return $$createType255($result);
     });
 }
 
@@ -5729,7 +5752,7 @@ export function RevertConversationAndResendMessage(threadID: string, userItemID:
  */
 export function RevokeAccessDevice(deviceID: string): $CancellablePromise<app$0.DeviceRevocationResult> {
     return $Call.ByID(2945903583, deviceID).then(($result: any) => {
-        return $$createType253($result);
+        return $$createType256($result);
     });
 }
 
@@ -5750,7 +5773,7 @@ export function RevokeAccessSession(sessionID: string): $CancellablePromise<void
  */
 export function RunPRCIAction(subscriptionID: string, req: app$0.CIActionRequest): $CancellablePromise<app$0.CIActionResult> {
     return $Call.ByID(1262689694, subscriptionID, req).then(($result: any) => {
-        return $$createType254($result);
+        return $$createType257($result);
     });
 }
 
@@ -5760,7 +5783,7 @@ export function RunPRCIAction(subscriptionID: string, req: app$0.CIActionRequest
  */
 export function RunPipelineAction(subscriptionID: string, req: app$0.CIActionRequest): $CancellablePromise<app$0.CIActionResult> {
     return $Call.ByID(3964218798, subscriptionID, req).then(($result: any) => {
-        return $$createType254($result);
+        return $$createType257($result);
     });
 }
 
@@ -5791,7 +5814,7 @@ export function RunProviderUpdate(providerName: string): $CancellablePromise<voi
  */
 export function RunThreadShellCommand(threadID: string, request: app$0.ShellCommandRequest): $CancellablePromise<app$0.ShellCommandRun> {
     return $Call.ByID(651196145, threadID, request).then(($result: any) => {
-        return $$createType120($result);
+        return $$createType122($result);
     });
 }
 
@@ -5802,7 +5825,7 @@ export function RunThreadShellCommand(threadID: string, request: app$0.ShellComm
  */
 export function RunningBackgroundAgents(threadID: string): $CancellablePromise<app$0.BackgroundKillAgent[]> {
     return $Call.ByID(2886446326, threadID).then(($result: any) => {
-        return $$createType256($result);
+        return $$createType259($result);
     });
 }
 
@@ -5840,7 +5863,7 @@ export function SaveAttachment(threadID: string, attachmentID: string): $Cancell
  */
 export function SaveCIArtifacts(repo: git$0.RepoReference, req: git$0.CIArtifactsRequest, subject: string): $CancellablePromise<app$0.CIArtifactsSaved> {
     return $Call.ByID(1986917811, repo, req, subject).then(($result: any) => {
-        return $$createType257($result);
+        return $$createType260($result);
     });
 }
 
@@ -5932,7 +5955,7 @@ export function SaveTrackerAttachment(subscriptionID: string, attachmentID: stri
  */
 export function SearchPRCILog(repo: git$0.RepoReference, jobID: string, query: string, limit: number): $CancellablePromise<cilog$0.Search> {
     return $Call.ByID(349857499, repo, jobID, query, limit).then(($result: any) => {
-        return $$createType258($result);
+        return $$createType261($result);
     });
 }
 
@@ -5942,7 +5965,7 @@ export function SearchPRCILog(repo: git$0.RepoReference, jobID: string, query: s
  */
 export function SearchPRCandidates(pr: git$0.PRReference, kind: string, query: string): $CancellablePromise<git$0.PRCandidates> {
     return $Call.ByID(173160885, pr, kind, query).then(($result: any) => {
-        return $$createType259($result);
+        return $$createType262($result);
     });
 }
 
@@ -5956,7 +5979,7 @@ export function SearchPRCandidates(pr: git$0.PRReference, kind: string, query: s
  */
 export function SearchThreadItems(threadID: string, query: string, limit: number, since: store$0.ThreadFindSince | null): $CancellablePromise<store$0.ThreadFindAnswer> {
     return $Call.ByID(1414650511, threadID, query, limit, since).then(($result: any) => {
-        return $$createType260($result);
+        return $$createType263($result);
     });
 }
 
@@ -5972,7 +5995,7 @@ export function SearchThreadItems(threadID: string, query: string, limit: number
  */
 export function SearchThreadMessages(query: string, limit: number): $CancellablePromise<store$0.ThreadMessageHit[]> {
     return $Call.ByID(3644945077, query, limit).then(($result: any) => {
-        return $$createType262($result);
+        return $$createType265($result);
     });
 }
 
@@ -5992,7 +6015,7 @@ export function SearchThreadMessages(query: string, limit: number): $Cancellable
  */
 export function SearchTicketWork(connectionID: string, issueID: string): $CancellablePromise<app$0.TicketWork> {
     return $Call.ByID(859975236, connectionID, issueID).then(($result: any) => {
-        return $$createType132($result);
+        return $$createType134($result);
     });
 }
 
@@ -6004,7 +6027,7 @@ export function SearchTicketWork(connectionID: string, issueID: string): $Cancel
  */
 export function SearchTimelineItems(threadID: string, query: string, selection: store$0.TimelineSelection, limit: number, since: store$0.ThreadFindSince | null): $CancellablePromise<store$0.ThreadFindAnswer> {
     return $Call.ByID(1822896830, threadID, query, selection, limit, since).then(($result: any) => {
-        return $$createType260($result);
+        return $$createType263($result);
     });
 }
 
@@ -6016,7 +6039,7 @@ export function SearchTimelineItems(threadID: string, query: string, selection: 
  */
 export function SearchWorkspaceFiles(ws: app$0.WorkspaceRef, query: string, limit: number): $CancellablePromise<app$0.WorkspaceFileSearchResult> {
     return $Call.ByID(3852272821, ws, query, limit).then(($result: any) => {
-        return $$createType263($result);
+        return $$createType266($result);
     });
 }
 
@@ -6107,7 +6130,7 @@ export function SetAppearance(appearance: theme$0.Appearance): $CancellablePromi
  */
 export function SetAssistantProjects(threadID: string, all: boolean, projectIDs: string[]): $CancellablePromise<store$0.StandingAgent> {
     return $Call.ByID(2249378563, threadID, all, projectIDs).then(($result: any) => {
-        return $$createType107($result);
+        return $$createType109($result);
     });
 }
 
@@ -6120,7 +6143,7 @@ export function SetAsyncQuestionDismissed(threadID: string, itemID: string, inde
 
 export function SetChatBarFavorite(fav: store$0.ChatBarFavorite, starred: boolean): $CancellablePromise<store$0.ChatBarFavorite[]> {
     return $Call.ByID(2813580982, fav, starred).then(($result: any) => {
-        return $$createType168($result);
+        return $$createType171($result);
     });
 }
 
@@ -6206,7 +6229,7 @@ export function SetPRAssignees(pr: git$0.PRReference, change: git$0.PRPeopleChan
  */
 export function SetPRCILogFollows(subscriptionID: string, jobIDs: string[]): $CancellablePromise<app$0.PRCILogFollowResult> {
     return $Call.ByID(1675722685, subscriptionID, jobIDs).then(($result: any) => {
-        return $$createType264($result);
+        return $$createType267($result);
     });
 }
 
@@ -6311,7 +6334,7 @@ export function SetPipelineActive(subscriptionID: string, active: boolean): $Can
  */
 export function SetPipelineFollows(subscriptionID: string, jobIDs: string[]): $CancellablePromise<app$0.PRCILogFollowResult> {
     return $Call.ByID(2435786137, subscriptionID, jobIDs).then(($result: any) => {
-        return $$createType264($result);
+        return $$createType267($result);
     });
 }
 
@@ -6326,7 +6349,7 @@ export function SetPipelineFollows(subscriptionID: string, jobIDs: string[]): $C
  */
 export function SetProjectTrackerBoards(projectID: string, held: trackerapp$0.BoardRef[], boards: trackerapp$0.ProjectBoard[]): $CancellablePromise<trackerapp$0.BoardChoice[]> {
     return $Call.ByID(1148228013, projectID, held, boards).then(($result: any) => {
-        return $$createType225($result);
+        return $$createType228($result);
     });
 }
 
@@ -6339,7 +6362,7 @@ export function SetProjectTrackerBoards(projectID: string, held: trackerapp$0.Bo
  */
 export function SetProjectTrackerSetup(projectID: string, revision: string, setup: trackerapp$0.Setup): $CancellablePromise<trackerapp$0.SetupSave> {
     return $Call.ByID(2325537073, projectID, revision, setup).then(($result: any) => {
-        return $$createType265($result);
+        return $$createType268($result);
     });
 }
 
@@ -6354,7 +6377,7 @@ export function SetProjectTrackerSetup(projectID: string, revision: string, setu
  */
 export function SetProjectWorktreeSetup(projectID: string, config: app$0.WorktreeSetupConfig): $CancellablePromise<app$0.WorktreeSetupConfig> {
     return $Call.ByID(322092470, projectID, config).then(($result: any) => {
-        return $$createType92($result);
+        return $$createType94($result);
     });
 }
 
@@ -6414,7 +6437,7 @@ export function SetPushSenderCredential(credentialJSON: string): $CancellablePro
  */
 export function SetThreadGroup(threadIDs: string[], groupID: string): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(2514763466, threadIDs, groupID).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -6459,7 +6482,7 @@ export function SetThreadPinGroup(id: string, group: number): $CancellablePromis
  */
 export function SetThreadPlacement(threadIDs: string[], placement: string): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(2294583674, threadIDs, placement).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -6517,7 +6540,7 @@ export function SetTrackerEstimate(connectionID: string, $in: trackerapp$0.Estim
  */
 export function SetTrackerForgeAccount(connectionID: string, account: trackerapp$0.ForgeAccountInput): $CancellablePromise<trackerapp$0.ForgeAccountsView> {
     return $Call.ByID(3552836583, connectionID, account).then(($result: any) => {
-        return $$createType266($result);
+        return $$createType269($result);
     });
 }
 
@@ -6685,7 +6708,7 @@ export function StartSSHComputer(request: sshsetup$0.Request): $CancellablePromi
  */
 export function StartSSHConnection(request: sshsetup$0.Request): $CancellablePromise<sshsetup$0.Status> {
     return $Call.ByID(2623175319, request).then(($result: any) => {
-        return $$createType103($result);
+        return $$createType105($result);
     });
 }
 
@@ -6786,7 +6809,7 @@ export function StartTrackerSprint(connectionID: string, $in: trackerapp$0.Sprin
  */
 export function StopBackgroundTasks(threadID: string, launchIDs: string[]): $CancellablePromise<app$0.BackgroundTaskStop[]> {
     return $Call.ByID(2580445357, threadID, launchIDs).then(($result: any) => {
-        return $$createType268($result);
+        return $$createType271($result);
     });
 }
 
@@ -6844,7 +6867,7 @@ export function StopSession(threadID: string): $CancellablePromise<void> {
  */
 export function StopThreadAgentIncoming(threadID: string, sendID: string): $CancellablePromise<app$0.ThreadAgentStop> {
     return $Call.ByID(860377738, threadID, sendID).then(($result: any) => {
-        return $$createType269($result);
+        return $$createType272($result);
     });
 }
 
@@ -6865,7 +6888,7 @@ export function StopThreadAgentIncoming(threadID: string, sendID: string): $Canc
  */
 export function StopThreadAgentRow(threadID: string, token: string): $CancellablePromise<app$0.ThreadAgentStop> {
     return $Call.ByID(2507523326, threadID, token).then(($result: any) => {
-        return $$createType269($result);
+        return $$createType272($result);
     });
 }
 
@@ -6881,7 +6904,7 @@ export function StopThreadAgentRow(threadID: string, token: string): $Cancellabl
  */
 export function StopThreadAgentRows(threadID: string): $CancellablePromise<app$0.ThreadAgentStop[]> {
     return $Call.ByID(3580127735, threadID).then(($result: any) => {
-        return $$createType270($result);
+        return $$createType273($result);
     });
 }
 
@@ -6906,7 +6929,7 @@ export function SubmitAsyncAnswers(threadID: string, sendID: string, answers: st
  */
 export function SubmitPRReview(pr: git$0.PRReference, review: app$0.SubmitPRReviewRequest): $CancellablePromise<app$0.SubmitPRReviewResult> {
     return $Call.ByID(2692607191, pr, review).then(($result: any) => {
-        return $$createType271($result);
+        return $$createType274($result);
     });
 }
 
@@ -6934,7 +6957,7 @@ export function SubmitProviderLoginCode(providerName: string, code: string): $Ca
  */
 export function SubscribePRList(): $CancellablePromise<app$0.PRListSubscriptionResult> {
     return $Call.ByID(2065051829).then(($result: any) => {
-        return $$createType272($result);
+        return $$createType275($result);
     });
 }
 
@@ -6959,7 +6982,7 @@ export function SubscribePRList(): $CancellablePromise<app$0.PRListSubscriptionR
  */
 export function SubscribePRUpdates(pr: git$0.PRReference): $CancellablePromise<app$0.PRUpdateSubscriptionResult> {
     return $Call.ByID(3272491649, pr).then(($result: any) => {
-        return $$createType273($result);
+        return $$createType276($result);
     });
 }
 
@@ -6973,7 +6996,7 @@ export function SubscribePRUpdates(pr: git$0.PRReference): $CancellablePromise<a
  */
 export function SubscribePipeline(repo: git$0.RepoReference, id: string): $CancellablePromise<app$0.PipelineSubscriptionResult> {
     return $Call.ByID(2067341173, repo, id).then(($result: any) => {
-        return $$createType274($result);
+        return $$createType277($result);
     });
 }
 
@@ -6989,7 +7012,7 @@ export function SubscribePipeline(repo: git$0.RepoReference, id: string): $Cance
  */
 export function SubscribeTrackerBoard(projectID: string, connectionID: string, boardID: string, sections: trackerapp$0.Section[], visible: boolean): $CancellablePromise<trackerapp$0.BoardSubscription> {
     return $Call.ByID(2857898243, projectID, connectionID, boardID, sections, visible).then(($result: any) => {
-        return $$createType275($result);
+        return $$createType278($result);
     });
 }
 
@@ -7006,13 +7029,13 @@ export function SubscribeTrackerBoard(projectID: string, connectionID: string, b
  */
 export function SubscribeTrackerTicket(connectionID: string, issue: string, visible: boolean): $CancellablePromise<trackerapp$0.TicketSubscription> {
     return $Call.ByID(3193179933, connectionID, issue, visible).then(($result: any) => {
-        return $$createType276($result);
+        return $$createType279($result);
     });
 }
 
 export function SwitchProviderAccount(providerName: string, accountID: string): $CancellablePromise<app$0.ManagedProviderAccount> {
     return $Call.ByID(1249964095, providerName, accountID).then(($result: any) => {
-        return $$createType185($result);
+        return $$createType188($result);
     });
 }
 
@@ -7045,7 +7068,7 @@ export function SwitchThread(threadID: string): $CancellablePromise<store$0.Thre
 
 export function SyncOwnDevices(members: app$0.OwnDeviceMember[]): $CancellablePromise<app$0.OwnDeviceList> {
     return $Call.ByID(1289411773, members).then(($result: any) => {
-        return $$createType176($result);
+        return $$createType179($result);
     });
 }
 
@@ -7062,7 +7085,7 @@ export function SyncOwnDevices(members: app$0.OwnDeviceMember[]): $CancellablePr
  */
 export function SyncThreadWindow(threadID: string, req: app$0.SyncThreadWindowRequest): $CancellablePromise<app$0.SyncThreadWindowResponse> {
     return $Call.ByID(3841902986, threadID, req).then(($result: any) => {
-        return $$createType277($result);
+        return $$createType280($result);
     });
 }
 
@@ -7103,7 +7126,7 @@ export function TerminateCodexBackgroundTerminal(threadID: string, processID: st
  */
 export function ThreadOwnerChanges(cursor: app$0.OwnerCursor): $CancellablePromise<app$0.OwnerChanges> {
     return $Call.ByID(3558393553, cursor).then(($result: any) => {
-        return $$createType278($result);
+        return $$createType281($result);
     });
 }
 
@@ -7113,7 +7136,7 @@ export function ThreadOwnerChanges(cursor: app$0.OwnerCursor): $CancellablePromi
  */
 export function ThreadOwnerRecovery(launch: string, key: app$0.OwnerPageKey): $CancellablePromise<app$0.OwnerRecoveryPage> {
     return $Call.ByID(3143780103, launch, key).then(($result: any) => {
-        return $$createType279($result);
+        return $$createType282($result);
     });
 }
 
@@ -7124,7 +7147,7 @@ export function ThreadOwnerRecovery(launch: string, key: app$0.OwnerPageKey): $C
  */
 export function ThreadTimeEntries(threadID: string, callID: string): $CancellablePromise<trackerapp$0.TimeEntryView[]> {
     return $Call.ByID(2477644032, threadID, callID).then(($result: any) => {
-        return $$createType250($result);
+        return $$createType253($result);
     });
 }
 
@@ -7137,7 +7160,7 @@ export function ThreadTimeEntries(threadID: string, callID: string): $Cancellabl
  */
 export function ThreadToolCall(call: app$0.ThreadPeerCall): $CancellablePromise<app$0.ThreadPeerReply> {
     return $Call.ByID(894716875, call).then(($result: any) => {
-        return $$createType280($result);
+        return $$createType283($result);
     });
 }
 
@@ -7148,7 +7171,7 @@ export function ThreadToolCall(call: app$0.ThreadPeerCall): $CancellablePromise<
  */
 export function ThreadToolExportChunk(exportID: string, offset: number): $CancellablePromise<app$0.RemoteArtifactChunk> {
     return $Call.ByID(1295284198, exportID, offset).then(($result: any) => {
-        return $$createType244($result);
+        return $$createType247($result);
     });
 }
 
@@ -7160,7 +7183,7 @@ export function ThreadToolExportChunk(exportID: string, offset: number): $Cancel
  */
 export function ThreadToolQuery(call: app$0.ThreadPeerCall): $CancellablePromise<app$0.ThreadPeerReply> {
     return $Call.ByID(2624544009, call).then(($result: any) => {
-        return $$createType280($result);
+        return $$createType283($result);
     });
 }
 
@@ -7171,7 +7194,7 @@ export function ThreadToolQuery(call: app$0.ThreadPeerCall): $CancellablePromise
  */
 export function ThreadToolRequestStatus(poll: app$0.ThreadPeerPoll): $CancellablePromise<app$0.ThreadPeerPollReply> {
     return $Call.ByID(4150382574, poll).then(($result: any) => {
-        return $$createType281($result);
+        return $$createType284($result);
     });
 }
 
@@ -7182,7 +7205,7 @@ export function ThreadToolRequestStatus(poll: app$0.ThreadPeerPoll): $Cancellabl
  */
 export function ThreadToolResolve(resolve: app$0.ThreadPeerResolve): $CancellablePromise<threadtools$0.Resolution> {
     return $Call.ByID(1018082581, resolve).then(($result: any) => {
-        return $$createType282($result);
+        return $$createType285($result);
     });
 }
 
@@ -7198,7 +7221,7 @@ export function ThreadToolResolve(resolve: app$0.ThreadPeerResolve): $Cancellabl
  */
 export function ThreadToolWatch(call: app$0.ThreadPeerCall): $CancellablePromise<app$0.ThreadPeerReply> {
     return $Call.ByID(515024442, call).then(($result: any) => {
-        return $$createType280($result);
+        return $$createType283($result);
     });
 }
 
@@ -7210,7 +7233,7 @@ export function ThreadToolWatch(call: app$0.ThreadPeerCall): $CancellablePromise
  */
 export function ThreadsForTicket(ticket: app$0.ThreadTicketRef): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(1230945765, ticket).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -7220,7 +7243,7 @@ export function ThreadsForTicket(ticket: app$0.ThreadTicketRef): $CancellablePro
  */
 export function TrackerAssignableUsers(connectionID: string, scope: trackerapp$0.FieldScopeInput, text: string): $CancellablePromise<trackerapp$0.UserListView> {
     return $Call.ByID(3346989894, connectionID, scope, text).then(($result: any) => {
-        return $$createType283($result);
+        return $$createType286($result);
     });
 }
 
@@ -7232,7 +7255,7 @@ export function TrackerAssignableUsers(connectionID: string, scope: trackerapp$0
  */
 export function TrackerBoard(subscriptionID: string, sections: trackerapp$0.Section[]): $CancellablePromise<trackerapp$0.BoardView> {
     return $Call.ByID(3524633257, subscriptionID, sections).then(($result: any) => {
-        return $$createType284($result);
+        return $$createType287($result);
     });
 }
 
@@ -7243,7 +7266,7 @@ export function TrackerBoard(subscriptionID: string, sections: trackerapp$0.Sect
  */
 export function TrackerBoardChoices(): $CancellablePromise<trackerapp$0.BoardChoice[]> {
     return $Call.ByID(1666670763).then(($result: any) => {
-        return $$createType225($result);
+        return $$createType228($result);
     });
 }
 
@@ -7254,7 +7277,7 @@ export function TrackerBoardChoices(): $CancellablePromise<trackerapp$0.BoardCho
  */
 export function TrackerBoardPatch(subscriptionID: string, sections: trackerapp$0.Section[], issues: string[], held: trackerapp$0.TotalsAt): $CancellablePromise<trackerapp$0.BoardPatch> {
     return $Call.ByID(2847247437, subscriptionID, sections, issues, held).then(($result: any) => {
-        return $$createType285($result);
+        return $$createType288($result);
     });
 }
 
@@ -7264,7 +7287,7 @@ export function TrackerBoardPatch(subscriptionID: string, sections: trackerapp$0
  */
 export function TrackerBoardProjects(connectionID: string, board: string): $CancellablePromise<trackerapp$0.ProjectView[]> {
     return $Call.ByID(2859662243, connectionID, board).then(($result: any) => {
-        return $$createType287($result);
+        return $$createType290($result);
     });
 }
 
@@ -7275,7 +7298,7 @@ export function TrackerBoardProjects(connectionID: string, board: string): $Canc
  */
 export function TrackerBoards(connectionID: string, project: string): $CancellablePromise<trackerapp$0.BoardInfoView[]> {
     return $Call.ByID(2450480430, connectionID, project).then(($result: any) => {
-        return $$createType289($result);
+        return $$createType292($result);
     });
 }
 
@@ -7285,7 +7308,7 @@ export function TrackerBoards(connectionID: string, project: string): $Cancellab
  */
 export function TrackerChoices(connectionID: string, scope: trackerapp$0.FieldScopeInput, field: string, text: string): $CancellablePromise<trackerapp$0.ChoiceListView> {
     return $Call.ByID(1109598697, connectionID, scope, field, text).then(($result: any) => {
-        return $$createType290($result);
+        return $$createType293($result);
     });
 }
 
@@ -7295,7 +7318,7 @@ export function TrackerChoices(connectionID: string, scope: trackerapp$0.FieldSc
  */
 export function TrackerComments(connectionID: string, issue: string, page: string): $CancellablePromise<trackerapp$0.CommentPageView> {
     return $Call.ByID(1808895141, connectionID, issue, page).then(($result: any) => {
-        return $$createType291($result);
+        return $$createType294($result);
     });
 }
 
@@ -7306,7 +7329,7 @@ export function TrackerComments(connectionID: string, issue: string, page: strin
  */
 export function TrackerConnections(): $CancellablePromise<app$0.TrackerConnection[]> {
     return $Call.ByID(1356803888).then(($result: any) => {
-        return $$createType292($result);
+        return $$createType295($result);
     });
 }
 
@@ -7316,7 +7339,7 @@ export function TrackerConnections(): $CancellablePromise<app$0.TrackerConnectio
  */
 export function TrackerCreateFields(connectionID: string, project: string, issueType: string): $CancellablePromise<trackerapp$0.FieldView[]> {
     return $Call.ByID(440800234, connectionID, project, issueType).then(($result: any) => {
-        return $$createType294($result);
+        return $$createType297($result);
     });
 }
 
@@ -7326,7 +7349,7 @@ export function TrackerCreateFields(connectionID: string, project: string, issue
  */
 export function TrackerDashboardDrill(subscriptionID: string, request: trackerdash$0.DrillRequest): $CancellablePromise<trackerdash$0.DrillAnswer> {
     return $Call.ByID(124644262, subscriptionID, request).then(($result: any) => {
-        return $$createType295($result);
+        return $$createType298($result);
     });
 }
 
@@ -7336,7 +7359,7 @@ export function TrackerDashboardDrill(subscriptionID: string, request: trackerda
  */
 export function TrackerDashboards(subscriptionID: string): $CancellablePromise<app$0.TrackerDashboardsView> {
     return $Call.ByID(3554577306, subscriptionID).then(($result: any) => {
-        return $$createType296($result);
+        return $$createType299($result);
     });
 }
 
@@ -7348,7 +7371,7 @@ export function TrackerDashboards(subscriptionID: string): $CancellablePromise<a
  */
 export function TrackerForgeAccounts(connectionID: string): $CancellablePromise<trackerapp$0.ForgeAccountsView> {
     return $Call.ByID(95685002, connectionID).then(($result: any) => {
-        return $$createType266($result);
+        return $$createType269($result);
     });
 }
 
@@ -7357,7 +7380,7 @@ export function TrackerForgeAccounts(connectionID: string): $CancellablePromise<
  */
 export function TrackerIssueTypes(connectionID: string, project: string): $CancellablePromise<trackerapp$0.IssueTypeView[]> {
     return $Call.ByID(2749961211, connectionID, project).then(($result: any) => {
-        return $$createType298($result);
+        return $$createType301($result);
     });
 }
 
@@ -7366,7 +7389,7 @@ export function TrackerIssueTypes(connectionID: string, project: string): $Cance
  */
 export function TrackerLinkTypes(connectionID: string): $CancellablePromise<trackerapp$0.LinkTypeView[]> {
     return $Call.ByID(2754714292, connectionID).then(($result: any) => {
-        return $$createType300($result);
+        return $$createType303($result);
     });
 }
 
@@ -7375,7 +7398,7 @@ export function TrackerLinkTypes(connectionID: string): $CancellablePromise<trac
  */
 export function TrackerLookup(connectionID: string, keys: string[]): $CancellablePromise<trackerapp$0.LookupView> {
     return $Call.ByID(2194444141, connectionID, keys).then(($result: any) => {
-        return $$createType301($result);
+        return $$createType304($result);
     });
 }
 
@@ -7385,7 +7408,7 @@ export function TrackerLookup(connectionID: string, keys: string[]): $Cancellabl
  */
 export function TrackerMoves(connectionID: string, issue: string): $CancellablePromise<trackerapp$0.MoveView[]> {
     return $Call.ByID(3632796459, connectionID, issue).then(($result: any) => {
-        return $$createType303($result);
+        return $$createType306($result);
     });
 }
 
@@ -7397,7 +7420,7 @@ export function TrackerMoves(connectionID: string, issue: string): $CancellableP
  */
 export function TrackerPeople(connectionID: string, projects: string[], text: string): $CancellablePromise<trackerapp$0.UserListView> {
     return $Call.ByID(3642610888, connectionID, projects, text).then(($result: any) => {
-        return $$createType283($result);
+        return $$createType286($result);
     });
 }
 
@@ -7419,7 +7442,7 @@ export function TrackerPoker(subscriptionID: string): $CancellablePromise<tracke
  */
 export function TrackerPokerSupport(connectionID: string): $CancellablePromise<trackerapp$0.PokerSupport> {
     return $Call.ByID(4253452655, connectionID).then(($result: any) => {
-        return $$createType304($result);
+        return $$createType307($result);
     });
 }
 
@@ -7429,7 +7452,7 @@ export function TrackerPokerSupport(connectionID: string): $CancellablePromise<t
  */
 export function TrackerProjectIssueTypes(connectionID: string, project: string): $CancellablePromise<trackerapp$0.IssueTypeView[]> {
     return $Call.ByID(2496760576, connectionID, project).then(($result: any) => {
-        return $$createType298($result);
+        return $$createType301($result);
     });
 }
 
@@ -7442,7 +7465,7 @@ export function TrackerProjectIssueTypes(connectionID: string, project: string):
  */
 export function TrackerProjects(connectionID: string): $CancellablePromise<trackerapp$0.ProjectView[]> {
     return $Call.ByID(2816087609, connectionID).then(($result: any) => {
-        return $$createType287($result);
+        return $$createType290($result);
     });
 }
 
@@ -7451,7 +7474,7 @@ export function TrackerProjects(connectionID: string): $CancellablePromise<track
  */
 export function TrackerSearch(connectionID: string, $in: trackerapp$0.SearchRequest): $CancellablePromise<trackerapp$0.SearchPageView> {
     return $Call.ByID(1584024747, connectionID, $in).then(($result: any) => {
-        return $$createType305($result);
+        return $$createType308($result);
     });
 }
 
@@ -7461,7 +7484,7 @@ export function TrackerSearch(connectionID: string, $in: trackerapp$0.SearchRequ
  */
 export function TrackerSectionRows(subscriptionID: string, section: trackerapp$0.Section, after: trackerapp$0.SectionCursor | null): $CancellablePromise<trackerapp$0.SectionPage> {
     return $Call.ByID(4150293291, subscriptionID, section, after).then(($result: any) => {
-        return $$createType306($result);
+        return $$createType309($result);
     });
 }
 
@@ -7472,7 +7495,7 @@ export function TrackerSectionRows(subscriptionID: string, section: trackerapp$0
  */
 export function TrackerSprintChoices(connectionID: string, issue: string): $CancellablePromise<trackerapp$0.SprintChoiceView[]> {
     return $Call.ByID(3363724501, connectionID, issue).then(($result: any) => {
-        return $$createType308($result);
+        return $$createType311($result);
     });
 }
 
@@ -7483,7 +7506,7 @@ export function TrackerSprintChoices(connectionID: string, issue: string): $Canc
  */
 export function TrackerTicket(subscriptionID: string): $CancellablePromise<trackerapp$0.TicketView> {
     return $Call.ByID(105684651, subscriptionID).then(($result: any) => {
-        return $$createType309($result);
+        return $$createType312($result);
     });
 }
 
@@ -7495,7 +7518,7 @@ export function TrackerTicket(subscriptionID: string): $CancellablePromise<track
  */
 export function TrackerWorklogs(connectionID: string, author: string, $from: string, to: string): $CancellablePromise<trackerapp$0.WorklogDays> {
     return $Call.ByID(1862710581, connectionID, author, $from, to).then(($result: any) => {
-        return $$createType242($result);
+        return $$createType245($result);
     });
 }
 
@@ -7507,7 +7530,7 @@ export function TrackerWorklogs(connectionID: string, author: string, $from: str
  */
 export function TriggerMcpAuth(threadID: string, name: string): $CancellablePromise<app$0.MCPAuthInitResult> {
     return $Call.ByID(1291217507, threadID, name).then(($result: any) => {
-        return $$createType310($result);
+        return $$createType313($result);
     });
 }
 
@@ -7519,7 +7542,7 @@ export function TriggerMcpAuth(threadID: string, name: string): $CancellableProm
  */
 export function TriggerWorkspaceMcpAuth(providerName: string, workspacePath: string, serverName: string): $CancellablePromise<app$0.MCPAuthInitResult> {
     return $Call.ByID(417766274, providerName, workspacePath, serverName).then(($result: any) => {
-        return $$createType310($result);
+        return $$createType313($result);
     });
 }
 
@@ -7658,7 +7681,7 @@ export function UpdateKeybindings(bindings: keybindings$0.Keybinding[]): $Cancel
  */
 export function UpdateNewThreadDefaults(update: app$0.NewThreadDefaultsUpdate): $CancellablePromise<app$0.ThreadDefaults> {
     return $Call.ByID(595194384, update).then(($result: any) => {
-        return $$createType114($result);
+        return $$createType116($result);
     });
 }
 
@@ -7768,7 +7791,7 @@ export function UpdateSettings(patch: { [_ in string]?: any }): $CancellableProm
  */
 export function UpdateThreadBranch(workspacePath: string, branch: string): $CancellablePromise<store$0.Thread[]> {
     return $Call.ByID(2929723500, workspacePath, branch).then(($result: any) => {
-        return $$createType156($result);
+        return $$createType159($result);
     });
 }
 
@@ -7881,7 +7904,7 @@ export function VerifyBrowserUnlock(ceremonyID: string, response: json$0.RawMess
  */
 export function VerifyEditDiffs(threadID: string, req: app$0.VerifyEditDiffsRequest): $CancellablePromise<app$0.VerifyEditDiffsResult> {
     return $Call.ByID(3907724148, threadID, req).then(($result: any) => {
-        return $$createType311($result);
+        return $$createType314($result);
     });
 }
 
@@ -7946,7 +7969,7 @@ export function WakeThreadWakeNow(threadID: string, kind: string, id: string): $
  */
 export function WatchBackgroundTaskOutput(threadID: string, launchItemID: string): $CancellablePromise<tasktail$0.Snapshot> {
     return $Call.ByID(2263729048, threadID, launchItemID).then(($result: any) => {
-        return $$createType312($result);
+        return $$createType315($result);
     });
 }
 
@@ -7974,7 +7997,7 @@ export function WorkflowAnswerQuestion(itemID: string, answer: string): $Cancell
  */
 export function WorkflowBindThread(itemID: string, threadID: string): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(1931806823, itemID, threadID).then(($result: any) => {
-        return $$createType313($result);
+        return $$createType316($result);
     });
 }
 
@@ -7996,7 +8019,7 @@ export function WorkflowCompleteTakeover(itemID: string): $CancellablePromise<vo
  */
 export function WorkflowCreateItemPR(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(1792283305, itemID).then(($result: any) => {
-        return $$createType314($result);
+        return $$createType317($result);
     });
 }
 
@@ -8006,7 +8029,7 @@ export function WorkflowCreateItemPR(itemID: string): $CancellablePromise<app$0.
  */
 export function WorkflowDiscardItem(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(2163033761, itemID).then(($result: any) => {
-        return $$createType314($result);
+        return $$createType317($result);
     });
 }
 
@@ -8019,7 +8042,7 @@ export function WorkflowDiscardItem(itemID: string): $CancellablePromise<app$0.W
  */
 export function WorkflowDiscardPreview(itemID: string): $CancellablePromise<app$0.WorkflowDiscardPreview> {
     return $Call.ByID(2659721862, itemID).then(($result: any) => {
-        return $$createType315($result);
+        return $$createType318($result);
     });
 }
 
@@ -8050,7 +8073,7 @@ export function WorkflowDropUnit(itemID: string, unitID: string, note: string): 
  */
 export function WorkflowFetchPRReviewComments(itemID: string): $CancellablePromise<app$0.WorkflowPRReviewComments> {
     return $Call.ByID(819019128, itemID).then(($result: any) => {
-        return $$createType316($result);
+        return $$createType319($result);
     });
 }
 
@@ -8060,13 +8083,13 @@ export function WorkflowFetchPRReviewComments(itemID: string): $CancellablePromi
  */
 export function WorkflowGetEngineState(): $CancellablePromise<engine$0.EngineState> {
     return $Call.ByID(2130001947).then(($result: any) => {
-        return $$createType317($result);
+        return $$createType320($result);
     });
 }
 
 export function WorkflowGetItem(itemID: string): $CancellablePromise<app$0.WorkflowItemDetailView> {
     return $Call.ByID(70120675, itemID).then(($result: any) => {
-        return $$createType318($result);
+        return $$createType321($result);
     });
 }
 
@@ -8083,7 +8106,7 @@ export function WorkflowGetItem(itemID: string): $CancellablePromise<app$0.Workf
  */
 export function WorkflowGetRunMap(itemID: string): $CancellablePromise<app$0.WorkflowRunMapView> {
     return $Call.ByID(4156752389, itemID).then(($result: any) => {
-        return $$createType319($result);
+        return $$createType322($result);
     });
 }
 
@@ -8093,7 +8116,7 @@ export function WorkflowGetRunMap(itemID: string): $CancellablePromise<app$0.Wor
  */
 export function WorkflowListDefinitions(projectID: string): $CancellablePromise<app$0.WorkflowDefinitionCatalog> {
     return $Call.ByID(2064216126, projectID).then(($result: any) => {
-        return $$createType320($result);
+        return $$createType323($result);
     });
 }
 
@@ -8116,13 +8139,13 @@ export function WorkflowListDefinitions(projectID: string): $CancellablePromise<
  */
 export function WorkflowListItemCosts(projectID: string): $CancellablePromise<{ [_ in string]?: number }> {
     return $Call.ByID(1544440599, projectID).then(($result: any) => {
-        return $$createType321($result);
+        return $$createType324($result);
     });
 }
 
 export function WorkflowListItems(projectID: string): $CancellablePromise<store$0.WorkItem[]> {
     return $Call.ByID(3037887964, projectID).then(($result: any) => {
-        return $$createType322($result);
+        return $$createType325($result);
     });
 }
 
@@ -8133,7 +8156,7 @@ export function WorkflowListItems(projectID: string): $CancellablePromise<store$
  */
 export function WorkflowListUnresolvedItems(projectID: string): $CancellablePromise<store$0.WorkItem[]> {
     return $Call.ByID(3613211765, projectID).then(($result: any) => {
-        return $$createType322($result);
+        return $$createType325($result);
     });
 }
 
@@ -8143,7 +8166,7 @@ export function WorkflowListUnresolvedItems(projectID: string): $CancellableProm
  */
 export function WorkflowMergeItem(itemID: string): $CancellablePromise<app$0.WorkflowDispositionReceipt> {
     return $Call.ByID(3006532931, itemID).then(($result: any) => {
-        return $$createType314($result);
+        return $$createType317($result);
     });
 }
 
@@ -8296,7 +8319,7 @@ export function WorkflowSetGlobalPause(paused: boolean): $CancellablePromise<voi
  */
 export function WorkflowStartRun(projectID: string, workflowID: string, workflowScope: string, goal: string, seeds: json$0.RawMessage, budget: profile$0.Budget | null, baseBranch: string, stepMode: boolean): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(1009082601, projectID, workflowID, workflowScope, goal, seeds, budget, baseBranch, stepMode).then(($result: any) => {
-        return $$createType313($result);
+        return $$createType316($result);
     });
 }
 
@@ -8318,7 +8341,7 @@ export function WorkflowTakeOverUnit(itemID: string, unitID: string): $Cancellab
  */
 export function WorkflowUnbindThread(itemID: string): $CancellablePromise<store$0.WorkItem> {
     return $Call.ByID(2006703348, itemID).then(($result: any) => {
-        return $$createType313($result);
+        return $$createType316($result);
     });
 }
 
@@ -8437,234 +8460,237 @@ const $$createType88 = app$0.PayloadContent.createFrom;
 const $$createType89 = app$0.PatchSpanSeed.createFrom;
 const $$createType90 = $Create.Array($$createType89);
 const $$createType91 = app$0.PayloadPreview.createFrom;
-const $$createType92 = app$0.WorktreeSetupConfig.createFrom;
-const $$createType93 = provider$0.ProviderStatus.createFrom;
-const $$createType94 = $Create.Array($$createType93);
-const $$createType95 = providerupdate$0.Notes.createFrom;
-const $$createType96 = app$0.PushSenderStatus.createFrom;
-const $$createType97 = flushqueue$0.QueuedItem.createFrom;
-const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = provider$0.RateLimitsSnapshot.createFrom;
+const $$createType92 = app$0.NewThreadDefaultsChangedEvent.createFrom;
+const $$createType93 = $Create.Nullable($$createType92);
+const $$createType94 = app$0.WorktreeSetupConfig.createFrom;
+const $$createType95 = provider$0.ProviderStatus.createFrom;
+const $$createType96 = $Create.Array($$createType95);
+const $$createType97 = providerupdate$0.Notes.createFrom;
+const $$createType98 = app$0.PushSenderStatus.createFrom;
+const $$createType99 = flushqueue$0.QueuedItem.createFrom;
 const $$createType100 = $Create.Array($$createType99);
-const $$createType101 = app$0.ReviewDiffFileSizes.createFrom;
+const $$createType101 = provider$0.RateLimitsSnapshot.createFrom;
 const $$createType102 = $Create.Array($$createType101);
-const $$createType103 = sshsetup$0.Status.createFrom;
-const $$createType104 = app$0.ServiceUpdateStatus.createFrom;
-const $$createType105 = soundlib$0.Files.createFrom;
-const $$createType106 = spinner$0.Files.createFrom;
-const $$createType107 = store$0.StandingAgent.createFrom;
-const $$createType108 = $Create.Nullable($$createType107);
-const $$createType109 = app$0.TerminalReplay.createFrom;
-const $$createType110 = theme$0.Files.createFrom;
-const $$createType111 = app$0.ThreadAgentRowRead.createFrom;
-const $$createType112 = $Create.Array($$createType111);
-const $$createType113 = app$0.ThreadContextUsage.createFrom;
-const $$createType114 = app$0.ThreadDefaults.createFrom;
-const $$createType115 = store$0.Item.createFrom;
-const $$createType116 = app$0.ItemProjectionSource.createFrom;
-const $$createType117 = app$0.ThreadLiveState.createFrom;
-const $$createType118 = app$0.ThreadRequestState.createFrom;
-const $$createType119 = $Create.Array($$createType118);
-const $$createType120 = app$0.ShellCommandRun.createFrom;
+const $$createType103 = app$0.ReviewDiffFileSizes.createFrom;
+const $$createType104 = $Create.Array($$createType103);
+const $$createType105 = sshsetup$0.Status.createFrom;
+const $$createType106 = app$0.ServiceUpdateStatus.createFrom;
+const $$createType107 = soundlib$0.Files.createFrom;
+const $$createType108 = spinner$0.Files.createFrom;
+const $$createType109 = store$0.StandingAgent.createFrom;
+const $$createType110 = $Create.Nullable($$createType109);
+const $$createType111 = app$0.TerminalReplay.createFrom;
+const $$createType112 = theme$0.Files.createFrom;
+const $$createType113 = app$0.ThreadAgentRowRead.createFrom;
+const $$createType114 = $Create.Array($$createType113);
+const $$createType115 = app$0.ThreadContextUsage.createFrom;
+const $$createType116 = app$0.ThreadDefaults.createFrom;
+const $$createType117 = store$0.Item.createFrom;
+const $$createType118 = app$0.ItemProjectionSource.createFrom;
+const $$createType119 = app$0.ThreadLiveState.createFrom;
+const $$createType120 = app$0.ThreadRequestState.createFrom;
 const $$createType121 = $Create.Array($$createType120);
-const $$createType122 = $Create.Array($$createType15);
-const $$createType123 = store$0.TurnPreview.createFrom;
-const $$createType124 = app$0.UnsavedThreadRowsEvent.createFrom;
-const $$createType125 = store$0.UserMessageHistoryEntry.createFrom;
-const $$createType126 = $Create.Array($$createType125);
-const $$createType127 = store$0.UserMessageTick.createFrom;
+const $$createType122 = app$0.ShellCommandRun.createFrom;
+const $$createType123 = $Create.Array($$createType122);
+const $$createType124 = $Create.Array($$createType15);
+const $$createType125 = store$0.TurnPreview.createFrom;
+const $$createType126 = app$0.UnsavedThreadRowsEvent.createFrom;
+const $$createType127 = store$0.UserMessageHistoryEntry.createFrom;
 const $$createType128 = $Create.Array($$createType127);
-const $$createType129 = app$0.ThreadWakeDetail.createFrom;
-const $$createType130 = app$0.ThreadWorkerSummary.createFrom;
-const $$createType131 = app$0.WorktreeSetupRunState.createFrom;
-const $$createType132 = app$0.TicketWork.createFrom;
-const $$createType133 = $Create.Map($Create.Any, $Create.Any);
-const $$createType134 = store$0.UsageBucket.createFrom;
-const $$createType135 = $Create.Array($$createType134);
-const $$createType136 = app$0.WorkspaceActivity.createFrom;
-const $$createType137 = app$0.GitWorkspaceState.createFrom;
-const $$createType138 = git$0.GitActionResult.createFrom;
-const $$createType139 = app$0.BranchPruneCandidates.createFrom;
-const $$createType140 = git$0.GitBranch.createFrom;
-const $$createType141 = $Create.Array($$createType140);
-const $$createType142 = git$0.GitTag.createFrom;
-const $$createType143 = $Create.Array($$createType142);
-const $$createType144 = app$0.WorktreeListItem.createFrom;
-const $$createType145 = $Create.Array($$createType144);
-const $$createType146 = app$0.BranchPruneResult.createFrom;
-const $$createType147 = app$0.GitStatusSubscriptionResult.createFrom;
-const $$createType148 = app$0.WorktreeStatus.createFrom;
-const $$createType149 = $Create.Array($Create.Any);
-const $$createType150 = highlightapp$0.Result.createFrom;
-const $$createType151 = app$0.ImportRunHandle.createFrom;
-const $$createType152 = app$0.ImportUpdateResult.createFrom;
-const $$createType153 = projectapp$0.FolderIdentity.createFrom;
-const $$createType154 = app$0.PairingInvite.createFrom;
-const $$createType155 = store$0.ActivityRunMembers.createFrom;
-const $$createType156 = $Create.Array($$createType12);
-const $$createType157 = store$0.PastThreadsPage.createFrom;
-const $$createType158 = store$0.AsyncQuestion.createFrom;
-const $$createType159 = $Create.Array($$createType158);
-const $$createType160 = store$0.Attachment.createFrom;
-const $$createType161 = $Create.Array($$createType160);
-const $$createType162 = app$0.EditorInfo.createFrom;
-const $$createType163 = $Create.Array($$createType162);
-const $$createType164 = attachedbackends$0.Attached.createFrom;
-const $$createType165 = $Create.Array($$createType164);
-const $$createType166 = gitdiff$0.CommitList.createFrom;
-const $$createType167 = store$0.ChatBarFavorite.createFrom;
+const $$createType129 = store$0.UserMessageTick.createFrom;
+const $$createType130 = $Create.Array($$createType129);
+const $$createType131 = app$0.ThreadWakeDetail.createFrom;
+const $$createType132 = app$0.ThreadWorkerSummary.createFrom;
+const $$createType133 = app$0.WorktreeSetupRunState.createFrom;
+const $$createType134 = app$0.TicketWork.createFrom;
+const $$createType135 = $Create.Map($Create.Any, $Create.Any);
+const $$createType136 = appupdate$0.UpdaterStatus.createFrom;
+const $$createType137 = store$0.UsageBucket.createFrom;
+const $$createType138 = $Create.Array($$createType137);
+const $$createType139 = app$0.WorkspaceActivity.createFrom;
+const $$createType140 = app$0.GitWorkspaceState.createFrom;
+const $$createType141 = git$0.GitActionResult.createFrom;
+const $$createType142 = app$0.BranchPruneCandidates.createFrom;
+const $$createType143 = git$0.GitBranch.createFrom;
+const $$createType144 = $Create.Array($$createType143);
+const $$createType145 = git$0.GitTag.createFrom;
+const $$createType146 = $Create.Array($$createType145);
+const $$createType147 = app$0.WorktreeListItem.createFrom;
+const $$createType148 = $Create.Array($$createType147);
+const $$createType149 = app$0.BranchPruneResult.createFrom;
+const $$createType150 = app$0.GitStatusSubscriptionResult.createFrom;
+const $$createType151 = app$0.WorktreeStatus.createFrom;
+const $$createType152 = $Create.Array($Create.Any);
+const $$createType153 = highlightapp$0.Result.createFrom;
+const $$createType154 = app$0.ImportRunHandle.createFrom;
+const $$createType155 = app$0.ImportUpdateResult.createFrom;
+const $$createType156 = projectapp$0.FolderIdentity.createFrom;
+const $$createType157 = app$0.PairingInvite.createFrom;
+const $$createType158 = store$0.ActivityRunMembers.createFrom;
+const $$createType159 = $Create.Array($$createType12);
+const $$createType160 = store$0.PastThreadsPage.createFrom;
+const $$createType161 = store$0.AsyncQuestion.createFrom;
+const $$createType162 = $Create.Array($$createType161);
+const $$createType163 = store$0.Attachment.createFrom;
+const $$createType164 = $Create.Array($$createType163);
+const $$createType165 = app$0.EditorInfo.createFrom;
+const $$createType166 = $Create.Array($$createType165);
+const $$createType167 = attachedbackends$0.Attached.createFrom;
 const $$createType168 = $Create.Array($$createType167);
-const $$createType169 = app$0.CommitFiles.createFrom;
-const $$createType170 = $Create.Array($$createType30);
-const $$createType171 = app$0.ForgeProject.createFrom;
-const $$createType172 = $Create.Array($$createType171);
-const $$createType173 = app$0.ImportScanResult.createFrom;
-const $$createType174 = store$0.PagedItems.createFrom;
-const $$createType175 = $Create.Array($$createType115);
-const $$createType176 = owndevices$0.List.createFrom;
-const $$createType177 = git$0.ReviewThread.createFrom;
-const $$createType178 = $Create.Array($$createType177);
-const $$createType179 = $Create.Array($$createType46);
-const $$createType180 = provider$0.PendingInteractiveRequests.createFrom;
-const $$createType181 = app$0.PipelineListResult.createFrom;
-const $$createType182 = store$0.ProjectWithCounts.createFrom;
-const $$createType183 = $Create.Array($$createType182);
-const $$createType184 = $Create.Array($$createType32);
-const $$createType185 = app$0.ManagedProviderAccount.createFrom;
+const $$createType169 = gitdiff$0.CommitList.createFrom;
+const $$createType170 = store$0.ChatBarFavorite.createFrom;
+const $$createType171 = $Create.Array($$createType170);
+const $$createType172 = app$0.CommitFiles.createFrom;
+const $$createType173 = $Create.Array($$createType30);
+const $$createType174 = app$0.ForgeProject.createFrom;
+const $$createType175 = $Create.Array($$createType174);
+const $$createType176 = app$0.ImportScanResult.createFrom;
+const $$createType177 = store$0.PagedItems.createFrom;
+const $$createType178 = $Create.Array($$createType117);
+const $$createType179 = owndevices$0.List.createFrom;
+const $$createType180 = git$0.ReviewThread.createFrom;
+const $$createType181 = $Create.Array($$createType180);
+const $$createType182 = $Create.Array($$createType46);
+const $$createType183 = provider$0.PendingInteractiveRequests.createFrom;
+const $$createType184 = app$0.PipelineListResult.createFrom;
+const $$createType185 = store$0.ProjectWithCounts.createFrom;
 const $$createType186 = $Create.Array($$createType185);
-const $$createType187 = gitdiff$0.Commit.createFrom;
-const $$createType188 = $Create.Array($$createType187);
-const $$createType189 = store$0.Turn.createFrom;
-const $$createType190 = $Create.Array($$createType189);
-const $$createType191 = appupdate$0.ReleaseSummary.createFrom;
-const $$createType192 = $Create.Array($$createType191);
-const $$createType193 = app$0.StandingAgentWakes.createFrom;
-const $$createType194 = $Create.Array($$createType193);
-const $$createType195 = terminal$0.SessionSummary.createFrom;
-const $$createType196 = $Create.Array($$createType195);
-const $$createType197 = app$0.ThreadAgentRows.createFrom;
-const $$createType198 = app$0.EditDiffList.createFrom;
-const $$createType199 = $Create.Array($$createType33);
-const $$createType200 = app$0.ThreadLiveActivity.createFrom;
-const $$createType201 = $Create.Array($$createType200);
-const $$createType202 = app$0.ThreadMCPServer.createFrom;
-const $$createType203 = $Create.Array($$createType202);
-const $$createType204 = app$0.PastAgentRows.createFrom;
-const $$createType205 = app$0.ThreadRecurringJob.createFrom;
+const $$createType187 = $Create.Array($$createType32);
+const $$createType188 = app$0.ManagedProviderAccount.createFrom;
+const $$createType189 = $Create.Array($$createType188);
+const $$createType190 = gitdiff$0.Commit.createFrom;
+const $$createType191 = $Create.Array($$createType190);
+const $$createType192 = store$0.Turn.createFrom;
+const $$createType193 = $Create.Array($$createType192);
+const $$createType194 = appupdate$0.ReleaseSummary.createFrom;
+const $$createType195 = $Create.Array($$createType194);
+const $$createType196 = app$0.StandingAgentWakes.createFrom;
+const $$createType197 = $Create.Array($$createType196);
+const $$createType198 = terminal$0.SessionSummary.createFrom;
+const $$createType199 = $Create.Array($$createType198);
+const $$createType200 = app$0.ThreadAgentRows.createFrom;
+const $$createType201 = app$0.EditDiffList.createFrom;
+const $$createType202 = $Create.Array($$createType33);
+const $$createType203 = app$0.ThreadLiveActivity.createFrom;
+const $$createType204 = $Create.Array($$createType203);
+const $$createType205 = app$0.ThreadMCPServer.createFrom;
 const $$createType206 = $Create.Array($$createType205);
-const $$createType207 = app$0.RemoteJobRecord.createFrom;
-const $$createType208 = $Create.Array($$createType207);
-const $$createType209 = app$0.ThreadWakes.createFrom;
-const $$createType210 = app$0.ThreadWorkerSummaryPage.createFrom;
-const $$createType211 = app$0.PRThread.createFrom;
-const $$createType212 = $Create.Array($$createType211);
-const $$createType213 = app$0.FlushSettlement.createFrom;
-const $$createType214 = wsllauncher$0.Distro.createFrom;
+const $$createType207 = app$0.PastAgentRows.createFrom;
+const $$createType208 = app$0.ThreadRecurringJob.createFrom;
+const $$createType209 = $Create.Array($$createType208);
+const $$createType210 = app$0.RemoteJobRecord.createFrom;
+const $$createType211 = $Create.Array($$createType210);
+const $$createType212 = app$0.ThreadWakes.createFrom;
+const $$createType213 = app$0.ThreadWorkerSummaryPage.createFrom;
+const $$createType214 = app$0.PRThread.createFrom;
 const $$createType215 = $Create.Array($$createType214);
-const $$createType216 = app$0.ReviewDiffOpened.createFrom;
-const $$createType217 = app$0.ComputerPairingWindow.createFrom;
-const $$createType218 = app$0.OpenPRThreadResult.createFrom;
-const $$createType219 = app$0.TerminalHandle.createFrom;
-const $$createType220 = mdsuggest$0.Block.createFrom;
-const $$createType221 = $Create.Array($$createType220);
-const $$createType222 = trackerapp$0.PostTimeView.createFrom;
-const $$createType223 = app$0.ProjectDeletionPreview.createFrom;
-const $$createType224 = trackerapp$0.BoardChoice.createFrom;
-const $$createType225 = $Create.Array($$createType224);
-const $$createType226 = trackerapp$0.BoardPace.createFrom;
-const $$createType227 = $Create.Array($$createType226);
-const $$createType228 = trackerapp$0.SetupView.createFrom;
-const $$createType229 = trackerapp$0.PinField.createFrom;
+const $$createType216 = app$0.FlushSettlement.createFrom;
+const $$createType217 = wsllauncher$0.Distro.createFrom;
+const $$createType218 = $Create.Array($$createType217);
+const $$createType219 = app$0.ReviewDiffOpened.createFrom;
+const $$createType220 = app$0.ComputerPairingWindow.createFrom;
+const $$createType221 = app$0.OpenPRThreadResult.createFrom;
+const $$createType222 = app$0.TerminalHandle.createFrom;
+const $$createType223 = mdsuggest$0.Block.createFrom;
+const $$createType224 = $Create.Array($$createType223);
+const $$createType225 = trackerapp$0.PostTimeView.createFrom;
+const $$createType226 = app$0.ProjectDeletionPreview.createFrom;
+const $$createType227 = trackerapp$0.BoardChoice.createFrom;
+const $$createType228 = $Create.Array($$createType227);
+const $$createType229 = trackerapp$0.BoardPace.createFrom;
 const $$createType230 = $Create.Array($$createType229);
-const $$createType231 = trackerapp$0.ProjectStatuses.createFrom;
-const $$createType232 = trackerapp$0.SupportView.createFrom;
-const $$createType233 = app$0.ProviderTerminalHandle.createFrom;
-const $$createType234 = app$0.ReadAloudSourceStatus.createFrom;
-const $$createType235 = app$0.PipelineStages.createFrom;
-const $$createType236 = $Create.Map($Create.Any, $$createType235);
-const $$createType237 = app$0.ReviewDiffChunk.createFrom;
-const $$createType238 = app$0.ShellOutputPage.createFrom;
-const $$createType239 = remotejobs$0.LogChunk.createFrom;
-const $$createType240 = provider$0.AccountInfo.createFrom;
-const $$createType241 = $Create.Array($$createType77);
-const $$createType242 = trackerapp$0.WorklogDays.createFrom;
-const $$createType243 = app$0.RegisteredQueueItem.createFrom;
-const $$createType244 = app$0.RemoteArtifactChunk.createFrom;
-const $$createType245 = app$0.RemoteCommandEnvironment.createFrom;
-const $$createType246 = app$0.RemoteCommandProject.createFrom;
-const $$createType247 = $Create.Array($$createType246);
-const $$createType248 = remotejobs$0.LogSearch.createFrom;
-const $$createType249 = app$0.WorktreeRemoval.createFrom;
-const $$createType250 = $Create.Array($$createType43);
-const $$createType251 = git$0.ForgeFacts.createFrom;
-const $$createType252 = app$0.RevertAndResendResult.createFrom;
-const $$createType253 = app$0.DeviceRevocationResult.createFrom;
-const $$createType254 = app$0.CIActionResult.createFrom;
-const $$createType255 = app$0.BackgroundKillAgent.createFrom;
-const $$createType256 = $Create.Array($$createType255);
-const $$createType257 = app$0.CIArtifactsSaved.createFrom;
-const $$createType258 = cilog$0.Search.createFrom;
-const $$createType259 = git$0.PRCandidates.createFrom;
-const $$createType260 = store$0.ThreadFindAnswer.createFrom;
-const $$createType261 = store$0.ThreadMessageHit.createFrom;
-const $$createType262 = $Create.Array($$createType261);
-const $$createType263 = app$0.WorkspaceFileSearchResult.createFrom;
-const $$createType264 = app$0.PRCILogFollowResult.createFrom;
-const $$createType265 = trackerapp$0.SetupSave.createFrom;
-const $$createType266 = trackerapp$0.ForgeAccountsView.createFrom;
-const $$createType267 = app$0.BackgroundTaskStop.createFrom;
-const $$createType268 = $Create.Array($$createType267);
-const $$createType269 = app$0.ThreadAgentStop.createFrom;
-const $$createType270 = $Create.Array($$createType269);
-const $$createType271 = app$0.SubmitPRReviewResult.createFrom;
-const $$createType272 = app$0.PRListSubscriptionResult.createFrom;
-const $$createType273 = app$0.PRUpdateSubscriptionResult.createFrom;
-const $$createType274 = app$0.PipelineSubscriptionResult.createFrom;
-const $$createType275 = trackerapp$0.BoardSubscription.createFrom;
-const $$createType276 = trackerapp$0.TicketSubscription.createFrom;
-const $$createType277 = app$0.SyncThreadWindowResponse.createFrom;
-const $$createType278 = app$0.OwnerChanges.createFrom;
-const $$createType279 = app$0.OwnerRecoveryPage.createFrom;
-const $$createType280 = app$0.ThreadPeerReply.createFrom;
-const $$createType281 = app$0.ThreadPeerPollReply.createFrom;
-const $$createType282 = threadtools$0.Resolution.createFrom;
-const $$createType283 = trackerapp$0.UserListView.createFrom;
-const $$createType284 = trackerapp$0.BoardView.createFrom;
-const $$createType285 = trackerapp$0.BoardPatch.createFrom;
-const $$createType286 = trackerapp$0.ProjectView.createFrom;
-const $$createType287 = $Create.Array($$createType286);
-const $$createType288 = trackerapp$0.BoardInfoView.createFrom;
-const $$createType289 = $Create.Array($$createType288);
-const $$createType290 = trackerapp$0.ChoiceListView.createFrom;
-const $$createType291 = trackerapp$0.CommentPageView.createFrom;
-const $$createType292 = $Create.Array($$createType2);
-const $$createType293 = trackerapp$0.FieldView.createFrom;
-const $$createType294 = $Create.Array($$createType293);
-const $$createType295 = trackerdash$0.DrillAnswer.createFrom;
-const $$createType296 = app$0.TrackerDashboardsView.createFrom;
-const $$createType297 = trackerapp$0.IssueTypeView.createFrom;
-const $$createType298 = $Create.Array($$createType297);
-const $$createType299 = trackerapp$0.LinkTypeView.createFrom;
-const $$createType300 = $Create.Array($$createType299);
-const $$createType301 = trackerapp$0.LookupView.createFrom;
-const $$createType302 = trackerapp$0.MoveView.createFrom;
+const $$createType231 = trackerapp$0.SetupView.createFrom;
+const $$createType232 = trackerapp$0.PinField.createFrom;
+const $$createType233 = $Create.Array($$createType232);
+const $$createType234 = trackerapp$0.ProjectStatuses.createFrom;
+const $$createType235 = trackerapp$0.SupportView.createFrom;
+const $$createType236 = app$0.ProviderTerminalHandle.createFrom;
+const $$createType237 = app$0.ReadAloudSourceStatus.createFrom;
+const $$createType238 = app$0.PipelineStages.createFrom;
+const $$createType239 = $Create.Map($Create.Any, $$createType238);
+const $$createType240 = app$0.ReviewDiffChunk.createFrom;
+const $$createType241 = app$0.ShellOutputPage.createFrom;
+const $$createType242 = remotejobs$0.LogChunk.createFrom;
+const $$createType243 = provider$0.AccountInfo.createFrom;
+const $$createType244 = $Create.Array($$createType77);
+const $$createType245 = trackerapp$0.WorklogDays.createFrom;
+const $$createType246 = app$0.RegisteredQueueItem.createFrom;
+const $$createType247 = app$0.RemoteArtifactChunk.createFrom;
+const $$createType248 = app$0.RemoteCommandEnvironment.createFrom;
+const $$createType249 = app$0.RemoteCommandProject.createFrom;
+const $$createType250 = $Create.Array($$createType249);
+const $$createType251 = remotejobs$0.LogSearch.createFrom;
+const $$createType252 = app$0.WorktreeRemoval.createFrom;
+const $$createType253 = $Create.Array($$createType43);
+const $$createType254 = git$0.ForgeFacts.createFrom;
+const $$createType255 = app$0.RevertAndResendResult.createFrom;
+const $$createType256 = app$0.DeviceRevocationResult.createFrom;
+const $$createType257 = app$0.CIActionResult.createFrom;
+const $$createType258 = app$0.BackgroundKillAgent.createFrom;
+const $$createType259 = $Create.Array($$createType258);
+const $$createType260 = app$0.CIArtifactsSaved.createFrom;
+const $$createType261 = cilog$0.Search.createFrom;
+const $$createType262 = git$0.PRCandidates.createFrom;
+const $$createType263 = store$0.ThreadFindAnswer.createFrom;
+const $$createType264 = store$0.ThreadMessageHit.createFrom;
+const $$createType265 = $Create.Array($$createType264);
+const $$createType266 = app$0.WorkspaceFileSearchResult.createFrom;
+const $$createType267 = app$0.PRCILogFollowResult.createFrom;
+const $$createType268 = trackerapp$0.SetupSave.createFrom;
+const $$createType269 = trackerapp$0.ForgeAccountsView.createFrom;
+const $$createType270 = app$0.BackgroundTaskStop.createFrom;
+const $$createType271 = $Create.Array($$createType270);
+const $$createType272 = app$0.ThreadAgentStop.createFrom;
+const $$createType273 = $Create.Array($$createType272);
+const $$createType274 = app$0.SubmitPRReviewResult.createFrom;
+const $$createType275 = app$0.PRListSubscriptionResult.createFrom;
+const $$createType276 = app$0.PRUpdateSubscriptionResult.createFrom;
+const $$createType277 = app$0.PipelineSubscriptionResult.createFrom;
+const $$createType278 = trackerapp$0.BoardSubscription.createFrom;
+const $$createType279 = trackerapp$0.TicketSubscription.createFrom;
+const $$createType280 = app$0.SyncThreadWindowResponse.createFrom;
+const $$createType281 = app$0.OwnerChanges.createFrom;
+const $$createType282 = app$0.OwnerRecoveryPage.createFrom;
+const $$createType283 = app$0.ThreadPeerReply.createFrom;
+const $$createType284 = app$0.ThreadPeerPollReply.createFrom;
+const $$createType285 = threadtools$0.Resolution.createFrom;
+const $$createType286 = trackerapp$0.UserListView.createFrom;
+const $$createType287 = trackerapp$0.BoardView.createFrom;
+const $$createType288 = trackerapp$0.BoardPatch.createFrom;
+const $$createType289 = trackerapp$0.ProjectView.createFrom;
+const $$createType290 = $Create.Array($$createType289);
+const $$createType291 = trackerapp$0.BoardInfoView.createFrom;
+const $$createType292 = $Create.Array($$createType291);
+const $$createType293 = trackerapp$0.ChoiceListView.createFrom;
+const $$createType294 = trackerapp$0.CommentPageView.createFrom;
+const $$createType295 = $Create.Array($$createType2);
+const $$createType296 = trackerapp$0.FieldView.createFrom;
+const $$createType297 = $Create.Array($$createType296);
+const $$createType298 = trackerdash$0.DrillAnswer.createFrom;
+const $$createType299 = app$0.TrackerDashboardsView.createFrom;
+const $$createType300 = trackerapp$0.IssueTypeView.createFrom;
+const $$createType301 = $Create.Array($$createType300);
+const $$createType302 = trackerapp$0.LinkTypeView.createFrom;
 const $$createType303 = $Create.Array($$createType302);
-const $$createType304 = trackerapp$0.PokerSupport.createFrom;
-const $$createType305 = trackerapp$0.SearchPageView.createFrom;
-const $$createType306 = trackerapp$0.SectionPage.createFrom;
-const $$createType307 = trackerapp$0.SprintChoiceView.createFrom;
-const $$createType308 = $Create.Array($$createType307);
-const $$createType309 = trackerapp$0.TicketView.createFrom;
-const $$createType310 = app$0.MCPAuthInitResult.createFrom;
-const $$createType311 = app$0.VerifyEditDiffsResult.createFrom;
-const $$createType312 = tasktail$0.Snapshot.createFrom;
-const $$createType313 = store$0.WorkItem.createFrom;
-const $$createType314 = app$0.WorkflowDispositionReceipt.createFrom;
-const $$createType315 = app$0.WorkflowDiscardPreview.createFrom;
-const $$createType316 = app$0.WorkflowPRReviewComments.createFrom;
-const $$createType317 = engine$0.EngineState.createFrom;
-const $$createType318 = app$0.WorkflowItemDetailView.createFrom;
-const $$createType319 = app$0.WorkflowRunMapView.createFrom;
-const $$createType320 = app$0.WorkflowDefinitionCatalog.createFrom;
-const $$createType321 = $Create.Map($Create.Any, $Create.Any);
-const $$createType322 = $Create.Array($$createType313);
+const $$createType304 = trackerapp$0.LookupView.createFrom;
+const $$createType305 = trackerapp$0.MoveView.createFrom;
+const $$createType306 = $Create.Array($$createType305);
+const $$createType307 = trackerapp$0.PokerSupport.createFrom;
+const $$createType308 = trackerapp$0.SearchPageView.createFrom;
+const $$createType309 = trackerapp$0.SectionPage.createFrom;
+const $$createType310 = trackerapp$0.SprintChoiceView.createFrom;
+const $$createType311 = $Create.Array($$createType310);
+const $$createType312 = trackerapp$0.TicketView.createFrom;
+const $$createType313 = app$0.MCPAuthInitResult.createFrom;
+const $$createType314 = app$0.VerifyEditDiffsResult.createFrom;
+const $$createType315 = tasktail$0.Snapshot.createFrom;
+const $$createType316 = store$0.WorkItem.createFrom;
+const $$createType317 = app$0.WorkflowDispositionReceipt.createFrom;
+const $$createType318 = app$0.WorkflowDiscardPreview.createFrom;
+const $$createType319 = app$0.WorkflowPRReviewComments.createFrom;
+const $$createType320 = engine$0.EngineState.createFrom;
+const $$createType321 = app$0.WorkflowItemDetailView.createFrom;
+const $$createType322 = app$0.WorkflowRunMapView.createFrom;
+const $$createType323 = app$0.WorkflowDefinitionCatalog.createFrom;
+const $$createType324 = $Create.Map($Create.Any, $Create.Any);
+const $$createType325 = $Create.Array($$createType316);

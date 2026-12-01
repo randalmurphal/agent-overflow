@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/codexghost"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -69,13 +68,13 @@ func (a *Service) emitRetiredItems(retired []store.Item) {
 			for _, item := range retired {
 				if item.ThreadID == threadID {
 					item.Rev = store.UnstampedItemRev
-					a.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(item))
+					a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(item)))
 				}
 			}
 			continue
 		}
 		for _, row := range rows {
-			a.emit(eventchan.ProviderItemEvent, triage.NewItemStreamUpsert(row))
+			a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(row)))
 		}
 	}
 }

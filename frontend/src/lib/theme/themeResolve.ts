@@ -182,7 +182,7 @@ const SAFE_CSS_VAR = /^--[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
  * that can end a declaration, open a block, open a comment, escape, or close a
  * `<style>` element.
  */
-const SAFE_VALUE_CHARS = /^[-#()%,.\/+_ a-zA-Z0-9]+$/;
+const SAFE_VALUE_CHARS = /^[-#()%,./+_ a-zA-Z0-9]+$/;
 
 /**
  * Function names a theme value may never open. See the module header: the

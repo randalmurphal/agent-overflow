@@ -53,9 +53,9 @@ func TestRetireBackgroundRuntimePushesThePageRead(t *testing.T) {
 	svc := New(Deps{
 		Context: func() context.Context { return context.Background() },
 		Store:   st,
-		Emit: func(channel eventchan.Channel, data any) {
-			if evt, ok := data.(triage.ItemStreamEvent); ok && evt.Item != nil {
-				pushed = append(pushed, *evt.Item)
+		Emit: func(evt eventchan.Event) {
+			if itemEvt, ok := evt.Data().(triage.ItemStreamEvent); ok && itemEvt.Item != nil {
+				pushed = append(pushed, *itemEvt.Item)
 			}
 		},
 		Session: func(string) (LiveSession, bool) { return LiveSession{}, false },
@@ -142,9 +142,9 @@ func TestRecoverBackgroundRuntimeOnStartupPushesPastAFailedFlush(t *testing.T) {
 	svc := New(Deps{
 		Context: func() context.Context { return context.Background() },
 		Store:   st,
-		Emit: func(channel eventchan.Channel, data any) {
-			if evt, ok := data.(triage.ItemStreamEvent); ok && evt.Item != nil {
-				pushed = append(pushed, *evt.Item)
+		Emit: func(evt eventchan.Event) {
+			if itemEvt, ok := evt.Data().(triage.ItemStreamEvent); ok && itemEvt.Item != nil {
+				pushed = append(pushed, *itemEvt.Item)
 			}
 		},
 		Session: func(string) (LiveSession, bool) { return LiveSession{}, false },

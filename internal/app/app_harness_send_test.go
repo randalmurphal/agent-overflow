@@ -53,7 +53,7 @@ func TestHarnessSendsThePageDefaultSend(t *testing.T) {
 func TestHarnessSendAtRestOnly(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	bus := transport.NewEventBus(16)
 	app.SetEventBus(bus)
 	t.Cleanup(bus.Close)

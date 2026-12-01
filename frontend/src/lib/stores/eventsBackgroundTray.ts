@@ -20,5 +20,5 @@ export function onBackgroundTrayEvent(handler: BackgroundTrayHandler): () => voi
 
 export function applyBackgroundTrayEvent(evt: BackgroundTrayEvent | undefined): void {
   if (!evt || typeof evt.threadId !== 'string' || !evt.threadId) return;
-  for (const handler of [...subscribers]) handler(evt);
+  for (const handler of Array.from(subscribers)) handler(evt);
 }

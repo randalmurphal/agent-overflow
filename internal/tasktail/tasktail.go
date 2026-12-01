@@ -75,6 +75,9 @@ type Event struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// EventThreadID reports the event's thread id without reflection.
+func (e Event) EventThreadID() string { return e.ThreadID }
+
 // Snapshot answers Watch: the tail as it stands and the Seq the next
 // frame continues from. A watch on a task that already ended carries no
 // WatchID and Ended.

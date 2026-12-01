@@ -82,8 +82,8 @@ func TestIntegration_AppEmitReachesWSClient(t *testing.T) {
 	// Emit twice on the same channel via App.emit. The first payload
 	// MUST land as seq=1, the second as seq=2 — the bus owns the
 	// per-channel counter and must be the one assigning these.
-	app.emit("test:channel", map[string]any{"hello": "world"})
-	app.emit("test:channel", map[string]any{"hello": "again"})
+	app.emitRaw("test:channel", map[string]any{"hello": "world"})
+	app.emitRaw("test:channel", map[string]any{"hello": "again"})
 
 	readCtx, readCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer readCancel()

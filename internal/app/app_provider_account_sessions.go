@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -197,16 +196,16 @@ func (a *App) providerSessionAccount(threadID string) *ProviderSessionAccountEve
 
 func (a *App) emitProviderSessionAccount(threadID string) {
 	if event := a.providerSessionAccount(threadID); event != nil {
-		a.emit(eventchan.ProviderSessionAccount, *event)
+		a.emit(providerSessionAccountChannel.With(*event))
 	}
 }
 
 func (a *App) emitProviderSessionDisconnected(threadID, providerName string) {
 	a.providerBinaries.forgetStale(threadID)
 	a.withdrawPromptStaleForEndedSession(threadID)
-	a.emit(eventchan.ProviderSessionAccount, ProviderSessionAccountEvent{
+	a.emit(providerSessionAccountChannel.With(ProviderSessionAccountEvent{
 		ThreadID:  threadID,
 		Provider:  providerName,
 		Connected: false,
-	})
+	}))
 }

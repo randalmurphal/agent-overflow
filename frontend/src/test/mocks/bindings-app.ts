@@ -305,6 +305,7 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // supported (app_host.go Version, app_update_bindings.go CheckForUpdate).
   Version: async () => 'dev',
   CheckForUpdate: async () => ({ supported: false, available: false, currentVersion: 'dev' }),
+  GetUpdaterStatus: async () => ({ phase: '' }),
   // A computer no service manager supervises, read on each connection
   // (app_service_update.go serviceUpdateStatusLocked).
   GetServiceUpdateStatus: async () => ({ supervised: false, available: false, currentVersion: 'dev', phase: 'idle' }),
@@ -361,6 +362,7 @@ export const UnarchiveThread = dispatch('UnarchiveThread');
 export const CreateThread = dispatch('CreateThread');
 export const MoveDraftToThread = dispatch('MoveDraftToThread');
 export const BeginDraftProjectTransfer = dispatch('BeginDraftProjectTransfer');
+export const GetProjectNewThreadDefaults = dispatch('GetProjectNewThreadDefaults');
 export const GetThreadDefaults = dispatch('GetThreadDefaults');
 // StartTerminal is imported by stores/bindings.ts. The unit (happy-dom)
 // project resolves a missing named export leniently, so its absence went
@@ -1125,6 +1127,7 @@ export const GetQueueState = dispatch('GetQueueState');
 // drift again — `bindings-app.test.ts` beside this file fails on a missing
 // or vanished name in either direction.
 export const CheckForUpdate = dispatch('CheckForUpdate');
+export const GetUpdaterStatus = dispatch('GetUpdaterStatus');
 export const DownloadUpdate = dispatch('DownloadUpdate');
 export const RestartToUpdate = dispatch('RestartToUpdate');
 export const CancelRestartToUpdate = dispatch('CancelRestartToUpdate');

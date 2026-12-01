@@ -405,10 +405,10 @@ type fakeEmitter struct {
 	events []emittedEvent
 }
 
-func (f *fakeEmitter) Emit(name eventchan.Channel, payload any) {
+func (f *fakeEmitter) Emit(evt eventchan.Event) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, emittedEvent{name: string(name), payload: payload})
+	f.events = append(f.events, emittedEvent{name: evt.Name().String(), payload: evt.Data()})
 }
 
 func (f *fakeEmitter) stateEvents(itemID string) []StateEvent {

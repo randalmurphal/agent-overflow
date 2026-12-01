@@ -102,9 +102,9 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 			// The two taps of a.emit this test reads through, in its order:
 			// the Agents rows' record of a live worker is written by the
 			// second.
-			bus.tap = func(name eventchan.Channel, data any) {
-				app.tapWorkerPrompt(name, data)
-				app.tapThreadAgentRows(name, data)
+			bus.tap = func(evt eventchan.Event) {
+				app.tapWorkerPrompt(evt)
+				app.tapThreadAgentRows(evt)
 			}
 			bus.mu.Unlock()
 			// The rest passes are held back: the test ends the spawn's run itself.

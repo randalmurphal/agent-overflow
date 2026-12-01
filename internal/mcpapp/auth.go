@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/ctxutil"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/mcpstatus"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
@@ -251,6 +250,22 @@ var defaultClaudeMCPOAuthIntervals = func() []time.Duration {
 	return intervals
 }()
 
+// OAuthCompletedEvent announces the outcome of a provider MCP OAuth flow
+// (eventchan.MCPOAuthCompleted). TimedOut is a pointer so non-timeout thread
+// completions omit "timedOut" while workspace completions preserve explicit
+// false/true.
+type OAuthCompletedEvent struct {
+	ThreadID   string `json:"threadId"`
+	Provider   string `json:"provider"`
+	ServerName string `json:"serverName"`
+	Success    bool   `json:"success"`
+	TimedOut   *bool  `json:"timedOut,omitempty"`
+	Error      string `json:"error"`
+}
+
+// EventThreadID reports the event's thread id without reflection.
+func (e OAuthCompletedEvent) EventThreadID() string { return e.ThreadID }
+
 // DefaultClaudeMCPOAuthIntervals returns a copy of the production poll cadence.
 func DefaultClaudeMCPOAuthIntervals() []time.Duration {
 	return append([]time.Duration(nil), defaultClaudeMCPOAuthIntervals...)
@@ -322,13 +337,13 @@ func (a *Service) pollClaudeMCPAfterOAuth(
 			CheckedAt: time.Now(),
 		})
 		success := observation.status == mcpstatus.StatusConnected
-		a.emit(eventchan.MCPOAuthCompleted, map[string]any{
-			"threadId":   threadID,
-			"provider":   mcpProviderClaude,
-			"serverName": serverName,
-			"success":    success,
-			"error":      sanitizedErr,
-		})
+		a.emit(OAuthCompletedChannel.With(OAuthCompletedEvent{
+			ThreadID:   threadID,
+			Provider:   mcpProviderClaude,
+			ServerName: serverName,
+			Success:    success,
+			Error:      sanitizedErr,
+		}))
 		if !success {
 			msg := sanitizedErr
 			if msg == "" {
@@ -345,14 +360,15 @@ func (a *Service) pollClaudeMCPAfterOAuth(
 		return
 	}
 	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.ProviderClaude, Name: serverName})
-	a.emit(eventchan.MCPOAuthCompleted, map[string]any{
-		"threadId":   threadID,
-		"provider":   mcpProviderClaude,
-		"serverName": serverName,
-		"success":    false,
-		"timedOut":   true,
-		"error":      "sign-in not confirmed",
-	})
+	timedOut := true
+	a.emit(OAuthCompletedChannel.With(OAuthCompletedEvent{
+		ThreadID:   threadID,
+		Provider:   mcpProviderClaude,
+		ServerName: serverName,
+		Success:    false,
+		TimedOut:   &timedOut,
+		Error:      "sign-in not confirmed",
+	}))
 }
 
 // PollClaudeMCPAfterOAuth exposes the observation loop for integration tests
@@ -394,13 +410,13 @@ func (a *Service) PollClaudeMCPAfterOAuth(
 func (a *Service) HandleCodexMCPOAuthCompleted(threadID, serverName string, success bool, errMsg string) {
 	sanitizedErr := sanitizeMCPError(errMsg)
 	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.ProviderCodex, Name: serverName})
-	a.emit(eventchan.MCPOAuthCompleted, map[string]any{
-		"threadId":   threadID,
-		"provider":   mcpProviderCodex,
-		"serverName": serverName,
-		"success":    success,
-		"error":      sanitizedErr,
-	})
+	a.emit(OAuthCompletedChannel.With(OAuthCompletedEvent{
+		ThreadID:   threadID,
+		Provider:   mcpProviderCodex,
+		ServerName: serverName,
+		Success:    success,
+		Error:      sanitizedErr,
+	}))
 	if !success {
 		msg := sanitizedErr
 		if msg == "" {

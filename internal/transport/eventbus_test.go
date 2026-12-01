@@ -659,6 +659,13 @@ func TestEventBus_GapMarkerHasWireBytes(t *testing.T) {
 	if !frame.Gap || frame.Type != frameTypeEvent || frame.Channel != "ch1" {
 		t.Fatalf("gap WireBytes envelope unexpected: %+v", frame)
 	}
+	var raw map[string]any
+	if err := json.Unmarshal(gap.WireBytes, &raw); err != nil {
+		t.Fatalf("unmarshal replay gap marker: %v", err)
+	}
+	if _, hasData := raw["data"]; hasData {
+		t.Fatalf("standalone replay gap marker must omit data key, got %s", gap.WireBytes)
+	}
 }
 
 // TestEventBus_SubscribeMaintainsList pins the maintained-slice
@@ -1155,8 +1162,8 @@ func TestEventBus_DropOnOtherChannelFlushesStandaloneMarker(t *testing.T) {
 		t.Fatalf("expected marker + event, got %d", len(got))
 	}
 	marker, evt := got[0], got[1]
-	if !marker.Gap || marker.Channel != "test:chB" || marker.Seq != 1 || string(marker.Data) != "null" {
-		t.Fatalf("expected standalone chB gap marker first, got %+v", marker)
+	if !marker.Gap || marker.Channel != "test:chB" || marker.Seq != 1 || len(marker.Data) != 0 {
+		t.Fatalf("expected standalone chB gap marker with omitted Data first, got %+v", marker)
 	}
 	var frame ServerFrame
 	if err := json.Unmarshal(marker.WireBytes, &frame); err != nil {
@@ -1164,6 +1171,13 @@ func TestEventBus_DropOnOtherChannelFlushesStandaloneMarker(t *testing.T) {
 	}
 	if !frame.Gap || frame.Channel != "test:chB" {
 		t.Fatalf("marker envelope wrong: %+v", frame)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(marker.WireBytes, &raw); err != nil {
+		t.Fatalf("unmarshal flushed gap marker: %v", err)
+	}
+	if _, hasData := raw["data"]; hasData {
+		t.Fatalf("standalone flushed gap marker must omit data key, got %s", marker.WireBytes)
 	}
 	if evt.Gap || evt.Channel != "test:chA" || evt.Seq != 3 {
 		t.Fatalf("expected clean chA event after marker, got %+v", evt)
@@ -1235,6 +1249,71 @@ func TestEventBus_LatestOnlyDropIsNotAnnounced(t *testing.T) {
 	got := drainEvents(t, sub, 1, time.Second)
 	if len(got) != 1 || got[0].Gap || got[0].Channel != channel {
 		t.Fatalf("expected clean superseding frame, got %+v", got)
+	}
+	if pending := sub.takeDeferred(); pending != nil {
+		t.Fatalf("periodic system:stats drop must stay disposable, got pending=%+v", pending)
+	}
+}
+
+// TestEventBus_LatestOnlyStateDropCoalescesAndDeliversWithoutFurtherEmits verifies
+// that non-periodic RetentionLatestOnly channels (e.g. workflow:engine-state,
+// power:keepawake) coalesce their newest dropped frame on live buffer overflow
+// and deliver the real payload once the queue drains, even when no producer emits again.
+func TestEventBus_LatestOnlyStateDropCoalescesAndDeliversWithoutFurtherEmits(t *testing.T) {
+	bus := NewEventBus(10)
+	defer bus.Close()
+	bus.subBuf = 1
+	sub := bus.Subscribe()
+	defer sub.Close()
+
+	// Fill the subscriber queue with an unrelated channel.
+	if _, err := bus.Emit(eventchan.ProviderItemEvent, map[string]string{"id": "fill"}); err != nil {
+		t.Fatalf("emit filler: %v", err)
+	}
+	// Two toggles overflow the full queue; only the final toggle should survive.
+	if _, err := bus.Emit(eventchan.WorkflowEngineState, map[string]bool{"paused": true}); err != nil {
+		t.Fatalf("emit toggle 1: %v", err)
+	}
+	if _, err := bus.Emit(eventchan.WorkflowEngineState, map[string]bool{"paused": false}); err != nil {
+		t.Fatalf("emit toggle 2: %v", err)
+	}
+	if _, err := bus.Emit(eventchan.PowerKeepAwake, map[string]string{"mode": "awake"}); err != nil {
+		t.Fatalf("emit keepawake: %v", err)
+	}
+
+	// Drain the filler and verify latestReady fired with zero subsequent emissions.
+	_ = drainEvents(t, sub, 1, time.Second)
+	select {
+	case <-sub.latestReady():
+	case <-time.After(time.Second):
+		t.Fatal("latestReady did not signal after RetentionLatestOnly state drop")
+	}
+	pending := sub.takeDeferred()
+	if len(pending) != 2 {
+		t.Fatalf("takeDeferred() len = %d, want 2: %+v", len(pending), pending)
+	}
+	if pending[0].Channel != string(eventchan.WorkflowEngineState) || pending[0].Gap || string(pending[0].Data) != `{"paused":false}` {
+		t.Fatalf("pending[0] = %+v, want clean coalesced workflow:engine-state payload in emission order", pending[0])
+	}
+	if pending[1].Channel != string(eventchan.PowerKeepAwake) || pending[1].Gap || string(pending[1].Data) != `{"mode":"awake"}` {
+		t.Fatalf("pending[1] = %+v, want clean power:keepawake payload in emission order", pending[1])
+	}
+	// A subsequent live emit that fits clears any stale pending frame for that channel.
+	if _, err := bus.Emit(eventchan.ProviderItemEvent, map[string]string{"id": "fill-2"}); err != nil {
+		t.Fatalf("emit filler 2: %v", err)
+	}
+	if _, err := bus.Emit(eventchan.WorkflowEngineState, map[string]bool{"paused": true}); err != nil {
+		t.Fatalf("emit dropped toggle: %v", err)
+	}
+	_ = drainEvents(t, sub, 1, time.Second)
+	if _, err := bus.Emit(eventchan.WorkflowEngineState, map[string]bool{"paused": false}); err != nil {
+		t.Fatalf("emit superseding live toggle: %v", err)
+	}
+	if got := drainEvents(t, sub, 1, time.Second); len(got) != 1 || string(got[0].Data) != `{"paused":false}` {
+		t.Fatalf("live toggle = %+v, want paused=false", got)
+	}
+	if leftover := sub.takeDeferred(); leftover != nil {
+		t.Fatalf("superseding live emit should have cleared pending latest, got %+v", leftover)
 	}
 }
 
@@ -1422,5 +1501,59 @@ func TestEventBus_TrackerBoardChannelReplaysEachDashboardsChange(t *testing.T) {
 	out := bus.Replay(map[string]uint64{"tracker:board_updated": 0})
 	if len(out) != 2 || out[0].Gap || out[1].Gap || out[0].Seq != 1 || out[1].Seq != 2 {
 		t.Fatalf("replay = %+v; want both changes, no gap", out)
+	}
+}
+
+// TestEventBus_LatestOnlyPendingFlushesAheadOfNewerChannels verifies that when
+// a RetentionLatestOnly frame sits in latestPending and a queue slot opens, a
+// newer emission on another channel cannot jump ahead of it into s.ch.
+func TestEventBus_LatestOnlyPendingFlushesAheadOfNewerChannels(t *testing.T) {
+	bus := NewEventBus(10)
+	defer bus.Close()
+	bus.subBuf = 1
+	sub := bus.Subscribe()
+	defer sub.Close()
+
+	// Fill the single queue slot, then overflow updater:progress into latestPending.
+	if _, err := bus.Emit(eventchan.ProviderItemEvent, map[string]any{"step": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bus.Emit(eventchan.UpdaterProgress, map[string]any{"written": 50, "total": 100, "rate": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !sub.hasLatestPending.Load() {
+		t.Fatal("expected updater:progress in latestPending")
+	}
+
+	// Open the single slot; emitting updater:ready must move older
+	// updater:progress into the slot FIRST rather than enqueuing updater:ready
+	// ahead of it. Then emitting power:keepawake onto the full queue places it
+	// into latestPending behind updater:ready's gap marker.
+	<-sub.Events()
+	if _, err := bus.Emit(eventchan.UpdaterReady, map[string]any{"version": "1.2.3"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bus.Emit(eventchan.PowerKeepAwake, map[string]any{"mode": "on"}); err != nil {
+		t.Fatal(err)
+	}
+	first := <-sub.Events()
+	if first.Channel != string(eventchan.UpdaterProgress) {
+		t.Fatalf("first drained event = %q, want %q ahead of newer updater:ready", first.Channel, eventchan.UpdaterProgress)
+	}
+	// With zero subsequent emissions, takeDeferred() must surface updater:ready's
+	// standalone gap marker BEFORE the later power:keepawake payload in strict
+	// global emitOrder.
+	deferred := sub.takeDeferred()
+	if len(deferred) != 2 {
+		t.Fatalf("takeDeferred() len = %d, want 2: %+v", len(deferred), deferred)
+	}
+	if deferred[0].Channel != string(eventchan.UpdaterReady) || !deferred[0].Gap || deferred[0].Seq != 1 {
+		t.Fatalf("deferred[0] = %+v, want standalone updater:ready gap marker seq=1", deferred[0])
+	}
+	if deferred[1].Channel != string(eventchan.PowerKeepAwake) || deferred[1].Gap || string(deferred[1].Data) != `{"mode":"on"}` {
+		t.Fatalf("deferred[1] = %+v, want power:keepawake payload mode=on", deferred[1])
+	}
+	if sub.takeDeferred() != nil {
+		t.Fatal("expected deferred state empty after draining updater:ready and power:keepawake")
 	}
 }

@@ -11,7 +11,17 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/atomicfile"
+	"agent-overflow/internal/eventchan"
 )
+
+// BackendNameChangedEvent announces a change in this installation's
+// advertised display name (eventchan.BackendNameChanged).
+type BackendNameChangedEvent struct {
+	Name string `json:"name"`
+}
+
+// BackendNameChangedChannel publishes BackendNameChangedEvent frames.
+const BackendNameChangedChannel = eventchan.Typed[BackendNameChangedEvent](eventchan.BackendNameChanged)
 
 // DeviceName owns display metadata, never a device's keys or stable identity.
 // Reads stay fresh across the host and frontend-only processes sharing a root:

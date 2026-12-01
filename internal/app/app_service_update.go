@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/appupdate"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/supervise"
 )
 
@@ -98,6 +97,9 @@ type serviceUpdateState struct {
 	cancelRequested bool
 	// status is the last published frame, minus the fields derived per read.
 	status ServiceUpdateStatus
+	// lastOutcome is the boot verdict announced on service:update-outcome,
+	// retained so GetServiceUpdateStatus can recover it after a gap.
+	lastOutcome *ServiceUpdateOutcome
 	// checks joins the release check loop. stopChecks ends its lifetime,
 	// which ConfigureServiceUpdates creates because it runs before Start
 	// assigns the app context. checksStopped refuses a loop once Shutdown
@@ -222,6 +224,10 @@ type ServiceUpdateStatus struct {
 	// Unavailable says why Available is false on a supervised host, in a
 	// sentence. Empty otherwise.
 	Unavailable string `json:"unavailable,omitempty"`
+	// LastOutcome carries this boot's supervisor verdict (the same shape
+	// emitted on service:update-outcome) so status reads recover a missed
+	// outcome frame after a transport gap.
+	LastOutcome *ServiceUpdateOutcome `json:"lastOutcome,omitempty"`
 }
 
 // ConfigureServiceUpdates installs the remote update seam and starts the
@@ -355,7 +361,18 @@ func (a *App) serviceUpdateStatusLocked() ServiceUpdateStatus {
 	if status.Supervised && !status.Available {
 		status.Unavailable = ErrServiceUpdateUnavailable.Error()
 	}
+	if a.serviceUpdate.lastOutcome != nil {
+		cp := *a.serviceUpdate.lastOutcome
+		status.LastOutcome = &cp
+	}
 	return status
+}
+
+func (a *App) recordServiceUpdateOutcome(outcome ServiceUpdateOutcome) {
+	a.serviceUpdate.mu.Lock()
+	cp := outcome
+	a.serviceUpdate.lastOutcome = &cp
+	a.serviceUpdate.mu.Unlock()
 }
 
 // publishServiceUpdateIf records a mutation to the update state and, when
@@ -374,7 +391,7 @@ func (a *App) publishServiceUpdateIf(mutate func(status *ServiceUpdateStatus) bo
 	}
 	status := a.serviceUpdateStatusLocked()
 	a.serviceUpdate.mu.Unlock()
-	a.emit(eventchan.ServiceUpdateStatus, status)
+	a.emit(serviceUpdateStatusChannel.With(status))
 	return true
 }
 

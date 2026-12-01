@@ -7,7 +7,20 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 // imports another events* module. Fan-in target of events.ts's
 // setupEventListeners.
 import type { TurnCompletedEvent } from '../types/events';
+import type {
+  ThreadErrorNoticeEvent,
+  ThreadModeChangedEvent as ModeChangedPayload,
+  ThreadRuntimeModeChangedEvent as RuntimeModeChangedPayload,
+  ThreadUpdateEvent,
+} from '../generated/eventContracts';
 import type { Thread } from '../types/models';
+
+export type {
+  ModeChangedPayload,
+  RuntimeModeChangedPayload,
+  ThreadErrorNoticeEvent,
+  ThreadUpdateEvent,
+};
 import { closePanesShowingThread, findPaneShowingThread, followDeletedThread, iterPanes, moveAssistantPanes, syncThread } from './panes.svelte';
 import { touchProjectActivity } from './projects.svelte';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
@@ -38,26 +51,26 @@ function ingestPaneShowingThread(threadId: string): ThreadPaneIngest | null {
   return findPaneShowingThread(threadId);
 }
 
-/**
- * Payload for the backend-emitted thread:mode_changed event. Mirrors
- * ThreadModeChangedEvent in app_thread_interaction_mode.go.
- */
-export interface ModeChangedPayload {
-  threadId: string;
-  mode: NonNullable<Thread['mode']>;
-  needsReconnect: boolean;
+function isThreadMode(value: string): value is NonNullable<Thread['mode']> {
+  return (
+    value === 'chat'
+    || value === 'plan'
+    || value === 'terminal'
+    || value === 'scratch'
+    || value === 'workflow'
+    || value === 'workflow-studio'
+    || value === 'workflow-triage'
+  );
 }
 
-/**
- * Payload for thread:runtime_mode_changed — emitted whenever
- * UpdateThreadRuntimeMode persists a change. Runtime-mode changes restart
- * active sessions synchronously, so needsReconnect is false on success and
- * kept only for compatibility with the older event shape.
- */
-export interface RuntimeModeChangedPayload {
-  threadId: string;
-  runtimeMode: Thread['runtimeMode'];
-  needsReconnect: boolean;
+function isRuntimeMode(value: string): value is NonNullable<Thread['runtimeMode']> {
+  return (
+    value === 'read-only'
+    || value === 'approval-required'
+    || value === 'auto-accept-edits'
+    || value === 'auto'
+    || value === 'full-access'
+  );
 }
 
 /**
@@ -417,38 +430,6 @@ function patchMatchesThread(
  * can be older than it; threadRowFrames.ts keeps that reply from undoing a
  * frame that arrived after the call started.
  */
-export interface ThreadUpdateEvent {
-  /** 'full' | 'patch' | 'listed' | 'unlisted' | 'emptied' | 'deleted' */
-  action: string;
-  thread?: Thread;
-  id?: string;
-  title?: string;
-  model?: string;
-  sessionRef?: string;
-  /**
-   * On the frame of an assistant's old thread: its successor. The frame is
-   * `unlisted`, or `full` when the old thread was unarchived since the
-   * handoff; either way what showed the old thread moves to the successor.
-   */
-  handOffTo?: string;
-  /**
-   * A sidebar-activity bump from an activity-counting user_text persist,
-   * and nothing else — turn completions and approval requests announce
-   * themselves on their own channels. Deliberately NOT merged into the row:
-   * see the patch branch below.
-   */
-  updatedAt?: number;
-}
-
-/**
- * Payload for thread:error_notice. Mirrors triage.ThreadErrorNoticeEvent:
- * ids only, because the error's prose stays on the item row.
- */
-export interface ThreadErrorNoticeEvent {
-  threadId?: string;
-  itemId?: string;
-}
-
 export function applyThreadErrorNotice(evt: ThreadErrorNoticeEvent): void {
   if (!evt?.threadId) return;
   projectThreadError(evt.threadId);
@@ -483,12 +464,12 @@ export function applyThreadUpdated(evt: ThreadUpdateEvent): void {
       // doesn't hold, and the badge clears are Set deletes). Merging it into
       // the row instead would replace the row object on every message — the
       // reason live activity lives in a keyed box in the first place.
-      if (evt.updatedAt !== undefined) {
+      if (evt.updatedAt != null) {
         syncThreadActivity(evt.id, evt.updatedAt);
         projectReaderMessageSent(evt.id);
         patchThreadDurableStatus(evt.id, { hasFailedTurn: false });
       }
-      if (evt.title === undefined && evt.model === undefined && evt.sessionRef === undefined) {
+      if (evt.title == null && evt.model == null && evt.sessionRef == null) {
         // Nothing to merge. Falling through would still run syncThreadRow,
         // which folds live activity back into the row's own updatedAt and
         // replaces the object — per-beat churn on the activity-only patch,
@@ -499,9 +480,9 @@ export function applyThreadUpdated(evt: ThreadUpdateEvent): void {
         ?? ingestPaneShowingThread(evt.id)?.thread;
       if (!cached) return;
       const merged = { ...cached };
-      if (evt.title !== undefined) merged.title = evt.title;
-      if (evt.model !== undefined) merged.model = evt.model;
-      if (evt.sessionRef !== undefined) merged.sessionRef = evt.sessionRef;
+      if (evt.title != null) merged.title = evt.title;
+      if (evt.model != null) merged.model = evt.model;
+      if (evt.sessionRef != null) merged.sessionRef = evt.sessionRef;
       syncThreadRow(merged);
       return;
     }
@@ -583,7 +564,7 @@ function noteThreadFrame(evt: ThreadUpdateEvent): void {
 }
 
 export function applyModeChanged(payload: ModeChangedPayload): void {
-  if (!payload || !payload.threadId) return;
+  if (!payload || !payload.threadId || !isThreadMode(payload.mode)) return;
   patchThreadEverywhere(payload.threadId, { mode: payload.mode });
   if (payload.needsReconnect) {
     addToast(
@@ -594,6 +575,6 @@ export function applyModeChanged(payload: ModeChangedPayload): void {
 }
 
 export function applyRuntimeModeChanged(payload: RuntimeModeChangedPayload): void {
-  if (!payload || !payload.threadId || !payload.runtimeMode) return;
+  if (!payload || !payload.threadId || !payload.runtimeMode || !isRuntimeMode(payload.runtimeMode)) return;
   patchThreadEverywhere(payload.threadId, { runtimeMode: payload.runtimeMode });
 }

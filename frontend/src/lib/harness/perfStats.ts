@@ -58,7 +58,7 @@ export interface FrameSummary {
 
 export function newFrameHistogram(longFrameMs = DEFAULT_LONG_FRAME_MS): FrameHistogram {
   return {
-    buckets: new Array<number>(FRAME_BUCKET_CEILING_MS + 1).fill(0),
+    buckets: Array<number>(FRAME_BUCKET_CEILING_MS + 1).fill(0),
     count: 0,
     sumMs: 0,
     maxMs: 0,
@@ -265,15 +265,15 @@ export interface BusySummary {
 export function newBusyHistogram(budgetsMs?: readonly number[]): BusyHistogram {
   const budgets = normalizeBudgetsMs(budgetsMs);
   return {
-    buckets: new Array<number>(BUSY_BUCKET_COUNT).fill(0),
+    buckets: Array<number>(BUSY_BUCKET_COUNT).fill(0),
     count: 0,
     sumMs: 0,
     maxMs: 0,
-    worstBusyMs: new Array<number>(BUSY_WORST_KEEP).fill(0),
-    worstAtMs: new Array<number>(BUSY_WORST_KEEP).fill(0),
+    worstBusyMs: Array<number>(BUSY_WORST_KEEP).fill(0),
+    worstAtMs: Array<number>(BUSY_WORST_KEEP).fill(0),
     worstCount: 0,
     budgetsMs: budgets,
-    withinBudget: new Array<number>(budgets.length).fill(0),
+    withinBudget: Array<number>(budgets.length).fill(0),
     dropped: 0,
   };
 }

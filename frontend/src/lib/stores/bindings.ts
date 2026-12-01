@@ -35,6 +35,7 @@ export type RuledRead<T> = T & { activityRunRule: ActivityRunRule };
 // and not to this file (docs/specs/remote-access.md §10).
 export {
   VerifyBrowserUnlock,
+  GetProjectNewThreadDefaults,
   MintOwnDevicePairingOnNetwork,
   OpenOwnComputerPairing,
   ListOwnDevices,
@@ -789,6 +790,7 @@ export {
 
   // In-app self-update (internal/appupdate, via root bindings). `host`-scoped — no grant reaches them.
   CheckForUpdate,
+  GetUpdaterStatus,
   ListReleases,
   DownloadUpdate,
   RestartToUpdate,
@@ -1093,6 +1095,7 @@ export interface ThreadDefaults {
   runtimeMode: string;
   branch: string;
   workspacePath: string;
+  defaultsRevision?: number;
 }
 
 export function GetThreadDefaults(opts: CreateThreadOptions): Promise<ThreadDefaults> {

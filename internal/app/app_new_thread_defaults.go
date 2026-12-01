@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/chatmodel"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
@@ -48,7 +47,8 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 	if projectID == "" {
 		return ThreadDefaults{}, fmt.Errorf("update new thread defaults: projectId is required")
 	}
-	if _, err := a.store.GetProject(projectID); err != nil {
+	project, err := a.store.GetProject(projectID)
+	if err != nil {
 		return ThreadDefaults{}, fmt.Errorf("update new thread defaults: resolve project %s: %w", projectID, err)
 	}
 
@@ -60,17 +60,34 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 	}
 	profile.UpdatedAt = time.Now().UnixMilli()
 	err = a.store.UpsertChatModelProfile(profile)
-	a.chatModelProfileMu.Unlock()
 	if err != nil {
+		a.chatModelProfileMu.Unlock()
 		return ThreadDefaults{}, err
 	}
-	defaults, err := a.GetThreadDefaults(CreateThreadOptions{
-		ProjectID: projectID,
-		Provider:  profile.Provider,
-		Model:     profile.Model,
-	})
-	if err != nil {
-		return ThreadDefaults{}, err
+	// Mint the revision under the same lock as the store write so overlapping
+	// calls are ordered identically in SQLite, cached snapshots, and events.
+	a.projectDefaultsRev++
+	writeRev := a.projectDefaultsRev
+	a.chatModelProfileMu.Unlock()
+
+	// Build the defaults projection directly from the profile this write
+	// actually committed rather than re-reading the shared provider/model row
+	// from SQLite, so a concurrent write from another project can never bleed
+	// its runtimeMode or effort into this project's revisioned event.
+	branch := ""
+	if project.Path != "" {
+		branch = a.gitCore().CurrentBranch(project.Path)
+	}
+	defaults := ThreadDefaults{
+		Provider:         profile.Provider,
+		Model:            profile.Model,
+		ReasoningEffort:  profile.ReasoningEffort,
+		FastMode:         profile.FastMode,
+		ContextWindow:    profile.ContextWindow,
+		RuntimeMode:      profile.RuntimeMode,
+		Branch:           branch,
+		WorkspacePath:    project.Path,
+		DefaultsRevision: writeRev,
 	}
 	// Every open "+ New" composer on this project is about to create a thread
 	// with the model, effort and runtime mode that just changed. Answering the
@@ -78,11 +95,54 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 	// placeholder toolbar showing the superseded seed until reload. The frame
 	// carries the same pair the writer applies locally, so its echo repeats an
 	// apply it already made.
-	a.emit(eventchan.ChatBarNewThreadDefaults, NewThreadDefaultsChangedEvent{
+	evt := NewThreadDefaultsChangedEvent{
 		ProjectID: projectID,
 		Defaults:  defaults,
-	})
+		Revision:  writeRev,
+	}
+	a.chatModelProfileMu.Lock()
+	if a.projectNewThreadDefaults == nil {
+		a.projectNewThreadDefaults = make(map[string]NewThreadDefaultsChangedEvent)
+	}
+	if prev, exists := a.projectNewThreadDefaults[projectID]; !exists || writeRev > prev.Revision {
+		a.projectNewThreadDefaults[projectID] = evt
+	}
+	a.chatModelProfileMu.Unlock()
+	a.emit(chatBarNewThreadDefaultsChannel.With(evt))
 	return defaults, nil
+}
+
+func (a *App) currentProjectDefaultsRev() uint64 {
+	a.chatModelProfileMu.Lock()
+	defer a.chatModelProfileMu.Unlock()
+	return a.projectDefaultsRev
+}
+
+// GetProjectNewThreadDefaults returns the last chatbar:new-thread-defaults
+// update emitted for projectID in this process, or nil when no update has been
+// made for that project. Used by gap recovery so recovering project A's lost
+// event never overwrites unrelated open drafts on project B.
+//
+//ao:scope threads:operate
+//ao:route selected
+func (a *App) GetProjectNewThreadDefaults(projectID string) (*NewThreadDefaultsChangedEvent, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, nil
+	}
+	a.chatModelProfileMu.Lock()
+	evt, ok := a.projectNewThreadDefaults[projectID]
+	a.chatModelProfileMu.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	return &evt, nil
+}
+
+func (a *App) forgetProjectNewThreadDefaults(projectID string) {
+	a.chatModelProfileMu.Lock()
+	delete(a.projectNewThreadDefaults, projectID)
+	a.chatModelProfileMu.Unlock()
 }
 
 // NewThreadDefaultsChangedEvent is the payload of `chatbar:new-thread-defaults`:
@@ -93,6 +153,7 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 type NewThreadDefaultsChangedEvent struct {
 	ProjectID string         `json:"projectId"`
 	Defaults  ThreadDefaults `json:"defaults"`
+	Revision  uint64         `json:"revision,omitempty"`
 }
 
 func (a *App) newThreadDefaultsProfile(ctx context.Context, update NewThreadDefaultsUpdate) (store.ChatModelProfile, error) {

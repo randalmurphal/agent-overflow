@@ -183,8 +183,8 @@ func TestWorkflowAutoMergeHonorsCleanupAutoAfterReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	workflowEmitter{app: app, emit: func(eventchan.Channel, any) {}}.Emit(
-		"workflow:item-state", engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone},
+	workflowEmitter{app: app, emit: func(eventchan.Event) {}}.Emit(
+		engine.ItemStateChannel.With(engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone}),
 	)
 	app.workflowApplication().WaitAutoDisposition()
 	stored, err := app.store.GetWorkItem(item.ID)
@@ -460,8 +460,8 @@ func TestWorkflowCreateItemPRPushesAndPersistsReference(t *testing.T) {
 		t.Fatalf("auto detected forge = %q", forge)
 	}
 	testutil.RunGit(t, repo, "config", "url."+remote+".insteadOf", remoteURL)
-	workflowEmitter{app: app, emit: func(eventchan.Channel, any) {}}.Emit(
-		"workflow:item-state", engine.StateEvent{ItemID: autoItem.ID, ProjectID: autoItem.ProjectID, From: engine.StateRunning, To: engine.StateDone},
+	workflowEmitter{app: app, emit: func(eventchan.Event) {}}.Emit(
+		engine.ItemStateChannel.With(engine.StateEvent{ItemID: autoItem.ID, ProjectID: autoItem.ProjectID, From: engine.StateRunning, To: engine.StateDone}),
 	)
 	app.workflowApplication().WaitAutoDisposition()
 	autoStored, err := app.store.GetWorkItem(autoItem.ID)

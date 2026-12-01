@@ -3,7 +3,6 @@ package app
 import (
 	"slices"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/settings"
 )
 
@@ -63,10 +62,10 @@ func (a *App) registerSettingsBroadcast() {
 		}
 		promptsMoved := false
 		for _, change := range changes {
-			a.emitEvent(eventchan.SettingsUpdated, SettingsUpdatedEvent{
+			a.emitEvent(settingsUpdatedChannel.With(SettingsUpdatedEvent{
 				Tier: string(change.Tier),
 				Keys: change.Keys,
-			})
+			}))
 			promptsMoved = promptsMoved || slices.ContainsFunc(change.Keys, settings.IsPromptOverrideKey)
 		}
 		// A prompt override change (in the app, or a prompt file reload)

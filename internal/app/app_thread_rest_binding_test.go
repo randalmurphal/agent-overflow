@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/transport"
@@ -330,9 +329,9 @@ func TestACoalescedWorkflowWakeLetsTheSpawnSettle(t *testing.T) {
 	if err := f.app.store.UpdateWorkItemState(item.ID, string(engine.StateDone), "", time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	f.app.workflowApplication().HandleEngineEvent(eventchan.WorkflowItemState, engine.StateEvent{
+	f.app.workflowApplication().HandleEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone,
-	}, f.app.emit)
+	}), f.app.emit)
 	release(t, read)
 	waitUntil(t, 20*time.Second, func() bool {
 		turn, found, err := f.app.store.GetTurnByThreadIndex(w.ThreadID, 1)

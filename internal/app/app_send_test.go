@@ -677,7 +677,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 
 	workspace := t.TempDir()
 	thread := testThread("thread-send-first-anchor")
@@ -1180,7 +1180,7 @@ func TestInterruptCreatesStoppedSystemError(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 
 	// Start a turn and seed a running tool_call in it.
 	if err := app.triage.Handle(provider.ProviderEvent{
@@ -1314,7 +1314,7 @@ func TestInterrupt_LeavesBackgroundTasksRunning(t *testing.T) {
 				t.Fatalf("CreateThread: %v", err)
 			}
 
-			app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+			app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 
 			// Open a turn.
 			if err := app.triage.Handle(provider.ProviderEvent{
@@ -1616,7 +1616,8 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 
 	var mu sync.Mutex
 	var upsertedIDs []string
-	app.triage = triage.NewRouter(app.store, func(name eventchan.Channel, data any) {
+	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+		name, data := evt.Name(), evt.Data()
 		if name != "provider:item_event" {
 			return
 		}
@@ -1722,7 +1723,8 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 
 	var mu sync.Mutex
 	var emissions []string
-	app.triage = triage.NewRouter(app.store, func(name eventchan.Channel, _ any) {
+	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+		name, _ := evt.Name(), evt.Data()
 		mu.Lock()
 		emissions = append(emissions, name.String())
 		mu.Unlock()

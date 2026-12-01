@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"agent-overflow/internal/chatmodel"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -234,7 +233,7 @@ func (a *App) SetChatBarFavorite(fav store.ChatBarFavorite, starred bool) ([]sto
 	// had already read and could no longer see change. The frame is the same
 	// slice this call returns, so the writer's own echo is a repeat of the
 	// answer it applied.
-	a.emit(eventchan.ChatBarFavorites, favorites)
+	a.emit(chatBarFavoritesChannel.With(favorites))
 	return favorites, nil
 }
 

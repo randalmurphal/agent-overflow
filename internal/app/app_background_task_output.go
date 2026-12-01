@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/tasktail"
@@ -125,7 +124,7 @@ func (a *App) backgroundTaskTailer() *tasktail.Tailer {
 	a.taskOutput.once.Do(func() {
 		a.taskOutput.tailer.Store(tasktail.New(tasktail.Config{
 			Emit: func(evt tasktail.Event) {
-				a.emit(eventchan.ProviderBackgroundTaskOutput, evt)
+				a.emit(providerBackgroundTaskOutputChannel.With(evt))
 			},
 			Resolve: a.resolveBackgroundTaskOutputPath,
 			// A watch the tailer let go of (task ended, read failed) has

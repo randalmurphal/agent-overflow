@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/transport"
 )
@@ -18,7 +19,7 @@ func TestAppEmitNoOpWhenNeitherBusNorHook(t *testing.T) {
 	a := &App{}
 	// Should not panic and should not record anything anywhere — there's
 	// no observer to crash on, so the only failure mode is a panic.
-	a.emit("test:seq", provider.ProviderEvent{ThreadID: "t1"})
+	a.emitRaw("test:seq", provider.ProviderEvent{ThreadID: "t1"})
 }
 
 // TestAppEmitDeliversRawDataToTestHook verifies the test-hook contract:
@@ -38,7 +39,7 @@ func TestAppEmitDeliversRawDataToTestHook(t *testing.T) {
 	}
 
 	want := provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTextDelta, Content: "hi"}
-	a.emit("test:seq", want)
+	a.emitRaw("test:seq", want)
 
 	if len(captured) != 1 {
 		t.Fatalf("captured %d emits, want 1", len(captured))
@@ -70,7 +71,7 @@ func TestAppEmitDeliversThroughTransportBus(t *testing.T) {
 	a.SetEventBus(bus)
 
 	for i := 1; i <= 5; i++ {
-		a.emit("test:seq", provider.ProviderEvent{
+		a.emitRaw("test:seq", provider.ProviderEvent{
 			ThreadID: "t1",
 			Kind:     provider.EventTextDelta,
 			Content:  fmt.Sprintf("chunk-%d", i),
@@ -120,11 +121,11 @@ func TestEmitWithReplayDeliversThroughTransportBus(t *testing.T) {
 
 	emit := a.emitWithReplay()
 	for i := 1; i <= 3; i++ {
-		emit("test:seq", provider.ProviderEvent{
+		emit(eventchan.Raw("test:seq", provider.ProviderEvent{
 			ThreadID: "t1",
 			Kind:     provider.EventTextDelta,
 			Content:  fmt.Sprintf("chunk-%d", i),
-		})
+		}))
 	}
 
 	for i := 1; i <= 3; i++ {
@@ -153,9 +154,9 @@ func TestAppEmitTransportBusPerChannelSeq(t *testing.T) {
 	a := &App{}
 	a.SetEventBus(bus)
 
-	a.emit("ch:a", provider.ProviderEvent{ThreadID: "t1"})
-	a.emit("ch:b", provider.ProviderEvent{ThreadID: "t1"})
-	a.emit("ch:a", provider.ProviderEvent{ThreadID: "t1"})
+	a.emitRaw("ch:a", provider.ProviderEvent{ThreadID: "t1"})
+	a.emitRaw("ch:b", provider.ProviderEvent{ThreadID: "t1"})
+	a.emitRaw("ch:a", provider.ProviderEvent{ThreadID: "t1"})
 
 	type seqEntry struct {
 		channel string

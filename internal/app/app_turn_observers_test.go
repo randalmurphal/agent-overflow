@@ -89,7 +89,7 @@ func TestTurnObserverCanUnsubscribeAndRegisterDuringCallback(t *testing.T) {
 func TestTurnObserversDispatchAfterTriage(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	thread := testThread("thread-observer-order")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)

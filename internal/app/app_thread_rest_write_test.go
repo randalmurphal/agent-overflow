@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -228,9 +227,9 @@ func TestARunsRestHoldsItsThreadUntilTheReportIsDelivered(t *testing.T) {
 	f.app.threadRequestsWG.Wait()
 	f.expectHeld(t, w.ThreadID, w.Token, "between the run's rest and its event")
 
-	f.app.workflowApplication().HandleEngineEvent(eventchan.WorkflowItemState, engine.StateEvent{
+	f.app.workflowApplication().HandleEngineEvent(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone,
-	}, f.app.emit)
+	}), f.app.emit)
 	f.app.threadRequestsWG.Wait()
 	f.app.settleRestedReceipts()
 	f.app.threadRequestsWG.Wait()

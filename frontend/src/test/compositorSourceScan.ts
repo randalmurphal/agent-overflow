@@ -30,7 +30,7 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
   },
   {
     kind: 'will-change setProperty',
-    expression: /\.setProperty\(\s*(['"])will-change\1\s*,\s*([^,\)\n]+)/g,
+    expression: /\.setProperty\(\s*(['"])will-change\1\s*,\s*([^,)\n]+)/g,
     ignore: (match) => EMPTY_OR_NONE_CSS_VALUE.test(match[2].trim()),
   },
   {
@@ -44,7 +44,7 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
   },
   {
     kind: 'transform setProperty',
-    expression: /\.setProperty\(\s*(['"])(?:transform|translate|rotate|scale)\1\s*,\s*([^,\)\n]+)/g,
+    expression: /\.setProperty\(\s*(['"])(?:transform|translate|rotate|scale)\1\s*,\s*([^,)\n]+)/g,
     ignore: (match) => EMPTY_OR_NONE_CSS_VALUE.test(match[2].trim()),
   },
   {
@@ -52,7 +52,7 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
     // keyframes while excluding parameter annotations such as
     // `transform: string` and properties such as `transform-origin`.
     kind: 'transform declaration or keyframe',
-    expression: /(?:^|[{\[,;])\s*(?:transform|translate|rotate|scale)(?![-\w])\s*:/gm,
+    expression: /(?:^|[{[,;])\s*(?:transform|translate|rotate|scale)(?![-\w])\s*:/gm,
   },
   {
     kind: 'Tailwind transform utility',

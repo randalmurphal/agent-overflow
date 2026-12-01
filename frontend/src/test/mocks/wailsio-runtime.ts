@@ -20,6 +20,7 @@ import { bindingMockFor, bindingMockNames, unansweredBinding } from './bindings-
 import { methodId } from '../../lib/transport/methodId';
 import { getBackendIdentity } from '../../lib/transport/backendIdentity';
 import type { EventOrigin } from '../../lib/transport/handle';
+import type { ClientEventChannel, ClientEventMap } from '../../lib/stores/wailsEvents';
 
 /**
  * Stub of the real runtime's CancellablePromise. Mirrors every static
@@ -254,6 +255,20 @@ export function emitWailsEvent(
   for (const handler of Array.from(set)) {
     handler({ name, data, origin, sequence: delivery.sequence, replayed: delivery.replayed });
   }
+}
+
+/**
+ * Type-checked counterpart to `emitWailsEvent` for tests asserting normal
+ * contract-conforming frames. Use `emitWailsEvent` directly only when testing
+ * malformed payloads, partial legacy frames, or unknown future channels.
+ */
+export function emitTypedWailsEvent<K extends ClientEventChannel>(
+  name: K,
+  data: ClientEventMap[K],
+  backendId?: string,
+  delivery: { sequence?: number; replayed?: boolean } = {},
+): void {
+  emitWailsEvent(name, data, backendId, delivery);
 }
 
 /**

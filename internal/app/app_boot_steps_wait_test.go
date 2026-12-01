@@ -83,11 +83,11 @@ func TestWorkflowNotificationsWaitForTheBootStepsBeforeClients(t *testing.T) {
 	}
 	finish := holdBootSteps(t, app)
 
-	emitter := workflowEmitter{app: app, emit: func(eventchan.Channel, any) {}}
-	emitter.Emit("workflow:item-state", engine.StateEvent{
+	emitter := workflowEmitter{app: app, emit: func(eventchan.Event) {}}
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
 		ItemID: item.ID, ProjectID: item.ProjectID,
 		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonQuestion,
-	})
+	}))
 	select {
 	case <-sender.wake:
 		t.Fatalf("notified before the boot steps: %+v", sender.snapshot())

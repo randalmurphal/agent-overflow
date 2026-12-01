@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
@@ -100,7 +99,7 @@ func (a *App) emitThreadWakeChange(change ThreadWakeChange) {
 	if change.ThreadID == "" || change.ID == "" {
 		return
 	}
-	a.emit(eventchan.ThreadWakesChanged, change)
+	a.emit(threadWakesChangedChannel.With(change))
 }
 
 // emitAgentWakeChanged sends a loop or watch row as it stands after a write.

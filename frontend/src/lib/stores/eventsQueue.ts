@@ -13,7 +13,10 @@ import {
   type FlushedLifecycle,
 } from './sendQueue.svelte';
 import { applySettledFrame, applySettlementToFlush } from './flushSettlement';
-import type { QueuedItem as WireQueuedItem } from '../../../bindings/agent-overflow/internal/app/models';
+import type {
+  QueueFlushedItem,
+  QueuedItem as WireQueuedItem,
+} from '../generated/eventContracts';
 import { iterPanes } from './panes.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
@@ -29,12 +32,12 @@ function ingestPanes(): Iterable<ThreadPaneIngest> {
 
 export interface QueueStateChangedPayload {
   threadId: string;
-  items: WireQueuedItem[];
+  items: WireQueuedItem[] | null;
 }
 
 export interface QueueFlushedPayload {
   threadId: string;
-  items: Array<{ queueItemId: string; userItemId: string; message: string; sendId?: string }>;
+  items: QueueFlushedItem[] | null;
 }
 
 /** `provider:sends_pending`: whether the thread holds a message the
@@ -50,8 +53,8 @@ export interface SendsPendingPayload {
 export interface QueueRestoredPayload {
   threadId: string;
   reason: string;
-  queueItemIds?: string[];
-  userItemIds?: string[];
+  queueItemIds?: string[] | null;
+  userItemIds?: string[] | null;
 }
 
 /** `provider:command_lifecycle` — the provider's delivery ack for a
@@ -62,12 +65,24 @@ export interface CommandLifecyclePayload {
   threadId: string;
   commandUuid: string;
   userItemId?: string;
-  state: FlushedLifecycle['state'];
-  delivery?: FlushedLifecycle['delivery'];
+  state: string;
+  delivery?: string;
+}
+
+function isFlushedLifecycleState(value: string): value is FlushedLifecycle['state'] {
+  return value === 'queued'
+    || value === 'started'
+    || value === 'completed'
+    || value === 'cancelled'
+    || value === 'discarded';
+}
+
+function asFlushedDelivery(value: string | undefined): FlushedLifecycle['delivery'] {
+  return value === 'mid_turn' || value === 'new_turn' ? value : undefined;
 }
 
 export function applyCommandLifecycle(evt: CommandLifecyclePayload | undefined): void {
-  if (!evt || !evt.threadId || !evt.state) return;
+  if (!evt || !evt.threadId || !evt.state || !isFlushedLifecycleState(evt.state)) return;
   // No userItemId means the backend could not correlate the ack to a row
   // (a uuid from a previous process, or one it never registered). There
   // is nothing to attach it to, and guessing would attach it to the
@@ -75,7 +90,7 @@ export function applyCommandLifecycle(evt: CommandLifecyclePayload | undefined):
   if (!evt.userItemId) return;
   applyFlushedLifecycle(evt.threadId, evt.userItemId, {
     state: evt.state,
-    delivery: evt.delivery,
+    delivery: asFlushedDelivery(evt.delivery),
   });
 }
 

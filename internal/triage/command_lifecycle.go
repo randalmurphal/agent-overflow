@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -148,7 +147,7 @@ func (r *Router) handleCommandLifecycle(evt provider.ProviderEvent) error {
 		confirmErr = r.settleTerminalSend(evt, meta)
 	}
 
-	r.emit(eventchan.ProviderCommandLifecycle, out)
+	r.emit(CommandLifecycleChannel.With(out))
 	return confirmErr
 }
 

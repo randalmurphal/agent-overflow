@@ -39,7 +39,7 @@ export function setClientLease(state: LeaseState): void {
   if (state === current) return;
   current = state;
   setLeaseEverywhere(state);
-  for (const listener of [...listeners]) {
+  for (const listener of Array.from(listeners)) {
     try {
       listener(state);
     } catch (err) {

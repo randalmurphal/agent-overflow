@@ -115,7 +115,7 @@ type PromptHost interface {
 // user-facing state, so a runner failure that never reached an outcome still
 // has somewhere to go.
 type EventEmitter interface {
-	Emit(name eventchan.Channel, data any)
+	Emit(evt eventchan.Event)
 }
 
 // EngineSource reaches the engine the runner reports acks into. It is a lookup

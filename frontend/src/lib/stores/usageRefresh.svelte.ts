@@ -20,6 +20,14 @@ export function bumpUsageRefresh(threadId: string, error?: string): void {
   for (const listener of listeners.get(threadId) ?? []) listener(error);
 }
 
+/** Invalidate all mounted usage surfaces after a `usage:thread_cost` gap. */
+export function bumpAllUsageRefresh(): void {
+  version += 1;
+  for (const entries of listeners.values()) {
+    for (const listener of entries) listener();
+  }
+}
+
 export function resetUsageRefreshForTest(): void {
   version = 0;
   listeners.clear();

@@ -111,7 +111,7 @@ export function applySessionImportProgress(payload: unknown, backend: BackendKey
  * unrecoverable case is the gap signal (see the module header).
  */
 export function setupSessionImportEvents(): () => void {
-  const cancelProgress = wailsEventOn<unknown>('session-import:progress', (payload, origin) => {
+  const cancelProgress = wailsEventOn('session-import:progress', (payload, origin) => {
     if (!applySessionImportProgress(payload, backendKeyForOrigin(origin.backendId))) {
       console.warn('events: session-import:progress dropped a malformed frame', payload);
     }

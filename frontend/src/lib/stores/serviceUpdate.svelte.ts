@@ -102,6 +102,10 @@ const EMPTY: MachineUpdate = Object.freeze({
 
 const machines = createKeyedSignalRegistry<MachineUpdate>(EMPTY);
 const statusReads = new Map<BackendKey, symbol>();
+// Tracks the last service:update-outcome updateId already surfaced or cleared
+// per backend so GetServiceUpdateStatus recovers a missed boot outcome once
+// without resurrecting an older verdict after a new update starts.
+const seenOutcomeIdByBackend = new Map<BackendKey, string>();
 
 function patch(key: BackendKey, changes: Partial<MachineUpdate>): void {
   machines.set(key, { ...machines.get(key), ...changes });
@@ -146,6 +150,36 @@ export function isServiceUpdateInFlight(phase: string): boolean {
   );
 }
 
+function applyServiceUpdateStatus(key: BackendKey, status: ServiceUpdateStatus): void {
+  const outcomeId = status.lastOutcome?.updateId;
+  const inFlight = isServiceUpdateInFlight(status.phase);
+  if (outcomeId && inFlight) {
+    // An update is actively in flight; mark any prior boot's outcome seen so
+    // it cannot resurface if this update cancels or errors. Do NOT suppress an
+    // idle post-restart status merely because `requesting` was still true
+    // (if intermediate pushes were lost, that idle status carries the new
+    // boot's verdict; the pre-request outcome ID was already marked seen in
+    // `requestServiceUpdate`).
+    seenOutcomeIdByBackend.set(key, outcomeId);
+  }
+  const recoveredOutcome =
+    status.lastOutcome
+    && outcomeId
+    && seenOutcomeIdByBackend.get(key) !== outcomeId
+    && !inFlight
+      ? status.lastOutcome
+      : undefined;
+  if (recoveredOutcome) {
+    seenOutcomeIdByBackend.set(key, recoveredOutcome.updateId);
+  }
+  patch(key, {
+    status,
+    loadError: '',
+    requesting: false,
+    ...(recoveredOutcome ? { outcome: recoveredOutcome } : {}),
+  });
+}
+
 /**
  * Read one machine's status. A PASSIVE load, so it asks before it fires
  * (stores/AGENTS.md): a session without `access:admin` on that backend
@@ -160,7 +194,7 @@ export async function loadMachineUpdate(key: BackendKey): Promise<void> {
   try {
     const status = await withBackendTarget(key, () => GetServiceUpdateStatus());
     if (statusReads.get(key) !== request) return;
-    patch(key, { status, loadError: '', requesting: false });
+    applyServiceUpdateStatus(key, status);
   } catch (err) {
     if (statusReads.get(key) !== request) return;
     if (isScopeRefusal(err) || isMethodUnavailableError(err)) return;
@@ -219,6 +253,8 @@ export function canInstallSelectedRelease(key: BackendKey): boolean {
 export async function requestServiceUpdate(key: BackendKey, tag: string): Promise<void> {
   const m = machines.get(key);
   if (m.requesting || isServiceUpdateInFlight(m.status?.phase ?? '')) return;
+  const lastOutcomeId = m.outcome?.updateId || m.status?.lastOutcome?.updateId;
+  if (lastOutcomeId) seenOutcomeIdByBackend.set(key, lastOutcomeId);
   patch(key, { requesting: true, requestError: '', outcome: null });
   try {
     await withBackendTarget(key, () => RequestServiceUpdate(tag));
@@ -264,13 +300,15 @@ export function initServiceUpdates(): () => void {
     });
   };
   const cancels = [
-    wailsEventOn<ServiceUpdateStatus>('service:update-status', (status, origin) => {
+    wailsEventOn('service:update-status', (status, origin) => {
       const key = backendKeyForOrigin(origin.backendId);
       statusReads.delete(key);
-      patch(key, { status, requesting: false, loadError: '' });
+      applyServiceUpdateStatus(key, status);
     }),
-    wailsEventOn<ServiceUpdateOutcome>('service:update-outcome', (outcome, origin) => {
-      patch(backendKeyForOrigin(origin.backendId), { outcome });
+    wailsEventOn('service:update-outcome', (outcome, origin) => {
+      const key = backendKeyForOrigin(origin.backendId);
+      if (outcome.updateId) seenOutcomeIdByBackend.set(key, outcome.updateId);
+      patch(key, { outcome });
     }),
     onBackendHelloChange((key, hello) => {
       if (hello !== null) {
@@ -282,7 +320,10 @@ export function initServiceUpdates(): () => void {
       // so the card can say what it is waiting for.
       statusReads.delete(key);
       scheduled.delete(key);
-      if (!registryBackends().some((b) => b.id === key)) machines.drop(key);
+      if (!registryBackends().some((b) => b.id === key)) {
+        machines.drop(key);
+        seenOutcomeIdByBackend.delete(key);
+      }
     }),
     onBackendStatusChange((key, status) => {
       if (status.status === 'connected' && getTransportHelloFor(key)) schedule(key);
@@ -291,6 +332,7 @@ export function initServiceUpdates(): () => void {
     onBackendDetached(({ backendId }) => {
       statusReads.delete(backendId);
       scheduled.delete(backendId);
+      seenOutcomeIdByBackend.delete(backendId);
       machines.drop(backendId);
     }),
   ];
@@ -313,4 +355,5 @@ export function resetServiceUpdatesForTest(): void {
   stopServiceUpdates();
   machines.reset();
   statusReads.clear();
+  seenOutcomeIdByBackend.clear();
 }

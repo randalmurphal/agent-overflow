@@ -11,7 +11,6 @@ import (
 
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/composerdraft"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/flushqueue"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -186,9 +185,9 @@ func (a *App) finishFlushRestore(threadID string, restore flushRestore) {
 		return
 	}
 	a.settleNotTakenIn(threadID, restore.owed)
-	a.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": threadID})
+	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	a.emitQueueStateChanged(threadID)
-	a.emit(eventchan.ProviderQueueRestored, restore.event)
+	a.emit(providerQueueRestoredChannel.With(restore.event))
 }
 
 // restoreFlushItemsToDraftOwing is restoreFlushItemsToDraftLocked leaving
@@ -725,12 +724,12 @@ func (a *App) dropUnconfirmedSends(threadID string, dispatched []triage.QueuedFl
 	if len(userItemIDs) == 0 {
 		return
 	}
-	a.emit(eventchan.ProviderQueueRestored, QueueRestoredEvent{
+	a.emit(providerQueueRestoredChannel.With(QueueRestoredEvent{
 		ThreadID:     threadID,
 		Reason:       queueRestoredReasonDropped,
 		QueueItemIDs: queueItemIDs,
 		UserItemIDs:  userItemIDs,
-	})
+	}))
 }
 
 // noteUnconfirmedAppMessagesDropped records the loop and watch wakes, outside
@@ -849,12 +848,12 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 		return
 	}
 	a.settleNotTakenIn(threadID, owed)
-	a.emit(eventchan.ProviderQueueRestored, QueueRestoredEvent{
+	a.emit(providerQueueRestoredChannel.With(QueueRestoredEvent{
 		ThreadID:     threadID,
 		Reason:       reason,
 		QueueItemIDs: queueItemIDs,
 		UserItemIDs:  userItemIDs,
-	})
+	}))
 }
 
 // requeueEagerPersistedFlushes returns eagerly-persisted interrupt

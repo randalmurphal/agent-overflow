@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	appbrowser "agent-overflow/internal/browser"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -31,7 +30,7 @@ func (a *App) paneHostOptions() *appbrowser.PaneHostOptions {
 	return &appbrowser.PaneHostOptions{
 		Relay: relay,
 		Directive: func(directive webview2host.Directive) {
-			a.emit(eventchan.BrowserHost, directive)
+			a.emit(browserHostChannel.With(directive))
 		},
 	}
 }

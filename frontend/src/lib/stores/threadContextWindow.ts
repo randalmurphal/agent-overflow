@@ -42,29 +42,56 @@ interface PersistedTokenUsage {
 // imperative (re)seed paths, and per-event meter cadence on visible
 // panes still flows through pane.setContextWindow.
 const liveUsageSnapshotByThread = new Map<string, string>();
+const liveUsageRevisionByThread = new Map<string, number>();
+let liveUsageGlobalRev = 0;
+
+function bumpLiveUsageRevision(threadId: string): void {
+  liveUsageGlobalRev += 1;
+  liveUsageRevisionByThread.set(threadId, liveUsageGlobalRev);
+}
+
+/** Current live-usage mutation revision for a thread; used by gap recovery to
+ * fence out a stale GetThread reply when a newer live usage tick or reset landed. */
+export function liveUsageSnapshotRevision(threadId: string): number {
+  return liveUsageRevisionByThread.get(threadId) ?? 0;
+}
 
 /** Record the latest wire usage snapshot (JSON, the exact string that
  * previously went to Thread.lastTokenUsage) for a thread. */
 export function recordLiveUsageSnapshot(threadId: string, raw: string): void {
   if (!threadId) return;
+  bumpLiveUsageRevision(threadId);
   liveUsageSnapshotByThread.set(threadId, raw);
 }
 
-/** Drop a thread's live snapshot so Thread.lastTokenUsage (the
- * authoritative row value) wins the next seed. */
+/** Drop a thread's live snapshot and advance its revision (e.g. on a live
+ * usage reset) so an older in-flight GetThread cannot resurrect stale usage. */
 export function clearLiveUsageSnapshot(threadId: string): void {
+  bumpLiveUsageRevision(threadId);
   liveUsageSnapshotByThread.delete(threadId);
+}
+
+/** Remove all live-usage state and revision tracking for a deleted thread so
+ * the revision map never retains dead thread IDs across long sessions. */
+export function forgetLiveUsageSnapshot(threadId: string): void {
+  liveUsageSnapshotByThread.delete(threadId);
+  liveUsageRevisionByThread.delete(threadId);
 }
 
 /** Read-and-drop, for the turn-completion flush into the thread row. */
 export function takeLiveUsageSnapshot(threadId: string): string | undefined {
   const raw = liveUsageSnapshotByThread.get(threadId);
-  if (raw !== undefined) liveUsageSnapshotByThread.delete(threadId);
+  if (raw !== undefined) {
+    bumpLiveUsageRevision(threadId);
+    liveUsageSnapshotByThread.delete(threadId);
+  }
   return raw;
 }
 
 export function resetLiveUsageSnapshotsForTest(): void {
   liveUsageSnapshotByThread.clear();
+  liveUsageRevisionByThread.clear();
+  liveUsageGlobalRev = 0;
 }
 
 let lastParsedRaw = '';

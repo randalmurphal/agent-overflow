@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 )
 
@@ -122,14 +121,14 @@ func (r *Router) settleAgentRequests(threadID, rootID string) error {
 	r.mu.Unlock()
 
 	for _, ref := range approvals {
-		r.emit(eventchan.ProviderApproval, provider.ApprovalEvent{
+		r.emit(provider.ApprovalChannel.With(provider.ApprovalEvent{
 			Action: "resolve", ThreadID: threadID, RequestID: ref.RequestID, Decision: "lost", Occurrence: ref.Occurrence,
-		})
+		}))
 	}
 	for _, ref := range questions {
-		r.emit(eventchan.ProviderUserInput, provider.UserInputEvent{
+		r.emit(provider.UserInputChannel.With(provider.UserInputEvent{
 			Action: "resolve", ThreadID: threadID, RequestID: ref.RequestID, Decision: "lost", Occurrence: ref.Occurrence,
-		})
+		}))
 	}
 	return nil
 }

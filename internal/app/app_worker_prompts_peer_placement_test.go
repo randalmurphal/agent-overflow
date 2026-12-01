@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 )
 
 // A worker a paired computer's thread spawned here asks that thread as a
@@ -64,7 +64,7 @@ func (f *linkedWorkers) recordQuestions(t *testing.T, i int) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.app.emit(eventchan.ProviderAsyncQuestionsChanged, map[string]string{"threadId": worker})
+	f.app.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: worker}))
 	f.drain(t)
 }
 

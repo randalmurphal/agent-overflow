@@ -16,6 +16,7 @@ import { panesShowingThread } from './panes.svelte';
 import { addToast } from './toast.svelte';
 import {
   getExistingThreadTerminalState,
+  getMountedTerminalBodies,
   getMountedTerminalSurfaces,
   getTerminalFocused,
   getThreadTerminalStateForTerminalEvent,
@@ -103,6 +104,18 @@ export function reconcileTerminalSurfaces(backend: BackendKey): void {
   evictWarmTerminalsForBackend(backend);
   for (const surface of getMountedTerminalSurfaces()) {
     if (threadMachine(surface.threadID, null) === backend) void surface.relist();
+  }
+}
+
+/**
+ * Recover PTY output for terminals on `backend` after a `terminal:output` gap:
+ * evict parked warm instances (so next mount fetches a fresh replay) and replay
+ * currently mounted bodies in stream order.
+ */
+export function resyncTerminalOutputs(backend: BackendKey): void {
+  evictWarmTerminalsForBackend(backend);
+  for (const body of getMountedTerminalBodies()) {
+    if (body.getBackend() === backend) void body.resyncOutput();
   }
 }
 

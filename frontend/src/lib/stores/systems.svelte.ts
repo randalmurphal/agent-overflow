@@ -240,7 +240,7 @@ function forgetSystem(id: string): void {
  * directory, which would drop the wrong row here.
  */
 export function applyBackendSetChange(
-  evt: BackendSetChangeEvent,
+  evt: BackendSetChangeEvent | { action: string; id: string; nickname?: string; reason?: string },
   origin: BackendKey = HOME_BACKEND,
 ): void {
   if (origin !== HOME_BACKEND || !evt) return;

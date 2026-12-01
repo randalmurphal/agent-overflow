@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/project"
@@ -539,10 +538,10 @@ func (a *App) autoDisposeWorkflowItem(itemID string) {
 	}
 	if err := a.workflowApplication().AutoDispose(itemID); err != nil {
 		log.Printf("workflow auto-disposition %s: %v", itemID, err)
-		a.emit(eventchan.WorkflowError, engine.ErrorEvent{
+		a.emit(engine.ErrorChannel.With(engine.ErrorEvent{
 			ItemID: itemID,
 			Error:  "automatic workflow disposition failed; inspect the item's disposition state",
-		})
+		}))
 	}
 }
 

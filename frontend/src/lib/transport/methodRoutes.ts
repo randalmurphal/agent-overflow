@@ -186,6 +186,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3448919335: 'thread', // GetPayloadData
 	3582798556: 'thread', // GetPayloadPatchSpans
 	4070214921: 'thread', // GetPayloadPreview
+	2990267520: 'selected', // GetProjectNewThreadDefaults
 	471350242: 'project', // GetProjectWorktreeSetup
 	84914540: 'home', // GetProviderLoginState
 	3829328996: 'home', // GetProviderStatuses
@@ -227,6 +228,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1106773146: 'home', // GetTicketWork
 	3815301456: 'thread', // GetTimelineUserMessageTicks
 	3380106838: 'home', // GetUIState
+	1305652590: 'home', // GetUpdaterStatus
 	3135466533: 'all', // GetUsageStats
 	294719565: 'home', // GetWSLDistroPreference
 	1563269625: 'home', // GetWebviewGPUVsyncDisabled

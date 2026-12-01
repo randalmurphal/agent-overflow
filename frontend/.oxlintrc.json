@@ -1,12 +1,31 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "ignorePatterns": ["bindings/**", "dist/**", "node_modules/**"],
+  "rules": {
+    "no-restricted-imports": ["error", {
+      "paths": [
+        { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." }
+      ]
+    }]
+  },
   "overrides": [
+    {
+      "files": [
+        "src/lib/stores/wailsEvents.ts",
+        "src/lib/stores/bindings.ts",
+        "src/lib/stores/harnessBridge.ts",
+        "src/test/mocks/wailsio-runtime.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
     {
       "files": ["src/**/*.test.ts", "src/**/*.test.js", "src/**/*.spec.ts", "src/**/*.spec.js", "src/**/*.manual.ts", "src/test/**"],
       "rules": {
         "no-restricted-imports": ["error", {
           "paths": [
+            { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },
             { "name": "node:fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "node:fs/promises", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },

@@ -255,7 +255,7 @@ func insertUserItemWithMeta(t *testing.T, st *store.Store, threadID, id string, 
 func primeCutToolCallLinks(t *testing.T, app *App, threadID string, turnIndex int) func() {
 	t.Helper()
 	if app.triage == nil {
-		app.triage = triage.NewRouter(app.store, func(eventchan.Channel, any) {})
+		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
 	}
 	now := time.Now().UnixMilli()
 	if _, err := app.store.AppendItem(store.Item{

@@ -143,7 +143,8 @@ func TestATurnsRoundEndsBeforeItsCompletionIsAnnounced(t *testing.T) {
 	createTestThread(t, st, "t1")
 	var roundAtEmit *ActiveTurnSnapshot
 	read := false
-	router.emit = func(name eventchan.Channel, data any) {
+	router.emit = func(evt eventchan.Event) {
+		name, data := evt.Name(), evt.Data()
 		if name == eventchan.ProviderTurnCompleted && !read {
 			read = true
 			roundAtEmit = router.LiveStateSnapshotForThread("t1").ActiveTurn

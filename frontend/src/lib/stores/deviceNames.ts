@@ -100,7 +100,7 @@ export function installDeviceNameSync(): () => void {
 /** Subscribe to the selected installation's name, keeping origin checks here. */
 export function onDeviceNameChanged(backend: BackendKey, changed: (name: string) => void, failed: (error: unknown) => void): () => void {
   let active = true;
-  const stop = wailsEventOn<{ name: string }>('backend:name-changed', (data, origin) => {
+  const stop = wailsEventOn('backend:name-changed', (data, origin) => {
     if (origin.backendId && origin.backendId === getBackendIdentity(backend).backendId && typeof data?.name === 'string') {
       changed(data.name);
     } else if (!origin.backendId && backend === HOME_BACKEND && isFrontendOnly()) {
