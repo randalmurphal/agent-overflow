@@ -17,9 +17,12 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/mcpapp"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/providerpath"
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/workflow/engine"
 )
+
+func TestMain(m *testing.M) { os.Exit(providerpath.Run(m)) }
 
 // TestEventGen_InSync runs generate() in-process and asserts both generated
 // files match the committed copies byte for byte.
