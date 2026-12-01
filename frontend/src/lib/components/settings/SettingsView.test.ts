@@ -1,6 +1,11 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import SettingsView from './SettingsView.svelte';
+// SettingsView imports each page lazily (pageLoaders.ts). Loaded with the
+// file through the static page map, a tab's case waits for the mount rather
+// than for a first import transforming the page's component graph, which is
+// load-dependent.
+import './pages';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { resetKeybindingsStore } from '../../stores/keybindings.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
