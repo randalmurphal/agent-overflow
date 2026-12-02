@@ -626,6 +626,33 @@ func TestPromoteStaleUserRowToFlushQueueItemAndUpdatePayload(t *testing.T) {
 		t.Fatalf("flush_queue_items after rolled-back promote = %+v, want empty", rows)
 	}
 
+	// Atomicity (second step fails): force flush_queue_items INSERT to fail on
+	// an ELIGIBLE confirmedUnrun row and prove the transaction rolls back the
+	// user-row delete so user:1:unrun survives intact and the queue stays empty.
+	if _, err := s.db.Exec(`CREATE TRIGGER fail_promote_queue_insert BEFORE INSERT ON flush_queue_items BEGIN SELECT RAISE(ABORT, 'injected queue insert failure'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-insert-fail", ThreadID: "promote-t", Message: "promote me", EnqueuedAt: now + 4,
+	}, "user:1:unrun"); err == nil {
+		t.Fatal("PromoteStaleUserRowToFlushQueueItem with failing queue insert = nil, want error")
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER fail_promote_queue_insert`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	if gotItem, found, err := s.GetThreadItem("promote-t", "user:1:unrun"); err != nil || !found {
+		t.Fatalf("user:1:unrun after failed queue insert: found=%v err=%v, want intact", found, err)
+	} else if gotItem.Meta != `{"confirmedUnrun":true}` {
+		t.Fatalf("user:1:unrun meta = %q, want {\"confirmedUnrun\":true}", gotItem.Meta)
+	}
+	rows, err = s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after failed queue insert: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("flush_queue_items after failed queue insert = %+v, want empty", rows)
+	}
+
 	// Success: retires user:1:unrun and inserts q-promoted in one transaction.
 	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
 		ID: "q-promoted", ThreadID: "promote-t", Message: "promote me",

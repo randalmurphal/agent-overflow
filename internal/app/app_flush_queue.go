@@ -1661,6 +1661,12 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		sendUUID = uuid.NewString()
 	}
 
+	// Track any rowless retry promoted to a temporary flush_queue_items row
+	// without a SendID: if eagerPersist succeeds in landing a fresh quiet
+	// user_text row, drop the temporary bridge row right away so the fresh
+	// quiet row is the sole durable copy (preventing duplicate boot recovery
+	// since empty SendID cannot be deduplicated by carried[sendID]).
+	var promotedNoSendID []int
 	if len(staleRows) > 0 {
 		// A previous dispatch of this message left a quiet row whose
 		// session-death cleanup failed (see QueuedFlushItem doc). Retry
@@ -1683,18 +1689,19 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			if requeue[i].StaleUserItemID == "" {
 				continue
 			}
-			// When !eagerPersist, no fresh quiet user_text row is persisted
-			// before dispatchFlushToProvider. If this retry has no durable
-			// flush_queue_items row (e.g. a cancelled direct send requeued
-			// after a refused draft write), atomically retire StaleUserItemID
-			// and insert the replacement flush_queue_items row in one SQLite
-			// transaction so no crash window leaves either zero or two copies.
+			// If this retry has no durable flush_queue_items row (e.g. a
+			// cancelled direct send requeued after a refused draft write),
+			// atomically retire StaleUserItemID and insert the replacement
+			// flush_queue_items row in one SQLite transaction — for BOTH
+			// deferred and eagerPersist dispatches — so neither a failed eager
+			// quiet-row insert nor a pre-write shutdown can leave zero durable
+			// copies (and settleFlushGroup retires the queue row on delivery).
 			var (
 				returned             []store.DiffReviewReturnedComments
 				err                  error
 				persistedReplacement bool
 			)
-			if !eagerPersist && requeue[i].NoRow {
+			if requeue[i].NoRow {
 				returned, err = a.promoteStaleFlushRowToQueue(threadID, requeue[i], requeue[i].StaleUserItemID)
 				if err != nil {
 					return nil, false, requeue, "", fmt.Errorf("promote stale flush row %s: %w", requeue[i].StaleUserItemID, err)
@@ -1712,6 +1719,9 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				requeue[i].NoRow = false
 				if m >= 0 {
 					members[m].item.NoRow = false
+					if members[m].payload.SendID == "" {
+						promotedNoSendID = append(promotedNoSendID, i)
+					}
 				}
 			}
 			if m < 0 || !addReturnedReviewComments(&members[m].payload, returned) {
@@ -1836,6 +1846,16 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		a.publishFlushDispatch(threadID, group, flushedItems)
 		// One row, one cleanup obligation: the first member owns it.
 		requeue[0].StaleUserItemID = userItem.ID
+		if len(promotedNoSendID) > 0 {
+			bridgeIDs := make([]string, 0, len(promotedNoSendID))
+			for _, idx := range promotedNoSendID {
+				bridgeIDs = append(bridgeIDs, requeue[idx].ID)
+				requeue[idx].NoRow = true
+			}
+			if _, err := a.store.DeleteDispatchedFlushQueueItems(bridgeIDs); err != nil {
+				log.Printf("flush dispatch: delete promoted bridge rows [%s] of %s: %v", strings.Join(bridgeIDs, " "), threadID, err)
+			}
+		}
 
 	} else {
 		// Deferred: row persists at echo time via persistDeferredUserText.

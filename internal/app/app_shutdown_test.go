@@ -2322,3 +2322,141 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 		})
 	}
 }
+
+// TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnce
+// proves that promoting a rowless confirmedUnrun direct-send retry runs even
+// when eagerPersist is true (active Claude turn): if the fresh quiet-row insert
+// fails, zero provider sends occur, the promoted flush_queue_items row stays
+// durable across requeue and reopen, and boot recovery restores the text
+// exactly once.
+func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnce(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "eager-persist-fail-direct-retry-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "eager persist fail retry", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const turn1Text = "turn 1 direct send surviving eager quiet-row insert failure"
+	cmdUUID := uuid.NewString()
+	turn1Item := store.Item{
+		ID: "user-turn1-eager-fail", ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: turn1Text,
+		CreatedAt: 10, UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(turn1Item); err != nil {
+		t.Fatalf("InsertItem turn 1: %v", err)
+	}
+	// Start an active Turn 2 in triage + store so resolveUserMessagePlacement
+	// selects messagePersistQuiet (eagerPersist == true) for Claude flush dispatch.
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind:      provider.EventTurnStart,
+		ThreadID:  thread.ID,
+		TurnID:    "turn-2-active",
+		Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("Handle(EventTurnStart): %v", err)
+	}
+	turn2Item := store.Item{
+		ID: "user-turn2-active", ThreadID: thread.ID, TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "turn 2 active",
+		CreatedAt: 20, UpdatedAt: 20,
+	}
+	if err := app.store.InsertItem(turn2Item); err != nil {
+		t.Fatalf("InsertItem turn 2: %v", err)
+	}
+
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	// Step 1: refuse draft writes so Turn 1's cancelled direct send falls back
+	// to rowless requeue (marked confirmedUnrun=true on turn1Item).
+	restoreDraftWrites := refuseDraftWrites(t, reviewDispatch{dbPath: dbPath})
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
+	}); err != nil {
+		t.Fatalf("Handle(cancelled): %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+	})
+
+	// Step 2: install a live Claude session and refuse ONLY the fresh quiet
+	// user_text insert during active-turn eagerPersist dispatch.
+	var sendCalls atomic.Int32
+	app.sessionManager().put(thread.ID, session{
+		Provider: string(provider.Claude),
+		Token:    "tok-eager-fail",
+		Session: &shutdownStubProviderSession{
+			sendFn: func(context.Context, string, provider.SendOptions) error {
+				sendCalls.Add(1)
+				return nil
+			},
+		},
+	})
+	execOnStore(t, dbPath, `CREATE TRIGGER refuse_fresh_quiet_user_insert BEFORE INSERT ON items WHEN NEW.kind = 'user_text' BEGIN SELECT RAISE(ABORT, 'injected eager quiet-row failure'); END`)
+	restoreQuietInsert := func() {
+		execOnStore(t, dbPath, `DROP TRIGGER refuse_fresh_quiet_user_insert`)
+	}
+
+	// Dispatch during the active Claude turn (eagerPersist == true):
+	// promoteStaleFlushRowToQueue atomically replaces turn1Item with a durable
+	// flush_queue_items row, then the fresh quiet-row insert fails before Send,
+	// and requeue re-registers the item in memory.
+	if !app.triage.FlushQueuedItems(thread.ID) {
+		t.Fatal("FlushQueuedItems did not start dispatch")
+	}
+	// Wait for the dispatch worker to finish and requeue the item.
+	waitUntil(t, 3*time.Second, func() bool {
+		app.flushDispatch.mu.Lock()
+		running := app.flushDispatch.running[thread.ID]
+		app.flushDispatch.mu.Unlock()
+		return !running && app.triage.QueuedFlushItemCount(thread.ID) == 1
+	})
+
+	if got := sendCalls.Load(); got != 0 {
+		t.Fatalf("provider Send called %d times after eager quiet-row insert failure, want 0", got)
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	restoreQuietInsert()
+	restoreDraftWrites()
+
+	// Reopen SQLite and run boot recovery: exactly one recoverable copy must
+	// land in the composer draft, turn1Item must be gone, turn2Item intact.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn1Item.ID); err != nil {
+		t.Fatalf("GetThreadItem(turn1): %v", err)
+	} else if found {
+		t.Fatalf("Turn 1 stale row %q still exists in reopened store", turn1Item.ID)
+	}
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn2Item.ID); err != nil || !found {
+		t.Fatalf("Turn 2 item missing: found=%v err=%v", found, err)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || strings.Count(draft.Content, turn1Text) != 1 {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q exactly once", found, draft.Content, turn1Text)
+	}
+}
