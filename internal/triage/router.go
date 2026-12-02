@@ -818,11 +818,11 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	}
 	// Preserve wire order: if earlier same-scope rows (such as background
 	// completion siblings) were deferred behind the stream just settled
-	// above or are mid-drain, wait for pending settles and drain ready rows
-	// before persisting this later tool launch.
-	if r.hasQueuedOrDrainingInterruptItemsForScope(evt.ThreadID, eventParentID(evt)) {
+	// above or are mid-drain, wait for pending settles and exhaust ready
+	// same-scope retries before allocating this launch's item_index.
+	if scope := eventParentID(evt); r.hasQueuedOrDrainingInterruptItemsForScope(evt.ThreadID, scope) {
 		r.waitThreadSettles(evt.ThreadID)
-		r.drainInterruptQueueIfIdle(evt.ThreadID)
+		r.drainScopeBeforeDirectPersist(evt.ThreadID, scope)
 	}
 	// Lifecycle row first so the file-change / command-mutation helpers
 	// below find an existing item to attach their rich payload onto via

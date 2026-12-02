@@ -1020,3 +1020,120 @@ func TestDeferOrPersistSerializesWithInProgressDrainAndRespectsBacklog(t *testin
 		}
 	})
 }
+
+type dropTriggerAfterNFailuresObserver struct {
+	*unsavedRowRecorder
+	raw       *sql.DB
+	targetID  string
+	dropSQL   string
+	dropAfter int
+	mu        sync.Mutex
+	failures  int
+	dropErr   error
+}
+
+func (o *dropTriggerAfterNFailuresObserver) RowRefused(row UnsavedRow, err error) {
+	o.unsavedRowRecorder.RowRefused(row, err)
+	if row.ItemID != o.targetID {
+		return
+	}
+	o.mu.Lock()
+	o.failures++
+	shouldDrop := o.failures == o.dropAfter
+	o.mu.Unlock()
+	if shouldDrop {
+		_, dropErr := o.raw.Exec(o.dropSQL)
+		o.mu.Lock()
+		o.dropErr = dropErr
+		o.mu.Unlock()
+	}
+}
+
+// TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex pins Must-Fix #1:
+// when queued row A fails on attempt 1 (stream close) and attempt 2 (during
+// handleToolStart) before recovering on attempt 3, drainScopeBeforeDirectPersist
+// exhausts A's retries before handleToolStart allocates tool B's item_index so
+// A commits strictly before B (A.ItemIndex < B.ItemIndex).
+func TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex(t *testing.T) {
+	router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+	obs := &dropTriggerAfterNFailuresObserver{
+		unsavedRowRecorder: recorder,
+		raw:                raw,
+		targetID:           "retry-twice-a",
+		dropSQL:            `DROP TRIGGER IF EXISTS fail_retry_twice_a`,
+		dropAfter:          2,
+	}
+	router.SetUnsavedRowObserver(obs)
+
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
+	}); err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+	rowA := store.Item{
+		ID:        "retry-twice-a",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Earlier notice A",
+		CreatedAt: now.UnixMilli(),
+		UpdatedAt: now.UnixMilli(),
+	}
+	if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
+		t.Fatalf("queue rowA: %v", err)
+	}
+	if _, err := raw.Exec(`CREATE TRIGGER fail_retry_twice_a BEFORE INSERT ON items WHEN NEW.id = 'retry-twice-a' BEGIN SELECT RAISE(ABORT, 'transient busy'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_retry_twice_a`) }()
+
+	// Stream close triggers attempt 1 -> fails transiently -> rowA retained.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("block stop: %v", err)
+	}
+	router.WaitForPendingSettles()
+	if !router.rowQueued("t1", rowA.ID) {
+		t.Fatalf("prerequisite: expected %s retained after attempt 1", rowA.ID)
+	}
+
+	// Next top-level tool launch arrives: drainScopeBeforeDirectPersist tries
+	// attempt 2 (fails, observer drops trigger) and attempt 3 (succeeds!) before
+	// allocating tool-b's item_index.
+	toolMeta, _ := json.Marshal(map[string]any{
+		"toolName": "Read",
+		"input":    map[string]any{"file_path": "/tmp/after.go"},
+	})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "tool-b",
+		ItemType: "Read", Meta: toolMeta, Timestamp: now.Add(2 * time.Second),
+	}); err != nil {
+		t.Fatalf("tool start: %v", err)
+	}
+
+	obs.mu.Lock()
+	failures, dropErr := obs.failures, obs.dropErr
+	obs.mu.Unlock()
+	if dropErr != nil {
+		t.Fatalf("drop trigger: %v", dropErr)
+	}
+	if failures != 2 {
+		t.Fatalf("expected exactly 2 failed attempts before 3rd-attempt recovery, got %d", failures)
+	}
+
+	gotA, foundA, err := st.GetThreadItem("t1", rowA.ID)
+	if err != nil || !foundA {
+		t.Fatalf("lookup rowA: found=%v err=%v", foundA, err)
+	}
+	gotB, foundB, err := st.GetThreadItem("t1", "tool-b")
+	if err != nil || !foundB {
+		t.Fatalf("lookup tool-b: found=%v err=%v", foundB, err)
+	}
+	if gotA.ItemIndex >= gotB.ItemIndex {
+		t.Fatalf("wire order inverted: rowA.ItemIndex=%d >= tool-b.ItemIndex=%d", gotA.ItemIndex, gotB.ItemIndex)
+	}
+}

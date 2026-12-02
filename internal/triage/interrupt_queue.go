@@ -331,6 +331,35 @@ func (r *Router) drainInterruptQueueIfIdle(threadID string) {
 	}
 }
 
+// drainScopeBeforeDirectPersist drains every ready queued row in scope
+// before a synchronous write (such as handleToolStart) allocates a new
+// item_index in that scope. If an earlier queued row hits a transient
+// failure, it retries up to maxInterruptQueuePersistAttempts while scope
+// remains idle so the row either commits with a lower item_index than the
+// incoming launch or exhausts its retries and is reported/dropped before
+// the launch persists.
+func (r *Router) drainScopeBeforeDirectPersist(threadID, scope string) {
+	lock := r.drainLock(threadID)
+	lock.Lock()
+	var errs []error
+	for range maxInterruptQueuePersistAttempts {
+		r.mu.Lock()
+		st := r.threadStateIfPresent(threadID)
+		shouldDrain := st != nil && st.streamingScopeCounts[scope] == 0 && hasQueuedForScopeLocked(st, scope)
+		r.mu.Unlock()
+		if !shouldDrain {
+			break
+		}
+		if err := r.drainQueueLocked(threadID, false, idleScopeRow); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	lock.Unlock()
+	if err := errors.Join(errs...); err != nil {
+		r.providerWriteFailed(threadID, "drain interrupt queue for thread "+threadID, err)
+	}
+}
+
 // idleScopeRow drains a row once its scope has no open stream.
 func idleScopeRow(st *threadState, queued queuedPersistence) (bool, bool) {
 	return st.streamingScopeCounts[queued.item.ParentID] == 0, false
