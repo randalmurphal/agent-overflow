@@ -673,3 +673,124 @@ func TestDisallowPreviewPortRetiresRemovedPortOnTransientScanFailure(t *testing.
 		t.Fatalf("MintPreviewURL(3000) after disallowing 5173: %v", err)
 	}
 }
+
+func TestDisallowPreviewPortOnTransientFailureDoesNotReopenIdleReleasedListeners(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+		{Port: 3000, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) || !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("gateway ports before idle release = %v, want 5173 and 3000", gateway.Ports())
+	}
+
+	// Idle tick releases both ports while preview.last still caches them.
+	if !app.devServerScanTick(ctx) {
+		t.Fatal("idle tick stopped scan loop")
+	}
+	if got := gateway.Ports(); len(got) != 0 {
+		t.Fatalf("gateway ports after idle release = %v, want empty", got)
+	}
+
+	// Disallowing 5173 while scan fails transiently must NOT re-bind idle-released port 3000.
+	scanner.err = context.DeadlineExceeded
+	if _, err := app.DisallowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+	if got := gateway.Ports(); len(got) != 0 {
+		t.Fatalf("gateway ports after disallow on failed scan = %v, want empty (idle-released port 3000 must stay closed)", got)
+	}
+	app.preview.mu.Lock()
+	cached := append([]devscan.DevServer(nil), app.preview.last...)
+	app.preview.mu.Unlock()
+	for _, row := range cached {
+		if row.Port == 5173 && row.Allowed {
+			t.Fatalf("cached list still marks disallowed port 5173 allowed: %+v", cached)
+		}
+	}
+}
+
+func TestConcurrentAllowPreviewPortWinsOverStaleDisallowFailureReconcile(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("initial AllowPreviewPort: %v", err)
+	}
+
+	// Gate DisallowPreviewPort right after its failed scan and before
+	// reconcileRemovedPreviewPorts acquires scan.Lock().
+	reachedReconcile := make(chan struct{})
+	releaseReconcile := make(chan struct{})
+	app.preview.beforeReconcileRemoved = func() {
+		close(reachedReconcile)
+		<-releaseReconcile
+	}
+	scanner.err = context.DeadlineExceeded
+
+	disallowErr := make(chan error, 1)
+	go func() {
+		_, err := app.DisallowPreviewPort(ctx, 5173)
+		disallowErr <- err
+	}()
+
+	<-reachedReconcile
+
+	// Concurrent AllowPreviewPort re-enables 5173 and its scan succeeds before
+	// the stale disallow's reconcile runs.
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+	}
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("concurrent AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("gateway ports after concurrent allow = %v, want 5173", gateway.Ports())
+	}
+
+	close(releaseReconcile)
+	if err := <-disallowErr; err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+
+	// The stale disallow reconcile must see 5173 is allowed again and keep it live.
+	if !slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("stale disallow retired concurrently re-allowed port 5173: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(5173) failed after concurrent re-allow: %v", err)
+	}
+}

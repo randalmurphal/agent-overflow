@@ -67,6 +67,9 @@ type previewState struct {
 	// scanWanted overrides devServerScanWanted in tests that exercise
 	// devServerScanTick without standing up a remote-scoped transport session.
 	scanWanted func() bool
+	// beforeReconcileRemoved is a test-only synchronization gate invoked right
+	// before reconcileRemovedPreviewPorts acquires scan.Lock().
+	beforeReconcileRemoved func()
 	// scanScope is an isolated boot's scan roots, set only by
 	// ConfigureIsolation (IsolationConfig.ScanScopePIDs). Nil outside an
 	// isolated boot.
@@ -749,13 +752,31 @@ func removedPreviewPorts(before, after []int) map[int]struct{} {
 
 // reconcileRemovedPreviewPorts applies an explicit DisallowPreviewPort removal
 // against the cached list and preview gateway when the follow-up scan failed
-// transiently. Ports attributed to a live thread remain shared as attributed;
-// ports shared solely by the persisted set are retired immediately while
-// unrelated previews stay up.
+// transiently. It re-checks the current persisted previewPorts under scan.Lock
+// so a concurrent AllowPreviewPort is never undone, and retires only the
+// disallowed ports via gateway.RetirePorts so idle-released listeners are never
+// reopened. Ports attributed to a live thread remain shared as attributed.
 func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
+	if a.preview.beforeReconcileRemoved != nil {
+		a.preview.beforeReconcileRemoved()
+	}
 	a.preview.scan.Lock()
 	defer a.preview.scan.Unlock()
 	if a.previewHalted() != nil {
+		return
+	}
+
+	currentlyAllowed := make(map[int]struct{})
+	for _, port := range a.currentSettings().Network.PreviewPorts {
+		currentlyAllowed[port] = struct{}{}
+	}
+	stillRemoved := make(map[int]struct{}, len(removed))
+	for port := range removed {
+		if _, reAllowed := currentlyAllowed[port]; !reAllowed {
+			stillRemoved[port] = struct{}{}
+		}
+	}
+	if len(stillRemoved) == 0 {
 		return
 	}
 
@@ -764,13 +785,17 @@ func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
 	a.preview.mu.Unlock()
 
 	next := make([]devscan.DevServer, 0, len(prior))
+	var retire []int
+	seenInPrior := make(map[int]struct{}, len(prior))
 	for _, row := range prior {
-		if _, wasRemoved := removed[row.Port]; wasRemoved && row.Source == devscan.SourceAllowed {
+		seenInPrior[row.Port] = struct{}{}
+		if _, wasRemoved := stillRemoved[row.Port]; wasRemoved && row.Source == devscan.SourceAllowed {
 			if row.ThreadID != "" {
 				row.Source = devscan.SourceAttributed
 				next = append(next, row)
 				continue
 			}
+			retire = append(retire, row.Port)
 			if row.Listening {
 				row.Allowed = false
 				row.Source = devscan.SourceSeen
@@ -781,8 +806,20 @@ func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
 		}
 		next = append(next, row)
 	}
+	for port := range stillRemoved {
+		if _, seen := seenInPrior[port]; !seen {
+			retire = append(retire, port)
+		}
+	}
 
-	next = a.reconcilePreviewListeners(next)
+	if len(retire) > 0 && a.previewGatewayBuilt() {
+		a.preview.mu.Lock()
+		gateway := a.preview.gateway
+		a.preview.mu.Unlock()
+		if gateway != nil {
+			gateway.RetirePorts(retire)
+		}
+	}
 
 	a.preview.mu.Lock()
 	a.preview.last = next
