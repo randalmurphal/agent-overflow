@@ -170,6 +170,76 @@ func TestNewSessionRemovesBothPromptFilesWhenTheSpawnFails(t *testing.T) {
 	}
 }
 
+func TestNewSessionWritesAndRemovesMCPConfigFile(t *testing.T) {
+	t.Parallel()
+	argvPath := t.TempDir() + "/argv.txt"
+	binary := writeArgvRecordingClaude(t, argvPath)
+	tokenURL := "http://127.0.0.1:4321/mcp/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	servers := map[string]any{
+		"ao-thread-tools": map[string]any{"url": tokenURL},
+	}
+
+	dir := t.TempDir()
+	s, err := NewSession(context.Background(), testThread, Config{
+		Reaper:          procutiltest.Reaper(),
+		Retention:       UserHomeRetention(0),
+		Binary:          binary,
+		MCPServers:      servers,
+		SystemPromptDir: dir,
+	}, func(provider.ProviderEvent) {})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if s.mcpConfigPath == "" {
+		t.Fatal("mcpConfigPath is empty, want written file")
+	}
+	data, err := os.ReadFile(s.mcpConfigPath)
+	if err != nil {
+		t.Fatalf("read mcp config file: %v", err)
+	}
+	if !strings.Contains(string(data), tokenURL) {
+		t.Fatalf("mcp config file missing server URL: %s", data)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := os.Stat(s.mcpConfigPath); !os.IsNotExist(err) {
+		t.Errorf("os.Stat(%s) = %v after Close, want removed", s.mcpConfigPath, err)
+	}
+	raw, err := os.ReadFile(argvPath)
+	if err != nil {
+		t.Fatalf("read argv: %v", err)
+	}
+	argv := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if !hasArgPair(argv, "--mcp-config", s.mcpConfigPath) {
+		t.Errorf("spawned argv lacks --mcp-config %s: %v", s.mcpConfigPath, argv)
+	}
+	if strings.Contains(string(raw), "/mcp/") {
+		t.Errorf("spawned argv leaked MCP capability token: %s", raw)
+	}
+
+	// Failed spawn must also remove the MCP config file.
+	failDir := t.TempDir()
+	_, err = NewSession(context.Background(), testThread, Config{
+		Reaper:          procutiltest.Reaper(),
+		Retention:       UserHomeRetention(0),
+		Binary:          t.TempDir() + "/does-not-exist",
+		MCPServers:      servers,
+		SystemPromptDir: failDir,
+	}, func(provider.ProviderEvent) {})
+	if err == nil {
+		t.Fatal("NewSession succeeded with missing binary")
+	}
+	entries, err := os.ReadDir(failDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", failDir, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed spawn left files in dir: %v", entries)
+	}
+}
+
 // A process that dies without Close cannot remove its prompt files. They
 // must then be in SystemPromptDir, which the app empties at boot, and never
 // in the shared temp directory, where nothing would remove them.

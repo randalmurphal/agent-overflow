@@ -273,15 +273,25 @@ func (a *claudeAdapter) transcriptLeaf() string {
 }
 
 // claudeMCPServerSpecs decodes the `--mcp-config` payload the app spawned
-// this mock with. The entries carry the per-thread endpoint and token an
-// mcpCall step calls, so they stay in this process: the session_config
+// this mock with (either inline JSON or a path to a JSON file, matching the
+// real Claude Code CLI). The entries carry the per-thread endpoint and token
+// an mcpCall step calls, so they stay in this process: the session_config
 // report derives NAMES from the same argv separately (claudeSessionConfig).
 func claudeMCPServerSpecs(raw string) map[string]json.RawMessage {
+	if raw == "" {
+		return nil
+	}
 	var payload struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
 	if json.Unmarshal([]byte(raw), &payload) != nil {
-		return nil
+		fileData, err := os.ReadFile(raw)
+		if err != nil {
+			return nil
+		}
+		if json.Unmarshal(fileData, &payload) != nil {
+			return nil
+		}
 	}
 	return payload.MCPServers
 }

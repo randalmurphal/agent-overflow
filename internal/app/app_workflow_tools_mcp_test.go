@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -249,9 +250,16 @@ func TestClaudeTUISessionStartsAndWatchesARunThroughTheWorkflowTools(t *testing.
 	if !hasArgPair(argv, "--allowedTools", WorkflowToolsAllowedTool) {
 		t.Fatalf("argv has no `--allowedTools %s`: %v", WorkflowToolsAllowedTool, argv)
 	}
-	raw, ok := argValue(argv, "--mcp-config")
+	mcpPath, ok := argValue(argv, "--mcp-config")
 	if !ok {
 		t.Fatalf("argv has no --mcp-config: %v", argv)
+	}
+	if strings.Contains(mcpPath, "/mcp/") {
+		t.Fatalf("argv --mcp-config leaked URL: %q", mcpPath)
+	}
+	raw, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read --mcp-config %s: %v", mcpPath, err)
 	}
 	var config struct {
 		MCPServers map[string]struct {
@@ -259,7 +267,7 @@ func TestClaudeTUISessionStartsAndWatchesARunThroughTheWorkflowTools(t *testing.
 			Timeout int64  `json:"timeout"`
 		} `json:"mcpServers"`
 	}
-	if err := json.Unmarshal([]byte(raw), &config); err != nil {
+	if err := json.Unmarshal(raw, &config); err != nil {
 		t.Fatalf("decode --mcp-config %s: %v", raw, err)
 	}
 	entry, ok := config.MCPServers[workflowMCPName]
@@ -349,8 +357,19 @@ func TestStartSession_ClaudeAllowsTheWorkflowToolsWithoutAPrompt(t *testing.T) {
 	if !hasArgPair(argv, "--allowedTools", WorkflowToolsAllowedTool) {
 		t.Fatalf("argv has no `--allowedTools %s`: %v", WorkflowToolsAllowedTool, argv)
 	}
-	if !slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, `"`+workflowMCPName+`"`) }) {
-		t.Fatalf("argv --mcp-config does not name %s: %v", workflowMCPName, argv)
+	mcpPath, ok := argValue(argv, "--mcp-config")
+	if !ok {
+		t.Fatalf("argv has no --mcp-config: %v", argv)
+	}
+	if strings.Contains(mcpPath, "/mcp/") {
+		t.Fatalf("argv --mcp-config leaked URL: %q", mcpPath)
+	}
+	mcpRaw, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read --mcp-config %s: %v", mcpPath, err)
+	}
+	if !strings.Contains(string(mcpRaw), `"`+workflowMCPName+`"`) {
+		t.Fatalf("--mcp-config file does not name %s: %s", workflowMCPName, mcpRaw)
 	}
 }
 

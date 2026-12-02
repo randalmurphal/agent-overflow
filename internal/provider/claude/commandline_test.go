@@ -20,9 +20,13 @@ func withTestRetention(cfg Config) Config {
 	return cfg
 }
 
-// buildArgs is the session argv for tests that do not exercise retention.
+// buildArgs is the session argv for tests that do not exercise retention or MCP files.
 func buildArgs(cfg Config, systemPromptPath, appendSystemPromptPath string) []string {
-	line, err := sessionCommandLine(withTestRetention(cfg), systemPromptPath, appendSystemPromptPath)
+	return buildArgsWithMCP(cfg, systemPromptPath, appendSystemPromptPath, "")
+}
+
+func buildArgsWithMCP(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfigPath string) []string {
+	line, err := sessionCommandLine(withTestRetention(cfg), systemPromptPath, appendSystemPromptPath, mcpConfigPath)
 	if err != nil {
 		panic(err)
 	}

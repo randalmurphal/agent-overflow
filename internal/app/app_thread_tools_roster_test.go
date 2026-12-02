@@ -163,14 +163,21 @@ func TestStartSession_AWorkerAtTheLimitStartsWithoutSpawning(t *testing.T) {
 		t.Errorf("append file at the limit: %q, %v", content, err)
 	}
 	// The tool list the session itself reads, over the registration its
-	// start made.
-	raw, _ := argValue(argv, "--mcp-config")
+	// start made. --mcp-config carries a 0600 file path, never the token URL.
+	mcpPath, _ := argValue(argv, "--mcp-config")
+	if strings.Contains(mcpPath, "/mcp/") {
+		t.Fatalf("--mcp-config leaked URL in argv: %q", mcpPath)
+	}
+	raw, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read --mcp-config file %q: %v", mcpPath, err)
+	}
 	var config struct {
 		MCPServers map[string]struct {
 			URL string `json:"url"`
 		} `json:"mcpServers"`
 	}
-	if err := json.Unmarshal([]byte(raw), &config); err != nil || config.MCPServers[threadMCPName].URL == "" {
+	if err := json.Unmarshal(raw, &config); err != nil || config.MCPServers[threadMCPName].URL == "" {
 		t.Fatalf("--mcp-config = %q, %v", raw, err)
 	}
 	status, reply := remoteMCPRequest(t, config.MCPServers[threadMCPName].URL, "tools/list", map[string]any{})

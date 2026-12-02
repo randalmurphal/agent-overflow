@@ -337,8 +337,20 @@ func TestStartSession_ClaudeAllowsTheTrackerToolsWithoutAPrompt(t *testing.T) {
 		if got := hasArgPair(argv, "--allowedTools", TrackerToolsAllowedTool); got != source {
 			t.Fatalf("with a source %v: argv allows the tracker tools = %v: %v", source, got, argv)
 		}
-		if got := slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, `"`+trackerMCPName+`"`) }); got != source {
-			t.Fatalf("with a source %v: argv --mcp-config names %s = %v", source, trackerMCPName, got)
+		mcpPath, hasMCP := argValue(argv, "--mcp-config")
+		var mcpRaw []byte
+		if hasMCP {
+			if strings.Contains(mcpPath, "/mcp/") {
+				t.Fatalf("argv --mcp-config leaked URL: %q", mcpPath)
+			}
+			var err error
+			mcpRaw, err = os.ReadFile(mcpPath)
+			if err != nil {
+				t.Fatalf("read --mcp-config %q: %v", mcpPath, err)
+			}
+		}
+		if got := strings.Contains(string(mcpRaw), `"`+trackerMCPName+`"`); got != source {
+			t.Fatalf("with a source %v: --mcp-config file names %s = %v", source, trackerMCPName, got)
 		}
 		appendPath, found := argValue(argv, "--append-system-prompt-file")
 		if !found {

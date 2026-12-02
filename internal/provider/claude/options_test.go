@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -609,21 +610,36 @@ func TestBuildArgsCanMergeFirstPartyMCPWithNativeDiscovery(t *testing.T) {
 		Reaper: procutiltest.Reaper(),
 		MCPServers: map[string]any{
 			"workflows": map[string]any{
-				"url":     "http://127.0.0.1/mcp",
+				"url":     "http://127.0.0.1/mcp/secret-uuid-token",
 				"headers": map[string]string{"Authorization": "Bearer token"},
 			},
 		},
 	}
-	args := buildArgs(cfg, "", "")
+	mcpPath, err := WriteMCPConfigFile(t.TempDir(), cfg.MCPServers)
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile: %v", err)
+	}
+	t.Cleanup(func() { RemoveMCPConfigFile(mcpPath) })
+
+	args := buildArgsWithMCP(cfg, "", "", mcpPath)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--mcp-config") {
-		t.Fatalf("args missing --mcp-config: %v", args)
+	if !strings.Contains(joined, "--mcp-config "+mcpPath) {
+		t.Fatalf("args missing --mcp-config %s: %v", mcpPath, args)
 	}
 	if strings.Contains(joined, "--strict-mcp-config") {
 		t.Fatalf("merge args unexpectedly disable native discovery: %v", args)
 	}
-	if !strings.Contains(joined, `"headers":{"Authorization":"Bearer token"}`) {
-		t.Fatalf("args missing HTTP auth headers: %v", args)
+	for _, secret := range []string{"/mcp/secret-uuid-token", "Bearer token"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("argv leaked MCP secret %q: %v", secret, args)
+		}
+	}
+	written, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read mcp config file: %v", err)
+	}
+	if !strings.Contains(string(written), `"headers":{"Authorization":"Bearer token"}`) {
+		t.Fatalf("mcp config file missing HTTP auth headers: %s", written)
 	}
 }
 

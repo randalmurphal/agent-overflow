@@ -709,6 +709,13 @@ func TestSessionCloseRemovesTheSystemPromptFile(t *testing.T) {
 		t.Fatalf("WriteSystemPromptFile() error = %v", err)
 	}
 	t.Cleanup(func() { claude.RemoveSystemPromptFile(path) })
+	mcpPath, err := claude.WriteMCPConfigFile(t.TempDir(), map[string]any{
+		"ao-workflow-tools": map[string]any{"url": "http://127.0.0.1:9/mcp/tok"},
+	})
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile() error = %v", err)
+	}
+	t.Cleanup(func() { claude.RemoveMCPConfigFile(mcpPath) })
 
 	s := &Session{
 		threadID:         testThread,
@@ -718,6 +725,7 @@ func TestSessionCloseRemovesTheSystemPromptFile(t *testing.T) {
 		logf:             func(string, ...any) {},
 		onEvent:          func(provider.ProviderEvent) {},
 		systemPromptPath: path,
+		mcpConfigPath:    mcpPath,
 	}
 	s.rec = newReconstructor(s.feedEnvelope)
 
@@ -726,6 +734,9 @@ func TestSessionCloseRemovesTheSystemPromptFile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("os.Stat(%s) = %v, want the file removed", path, err)
+	}
+	if _, err := os.Stat(mcpPath); !os.IsNotExist(err) {
+		t.Fatalf("os.Stat(%s) = %v, want the mcp config file removed", mcpPath, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("second Close should be a no-op: %v", err)
