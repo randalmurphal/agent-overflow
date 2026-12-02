@@ -366,14 +366,18 @@ func (h *Harness) HarnessReplayBundle(name string, opts harness.ReplayOptions) (
 		return harness.ReplayStatus{}, err
 	}
 	identity, err := database.RestoreFrom(filepath.Join(dir, "db.snapshot"))
+	if identity.ReplicaGeneration != "" || identity.BackendID != "" {
+		// Re-publish immediately: the bootstrap manifest and every sync
+		// response serve from this cache, and a client that keeps seeing the
+		// pre-restore generation never drops the replica the restore just
+		// invalidated (docs/architecture/thread-replica-sync.md §3.3). Even if
+		// post-commit cleanup returned an error, the committed generation is
+		// live in SQLite and must be published before returning the error.
+		h.config.Host.PublishStoreIdentity(identity)
+	}
 	if err != nil {
 		return harness.ReplayStatus{}, err
 	}
-	// Re-publish immediately: the bootstrap manifest and every sync
-	// response serve from this cache, and a client that keeps seeing the
-	// pre-restore generation never drops the replica the restore just
-	// invalidated (docs/architecture/thread-replica-sync.md §3.3).
-	h.config.Host.PublishStoreIdentity(identity)
 	return h.replayerEngine().Start(eventsPath, opts)
 }
 

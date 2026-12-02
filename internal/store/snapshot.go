@@ -84,6 +84,9 @@ func (s *Store) RestoreFrom(srcPath string) (Identity, error) {
 		}
 	}
 	if err != nil {
+		if committed {
+			return identity, err
+		}
 		return Identity{}, err
 	}
 	return identity, nil
