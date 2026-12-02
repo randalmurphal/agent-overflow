@@ -13,6 +13,10 @@ import { contentKey } from '../../../utils/fnv1a';
 
 export const CODE_WRAP_STATE_MAX_ENTRIES = 256;
 
+/** Bubbling event dispatched by code-block hosts when the reader toggles line
+ *  wrapping, so an ancestor streaming height floor can release cleanly. */
+export const CODE_WRAP_TOGGLE_EVENT = 'ao:code-wrap-toggle';
+
 const unwrapped = new Map<string, true>();
 
 function key(lang: string, sourceKey: string): string {

@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import TailClampedText from './TailClampedText.svelte';
 import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_MIN_KEEP_CHARS } from './tailWindow';
+import { observeDisplayFrameStepMs } from '../../utils/scroll/cadence';
+import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 
 describe('<TailClampedText>', () => {
 
@@ -124,5 +126,127 @@ describe('<TailClampedText>', () => {
       flushSync();
       expect(bodyText(container)).toBe('settled summary tail');
     });
+  });
+
+  it('advances its line slide on every 240Hz frame even under repeated 60Hz presentation timestamps', () => {
+    const clock = installFakeRafClock();
+    let roCallback: ResizeObserverCallback | null = null;
+    const observed: Element[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          roCallback = cb;
+        }
+        observe(el: Element): void {
+          observed.push(el);
+        }
+        disconnect(): void {}
+      },
+    );
+    try {
+      const { container } = render(TailClampedText, {
+        props: { text: 'line 1\nline 2\nline 3', expanded: false, testId: 'body' },
+      });
+      flushSync();
+      const outer = container.querySelector<HTMLElement>('[data-testid="body"]')!;
+      const inner = outer.firstElementChild as HTMLElement;
+      expect(observed).toEqual([inner, outer]);
+
+      const emitSizes = (innerH: number, outerH: number) => {
+        roCallback?.(
+          [
+            { target: inner, borderBoxSize: [{ blockSize: innerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+            { target: outer, borderBoxSize: [{ blockSize: outerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      };
+      const inlineTranslateY = (el: HTMLElement): number => {
+        const match = /^translateY\(([-\d.]+)px\)$/.exec(el.style.transform);
+        return match ? Number(match[1]) : 0;
+      };
+
+      // Establish 240Hz display cadence on the shared observer, then set up a
+      // clamped baseline (3 lines = 60px) and grow by one 20px line to arm a 20px slide.
+      const interval = 1000 / 240;
+      const timestampInterval = 1000 / 60;
+      for (let i = 0; i < 6; i++) observeDisplayFrameStepMs(interval);
+      emitSizes(60, 60);
+      emitSizes(80, 60);
+      expect(inlineTranslateY(inner)).toBe(20);
+
+      // Advance across a full 60Hz tick boundary (4 delivered 240Hz frames, 3 of
+      // which repeat the previous presentation timestamp). Every single frame must
+      // move the slide strictly closer to 0.
+      let prevY = inlineTranslateY(inner);
+      let repeatedTicksObserved = 0;
+      let lastTs = -1;
+      for (let i = 0; i < 6; i++) {
+        const ts = Math.floor((clock.now() + interval) / timestampInterval) * timestampInterval;
+        if (ts === lastTs) repeatedTicksObserved += 1;
+        lastTs = ts;
+        clock.tick(interval, ts);
+        const nextY = inlineTranslateY(inner);
+        expect(nextY).toBeLessThan(prevY);
+        prevY = nextY;
+      }
+      expect(repeatedTicksObserved).toBeGreaterThanOrEqual(3);
+    } finally {
+      clock.restore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('bounds frame 1 of a slide to a single frame even after a slow ~49ms mount frame polluted shared cadence', () => {
+    const clock = installFakeRafClock();
+    let roCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          roCallback = cb;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const { container } = render(TailClampedText, {
+        props: { text: 'line 1\nline 2\nline 3', expanded: false, testId: 'body' },
+      });
+      flushSync();
+      const outer = container.querySelector<HTMLElement>('[data-testid="body"]')!;
+      const inner = outer.firstElementChild as HTMLElement;
+      const emitSizes = (innerH: number, outerH: number) => {
+        roCallback?.(
+          [
+            { target: inner, borderBoxSize: [{ blockSize: innerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+            { target: outer, borderBoxSize: [{ blockSize: outerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      };
+      const inlineTranslateY = (el: HTMLElement): number => {
+        const match = /^translateY\(([-\d.]+)px\)$/.exec(el.style.transform);
+        return match ? Number(match[1]) : 0;
+      };
+
+      // Simulate one slow 49ms layout frame during timeline mount seeding shared cadence.
+      observeDisplayFrameStepMs(49, 49);
+
+      // Arm one 19.5px line slide, then advance a single normal 60Hz (16.67ms) frame.
+      emitSizes(58.5, 58.5);
+      emitSizes(78, 58.5);
+      expect(inlineTranslateY(inner)).toBe(19.5);
+
+      clock.tick(1000 / 60);
+      // One 60Hz frame drains 35% of 19.5px -> ~12.75px (dy ~-6.75px),
+      // never a 49ms teleport down to 5.25px (dy -14.25px).
+      expect(inlineTranslateY(inner)).toBeGreaterThanOrEqual(12);
+    } finally {
+      clock.restore();
+      vi.unstubAllGlobals();
+    }
   });
 });

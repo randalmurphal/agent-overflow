@@ -33,6 +33,9 @@ export interface SpringChaseDeps {
   currentScrollTop(forceLayoutRead?: boolean): number;
   /** Client height for sentinel rebasing; avoids forcing layout when cached. */
   currentClientHeight?(forceLayoutRead?: boolean): number;
+  /** True when the surface has no scroller viewport RO pushing resizes, so
+   *  sentinel ticks must read live DOM geometry (e.g. ActivityRun). */
+  sentinelRequiresGeometryRead?: boolean;
   arrival: ArrivalReadback;
   writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget: number): number | undefined;
   liveContentActive(): boolean;
@@ -46,6 +49,7 @@ export interface SpringChaseDeps {
 export interface SpringChase {
   start(): void;
   cancel(): void;
+  shiftPosition(readback: number): void;
   snapOscillationToBottom(caller: ScrollWriteCaller, top: number): void;
   gateOpen(): boolean;
   isActive(): boolean;

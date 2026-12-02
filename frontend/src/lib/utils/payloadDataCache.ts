@@ -17,6 +17,7 @@ import { boundedPayloadVersionString } from './payloadVersion';
 // per-thread visible-row working set, while still bounding worst-case
 // heap if the user opens a long string of large threads in sequence.
 const PAYLOAD_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PAYLOAD_CACHE_MAX_ENTRIES = 512;
 
 export interface PayloadCacheEntry {
   chunks: string[];
@@ -91,7 +92,13 @@ export function writePayloadCache(
   const stored: PayloadCacheEntry = { ...entry, bytes };
   payloadCache.set(key, stored);
   payloadCacheBytes += bytes;
-  while (payloadCacheBytes > PAYLOAD_CACHE_MAX_BYTES) {
+  evictPayloadCacheTo(PAYLOAD_CACHE_MAX_BYTES, PAYLOAD_CACHE_MAX_ENTRIES);
+}
+
+function evictPayloadCacheTo(maxBytes: number, maxEntries: number): void {
+  const byteLimit = Math.max(0, maxBytes);
+  const entryLimit = Math.max(0, maxEntries);
+  while (payloadCacheBytes > byteLimit || payloadCache.size > entryLimit) {
     const oldestKey = payloadCache.keys().next().value;
     if (oldestKey === undefined) break;
     const oldest = payloadCache.get(oldestKey);
@@ -115,13 +122,19 @@ export function clearPayloadCacheForThread(threadId: string): void {
   }
 }
 
+/** Trim oldest entries down to `maxBytes` and `maxEntries` during
+ *  idle/background memory trim, keeping the most recently accessed thread
+ *  previews warm. */
+export function trimPayloadCache(maxBytes = 2 * 1024 * 1024, maxEntries = 128): void {
+  evictPayloadCacheTo(maxBytes, maxEntries);
+}
+
+export function payloadCacheStats(): { entries: number; bytes: number } {
+  return { entries: payloadCache.size, bytes: payloadCacheBytes };
+}
+
 /** Test-only reset. */
 export function __resetPayloadCacheForTest(): void {
   payloadCache.clear();
   payloadCacheBytes = 0;
-}
-
-/** Test-only inspection. */
-export function __payloadCacheStatsForTest(): { entries: number; bytes: number } {
-  return { entries: payloadCache.size, bytes: payloadCacheBytes };
 }

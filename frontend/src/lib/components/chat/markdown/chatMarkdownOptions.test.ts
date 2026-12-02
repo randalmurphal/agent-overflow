@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { markedImageAttributes, markedSoftBreak } from '../../../markdown';
 import type { ForgeAttachmentSource } from '../../../utils/forgeAttachments';
+import { buildPathLinkExtension } from '../../../utils/pathLinkExtension';
 import { chatMarkdownExtensions, chatMarkdownForgeOptions } from './chatMarkdownOptions';
 
 const source = (forge: 'github' | 'gitlab'): ForgeAttachmentSource => ({
@@ -42,5 +43,17 @@ describe('chatMarkdownForgeOptions', () => {
     expect(order.slice(0, 5)).toEqual(['forgeAttachment', 'forgeAttachmentBlock', 'forgeRepositoryFiles', 'forgeReference', 'softBreak']);
     expect(order.indexOf('details')).toBeGreaterThan(order.indexOf('forgeEmoji'));
     expect(order.indexOf('details')).toBeGreaterThan(order.indexOf('softBreak'));
+  });
+
+  it('interns identical path-link extensions and extension arrays across row mounts', () => {
+    const forge = chatMarkdownForgeOptions(null, false);
+    const extA = buildPathLinkExtension([{ path: 'src/a.ts' }, { path: 'src/b.ts' }], '/repo', 'editor');
+    const extB = buildPathLinkExtension([{ path: 'src/b.ts' }, { path: 'src/a.ts' }], '/repo', 'editor');
+    expect(extA).toBeDefined();
+    expect(extB).toBe(extA);
+
+    const listA = chatMarkdownExtensions({ forge, pathLink: extA });
+    const listB = chatMarkdownExtensions({ forge, pathLink: extB });
+    expect(listB).toBe(listA);
   });
 });

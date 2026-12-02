@@ -1,4 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
+import { __resetAnimationFrameCoordinatorForTest } from '../../utils/animationFrameBatcher';
+import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 import { forEachSeed, seededRandom } from '../../../test/helpers/seededRandom';
 import {
   PerItemSmoother,
@@ -34,11 +36,20 @@ class FakeClock implements SmoothingClock {
   // Advance the clock and fire callbacks that were pending BEFORE this
   // call. Callbacks scheduled during firing are deferred to the next
   // tickFrame, mirroring rAF semantics (one batch per frame).
-  tickFrame(ms: number): void {
+  tickFrame(ms: number, frameTimestamp?: number): void {
     this.current += ms;
     const toFire = [...this.pending.entries()];
     this.pending.clear();
-    for (const [, cb] of toFire) cb(this.current);
+    const ts = frameTimestamp ?? this.current;
+    for (const [, cb] of toFire) cb(ts);
+  }
+  // Fire pending callbacks at an explicit wall-clock reading and presentation
+  // timestamp (for modeling VSync callback jitter).
+  tickAt(wallNow: number, frameTimestamp: number): void {
+    this.current = wallNow;
+    const toFire = [...this.pending.entries()];
+    this.pending.clear();
+    for (const [, cb] of toFire) cb(frameTimestamp);
   }
   pendingCount(): number {
     return this.pending.size;
@@ -449,6 +460,91 @@ describe('PerItemSmoother — rate ceiling and per-tick work cap', () => {
     expect(timesA.length).toBeGreaterThan(30);
     expect(timesB.length).toBeGreaterThan(30);
     expect(shared).toBe(0);
+  });
+
+  it.each([
+    ['matching 240Hz timestamps', 240],
+    ['foreign 60Hz timestamps on 240Hz delivery', 60],
+  ])('spreads four production panes to one reveal per frame under %s', (_, timestampHz) => {
+    // Drive four backlogged production PerItemSmoother instances through the
+    // real animationFrameBatcher coordinator (default clock) so repeated
+    // presentation timestamps from another monitor cannot collapse all four
+    // panes onto the same frame.
+    const clock = installFakeRafClock();
+    __resetAnimationFrameCoordinatorForTest();
+    __resetRevealFrameGateForTest();
+
+    try {
+      const revealsPerFrame = new Map<number, number>();
+      let currentFrame = 0;
+      const smoothers = Array.from({ length: 4 }, () => {
+        const smoother = new PerItemSmoother({
+          onReveal: () => {
+            revealsPerFrame.set(currentFrame, (revealsPerFrame.get(currentFrame) ?? 0) + 1);
+          },
+        });
+        smoother.appendDelta('word '.repeat(600));
+        return smoother;
+      });
+
+      const deliveryMs = 1000 / 240;
+      const tsPeriodMs = 1000 / timestampHz;
+      for (let f = 1; f <= 480; f++) {
+        currentFrame = f;
+        const ts = Math.floor((clock.now() + deliveryMs) / tsPeriodMs) * tsPeriodMs;
+        clock.tick(deliveryMs, ts);
+      }
+      for (const smoother of smoothers) smoother.dispose();
+
+      // Inspect the second second (frames 241..480) after warmup.
+      let singleRevealFrames = 0;
+      let multiRevealFrames = 0;
+      for (let f = 241; f <= 480; f++) {
+        const count = revealsPerFrame.get(f) ?? 0;
+        if (count === 1) singleRevealFrames += 1;
+        else if (count > 1) multiRevealFrames += 1;
+      }
+      expect(singleRevealFrames).toBeGreaterThan(150);
+      expect(multiRevealFrames).toBe(0);
+    } finally {
+      __resetAnimationFrameCoordinatorForTest();
+      __resetRevealFrameGateForTest();
+      clock.restore();
+    }
+  });
+
+  it('does not skip 60Hz frames under ±1.7ms callback jitter', () => {
+    // At 60Hz (16.67ms period), callback jitter can put a late frame at
+    // 15.8ms and the next on-time frame at 29.9ms inside the same 15ms
+    // wall-clock bucket. Every 60Hz VSync frame must still advance so the
+    // reveal never drops a 33ms beat hitch.
+    const clock = new FakeClock();
+    let frameTs = 0;
+    const revealFrames: number[] = [];
+    const smoother = new PerItemSmoother({
+      onReveal: () => revealFrames.push(frameTs),
+      clock,
+    });
+    smoother.appendDelta('a '.repeat(200));
+    const fire = (ts: number, wallNow: number) => {
+      frameTs = ts;
+      clock.tickAt(wallNow, ts);
+    };
+    // Establish 60Hz panel cadence across two frames, then alternate late/early callbacks
+    // that land inside the same 15ms wall-clock bucket ([15..30), [45..60), ...).
+    fire(16.67, 16.67);
+    fire(33.34, 33.34);
+    const pairs: [number, number][] = [
+      [50.0, 45.8], // slot 3
+      [66.67, 59.8], // still slot 3 in wall clock, but a distinct 60Hz VSync frame
+      [83.34, 83.34],
+      [100.0, 90.8], // slot 6
+      [116.67, 104.8], // still slot 6 in wall clock
+    ];
+    for (const [ts, wall] of pairs) fire(ts, wall);
+    smoother.dispose();
+    // Every jittered 60Hz frame must produce a reveal (no skipped 33ms hitches).
+    expect(revealFrames).toEqual([16.67, 33.34, 50.0, 66.67, 83.34, 100.0, 116.67]);
   });
 
   it('bounds how long a pane can be held off the frame gate', () => {

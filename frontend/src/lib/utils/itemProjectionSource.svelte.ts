@@ -49,6 +49,8 @@ import { payloadVersionKey } from './payloadDataCache';
  * heap if a reader expands their way through a long session.
  */
 export const ITEM_PROJECTION_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+const ITEM_PROJECTION_SOURCE_MAX_ENTRIES = 512;
+const ITEM_PROJECTION_ERROR_FLOOR_BYTES = 64;
 
 export interface ItemProjectionSource {
   /** Complete stored `items.meta`. Empty when the row had none. */
@@ -66,8 +68,13 @@ interface SourceEntry {
 }
 
 const entries = new Map<string, SourceEntry>();
-let totalBytes = 0;
-const inFlight = new Set<string>();
+// Active fetches track whether their thread was cleared while in flight so a
+// late response or rejection never repopulates an abandoned entry.
+const inFlight = new Map<string, { cleared: boolean }>();
+const retainedCounts = new Map<string, number>();
+// Keys whose owning thread was cleared (pane switch/close) while another pane
+// still retained them; dropped immediately once the last holder releases.
+const evictOnRelease = new Set<string>();
 
 /**
  * Reactivity: `readItemProjectionSource` reads `generation` so a landed
@@ -86,34 +93,101 @@ function threadPrefix(threadId: string): string {
   return `${encoded.slice(0, -1)},`;
 }
 
+function evictUnretained(
+  maxEntries: number,
+  maxBytes: number,
+  preserveKey?: string,
+): boolean {
+  let unretainedCount = 0;
+  let unretainedBytes = 0;
+  for (const [k, e] of entries) {
+    if ((retainedCounts.get(k) ?? 0) === 0) {
+      unretainedCount += 1;
+      unretainedBytes += e.bytes;
+    }
+  }
+  let dropped = false;
+  for (const [candidate, entry] of entries) {
+    if (unretainedCount <= maxEntries && unretainedBytes <= maxBytes) break;
+    if (candidate === preserveKey) continue;
+    if ((retainedCounts.get(candidate) ?? 0) > 0) continue;
+    entries.delete(candidate);
+    evictOnRelease.delete(candidate);
+    unretainedCount -= 1;
+    unretainedBytes -= entry.bytes;
+    dropped = true;
+  }
+  return dropped;
+}
+
 function store(key: string, entry: Omit<SourceEntry, 'bytes'>): void {
   const existing = entries.get(key);
   if (existing) {
     entries.delete(key);
-    totalBytes -= existing.bytes;
   }
   const source = entry.source;
   const bytes = source
     ? source.meta.length + source.payloadMeta.length + source.payloadPreviewSpans.length
-    : 0;
-  // An entry too large to cache would evict everything and then itself;
-  // drop it instead. The card re-fetches on its next expand, which is
-  // the same cost it already paid, rather than emptying the cache for
-  // every other card on screen.
-  if (bytes > ITEM_PROJECTION_SOURCE_MAX_BYTES) {
+    : Math.max(ITEM_PROJECTION_ERROR_FLOOR_BYTES, entry.error?.length ?? ITEM_PROJECTION_ERROR_FLOOR_BYTES);
+  // Drop an unretained entry that exceeds the reusable byte budget so it does
+  // not flush every warm entry; keep it while actively retained by an open
+  // card and reclaim it once the last holder releases.
+  if (bytes > ITEM_PROJECTION_SOURCE_MAX_BYTES && (retainedCounts.get(key) ?? 0) === 0) {
     generation += 1;
     return;
   }
   entries.set(key, { ...entry, bytes });
-  totalBytes += bytes;
-  while (totalBytes > ITEM_PROJECTION_SOURCE_MAX_BYTES) {
-    const oldestKey = entries.keys().next().value;
-    if (oldestKey === undefined || oldestKey === key) break;
-    const oldest = entries.get(oldestKey);
-    entries.delete(oldestKey);
-    if (oldest) totalBytes -= oldest.bytes;
-  }
+  evictUnretained(ITEM_PROJECTION_SOURCE_MAX_ENTRIES, ITEM_PROJECTION_SOURCE_MAX_BYTES, key);
   generation += 1;
+}
+
+/**
+ * Retain a recovered projection-source entry while a mounted/expanded card is
+ * displaying it so normal LRU inserts, idle trims, and sibling-pane switches
+ * never evict visible content out from under the reader. Returns an idempotent
+ * release function.
+ */
+export function retainItemProjectionSource(
+  threadId: string,
+  itemId: string,
+  version: unknown,
+): () => void {
+  if (!threadId || !itemId) return () => {};
+  const key = sourceKey(threadId, itemId, version);
+  retainedCounts.set(key, (retainedCounts.get(key) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (retainedCounts.get(key) ?? 0) - 1;
+    if (next > 0) {
+      retainedCounts.set(key, next);
+      return;
+    }
+    retainedCounts.delete(key);
+    let dropped = false;
+    const current = entries.get(key);
+    if (evictOnRelease.delete(key) || (current && current.bytes > ITEM_PROJECTION_SOURCE_MAX_BYTES)) {
+      if (current) {
+        entries.delete(key);
+        dropped = true;
+      }
+    }
+    if (evictUnretained(ITEM_PROJECTION_SOURCE_MAX_ENTRIES, ITEM_PROJECTION_SOURCE_MAX_BYTES)) {
+      dropped = true;
+    }
+    if (dropped) generation += 1;
+  };
+}
+
+/** Drop cold unretained projection-source entries on idle/hide. */
+export function trimItemProjectionSources(
+  maxEntries = 64,
+  maxBytes = 512 * 1024,
+): void {
+  if (evictUnretained(Math.max(0, maxEntries), Math.max(0, maxBytes))) {
+    generation += 1;
+  }
 }
 
 export interface ItemProjectionSourceState {
@@ -157,10 +231,20 @@ export function requestItemProjectionSource(
   itemId: string,
   version: unknown,
 ): void {
+  startItemProjectionSourceRequest(threadId, itemId, version, false);
+}
+
+function startItemProjectionSourceRequest(
+  threadId: string,
+  itemId: string,
+  version: unknown,
+  initialCleared: boolean,
+): void {
   if (!threadId || !itemId) return;
   const key = sourceKey(threadId, itemId, version);
   if (entries.has(key) || inFlight.has(key)) return;
-  inFlight.add(key);
+  const pending = { cleared: initialCleared };
+  inFlight.set(key, pending);
   void (async () => {
     try {
       const result = (await GetThreadItemProjectionSource(threadId, itemId)) as {
@@ -169,6 +253,10 @@ export function requestItemProjectionSource(
         payloadPreviewSpans?: string;
       } | null;
       inFlight.delete(key);
+      if (pending.cleared && (retainedCounts.get(key) ?? 0) === 0) {
+        generation += 1;
+        return;
+      }
       store(key, {
         source: {
           meta: result?.meta ?? '',
@@ -177,12 +265,18 @@ export function requestItemProjectionSource(
         },
         error: null,
       });
+      if (pending.cleared) evictOnRelease.add(key);
     } catch (err) {
       inFlight.delete(key);
+      if (pending.cleared && (retainedCounts.get(key) ?? 0) === 0) {
+        generation += 1;
+        return;
+      }
       // Cached as a failure rather than left absent, so an expanded card
       // shows the error and its retry instead of re-firing the same
       // failing call on every repaint.
       store(key, { source: null, error: err instanceof Error ? err.message : String(err) });
+      if (pending.cleared) evictOnRelease.add(key);
     }
   })();
 }
@@ -196,10 +290,10 @@ export function retryItemProjectionSource(
   const key = sourceKey(threadId, itemId, version);
   const entry = entries.get(key);
   if (!entry || entry.error === null) return;
+  const wasCleared = evictOnRelease.delete(key);
   entries.delete(key);
-  totalBytes -= entry.bytes;
   generation += 1;
-  requestItemProjectionSource(threadId, itemId, version);
+  startItemProjectionSourceRequest(threadId, itemId, version, wasCleared);
 }
 
 /**
@@ -209,12 +303,18 @@ export function retryItemProjectionSource(
  */
 export function clearItemProjectionSourcesForThread(threadId: string): void {
   const prefix = threadPrefix(threadId);
+  for (const [key, pending] of inFlight) {
+    if (key.startsWith(prefix)) pending.cleared = true;
+  }
   let removed = false;
   for (const key of entries.keys()) {
     if (!key.startsWith(prefix)) continue;
-    const entry = entries.get(key);
+    if ((retainedCounts.get(key) ?? 0) > 0) {
+      evictOnRelease.add(key);
+      continue;
+    }
     entries.delete(key);
-    if (entry) totalBytes -= entry.bytes;
+    evictOnRelease.delete(key);
     removed = true;
   }
   if (removed) generation += 1;
@@ -224,6 +324,7 @@ export function clearItemProjectionSourcesForThread(threadId: string): void {
 export function __resetItemProjectionSourceCacheForTest(): void {
   entries.clear();
   inFlight.clear();
-  totalBytes = 0;
+  retainedCounts.clear();
+  evictOnRelease.clear();
   generation += 1;
 }

@@ -130,4 +130,59 @@ public class SocketMessagesTest {
         bounded.acknowledge(deliveries.get(0).sequence);
         assertTrue(bounded.awaitDrained());
     }
+
+    @Test public void largeQueuedBurstSplitsAcrossBoundedDeliveries() throws Exception {
+        List<SocketMessages.Batch> deliveries = new ArrayList<>();
+        SocketMessages messages = new SocketMessages(true, deliveries::add);
+        assertTrue(messages.add("m0"));
+        for (int i = 1; i <= 25; i++) {
+            assertTrue(messages.add("m" + i));
+        }
+        assertEquals(1, deliveries.size());
+        assertEquals(List.of("m0"), deliveries.get(0).messages);
+
+        messages.acknowledge(deliveries.get(0).sequence);
+        assertEquals(2, deliveries.size());
+        assertEquals(SocketMessages.MAX_DELIVERY_MESSAGES, deliveries.get(1).messages.size());
+        assertEquals("m1", deliveries.get(1).messages.get(0));
+        assertEquals("m16", deliveries.get(1).messages.get(15));
+
+        messages.acknowledge(deliveries.get(1).sequence);
+        assertEquals(3, deliveries.size());
+        assertEquals(9, deliveries.get(2).messages.size());
+        assertEquals("m17", deliveries.get(2).messages.get(0));
+        assertEquals("m25", deliveries.get(2).messages.get(8));
+
+        messages.acknowledge(deliveries.get(2).sequence);
+        assertTrue(messages.awaitDrained());
+    }
+
+    @Test public void largePayloadBurstSplitsAtCharacterLimit() throws Exception {
+        List<SocketMessages.Batch> deliveries = new ArrayList<>();
+        SocketMessages messages = new SocketMessages(true, deliveries::add);
+        assertTrue(messages.add("seed"));
+
+        // Queue three frames (far fewer than MAX_DELIVERY_MESSAGES) whose combined
+        // length exceeds MAX_DELIVERY_CHARS by 1 so the character cap splits them
+        // into [first, second] then [third].
+        int half = SocketMessages.MAX_DELIVERY_CHARS / 2;
+        String first = "a".repeat(half);
+        String second = "b".repeat(SocketMessages.MAX_DELIVERY_CHARS - half);
+        String third = "c";
+        assertTrue(messages.add(first));
+        assertTrue(messages.add(second));
+        assertTrue(messages.add(third));
+        assertEquals(1, deliveries.size());
+
+        messages.acknowledge(deliveries.get(0).sequence);
+        assertEquals(2, deliveries.size());
+        assertEquals(List.of(first, second), deliveries.get(1).messages);
+
+        messages.acknowledge(deliveries.get(1).sequence);
+        assertEquals(3, deliveries.size());
+        assertEquals(List.of(third), deliveries.get(2).messages);
+
+        messages.acknowledge(deliveries.get(2).sequence);
+        assertTrue(messages.awaitDrained());
+    }
 }

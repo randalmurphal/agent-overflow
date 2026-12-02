@@ -214,7 +214,7 @@ describe('<OverlayScrollbar>', () => {
 
     const thumb = getByTestId('overlay-scrollbar-thumb');
     expect(thumb.style.height).toBe('50px');
-    expect(thumb.style.top).toBe('0px');
+    expect(thumb.style.transform).toBe('translateY(0px)');
   });
 
   it('stays out of the way when there is nothing to scroll', async () => {
@@ -232,7 +232,7 @@ describe('<OverlayScrollbar>', () => {
     target.scrollTop = 300;
     await tick();
 
-    expect(getByTestId('overlay-scrollbar-thumb').style.top).toBe('150px');
+    expect(getByTestId('overlay-scrollbar-thumb').style.transform).toBe('translateY(150px)');
   });
 
   it('drags the surface by the distance the pointer moved', async () => {
@@ -664,7 +664,7 @@ describe('<OverlayScrollbar>', () => {
     try {
       let ownerDriven = false;
       const { getByTestId, target, track } = await mount({ ownerDrivenPosition: () => ownerDriven });
-      expect(getByTestId('overlay-scrollbar-thumb').style.top).toBe('0px');
+      expect(getByTestId('overlay-scrollbar-thumb').style.transform).toBe('translateY(0px)');
 
       // Streaming pins: owner-driven scroll events land while the bar is
       // hidden (mount's sample has faded by then). Restyling the invisible
@@ -674,13 +674,13 @@ describe('<OverlayScrollbar>', () => {
       vi.advanceTimersByTime(2000);
       target.scrollTop = 300;
       await tick();
-      expect(getByTestId('overlay-scrollbar-thumb').style.top).toBe('0px');
+      expect(getByTestId('overlay-scrollbar-thumb').style.transform).toBe('translateY(0px)');
 
       // The reveal transition re-samples, so the first frame the bar can
       // be seen already shows the true position.
       await fireEvent(track, new MouseEvent('pointerenter', { bubbles: true }));
       await tick();
-      expect(getByTestId('overlay-scrollbar-thumb').style.top).toBe('150px');
+      expect(getByTestId('overlay-scrollbar-thumb').style.transform).toBe('translateY(150px)');
     } finally {
       vi.useRealTimers();
     }

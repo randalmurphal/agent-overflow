@@ -55,20 +55,31 @@ export function parseJsonObject(raw: string | undefined | null): Record<string, 
     // stability only for itself).
     return parsedResult;
   }
-  while (
-    cache.size > 0 &&
-    (cache.size >= PARSE_CACHE_CAP || cacheChars + raw.length > PARSE_CACHE_BYTE_BUDGET)
-  ) {
-    // Map iterates in insertion order — drop oldest entries until both
-    // bounds hold. Amortized O(1): each entry is evicted at most once.
+  // Drop oldest entries until room exists for the incoming entry.
+  evictParseJsonObjectCacheTo(PARSE_CACHE_CAP - 1, PARSE_CACHE_BYTE_BUDGET - raw.length);
+  cache.set(raw, parsedResult);
+  cacheChars += raw.length;
+  return parsedResult;
+}
+
+function evictParseJsonObjectCacheTo(maxEntries: number, maxChars: number): void {
+  const entryLimit = Math.max(0, maxEntries);
+  const charLimit = Math.max(0, maxChars);
+  while (cache.size > entryLimit || cacheChars > charLimit) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
     cacheChars -= oldest.length;
   }
-  cache.set(raw, parsedResult);
-  cacheChars += raw.length;
-  return parsedResult;
+}
+
+/** Trim oldest entries down to bounded hot limits during idle/background trim. */
+export function trimParseJsonObjectCache(maxEntries = 128, maxChars = 1 << 20): void {
+  evictParseJsonObjectCacheTo(maxEntries, maxChars);
+}
+
+export function parseJsonObjectCacheStats(): { entries: number; chars: number } {
+  return { entries: cache.size, chars: cacheChars };
 }
 
 /**

@@ -2,7 +2,10 @@ package selfupdate
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -136,5 +139,87 @@ func TestSweepStagingDirMissingDirIsNotAnError(t *testing.T) {
 	}
 	if err := SweepStagingDir(""); err == nil {
 		t.Fatal("SweepStagingDir(\"\") = nil, want an error")
+	}
+}
+
+func TestStageCopyContextCancellationRemovesTempAndPublishesNothing(t *testing.T) {
+	srcDir := t.TempDir()
+	payload := bytes.Repeat([]byte("agent-overflow-cancel"), 4096)
+	src, digest := writeArtifact(t, srcDir, "source.bin", payload)
+	dstDir := filepath.Join(t.TempDir(), StagingDirName)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := StageCopyContext(ctx, src, dstDir, "agent-overflow-wsl-amd64.exe", digest); !errors.Is(err, context.Canceled) {
+		t.Fatalf("StageCopyContext with canceled ctx = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(dstDir); !os.IsNotExist(err) {
+		t.Fatalf("dstDir should not contain artifacts after pre-canceled copy: err=%v", err)
+	}
+}
+
+func TestRetireStagedFileCoversScopedDowngradeAndLegacyLayout(t *testing.T) {
+	configDir := t.TempDir()
+	scopeA := StagingScopeDir("Ubuntu", "/home/user/.local/share/agent-overflow")
+	scopeB := StagingScopeDir("Ubuntu-24.04", "/home/user/.local/share/agent-overflow")
+
+	// Stage scoped file A, scoped sibling B, and a legacy flat sibling file.
+	srcA, digestA := writeArtifact(t, t.TempDir(), "a.bin", []byte("downgrade-payload-A"))
+	srcB, digestB := writeArtifact(t, t.TempDir(), "b.bin", []byte("sibling-payload-B"))
+	srcLegacy, digestLegacy := writeArtifact(t, t.TempDir(), "legacy.bin", []byte("legacy-sibling-payload"))
+
+	stagedA, err := StageCopy(srcA, filepath.Join(configDir, StagingDirName, scopeA), "agent-overflow-wsl-amd64.exe", digestA)
+	if err != nil {
+		t.Fatalf("StageCopy A: %v", err)
+	}
+	stagedB, err := StageCopy(srcB, filepath.Join(configDir, StagingDirName, scopeB), "agent-overflow-wsl-amd64.exe", digestB)
+	if err != nil {
+		t.Fatalf("StageCopy B: %v", err)
+	}
+	stagedLegacy, err := StageCopy(srcLegacy, filepath.Join(configDir, StagingDirName), "agent-overflow-wsl-amd64.exe", digestLegacy)
+	if err != nil {
+		t.Fatalf("StageCopy legacy: %v", err)
+	}
+
+	// Retiring scoped A removes both its executable and its empty scope dir
+	// (so an older version booted after a downgrade inherits no scoped residue)
+	// while leaving scoped sibling B and the legacy flat file untouched.
+	dirA := InstallDirective{
+		Filename: "agent-overflow-wsl-amd64.exe",
+		Scope:    scopeA,
+		SHA256:   hex.EncodeToString(digestA),
+		Version:  "0.0.8",
+	}
+	if err := RetireStagedFile(configDir, dirA); err != nil {
+		t.Fatalf("RetireStagedFile(scoped A): %v", err)
+	}
+	if _, err := os.Stat(stagedA); !os.IsNotExist(err) {
+		t.Fatalf("stagedA still present after RetireStagedFile: err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(stagedA)); !os.IsNotExist(err) {
+		t.Fatalf("empty scopeA dir still present after RetireStagedFile: err=%v", err)
+	}
+	if _, err := os.Stat(stagedB); err != nil {
+		t.Fatalf("scoped sibling B disturbed: %v", err)
+	}
+	if _, err := os.Stat(stagedLegacy); err != nil {
+		t.Fatalf("legacy flat sibling disturbed: %v", err)
+	}
+
+	// Legacy unscoped directives share the flat update/ root where ownership
+	// cannot be established, so RetireStagedFile leaves the file intact.
+	dirLegacy := InstallDirective{
+		Filename: "agent-overflow-wsl-amd64.exe",
+		SHA256:   hex.EncodeToString(digestLegacy),
+		Version:  "0.0.9",
+	}
+	if err := RetireStagedFile(configDir, dirLegacy); err != nil {
+		t.Fatalf("RetireStagedFile(legacy): %v", err)
+	}
+	if _, err := os.Stat(stagedLegacy); err != nil {
+		t.Fatalf("legacy flat file was unexpectedly removed: %v", err)
+	}
+	if _, err := os.Stat(stagedB); err != nil {
+		t.Fatalf("scoped sibling B disturbed by legacy retire: %v", err)
 	}
 }

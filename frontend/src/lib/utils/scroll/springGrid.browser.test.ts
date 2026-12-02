@@ -69,7 +69,7 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
       const callbacks = [...frames.values()];
       frames.clear();
       for (const callback of callbacks) callback(now);
-      referenceTop = reference.step(referenceTop, target, frameIndex === 0 ? 1 : 60 / hz, continuousGrid, accept);
+      referenceTop = reference.step(referenceTop, target, 60 / hz, continuousGrid, accept);
       expect(Math.abs(scroller.scrollTop - referenceTop), `frame ${frameIndex}`).toBeLessThanOrEqual(grid.quantum / 2 + grid.readbackError + 1e-3);
     }
     expect(scroller.scrollTop).toBe(target);

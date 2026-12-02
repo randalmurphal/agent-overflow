@@ -6,7 +6,7 @@
 // "nothing persisted" rather than throwing — the pane's default is always
 // a valid answer.
 
-import { appStorageGet, appStorageSet } from './appStorage';
+import { appStorageDelete, appStorageGet, appStorageSet } from './appStorage';
 import type { DiffReviewScope } from '../types/models';
 
 export interface PersistedReviewScope {
@@ -39,6 +39,10 @@ export function persistScope(
   baseBranch: string | null,
 ): void {
   appStorageSet(storageKey(threadId), JSON.stringify({ scope, baseBranch }));
+}
+
+export function clearPersistedScope(threadId: string): void {
+  appStorageDelete(storageKey(threadId));
 }
 
 export function isReviewScope(value: unknown): value is DiffReviewScope {

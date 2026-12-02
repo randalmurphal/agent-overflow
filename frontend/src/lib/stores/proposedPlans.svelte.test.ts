@@ -4,11 +4,14 @@
 // which forced PlanSidebar to read pane.items as a fallback and coupled it
 // to chat streaming.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  clearProposedPlansForThread,
   getCachedPlanMarkdown,
+  getPlanComments,
   hasLoadedThreadProposedPlans,
   invalidateProposedPlansLoaded,
+  refreshPlanComments,
   retainProposedPlanEventListener,
   setCachedPlanMarkdown,
   upsertProposedPlanForTests,
@@ -17,6 +20,7 @@ import {
   refreshThreadProposedPlans,
   resetProposedPlanCacheForTests,
 } from './proposedPlans.svelte';
+import { trimColdCaches } from '../utils/idleCacheTrim';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
 import { noteThread } from '../transport/entityIndex';
@@ -237,5 +241,90 @@ describe('proposed-plan refresh / sync upsert race', () => {
     expect(getCachedPlanMarkdown('thread-a', 'plan-1', '1\0{}')).toBeNull();
     expect(getCachedPlanMarkdown('thread-b', 'plan-1', '1\0{}')).toBe('# B');
     release2();
+  });
+
+  it('drops inactive thread plans and markdown on idle trim while preserving the active thread', async () => {
+    const release = retainProposedPlanEventListener(() => 'thread-active');
+    setBindingMock('ListThreadProposedPlans', async (tid: string) => [planItem({ threadId: tid })]);
+    await refreshThreadProposedPlans('thread-active');
+    await refreshThreadProposedPlans('thread-cold');
+    setCachedPlanMarkdown('thread-active', 'plan-1', '# Active', '1\0{}');
+    setCachedPlanMarkdown('thread-cold', 'plan-1', '# Cold', '1\0{}');
+
+    trimColdCaches();
+
+    expect(hasLoadedThreadProposedPlans('thread-active')).toBe(true);
+    expect(hasLoadedThreadProposedPlans('thread-cold')).toBe(false);
+    expect(getThreadCurrentProposedPlan('thread-cold')).toBeNull();
+    expect(getCachedPlanMarkdown('thread-active', 'plan-1', '1\0{}')).toBeNull();
+    expect(getCachedPlanMarkdown('thread-cold', 'plan-1', '1\0{}')).toBeNull();
+
+    clearProposedPlansForThread('thread-active');
+    expect(hasLoadedThreadProposedPlans('thread-active')).toBe(false);
+    expect(getThreadCurrentProposedPlan('thread-active')).toBeNull();
+    release();
+  });
+
+  it('discards in-flight plan and comment responses and errors for entries evicted by idle trim', async () => {
+    let resolvePlans!: (items: Item[]) => void;
+    let rejectPlans!: (err: Error) => void;
+    let resolveComments!: (comments: unknown[]) => void;
+    let rejectComments!: (err: Error) => void;
+    let planCall = 0;
+    let commentCall = 0;
+    setBindingMock('ListThreadProposedPlans', () => {
+      planCall += 1;
+      if (planCall === 1) {
+        return new Promise<Item[]>((resolve, reject) => {
+          resolvePlans = resolve;
+          rejectPlans = reject;
+        });
+      }
+      return Promise.resolve([planItem({ id: 'plan-fresh', threadId: 'thread-cold-race', summary: 'Fresh' })]);
+    });
+    setBindingMock('ListProposedPlanComments', () => {
+      commentCall += 1;
+      if (commentCall === 1) {
+        return new Promise<unknown[]>((resolve, reject) => {
+          resolveComments = resolve;
+          rejectComments = reject;
+        });
+      }
+      return Promise.resolve([{ id: 'c-fresh', body: 'fresh comment' }]);
+    });
+
+    // 1. Late rejection after idle trim must be ignored without logging errors
+    // (fails immediately if the cache[key] !== entry identity guard is removed).
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const plansPendingErr = refreshThreadProposedPlans('thread-cold-race');
+      const commentsPendingErr = refreshPlanComments('thread-cold-race', 'plan-1');
+      trimColdCaches();
+      rejectPlans(new Error('stale plan failure'));
+      rejectComments(new Error('stale comment failure'));
+      await Promise.all([plansPendingErr, commentsPendingErr]);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 2. Late resolution after idle trim + re-open must not overwrite fresh
+      // entries or mutate detached state.
+      planCall = 0;
+      commentCall = 0;
+      const plansPending = refreshThreadProposedPlans('thread-cold-race');
+      const commentsPending = refreshPlanComments('thread-cold-race', 'plan-1');
+      trimColdCaches();
+
+      // Thread re-opens and loads fresh data while the pre-trim RPCs are still open.
+      await refreshThreadProposedPlans('thread-cold-race');
+      await refreshPlanComments('thread-cold-race', 'plan-1');
+
+      resolvePlans([planItem({ id: 'plan-stale', threadId: 'thread-cold-race', summary: 'Stale' })]);
+      resolveComments([{ id: 'c-stale', body: 'stale comment' }]);
+      await Promise.all([plansPending, commentsPending]);
+
+      expect(getThreadProposedPlans('thread-cold-race').map((p) => p.id)).toEqual(['plan-fresh']);
+      expect(getPlanComments('thread-cold-race', 'plan-1').map((c) => c.id)).toEqual(['c-fresh']);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

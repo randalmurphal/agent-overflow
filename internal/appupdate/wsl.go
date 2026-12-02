@@ -41,6 +41,7 @@
 package appupdate
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -105,9 +106,12 @@ const (
 // ConfigureWSL before the transport server starts and never mutated after,
 // so readers need no lock.
 type wslUpdateMode struct {
-	// stagingDir is <WSLConfigDir()>/update — the launcher's own staging
-	// directory, seen from this side of the boundary through /mnt/c.
-	stagingDir string
+	// stagingDir is <WSLConfigDir()>/update/<stagingScope>: this backend's
+	// isolated staging directory seen through /mnt/c. Scoping by distro and
+	// markerDir ensures sibling distros or dev/prod backends never overwrite or
+	// sweep each other's staged executables.
+	stagingDir   string
+	stagingScope string
 	// markerDir is the backend's app-managed data dir (the same root
 	// initStores resolves), holding the update-intent marker. Deliberately NOT
 	// the Windows-side dir: the marker is this process's own record of what it
@@ -180,8 +184,10 @@ func (a *Service) ConfigureWSL(config WSLConfig) error {
 	if config.BackstopTimeout <= 0 {
 		config.BackstopTimeout = wslInstallBackstopTimeout
 	}
+	scope := selfupdate.StagingScopeDir(os.Getenv("WSL_DISTRO_NAME"), config.MarkerDir)
 	mode := &wslUpdateMode{
-		stagingDir:      filepath.Join(config.StagingRoot, selfupdate.StagingDirName),
+		stagingDir:      filepath.Join(config.StagingRoot, selfupdate.StagingDirName, scope),
+		stagingScope:    scope,
 		markerDir:       config.MarkerDir,
 		launcherFailure: config.LauncherFailure,
 		ackTimeout:      config.ACKTimeout,
@@ -281,9 +287,7 @@ func clearWSLUpdateResidue(mode *wslUpdateMode) {
 	if err := selfupdate.ClearMarker(mode.markerDir); err != nil {
 		log.Printf("updater: clear update marker: %v", err)
 	}
-	if err := selfupdate.SweepStagingDir(mode.stagingDir); err != nil {
-		log.Printf("updater: sweep staging dir: %v", err)
-	}
+	sweepAndRemoveStagingDir(mode.stagingDir, "after marker reconciliation")
 }
 
 // setUpdateApplyFailure records the boot notice CheckForUpdate surfaces on
@@ -318,20 +322,26 @@ func (a *Service) ApplyFailure() string {
 // exposes after a download. StageCopy re-verifies the bytes it writes against
 // that digest: the artifact crosses a filesystem this process does not own, and
 // that check is the backend-side integrity gate on the hop.
-func (a *Service) stageWSLUpdate(rel *updater.Release) (terminal func()) {
+func (a *Service) stageWSLUpdate(ctx context.Context, attemptGen uint64, rel *updater.Release) (terminal func()) {
+	// The launcher installs the staged copy and ends this backend without
+	// the framework's Restart, which is what removes the download
+	// otherwise. A failed or cancelled copy is retried by a new download.
+	defer discardFrameworkStaging(a.updater.handle, "after WSL copy")
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return a.failWSLStaging(attemptGen, err)
+		}
+		return nil
+	}
 	mode := a.updater.wsl
 	filename, version, digest, err := releaseIdentity(rel)
 	if err != nil {
-		return a.failWSLStaging(err)
+		return a.failWSLStaging(attemptGen, err)
 	}
 	src := a.updater.handle.DownloadedPath()
 	if src == "" {
-		return a.failWSLStaging(errors.New("updater: the download reported success but staged no file"))
+		return a.failWSLStaging(attemptGen, errors.New("updater: the download reported success but staged no file"))
 	}
-	// The launcher installs the staged copy and ends this backend without
-	// the framework's Restart, which is what removes the download
-	// otherwise. A failed copy is retried by a new download.
-	defer removeFrameworkDownload(src)
 
 	// One staged artifact at a time. The directive names a bare filename the
 	// launcher resolves inside this directory, so a previous download's .exe
@@ -342,15 +352,34 @@ func (a *Service) stageWSLUpdate(rel *updater.Release) (terminal func()) {
 	a.updater.staged = nil
 	a.updater.mu.Unlock()
 	if err := selfupdate.SweepStagingDir(mode.stagingDir); err != nil {
-		return a.failWSLStaging(err)
+		return a.failWSLStaging(attemptGen, err)
 	}
 
-	staged, err := selfupdate.StageCopy(src, mode.stagingDir, filename, digest)
+	staged, err := selfupdate.StageCopyContext(ctx, src, mode.stagingDir, filename, digest)
 	if err != nil {
-		return a.failWSLStaging(err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return a.failWSLStaging(attemptGen, err)
+			}
+			log.Printf("updater: WSL staging cancelled: %v", err)
+			return nil
+		}
+		return a.failWSLStaging(attemptGen, err)
 	}
 
 	a.updater.mu.Lock()
+	if a.updater.shuttingDown || ctx.Err() != nil {
+		shuttingDown := a.updater.shuttingDown
+		ctxErr := ctx.Err()
+		a.updater.mu.Unlock()
+		if rmErr := os.Remove(staged); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			log.Printf("updater: remove cancelled WSL staged artifact %s: %v", staged, rmErr)
+		}
+		if !shuttingDown && errors.Is(ctxErr, context.DeadlineExceeded) {
+			return a.failWSLStaging(attemptGen, ctxErr)
+		}
+		return nil
+	}
 	a.updater.staged = rel
 	a.updater.mu.Unlock()
 
@@ -358,33 +387,19 @@ func (a *Service) stageWSLUpdate(rel *updater.Release) (terminal func()) {
 	// The same channel and payload shape the desktop bridge forwards for
 	// EventUpdateReady, because it means the same thing to the frontend: the
 	// bytes are in place and the only step left is the user's restart.
-	return func() { a.emit(ReadyChannel.With(rel)) }
-}
-
-// removeFrameworkDownload removes the folder the framework downloaded src
-// into. Only a folder the framework named, directly under the temp
-// directory, is removed.
-func removeFrameworkDownload(src string) {
-	folder, ok := selfupdate.FrameworkDownloadFolder(src, os.TempDir())
-	if !ok {
-		log.Printf("updater: %s is not in a download folder of the updater; its folder is left as it is", src)
-		return
-	}
-	if err := os.RemoveAll(folder); err != nil {
-		log.Printf("updater: remove the download folder %s: %v", folder, err)
-	}
+	return func() { a.emitForAttempt(attemptGen, ReadyChannel.With(rel)) }
 }
 
 // failWSLStaging records a staging failure and returns the terminal event that
 // reports it. The UI has been showing progress since download-started and the
 // framework's own EventUpdateReady is suppressed on this path, so without this
 // the panel would sit at "installing" forever.
-func (a *Service) failWSLStaging(cause error) func() {
+func (a *Service) failWSLStaging(attemptGen uint64, cause error) func() {
 	log.Printf("updater: staging the update for the Windows launcher failed: %v", cause)
 	a.updater.mu.Lock()
 	a.updater.staged = nil
 	a.updater.mu.Unlock()
-	return a.updaterErrorEmitter(updater.ErrorInfo{
+	return a.updaterErrorEmitter(attemptGen, updater.ErrorInfo{
 		Stage:    updater.StageInstall,
 		Message:  cause.Error(),
 		Provider: selfupdate.ProviderName,
@@ -448,6 +463,7 @@ func (a *Service) restartToUpdateWSL(onAbandoned func()) error {
 	log.Printf("updater: handing %s (%s) to the Windows launcher", filename, version)
 	a.emit(InstallChannel.With(selfupdate.InstallDirective{
 		Filename: filename,
+		Scope:    mode.stagingScope,
 		SHA256:   hex.EncodeToString(digest),
 		Version:  version,
 	}))
@@ -575,10 +591,10 @@ func (a *Service) ReportUpdateInstallStatus(stage, version, message string) erro
 	}
 
 	gen := a.updater.installGen
-	onAbandoned, acted := a.abandonWSLInstallLocked(gen)
+	onAbandoned, attemptGen, acted := a.abandonWSLInstallLocked(gen)
 	a.updater.mu.Unlock()
 	if acted {
-		a.emitWSLInstallFailure(launcherFailureMessage(message), onAbandoned)
+		a.emitWSLInstallFailure(attemptGen, launcherFailureMessage(message), onAbandoned)
 	}
 	return nil
 }
@@ -629,10 +645,10 @@ func (a *Service) failWSLInstallOnDeadline(gen uint64, message string) {
 // while already holding the lock.
 func (a *Service) failWSLInstall(gen uint64, message string) {
 	a.updater.mu.Lock()
-	onAbandoned, acted := a.abandonWSLInstallLocked(gen)
+	onAbandoned, attemptGen, acted := a.abandonWSLInstallLocked(gen)
 	a.updater.mu.Unlock()
 	if acted {
-		a.emitWSLInstallFailure(message, onAbandoned)
+		a.emitWSLInstallFailure(attemptGen, message, onAbandoned)
 	}
 }
 
@@ -661,17 +677,20 @@ func (a *Service) failWSLInstall(gen uint64, message string) {
 // a.updater.staged is deliberately left alone: the artifact really is still staged
 // on the Windows side, so a retry has something to hand over, and the next
 // download sweeps it before staging its own.
-func (a *Service) abandonWSLInstallLocked(gen uint64) (onAbandoned func(), acted bool) {
+func (a *Service) abandonWSLInstallLocked(gen uint64) (onAbandoned func(), attemptGen uint64, acted bool) {
 	if a.updater.install == nil || a.updater.installGen != gen {
-		return nil, false
+		return nil, 0, false
 	}
 	onAbandoned = a.updater.installAbandoned
 	a.settleWSLInstallLocked()
 	if err := selfupdate.ClearMarker(a.updater.wsl.markerDir); err != nil {
 		log.Printf("updater: clear update marker after a failed install: %v", err)
 	}
+	a.updater.statusMu.Lock()
+	attemptGen = a.updater.attemptGen
+	a.updater.statusMu.Unlock()
 	a.updater.busy = false
-	return onAbandoned, true
+	return onAbandoned, attemptGen, true
 }
 
 // settleWSLInstallLocked returns the install state to rest: no install in
@@ -693,12 +712,12 @@ func (a *Service) settleWSLInstallLocked() {
 // interleave with a new install claiming the fence. onAbandoned runs first,
 // so the host has reopened what it closed for the restart by the time the
 // error reaches a client.
-func (a *Service) emitWSLInstallFailure(message string, onAbandoned func()) {
+func (a *Service) emitWSLInstallFailure(attemptGen uint64, message string, onAbandoned func()) {
 	log.Printf("updater: install handoff failed: %s", message)
 	if onAbandoned != nil {
 		onAbandoned()
 	}
-	a.emit(ErrorChannel.With(updater.ErrorInfo{
+	a.emitForAttempt(attemptGen, ErrorChannel.With(updater.ErrorInfo{
 		Stage:    updater.StageInstall,
 		Message:  message,
 		Provider: selfupdate.ProviderName,
@@ -765,7 +784,7 @@ func (h wslUpdaterHost) Emit(name string, data ...any) bool {
 	// Not a failure when nothing is bridged: the framework emits several events
 	// that are redundant with the CheckForUpdate RPC's return value.
 	if evt, ok := bridgedEvent(name, payload); ok {
-		h.service.emit(evt)
+		h.service.emitFrameworkEvent(evt)
 	}
 	return true
 }

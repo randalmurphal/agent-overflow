@@ -141,11 +141,16 @@ export async function compressImageToFit(file: File, maxBytes: number): Promise<
     const name = compressedImageName(file.name, format);
 
     const canvas = drawToCanvas(bitmap, base.width, base.height, matte);
-    for (const quality of QUALITY_STEPS) {
-      const blob = await encodeCanvas(canvas, format, quality);
-      if (blob.size <= maxBytes) {
-        return new File([blob], name, { type: blob.type });
+    try {
+      for (const quality of QUALITY_STEPS) {
+        const blob = await encodeCanvas(canvas, format, quality);
+        if (blob.size <= maxBytes) {
+          return new File([blob], name, { type: blob.type });
+        }
       }
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     const lastQuality = QUALITY_STEPS[QUALITY_STEPS.length - 1]!;
@@ -156,9 +161,14 @@ export async function compressImageToFit(file: File, maxBytes: number): Promise<
         Math.max(1, Math.round(base.height * scale)),
         matte,
       );
-      const blob = await encodeCanvas(scaled, format, lastQuality);
-      if (blob.size <= maxBytes) {
-        return new File([blob], name, { type: blob.type });
+      try {
+        const blob = await encodeCanvas(scaled, format, lastQuality);
+        if (blob.size <= maxBytes) {
+          return new File([blob], name, { type: blob.type });
+        }
+      } finally {
+        scaled.width = 0;
+        scaled.height = 0;
       }
     }
     return null;

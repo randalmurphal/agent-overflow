@@ -36,6 +36,12 @@ type Tracker struct {
 	debounce time.Duration
 	sink     func(Geometry)
 
+	// sinkMu serializes debounced timer writes against Flush so an older
+	// timer callback cannot overwrite the final placement on disk.
+	// Lock order: sinkMu -> mu (Record acquires only mu so it never blocks
+	// on disk I/O).
+	sinkMu sync.Mutex
+
 	mu      sync.Mutex
 	latest  Geometry
 	hasData bool
@@ -108,6 +114,9 @@ func (t *Tracker) Record(s Sample) {
 }
 
 func (t *Tracker) fire() {
+	t.sinkMu.Lock()
+	defer t.sinkMu.Unlock()
+
 	t.mu.Lock()
 	if t.stopped || !t.hasData {
 		t.mu.Unlock()
@@ -120,10 +129,13 @@ func (t *Tracker) fire() {
 
 // Flush persists the pending geometry immediately, cancels any scheduled write,
 // and stops the tracker so later events are ignored. Call it once when the
-// window closes (and again as a backstop after the app loop returns — it uses
+// window closes (and again as a backstop after the app loop returns; it uses
 // the in-memory latest, so it is safe even after the window is destroyed).
 // No-ops when nothing has been recorded.
 func (t *Tracker) Flush() {
+	t.sinkMu.Lock()
+	defer t.sinkMu.Unlock()
+
 	t.mu.Lock()
 	if t.timer != nil {
 		t.timer.Stop()

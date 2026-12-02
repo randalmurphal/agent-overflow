@@ -238,6 +238,19 @@ describe('threadItemCache', () => {
     expect(got.latestSettledTurn).toBe(settled);
   });
 
+  it('trimTo retains the newest snapshots and drops older entries', () => {
+    const cache = createThreadItemCache(5);
+    cache.set('t1', makeSnapshot([makeItem('a')]));
+    cache.set('t2', makeSnapshot([makeItem('b')]));
+    cache.set('t3', makeSnapshot([makeItem('c')]));
+
+    cache.trimTo(1);
+    expect(cache.size).toBe(1);
+    expect(cache.get('t1')).toBeNull();
+    expect(cache.get('t2')).toBeNull();
+    expect(cache.get('t3')).not.toBeNull();
+  });
+
 });
 
 it('accounts for completion context and snapshots its mutable fields', () => {

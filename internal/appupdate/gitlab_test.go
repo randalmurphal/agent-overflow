@@ -19,7 +19,6 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
-	"agent-overflow/internal/selfupdate"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -387,12 +386,7 @@ func TestGitLabProviderServesTheLatestCheckAndDownload(t *testing.T) {
 	}
 	// Nothing installs this download, which is what removes it otherwise.
 	t.Cleanup(func() {
-		folder, ok := selfupdate.FrameworkDownloadFolder(a.updater.handle.DownloadedPath(), os.TempDir())
-		if !ok {
-			t.Errorf("download %s is not in a framework download folder", a.updater.handle.DownloadedPath())
-			return
-		}
-		if err := os.RemoveAll(folder); err != nil {
+		if err := a.updater.handle.DiscardStaging(); err != nil {
 			t.Errorf("remove the framework's download: %v", err)
 		}
 	})

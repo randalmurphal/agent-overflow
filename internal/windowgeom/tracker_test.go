@@ -1,6 +1,7 @@
 package windowgeom
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -160,5 +161,74 @@ func TestTrackerDebouncesBurstIntoOneWrite(t *testing.T) {
 	case extra := <-delivered:
 		t.Fatalf("second write delivered (%+v), want burst coalesced to one", extra)
 	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+func TestTrackerFlushWaitsForInFlightTimerWriteSoOlderWriteCannotOverwrite(t *testing.T) {
+	firstEntered := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var (
+		mu      sync.Mutex
+		written []Geometry
+	)
+	tr := NewTracker(5*time.Millisecond, func(g Geometry) {
+		if g.X == 10 {
+			firstEntered <- struct{}{}
+			<-releaseFirst
+		}
+		mu.Lock()
+		written = append(written, g)
+		mu.Unlock()
+	}, Geometry{})
+
+	tr.Record(Sample{Bounds: Rect{X: 10, Y: 10, Width: 800, Height: 600}})
+	select {
+	case <-firstEntered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for debounced timer write to enter sink")
+	}
+
+	// Newer geometry arrives and Flush runs while the older timer write is still
+	// inside sink; Flush must serialize behind the older write and persist last.
+	tr.Record(Sample{Bounds: Rect{X: 99, Y: 88, Width: 1200, Height: 900}})
+	flushDone := make(chan struct{})
+	go func() {
+		tr.Flush()
+		close(flushDone)
+	}()
+
+	select {
+	case <-flushDone:
+		t.Fatal("Flush returned while older debounced sink write was still active")
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	close(releaseFirst)
+	select {
+	case <-flushDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Flush to complete after releasing older write")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(written) < 2 {
+		t.Fatalf("writes = %+v, want at least 2 serialized writes", written)
+	}
+	if written[0].X != 10 {
+		t.Fatalf("first write = %+v, want older X=10 first", written[0])
+	}
+	last := written[len(written)-1]
+	if last.X != 99 || last.Y != 88 {
+		t.Fatalf("final write = %+v (all=%+v), want latest X=99,Y=88 last", last, written)
+	}
+	// Once the newer write lands, no older write may follow it.
+	seenNewer := false
+	for _, g := range written {
+		if g.X == 99 && g.Y == 88 {
+			seenNewer = true
+		} else if seenNewer {
+			t.Fatalf("stale write %+v followed newer write in %+v", g, written)
+		}
 	}
 }

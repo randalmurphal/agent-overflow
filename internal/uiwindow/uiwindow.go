@@ -1,6 +1,7 @@
 package uiwindow
 
 import (
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -15,16 +16,24 @@ import (
 // that to roughly one write per gesture instead of one per pixel.
 const saveDebounce = 500 * time.Millisecond
 
-// geometryEvents are the window events that can change the persisted placement.
-// events.Common is initialized at events-package init, before this var, so the
-// values are populated by the time it is built.
-var geometryEvents = []events.WindowEventType{
+// sampleDebounce coalesces high-frequency move/resize events before querying
+// live window bounds on the UI thread.
+const sampleDebounce = 120 * time.Millisecond
+
+// continuousGeometryEvents fire at pixel/display cadence during a live drag.
+var continuousGeometryEvents = []events.WindowEventType{
 	events.Common.WindowDidMove,
 	events.Common.WindowDidResize,
+}
+
+// discreteGeometryEvents represent explicit state transitions sampled immediately.
+var discreteGeometryEvents = []events.WindowEventType{
 	events.Common.WindowMaximise,
 	events.Common.WindowUnMaximise,
 	events.Common.WindowFullscreen,
 	events.Common.WindowUnFullscreen,
+	events.Windows.WindowEndMove,
+	events.Windows.WindowEndResize,
 }
 
 // actions is what RestoreAndTrack must do to the live window after creating it,
@@ -157,13 +166,159 @@ func RestoreAndTrack(app *application.App, base application.WebviewWindowOptions
 	return window, Track(window, restored, sink)
 }
 
+// sampleCoalescer throttles continuous move/resize notifications before calling
+// sample(), while discrete transitions run immediately and supersede any older
+// in-flight sample. On WindowClosing, CaptureOnClose runs from a synchronous
+// hook before Wails tears down the window so a final resize (even before its
+// first move/resize notification arrives) or in-flight read is captured without
+// stopping tracking on vetoed closes; Stop runs from the non-cancelled
+// WindowClosing listener and shutdown backstop without querying a destroying
+// window.
+type sampleCoalescer struct {
+	mu              sync.Mutex
+	delay           time.Duration
+	sample          func() (windowgeom.Sample, bool)
+	record          func(windowgeom.Sample)
+	timer           *time.Timer
+	timerGen        uint64
+	nextSeq         uint64
+	lastRecordedSeq uint64
+	dirty           bool
+	sampling        bool
+	stopped         bool
+}
+
+func newSampleCoalescer(delay time.Duration, sample func() (windowgeom.Sample, bool), record func(windowgeom.Sample)) *sampleCoalescer {
+	return &sampleCoalescer{delay: delay, sample: sample, record: record}
+}
+
+func (c *sampleCoalescer) Schedule() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopped {
+		return
+	}
+	c.dirty = true
+	if c.timer == nil && !c.sampling {
+		c.armLocked()
+	}
+}
+
+func (c *sampleCoalescer) armLocked() {
+	c.timerGen++
+	gen := c.timerGen
+	c.timer = time.AfterFunc(c.delay, func() {
+		c.runScheduled(gen)
+	})
+}
+
+func (c *sampleCoalescer) runScheduled(gen uint64) {
+	c.mu.Lock()
+	if c.stopped || c.timerGen != gen || !c.dirty {
+		c.mu.Unlock()
+		return
+	}
+	c.timer = nil
+	c.dirty = false
+	c.sampling = true
+	c.nextSeq++
+	seq := c.nextSeq
+	c.mu.Unlock()
+
+	s, ok := c.sample()
+
+	c.mu.Lock()
+	c.sampling = false
+	if !c.stopped && ok && c.timerGen == gen && seq > c.lastRecordedSeq {
+		c.lastRecordedSeq = seq
+		c.record(s)
+	}
+	if !c.stopped && c.dirty && c.timer == nil {
+		c.armLocked()
+	}
+	c.mu.Unlock()
+}
+
+func (c *sampleCoalescer) cancelTimerLocked() {
+	c.timerGen++
+	c.dirty = false
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+}
+
+func (c *sampleCoalescer) RecordNow() {
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return
+	}
+	c.cancelTimerLocked()
+	c.nextSeq++
+	seq := c.nextSeq
+	c.mu.Unlock()
+
+	s, ok := c.sample()
+
+	c.mu.Lock()
+	if !c.stopped && ok && seq > c.lastRecordedSeq {
+		c.lastRecordedSeq = seq
+		c.record(s)
+	}
+	if !c.stopped && c.dirty && c.timer == nil && !c.sampling {
+		c.armLocked()
+	}
+	c.mu.Unlock()
+}
+
+// CaptureOnClose takes one unconditional live snapshot before window
+// destruction so a final resize (including a platform-debounced GTK resize
+// that has not yet delivered its first move/resize event) or an in-flight read
+// is not lost on exit. It leaves the coalescer running so a vetoed close keeps
+// tracking alive. Only normal (non-minimized, non-maximized, non-fullscreen)
+// non-empty bounds are recorded here so a closing fullscreen window on Windows
+// (which decomposes into maximized before WM_CLOSE) cannot corrupt its
+// persisted fullscreen flag.
+func (c *sampleCoalescer) CaptureOnClose() {
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return
+	}
+	c.cancelTimerLocked()
+	c.nextSeq++
+	seq := c.nextSeq
+	c.mu.Unlock()
+
+	s, ok := c.sample()
+	if !ok || s.Minimized || s.Maximized || s.Fullscreen || s.Bounds.Width <= 0 || s.Bounds.Height <= 0 {
+		return
+	}
+
+	c.mu.Lock()
+	if !c.stopped && seq > c.lastRecordedSeq {
+		c.lastRecordedSeq = seq
+		c.cancelTimerLocked()
+		c.record(s)
+	}
+	c.mu.Unlock()
+}
+
+func (c *sampleCoalescer) Stop() {
+	c.mu.Lock()
+	c.stopped = true
+	c.cancelTimerLocked()
+	c.mu.Unlock()
+}
+
 // Track wires w's geometry-affecting events to a debounced persistence sink and
 // returns a flush function. restored is the placement the window opened with so
 // the first maximize/fullscreen event preserves a real normal rect.
 //
 // The returned flush persists the latest geometry immediately and stops
 // tracking; it is also wired to WindowClosing. Callers should additionally call
-// it once after the app loop returns as a backstop — it uses the in-memory
+// it once after the app loop returns as a backstop; it uses the in-memory
 // latest, so it is safe even after the window is destroyed.
 //
 // A nil sink tracks nothing and its flush does nothing: the window shows the
@@ -174,29 +329,66 @@ func Track(w *application.WebviewWindow, restored windowgeom.Geometry, sink func
 		return func() {}
 	}
 	tr := windowgeom.NewTracker(saveDebounce, sink, restored)
-	record := func(*application.WindowEvent) { tr.Record(sampleWindow(w)) }
-	for _, et := range geometryEvents {
-		w.OnWindowEvent(et, record)
+	coalescer := newSampleCoalescer(sampleDebounce, func() (windowgeom.Sample, bool) { return sampleWindow(w) }, tr.Record)
+	onContinuous := func(*application.WindowEvent) { coalescer.Schedule() }
+	for _, et := range continuousGeometryEvents {
+		w.OnWindowEvent(et, onContinuous)
 	}
-	// Flush WITHOUT sampling: by WindowClosing the window can already be
-	// decomposing its state (Windows reports a closing fullscreen window as
-	// un-fullscreened + maximized), so a sample here corrupts the persisted
-	// flags. Flush writes the tracker's in-memory latest — built only from
-	// trustworthy pre-close events — and stops the tracker so teardown
-	// transition events are ignored.
-	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { tr.Flush() })
-	return tr.Flush
+	onDiscrete := func(*application.WindowEvent) { coalescer.RecordNow() }
+	for _, et := range discreteGeometryEvents {
+		w.OnWindowEvent(et, onDiscrete)
+	}
+	flush := func() {
+		coalescer.Stop()
+		tr.Flush()
+	}
+	// Run before Wails' WindowClosing destroy listener starts so any pending
+	// normal placement is sampled against a live window, while vetoed closes
+	// leave tracking intact.
+	w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if e != nil && e.IsCancelled() {
+			return
+		}
+		coalescer.CaptureOnClose()
+	})
+	// Only runs when WindowClosing was not cancelled; flushes cached in-memory
+	// state without touching the destroying window.
+	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		flush()
+	})
+	return flush
 }
 
-func sampleWindow(w *application.WebviewWindow) windowgeom.Sample {
-	b := w.Bounds()
+func buildWindowSnapshot(b application.Rect, max, fs, min bool, display windowgeom.Rect) (windowgeom.Sample, bool) {
+	// Wails returns zero bounds and false flags once a window is destroyed
+	// or before its native impl exists; reject that sentinel snapshot so
+	// it cannot clear persisted maximized/fullscreen flags.
+	if b.Width <= 0 && b.Height <= 0 && !max && !fs && !min {
+		return windowgeom.Sample{}, false
+	}
 	return windowgeom.Sample{
 		Bounds:     windowgeom.Rect{X: b.X, Y: b.Y, Width: b.Width, Height: b.Height},
-		Maximized:  w.IsMaximised(),
-		Fullscreen: w.IsFullscreen(),
-		Minimized:  w.IsMinimised(),
-		Display:    workArea(w),
+		Maximized:  max,
+		Fullscreen: fs,
+		Minimized:  min,
+		Display:    display,
+	}, true
+}
+
+func sampleWindow(w *application.WebviewWindow) (windowgeom.Sample, bool) {
+	type snapshot struct {
+		sample windowgeom.Sample
+		ok     bool
 	}
+	got := application.InvokeSyncWithResult(func() snapshot {
+		b := w.Bounds()
+		max := w.IsMaximised()
+		fs := w.IsFullscreen()
+		min := w.IsMinimised()
+		sample, ok := buildWindowSnapshot(b, max, fs, min, workArea(w))
+		return snapshot{sample: sample, ok: ok}
+	})
+	return got.sample, got.ok
 }
 
 func workArea(w *application.WebviewWindow) windowgeom.Rect {

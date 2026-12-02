@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  __payloadCacheStatsForTest,
+  payloadCacheStats,
   clearPayloadCacheForThread,
   payloadVersionKey,
   readPayloadCache,
@@ -71,14 +71,14 @@ describe('payloadDataCache', () => {
     writePayloadCache('thread-1', 'payload-a', 1, {
       chunks: ['abc'], hasFullChunks: false, totalSize: 100, isComplete: false, loadedBytes: 3,
     });
-    const after1 = __payloadCacheStatsForTest();
+    const after1 = payloadCacheStats();
     expect(after1.entries).toBe(1);
     expect(after1.bytes).toBe(3);
 
     writePayloadCache('thread-1', 'payload-a', 1, {
       chunks: ['abcdef'], hasFullChunks: true, totalSize: 6, isComplete: true, loadedBytes: 6,
     });
-    const after2 = __payloadCacheStatsForTest();
+    const after2 = payloadCacheStats();
     expect(after2.entries).toBe(1);
     expect(after2.bytes).toBe(6);
 
@@ -95,7 +95,7 @@ describe('payloadDataCache', () => {
     });
 
     expect(readPayloadCache('thread-1', 'payload-huge', 1)).toBeUndefined();
-    expect(__payloadCacheStatsForTest()).toEqual({ entries: 0, bytes: 0 });
+    expect(payloadCacheStats()).toEqual({ entries: 0, bytes: 0 });
   });
 
   it('clearPayloadCacheForThread evicts only the specified thread', () => {
@@ -114,8 +114,8 @@ describe('payloadDataCache', () => {
     expect(readPayloadCache('thread-1', 'payload-a', 1)).toBeUndefined();
     expect(readPayloadCache('thread-1', 'payload-b', 1)).toBeUndefined();
     expect(readPayloadCache('thread-2', 'payload-a', 1)?.chunks).toEqual(['t2a']);
-    expect(__payloadCacheStatsForTest().entries).toBe(1);
-    expect(__payloadCacheStatsForTest().bytes).toBe(3);
+    expect(payloadCacheStats().entries).toBe(1);
+    expect(payloadCacheStats().bytes).toBe(3);
   });
 
   // Each row's first entry is owned by 'thread'; its second only looks

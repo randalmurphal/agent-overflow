@@ -6,7 +6,11 @@ import { maskSpriteRef } from '../../../utils/maskSprite';
 import { spanSegments, type EncodedLine } from '../../../utils/syntaxSpans';
 import { contentKey } from '../../../utils/fnv1a';
 import { getCachedBlockSpansByContentKey } from './codeSpanCache';
-import { isCodeBlockUnwrappedByKey, setCodeBlockUnwrapped } from './codeWrapState';
+import {
+  CODE_WRAP_TOGGLE_EVENT,
+  isCodeBlockUnwrappedByKey,
+  setCodeBlockUnwrapped,
+} from './codeWrapState';
 import { CODE_RUN_CLASS, CODE_RUN_LABEL, isRunnableShellLang, runCodeBlock } from './codeRun';
 
 type StreamdownContext = ReturnType<
@@ -399,6 +403,7 @@ function handleStaticCodeWrap(event: MouseEvent): void {
   }
   const next = !host.hasAttribute('data-code-unwrapped');
   host.toggleAttribute('data-code-unwrapped', next);
+  host.dispatchEvent(new CustomEvent(CODE_WRAP_TOGGLE_EVENT, { bubbles: true }));
   const label = codeWrapLabel(next);
   button.setAttribute('aria-label', label);
   button.title = label;

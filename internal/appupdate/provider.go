@@ -244,7 +244,7 @@ func (p *targetableProvider) resolveTag(ctx context.Context, tag string, req upd
 			Platform: req.Platform,
 			Arch:     req.Arch,
 		},
-		Metadata: map[string]any{p.assetURLKey: picked.BrowserDownloadURL},
+		Metadata: map[string]any{p.assetURLKey: picked.downloadURL()},
 	}
 
 	if p.checksumAsset != "" {
@@ -360,7 +360,7 @@ func (p *targetableProvider) fetchChecksum(ctx context.Context, assets []apiAsse
 			break
 		}
 	}
-	if sidecar == nil || sidecar.BrowserDownloadURL == "" {
+	if sidecar == nil || sidecar.downloadURL() == "" {
 		return nil, fmt.Errorf("release ships no %s asset", sidecarName)
 	}
 	body, err := p.feed.readSidecar(ctx, *sidecar, maxChecksumBytes)
@@ -403,7 +403,7 @@ func parseChecksumDigest(body, target string) ([]byte, error) {
 func toReleaseAssets(assets []apiAsset) []github.ReleaseAsset {
 	out := make([]github.ReleaseAsset, len(assets))
 	for i, a := range assets {
-		out[i] = github.ReleaseAsset{Name: a.Name, ContentType: a.ContentType, Size: a.Size, URL: a.BrowserDownloadURL}
+		out[i] = github.ReleaseAsset{Name: a.Name, ContentType: a.ContentType, Size: a.Size, URL: a.downloadURL()}
 	}
 	return out
 }
@@ -434,7 +434,18 @@ type apiAsset struct {
 	Name               string `json:"name"`
 	ContentType        string `json:"content_type"`
 	Size               int64  `json:"size"`
+	URL                string `json:"url"`
 	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+// downloadURL returns the API asset URL when present (matching Wails v3.1.0's
+// github.Provider, which downloads with Accept: application/octet-stream) and
+// falls back to BrowserDownloadURL for feeds such as GitLab.
+func (a apiAsset) downloadURL() string {
+	if a.URL != "" {
+		return a.URL
+	}
+	return a.BrowserDownloadURL
 }
 
 // ListReleases returns the installable releases for this build's update target,
@@ -443,7 +454,7 @@ func (a *Service) ListReleases() ([]ReleaseSummary, error) {
 	if a.updater.handle == nil || a.updater.provider == nil {
 		return nil, ErrUpdatesUnsupported
 	}
-	ctx, cancel := context.WithTimeout(a.context(), UpdaterCheckTimeout)
+	ctx, cancel := a.beginOpContext(a.context(), UpdaterCheckTimeout)
 	defer cancel()
 	rels, err := a.updater.provider.listReleases(ctx)
 	if err != nil {

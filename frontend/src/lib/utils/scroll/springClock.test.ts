@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { frame, makeHarness, now, rafQueue } from './springTestHarness';
-import { __resetSpringFrameBatcherForTest } from './spring';
+import { frame, makeHarness, now, resetSpringClockForTest } from './springTestHarness';
+import { getObservedDisplayFramePeriodMs } from './cadence';
 
 it.each([[144, 165], [165, 144]])(
   'keeps cruise steps even at %iHz when animation timestamps follow a %iHz clock',
@@ -23,9 +23,86 @@ it.each([[144, 165], [165, 144]])(
     expect(Math.min(...steps)).toBe(Math.floor(distancePerRefresh));
     expect(Math.max(...steps)).toBe(Math.ceil(distancePerRefresh));
     expect(steps.reduce((sum, step) => sum + step, 0)).toBeCloseTo(1620, 0);
+    // Shared cadence must learn the delivered panel rate, not the foreign timestamp clock.
+    expect(getObservedDisplayFramePeriodMs()).toBeCloseTo(interval, 1);
     h.spring.cancel();
+
+    // Restarting a fresh chase after parking must step frame 1 at the delivered
+    // display rate rather than jumping at the foreign timestamp clock's period.
+    const restarted = makeHarness();
+    restarted.setTarget(40);
+    restarted.spring.markTargetChanged();
+    restarted.spring.start();
+    const beforeRestart = restarted.getScrollTop();
+    frame(interval, Math.floor((now + interval) / timestampInterval) * timestampInterval);
+    const restartedFrame1 = restarted.getScrollTop() - beforeRestart;
+    restarted.spring.cancel();
+
+    // Reference: frame 1 on a matching displayHz/displayHz clock.
+    resetSpringClockForTest();
+    const native = makeHarness();
+    native.setTarget(40);
+    native.spring.markTargetChanged();
+    native.spring.start();
+    const beforeNative = native.getScrollTop();
+    frame(interval, now + interval);
+    const nativeFrame1 = native.getScrollTop() - beforeNative;
+    native.spring.cancel();
+
+    expect(restartedFrame1).toBeCloseTo(nativeFrame1, 3);
   },
 );
+
+it('learns 240Hz cadence under a 60Hz foreign timestamp clock for cold frames and restarted springs', () => {
+  const interval = 1000 / 240;
+  const timestampInterval = 1000 / 60;
+  const nextForeignTs = () => Math.floor((now + interval) / timestampInterval) * timestampInterval;
+
+  // Cold start (frames 1..8) must NOT double-count elapsed time when the
+  // foreign 60Hz presentation timestamp jumps after repeated frames.
+  const runCold8 = (foreign: boolean): number[] => {
+    const h = makeHarness({ quantize: true });
+    h.setTarget(40);
+    h.spring.markTargetChanged();
+    h.spring.start();
+    const positions: number[] = [];
+    for (let tick = 0; tick < 8; tick++) {
+      const ts = foreign ? nextForeignTs() : now + interval;
+      frame(interval, ts);
+      positions.push(h.getScrollTop());
+    }
+    h.spring.cancel();
+    return positions;
+  };
+  const coldForeign = runCold8(true);
+  resetSpringClockForTest();
+  const coldNative = runCold8(false);
+  expect(coldForeign).toEqual(coldNative);
+  expect(getObservedDisplayFramePeriodMs()).toBeCloseTo(interval, 1);
+
+  // Reset and train under 240Hz delivery with 60Hz timestamps, then park.
+  resetSpringClockForTest();
+  const trainer = makeHarness({ quantize: true });
+  trainer.setTarget(100_000);
+  trainer.spring.start();
+  for (let tick = 0; tick < 240; tick++) {
+    frame(interval, nextForeignTs());
+  }
+  expect(getObservedDisplayFramePeriodMs()).toBeCloseTo(interval, 1);
+  trainer.spring.cancel();
+
+  // Restarted 40px chase must step at 240Hz (~0.196px), not 60Hz (~1.10px).
+  const restarted = makeHarness();
+  restarted.setTarget(40);
+  restarted.spring.markTargetChanged();
+  restarted.spring.start();
+  const beforeRestart = restarted.getScrollTop();
+  frame(interval, nextForeignTs());
+  const frame1Move = restarted.getScrollTop() - beforeRestart;
+  expect(frame1Move).toBeGreaterThan(0.15);
+  expect(frame1Move).toBeLessThan(0.3);
+  restarted.spring.cancel();
+});
 
 it.each([60, 120, 165])(
   'steps identically at %iHz whether or not callback time jitters around vsync-aligned timestamps',
@@ -56,9 +133,7 @@ it.each([60, 120, 165])(
         steps.push(Math.round((h.getScrollTop() - before) * 2.625));
       }
       h.spring.cancel();
-      // The stubbed cancelAnimationFrame leaves the batcher's frame queued.
-      rafQueue.length = 0;
-      __resetSpringFrameBatcherForTest();
+      resetSpringClockForTest();
       return steps;
     };
     const steady = run(false);

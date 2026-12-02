@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/closer"
 	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
@@ -19,6 +22,7 @@ import (
 	obsotel "agent-overflow/internal/observability/otel"
 	"agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/threadmode"
@@ -26,7 +30,9 @@ import (
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/engine"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 // TestRunParallelClosersRunsEveryCloserConcurrently pins that shutdown
@@ -603,6 +609,132 @@ func TestASettlementAfterShutdownIsRefused(t *testing.T) {
 	app.threadRequestSettling.Wait()
 	if ran.Load() {
 		t.Fatal("work ran after shutdown")
+	}
+}
+
+type shutdownTestUpdaterHost struct{}
+
+func (shutdownTestUpdaterHost) Emit(string, ...any) bool                              { return true }
+func (shutdownTestUpdaterHost) OnEvent(string, func(any)) func()                      { return func() {} }
+func (shutdownTestUpdaterHost) OpenWindow(updater.WindowOptions) updater.WindowHandle { return nil }
+func (shutdownTestUpdaterHost) Quit()                                                 {}
+
+// TestShutdownCancelsBlockedUpdaterRPCOverTransport proves App.Shutdown cancels
+// in-flight CheckForUpdate and ListReleases metadata calls BEFORE draining the
+// transport server, so a stalled release feed cannot hold headless or desktop
+// shutdown open for the 30-second check timeout.
+func TestShutdownCancelsBlockedUpdaterRPCOverTransport(t *testing.T) {
+	for _, method := range []string{"CheckForUpdate", "ListReleases"} {
+		t.Run(method, func(t *testing.T) {
+			reqStarted := make(chan struct{}, 1)
+			reqAborted := make(chan struct{}, 1)
+			feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case reqStarted <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case reqAborted <- struct{}{}:
+				default:
+				}
+			}))
+			t.Cleanup(feed.Close)
+
+			app, _ := newFullyWiredTestApp(t)
+			app.appCtx, app.appCancel = context.WithCancel(context.Background())
+			t.Cleanup(app.appCancel)
+			app.updater = appupdate.New("0.8.0", appupdate.Deps{
+				Context:        app.lifeCtx,
+				IsShuttingDown: func() bool { return app.shuttingDown.Load() },
+			})
+
+			up := updater.New(shutdownTestUpdaterHost{})
+			t.Cleanup(func() { _ = up.DiscardStaging() })
+			if err := app.updater.Configure(up, appupdate.Config{
+				CurrentVersion: "0.8.0",
+				Platform:       "linux",
+				Arch:           "amd64",
+				Repository:     "randalmurphal/agent-overflow",
+				ChecksumAsset:  "SHASUMS256",
+				BaseURL:        feed.URL,
+				HTTPClient:     feed.Client(),
+			}); err != nil {
+				t.Fatalf("updater.Configure: %v", err)
+			}
+
+			dispatcher := transport.NewDispatcher()
+			if _, err := dispatcher.Register(app, transport.RegisterOptions{
+				Package:   "main",
+				TypeName:  "App",
+				AllowList: transport.NewMethodAllowList(),
+			}); err != nil {
+				t.Fatalf("dispatcher.Register: %v", err)
+			}
+			const token = "shutdown-updater-rpc-token"
+			tsrv, err := transport.New(transport.Config{
+				Dispatcher: dispatcher,
+				EventBus:   transport.NewEventBus(8),
+				Token:      token,
+			})
+			if err != nil {
+				t.Fatalf("transport.New: %v", err)
+			}
+			app.SetTransportServer(tsrv)
+			if err := tsrv.Start(); err != nil {
+				t.Fatalf("transport.Start: %v", err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = tsrv.Shutdown(ctx)
+			})
+
+			dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer dialCancel()
+			conn, _, err := websocket.Dial(dialCtx, fmt.Sprintf("ws://%s/ws?token=%s", tsrv.Addr(), token), nil)
+			if err != nil {
+				t.Fatalf("websocket.Dial: %v", err)
+			}
+			t.Cleanup(func() { _ = conn.CloseNow() })
+
+			rpcDone := make(chan error, 1)
+			go func() {
+				rpcDone <- rpcclient.New(conn).Call(context.Background(), method, nil)
+			}()
+
+			select {
+			case <-reqStarted:
+			case err := <-rpcDone:
+				t.Fatalf("%s RPC returned %v before hitting release feed", method, err)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for %s RPC to reach release feed", method)
+			}
+
+			shutDone := make(chan error, 1)
+			go func() {
+				shutDone <- app.Shutdown(context.Background())
+			}()
+
+			select {
+			case err := <-shutDone:
+				if err != nil {
+					t.Fatalf("App.Shutdown returned error: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("App.Shutdown stalled waiting for blocked %s RPC to drain", method)
+			}
+			select {
+			case <-reqAborted:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("blocked %s HTTP request was not aborted by App.Shutdown", method)
+			}
+			select {
+			case <-rpcDone:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("blocked %s client RPC did not unwind after App.Shutdown", method)
+			}
+		})
 	}
 }
 

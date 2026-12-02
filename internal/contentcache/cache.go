@@ -58,21 +58,24 @@ type Config[V any] struct {
 // of the process, and a client re-resolves through the same bound method
 // when an expired id 404s.
 //
-// Expiry is reclaimed on every operation rather than by a timer. A timer
-// would be a goroutine with a lifetime to own for a cache that is empty most
-// of the time; the cost is that a process which touches the cache once and
-// then never again holds that entry until it does.
+// Expiry is reclaimed on every operation and by a lazy wall-clock AfterFunc
+// armed only while entries are held. An empty cache keeps no timer or
+// goroutine alive, while a cache touched once and left idle still releases
+// its buffers once TTL elapses.
 type Cache[V any] struct {
-	maxBytes int64
-	ttl      time.Duration
-	size     func(V) int64
-	now      func() time.Time
+	maxBytes     int64
+	ttl          time.Duration
+	size         func(V) int64
+	now          func() time.Time
+	useWallClock bool
 
-	mu    sync.Mutex
-	order *list.List // front = most recently used; values are *Entry[V]
-	byID  map[string]*list.Element
-	byKey map[string]*list.Element
-	bytes int64
+	mu         sync.Mutex
+	order      *list.List // front = most recently used; values are *Entry[V]
+	byID       map[string]*list.Element
+	byKey      map[string]*list.Element
+	bytes      int64
+	sweepTimer *time.Timer
+	sweepGen   uint64
 }
 
 // New returns an empty cache. It panics on a non-positive bound or a nil
@@ -83,17 +86,19 @@ func New[V any](cfg Config[V]) *Cache[V] {
 		panic("contentcache: New needs a positive MaxBytes and TTL and a Size function")
 	}
 	now := cfg.Now
+	useWallClock := now == nil
 	if now == nil {
 		now = time.Now
 	}
 	return &Cache[V]{
-		maxBytes: cfg.MaxBytes,
-		ttl:      cfg.TTL,
-		size:     cfg.Size,
-		now:      now,
-		order:    list.New(),
-		byID:     make(map[string]*list.Element),
-		byKey:    make(map[string]*list.Element),
+		maxBytes:     cfg.MaxBytes,
+		ttl:          cfg.TTL,
+		size:         cfg.Size,
+		now:          now,
+		useWallClock: useWallClock,
+		order:        list.New(),
+		byID:         make(map[string]*list.Element),
+		byKey:        make(map[string]*list.Element),
 	}
 }
 
@@ -141,6 +146,7 @@ func (c *Cache[V]) Put(key string, value V) (Entry[V], error) {
 		c.byKey[key] = element
 	}
 	c.bytes += size
+	c.armSweepLocked(now)
 	return *stored, nil
 }
 
@@ -184,6 +190,52 @@ func (c *Cache[V]) Clear() {
 	for element := c.order.Back(); element != nil; element = c.order.Back() {
 		c.removeLocked(element)
 	}
+	c.stopSweepLocked()
+}
+
+func (c *Cache[V]) stopSweepLocked() {
+	c.sweepGen++
+	if c.sweepTimer != nil {
+		c.sweepTimer.Stop()
+		c.sweepTimer = nil
+	}
+}
+
+func (c *Cache[V]) armSweepLocked(now time.Time) {
+	if !c.useWallClock {
+		return
+	}
+	if c.order.Len() == 0 {
+		c.stopSweepLocked()
+		return
+	}
+	if c.sweepTimer != nil {
+		return
+	}
+	var earliest time.Time
+	for element := c.order.Back(); element != nil; element = element.Prev() {
+		t := element.Value.(*Entry[V]).StoredAt
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	delay := c.ttl - now.Sub(earliest)
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	c.sweepGen++
+	gen := c.sweepGen
+	c.sweepTimer = time.AfterFunc(delay, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.sweepGen != gen {
+			return
+		}
+		c.sweepTimer = nil
+		n := c.now()
+		c.dropExpiredLocked(n)
+		c.armSweepLocked(n)
+	})
 }
 
 // Bytes reports the currently retained total, after reclaiming anything
@@ -226,6 +278,9 @@ func (c *Cache[V]) removeLocked(element *list.Element) {
 		delete(c.byKey, entry.Key)
 	}
 	c.bytes -= c.size(entry.Value)
+	if c.order.Len() == 0 {
+		c.stopSweepLocked()
+	}
 }
 
 // newContentID mints the id a ticketed URL carries. Unpadded base64url keeps

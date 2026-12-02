@@ -42,6 +42,8 @@ const SPRING_TICK_TRACE_SAMPLE = 12;
 
 export interface WriteChokepointDeps {
   getScrollEl(): HTMLElement | undefined;
+  /** Current scrollTop for sentinel/arrival checks (read-free when geometry is cached). */
+  currentScrollTop?(): number;
   /** ≤1px arrival tolerance over the live scrollTop (controller geometry helper). */
   scrollTopIsAtTarget(target: number): boolean;
   /** Post-write near-bottom refresh — touches the controller's $state flag. */
@@ -87,10 +89,14 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   // own arrival-band conditions ignore ≤1px strands anyway.
   let lastExplainedScrollTop: number | null = null;
 
+  function readScrollTop(scrollEl: HTMLElement): number {
+    return deps.currentScrollTop ? deps.currentScrollTop() : scrollEl.scrollTop;
+  }
+
   function scrollTopUnexplained(): boolean {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl || lastExplainedScrollTop === null) return false;
-    return !withinArrivalBand(scrollEl.scrollTop, lastExplainedScrollTop);
+    return !withinArrivalBand(readScrollTop(scrollEl), lastExplainedScrollTop);
   }
 
   // ===== Arrival-readback acceptance =====
@@ -104,7 +110,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     },
     record(target: number): void {
       const scrollEl = deps.getScrollEl();
-      if (scrollEl && scrollEl.scrollTop !== target && deps.scrollTopIsAtTarget(target)) {
+      if (scrollEl && readScrollTop(scrollEl) !== target && deps.scrollTopIsAtTarget(target)) {
         arrivalReadbackAcceptedTarget = target;
         return;
       }
@@ -113,7 +119,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     shouldWriteExact(target: number): boolean {
       const scrollEl = deps.getScrollEl();
       if (!scrollEl) return false;
-      if (scrollEl.scrollTop === target) return false;
+      if (readScrollTop(scrollEl) === target) return false;
       if (!deps.scrollTopIsAtTarget(target)) return true;
       return !arrivalReadback.matches(target);
     },

@@ -100,6 +100,9 @@
       request(): void;
       retry(): void;
     };
+    /** Acquires a retention lease on the parent row's recovered projection
+     *  source while this file block is expanded; returns its release callback. */
+    retainProjectionSource?: () => () => void;
   }
 
   let {
@@ -114,6 +117,7 @@
     statusItem,
     hasMoreDiffContent = false,
     elidedPreview,
+    retainProjectionSource,
   }: Props = $props();
 
   let inlineRows = $derived(buildInlineDiffRowsCached(file.lines));
@@ -189,6 +193,16 @@
     untrack(() => {
       void requestFileSpans(fileNow, id);
     });
+  });
+
+  // Retain the recovered projection source while this file is expanded (and
+  // before requesting its RPC below), releasing as soon as it collapses or
+  // unmounts so collapsed rows stay evictable under cache and idle trim caps.
+  $effect(() => {
+    if (!effectiveExpanded) return;
+    const retain = retainProjectionSource;
+    if (!retain) return;
+    return untrack(() => retain());
   });
 
   // Expand-time recovery. Deliberately keyed on expansion rather than on

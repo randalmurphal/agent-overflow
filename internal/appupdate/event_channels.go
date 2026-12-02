@@ -19,21 +19,6 @@ const (
 	InstallChannel         = eventchan.Typed[selfupdate.InstallDirective](eventchan.UpdaterInstall)
 )
 
-var bridgedWailsEvents = []string{
-	updater.EventDownloadStarted,
-	updater.EventDownloadProgress,
-	updater.EventVerifying,
-	updater.EventInstalling,
-	updater.EventUpdateReady,
-	updater.EventError,
-}
-
-// BridgedEvents returns the Wails updater lifecycle events the desktop host
-// must subscribe to. A new slice prevents callers from mutating the list.
-func BridgedEvents() []string {
-	return append([]string(nil), bridgedWailsEvents...)
-}
-
 func releasePayload(data any) (*updater.Release, bool) {
 	switch v := data.(type) {
 	case nil:

@@ -84,7 +84,7 @@ export interface PRCILogState {
 }
 
 class PRCIEntry {
-  pipeline = $state<CIPipeline | null>(null);
+  pipeline = $state.raw<CIPipeline | null>(null);
   /** The pump's CI poll failure, as the subscribe result or a frame said,
    * and its kind. */
   pumpError = $state<string | null>(null);

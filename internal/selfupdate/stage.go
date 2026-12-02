@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -37,7 +38,20 @@ const (
 // (a scanner holding a DrvFs handle), the failure is joined onto the returned
 // error rather than dropped — the leftover carries stagingTempPrefix, which
 // SweepStagingDir clears before the next staging attempt.
-func StageCopy(src, dstDir, filename string, digest []byte) (_ string, err error) {
+func StageCopy(src, dstDir, filename string, digest []byte) (string, error) {
+	return StageCopyContext(context.Background(), src, dstDir, filename, digest)
+}
+
+// StageCopyContext is StageCopy with context cancellation checked before opening,
+// between copy chunks, and before renaming the verified temp file into place.
+// On cancellation the temporary file is removed and no final artifact is published.
+func StageCopyContext(ctx context.Context, src, dstDir, filename string, digest []byte) (_ string, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if src == "" {
 		return "", errors.New("selfupdate: stage source path is empty")
 	}
@@ -84,21 +98,30 @@ func StageCopy(src, dstDir, filename string, digest []byte) (_ string, err error
 	}()
 
 	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, hasher), in); err != nil {
+	if err := copyWithContext(ctx, io.MultiWriter(tmp, hasher), in); err != nil {
 		return "", fmt.Errorf("selfupdate: copy %s: %w", src, err)
 	}
 	if got := hasher.Sum(nil); subtle.ConstantTimeCompare(got, digest) != 1 {
 		return "", fmt.Errorf("selfupdate: %s digest %s does not match the expected %s",
 			src, hex.EncodeToString(got), hex.EncodeToString(digest))
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := tmp.Chmod(stagedFileMode); err != nil {
 		return "", fmt.Errorf("selfupdate: chmod %s: %w", tmpPath, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	if err := tmp.Sync(); err != nil {
 		return "", fmt.Errorf("selfupdate: sync %s: %w", tmpPath, err)
 	}
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("selfupdate: close %s: %w", tmpPath, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 
 	final := filepath.Join(dstDir, filename)
@@ -107,6 +130,30 @@ func StageCopy(src, dstDir, filename string, digest []byte) (_ string, err error
 	}
 	committed = true
 	return final, nil
+}
+
+func copyWithContext(ctx context.Context, dst io.Writer, src io.Reader) error {
+	buf := make([]byte, 32*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return readErr
+		}
+	}
 }
 
 // SweepStagingDir removes every non-directory entry in dir: the staged artifacts
@@ -138,6 +185,39 @@ func SweepStagingDir(dir string) error {
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("selfupdate: sweep staging dir %s: %w", dir, errors.Join(failures...))
+	}
+	return nil
+}
+
+// RetireStagedFile removes an exclusively owned scoped staged artifact named by
+// d after the launcher has safely transferred its verified copy to the
+// installer or swap helper, and removes d.Scope's directory once it is empty.
+// Legacy unscoped directives (d.Scope == "") share the flat update/ root where
+// single-installation ownership cannot be proven, so they are left untouched
+// rather than risking deletion of a legacy sibling's ready update.
+func RetireStagedFile(configDir string, d InstallDirective) error {
+	staged, err := ResolveStagedPath(configDir, d)
+	if err != nil {
+		return err
+	}
+	if d.Scope == "" {
+		return nil
+	}
+	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("selfupdate: remove staged artifact %s: %w", staged, err)
+	}
+	scopeDir := filepath.Dir(staged)
+	entries, err := os.ReadDir(scopeDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("selfupdate: read staging scope dir %s: %w", scopeDir, err)
+	}
+	if len(entries) == 0 {
+		if err := os.Remove(scopeDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("selfupdate: remove empty staging scope dir %s: %w", scopeDir, err)
+		}
 	}
 	return nil
 }

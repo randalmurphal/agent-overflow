@@ -31,7 +31,7 @@
 		type Extension
 	} from '../parser/index';
 	import { reconcileParagraphGapsInNodes } from './paragraphSpacing';
-	import { renderStaticTokenHtml } from './staticHtml';
+	import { renderStaticTokenHtml, type StaticTokenHtmlOutcome } from './staticHtml';
 
 	type Mounted = ReturnType<typeof mount>;
 	type StaticRecord = {
@@ -50,6 +50,7 @@
 		start: Comment;
 		end: Comment;
 		instance: Mounted;
+		canRetryStatic: boolean;
 		retryStatic: boolean;
 	};
 	type Record = StaticRecord | ComponentRecord;
@@ -79,7 +80,8 @@
 		root,
 		blocks,
 		alignments,
-		revision
+		revision,
+		getPrelexedBlock
 	}: {
 		root: HTMLElement | undefined;
 		blocks: string[];
@@ -88,6 +90,12 @@
 		alignments: (Alignment | 'marker')[];
 		/** Fresh wrapper published after parseBlocks mutates its stable array. */
 		revision: object;
+		/** Optional single-block lex handoff from Streamdown's last-block probe. */
+		getPrelexedBlock?: (
+			block: string,
+			extensions: Extension[],
+			scope: DocumentScope | null
+		) => ReturnType<typeof lexCapture> | null;
 	} = $props();
 
 	const streamdown = useStreamdown();
@@ -437,7 +445,8 @@
 		anchor: ChildNode | null,
 		block: string,
 		align: Alignment,
-		index: number
+		index: number,
+		canRetryStatic: boolean
 	): ComponentRecord {
 		const start = document.createComment('');
 		const end = document.createComment('');
@@ -463,9 +472,20 @@
 			}
 			reconcileParagraphGapsInNodes(nodes);
 			componentCount++;
-			retryableComponentCount++;
-			syncDocumentInteraction(target);
-			return { kind: 'component', block, align, start, end, instance, retryStatic: true };
+			if (canRetryStatic) {
+				retryableComponentCount++;
+				syncDocumentInteraction(target);
+			}
+			return {
+				kind: 'component',
+				block,
+				align,
+				start,
+				end,
+				instance,
+				canRetryStatic,
+				retryStatic: canRetryStatic
+			};
 		} catch (error) {
 			if (instance) {
 				unmountComponentNodes(start, end, instance);
@@ -477,6 +497,16 @@
 		}
 	}
 
+	function lexBlock(
+		block: string,
+		extensions: Extension[],
+		scope: DocumentScope | null
+	): ReturnType<typeof lexCapture> {
+		return getPrelexedBlock?.(block, extensions, scope) ?? lexCapture(block, extensions, null, null, scope);
+	}
+
+	const staticHtmlOutcome: StaticTokenHtmlOutcome = { retryable: false };
+
 	function buildRecord(
 		target: HTMLElement,
 		anchor: ChildNode | null,
@@ -486,15 +516,16 @@
 	): Record {
 		if (align === 'marker') return { kind: 'static', block, align, nodes: [], scope: null, reads: null };
 		const scope = scopeAt(index);
-		const lexed = lexCapture(block, streamdown.extensions ?? [], null, null, scope);
+		const lexed = lexBlock(block, streamdown.extensions ?? [], scope);
 		const html = renderStaticTokenHtml(
 			lexed.tokens,
 			streamdown,
 			STATIC_HTML_ID,
-			align
+			align,
+			staticHtmlOutcome
 		);
 		return html === null
-			? insertComponentRecord(target, anchor, block, align, index)
+			? insertComponentRecord(target, anchor, block, align, index, staticHtmlOutcome.retryable)
 			: insertStaticRecord(target, anchor, block, align, html, { scope, reads: lexed.reads });
 	}
 
@@ -561,9 +592,11 @@
 				lexed.tokens,
 				streamdown,
 				STATIC_HTML_ID,
-				record.align
+				record.align,
+				staticHtmlOutcome
 			);
 			if (html === null) {
+				record.canRetryStatic = staticHtmlOutcome.retryable;
 				record.retryStatic = false;
 				retryableComponentCount--;
 				syncDocumentInteraction();
@@ -632,12 +665,15 @@
 
 	function rearmStaticRetries(): void {
 		if (componentCount === 0) return;
+		let armed = false;
 		for (const record of records) {
-			if (record.kind === 'component' && !record.retryStatic) {
+			if (record.kind === 'component' && record.canRetryStatic && !record.retryStatic) {
 				record.retryStatic = true;
 				retryableComponentCount++;
+				armed = true;
 			}
 		}
+		if (!armed && retryableComponentCount === 0) return;
 		syncDocumentInteraction();
 		restartStaticRetry();
 	}
@@ -711,16 +747,17 @@
 				continue;
 			}
 			const scope = scopeAt(index);
-			const lexed = lexCapture(block, extensions, null, null, scope);
+			const lexed = lexBlock(block, extensions, scope);
 			const html = renderStaticTokenHtml(
 				lexed.tokens,
 				streamdown,
 				STATIC_HTML_ID,
-				align
+				align,
+				staticHtmlOutcome
 			);
 			if (html === null) {
 				flushPendingStaticAppend(target, pendingStatic);
-				records.push(insertComponentRecord(target, null, block, align, index));
+				records.push(insertComponentRecord(target, null, block, align, index, staticHtmlOutcome.retryable));
 			} else {
 				pendingStatic.push({ marker: false, block, align, html, scope, reads: lexed.reads });
 			}

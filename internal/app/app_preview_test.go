@@ -518,6 +518,41 @@ func TestReleasingPreviewListenersNeverBuildsAGateway(t *testing.T) {
 	}
 }
 
+func TestScanDevServersSuppressesUnchangedEmits(t *testing.T) {
+	t.Parallel()
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	emits := 0
+	app.testEmitHook = func(name string, _ any) {
+		if name == "devserver:list" {
+			emits++
+		}
+	}
+
+	if _, err := app.scanDevServers(context.Background()); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	if _, err := app.scanDevServers(context.Background()); err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if emits != 1 {
+		t.Fatalf("emits after identical scan = %d, want 1", emits)
+	}
+
+	scanner.servers = []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+		{Port: 3000, ThreadID: "thread-b", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}
+	if _, err := app.scanDevServers(context.Background()); err != nil {
+		t.Fatalf("third scan: %v", err)
+	}
+	if emits != 2 {
+		t.Fatalf("emits after changed scan = %d, want 2", emits)
+	}
+}
+
 func TestTransientScanErrorDoesNotHaltDiscoveryAndRecovers(t *testing.T) {
 	t.Parallel()
 	scanner := &fakeScanner{servers: []devscan.DevServer{

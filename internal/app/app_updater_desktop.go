@@ -14,12 +14,43 @@ import (
 	"agent-overflow/internal/selfupdate"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-// initUpdater configures app.Updater for in-app self-update and bridges its
-// events onto the transport bus. Called once from runDesktop after
-// application.New and before the transport server starts, so the configured
-// service is visible to RPC handlers without a race.
+// desktopUpdaterHost adapts a Wails desktop application to updater.Host while
+// forwarding framework events synchronously in emit order directly to
+// appupdate.Service. Using app.Updater's default Wails event bus would fan each
+// event name onto an independent async listener mailbox, allowing an earlier
+// Installing or Progress callback to land after Ready.
+type desktopUpdaterHost struct {
+	service *appupdate.Service
+	quit    func()
+}
+
+func (h *desktopUpdaterHost) Emit(name string, data ...any) bool {
+	var payload any
+	if len(data) > 0 {
+		payload = data[0]
+	}
+	h.service.ForwardFrameworkEvent(name, payload)
+	return true
+}
+
+func (h *desktopUpdaterHost) OnEvent(string, func(any)) func() { return func() {} }
+
+func (h *desktopUpdaterHost) OpenWindow(updater.WindowOptions) updater.WindowHandle { return nil }
+
+func (h *desktopUpdaterHost) Quit() {
+	if h.quit != nil {
+		h.quit()
+	}
+}
+
+// InitUpdater constructs a standalone Wails updater wired through
+// desktopUpdaterHost so framework events forward synchronously in emit order
+// onto the transport bus. Called once from runDesktop after application.New
+// and before the transport server starts, so the configured service is visible
+// to RPC handlers without a race.
 //
 // It leaves the service unconfigured (the RPCs report unsupported) for
 // unstamped "dev" builds, for Linux installs the swap could never write to
@@ -67,7 +98,11 @@ func InitWindowUpdater(service *appupdate.Service, app *application.App, version
 	// updaterDownloadTimeout) bound each operation instead; DefaultTransport
 	// still applies sane dial / TLS-handshake timeouts. Shared with the
 	// targetable wrapper so list/by-tag API calls use the same client.
-	if err := service.Configure(app.Updater, appupdate.Config{
+	handle := updater.New(&desktopUpdaterHost{
+		service: service,
+		quit:    app.Quit,
+	})
+	if err := service.Configure(handle, appupdate.Config{
 		CurrentVersion: version,
 		RelaunchArgs:   relaunchArgs,
 		Platform:       runtime.GOOS,
@@ -78,30 +113,9 @@ func InitWindowUpdater(service *appupdate.Service, app *application.App, version
 		return false
 	}
 
-	bridgeUpdaterEvents(service, app)
 	// The framework's Restart quits through this shutdown before it
 	// returns, and a swap's shutdown phase begins here.
 	app.OnShutdown(service.RestartQuitting)
 	log.Printf("updater: configured (current version %s)", version)
 	return true
-}
-
-// bridgeUpdaterEvents forwards every updater lifecycle event selected by the
-// service onto the transport bus. Listener callbacks
-// run on a Wails dispatch goroutine; App.emit is goroutine-safe and the
-// dispatch is async, so this never blocks the download.
-//
-// The On() removers are intentionally discarded: this runs exactly once from
-// initUpdater and the bridge lives for the whole process, so there is nothing
-// to unsubscribe.
-func bridgeUpdaterEvents(service *appupdate.Service, app *application.App) {
-	for _, wailsEvent := range appupdate.BridgedEvents() {
-		app.Event.On(wailsEvent, func(e *application.CustomEvent) {
-			var data any
-			if e != nil {
-				data = e.Data
-			}
-			service.ForwardFrameworkEvent(wailsEvent, data)
-		})
-	}
 }

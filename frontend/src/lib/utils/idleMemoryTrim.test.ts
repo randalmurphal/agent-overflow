@@ -5,9 +5,11 @@ import {
   startIdleMemoryTrim,
   IDLE_TRIM_THRESHOLD_MS,
   IDLE_TRIM_REATTEMPT_MS,
+  IDLE_TRIM_ACTIVE_TURN_RETRY_MS,
   IDLE_TRIM_CHECK_MS,
 } from './idleMemoryTrim';
 import { methodNotFound } from '../../test/helpers/olderComputer';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 
 // The drain gate reads the pane registry through revealDrainProbe; tests
 // drive it with a knob instead of mounting panes.
@@ -84,6 +86,102 @@ describe('idleMemoryTrim', () => {
     drainingPanes = 0;
     await vi.advanceTimersByTimeAsync(IDLE_TRIM_CHECK_MS);
     expect(trimCalls()).toBe(1);
+  });
+
+  it('retries promptly after skipped-active-turn without thrashing local cache trimmers', async () => {
+    let activeTurn = true;
+    const order: string[] = [];
+    setBindingMock('RequestWebviewMemoryTrim', () => {
+      order.push('rpc');
+      return Promise.resolve(activeTurn ? 'skipped-active-turn' : 'requested');
+    });
+    const cacheTrimmer = vi.fn(() => {
+      order.push('trim');
+    });
+    const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    try {
+      stop = startIdleMemoryTrim();
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(1);
+      // Local cache trim ran strictly BEFORE the RPC so freed objects are
+      // already unreachable when the backend emits HeapProfiler.collectGarbage.
+      expect(order).toEqual(['trim', 'rpc']);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+      // A long active turn spanning past the 5-minute floor keeps retrying the
+      // RPC without new input, and must NOT repeat local cache trimmers.
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_ACTIVE_TURN_RETRY_MS);
+      expect(trimCalls()).toBeGreaterThan(2);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+      // Turn finishes; the next retry succeeds and stamps the full floor.
+      const callsBeforeFinish = trimCalls();
+      activeTurn = false;
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_ACTIVE_TURN_RETRY_MS);
+      expect(trimCalls()).toBe(callsBeforeFinish + 1);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS - 2 * IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(callsBeforeFinish + 1);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('does not run cache trimmers on a late RPC reply after input resumes or stop', async () => {
+    let resolveRpc!: (outcome: string) => void;
+    setBindingMock('RequestWebviewMemoryTrim', () => new Promise<string>((resolve) => {
+      resolveRpc = resolve;
+    }));
+    const cacheTrimmer = vi.fn();
+    const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    try {
+      stop = startIdleMemoryTrim();
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(1);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+      // User resumes input and controller stops before the RPC settles;
+      // resolving the late RPC must not run trimmers or leave timers active.
+      window.dispatchEvent(new Event('keydown'));
+      stop();
+      stop = null;
+      resolveRpc('requested');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('skips repeated local cache trimming during sustained idle without new input', async () => {
+    let first = true;
+    setBindingMock('RequestWebviewMemoryTrim', () => {
+      if (first) {
+        first = false;
+        return Promise.resolve('requested');
+      }
+      return Promise.resolve('skipped-no-activity');
+    });
+    const cacheTrimmer = vi.fn();
+    const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    try {
+      stop = startIdleMemoryTrim();
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(1);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+      // Five minutes pass with zero user input: RPC re-checks backend activity,
+      // but local cache trimmers do not redundantly run again.
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(2);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 
   it('a transient RPC failure stays armed and retries after the floor', async () => {

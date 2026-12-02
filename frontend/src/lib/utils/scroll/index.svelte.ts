@@ -219,7 +219,7 @@ export function createUseStickToBottomController(
   }
 
   function scrollTopIsAtTarget(target: number): boolean {
-    return !scrollEl || withinArrivalBand(scrollEl.scrollTop, target);
+    return !scrollEl || withinArrivalBand(springCurrentScrollTop(false), target);
   }
 
   function distanceFromBottom(): number {
@@ -245,7 +245,7 @@ export function createUseStickToBottomController(
   // virtualizer sample publishes `height - viewportHeight` as the second.
   // Ordinary spring frames can then advance using scrollTop readback plus the
   // published target without re-reading scrollHeight/clientHeight at display
-  // rate. Sentinel clamp detection and write-refusal retries force the real
+  // rate. Write-refusal retries and non-external sentinel ticks force the real
   // target read. A viewport change or width reflow still takes the read path
   // once so a browser clamp that raced the delivery cannot leave cached
   // scrollTop stale. RO-sourced pipelines have no viewport sample and
@@ -335,6 +335,10 @@ export function createUseStickToBottomController(
       cachedMetricsValid = true;
       cachedGeometryValid = true;
       cachedGeometryFloored = scrollHeight <= clientHeight;
+      if (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true) {
+        cachedBottomTarget = Math.max(0, scrollHeight - clientHeight);
+        cachedBottomTargetValid = true;
+      }
       intent.seedObservedScrollTopIfUnset(scrollTop);
     }
     // No scrollEl (empty timeline) still refreshes the band from dist 0
@@ -416,6 +420,7 @@ export function createUseStickToBottomController(
   // write time.
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
+    currentScrollTop: () => springCurrentScrollTop(false),
     scrollTopIsAtTarget,
     refreshIsNearBottom: refreshIsNearBottomAfterWrite,
     noteProgrammaticWrite: (top) => {
@@ -557,6 +562,7 @@ export function createUseStickToBottomController(
     targetScrollTop: springTargetScrollTop,
     currentScrollTop: springCurrentScrollTop,
     currentClientHeight: springCurrentClientHeight,
+    sentinelRequiresGeometryRead: options.externalContentGeometry !== true,
     arrival: arrivalReadback,
     writeScrollTop,
     liveContentActive: liveContentActiveNow,
@@ -708,7 +714,17 @@ export function createUseStickToBottomController(
       escapedFromLockState,
       pauseDepth,
     }));
-    writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget);
+    const writtenTop = writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget);
+    if (
+      decision.write.caller === 'engine.compensation'
+      && writtenTop !== undefined
+      && spring.isActive()
+    ) {
+      // Both scrollTop and target shifted together in coordinate space; keep
+      // the active glide's velocity law and sub-pixel residual intact instead
+      // of rebasing it back to cold onset.
+      spring.shiftPosition(writtenTop);
+    }
     // A DISPLACED redirect — the anchor-redirect tier recovering a
     // pinned viewport that a large post-warm remeasure burst threw off
     // the bottom (bug-report-20260822T020840Z) — proves a measurement-

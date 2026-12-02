@@ -1045,6 +1045,35 @@ export function evictPrimedDiffSpansForOwner(ownerId: string): void {
   }
 }
 
+/** Trim unpinned, non-hot diff span entries down to `maxBytes` during
+ *  idle/background trim. Mounted review blocks and hot entries are never
+ *  evicted so visible surfaces never refetch. */
+export function trimColdDiffSpanCache(maxBytes = 2 * 1024 * 1024): void {
+  const limit = Math.max(0, maxBytes);
+  if (totalBytes <= limit) return;
+  let evictedAny = false;
+  for (const [candidate, entry] of entries) {
+    if (totalBytes <= limit) break;
+    if (
+      entry.gen >= generation
+      || (mountedBaseCounts.get(baseKeyOf(candidate)) ?? 0) > 0
+    ) continue;
+    entries.delete(candidate);
+    keyThreads.delete(candidate);
+    totalBytes -= entry.bytes;
+    recordBaseDelete(candidate);
+    evictedAny = true;
+  }
+  if (evictedAny) {
+    generation += 1;
+    evictionGeneration += 1;
+  }
+}
+
+export function diffSpanCacheStats(): { entries: number; bytes: number } {
+  return { entries: entries.size, bytes: totalBytes };
+}
+
 export function resetDiffSpanCacheForTest(): void {
   entries.clear();
   keyThreads.clear();

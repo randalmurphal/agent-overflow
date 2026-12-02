@@ -7,10 +7,16 @@ import { SpringMotion, SPRING_MAX_CATCHUP_STEPS } from './motion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import {
   createAnimationFrameBatcher,
+  getCurrentFrameStepMs,
+  __resetAnimationFrameCoordinatorForTest,
 } from '../animationFrameBatcher';
 import type { ScrollWriteCaller } from './types';
 import type { SpringChase, SpringChaseDeps } from './springTypes';
-import { createFrameCadence, createFrameStep } from './cadence';
+import {
+  createFrameStep,
+  getObservedDisplayFramePeriodMs,
+  isObservedDisplayClockFallbackActive,
+} from './cadence';
 import { ChaseCadence, foldGlideChase } from './glideMeter';
 import { scrollReadbackTolerance } from './position';
 
@@ -67,6 +73,7 @@ let springFrameBatcher = createAnimationFrameBatcher(
 );
 
 export function __resetSpringFrameBatcherForTest(): void {
+  __resetAnimationFrameCoordinatorForTest();
   springFrameBatcher = createAnimationFrameBatcher(
     'scroll-spring',
     'before-dom-update',
@@ -92,10 +99,9 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   const motion = new SpringMotion();
   let lastTickAt: number | null = null;
   let selectionPauseTraced = false;
-  const sampleFrameCadence = createFrameCadence();
   const frameStep = createFrameStep();
   let lastFrameTimestamp: number | null = null;
-  let frameIntervalEmaMs: number | null = null;
+  let chaseStartedAt: number | null = null;
   let springToken = 0;
   let springGen = 0;
   let springFrameHandle: number | null = null;
@@ -254,6 +260,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     if (!stats || !isUiRenderTraceEnabled()) return;
     if (stats.ticks < 3 && stats.selectionPausedTicks === 0) return;
     flushChaseTicks(stats, cadence);
+    const observedCadenceMs = getObservedDisplayFramePeriodMs();
     trace('scroll.spring.chase', () => ({
       chaseId: stats.chaseId,
       durationMs: Math.round(nowMs() - stats.startedAt),
@@ -271,7 +278,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       maxGapMs: Math.round(stats.maxGapMs * 10) / 10,
       gapBuckets: stats.gapBuckets,
       cadenceEmaMs:
-        frameIntervalEmaMs === null ? null : Math.round(frameIntervalEmaMs * 100) / 100,
+        observedCadenceMs === null ? null : Math.round(observedCadenceMs * 100) / 100,
       catchupClamps: stats.catchupClamps,
       distanceJumps: stats.distanceJumps,
       targetChanges: stats.targetChanges,
@@ -390,6 +397,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     springToken = myToken;
     lastTickAt = null;
     lastFrameTimestamp = null;
+    chaseStartedAt = nowMs();
     deps.forceNextSpringTickTrace();
     beginChaseTelemetry();
     chaseCadence = new ChaseCadence();
@@ -429,10 +437,39 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       const previousFrameTimestamp = lastFrameTimestamp;
       lastTickAt = now;
       lastFrameTimestamp = frameTimestamp;
-      if (previousTickAt !== null) frameIntervalEmaMs = sampleFrameCadence(now - previousTickAt);
-      const rawDtFrames = previousTickAt === null || previousFrameTimestamp === null
-        ? 1
-        : frameStep.step(now - previousTickAt, frameTimestamp - previousFrameTimestamp) / SIXTY_FPS_INTERVAL_MS;
+      let rawDtFrames: number;
+      let usedCoordinatedStep = false;
+      if (previousTickAt === null || previousFrameTimestamp === null) {
+        const knownPeriodMs = getObservedDisplayFramePeriodMs();
+        const seededPeriodMs =
+          knownPeriodMs !== null ? Math.min(knownPeriodMs, SIXTY_FPS_INTERVAL_MS) : null;
+        const frameElapsedMs =
+          chaseStartedAt !== null
+            && frameTimestamp > chaseStartedAt
+            && frameTimestamp - chaseStartedAt <= SIXTY_FPS_INTERVAL_MS
+            ? frameTimestamp - chaseStartedAt
+            : null;
+        // Keep the VSync-aligned frameTimestamp delta whenever valid (immune to
+        // callback wall-clock jitter), and fall back to bounded wall elapsed time
+        // if an engine delivers a presentation timestamp <= start time.
+        const wallElapsedMs =
+          frameElapsedMs === null
+            && chaseStartedAt !== null
+            && frameTimestamp <= chaseStartedAt
+            && now > chaseStartedAt
+            && now - chaseStartedAt <= SIXTY_FPS_INTERVAL_MS
+            ? now - chaseStartedAt
+            : null;
+        const firstStepMs = seededPeriodMs ?? frameElapsedMs ?? wallElapsedMs ?? SIXTY_FPS_INTERVAL_MS;
+        rawDtFrames = firstStepMs / SIXTY_FPS_INTERVAL_MS;
+      } else {
+        const coordinatedStepMs = getCurrentFrameStepMs();
+        usedCoordinatedStep = coordinatedStepMs !== null;
+        const stepMs =
+          coordinatedStepMs
+          ?? frameStep.step(now - previousTickAt, frameTimestamp - previousFrameTimestamp);
+        rawDtFrames = stepMs / SIXTY_FPS_INTERVAL_MS;
+      }
       const dtFrames = Number.isFinite(rawDtFrames) ? Math.max(rawDtFrames, 0) : 1;
       if (chaseTelemetry) recordChaseFrame(now, previousTickAt, dtFrames);
       const integrationFrames = Math.min(dtFrames, SPRING_MAX_CATCHUP_STEPS);
@@ -447,7 +484,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       }
 
       const grid = deps.scrollGrid();
-      const forceGeometryRead = sentinelEntryTarget >= 0 || writeRefusalLatched;
+      const forceGeometryRead =
+        writeRefusalLatched || (sentinelEntryTarget >= 0 && deps.sentinelRequiresGeometryRead === true);
       const target = deps.targetScrollTop(forceGeometryRead);
       let current = deps.currentScrollTop(forceGeometryRead);
       const tickStartTop = current;
@@ -520,7 +558,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         now - frameTimestamp,
         Math.round((current - tickStartTop) / grid.quantum),
         current !== tickStartTop,
-        frameStep.fallbackActive(),
+        usedCoordinatedStep ? isObservedDisplayClockFallbackActive() : frameStep.fallbackActive(),
         tickTargetChanged,
         tickParked,
       );
@@ -559,6 +597,9 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   return {
     start,
     cancel,
+    shiftPosition: (readback: number) => {
+      motion.shiftReadback(readback);
+    },
     snapOscillationToBottom,
     gateOpen,
     isActive: () => springToken !== 0,
@@ -587,7 +628,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       const el = deps.getScrollEl();
       if (!el) return sentinelEntryTarget;
       const clientHeight = deps.currentClientHeight
-        ? deps.currentClientHeight(true)
+        ? deps.currentClientHeight(false)
         : el.clientHeight;
       return rebasedSentinelEntryTarget(clientHeight);
     },

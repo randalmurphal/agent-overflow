@@ -117,7 +117,7 @@ export interface TimelineRestore {
   noteReaderGesture(): void;
   /** Teardown: ends every navigation and hold. */
   invalidateRestore(): void;
-  saveScrollSnapshot(): void;
+  saveScrollSnapshot(opts?: { skipPriors?: boolean }): void;
   handleSwitchEdgePre(nextThreadId: string | null, nextSwitchGeneration: number): void;
   maybeRestoreAfterFlush(): void;
   scrollToItem(id: string): Promise<boolean>;
@@ -171,23 +171,16 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     return options.getPane().scrollStateKey || null;
   }
 
-  function saveScrollSnapshot(): void {
+  function saveScrollSnapshot(opts?: { skipPriors?: boolean }): void {
     const threadId = snapshotThreadId();
     if (!threadId) return;
     saveScrollSnapshotForThread(threadId);
     // Refresh the size priors on the same triggers as the scroll position
-    // snapshot — restore, scroll, load-older settle. Size-gated, so it only
-    // re-slices when the cascade actually grew the surface, and rate-bounded
-    // on top of that because the bottom-pin re-pin fires one of these per
-    // frame while the tail streams.
-    //
-    // Which means this is NOT what makes the outgoing thread's priors fresh
-    // at switch time: a capture landing inside the interim cooldown is
-    // skipped, so the last one before a switch can be. The final edges
-    // capture exactly instead — `switchThread` asks the timeline directly
-    // through the controller adapter, and `saveSnapshotOnDestroy` below
-    // covers unmount.
-    options.persistSizePriors();
+    // snapshot (restore, scrollend, load-older settle). Active 60-165Hz
+    // scroll events pass `skipPriors: true` so reading/streaming never scans
+    // the full revealed node list mid-scroll; `handleTimelineScrollEnd` and
+    // the final switch/unmount edges capture once motion settles.
+    if (!opts?.skipPriors) options.persistSizePriors();
   }
 
   function saveScrollSnapshotForThread(threadId: string): void {

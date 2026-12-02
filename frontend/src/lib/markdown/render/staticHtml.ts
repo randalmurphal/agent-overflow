@@ -58,19 +58,28 @@ function extensionToken(_token: never): false {
 	return false;
 }
 
+export interface StaticTokenHtmlOutcome {
+	retryable: boolean;
+}
+
 /**
  * Serializes only Streamdown's fixed, synchronous default elements. Every
  * model-authored value is escaped and every tag/attribute name is owned here.
  * A custom renderer or component-bearing token returns null so the Svelte
  * renderer keeps full ownership of that block. `align` is the alignment in
  * force before the tokens (parser/extensions/align.ts), as in Block.svelte.
+ * When `outcome` is passed, `outcome.retryable` is set to true only when
+ * serialization bailed on a code renderer awaiting async highlights, never
+ * for permanently component-backed blocks (images, math, mermaid, alerts).
  */
 export function renderStaticTokenHtml(
 	tokens: readonly StreamdownToken[],
 	streamdown: StreamdownContext,
 	id: string,
 	align: Alignment = null,
+	outcome?: StaticTokenHtmlOutcome,
 ): string | null {
+	if (outcome) outcome.retryable = false;
 	if (streamdown.children) return null;
 
 	const output: string[] = [];
@@ -92,8 +101,13 @@ export function renderStaticTokenHtml(
 					// app, because test environments have no backend to warm the
 					// cache. Caught by e2e/tests/markdown-render.spec.ts.
 					if (fenceLanguage(token.lang) === 'mermaid') return false;
-					const html = streamdown.staticRenderers?.code?.(token, id, streamdown);
-					if (html === null || html === undefined) return false;
+					const codeRenderer = streamdown.staticRenderers?.code;
+					if (!codeRenderer) return false;
+					const html = codeRenderer(token, id, streamdown);
+					if (html === null || html === undefined) {
+						if (outcome) outcome.retryable = true;
+						return false;
+					}
 					output.push(html);
 					break;
 				}

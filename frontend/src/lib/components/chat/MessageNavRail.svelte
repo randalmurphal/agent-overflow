@@ -178,8 +178,18 @@
   let containerEl: HTMLDivElement | undefined = $state(undefined);
   let markerEl: HTMLDivElement | undefined = $state(undefined);
   let stripEl: HTMLDivElement | undefined = $state(undefined);
+  let hitStripEl: HTMLButtonElement | undefined = $state(undefined);
   let firstArrowEl: HTMLButtonElement | undefined = $state(undefined);
   let latestArrowEl: HTMLButtonElement | undefined = $state(undefined);
+
+  // Passive wheel listener so hovering over the left rail never blocks
+  // compositor scrolling on the chat timeline.
+  $effect(() => {
+    const el = hitStripEl;
+    if (!el) return;
+    el.addEventListener('wheel', resetHover, { passive: true });
+    return () => el.removeEventListener('wheel', resetHover);
+  });
   let availableHeightPx = $state(0);
   // Raw container height for the visible-band center. Plain (not
   // $state) on purpose: only the sync module reads it, per frame,
@@ -501,6 +511,7 @@
          the activity-run rail precedent): the arrows are the accessible
          controls, and a focus ring on an invisible strip helps nobody. -->
     <button
+      bind:this={hitStripEl}
       type="button"
       class="pointer-events-auto absolute cursor-pointer bg-transparent"
       style:left={`${NAV_RAIL_TICK_LEFT_PX}px`}
@@ -514,7 +525,6 @@
       onmouseleave={handleHoverLeave}
       onclick={handleStripClick}
       onmousedown={(e) => e.preventDefault()}
-      onwheel={resetHover}
     ></button>
 
     {#if overflowing}

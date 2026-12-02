@@ -47,6 +47,7 @@
   import {
     readItemProjectionSource,
     requestItemProjectionSource,
+    retainItemProjectionSource,
   } from '../../utils/itemProjectionSource.svelte';
   import { getThreadById, getThreads } from '../../stores/threads.svelte';
   import { getEffectiveThreadStatus } from '../../stores/threadStatuses.svelte';
@@ -371,7 +372,9 @@
 
   $effect(() => {
     if (expansion.expanded && aoTool && aoInputElided) {
+      const release = retainItemProjectionSource(item.threadId, effectiveDisplayItem.id, effectiveDisplayItem.updatedAt);
       requestItemProjectionSource(item.threadId, effectiveDisplayItem.id, effectiveDisplayItem.updatedAt);
+      return release;
     }
   });
 

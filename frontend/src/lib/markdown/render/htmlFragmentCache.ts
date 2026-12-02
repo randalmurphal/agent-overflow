@@ -34,6 +34,23 @@ export function getFragmentCache(ownerDocument: Document): FragmentCache | undef
   return fragmentCachesByDocument.get(ownerDocument);
 }
 
+/** Drop all detached DocumentFragments cached for `ownerDocument` so Blink's
+ *  next memory-reducing GC can decommit their pooled Oilpan arena pages. */
+export function clearHtmlFragmentCache(ownerDocument: Document): void {
+  const cache = fragmentCachesByDocument.get(ownerDocument);
+  if (cache) {
+    cache.map.clear();
+    cache.totalChars = 0;
+  }
+  const template = templatesByDocument.get(ownerDocument);
+  if (template) template.innerHTML = '';
+}
+
+export function htmlFragmentCacheStats(ownerDocument: Document): { entries: number; chars: number } {
+  const cache = fragmentCachesByDocument.get(ownerDocument);
+  return { entries: cache?.map.size ?? 0, chars: cache?.totalChars ?? 0 };
+}
+
 function ensureFragmentCache(ownerDocument: Document): FragmentCache {
   let cache = fragmentCachesByDocument.get(ownerDocument);
   if (!cache) {

@@ -60,6 +60,9 @@ export interface HighlightLiveCodeEvent {
 
 /** Rows whose fences are all final, kept for hosts still revealing them. */
 export const LIVE_CODE_FINISHED_ROWS_MAX = 32;
+/** Cap on concurrently open rows so aborted/interrupted streams whose final
+ *  push never arrived cannot retain LiveCodeRows indefinitely. */
+export const LIVE_CODE_OPEN_ROWS_MAX = 64;
 
 export class LiveCodeFence {
   seq = 0;
@@ -96,6 +99,10 @@ export class LiveCodeRow {
 }
 
 const rows = new SvelteMap<string, LiveCodeRow>();
+// Insertion-ordered LRU of keys with at least one open (non-final) fence.
+// Kept outside the reactive `SvelteMap` so updating recency on every streamed
+// line does not delete/re-insert into `rows` and wake historical code blocks.
+const open = new Set<string>();
 // Insertion-ordered LRU of the keys of rows whose fences are all final.
 const finished = new Set<string>();
 
@@ -131,6 +138,7 @@ export function applyLiveCode(evt: HighlightLiveCodeEvent, backend: BackendKey):
   if (!row) {
     row = new LiveCodeRow(key, evt.threadId, evt.itemId, backend);
     rows.set(key, row);
+    touchOpenRow(key);
   }
   if (evt.from > 0 && (!fence || evt.seq !== fence.seq + 1 || evt.from > fence.lineHashes.length)) {
     requestResync(row);
@@ -170,12 +178,33 @@ function splice<T>(into: T[], from: number, items: readonly T[]): void {
   for (const item of items) into.push(item);
 }
 
+function touchOpenRow(key: string): void {
+  open.delete(key);
+  open.add(key);
+  while (open.size > LIVE_CODE_OPEN_ROWS_MAX) {
+    const oldest = open.values().next().value;
+    if (oldest === undefined || oldest === key) break;
+    open.delete(oldest);
+    finished.delete(oldest);
+    rows.delete(oldest);
+  }
+}
+
 function changed(row: LiveCodeRow): void {
   row.version += 1;
   finished.delete(row.key);
+  let allFinal = true;
   for (const fence of row.fences.values()) {
-    if (!fence.final) return;
+    if (!fence.final) {
+      allFinal = false;
+      break;
+    }
   }
+  if (!allFinal) {
+    touchOpenRow(row.key);
+    return;
+  }
+  open.delete(row.key);
   finished.add(row.key);
   while (finished.size > LIVE_CODE_FINISHED_ROWS_MAX) {
     const oldest = finished.values().next().value;
@@ -183,6 +212,10 @@ function changed(row: LiveCodeRow): void {
     finished.delete(oldest);
     rows.delete(oldest);
   }
+}
+
+export function liveCodeRowCount(): number {
+  return rows.size;
 }
 
 function stopOpenFences(row: LiveCodeRow, except: number): void {
@@ -234,6 +267,7 @@ export function resyncLiveCodeRows(backend?: BackendKey): void {
 export function retainLiveCodeThreads(watched: ReadonlySet<string>): void {
   for (const row of rows.values()) {
     if (watched.has(row.threadId)) continue;
+    open.delete(row.key);
     finished.delete(row.key);
     rows.delete(row.key);
   }
@@ -410,6 +444,7 @@ export function getLiveCodeRowContext(): (() => LiveCodeRowRef | undefined) | un
 
 export function resetLiveCodeSpansForTest(): void {
   rows.clear();
+  open.clear();
   finished.clear();
 }
 

@@ -203,14 +203,20 @@ export const MAX_ROWS_PER_BUCKET = 2400;
 
 const entries = new Map<string, SizePriorsEntry>();
 
-function evictOverCap(): void {
+function evictOverCap(limit = MAX_ENTRIES): void {
   // Memory-only eviction: the store below is the persistent copy, so
   // dropping a thread from this LRU never calls adapter.remove().
-  while (entries.size > MAX_ENTRIES) {
+  while (entries.size > limit) {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
     entries.delete(oldest);
   }
+}
+
+/** Drop cold in-memory thread priors down to `maxEntries` MRU threads.
+ *  Persisted entries stay in localStorage and rehydrate lazily on revisit. */
+export function trimSizePriors(maxEntries = 8): void {
+  evictOverCap(Math.max(0, maxEntries));
 }
 
 function evictBucketsOverCap(byGeometry: Map<string, SizePriorsBucket>): void {

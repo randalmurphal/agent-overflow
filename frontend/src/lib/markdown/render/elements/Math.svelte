@@ -4,10 +4,27 @@
 	// architecture causes each settled math block to remount once when migrating
 	// from the volatile tail Streamdown to the committed prefix Streamdown.
 	// Caching the module and output makes remounts synchronous with zero blank frame.
+	import { registerIdleCacheTrimmer } from '../../../utils/idleCacheTrim';
+
 	type KatexModule = typeof import('katex').default;
 	const _katexHtmlCache: Map<string, string> = new Map();
 	const _KATEX_CACHE_MAX = 500;
+	const _KATEX_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+	const _KATEX_IDLE_KEEP = 64;
+	let _katexCacheChars = 0;
 	let loadedKatex: KatexModule | null = null;
+
+	function evictKatexCache(maxEntries: number, maxChars: number): void {
+		while (_katexHtmlCache.size > maxEntries || _katexCacheChars > maxChars) {
+			const firstKey = _katexHtmlCache.keys().next().value;
+			if (firstKey === undefined) break;
+			const firstVal = _katexHtmlCache.get(firstKey);
+			_katexHtmlCache.delete(firstKey);
+			if (firstVal !== undefined) _katexCacheChars -= firstKey.length + firstVal.length;
+		}
+	}
+
+	registerIdleCacheTrimmer(() => evictKatexCache(_KATEX_IDLE_KEEP, 512 * 1024));
 </script>
 
 <script lang="ts">
@@ -68,11 +85,16 @@
 
 		try {
 			const result = katexInstance.renderToString(code, config);
-			_katexHtmlCache.set(cacheKey, result);
-			while (_katexHtmlCache.size > _KATEX_CACHE_MAX) {
-				const firstKey = _katexHtmlCache.keys().next().value;
-				if (firstKey === undefined) break;
-				_katexHtmlCache.delete(firstKey);
+			const entryChars = cacheKey.length + result.length;
+			if (entryChars <= _KATEX_CACHE_MAX_CHARS) {
+				const prior = _katexHtmlCache.get(cacheKey);
+				if (prior !== undefined) {
+					_katexHtmlCache.delete(cacheKey);
+					_katexCacheChars -= cacheKey.length + prior.length;
+				}
+				_katexHtmlCache.set(cacheKey, result);
+				_katexCacheChars += entryChars;
+				evictKatexCache(_KATEX_CACHE_MAX, _KATEX_CACHE_MAX_CHARS);
 			}
 			return result;
 		} catch {

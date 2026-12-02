@@ -28,7 +28,7 @@ import { refreshAgentWakes } from './threadWakes.svelte';
 import { forgetThreadWorkerSummary, refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { followAssistantHandOffInStash, followAssistantHandOffsInStash } from './companionStash';
 import { addErrorToast, addToast } from './toast.svelte';
-import { getThreadById, getThreadLiveActivityAt, getThreads, listThread, removeThread, replaceAllThreads, replaceThread, touchThreadActivity, unlistThread } from './threads.svelte';
+import { getThreadById, getThreadLiveActivityAt, getThreads, listThread, removeDeletedThread, removeThread, replaceAllThreads, replaceThread, touchThreadActivity, unlistThread } from './threads.svelte';
 import { projectReaderMessageSent, projectThreadError } from './threadStatuses.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
 import { pendingLocalReadMarker } from './threadReadWrites';
@@ -465,7 +465,7 @@ export function applyThreadErrorNotice(evt: ThreadErrorNoticeEvent): void {
  * screen started applies its own result first. Repeating it is a no-op.
  */
 export function applyThreadDeleted(id: string): void {
-  removeThread(id);
+  removeDeletedThread(id);
   forgetThreadWorkerSummary(id);
   if (!deferEmptyDraftDeletion(id, () => followDeletedThread(id))) followDeletedThread(id);
   // Last, so the removal reached the owner's catalog.

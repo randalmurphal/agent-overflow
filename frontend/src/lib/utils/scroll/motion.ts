@@ -110,6 +110,13 @@ export class SpringMotion {
     this.readback = null;
   }
 
+  /** Shift tracked readback after coordinate-frame compensation moved scrollTop
+   *  and target together so the next step keeps its acceleration and residual. */
+  shiftReadback(top: number): void {
+    if (!Number.isFinite(top)) return;
+    if (this.readback !== null) this.readback = top;
+  }
+
   private rebase(): void {
     this.residual = 0;
     this.law.acceleration = null;

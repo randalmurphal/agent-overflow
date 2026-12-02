@@ -5,7 +5,7 @@ import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { createProvenAppend } from '../../markdown';
 import ChatMarkdown from './ChatMarkdown.svelte';
-import { __codeSpanCacheStatsForTest, getCachedBlockSpans } from './markdown/codeSpanCache';
+import { codeSpanCacheStats, getCachedBlockSpans } from './markdown/codeSpanCache';
 
 // A streaming code block in the live DOM. The DOM work of each streamed delta
 // and each highlight response must not grow with the block, and the block's
@@ -163,7 +163,7 @@ describe('streaming code block', () => {
     }
     const code = codeElement(view.container);
     await waitFor(() => expect(code.querySelectorAll('.syntax-keyword')).toHaveLength(41));
-    expect(__codeSpanCacheStatsForTest().entries).toBe(1);
+    expect(codeSpanCacheStats().entries).toBe(1);
 
     // The completed block renders from that entry without another request.
     await view.rerender({ source: `${source}\n\`\`\``, streaming: false, pathRefs: [] });

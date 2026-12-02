@@ -159,6 +159,7 @@ async function listRows(ctx: MCPCtx): Promise<ThreadMCPServer[]> {
 
 const store = createEntityStore<ThreadMCPServer[], MCPCtx>({
   name: 'mcpServers',
+  rawValue: true,
   backendForKey: workspaceKeyBackend,
   source: async ({ key, getCtx, apply, signal }) => {
     bumpLoad(key, 1);

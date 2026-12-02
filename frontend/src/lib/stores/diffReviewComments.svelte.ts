@@ -223,3 +223,7 @@ export function resetDiffReviewCommentsForTest(): void {
   inFlightByKey.clear();
   activeSourceByThread.clear();
 }
+
+export function clearActiveDiffReviewSourceForThread(threadId: string): void {
+  activeSourceByThread.delete(threadId);
+}

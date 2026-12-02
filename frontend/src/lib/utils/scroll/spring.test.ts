@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { frame, makeHarness, displacements, now, advanceClock, rafQueue, type Harness } from './springTestHarness';
+import {
+  frame,
+  makeHarness,
+  displacements,
+  now,
+  advanceClock,
+  pendingRafCount,
+  type Harness,
+} from './springTestHarness';
+import { observeDisplayFrameStepMs } from './cadence';
+import { createAnimationFrameBatcher } from '../animationFrameBatcher';
 import { setDocumentResumeAtForTest } from './documentResume';
+
+function firstFrameDisplacement(h: Harness, target: number, dt: number, animationTs?: number): number {
+  h.setTarget(target);
+  h.spring.markTargetChanged();
+  h.spring.start();
+  const before = h.getScrollTop();
+  frame(dt, animationTs);
+  return h.getScrollTop() - before;
+}
 
 describe('spring frame ownership', () => {
   it('retires a detached element and allows the next attachment to start a fresh chase', () => {
@@ -38,11 +57,11 @@ describe('spring frame ownership', () => {
     left.spring.start();
     right.spring.start();
 
-    expect(rafQueue).toHaveLength(1);
+    expect(pendingRafCount()).toBe(1);
     frame();
     expect(left.getScrollTop()).toBeGreaterThan(0);
     expect(right.getScrollTop()).toBeGreaterThan(0);
-    expect(rafQueue).toHaveLength(1);
+    expect(pendingRafCount()).toBe(1);
   });
 });
 
@@ -306,5 +325,166 @@ describe('momentum carry across catch-up', () => {
     const firstFrameVelocity = h.velocity();
     expect(firstFrameVelocity).toBeGreaterThan(1.05);
     expect(firstFrameVelocity).toBeLessThan(1.2);
+  });
+});
+
+describe('spring sentinel hold', () => {
+  it('does not force synchronous DOM geometry reads while parked in sentinel hold', () => {
+    const h = makeHarness({ clientHeight: 600 });
+    h.setTarget(120);
+    h.spring.markTargetChanged();
+    h.spring.start();
+    for (let i = 0; i < 60; i++) frame();
+    expect(h.getScrollTop()).toBe(120);
+    expect(h.spring.isActive()).toBe(true);
+
+    // Park past the retain window into sentinel hold and run 40 idle ticks.
+    const readsBefore = h.forcedGeometryReads();
+    for (let i = 0; i < 40; i++) frame();
+    expect(h.spring.isActive()).toBe(true);
+    expect(h.forcedGeometryReads()).toBe(readsBefore);
+  });
+});
+
+describe('spring display cadence seeding', () => {
+  it('seeds frame 1 of a subsequent 240Hz chase from learned display cadence instead of leaping 4x', () => {
+    const h = makeHarness();
+    const dt240 = 1000 / 240;
+    // Warm the display cadence EMA on a 240Hz chase until it settles cleanly.
+    h.setTarget(100);
+    h.spring.markTargetChanged();
+    h.spring.start();
+    h.setLiveContentActive(false);
+    for (let i = 0; i < 480 && h.spring.isActive(); i++) frame(dt240);
+    expect(h.spring.isActive()).toBe(false);
+    expect(h.getScrollTop()).toBe(100);
+
+    // Start a fresh chase after the prior one ended: frame 1 must advance a
+    // 240Hz fraction (~0.25x of a 60Hz frame, <= 0.45px), not a full 60Hz leap (~1.1px).
+    const frame1Move = firstFrameDisplacement(h, 140, dt240);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('steps an untrained cold spring at 240Hz cadence on frame 1 instead of leaping 16.67ms', () => {
+    const frame1Move = firstFrameDisplacement(makeHarness(), 40, 1000 / 240);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('seeds a newly mounted spring from shared observed 240Hz display cadence', () => {
+    const dt240 = 1000 / 240;
+    for (let i = 0; i < 6; i++) observeDisplayFrameStepMs(dt240);
+
+    // Even if frame 1 arrives with zero elapsed clock delta from start(),
+    // the shared observed cadence keeps frame 1 at 240Hz scale.
+    const frame1Move = firstFrameDisplacement(makeHarness(), 40, 0);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('updates a parked 60Hz spring to 240Hz cadence after another animation establishes a monitor change', () => {
+    const dt60 = 1000 / 60;
+    const dt240 = 1000 / 240;
+
+    // Spring A trains on 60Hz and parks.
+    const a = makeHarness();
+    a.setTarget(80);
+    a.spring.markTargetChanged();
+    a.spring.start();
+    a.setLiveContentActive(false);
+    for (let i = 0; i < 120 && a.spring.isActive(); i++) frame(dt60);
+    expect(a.spring.isActive()).toBe(false);
+
+    // Window moves to 240Hz; Spring B runs and establishes 240Hz shared cadence.
+    const b = makeHarness();
+    b.setTarget(40);
+    b.spring.markTargetChanged();
+    b.spring.start();
+    for (let i = 0; i < 10; i++) frame(dt240);
+    b.spring.cancel();
+
+    // Parked Spring A wakes on the 240Hz monitor: frame 1 must step at 240Hz
+    // scale instead of reusing its stale 60Hz local estimate.
+    const frame1Move = firstFrameDisplacement(a, 120, 0);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+
+    // Move back to 60Hz via Spring B; Spring A adopts 60Hz on its next wake.
+    b.setTarget(120);
+    b.spring.markTargetChanged();
+    b.spring.start();
+    for (let i = 0; i < 10; i++) frame(dt60);
+    b.spring.cancel();
+
+    a.spring.cancel();
+    expect(firstFrameDisplacement(a, 200, 0)).toBeGreaterThan(0.8);
+  });
+
+  it('does not let one missed frame across three concurrent springs trigger a 60Hz cadence switch', () => {
+    const dt240 = 1000 / 240;
+    const dt60 = 1000 / 60;
+
+    // Three springs run simultaneously on a 240Hz display.
+    const springs = [makeHarness(), makeHarness(), makeHarness()];
+    for (const h of springs) {
+      h.setTarget(400);
+      h.spring.markTargetChanged();
+      h.spring.start();
+    }
+    for (let i = 0; i < 8; i++) frame(dt240);
+
+    // One delayed 16.67ms frame shared by all three springs must record a
+    // single frame observation (1 vote), not 3 votes that snap cadence to 60Hz.
+    frame(dt60);
+    frame(dt240);
+
+    for (const h of springs) h.spring.cancel();
+
+    const frame1Move = firstFrameDisplacement(makeHarness(), 40, 0);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('ignores spaced one-shot batcher flushes so they cannot drag a 240Hz estimate down to 60Hz', () => {
+    const dt240 = 1000 / 240;
+    const dt60 = 1000 / 60;
+
+    // Train shared cadence to 240Hz with a continuous spring, then stop.
+    const trainer = makeHarness();
+    trainer.setTarget(400);
+    trainer.spring.markTargetChanged();
+    trainer.spring.start();
+    for (let i = 0; i < 8; i++) frame(dt240);
+    trainer.spring.cancel();
+
+    // Issue three one-shot batcher callbacks (like item-event flushes) spaced
+    // 16.67ms apart with no continuous rAF chain between them.
+    const oneShot = createAnimationFrameBatcher('item-event-flush');
+    for (let i = 0; i < 3; i++) {
+      oneShot.request(() => {});
+      frame(dt60);
+    }
+
+    // Next spring frame 1 must still seed at 240Hz scale, not 60Hz.
+    const frame1Move = firstFrameDisplacement(makeHarness(), 40, 0);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('bounds untrained frame 1 by wall elapsed time when presentation timestamp equals start time', () => {
+    const startTs = now;
+    // Wall clock advances 4.17ms while presentation timestamp equals startTs.
+    const frame1Move = firstFrameDisplacement(makeHarness(), 40, 1000 / 240, startTs);
+    expect(frame1Move).toBeGreaterThan(0.15);
+    expect(frame1Move).toBeLessThan(0.45);
+  });
+
+  it('bounds frame 1 to at most one 60Hz step after a slow ~49ms mount frame polluted shared cadence', () => {
+    observeDisplayFrameStepMs(49, 49);
+    // Baseline: a 60Hz frame 1 on a 40px target moves ~1.1px; an uncapped 49ms
+    // shared period would leap multiple frames on frame 1.
+    const move = firstFrameDisplacement(makeHarness(), 40, 1000 / 60);
+    expect(move).toBeLessThan(1.3);
   });
 });

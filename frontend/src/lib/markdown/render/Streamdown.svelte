@@ -12,6 +12,7 @@
 		matchesProvenAppend,
 		type Alignment,
 		type DocumentScope,
+		type Extension,
 		type IncrementalLexObserver,
 		type IncrementalLexPath,
 		updateParseBlockStringMaterialization
@@ -295,6 +296,7 @@
 	let lastTypedExtensions: typeof streamdown.extensions | undefined;
 	let lastTypedScope: DocumentScope | null = null;
 	let lastTypedReads: ReadonlySet<string> | null = null;
+	let lastTypedLexed: ReturnType<typeof lexCapture> | null = null;
 	let cachedLastBlockType: string | undefined;
 	const lastRenderedBlockType = $derived.by(() => {
 		if (isStatic || parseIncompleteMarkdown !== false) return undefined;
@@ -317,10 +319,27 @@
 		lastTypedExtensions = currentExtensions;
 		lastTypedScope = scope;
 		const lexed = lexCapture(block, currentExtensions ?? [], null, null, scope);
+		lastTypedLexed = lexed;
 		lastTypedReads = lexed.reads;
 		cachedLastBlockType = lexed.tokens[0]?.type;
 		return cachedLastBlockType;
 	});
+
+	function getPrelexedBlock(
+		block: string,
+		extensions: Extension[],
+		scope: DocumentScope | null
+	): ReturnType<typeof lexCapture> | null {
+		if (
+			lastTypedLexed !== null &&
+			block === lastTypedBlock &&
+			((lastTypedExtensions === undefined && extensions.length === 0) || extensions === lastTypedExtensions) &&
+			scope === lastTypedScope
+		) {
+			return lastTypedLexed;
+		}
+		return null;
+	}
 
 	// Structural :first-child/:last-child selectors schedule invalidation for
 	// every sibling mutation below the root, including syntax-span churn inside
@@ -363,12 +382,26 @@
 	}
 	$effect(() => {
 		void content;
-		void blocksState;
-		void trimFirstBlockMargin;
-		void trimLastBlockMargin;
+		const state = blocksState;
+		const trimFirst = trimFirstBlockMargin;
+		const trimLast = trimLastBlockMargin;
 		const root = element;
+		if (!root) {
+			++trimGeneration;
+			return;
+		}
+		if (
+			state.path === 'single-block'
+			&& markedFirstBlock !== null
+			&& markedFirstBlock.parentNode === root
+			&& markedFirstBlock.previousElementSibling === null
+			&& markedFirstBlock.nextElementSibling === null
+			&& (trimFirst ? trimmedFirstBlock === markedFirstBlock : trimmedFirstBlock === null)
+			&& (trimLast ? trimmedLastBlock === markedFirstBlock : trimmedLastBlock === null)
+		) {
+			return;
+		}
 		const generation = ++trimGeneration;
-		if (!root) return;
 		// CompactBlocks and component renderers update in descendant effects.
 		// A microtask stays in this paint while running after that flush.
 		queueMicrotask(() => {
@@ -480,6 +513,7 @@
 				blocks={blocksState.values}
 				alignments={compactAlignments}
 				revision={blocksState}
+				{getPrelexedBlock}
 			/>
 		{:else}
 			{#each blocksState.values as block, index (`${id}-block-${index}`)}

@@ -3,7 +3,7 @@ import { lex, lexFootnoteDefinitions, parseBlocks } from './index';
 import { createParseBlocksCache } from './parseBlocks.cache';
 import type { ParseBlocksCache } from './parseBlocks.cache';
 import { Lexer } from './engine';
-import { createDocumentContextCache, documentContextOf, headingSlug } from './documentContext';
+import { createDocumentContextCache, documentContextOf, headingSlug, mayNeedDocumentContext } from './documentContext';
 import type { DocumentContext, DocumentContextCache } from './documentContext';
 import { sameScopeReads } from './documentScope';
 import type { DocumentForge, DocumentScope } from './documentScope';
@@ -457,5 +457,21 @@ describe("GitLab's table of contents", () => {
 		const { tokens } = lexDocument(SOURCE, 'github');
 		expect(tokens.flat().filter((token) => token.type === 'list')).toEqual([]);
 		expect(tokens[tokens.length - 2][0]).toMatchObject({ type: 'paragraph', text: '[toc]' });
+	});
+});
+
+describe('mayNeedDocumentContext chat gate', () => {
+	it('skips inline code containing ]: without a line-opening bracket', () => {
+		expect(mayNeedDocumentContext('function f(x: [string, number]): void {}', null)).toBe(false);
+		expect(mayNeedDocumentContext('type Map = { [key: string]: number };', null)).toBe(false);
+		expect(mayNeedDocumentContext('const v = arr[i]: value;', null)).toBe(false);
+	});
+
+	it('admits top-level, nested, and multiline reference definitions', () => {
+		expect(mayNeedDocumentContext('[ref]: https://example.invalid', null)).toBe(true);
+		expect(mayNeedDocumentContext('> [ref]: https://example.invalid', null)).toBe(true);
+		expect(mayNeedDocumentContext('- [ref]: https://example.invalid', null)).toBe(true);
+		expect(mayNeedDocumentContext('1. [ref]: https://example.invalid', null)).toBe(true);
+		expect(mayNeedDocumentContext('[multi\nline]: https://example.invalid', null)).toBe(true);
 	});
 });

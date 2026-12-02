@@ -1,3 +1,8 @@
+import {
+  observeDisplayFrameStepMs,
+  __resetObservedDisplayFramePeriodForTest,
+} from './scroll/cadence';
+
 export interface AnimationFrameBatcher {
   request(callback: FrameRequestCallback): number;
   cancel(handle: number): void;
@@ -23,6 +28,11 @@ let dispatchHandles: number[] = [];
 let dispatchContexts: string[] = [];
 let dispatchBeforeUpdate: boolean[] = [];
 let dispatchTimestamp = 0;
+let dispatchSeq = 0;
+let currentDispatchId: number | null = null;
+let previousDispatchedDeliveredAt: number | null = null;
+let previousDispatchedPresentedAt: number | null = null;
+let currentDispatchedStepMs: number | null = null;
 let dispatchFailed = false;
 let dispatchFirstError: unknown;
 
@@ -98,11 +108,40 @@ function runFrame(timestamp: DOMHighResTimeStamp): void {
   pendingBeforeUpdate.length = 0;
   pendingActive = 0;
   dispatchTimestamp = timestamp;
+  dispatchSeq = dispatchSeq >= Number.MAX_SAFE_INTEGER ? 1 : dispatchSeq + 1;
+  currentDispatchId = dispatchSeq;
+  // Resolve and sample the panel's frame period once per dispatched rAF tick
+  // using both callback delivery time and presentation timestamp so:
+  // - N concurrent consumers cannot vote N times on a single stall frame, and
+  // - a foreign timestamp clock (e.g. 60Hz timestamps on a 240Hz panel) still
+  //   learns the delivered display rate and gives slides/springs nonzero steps
+  //   on repeated timestamps.
+  const deliveredAt = typeof performance !== 'undefined' ? performance.now() : timestamp;
+  const presentedAt = Number.isFinite(timestamp) ? timestamp : deliveredAt;
+  if (previousDispatchedDeliveredAt !== null && previousDispatchedPresentedAt !== null) {
+    currentDispatchedStepMs = observeDisplayFrameStepMs(
+      deliveredAt - previousDispatchedDeliveredAt,
+      presentedAt - previousDispatchedPresentedAt,
+    );
+  } else {
+    currentDispatchedStepMs = null;
+  }
+  previousDispatchedDeliveredAt = deliveredAt;
+  previousDispatchedPresentedAt = presentedAt;
   dispatchFailed = false;
   dispatchFirstError = undefined;
 
   runDispatchPhase(true);
   runDispatchPhase(false);
+  currentDispatchedStepMs = null;
+  currentDispatchId = null;
+  // Only measure cadence across consecutive scheduled frames: if no callback
+  // requested the next frame, break the sampling chain so spaced one-shot
+  // flushes (e.g. item-event batches) are never mistaken for a lower refresh rate.
+  if (nativeFrame === undefined) {
+    previousDispatchedDeliveredAt = null;
+    previousDispatchedPresentedAt = null;
+  }
   finishDispatch();
 }
 
@@ -140,6 +179,8 @@ function cancelCoordinatedFrame(handle: number): void {
       if (pendingActive === 0 && nativeFrame !== undefined) {
         cancelAnimationFrame(nativeFrame);
         nativeFrame = undefined;
+        previousDispatchedDeliveredAt = null;
+        previousDispatchedPresentedAt = null;
         pendingCallbacks.length = 0;
         pendingHandles.length = 0;
         pendingContexts.length = 0;
@@ -179,6 +220,19 @@ export function createAnimationFrameBatcher(
   };
 }
 
+/** Resolved display step duration in ms for the frame currently being
+ * dispatched, or null on the first frame of a consecutive rAF chain. */
+export function getCurrentFrameStepMs(): number | null {
+  return currentDispatchedStepMs;
+}
+
+/** Monotonic identifier for the rAF frame currently being dispatched, or null
+ * outside coordinator dispatch. Unlike presentation timestamps, this never
+ * repeats when timestamps follow a slower monitor. */
+export function getCurrentFrameId(): number | null {
+  return currentDispatchId;
+}
+
 /** Test seam for suites that replace the global rAF queue between cases. */
 export function __resetAnimationFrameCoordinatorForTest(): void {
   if (nativeFrame !== undefined) cancelAnimationFrame(nativeFrame);
@@ -192,6 +246,12 @@ export function __resetAnimationFrameCoordinatorForTest(): void {
   dispatchHandles.length = 0;
   dispatchContexts.length = 0;
   dispatchBeforeUpdate.length = 0;
+  dispatchSeq = 0;
+  currentDispatchId = null;
+  previousDispatchedDeliveredAt = null;
+  previousDispatchedPresentedAt = null;
+  currentDispatchedStepMs = null;
+  __resetObservedDisplayFramePeriodForTest();
   dispatchFailed = false;
   dispatchFirstError = undefined;
   nextHandle = 0;

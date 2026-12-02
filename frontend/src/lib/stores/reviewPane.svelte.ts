@@ -1696,7 +1696,9 @@ export function createReviewPaneState(
   // The pr-scope load that failed, with the snapshot it ran against and
   // that snapshot's head: the watcher below retries when a newer snapshot
   // frame arrives.
-  let failedPRLoad = $state<{ snapshot: PRSnapshot; headSHA: string } | null>(null);
+  // Raw so `snapshot` keeps the raw identity from `prReviewStore` (`rawValue: true`);
+  // deep `$state` would wrap `failed.snapshot` in a proxy and break `live === failed.snapshot`.
+  let failedPRLoad = $state.raw<{ snapshot: PRSnapshot; headSHA: string } | null>(null);
   const awaitingPR = $derived(awaitingPRDetail || awaitingPRStatus);
   // The intent of the load that is waiting on the status or the snapshot:
   // no PR read has run for it yet, so the load the wait ends is still the

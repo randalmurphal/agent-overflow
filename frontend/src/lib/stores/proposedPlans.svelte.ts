@@ -6,6 +6,7 @@ import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { onWatchedThreadsComposed } from './watchedThreads';
 import { itemsAreEqual } from './threadItems';
 import { threadMachine } from './attachedBackends.svelte';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import type { BackendKey } from '../transport/backendKey';
 
 const REFRESH_DEBOUNCE_MS = 100;
@@ -31,14 +32,13 @@ interface ProposedPlanCommentCacheEntry {
 }
 
 const cache = $state<Record<string, ProposedPlanCacheEntry>>({});
-const cacheAccess = new Map<string, number>();
+const entryAccess = new WeakMap<object, number>();
 const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let listenerRefCount = 0;
 let cancelItemUpsert: (() => void) | null = null;
 const listenerThreadScopes = new Set<() => string | null | undefined>();
 
 const commentCache = $state<Record<string, ProposedPlanCommentCacheEntry>>({});
-const commentCacheAccess = new Map<string, number>();
 const commentMetaByKey = new Map<string, { threadId: string; planItemId: string }>();
 interface CachedPlanMarkdown {
   readonly version: string;
@@ -127,14 +127,17 @@ export function setCachedPlanMarkdown(
 }
 
 function entryForThread(threadId: string): ProposedPlanCacheEntry {
-  cache[threadId] ??= {
-    items: [],
-    fetchSeq: 0,
-    upsertSeq: 0,
-    loaded: false,
-  };
-  cacheAccess.set(threadId, Date.now());
-  return cache[threadId];
+  if (!cache[threadId]) {
+    cache[threadId] = {
+      items: [],
+      fetchSeq: 0,
+      upsertSeq: 0,
+      loaded: false,
+    };
+  }
+  const entry = cache[threadId];
+  entryAccess.set(entry, Date.now());
+  return entry;
 }
 
 function commentCacheKey(threadId: string, planItemId: string): string {
@@ -143,14 +146,17 @@ function commentCacheKey(threadId: string, planItemId: string): string {
 
 function entryForPlanComments(threadId: string, planItemId: string): ProposedPlanCommentCacheEntry {
   const key = commentCacheKey(threadId, planItemId);
-  commentCache[key] ??= {
-    comments: [],
-    fetchSeq: 0,
-    loaded: false,
-  };
+  if (!commentCache[key]) {
+    commentCache[key] = {
+      comments: [],
+      fetchSeq: 0,
+      loaded: false,
+    };
+  }
+  const entry = commentCache[key];
   commentMetaByKey.set(key, { threadId, planItemId });
-  commentCacheAccess.set(key, Date.now());
-  return commentCache[key];
+  entryAccess.set(entry, Date.now());
+  return entry;
 }
 
 function itemListsAreEqual(left: readonly Item[], right: readonly Item[]): boolean {
@@ -167,7 +173,7 @@ export function getThreadProposedPlans(threadId: string | null | undefined): Ite
   if (!threadId) return [];
   const entry = cache[threadId];
   if (!entry) return [];
-  cacheAccess.set(threadId, Date.now());
+  entryAccess.set(entry, Date.now());
   return entry.items;
 }
 
@@ -185,7 +191,7 @@ export function getPlanComments(
   const key = commentCacheKey(threadId, planItemId);
   const entry = commentCache[key];
   if (!entry) return [];
-  commentCacheAccess.set(key, Date.now());
+  entryAccess.set(entry, Date.now());
   return entry.comments;
 }
 
@@ -201,14 +207,14 @@ export async function refreshThreadProposedPlans(threadId: string | null | undef
   const upsertSeqAtFetchStart = entry.upsertSeq;
   try {
     const items = ((await ListThreadProposedPlans(threadId)) as Item[] | null) ?? [];
-    if (entry.fetchSeq !== seq) return;
+    if (cache[threadId] !== entry || entry.fetchSeq !== seq) return;
     // If a sync upsert landed during the fetch, the local cache holds items
     // the server response may not yet reflect (e.g. server-side eventual
     // consistency between the upsert event and the list query). Skip the
     // wholesale replace — the upserted items stay, and a subsequent
     // refresh (debounced after the latest upsert) will reconcile.
     if (entry.upsertSeq !== upsertSeqAtFetchStart) {
-      cacheAccess.set(threadId, Date.now());
+      entryAccess.set(entry, Date.now());
       return;
     }
     const nextItems = items.filter((item) => item.threadId === threadId);
@@ -216,21 +222,21 @@ export async function refreshThreadProposedPlans(threadId: string | null | undef
       entry.items = nextItems;
     }
     entry.loaded = listenerRefCount > 0;
-    cacheAccess.set(threadId, Date.now());
+    entryAccess.set(entry, Date.now());
     evictOldPlanCacheEntries();
   } catch (err) {
-    if (entry.fetchSeq !== seq) return;
+    if (cache[threadId] !== entry || entry.fetchSeq !== seq) return;
     console.error('proposedPlans: ListThreadProposedPlans failed:', err);
     // Same upsert-during-fetch guard: don't blank locally-observed items
     // because the RPC happened to fail.
     if (entry.upsertSeq !== upsertSeqAtFetchStart) {
-      cacheAccess.set(threadId, Date.now());
+      entryAccess.set(entry, Date.now());
       return;
     }
     if (entry.items.length > 0) {
       entry.items = [];
     }
-    cacheAccess.set(threadId, Date.now());
+    entryAccess.set(entry, Date.now());
   }
 }
 
@@ -245,19 +251,19 @@ export async function refreshPlanComments(
   entry.fetchSeq = seq;
   try {
     const next = ((await ListProposedPlanComments(threadId, planItemId)) as ProposedPlanComment[] | null) ?? [];
-    if (entry.fetchSeq !== seq) return;
+    if (commentCache[key] !== entry || entry.fetchSeq !== seq) return;
     entry.comments = next;
     entry.loaded = true;
-    commentCacheAccess.set(key, Date.now());
+    entryAccess.set(entry, Date.now());
     evictOldPlanCommentCacheEntries();
   } catch (err) {
-    if (entry.fetchSeq !== seq) return;
+    if (commentCache[key] !== entry || entry.fetchSeq !== seq) return;
     console.error('proposedPlans: ListProposedPlanComments failed:', err);
     if (!entry.loaded) {
       entry.comments = [];
     }
     entry.loaded = true;
-    commentCacheAccess.set(key, Date.now());
+    entryAccess.set(entry, Date.now());
   }
 }
 
@@ -290,20 +296,24 @@ export async function resyncHeldPlanComments(backend: BackendKey): Promise<void>
   await Promise.all(targets.map(({ threadId, planItemId }) => refreshPlanComments(threadId, planItemId)));
 }
 
+function activeListenerThreadIds(): Set<string> {
+  const active = new Set<string>();
+  for (const scope of listenerThreadScopes) {
+    const id = scope();
+    if (id) active.add(id);
+  }
+  return active;
+}
+
 function evictOldPlanCacheEntries(): void {
   const entries = Object.entries(cache);
   if (entries.length <= MAX_CACHED_THREADS) return;
-  const retainedThreadIds = new Set<string>();
-  for (const scope of listenerThreadScopes) {
-    const threadId = scope();
-    if (threadId) retainedThreadIds.add(threadId);
-  }
+  const retainedThreadIds = activeListenerThreadIds();
   const evictionCandidates = entries
     .filter(([threadId]) => !retainedThreadIds.has(threadId))
-    .sort(([a], [b]) => (cacheAccess.get(a) ?? 0) - (cacheAccess.get(b) ?? 0));
+    .sort(([, a], [, b]) => (entryAccess.get(a) ?? 0) - (entryAccess.get(b) ?? 0));
   for (const [threadId] of evictionCandidates.slice(0, entries.length - MAX_CACHED_THREADS)) {
     delete cache[threadId];
-    cacheAccess.delete(threadId);
   }
 }
 
@@ -311,10 +321,9 @@ function evictOldPlanCommentCacheEntries(): void {
   const entries = Object.entries(commentCache);
   if (entries.length <= MAX_CACHED_PLAN_COMMENTS) return;
   const evictionCandidates = entries
-    .sort(([a], [b]) => (commentCacheAccess.get(a) ?? 0) - (commentCacheAccess.get(b) ?? 0));
+    .sort(([, a], [, b]) => (entryAccess.get(a) ?? 0) - (entryAccess.get(b) ?? 0));
   for (const [key] of evictionCandidates.slice(0, entries.length - MAX_CACHED_PLAN_COMMENTS)) {
     delete commentCache[key];
-    commentCacheAccess.delete(key);
     commentMetaByKey.delete(key);
   }
 }
@@ -450,8 +459,6 @@ export function resetProposedPlanCacheForTests(): void {
   for (const key of Object.keys(commentCache)) {
     delete commentCache[key];
   }
-  cacheAccess.clear();
-  commentCacheAccess.clear();
   commentMetaByKey.clear();
   planMarkdownCache.clear();
   cancelItemUpsert?.();
@@ -459,3 +466,41 @@ export function resetProposedPlanCacheForTests(): void {
   listenerThreadScopes.clear();
   listenerRefCount = 0;
 }
+
+export function clearProposedPlansForThread(threadId: string): void {
+  const timer = refreshTimers.get(threadId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    refreshTimers.delete(threadId);
+  }
+  delete cache[threadId];
+  for (const [key, meta] of commentMetaByKey) {
+    if (meta.threadId !== threadId) continue;
+    delete commentCache[key];
+    commentMetaByKey.delete(key);
+  }
+  for (const key of planMarkdownCache.keys()) {
+    const sep = key.indexOf('\0');
+    const owner = sep === -1 ? key : key.slice(0, sep);
+    if (owner === threadId) planMarkdownCache.delete(key);
+  }
+}
+
+registerIdleCacheTrimmer(() => {
+  const activeThreads = activeListenerThreadIds();
+  for (const threadId of Object.keys(cache)) {
+    if (activeThreads.has(threadId)) continue;
+    delete cache[threadId];
+  }
+  for (const [threadId, timer] of refreshTimers) {
+    if (activeThreads.has(threadId)) continue;
+    clearTimeout(timer);
+    refreshTimers.delete(threadId);
+  }
+  for (const [key, meta] of commentMetaByKey) {
+    if (activeThreads.has(meta.threadId)) continue;
+    delete commentCache[key];
+    commentMetaByKey.delete(key);
+  }
+  planMarkdownCache.clear();
+});

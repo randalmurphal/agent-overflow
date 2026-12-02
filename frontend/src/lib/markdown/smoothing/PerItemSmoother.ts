@@ -32,8 +32,15 @@
 //
 // Pure TypeScript — no Svelte coupling. Consumers wire `onReveal` to
 // whatever store update they need.
+import {
+  getObservedDisplayFramePeriodMs,
+  __resetObservedDisplayFramePeriodForTest,
+} from '../../utils/scroll/cadence';
 
-import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
+import {
+  createAnimationFrameBatcher,
+  getCurrentFrameId,
+} from '../../utils/animationFrameBatcher';
 
 export interface SmoothingClock {
   now(): number;
@@ -90,24 +97,36 @@ let revealFrameAt = -1;
 let previousFrameAt = -1;
 let framePeriodMs = 0;
 
-function frameCarriesReveal(frameTimestamp: number, lastTickAt: number): boolean {
+function observeFramePeriod(frameTimestamp: number): void {
   if (frameTimestamp !== previousFrameAt) {
     const gap = frameTimestamp - previousFrameAt;
-    if (previousFrameAt >= 0 && gap >= 1 && gap <= MAX_REVEAL_TICK_DT_MS) framePeriodMs = gap;
+    if (previousFrameAt >= 0 && gap >= 1 && gap <= MAX_REVEAL_TICK_DT_MS) {
+      // Smooth the observed panel period so one slightly early 60Hz VSync
+      // callback (e.g. 14.8ms jitter) does not trip the high-refresh gate.
+      framePeriodMs = framePeriodMs === 0 ? gap : framePeriodMs + (gap - framePeriodMs) * 0.25;
+    }
     previousFrameAt = frameTimestamp;
   }
-  if (framePeriodMs === 0 || framePeriodMs >= MIN_REVEAL_TICK_INTERVAL_MS) return true;
-  if (revealFrameAt !== frameTimestamp) {
-    revealFrameAt = frameTimestamp;
+}
+
+function frameCarriesReveal(
+  frameKey: number,
+  effectivePeriodMs: number,
+  elapsedSinceLastTickMs: number,
+): boolean {
+  if (effectivePeriodMs === 0 || effectivePeriodMs >= MIN_REVEAL_TICK_INTERVAL_MS) return true;
+  if (revealFrameAt !== frameKey) {
+    revealFrameAt = frameKey;
     return true;
   }
-  return frameTimestamp - lastTickAt >= REVEAL_STARVATION_MS;
+  return elapsedSinceLastTickMs >= REVEAL_STARVATION_MS;
 }
 
 export function __resetRevealFrameGateForTest(): void {
   revealFrameAt = -1;
   previousFrameAt = -1;
   framePeriodMs = 0;
+  __resetObservedDisplayFramePeriodForTest();
 }
 // Ceiling on the adaptive catch-up RATE. When a fat wire burst (an
 // Anthropic-API paragraph landing in one chunk) opens a large lag, the
@@ -235,6 +254,7 @@ export class PerItemSmoother {
   private pendingUnitPhase: PendingUnitPhase = UNIT_NONE;
 
   private lastTickAt: number;
+  private lastTickFrameAt: number | null = null;
   private rafHandle: number | null = null;
   private readonly runScheduledTick = (frameTimestamp?: number): void => {
     this.rafHandle = null;
@@ -292,6 +312,7 @@ export class PerItemSmoother {
       this.clock.cancel(this.rafHandle);
       this.rafHandle = null;
     }
+    this.lastTickFrameAt = null;
     if (this.revealedEnd >= this.receivedLength) return;
     const delta = this.sliceReceived(this.revealedEnd, this.receivedLength);
     this.revealedEnd = this.receivedLength;
@@ -318,6 +339,7 @@ export class PerItemSmoother {
     if (this.disposed || !this.paused) return;
     this.paused = false;
     this.lastTickAt = this.clock.now();
+    this.lastTickFrameAt = null;
     this.scheduleTick();
   }
 
@@ -357,7 +379,7 @@ export class PerItemSmoother {
     return this.receivedLength - this.revealedEnd;
   }
 
-  /** Cancel pending rAF. Idempotent. */
+  /** Cancel pending rAF and drop pending word-boundary indices. Idempotent. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -365,6 +387,7 @@ export class PerItemSmoother {
       this.clock.cancel(this.rafHandle);
       this.rafHandle = null;
     }
+    this.clearPendingUnits();
   }
 
   private appendPendingUnitEnds(delta: string, absoluteStart: number): void {
@@ -561,22 +584,43 @@ export class PerItemSmoother {
       return;
     }
     const now = this.clock.now();
+    // Inside the shared rAF coordinator, use its monotonic frame ID and
+    // foreign-clock-aware delivery period so repeated presentation timestamps
+    // from a slower monitor cannot collapse four high-Hz panes onto one frame.
+    // Custom test clocks outside the coordinator keep raw timestamp tracking.
+    const coordinatedFrameId = getCurrentFrameId();
+    const frameKey = coordinatedFrameId ?? frameTimestamp;
+    if (coordinatedFrameId === null && frameTimestamp !== undefined) {
+      observeFramePeriod(frameTimestamp);
+    }
+    const effectivePeriodMs =
+      coordinatedFrameId !== null ? (getObservedDisplayFramePeriodMs() ?? 0) : framePeriodMs;
     // Refresh-rate decoupling: high-Hz panels re-schedule without
     // processing until the next wall-clock grid slot. The grid is shared
     // across ALL smoothers (see MIN_REVEAL_TICK_INTERVAL_MS), and inside
     // a slot the frame gate spreads panes over the slot's frames.
+    // On <=66Hz panels (period >= MIN_REVEAL_TICK_INTERVAL_MS), every new
+    // rAF frame is already its own slot; gating on wall-clock buckets
+    // would beat against VSync jitter and drop 33ms reveal hitches.
     // lastTickAt is NOT advanced on skipped frames, so the processed
     // tick's dt (and budget) covers the full elapsed time.
+    const panelIsSlotRate =
+      frameKey !== undefined && effectivePeriodMs >= MIN_REVEAL_TICK_INTERVAL_MS;
+    const sameSlot = panelIsSlotRate
+      ? this.lastTickFrameAt === frameKey
+        && now - this.lastTickAt < MIN_REVEAL_TICK_INTERVAL_MS
+      : Math.floor(now / MIN_REVEAL_TICK_INTERVAL_MS) ===
+        Math.floor(this.lastTickAt / MIN_REVEAL_TICK_INTERVAL_MS);
     if (
-      Math.floor(now / MIN_REVEAL_TICK_INTERVAL_MS) ===
-      Math.floor(this.lastTickAt / MIN_REVEAL_TICK_INTERVAL_MS)
-      || (frameTimestamp !== undefined && !frameCarriesReveal(frameTimestamp, this.lastTickAt))
+      sameSlot
+      || (frameKey !== undefined && !frameCarriesReveal(frameKey, effectivePeriodMs, now - this.lastTickAt))
     ) {
       this.scheduleTick();
       return;
     }
     const dt = Math.min(MAX_REVEAL_TICK_DT_MS, Math.max(0, now - this.lastTickAt));
     this.lastTickAt = now;
+    if (frameKey !== undefined) this.lastTickFrameAt = frameKey;
     if (this.isCaughtUp()) return;
 
     // Always exactly where the last reveal left off — there is no floor,

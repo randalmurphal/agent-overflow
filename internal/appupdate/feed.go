@@ -65,7 +65,7 @@ func (f *githubFeed) byTag(ctx context.Context, tag string) (apiRelease, error) 
 }
 
 func (f *githubFeed) readSidecar(ctx context.Context, asset apiAsset, limit int64) ([]byte, error) {
-	return f.getRaw(ctx, asset.BrowserDownloadURL, limit)
+	return f.getRaw(ctx, asset.downloadURL(), limit)
 }
 
 func (f *githubFeed) getJSON(ctx context.Context, endpoint string, dst any) error {

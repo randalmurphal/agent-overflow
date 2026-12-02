@@ -629,15 +629,21 @@ pre, code, kbd, samp, .ansi-body {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    black var(--pan-x-fade-start),
-    black calc(100% - var(--pan-x-fade-end)),
-    transparent 100%
-  );
-  animation: pan-x-fade linear both;
-  animation-timeline: scroll(self x);
+}
+@supports (animation-timeline: scroll(self x)) {
+  .pan-x,
+  .markdown-body [data-streamdown-table],
+  .markdown-body .streamdown-code-host[data-code-unwrapped] pre {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black var(--pan-x-fade-start),
+      black calc(100% - var(--pan-x-fade-end)),
+      transparent 100%
+    );
+    animation: pan-x-fade linear both;
+    animation-timeline: scroll(self x);
+  }
 }
 
 /* Run on a shell code block needs a thread to run in and a session that may

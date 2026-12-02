@@ -81,7 +81,9 @@ let indexDirty = false;
 // only the latest capture per thread is ever written).
 const pendingEntries = new Map<string, SizePriorsEntry>();
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let flushIdleHandle: number | undefined;
 let flushDeadlineAt = 0;
+const FLUSH_IDLE_TIMEOUT_MS = 2000;
 
 // Set once a write fails with nothing left to evict. Persistence for the
 // rest of the session becomes a no-op rather than retrying a storage that
@@ -121,10 +123,28 @@ function bumpRecency(threadId: string): void {
   indexDirty = true;
 }
 
+function cancelIdleFlush(): void {
+  if (flushIdleHandle !== undefined && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(flushIdleHandle);
+  }
+  flushIdleHandle = undefined;
+}
+
 function runFlushTimer(): void {
+  flushTimer = undefined;
   const remaining = flushDeadlineAt - Date.now();
   if (remaining > 0) {
     flushTimer = setTimeout(runFlushTimer, remaining);
+    return;
+  }
+  // Defer synchronous JSON.stringify + localStorage.setItem into an idle
+  // slice so persistence never steals main-thread time from a live frame.
+  if (typeof requestIdleCallback === 'function') {
+    cancelIdleFlush();
+    flushIdleHandle = requestIdleCallback(() => {
+      flushIdleHandle = undefined;
+      flush();
+    }, { timeout: FLUSH_IDLE_TIMEOUT_MS });
     return;
   }
   flush();
@@ -132,6 +152,7 @@ function runFlushTimer(): void {
 
 function scheduleFlush(): void {
   if (disabled) return;
+  cancelIdleFlush();
   flushDeadlineAt = Date.now() + FLUSH_DEBOUNCE_MS;
   if (flushTimer === undefined) {
     flushTimer = setTimeout(runFlushTimer, FLUSH_DEBOUNCE_MS);
@@ -247,6 +268,7 @@ function flush(): void {
 function flushNow(): void {
   clearTimeout(flushTimer);
   flushTimer = undefined;
+  cancelIdleFlush();
   flush();
 }
 
@@ -391,6 +413,7 @@ export function installSizePriorsPersistence(): void {
 export function __resetSizePriorsStorageForTest(): void {
   clearTimeout(flushTimer);
   flushTimer = undefined;
+  cancelIdleFlush();
   flushDeadlineAt = 0;
   pendingEntries.clear();
   indexOrder = [];

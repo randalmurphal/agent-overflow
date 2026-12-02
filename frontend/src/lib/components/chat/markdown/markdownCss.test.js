@@ -25,9 +25,18 @@ describe('markdown CSS', () => {
     expect(body).toMatch(/overscroll-behavior-x:\s*contain;/);
     expect(body).toMatch(/scrollbar-width:\s*thin;/);
     // The edge fade follows the box's own horizontal scroll timeline, so it
-    // is absent while nothing overflows and flips sides at the far edge.
-    expect(body).toMatch(/mask-image:\s*linear-gradient\(/);
-    expect(body).toMatch(/animation-timeline:\s*scroll\(self x\);/);
+    // is absent while nothing overflows and flips sides at the far edge. It
+    // must be gated on `@supports (animation-timeline: scroll(self x))` so
+    // engines without scroll-driven animations keep the thin bar with no stuck
+    // mask layer.
+    expect(body).not.toMatch(/mask-image:/);
+    expect(body).not.toMatch(/animation-timeline:/);
+    const supportsFadeRule =
+      /@supports\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{\s*\.pan-x,\s*\n\s*\.markdown-body\s+\[data-streamdown-table\],\s*\n\s*\.markdown-body\s+\.streamdown-code-host\[data-code-unwrapped\]\s+pre\s*\{([^}]*)\}\s*\}/s;
+    expect(appCss).toMatch(supportsFadeRule);
+    const fadeBody = appCss.match(supportsFadeRule)[1];
+    expect(fadeBody).toMatch(/mask-image:\s*linear-gradient\(/);
+    expect(fadeBody).toMatch(/animation-timeline:\s*scroll\(self x\);/);
     expect(appCss).toMatch(/@keyframes pan-x-fade\s*\{/);
     // Unwrapped code keeps line layout: no wrapping of any kind, on the pre
     // AND on the inner code element (which otherwise inherits the inline

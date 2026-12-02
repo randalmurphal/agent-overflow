@@ -350,7 +350,122 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   // motion.
   let lastObservedScrollTopForRestick = -1;
   let detachListeners: (() => void) | undefined;
-  const pendingDeferredScrollTimers = new Set<ReturnType<typeof setTimeout>>();
+  interface DeferredScrollCheck {
+    scrollTopAtEvent: number;
+    previousObserved: number;
+    distFromBottomAtEvent: number;
+    resizeCorrelatedScroll: boolean;
+    nativeClamp: boolean;
+    layoutShift: boolean;
+    downIntentVersionAtEvent: number;
+    shownEndAtEvent: number;
+    downLandingAtEvent: boolean;
+    downLandingVersionAtEvent: number;
+    scrollbarDragSessionAtEvent: boolean;
+    scrollbarDragSessionVersionAtEvent: number;
+    scrolledDown: boolean;
+    scrolledUp: boolean;
+  }
+  const deferredScrollChecks: DeferredScrollCheck[] = [];
+  let deferredScrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function isLandedAtShownEnd(scrollTop: number, shownEnd: number, layoutShift: boolean): boolean {
+    return shownEnd >= 0
+      && !layoutShift
+      && Math.abs(scrollTop - shownEnd) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+  }
+
+  function runDeferredScrollCheck(check: DeferredScrollCheck): void {
+    const el = deps.getScrollEl();
+    if (!el) return;
+    const eventCameFromCurrentScrollbarDrag =
+      check.scrollbarDragSessionAtEvent
+      && check.scrollbarDragSessionVersionAtEvent === scrollbarDragSessionVersion;
+    if (eventCameFromCurrentScrollbarDrag && check.scrolledUp) {
+      escapeFromUserInput('pointer');
+    }
+
+    // RO race: content just resized, so the scroll event reflects layout,
+    // not user intent. A recent down-intent is proof the user is actively
+    // trying to re-stick, so let that bottom-landing through even during a
+    // measurement cascade. Without recent down intent, layout wins.
+    const hasLiveRecentDownIntent =
+      hasRecentDownIntent()
+      && recentDownIntentVersion === check.downIntentVersionAtEvent;
+    const hasLiveScrollbarDragRestickIntent =
+      eventCameFromCurrentScrollbarDrag
+      && check.scrolledDown;
+    const landedAtShownEnd = isLandedAtShownEnd(
+      check.scrollTopAtEvent,
+      check.shownEndAtEvent,
+      check.layoutShift,
+    );
+    const landedFromDownGesture = check.downLandingAtEvent
+      && downLandingVersion === check.downLandingVersionAtEvent
+      && check.scrolledDown
+      && !check.nativeClamp
+      && (check.distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
+    const hasLiveDownIntent = hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent
+      || landedFromDownGesture;
+    if (check.resizeCorrelatedScroll && !hasLiveDownIntent) {
+      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.bailRO', () => ({
+        resizeDifference: Math.round(deps.resizeDifferenceNow()),
+        resizeCorrelatedScroll: check.resizeCorrelatedScroll,
+        hasLiveDownIntent,
+        scrollTop: Math.round(el.scrollTop),
+      }));
+      return;
+    }
+
+    if (isSelectingInside(el)) {
+      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.escapeSelection', () => ({
+        scrollTop: Math.round(el.scrollTop),
+      }));
+      setEscapedFromLock(true);
+      return;
+    }
+
+    const reachedShownEnd = (hasLiveRecentDownIntent || landedFromDownGesture) && landedAtShownEnd;
+    const willRestick = hasLiveDownIntent
+      && check.scrolledDown
+      && deps.escaped()
+      && (check.distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || reachedShownEnd);
+    if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred', () => ({
+      scrollTop: Math.round(check.scrollTopAtEvent),
+      previousObserved: Math.round(check.previousObserved),
+      scrolledDown: check.scrolledDown,
+      hasLiveRecentDownIntent,
+      hasLiveScrollbarDragRestickIntent,
+      hasLiveDownIntent,
+      distFromBottomAtEvent: Math.round(check.distFromBottomAtEvent),
+      distFromBottomNow: Math.round(deps.distanceFromBottom()),
+      shownEnd: Math.round(check.shownEndAtEvent),
+      layoutShift: check.layoutShift,
+      reachedShownEnd,
+      willRestick,
+      isAtBottomState: deps.isAtBottom(),
+      escapedFromLockState: deps.escaped(),
+    }));
+    if (willRestick) {
+      restickFromUserInput('scroll');
+      // The bottom moved after the gesture landed or aimed: the reader
+      // is pinned now, so the growth they were short of is followed.
+      if (deps.distanceFromBottom() > AUTO_FOLLOW_BOTTOM_EPSILON_PX) deps.followBottom();
+    }
+  }
+
+  let detachGeneration = 0;
+
+  function flushDeferredScrollChecks(): void {
+    deferredScrollTimer = null;
+    if (deferredScrollChecks.length === 0) return;
+    const gen = detachGeneration;
+    const batch = deferredScrollChecks.splice(0, deferredScrollChecks.length);
+    for (const check of batch) {
+      if (detachGeneration !== gen) break;
+      runDeferredScrollCheck(check);
+    }
+  }
 
   // ===== Restore-snap consent =====
   // One-shot flag the thread-switch entry point arms (via
@@ -787,99 +902,41 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       || primaryButtonHeld
       || scrollbarDragSessionActive;
     if (!shouldRunDeferredScrollIntentCheck) return;
-    // Defer 1ms so a concurrent RO callback can update resizeDifference
-    // before we interpret direction. Mirrors upstream.
-    const deferredTimer = setTimeout(() => {
-      pendingDeferredScrollTimers.delete(deferredTimer);
-      const el = deps.getScrollEl();
-      if (!el) return;
-      const eventCameFromCurrentScrollbarDrag =
-        scrollbarDragSessionAtEvent
-        && scrollbarDragSessionVersionAtEvent === scrollbarDragSessionVersion;
-      if (eventCameFromCurrentScrollbarDrag && scrolledUp) {
-        escapeFromUserInput('pointer');
-      }
-
-      // RO race — content just resized; the scroll event reflects layout,
-      // not user intent. (Historically this also covered virtua's direct
-      // $fixScrollJump scrollTop writes; the engine's compensations are
-      // controller-routed and token-tagged, so layout clamps are the
-      // remaining producer.) For non-virtualized consumers
-      // (ActivityRun's clip) this gate is a 1ms suppression window
-      // after each content-RO fire — vanishingly unlikely to swallow a
-      // real user gesture, since the window only opens immediately after
-      // a layout change.
-      //
-      // A recent down-intent is proof the user is actively trying to
-      // re-stick, so let that bottom-landing through even during a
-      // measurement cascade. Without recent down intent, layout wins.
-      const hasLiveRecentDownIntent =
-        hasRecentDownIntent()
-        && recentDownIntentVersion === downIntentVersionAtEvent;
-      const hasLiveScrollbarDragRestickIntent =
-        eventCameFromCurrentScrollbarDrag
-        && scrolledDown;
-      // A down gesture's own scroll landing at the bottom, however late.
-      // The gesture landed on the end its input aimed at, though the
-      // bottom has since moved below it (see downIntentShownEnd); an
-      // anchoring shift is not arrival.
-      const landedAtShownEnd = shownEndAtEvent >= 0
-        && !layoutShift
-        && Math.abs(scrollTopAtEvent - shownEndAtEvent) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
-      const landedFromDownGesture = downLandingAtEvent
-        && downLandingVersion === downLandingVersionAtEvent
+    // Skip scheduling a timer when no deferred outcome (scrollbar-drag escape,
+    // selection escape while not yet escaped, or bottom/shown-end re-stick) can
+    // fire for this scroll event (e.g. ordinary reading scrolls through middle
+    // of the thread at 60-165Hz). Keep running under UI trace for trace parity.
+    if (!isUiRenderTraceEnabled()) {
+      const canEscapeScrollbarDrag = scrollbarDragSessionAtEvent && scrolledUp;
+      const canEscapeSelection = primaryButtonHeld;
+      const landedAtShownEnd = isLandedAtShownEnd(scrollTopAtEvent, shownEndAtEvent, layoutShift);
+      const canRestick = deps.escaped()
         && scrolledDown
-        && !nativeClamp
         && (distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
-      const hasLiveDownIntent = hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent
-        || landedFromDownGesture;
-      if (resizeCorrelatedScroll && !hasLiveDownIntent) {
-        if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.bailRO', () => ({
-          resizeDifference: Math.round(deps.resizeDifferenceNow()),
-          resizeCorrelatedScroll,
-          hasLiveDownIntent,
-          scrollTop: Math.round(el.scrollTop),
-        }));
-        return;
-      }
-
-      if (isSelectingInside(el)) {
-        if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.escapeSelection', () => ({
-          scrollTop: Math.round(el.scrollTop),
-        }));
-        setEscapedFromLock(true);
-        return;
-      }
-
-      const reachedShownEnd = (hasLiveRecentDownIntent || landedFromDownGesture) && landedAtShownEnd;
-      const willRestick = hasLiveDownIntent
-        && scrolledDown
-        && deps.escaped()
-        && (distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || reachedShownEnd);
-      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred', () => ({
-        scrollTop: Math.round(scrollTopAtEvent),
-        previousObserved: Math.round(previousObserved),
-        scrolledDown,
-        hasLiveRecentDownIntent,
-        hasLiveScrollbarDragRestickIntent,
-        hasLiveDownIntent,
-        distFromBottomAtEvent: Math.round(distFromBottomAtEvent),
-        distFromBottomNow: Math.round(deps.distanceFromBottom()),
-        shownEnd: Math.round(shownEndAtEvent),
-        layoutShift,
-        reachedShownEnd,
-        willRestick,
-        isAtBottomState: deps.isAtBottom(),
-        escapedFromLockState: deps.escaped(),
-      }));
-      if (willRestick) {
-        restickFromUserInput('scroll');
-        // The bottom moved after the gesture landed or aimed: the reader
-        // is pinned now, so the growth they were short of is followed.
-        if (deps.distanceFromBottom() > AUTO_FOLLOW_BOTTOM_EPSILON_PX) deps.followBottom();
-      }
-    }, RESIZE_CLEAR_PADDING_MS);
-    pendingDeferredScrollTimers.add(deferredTimer);
+      if (!canEscapeScrollbarDrag && !canEscapeSelection && !canRestick) return;
+    }
+    // Defer 1ms so a concurrent RO callback can update resizeDifference
+    // before we interpret direction. Coalesced onto one standing timer so
+    // bursty scroll events don't allocate a timer per frame.
+    deferredScrollChecks.push({
+      scrollTopAtEvent,
+      previousObserved,
+      distFromBottomAtEvent,
+      resizeCorrelatedScroll,
+      nativeClamp,
+      layoutShift,
+      downIntentVersionAtEvent,
+      shownEndAtEvent,
+      downLandingAtEvent,
+      downLandingVersionAtEvent,
+      scrollbarDragSessionAtEvent,
+      scrollbarDragSessionVersionAtEvent,
+      scrolledDown,
+      scrolledUp,
+    });
+    if (deferredScrollTimer === null) {
+      deferredScrollTimer = setTimeout(flushDeferredScrollChecks, RESIZE_CLEAR_PADDING_MS);
+    }
   }
 
   // Keydown / touch handlers (intent signals).
@@ -969,10 +1026,14 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function detach(): void {
+    detachGeneration += 1;
     detachListeners?.();
     detachListeners = undefined;
-    for (const timer of pendingDeferredScrollTimers) clearTimeout(timer);
-    pendingDeferredScrollTimers.clear();
+    if (deferredScrollTimer !== null) {
+      clearTimeout(deferredScrollTimer);
+      deferredScrollTimer = null;
+    }
+    deferredScrollChecks.length = 0;
     clearProgrammaticScrollState();
     clearRecentDownIntent();
     clearDownLanding();

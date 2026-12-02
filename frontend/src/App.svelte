@@ -76,6 +76,7 @@
   import { installWorkingSpriteReadiness } from './lib/stores/workingSprites.svelte';
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/utils/idleMemoryTrim';
+  import { trimColdCaches } from './lib/utils/idleCacheTrim';
   import { applyFontScale, installZoomKeybindings } from './lib/utils/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
   import PaneHost from './lib/components/panes/PaneHost.svelte';
@@ -627,6 +628,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const handleVisibilityChange = () => {
       if (documentHidden()) {
         flushPaneLayout();
+        trimColdCaches();
         return;
       }
       // Tab regained focus: requestAnimationFrame resumed. Catch any per-item

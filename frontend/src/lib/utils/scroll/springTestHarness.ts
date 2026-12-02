@@ -10,24 +10,42 @@ import {
   clearUiRenderTrace,
   setUiRenderTraceEnabled,
 } from '../uiRenderTrace';
+import { installFakeRafClock, type FakeRafClock } from '../../../test/helpers/fakeRafClock';
 
 // Deterministic clock + rAF queue. Tests can supply a separate animation
 // timestamp to model browser timing on displays with different refresh rates.
 export let now = 0;
-export function advanceClock(ms: number): void { now += ms; }
-export let rafQueue: FrameRequestCallback[] = [];
+let rafClock: FakeRafClock | null = null;
+
+export function advanceClock(ms: number): void {
+  rafClock?.advance(ms);
+  now = rafClock ? rafClock.now() : now + ms;
+}
+
+export function pendingRafCount(): number {
+  return rafClock ? rafClock.pendingCount() : 0;
+}
+
+export function resetSpringClockForTest(): void {
+  rafClock?.clearPending();
+  __resetSpringFrameBatcherForTest();
+}
 
 export function frame(ms = 16.67, animationTimestamp?: number): void {
-  now += ms;
-  const callbacks = rafQueue;
-  rafQueue = [];
-  for (const cb of callbacks) cb(animationTimestamp ?? now);
+  if (!rafClock) {
+    now += ms;
+    return;
+  }
+  rafClock.advance(ms);
+  now = rafClock.now();
+  rafClock.tick(0, animationTimestamp ?? now);
 }
 
 export interface Harness {
   spring: ReturnType<typeof createSpringChase>;
   writes: { caller: string; value: number }[];
   refusalEvents: SpringWriteRefusalEvent[];
+  forcedGeometryReads(): number;
   getScrollTop(): number;
   /** The model's velocity after the last tick (px per 60Hz frame). */
   velocity(): number;
@@ -135,14 +153,25 @@ export function makeHarness(
     },
   };
 
+  let forcedGeometryReadCount = 0;
   const deps: SpringChaseDeps = {
     getScrollEl: () => attached ? el : undefined,
     isPaused: () => false,
     isAtBottom: () => true,
     isEscaped: () => false,
     selectionActive: () => selectionActive,
-    targetScrollTop: () => target,
-    currentScrollTop: () => scrollTop,
+    targetScrollTop: (force?: boolean) => {
+      if (force) forcedGeometryReadCount += 1;
+      return target;
+    },
+    currentScrollTop: (force?: boolean) => {
+      if (force) forcedGeometryReadCount += 1;
+      return scrollTop;
+    },
+    currentClientHeight: (force?: boolean) => {
+      if (force) forcedGeometryReadCount += 1;
+      return opts.clientHeight ?? 0;
+    },
     arrival,
     writeScrollTop: (caller, value) => {
       writes.push({ caller, value });
@@ -166,6 +195,7 @@ export function makeHarness(
     spring,
     writes,
     refusalEvents,
+    forcedGeometryReads: () => forcedGeometryReadCount,
     getScrollTop: () => scrollTop,
     velocity: () => spring.velocityForTest(),
     setAttached: (value) => { attached = value; },
@@ -213,18 +243,14 @@ export function velocities(h: Harness, frames: number, ms = 16.67): number[] {
 
 beforeEach(() => {
   now = 0;
-  rafQueue = [];
   setDocumentResumeAtForTest(null);
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-    rafQueue.push(cb);
-    return rafQueue.length;
-  });
-  vi.stubGlobal('cancelAnimationFrame', () => {});
+  rafClock = installFakeRafClock();
   __resetSpringFrameBatcherForTest();
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
 });
 
 afterEach(() => {
+  rafClock?.restore();
+  rafClock = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   // Clear BEFORE disabling: setUiRenderTraceEnabled(false) force-flushes

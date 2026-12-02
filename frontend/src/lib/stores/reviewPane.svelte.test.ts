@@ -1340,6 +1340,7 @@ describe('reviewPane store — PR scope', () => {
     seedPaneWorkspaceStatus('pane-1', { forge: 'github', openPrUrl: 'https://github.com/owner/repo/pull/5', openPrNumber: 5 });
     const held = reviewStateForPane('pane-1', baseSubject);
     await waitLoaded(held);
+    await held.setScope('pr');
     expect(held.prRef?.number).toBe(5);
     seedPaneWorkspaceStatus('pane-1', { forge: 'github' });
     await tick();

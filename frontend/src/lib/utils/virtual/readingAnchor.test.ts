@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   measureReadingAnchorShift,
+  readingAnchorContainsOffset,
   sampleReadingAnchor,
   type AnchorRow,
 } from './readingAnchor';
@@ -53,6 +54,8 @@ describe('sampleReadingAnchor', () => {
     expect(anchor?.rowEl).toBe(row);
     expect(anchor?.anchorEl).toBe(inner);
     expect(anchor?.intraRowOffset).toBe(260); // -40 - (-300)
+    expect(anchor?.offsetWithinAnchor).toBe(41); // (0 + 0 + 1) - (-40)
+    expect(anchor?.anchorHeight).toBe(100);
   });
 
   it('returns null when the hit resolves to no row', () => {
@@ -137,5 +140,17 @@ describe('measureReadingAnchorShift', () => {
     elements[removed].remove();
     const { row, inner } = elements;
     expect(measureReadingAnchorShift({ rowEl: row, anchorEl: inner, intraRowOffset: 260 })).toBeNull();
+  });
+});
+
+describe('readingAnchorContainsOffset', () => {
+  it('stays true while undelivered travel remains within the sampled element bounds', () => {
+    const anchor = { offsetWithinAnchor: 100, anchorHeight: 800 };
+    expect(readingAnchorContainsOffset(anchor, 0)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 1)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, -100)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, 699)).toBe(true);
+    expect(readingAnchorContainsOffset(anchor, -101)).toBe(false);
+    expect(readingAnchorContainsOffset(anchor, 700)).toBe(false);
   });
 });
