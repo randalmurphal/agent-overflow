@@ -359,6 +359,15 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 	return []provider.OwnedProcess{{PID: pid, PGID: pid}}
 }
 
+// CloseStdin closes the subprocess stdin pipe without tearing down the session,
+// unblocking any WriteLine wedged on a full pipe so StopSession can acquire the
+// thread action lock before running full teardown. Idempotent.
+func (s *Session) CloseStdin() {
+	if s != nil && s.proc != nil {
+		s.proc.CloseStdin()
+	}
+}
+
 // Close shuts down the CLI process gracefully.
 // Closes stdin first for graceful shutdown, then cancels the context as fallback.
 func (s *Session) Close() error {

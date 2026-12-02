@@ -938,6 +938,18 @@ func (s *Session) emitEvent(event provider.ProviderEvent) {
 	s.emitEventLocked(event)
 }
 
+// emitEventIfOpen delivers event under eventMu only if the session has neither
+// started closing nor emitted its teardown disconnect, so an async worker
+// racing closeShared/onConnClosed can never emit a notice after disconnect.
+func (s *Session) emitEventIfOpen(event provider.ProviderEvent) {
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		return
+	}
+	s.emitEventLocked(event)
+}
+
 func (s *Session) emitEventLocked(event provider.ProviderEvent) {
 	if s.onEvent == nil {
 		return
@@ -1070,6 +1082,15 @@ func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
 func (s *Session) releasePoolRef() {
 	if s.releaseConn != nil {
 		s.releaseConnOnce.Do(s.releaseConn)
+	}
+}
+
+// CloseStdin closes the underlying app-server stdin pipe when this session
+// exclusively owns its connection, unblocking any WriteLine wedged on a full
+// pipe without disrupting a pooled multi-thread connection.
+func (s *Session) CloseStdin() {
+	if s != nil && s.ownsConn && s.conn != nil {
+		s.conn.CloseStdin()
 	}
 }
 

@@ -145,3 +145,85 @@ func TestQueueReconcileJoinedByCloseAndSuppressesPostCloseEmit(t *testing.T) {
 		t.Fatalf("emitted %d foreign-queue notifications after Close()", got)
 	}
 }
+
+// TestQueueReconcileSuppressesNoticeAfterSharedDisconnect gates the ownership
+// lookup right before emit while a shared-Conn Close() emits disconnect,
+// proving zero foreign-queue notices can arrive after the disconnect event.
+func TestQueueReconcileSuppressesNoticeAfterSharedDisconnect(t *testing.T) {
+	t.Parallel()
+	const providerThreadID = "codex-thread-q-disconnect-race"
+	fx := newConnFixture(t)
+	fx.conn.recordInitialize(json.RawMessage(`{"userAgent":"codex_cli_rs/0.149.0 (test)"}`))
+	fx.answer("thread/backgroundTerminals/clean", `{}`)
+	fx.answer("thread/unsubscribe", func(_ json.RawMessage) any {
+		go fx.feed(mustJSONLine(t, map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "thread/closed",
+			"params":  map[string]any{"threadId": providerThreadID},
+		}))
+		return map[string]any{}
+	})
+	fx.answer("thread/queue/list", `{"data":[{"id":"foreign-after-disconnect","clientUserMessageId":"foreign-client-id"}]}`)
+
+	ownsEntered := make(chan struct{})
+	releaseOwns := make(chan struct{})
+	disconnectSeen := make(chan struct{})
+	var disconnected atomic.Bool
+	var noticesAfterDisconnect atomic.Int32
+
+	s := fx.session(testThread, providerThreadID, func(evt provider.ProviderEvent) {
+		if evt.Kind == provider.EventSessionStatus && evt.Content == "disconnected" {
+			if disconnected.CompareAndSwap(false, true) {
+				close(disconnectSeen)
+			}
+			return
+		}
+		if disconnected.Load() && evt.Kind == provider.EventNotification {
+			noticesAfterDisconnect.Add(1)
+		}
+	})
+	s.ownsConn = false
+	s.threadQueueNative.Store(true)
+	var ownsOnce sync.Once
+	s.ownsQueuedClient = func(string) bool {
+		ownsOnce.Do(func() { close(ownsEntered) })
+		<-releaseOwns
+		return false
+	}
+
+	s.startQueueReconcile()
+	select {
+	case <-ownsEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("startQueueReconcile did not reach ownsQueuedClient")
+	}
+
+	// Start Close() on a shared Conn; wait until the disconnect event has been
+	// delivered, then let the paused reconcile worker resume to emit.
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- s.Close()
+	}()
+
+	select {
+	case <-disconnectSeen:
+	case <-time.After(3 * time.Second):
+		close(releaseOwns)
+		t.Fatal("Close() did not emit disconnect while reconcile paused in ownsQueuedClient")
+	}
+
+	close(releaseOwns)
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Session.Close() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Session.Close() did not finish after releasing ownsQueuedClient")
+	}
+
+	if got := noticesAfterDisconnect.Load(); got != 0 {
+		t.Fatalf("emitted %d foreign-queue notices after disconnect", got)
+	}
+}

@@ -507,16 +507,19 @@ func (s *Session) listQueueForForeignSubmissions() {
 		}
 	}
 	for _, submission := range submissions {
-		if s.closing.Load() {
+		if s.closing.Load() || s.teardownEmitted.Load() {
 			return
 		}
 		if s.ownsQueuedClientID(submission.ClientUserMessageID) {
 			continue
 		}
+		if s.closing.Load() || s.teardownEmitted.Load() {
+			return
+		}
 		if !s.markForeignSubmissionReported(submission.ID) {
 			continue
 		}
-		s.emitEvent(provider.ProviderEvent{
+		s.emitEventIfOpen(provider.ProviderEvent{
 			Kind:     provider.EventNotification,
 			ThreadID: s.threadID,
 			Content:  externalQueueNoticeText,

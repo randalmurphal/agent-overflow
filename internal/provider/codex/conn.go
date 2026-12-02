@@ -225,6 +225,17 @@ func (c *Conn) AppServerVersion() string {
 	return ""
 }
 
+// CloseStdin closes the app-server stdin pipe without tearing down the
+// connection, unblocking a WriteLine wedged on a full pipe. Idempotent.
+func (c *Conn) CloseStdin() {
+	if c == nil || c.proc == nil {
+		return
+	}
+	if closer, ok := c.proc.(interface{ CloseStdin() }); ok {
+		closer.CloseStdin()
+	}
+}
+
 // Close ends the underlying app-server process and waits for readLoop and all
 // session teardown notifications to finish. Idempotent.
 func (c *Conn) Close() error {
