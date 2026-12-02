@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -381,13 +382,24 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 			const payload = "inherited report bytes"
 			rec, err := attStore.Upload(source.ID, "report.txt", "text/plain", int64(len(payload)), strings.NewReader(payload), time.Now().UnixMilli())
 			if err != nil {
-				t.Fatalf("Upload: %v", err)
+				t.Fatalf("Upload file: %v", err)
 			}
-			_, origPath, err := attStore.PathForThread(source.ID, rec.ID)
+			_, origFilePath, err := attStore.PathForThread(source.ID, rec.ID)
 			if err != nil {
-				t.Fatalf("PathForThread: %v", err)
+				t.Fatalf("PathForThread(file): %v", err)
 			}
-			inheritedDir := filepath.Dir(origPath)
+			inheritedFileDir := filepath.Dir(origFilePath)
+
+			pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+			imgRec, err := attStore.Upload(source.ID, "shot.png", "image/png", int64(len(pngBytes)), bytes.NewReader(pngBytes), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload image: %v", err)
+			}
+			_, origImgPath, err := attStore.PathForThread(source.ID, imgRec.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(image): %v", err)
+			}
+			inheritedImgDir := filepath.Dir(origImgPath)
 
 			if err := app.store.InsertItem(store.Item{
 				ThreadID:  source.ID,
@@ -396,7 +408,7 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 				Role:      "user",
 				Status:    "completed",
 				Summary:   "attached",
-				Meta:      fmt.Sprintf(`{"attachments":[{"id":%q,"threadId":%q,"filename":"report.txt","mimeType":"text/plain","size":%d}]}`, rec.ID, source.ID, len(payload)),
+				Meta:      fmt.Sprintf(`{"attachments":[{"id":%q,"threadId":%q,"filename":"report.txt","mimeType":"text/plain","size":%d},{"id":%q,"threadId":%q,"filename":"shot.png","mimeType":"image/png","size":%d}]}`, rec.ID, source.ID, len(payload), imgRec.ID, source.ID, len(pngBytes)),
 				CreatedAt: 1,
 				UpdatedAt: 1,
 			}); err != nil {
@@ -416,6 +428,28 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 				t.Fatalf("CreatePointerFork(grandchild): %v", err)
 			}
 
+			// Add post-cut private siblings (both file and image) to the ancestor
+			// thread. Forks and grandchildren must never get `--add-dir` for the
+			// ancestor's whole thread directory or these post-cut directories.
+			const secretPayload = "post-cut private secret"
+			postCutFile, err := attStore.Upload(source.ID, "secret.txt", "text/plain", int64(len(secretPayload)), strings.NewReader(secretPayload), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload post-cut file: %v", err)
+			}
+			_, postCutFilePath, err := attStore.PathForThread(source.ID, postCutFile.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(post-cut file): %v", err)
+			}
+			postCutImg, err := attStore.Upload(source.ID, "private.png", "image/png", int64(len(pngBytes)), bytes.NewReader(pngBytes), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload post-cut image: %v", err)
+			}
+			_, postCutImgPath, err := attStore.PathForThread(source.ID, postCutImg.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(post-cut image): %v", err)
+			}
+			sourceThreadDir := filepath.Join(root, source.ID)
+
 			spawnArgv := func(threadID string) []string {
 				t.Helper()
 				argvPath := filepath.Join(t.TempDir(), "argv.txt")
@@ -433,20 +467,23 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 			for _, id := range []string{forkThread.ID, grandchild.ID} {
 				argv := spawnArgv(id)
 				ownDir := filepath.Join(root, id)
-				if !hasArgPair(argv, "--add-dir", ownDir) {
-					t.Fatalf("%s argv missing own dir %s: %v", id, ownDir, argv)
+				for _, want := range []string{ownDir, inheritedFileDir, inheritedImgDir} {
+					if !hasArgPair(argv, "--add-dir", want) {
+						t.Fatalf("%s argv missing expected --add-dir %s: %v", id, want, argv)
+					}
 				}
-				if !hasArgPair(argv, "--add-dir", inheritedDir) {
-					t.Fatalf("%s argv missing inherited attachment dir %s: %v", id, inheritedDir, argv)
-				}
-				if hasArgPair(argv, "--add-dir", root) {
-					t.Fatalf("%s argv leaked shared attachments root %s: %v", id, root, argv)
+				for _, forbidden := range []string{root, sourceThreadDir, filepath.Dir(postCutFilePath), filepath.Dir(postCutImgPath)} {
+					if hasArgPair(argv, "--add-dir", forbidden) {
+						t.Fatalf("%s argv leaked forbidden --add-dir %s: %v", id, forbidden, argv)
+					}
 				}
 			}
 
 			foreignArgv := spawnArgv(foreign.ID)
-			if hasArgPair(foreignArgv, "--add-dir", inheritedDir) || hasArgPair(foreignArgv, "--add-dir", root) {
-				t.Fatalf("unrelated thread argv leaked inherited dir or root: %v", foreignArgv)
+			for _, forbidden := range []string{root, sourceThreadDir, inheritedFileDir, inheritedImgDir} {
+				if hasArgPair(foreignArgv, "--add-dir", forbidden) {
+					t.Fatalf("unrelated thread argv leaked forbidden --add-dir %s: %v", forbidden, foreignArgv)
+				}
 			}
 		})
 	}

@@ -76,7 +76,7 @@ func (s *Store) SaveShellOutput(threadID string, shell store.AttachmentShell, ca
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackStagedWrite(store.AttachmentKindFile, tmpPath, absolutePath)
+			s.rollbackStagedWrite(id, tmpPath, absolutePath)
 		}
 	}()
 	if err := os.MkdirAll(filepath.Dir(absolutePath), privateDirPerm); err != nil {

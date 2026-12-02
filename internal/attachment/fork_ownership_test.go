@@ -60,6 +60,27 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// Upload private post-cut attachments (both image and file) to
+				// source after the fork cut. Neither the fork nor grandchild may
+				// gain access to source's top-level thread dir or these post-cut
+				// per-attachment directories.
+				postCutFile, err := uploadBytes(s, "source", "post-cut-secret.txt", "text/plain", []byte("post-cut secret"), 3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				postCutImg, err := uploadBytes(s, "source", "post-cut.png", "image/png", realPNG(t), 3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, postCutFilePath, err := s.PathForThread("source", postCutFile.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, postCutImgPath, err := s.PathForThread("source", postCutImg.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sourceThreadDir := filepath.Join(s.Root(), "source")
 				for _, id := range []string{"fork", "grandchild"} {
 					if _, path, err := s.PathForThread(id, a.ID); err != nil || path != originalPath {
 						t.Fatalf("%s reads %q, %v; want the source's file", id, path, err)
@@ -74,8 +95,10 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 					if !slices.Contains(dirs, filepath.Dir(originalPath)) {
 						t.Fatalf("ReadableDirsForThread(%s) = %v, missing inherited dir %s", id, dirs, filepath.Dir(originalPath))
 					}
-					if slices.Contains(dirs, s.Root()) {
-						t.Fatalf("ReadableDirsForThread(%s) leaked shared root %s: %v", id, s.Root(), dirs)
+					for _, forbidden := range []string{s.Root(), sourceThreadDir, filepath.Dir(postCutFilePath), filepath.Dir(postCutImgPath)} {
+						if slices.Contains(dirs, forbidden) {
+							t.Fatalf("ReadableDirsForThread(%s) = %v, leaked forbidden dir %s", id, dirs, forbidden)
+						}
 					}
 				}
 				if _, _, err := s.PathForThread("foreign", a.ID); err == nil {
@@ -149,5 +172,63 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Legacy databases may contain flat image rows (`<source>/<id>.png`) stored
+// directly inside the ancestor's thread directory. ReadableDirsForThread must
+// never grant the ancestor's top-level thread directory (`<root>/<source>`),
+// which would expose post-cut siblings.
+func TestReadableDirsForThreadNeverGrantsAncestorTopLevelDirForLegacyFlatImage(t *testing.T) {
+	s, meta := newTestStores(t)
+	seedThread(t, meta, "source")
+	sourceDir := filepath.Join(s.Root(), "source")
+	if err := os.MkdirAll(sourceDir, privateDirPerm); err != nil {
+		t.Fatal(err)
+	}
+	legacyRel := "source/legacy-img.png"
+	png := realPNG(t)
+	if err := os.WriteFile(filepath.Join(s.Root(), legacyRel), png, sensitiveFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.InsertAttachment(store.Attachment{
+		ID:           "legacy-img",
+		ThreadID:     "source",
+		Filename:     "legacy.png",
+		MimeType:     "image/png",
+		Size:         int64(len(png)),
+		RelativePath: legacyRel,
+		CreatedAt:    1,
+		Kind:         store.AttachmentKindImage,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.InsertItem(store.Item{
+		ThreadID:  "source",
+		ID:        "prompt",
+		Kind:      "user_text",
+		Role:      "user",
+		Status:    "completed",
+		Summary:   "legacy image",
+		Meta:      fmt.Sprintf(`{"attachments":[{"id":"legacy-img","threadId":"source","filename":"legacy.png","mimeType":"image/png","size":%d}]}`, len(png)),
+		CreatedAt: 1,
+		UpdatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := meta.GetThread("source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork.ID, fork.ForkedFromThreadID = "fork", "source"
+	if err := meta.CreatePointerFork(fork, "source", store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := s.ReadableDirsForThread("fork")
+	if err != nil {
+		t.Fatalf("ReadableDirsForThread(fork): %v", err)
+	}
+	if slices.Contains(dirs, sourceDir) || slices.Contains(dirs, s.Root()) {
+		t.Fatalf("ReadableDirsForThread(fork) = %v, must not grant ancestor thread dir %s or root", dirs, sourceDir)
 	}
 }

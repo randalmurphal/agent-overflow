@@ -714,12 +714,12 @@ func TestUploadFilenameFuzz(t *testing.T) {
 				if !strings.HasPrefix(absFile, absRoot+string(os.PathSeparator)) {
 					t.Fatalf("accepted filename %q produced path escaping root: %q", filename, absFile)
 				}
-				// The stored path must be exactly the layout for its kind:
+				// Every attachment lives under its own `<thread>/<id>/` directory:
 				// containment alone would still pass for a name that walked
 				// into a SIBLING thread's directory.
-				want := "t1/" + record.ID + filepath.Ext(record.RelativePath)
-				if record.Kind == store.AttachmentKindFile {
-					want = "t1/" + record.ID + "/" + filepath.Base(record.RelativePath)
+				want := "t1/" + record.ID + "/" + filepath.Base(record.RelativePath)
+				if record.Kind == store.AttachmentKindImage {
+					want = "t1/" + record.ID + "/" + record.ID + filepath.Ext(record.RelativePath)
 				}
 				if record.RelativePath != want {
 					t.Fatalf("RelativePath %q is not the %s layout (%q)", record.RelativePath, record.Kind, want)

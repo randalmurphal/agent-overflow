@@ -182,9 +182,11 @@ func (s *Store) EnsureThreadDir(threadID string) (string, error) {
 
 // ReadableDirsForThread returns the sorted, deduplicated directories holding
 // attachments threadID may read: its own private thread directory (created if
-// absent) plus the existing parent directories of any owned or pointer-fork-
-// inherited attachments stored outside that directory. It never returns the
-// shared attachments root.
+// absent) plus the existing per-attachment directories of any owned or
+// pointer-fork-inherited attachments stored outside that directory. It never
+// returns the shared attachments root or another thread's top-level directory
+// (e.g., for a legacy flat image row), so a fork can never inherit access to
+// post-cut sibling files or images in an ancestor thread.
 func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
 	threadDir, err := s.EnsureThreadDir(threadID)
 	if err != nil {
@@ -197,13 +199,17 @@ func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
 	dirs := []string{threadDir}
 	seen := map[string]bool{threadDir: true}
 	threadPrefix := threadDir + string(os.PathSeparator)
+	cleanRoot := filepath.Clean(s.root)
 	for _, rel := range relPaths {
 		abs, err := s.resolveAbsolute(rel)
 		if err != nil {
 			continue
 		}
-		dir := filepath.Dir(abs)
-		if dir == s.root || dir == threadDir || strings.HasPrefix(dir, threadPrefix) || seen[dir] {
+		dir := filepath.Clean(filepath.Dir(abs))
+		// Never grant the shared root or a top-level ancestor thread dir
+		// (`<root>/<otherThread>`), only a per-attachment subdirectory
+		// (`<root>/<otherThread>/<attachmentID>`).
+		if dir == cleanRoot || filepath.Dir(dir) == cleanRoot || dir == threadDir || strings.HasPrefix(dir, threadPrefix) || seen[dir] {
 			continue
 		}
 		info, err := os.Stat(dir)
@@ -357,7 +363,7 @@ func (u *StagedUpload) Commit() (store.Attachment, error) {
 	committed := false
 	defer func() {
 		if !committed {
-			u.owner.rollbackStagedWrite(u.record.Kind, temporary, u.final)
+			u.owner.rollbackStagedWrite(u.record.ID, temporary, u.final)
 		}
 	}()
 	if err := os.MkdirAll(filepath.Dir(u.final), privateDirPerm); err != nil {
@@ -432,15 +438,14 @@ func (s *Store) commitStagedWrite(record store.Attachment, tmpPath, absolutePath
 	return nil
 }
 
-// rollbackStagedWrite removes what a failed write left behind. A `file`
-// owns its whole `<id>` directory, so that is what comes off — otherwise a
-// failed upload would leave an empty directory per attempt under the
-// thread. An image shares its final directory with other attachments, so
-// rollback removes only its staging file (root upload stage or copy sibling).
-func (s *Store) rollbackStagedWrite(kind, tmpPath, absolutePath string) {
+// rollbackStagedWrite removes what a failed write left behind. Every newly
+// staged attachment owns its own `<thread>/<id>` directory, so removing that
+// directory when its base matches `id` leaves no empty directory per attempt
+// while refusing to touch a shared parent directory.
+func (s *Store) rollbackStagedWrite(id, tmpPath, absolutePath string) {
 	_ = os.Remove(tmpPath)
-	if kind == store.AttachmentKindFile {
-		_ = os.RemoveAll(filepath.Dir(absolutePath))
+	if dir := filepath.Dir(absolutePath); id != "" && filepath.Base(dir) == id {
+		_ = os.RemoveAll(dir)
 	}
 }
 
@@ -677,20 +682,16 @@ func (s *Store) Delete(threadID, attachmentID string) error {
 		return err
 	}
 	return s.meta.ReleaseAttachment(threadID, attachmentID, func() error {
-		// A file's parent directory is `<thread>/<id>` by construction. The
-		// base check is the tripwire: a row whose path did not come from this
-		// package's own layout falls back to removing just the file rather
-		// than taking a directory it does not own (the thread's, at worst).
-		if record.Kind == store.AttachmentKindFile {
-			if dir := filepath.Dir(absolutePath); filepath.Base(dir) == record.ID {
-				if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("attachment: remove file dir: %w", err)
-				}
-				return nil
-			}
-		}
 		if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("attachment: remove file: %w", err)
+		}
+		// Every attachment created under the current layout owns `<thread>/<id>`.
+		// The base check is the tripwire: legacy flat image rows (`<thread>/<id>.<ext>`)
+		// skip removing the parent thread directory.
+		if dir := filepath.Dir(absolutePath); filepath.Base(dir) == record.ID {
+			if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("attachment: remove attachment dir: %w", err)
+			}
 		}
 		return nil
 	})
@@ -736,16 +737,15 @@ type uploadType struct {
 	name string
 }
 
-// relativePath is the on-disk layout, and it differs by kind on purpose.
-// An image is content the UI renders and never names, so `<id><ext>` is
-// enough. A file is referenced BY PATH in the prompt, so it gets its own
-// directory and keeps its real filename — the agent reads a path that says
-// what the thing is, and a `cp` out of it keeps the name.
+// relativePath places every attachment in its own `<thread>/<id>/` directory so
+// pointer-fork `--add-dir` grants can expose an inherited attachment without
+// granting the ancestor's whole thread directory (and any post-cut siblings).
+// An image is named `<id><ext>`; a file keeps its sanitized filename.
 func (u uploadType) relativePath(threadID, id string) string {
 	if u.kind == store.AttachmentKindFile {
 		return filepath.Join(sanitizeThreadID(threadID), id, u.name)
 	}
-	return filepath.Join(sanitizeThreadID(threadID), id+u.name)
+	return filepath.Join(sanitizeThreadID(threadID), id, id+u.name)
 }
 
 // classifyUpload decides the kind from the declared MIME and the filename,
