@@ -3515,7 +3515,7 @@ describe('reviewPane store — edits scope', () => {
     expect(batches.length).toBe(4);
   });
 
-  it('skips oversized edit patches, sends qualifying solo entries between 8 MiB and 15 MiB encoded, and bounds multi-file batches under 8 MiB', async () => {
+  it('skips oversized edit patches, sends qualifying solo entries up to the 16 MiB wire limit, and bounds multi-file batches under 8 MiB', async () => {
     installEditMocks();
     const modified = (path: string, line: string) => [
       `diff --git a/${path} b/${path}`,
@@ -3529,12 +3529,12 @@ describe('reviewPane store — edits scope', () => {
     const sections = [
       // Over the 4 MiB backend per-file cap: must be skipped.
       modified('src/over-cap.go', 'a'.repeat(5 * 1024 * 1024)),
-      // Under 4 MiB raw, but `\x01` expands 6x to `\u0001` in JSON (~18 MiB),
-      // exceeding the 15 MiB solo cap / 16 MiB inbound WS cap: must be skipped.
-      modified('src/escaped-over-ws-cap.go', '\x01'.repeat(3 * 1024 * 1024)),
-      // Under 4 MiB raw, expands to ~12 MiB JSON (> 8 MiB multi-file target,
-      // <= 15 MiB solo cap): must be sent by itself and verified.
-      modified('src/escaped-solo.go', '\x01'.repeat(2 * 1024 * 1024)),
+      // Under 4 MiB raw (~2.73 MiB), but `\x01` expands 6x to `\u0001` in JSON
+      // (~16.4 MiB), exceeding the 16 MiB inbound WS cap: must be skipped.
+      modified('src/escaped-over-ws-cap.go', '\x01'.repeat(2800 * 1024)),
+      // Under 4 MiB raw (~2.59 MiB), expands to ~15.5 MiB JSON (> 8 MiB multi-file
+      // target and > 15 MiB, still <= 16 MiB wire cap): must be sent solo and verified.
+      modified('src/escaped-solo.go', '\x01'.repeat(2650 * 1024)),
       // Three 1.8 MiB raw quote-heavy files: raw sum is 5.4 MiB (< 8 MiB),
       // but JSON escaping (`\"`) doubles each to ~3.6 MiB so all three (~10.8 MiB)
       // cannot fit in one 8 MiB multi-file batch and must split across two RPCs.
@@ -3575,7 +3575,7 @@ describe('reviewPane store — edits scope', () => {
     expect(state.files.find((file) => file.path === 'src/over-cap.go')?.suppressGaps).toBe(true);
     expect(state.files.find((file) => file.path === 'src/escaped-over-ws-cap.go')?.suppressGaps).toBe(true);
 
-    // The 12 MiB solo entry went in its own single-file call under 15 MiB;
+    // The ~15.5 MiB solo entry went in its own single-file call under 16 MiB;
     // every multi-file call stayed under 8 MiB.
     const soloCall = verify.mock.calls.find((call) =>
       (call[1] as { files: { path: string }[] }).files.some((f) => f.path === 'src/escaped-solo.go'),
@@ -3583,8 +3583,8 @@ describe('reviewPane store — edits scope', () => {
     expect(soloCall).toBeDefined();
     expect((soloCall![1] as { files: { path: string }[] }).files).toHaveLength(1);
     const soloEncodedBytes = encoder.encode(JSON.stringify(soloCall)).byteLength;
-    expect(soloEncodedBytes).toBeGreaterThan(8 * 1024 * 1024);
-    expect(soloEncodedBytes).toBeLessThanOrEqual(15 * 1024 * 1024);
+    expect(soloEncodedBytes).toBeGreaterThan(15 * 1024 * 1024);
+    expect(soloEncodedBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
 
     for (const call of verify.mock.calls) {
       const files = (call[1] as { files: { path: string }[] }).files;
@@ -3592,7 +3592,7 @@ describe('reviewPane store — edits scope', () => {
       if (files.length > 1) {
         expect(bytes).toBeLessThanOrEqual(8 * 1024 * 1024);
       } else {
-        expect(bytes).toBeLessThanOrEqual(15 * 1024 * 1024);
+        expect(bytes).toBeLessThanOrEqual(16 * 1024 * 1024);
       }
     }
   });

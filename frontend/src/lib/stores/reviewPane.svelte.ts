@@ -2257,16 +2257,13 @@ export function createReviewPaneState(
 
   // Interval between publishes of a diff still arriving.
   const PROGRESS_PUBLISH_MS = 100;
-  // One VerifyEditDiffs call: the files the backend verifies per call,
-  // the 8 MiB multi-file JSON-encoded batching target, and the 15 MiB cap
-  // for a qualifying single-file entry (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw)
-  // whose JSON-escaped frame exceeds 8 MiB but still fits safely under the
-  // server's 16 MiB inbound WebSocket limit (`MAX_OUTBOUND_FRAME_BYTES`).
+  // One VerifyEditDiffs call: the files the backend verifies per call and
+  // the 8 MiB multi-file JSON-encoded batching target. A qualifying single
+  // file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose JSON-escaped wire frame
+  // exceeds 8 MiB is sent solo whenever it fits under MAX_OUTBOUND_FRAME_BYTES
+  // (16 MiB, matching the server's DefaultInboundReadLimit).
   const VERIFY_BATCH_FILES = 200;
   const VERIFY_BATCH_BYTES = 8 * 1024 * 1024;
-  const VERIFY_SINGLE_FILE_MAX_BYTES = MAX_OUTBOUND_FRAME_BYTES - 1024 * 1024;
-  // Margin for the JSON-RPC call wrapper around VerifyEditDiffs args.
-  const VERIFY_RPC_ENVELOPE_MARGIN_BYTES = 512;
 
   /** One load's files on their way to the screen. */
   interface Arrival {
@@ -2514,10 +2511,13 @@ export function createReviewPaneState(
     const context = patchScopeContext();
     const editPayloadId = context.editPayloadId ?? '';
     const editTurnIndex = context.editTurnIndex ?? -1;
-    const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify([
-      threadId,
-      { editPayloadId, editTurnIndex, files: [] },
-    ])) + VERIFY_RPC_ENVELOPE_MARGIN_BYTES;
+    const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify({
+      type: 'rpc',
+      id: '00000000-0000-0000-0000-000000000000',
+      methodId: 4294967295,
+      method: 'VerifyEditDiffs',
+      params: [threadId, { editPayloadId, editTurnIndex, files: [] }],
+    }));
 
     const sendBatch = async (files: { path: string; verifyPatch: string }[]): Promise<void> => {
       if (files.length === 0) return;
@@ -2569,11 +2569,11 @@ export function createReviewPaneState(
         if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
         const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
         const soloBytes = baseEnvelopeBytes + entryBytes;
-        if (soloBytes > VERIFY_SINGLE_FILE_MAX_BYTES) continue;
+        if (soloBytes > MAX_OUTBOUND_FRAME_BYTES) continue;
         if (soloBytes > VERIFY_BATCH_BYTES) {
           // A single qualifying file whose JSON-escaped frame exceeds the 8 MiB
-          // multi-file target still fits under the 16 MiB transport cap on its
-          // own: flush any pending batch and send it solo.
+          // multi-file target still fits under MAX_OUTBOUND_FRAME_BYTES (16 MiB)
+          // on its own: flush any pending batch and send it solo.
           await sendBatch(outgoing);
           if (seq !== loadSeq || disposed) return;
           outgoing = [];
