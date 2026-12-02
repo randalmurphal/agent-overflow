@@ -97,6 +97,7 @@ type toolLaunchOutcome struct {
 	item           store.Item
 	found          bool
 	alreadySettled bool
+	deferred       bool
 }
 
 // persistToolCallLaunch writes (or annotates) the launch row and returns
@@ -137,10 +138,11 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 	// with its stored meta: an agent's launch or carrier is an anchor, and
 	// a read serves its card in the meta (a same-binding re-announce's
 	// meta update lands on a carrier that already has one).
-	existing, found, err := r.store.GetThreadItemForWrite(evt.ThreadID, itemID)
+	existing, _, found, err := r.writtenOrQueuedItemForWrite(evt.ThreadID, itemID)
 	if err != nil {
 		return toolLaunchOutcome{}, fmt.Errorf("tool launch lookup %s: %w", itemID, err)
 	}
+	inQueue := found && r.rowQueued(evt.ThreadID, itemID)
 	alreadySettled := found && existing.Status != "" && existing.Status != statusRunning
 	if found && existing.Kind != itemKindToolCall {
 		return toolLaunchOutcome{item: existing, found: true, alreadySettled: alreadySettled}, nil
@@ -240,6 +242,9 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 		// existing.InputPayloadID is preserved by shapeToolItemMeta so
 		// the launch's payload stays canonical.
 		inputPayload := r.shapeToolItemMeta(&existing, now)
+		if inQueue && r.queueBehindIdleScopeBacklog(evt.ThreadID, queuedPersistence{item: existing, inputPayload: inputPayload}, true) {
+			return toolLaunchOutcome{item: existing, found: true, alreadySettled: settled, deferred: true}, nil
+		}
 		persisted, err := r.persistItemWithEmit(existing, nil, inputPayload, true)
 		if err != nil {
 			return toolLaunchOutcome{}, err
@@ -389,6 +394,9 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 	// shapeToolItemMeta drops the freshly-extracted payload; the
 	// original launch's payload is canonical.
 	inputPayload := r.shapeToolItemMeta(&item, now)
+	if (!found || inQueue) && r.queueBehindIdleScopeBacklog(evt.ThreadID, queuedPersistence{item: item, inputPayload: inputPayload}, inQueue) {
+		return toolLaunchOutcome{item: item, found: found, deferred: true}, nil
+	}
 	persisted, err := r.persistItemWithEmit(item, nil, inputPayload, true)
 	if err != nil {
 		return toolLaunchOutcome{}, err

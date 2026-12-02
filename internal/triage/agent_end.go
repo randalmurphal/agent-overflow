@@ -76,7 +76,7 @@ func newAgentEnd(rootID, status, source string) agentEnd {
 func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, end agentEnd) (committed bool, err error) {
 	threadID := item.ThreadID
 	streamErr := r.settleAgentStreams(threadID, end)
-	queueErr := r.drainQueueLocked(threadID, idleScopeRow)
+	queueErr := r.drainQueueLocked(threadID, false, idleScopeRow)
 	requestErr := r.settleAgentRequests(threadID, end.rootID)
 
 	if item.ParentID != "" {

@@ -835,8 +835,10 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	}
 	// Completed history is immutable: a duplicate EventToolStart for an
 	// already-settled row must not overwrite its file-change diff payload,
-	// summary, or timestamp, nor stage a fresh command inline diff.
-	if launch.alreadySettled {
+	// summary, or timestamp, nor stage a fresh command inline diff. A launch
+	// deferred behind a same-scope retry backlog must also not write ahead of
+	// the retained earlier row.
+	if launch.alreadySettled || launch.deferred {
 		return r.emitInline(evt)
 	}
 	if _, _, err := r.persistFileChangeToolResult(evt, launch.item, launch.found); err != nil {
@@ -874,6 +876,9 @@ func (r *Router) handleToolComplete(evt provider.ProviderEvent) error {
 	var launch store.Item
 	launchFound := false
 	if itemID != "" {
+		if r.rowQueued(evt.ThreadID, itemID) {
+			r.drainInterruptQueueIfIdle(evt.ThreadID)
+		}
 		var err error
 		launch, launchFound, err = r.store.GetThreadItemForWrite(evt.ThreadID, itemID)
 		if err != nil {

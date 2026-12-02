@@ -736,3 +736,230 @@ func TestDrainInterruptQueuePreservesFIFOOrderAcrossTransientFailure(t *testing.
 		t.Fatalf("FIFO order inverted across retry: rowA.ItemIndex=%d >= rowB.ItemIndex=%d", gotA.ItemIndex, gotB.ItemIndex)
 	}
 }
+
+// TestCleanupThreadDrainAllPersistsHealthyRowBehindFailingRow pins Must-Fix #2:
+// during final session cleanup (CleanupThread), drainAll runs once before the
+// threadState is discarded, so a failing row A must NOT block healthy row B
+// behind it from persisting.
+func TestCleanupThreadDrainAllPersistsHealthyRowBehindFailingRow(t *testing.T) {
+	router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
+	}); err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+
+	rowA := store.Item{
+		ID:        "cleanup-fail-a",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Failing notice A",
+		CreatedAt: now.UnixMilli(),
+		UpdatedAt: now.UnixMilli(),
+	}
+	rowB := store.Item{
+		ID:        "cleanup-ok-b",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Healthy notice B",
+		CreatedAt: now.Add(time.Millisecond).UnixMilli(),
+		UpdatedAt: now.Add(time.Millisecond).UnixMilli(),
+	}
+	if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
+		t.Fatalf("queue rowA: %v", err)
+	}
+	if err := router.maybeDeferOrPersist("t1", rowB, nil); err != nil {
+		t.Fatalf("queue rowB: %v", err)
+	}
+
+	// Fail ONLY rowA (non-constraint transient-style error).
+	if _, err := raw.Exec(`CREATE TRIGGER fail_cleanup_a BEFORE INSERT ON items WHEN NEW.id = 'cleanup-fail-a' BEGIN SELECT RAISE(ABORT, 'disk busy during cleanup'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_cleanup_a`) }()
+
+	router.CleanupThread("t1")
+
+	// Healthy row B MUST have persisted despite row A failing ahead of it.
+	persistedB, foundB, err := st.GetThreadItem("t1", rowB.ID)
+	if err != nil || !foundB {
+		t.Fatalf("healthy row B was lost behind failing row A during CleanupThread: found=%v err=%v", foundB, err)
+	}
+	if persistedB.Summary != "Healthy notice B" {
+		t.Errorf("row B summary = %q, want %q", persistedB.Summary, "Healthy notice B")
+	}
+
+	// Row A's write failure must still have been reported.
+	foundReportA := false
+	for _, rep := range recorder.snapshot() {
+		if rep.row.ItemID == rowA.ID && rep.err != nil {
+			foundReportA = true
+			break
+		}
+	}
+	if !foundReportA {
+		t.Fatalf("expected failure report for %s during CleanupThread", rowA.ID)
+	}
+}
+
+// TestLaterNotificationAndToolStartRespectRetainedRetryBacklog pins Must-Fix #3:
+// once a stream closes and row A is retained in the same-scope retry backlog,
+// neither a new same-scope notification nor a later same-scope EventToolStart
+// may overtake A while A's transient failure is active; once the failure clears,
+// A persists with a lower item_index than the later row, and a permanently
+// failing A eventually drops after maxInterruptQueuePersistAttempts without
+// wedging later rows.
+func TestLaterNotificationAndToolStartRespectRetainedRetryBacklog(t *testing.T) {
+	t.Run("later_tool_start", func(t *testing.T) {
+		router, st, raw, _, _ := newUnsavedRowRouter(t)
+		now := time.UnixMilli(1_700_000_000_000)
+
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
+		}); err != nil {
+			t.Fatalf("delta: %v", err)
+		}
+		rowA := store.Item{
+			ID:        "backlog-a-tool",
+			ThreadID:  "t1",
+			TurnIndex: 1,
+			Kind:      itemKindNotification,
+			Role:      "system",
+			Status:    statusCompleted,
+			Summary:   "Earlier notice A",
+			CreatedAt: now.UnixMilli(),
+			UpdatedAt: now.UnixMilli(),
+		}
+		if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
+			t.Fatalf("queue rowA: %v", err)
+		}
+		if _, err := raw.Exec(`CREATE TRIGGER fail_backlog_a_tool BEFORE INSERT ON items WHEN NEW.id = 'backlog-a-tool' BEGIN SELECT RAISE(ABORT, 'temporary busy'); END`); err != nil {
+			t.Fatalf("create trigger: %v", err)
+		}
+		defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_backlog_a_tool`) }()
+
+		// Close stream -> drain attempt 1 fails transiently -> rowA retained with stream count 0.
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+		}); err != nil {
+			t.Fatalf("block stop: %v", err)
+		}
+		router.WaitForPendingSettles()
+		if !router.rowQueued("t1", rowA.ID) {
+			t.Fatalf("prerequisite: expected %s retained in retry backlog", rowA.ID)
+		}
+
+		// Later top-level EventToolStart arrives while rowA's failure is STILL active.
+		// handleToolStart tries drain (attempt 2, still retained), then queues tool-later behind rowA.
+		toolMeta, _ := json.Marshal(map[string]any{
+			"toolName": "Read",
+			"input":    map[string]any{"file_path": "/tmp/later.go"},
+		})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "tool-later",
+			ItemType: "Read", Meta: toolMeta, Timestamp: now.Add(2 * time.Second),
+		}); err != nil {
+			t.Fatalf("later tool start: %v", err)
+		}
+
+		if _, found, err := st.GetThreadItem("t1", "tool-later"); err != nil || found {
+			t.Fatalf("tool-later overtook retained backlog row A: found=%v err=%v", found, err)
+		}
+		if !router.rowQueued("t1", "tool-later") {
+			t.Fatalf("expected tool-later to be queued behind retained row A")
+		}
+
+		// Clear transient failure and drain -> A precedes tool-later in item_index order.
+		if _, err := raw.Exec(`DROP TRIGGER fail_backlog_a_tool`); err != nil {
+			t.Fatalf("drop trigger: %v", err)
+		}
+		router.drainInterruptQueueIfIdle("t1")
+
+		gotA, foundA, err := st.GetThreadItem("t1", rowA.ID)
+		if err != nil || !foundA {
+			t.Fatalf("lookup rowA after drain: found=%v err=%v", foundA, err)
+		}
+		gotTool, foundTool, err := st.GetThreadItem("t1", "tool-later")
+		if err != nil || !foundTool {
+			t.Fatalf("lookup tool-later after drain: found=%v err=%v", foundTool, err)
+		}
+		if gotA.ItemIndex >= gotTool.ItemIndex {
+			t.Fatalf("wire order inverted: rowA.ItemIndex=%d >= tool-later.ItemIndex=%d", gotA.ItemIndex, gotTool.ItemIndex)
+		}
+	})
+
+	t.Run("later_notification_and_permanent_cap", func(t *testing.T) {
+		router, st, raw, _, _ := newUnsavedRowRouter(t)
+		now := time.UnixMilli(1_700_000_000_000)
+
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
+		}); err != nil {
+			t.Fatalf("delta: %v", err)
+		}
+		rowA := store.Item{
+			ID:        "backlog-a-notif",
+			ThreadID:  "t1",
+			TurnIndex: 1,
+			Kind:      itemKindNotification,
+			Role:      "system",
+			Status:    statusCompleted,
+			Summary:   "Earlier notice A",
+			CreatedAt: now.UnixMilli(),
+			UpdatedAt: now.UnixMilli(),
+		}
+		if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
+			t.Fatalf("queue rowA: %v", err)
+		}
+		if _, err := raw.Exec(`CREATE TRIGGER fail_backlog_a_notif BEFORE INSERT ON items WHEN NEW.id = 'backlog-a-notif' BEGIN SELECT RAISE(ABORT, 'still busy'); END`); err != nil {
+			t.Fatalf("create trigger: %v", err)
+		}
+		defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_backlog_a_notif`) }()
+
+		// Stream closes -> attempt 1 fails transiently -> rowA retained with stream count 0.
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+		}); err != nil {
+			t.Fatalf("block stop: %v", err)
+		}
+		router.WaitForPendingSettles()
+
+		// New same-scope notification arrives with stream count 0 while rowA is retained.
+		// Must queue behind rowA (not bypass directly to store). Attempt 2 still retains both.
+		rowB := store.Item{
+			ID:        "backlog-b-notif",
+			ThreadID:  "t1",
+			TurnIndex: 1,
+			Kind:      itemKindNotification,
+			Role:      "system",
+			Status:    statusCompleted,
+			Summary:   "Later notice B",
+			CreatedAt: now.Add(2 * time.Second).UnixMilli(),
+			UpdatedAt: now.Add(2 * time.Second).UnixMilli(),
+		}
+		if err := router.maybeDeferOrPersist("t1", rowB, nil); err != nil {
+			t.Fatalf("defer/persist rowB: %v", err)
+		}
+		if _, found, err := st.GetThreadItem("t1", rowB.ID); err != nil || found {
+			t.Fatalf("later notification rowB bypassed retained backlog rowA: found=%v err=%v", found, err)
+		}
+
+		// One more drain hits maxInterruptQueuePersistAttempts (3) on rowA, dropping
+		// rowA and unblocking rowB so permanent failures never wedge the queue.
+		router.drainInterruptQueueIfIdle("t1")
+		if router.rowQueued("t1", rowA.ID) {
+			t.Fatalf("rowA still queued after reaching retry cap")
+		}
+		if _, found, err := st.GetThreadItem("t1", rowB.ID); err != nil || !found {
+			t.Fatalf("expected rowB to persist once rowA exhausted retry cap: found=%v err=%v", found, err)
+		}
+	})
+}

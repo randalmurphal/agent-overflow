@@ -24,8 +24,9 @@ import (
 // so it never takes the lock again.
 
 type queuedPersistence struct {
-	item    store.Item
-	payload *store.Payload
+	item         store.Item
+	payload      *store.Payload
+	inputPayload *store.Payload
 	// end is set on an agent's completion sibling: persisting it ends the
 	// agent.
 	end *agentEnd
@@ -43,6 +44,20 @@ func isImmutableSettledQueuedItem(item store.Item) bool {
 		item.Status != "" && item.Status != statusRunning
 }
 
+// hasQueuedForScopeLocked reports whether st.interruptQueue currently holds
+// any row in scope. Caller holds r.mu.
+func hasQueuedForScopeLocked(st *threadState, scope string) bool {
+	if st == nil {
+		return false
+	}
+	for _, queued := range st.interruptQueue {
+		if queued.item.ParentID == scope {
+			return true
+		}
+	}
+	return false
+}
+
 // replaceOrAppendQueued updates an existing queued entry for the same item ID
 // in place or appends a new entry. An already-settled immutable Codex
 // collab_agent row keeps its first outcome (matching UpsertUnsettledItem).
@@ -51,6 +66,9 @@ func replaceOrAppendQueued(st *threadState, queued queuedPersistence) {
 	if queued.payload != nil && queued.item.PayloadID == "" {
 		queued.item.PayloadID = queued.payload.ID
 	}
+	if queued.inputPayload != nil && queued.item.InputPayloadID == "" {
+		queued.item.InputPayloadID = queued.inputPayload.ID
+	}
 	for i := len(st.interruptQueue) - 1; i >= 0; i-- {
 		if st.interruptQueue[i].item.ID == queued.item.ID {
 			if isImmutableSettledQueuedItem(st.interruptQueue[i].item) {
@@ -58,6 +76,9 @@ func replaceOrAppendQueued(st *threadState, queued queuedPersistence) {
 			}
 			if queued.payload == nil && st.interruptQueue[i].payload != nil && queued.item.PayloadID == st.interruptQueue[i].payload.ID {
 				queued.payload = st.interruptQueue[i].payload
+			}
+			if queued.inputPayload == nil && st.interruptQueue[i].inputPayload != nil && queued.item.InputPayloadID == st.interruptQueue[i].inputPayload.ID {
+				queued.inputPayload = st.interruptQueue[i].inputPayload
 			}
 			if queued.end == nil && st.interruptQueue[i].end != nil {
 				queued.end = st.interruptQueue[i].end
@@ -97,27 +118,63 @@ func (r *Router) maybeDeferOrPersist(threadID string, item store.Item, payload *
 	return r.deferOrPersist(threadID, queuedPersistence{item: item, payload: payload})
 }
 
-// deferOrPersist queues queued behind its scope's open stream, or
-// persists it now.
+// deferOrPersist queues queued behind its scope's open stream or any
+// same-scope retry backlog, or persists it now. When the scope has no open
+// stream but already holds a retry backlog, queueing behind it and kicking an
+// idle drain preserves FIFO order without stranding rows once the transient
+// error clears.
 func (r *Router) deferOrPersist(threadID string, queued queuedPersistence) error {
 	r.mu.Lock()
 	if st := r.threadStateIfPresent(threadID); st != nil {
-		if st.streamingScopeCounts[queued.item.ParentID] > 0 {
+		streamOpen := st.streamingScopeCounts[queued.item.ParentID] > 0
+		backlog := hasQueuedForScopeLocked(st, queued.item.ParentID)
+		if streamOpen || backlog {
 			replaceOrAppendQueued(st, queued)
 			r.mu.Unlock()
+			if !streamOpen {
+				r.drainInterruptQueueIfIdle(threadID)
+			}
 			return nil
 		}
 		removeQueuedByID(st, queued.item.ID)
 	}
 	r.mu.Unlock()
 	if queued.end == nil {
-		return r.persistItem(queued.item, queued.payload)
+		_, err := r.persistItemWithEmit(queued.item, queued.payload, queued.inputPayload, true)
+		return err
 	}
 	lock := r.drainLock(threadID)
 	lock.Lock()
 	defer lock.Unlock()
 	_, err := r.persistAgentEndLocked(queued.item, queued.payload, *queued.end)
 	return err
+}
+
+// queueBehindIdleScopeBacklog appends queued behind a same-scope retry backlog
+// when the scope has no open stream (or updates an already-queued row in place)
+// so a later tool launch does not overtake a retained retryable row. Reports
+// whether queued was placed in the interrupt queue.
+func (r *Router) queueBehindIdleScopeBacklog(threadID string, queued queuedPersistence, alreadyQueued bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	if alreadyQueued {
+		for i := len(st.interruptQueue) - 1; i >= 0; i-- {
+			if st.interruptQueue[i].item.ID == queued.item.ID {
+				replaceOrAppendQueued(st, queued)
+				return true
+			}
+		}
+		return false
+	}
+	if st.streamingScopeCounts[queued.item.ParentID] == 0 && hasQueuedForScopeLocked(st, queued.item.ParentID) {
+		replaceOrAppendQueued(st, queued)
+		return true
+	}
+	return false
 }
 
 // writtenOrQueuedItemForWrite returns row id of threadID where its latest
@@ -291,7 +348,7 @@ func (r *Router) hasQueuedOrDrainingInterruptItemsForScope(threadID, scope strin
 func (r *Router) drainInterruptQueueIfIdle(threadID string) {
 	lock := r.drainLock(threadID)
 	lock.Lock()
-	err := r.drainQueueLocked(threadID, idleScopeRow)
+	err := r.drainQueueLocked(threadID, false, idleScopeRow)
 	lock.Unlock()
 	if err != nil {
 		r.providerWriteFailed(threadID, "drain interrupt queue for thread "+threadID, err)
@@ -321,7 +378,7 @@ func (r *Router) drainTurnQueue(threadID string, agentScopes map[string]bool, tr
 	lock := r.drainLock(threadID)
 	lock.Lock()
 	defer lock.Unlock()
-	return r.drainQueueLocked(threadID, func(st *threadState, queued queuedPersistence) (bool, bool) {
+	return r.drainQueueLocked(threadID, false, func(st *threadState, queued queuedPersistence) (bool, bool) {
 		if agentScopes[queued.item.ParentID] {
 			return st.streamingScopeCounts[queued.item.ParentID] == 0, false
 		}
@@ -333,18 +390,23 @@ func (r *Router) drainTurnQueue(threadID string, agentScopes map[string]bool, tr
 // holds the drain lock. The promoted-echo boundary uses it to commit every
 // row queued before the boundary it samples.
 func (r *Router) drainAllLocked(threadID string) error {
-	return r.drainQueueLocked(threadID, func(*threadState, queuedPersistence) (bool, bool) {
+	return r.drainQueueLocked(threadID, false, func(*threadState, queuedPersistence) (bool, bool) {
 		return true, false
 	})
 }
 
-// drainAll persists every queued row as it was queued. A session's end
-// runs it before the thread's state goes: no stream will settle any more.
+// drainAll persists every queued row as it was queued before the session's
+// threadState is discarded. Because no later drain can run after cleanup,
+// finalCleanup=true attempts every remaining row even if an earlier row in
+// the same scope fails, reporting all failures instead of dropping healthy
+// later rows with the state.
 func (r *Router) drainAll(threadID string) error {
 	lock := r.drainLock(threadID)
 	lock.Lock()
 	defer lock.Unlock()
-	return r.drainAllLocked(threadID)
+	return r.drainQueueLocked(threadID, true, func(*threadState, queuedPersistence) (bool, bool) {
+		return true, false
+	})
 }
 
 // reportsBackgroundOutcome reports a row that records background work
@@ -376,13 +438,15 @@ func isPermanentInterruptQueueError(err error) bool {
 // (erroring the ones it marks errored) and keeps the rest queued in
 // order. It repeats until a pass finds nothing ready: persisting an
 // agent's end settles streams, which can make more rows ready. The caller
-// holds the drain lock. Every eligible row is attempted; retryable failures
-// are re-queued after the pass (bounded by maxInterruptQueuePersistAttempts
-// so permanent errors never spin) and block later rows in the same scope so
-// FIFO item_index order is preserved across retries. Already-committed agent
-// ends that report post-commit ancillary errors are reported without
-// re-queueing.
-func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, queuedPersistence) (ready, errored bool)) error {
+// holds the drain lock. During mid-session drains (finalCleanup=false),
+// retryable failures are re-queued after the pass (bounded by
+// maxInterruptQueuePersistAttempts so permanent errors never spin) and block
+// later rows in the same scope so FIFO item_index order is preserved across
+// retries. During final session cleanup (finalCleanup=true), no later drain
+// will run, so every remaining row is attempted rather than leaving healthy
+// later rows unwritten behind a failing one. Already-committed agent ends
+// that report post-commit ancillary errors are reported without re-queueing.
+func (r *Router) drainQueueLocked(threadID string, finalCleanup bool, decide func(*threadState, queuedPersistence) (ready, errored bool)) error {
 	type drained struct {
 		queued  queuedPersistence
 		errored bool
@@ -397,7 +461,7 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 		if st := r.threadStateIfPresent(threadID); st != nil && len(st.interruptQueue) > 0 {
 			var kept []queuedPersistence
 			for _, queued := range st.interruptQueue {
-				if blockedScopes[queued.item.ParentID] {
+				if !finalCleanup && blockedScopes[queued.item.ParentID] {
 					kept = append(kept, queued)
 					continue
 				}
@@ -425,7 +489,7 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 				item.Summary = interruptedSummary(item.Summary)
 				item.UpdatedAt = time.Now().UnixMilli()
 			}
-			if blockedScopes[item.ParentID] {
+			if !finalCleanup && blockedScopes[item.ParentID] {
 				deferred := next.queued
 				deferred.item = item
 				requeue = append(requeue, deferred)
@@ -436,12 +500,12 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 			if next.queued.end != nil {
 				committed, err = r.persistAgentEndLocked(item, next.queued.payload, *next.queued.end)
 			} else {
-				err = r.persistItem(item, next.queued.payload)
+				_, err = r.persistItemWithEmit(item, next.queued.payload, next.queued.inputPayload, true)
 			}
 			if err != nil {
 				log.Printf("triage: drain persist failed for item %s on thread %s: %v", item.ID, threadID, err)
 				errs = append(errs, fmt.Errorf("persist queued item %s: %w", item.ID, err))
-				if !committed && !isPermanentInterruptQueueError(err) && next.queued.persistAttempts+1 < maxInterruptQueuePersistAttempts {
+				if !finalCleanup && !committed && !isPermanentInterruptQueueError(err) && next.queued.persistAttempts+1 < maxInterruptQueuePersistAttempts {
 					blockedScopes[item.ParentID] = true
 					retry := next.queued
 					retry.item = item
