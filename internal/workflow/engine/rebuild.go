@@ -62,7 +62,8 @@ func (e *Engine) rebuild() error {
 			item.adoptSnapshot(snapshot)
 			phases, err := e.store.ListWorkItemPhases(storedItem.ID)
 			if err != nil {
-				return fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err)
+				e.emitError(storedItem.ID, fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err))
+				continue
 			}
 			current, hasCurrent := currentPhaseAttempt(phases)
 			if hasCurrent {
@@ -117,7 +118,7 @@ func (e *Engine) rebuild() error {
 					output: current.OutputEnvelope, phaseStatus: "parked",
 					nextState: StateNeedsHuman, reason: ReasonInterrupted,
 				}); err != nil {
-					return fmt.Errorf("crash sweep item %q: %w", storedItem.ID, err)
+					e.emitError(storedItem.ID, fmt.Errorf("crash sweep item %q: %w", storedItem.ID, err))
 				}
 				continue
 			}
@@ -137,7 +138,8 @@ func (e *Engine) rebuild() error {
 	for _, item := range orphanItems {
 		endedAt := e.timestamp()
 		if err := e.store.UpdateWorkItemState(item.ID, string(StateCancelled), string(ReasonInterrupted), endedAt); err != nil {
-			return fmt.Errorf("rebuild workflow engine: cancel orphan item %q: %w", item.ID, err)
+			e.emitError(item.ID, fmt.Errorf("rebuild workflow engine: cancel orphan item %q: %w", item.ID, err))
+			continue
 		}
 		e.emitItemState(item.ID, item.ProjectID, State(item.State), StateCancelled, ReasonInterrupted)
 		e.logEvent(LogEvent{

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -407,5 +408,62 @@ func TestMalformedRecoveredDecisionDoesNotBlockOtherItems(t *testing.T) {
 	starts := h.runner.started()
 	if len(starts) != 1 || starts[0].Key.ItemID != "healthy" {
 		t.Fatalf("unrelated item did not continue: %+v", starts)
+	}
+}
+
+// TestCrashSweepTeardownFailureDoesNotAbortRebuild pins C11-a: a teardown error
+// while crash-sweeping one item is emitted via emitError and isolated to that
+// item so rebuild finishes sweeping remaining items and startup succeeds.
+func TestCrashSweepTeardownFailureDoesNotAbortRebuild(t *testing.T) {
+	workflow := onePhaseWorkflow("crash-isolate", nil, []def.Route{{To: "done"}})
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedCrashed := func(database *store.Store, id string, pos int) {
+		item := testItem(id, "project", "crash-isolate", pos)
+		if err := database.CreateWorkItem(item); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateWorkItemRunStart(item.ID, snapshot, "", "", "", 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+			ItemID: item.ID, PhaseID: "work", Attempt: 1,
+			InputEnvelope: json.RawMessage(`{}`), Status: "running", StartedAt: 21,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := newHarnessWith(t, harnessOptions{
+		workflows:  map[string]def.Workflow{"crash-isolate": workflow},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			seedCrashed(database, "failing-crash", 0)
+			seedCrashed(database, "sibling-crash", 1)
+		},
+		beforeStartRunner: func(runner *fakeRunner) {
+			runner.stopErrs[runMapKey(RunKey{ItemID: "failing-crash", PhaseID: "work", Attempt: 1})] = errors.New("runner stop failed")
+		},
+	})
+
+	// Rebuild emitted the per-item crash sweep error instead of failing Start.
+	errs := h.emitter.errorEvents("failing-crash")
+	if len(errs) == 0 || errs[0].detail == nil || !strings.Contains(errs[0].detail.Error(), "crash sweep item") {
+		t.Fatalf("expected crash sweep error emitted for failing-crash, got %+v", errs)
+	}
+	// Sibling crashed item was still swept and parked.
+	requireItemState(t, h.store, "sibling-crash", StateNeedsHuman, ReasonInterrupted)
+	// Engine remains healthy and can start new runs.
+	if err := h.engine.StartItem(testItem("fresh-after-rebuild", "project", "crash-isolate", 2)); err != nil {
+		t.Fatalf("StartItem after isolated crash-sweep failure: %v", err)
+	}
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.ItemID != "fresh-after-rebuild" {
+		t.Fatalf("started runs = %+v, want [fresh-after-rebuild]", starts)
 	}
 }
