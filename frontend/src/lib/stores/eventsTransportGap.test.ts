@@ -51,7 +51,7 @@ import { resetToLocalPage, pairViewOnly, grantBackendScopes, revokeBackendScopes
 import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { onBackendRecovery } from './transportRecovery';
-import { backendById } from '../transport/backends';
+import { backendById, getPinnedBackend } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
@@ -68,8 +68,11 @@ import {
 } from './diffReviewComments.svelte';
 import {
   getPlanComments,
+  hasLoadedThreadProposedPlans,
   refreshPlanComments,
+  refreshThreadProposedPlans,
   resetProposedPlanCacheForTests,
+  retainProposedPlanEventListener,
 } from './proposedPlans.svelte';
 import {
   liveUsageSnapshotRevision,
@@ -1361,6 +1364,182 @@ describe('transport gap — targeted surface recovery', () => {
       expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it('provider:subagent_progress refreshes only affected panes on the origin computer without a blanket refresh', async () => {
+    stageLaptop('laptop-subagent-1');
+    noteThread('t-home-a', HOME_BACKEND);
+    noteThread('t-home-b', HOME_BACKEND);
+    noteThread('t-remote', 'laptop');
+    const homeA = await buildPane(makeThread({ id: 't-home-a' }), [], 'pane-home-a');
+    const homeB = await buildPane(makeThread({ id: 't-home-b' }), [], 'pane-home-b');
+    const remotePane = await buildPane(makeThread({ id: 't-remote' }), [], 'pane-remote');
+    const refreshHomeB = vi.spyOn(homeB, 'refreshFromBackend').mockResolvedValue();
+    const refreshRemote = vi.spyOn(remotePane, 'refreshFromBackend').mockResolvedValue();
+    const liveState = setBindingMock('GetThreadLiveState', async (threadId: string) => ({
+      threadId,
+      subagentProgress: threadId === 't-home-a'
+        ? [{ threadId: 't-home-a', itemId: 'agent-1', progress: { toolUses: 4, totalTokens: 250 }, updatedAt: 42 }]
+        : [],
+      codexAgents: [],
+    }));
+
+    // Named-thread gap: only t-home-a refreshes, not t-home-b, t-remote, or sidebar catalogs.
+    getBindingMock('ListThreads')?.mockClear();
+    applyTransportGap({ channel: 'provider:subagent_progress', seq: 3, threads: ['t-home-a'] });
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-home-a'));
+    await vi.waitFor(() => expect(liveSubagentProgress('t-home-a', 'agent-1')?.toolUses).toBe(4));
+    expect(refreshHomeB).not.toHaveBeenCalled();
+    expect(refreshRemote).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+
+    // Unscoped gap on laptop: only laptop's pane refreshes, never home's panes or ListThreads.
+    const refreshHomeA = vi.spyOn(homeA, 'refreshFromBackend').mockResolvedValue();
+    applyTransportGap(
+      { channel: 'provider:subagent_progress', seq: 4 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await flushMicrotasks();
+    expect(refreshRemote).toHaveBeenCalledOnce();
+    expect(refreshHomeA).not.toHaveBeenCalled();
+    expect(refreshHomeB).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('provider:todo_update refreshes mounted panes on the origin computer without a blanket refresh', async () => {
+    stageLaptop('laptop-todo-1');
+    noteThread('t-todo-a', HOME_BACKEND);
+    noteThread('t-todo-b', HOME_BACKEND);
+    noteThread('t-todo-remote', 'laptop');
+    const todoA = await buildPane(makeThread({ id: 't-todo-a' }), [], 'pane-todo-a');
+    const todoB = await buildPane(makeThread({ id: 't-todo-b' }), [], 'pane-todo-b');
+    const todoRemote = await buildPane(makeThread({ id: 't-todo-remote' }), [], 'pane-todo-remote');
+    const refreshTodoRemote = vi.spyOn(todoRemote, 'refreshFromBackend').mockResolvedValue();
+    const liveState = setBindingMock('GetThreadLiveState', async (threadId: string) => ({
+      threadId,
+      todo: threadId === 't-todo-a'
+        ? { threadId: 't-todo-a', steps: [{ step: 'Verify fix', status: 'in_progress' }], updatedAt: Date.now() }
+        : { threadId, steps: [{ step: 'Second pane', status: 'pending' }], updatedAt: Date.now() },
+    }));
+
+    // Production provider:todo_update gaps are unscoped (not EntityFiltered):
+    // all mounted panes on the origin computer re-hydrate, while other computers
+    // and sidebar catalogs stay untouched.
+    getBindingMock('ListThreads')?.mockClear();
+    applyTransportGap({ channel: 'provider:todo_update', seq: 5 });
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-todo-a'));
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-todo-b'));
+    await vi.waitFor(() => expect(todoA.liveTodo?.steps).toEqual([{ step: 'Verify fix', status: 'in_progress' }]));
+    await vi.waitFor(() => expect(todoB.liveTodo?.steps).toEqual([{ step: 'Second pane', status: 'pending' }]));
+    expect(refreshTodoRemote).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+
+    // Unscoped gap on laptop: only laptop's pane refreshes.
+    const refreshTodoA = vi.spyOn(todoA, 'refreshFromBackend').mockResolvedValue();
+    const refreshTodoB = vi.spyOn(todoB, 'refreshFromBackend').mockResolvedValue();
+    applyTransportGap(
+      { channel: 'provider:todo_update', seq: 6 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await flushMicrotasks();
+    expect(refreshTodoRemote).toHaveBeenCalledOnce();
+    expect(refreshTodoA).not.toHaveBeenCalled();
+    expect(refreshTodoB).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('scopes broad refreshEverything gaps to panes, timeline surfaces, and sidebar projections of the origin backend', async () => {
+    stageLaptop('laptop-broad-1');
+    setBindingMock('GetThread', async (id: string) => makeThread({ id }));
+    const listThreadsTargets: Array<string | null> = [];
+    const listWakesTargets: Array<string | null> = [];
+    const listWorkerSummariesTargets: Array<string | null> = [];
+    setBindingMock('ListThreads', async () => {
+      listThreadsTargets.push(getPinnedBackend());
+      return [];
+    });
+    setBindingMock('ListStandingAgentWakes', async () => {
+      listWakesTargets.push(getPinnedBackend());
+      return [];
+    });
+    setBindingMock('ListThreadWorkerSummaries', async () => {
+      listWorkerSummariesTargets.push(getPinnedBackend());
+      return { summaries: [], next: '' };
+    });
+
+    noteThread('t-home-broad', HOME_BACKEND);
+    noteThread('t-remote-broad', 'laptop');
+    const homePane = await buildPane(makeThread({ id: 't-home-broad' }), [], 'pane-home-broad');
+    const remotePane = await buildPane(makeThread({ id: 't-remote-broad' }), [], 'pane-remote-broad');
+    const refreshHome = vi.spyOn(homePane, 'refreshFromBackend').mockResolvedValue();
+    const refreshRemote = vi.spyOn(remotePane, 'refreshFromBackend').mockResolvedValue();
+
+    const homeSurfaceRefresh = vi.fn(async () => {});
+    const remoteSurfaceRefresh = vi.fn(async () => {});
+    const unregHome = registerTimelineSurface({
+      threadId: 't-home-broad',
+      backend: () => HOME_BACKEND,
+      apply: () => {},
+      refresh: homeSurfaceRefresh,
+    });
+    const unregRemote = registerTimelineSurface({
+      threadId: 't-remote-broad',
+      backend: () => 'laptop',
+      apply: () => {},
+      refresh: remoteSurfaceRefresh,
+    });
+
+    const releasePlans = retainProposedPlanEventListener(() => 't-home-broad');
+    setBindingMock('ListThreadProposedPlans', async () => []);
+
+    try {
+      await refreshThreadProposedPlans('t-home-broad');
+      await refreshThreadProposedPlans('t-remote-broad');
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(true);
+      expect(hasLoadedThreadProposedPlans('t-remote-broad')).toBe(true);
+      threadItemCache.set('t-home-broad', snapshot('t-home-broad', { epoch: 1, rev: 10, attested: false }));
+      threadItemCache.set('t-remote-broad', snapshot('t-remote-broad', { epoch: 1, rev: 20, attested: false }));
+      listThreadsTargets.length = 0;
+      listWakesTargets.length = 0;
+      listWorkerSummariesTargets.length = 0;
+
+      // Gap on laptop refreshes laptop's pane, surface, stamps, plans, and sidebar projections — NOT home's.
+      applyTransportGap(
+        { channel: 'thread:updated', seq: 10 },
+        { backendId: backendById('laptop')!.backendId },
+      );
+      await vi.waitFor(() => expect(listThreadsTargets).toEqual(['laptop']));
+      await vi.waitFor(() => expect(listWakesTargets).toEqual(['laptop']));
+      await vi.waitFor(() => expect(listWorkerSummariesTargets).toEqual(['laptop']));
+      expect(refreshRemote).toHaveBeenCalledOnce();
+      expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(refreshHome).not.toHaveBeenCalled();
+      expect(homeSurfaceRefresh).not.toHaveBeenCalled();
+      expect(threadItemCache.get('t-remote-broad')?.historyStamp).toBeNull();
+      expect(threadItemCache.get('t-home-broad')?.historyStamp).toEqual({ epoch: 1, rev: 10, attested: false });
+      expect(hasLoadedThreadProposedPlans('t-remote-broad')).toBe(false);
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(true);
+
+      listThreadsTargets.length = 0;
+      listWakesTargets.length = 0;
+      listWorkerSummariesTargets.length = 0;
+
+      // Gap on home refreshes home's pane, surface, stamps, plans, and sidebar projections — NOT laptop's.
+      applyTransportGap({ channel: 'thread:updated', seq: 11 });
+      await vi.waitFor(() => expect(listThreadsTargets).toEqual([HOME_BACKEND]));
+      await vi.waitFor(() => expect(listWakesTargets).toEqual([HOME_BACKEND]));
+      await vi.waitFor(() => expect(listWorkerSummariesTargets).toEqual([HOME_BACKEND]));
+      expect(refreshHome).toHaveBeenCalledOnce();
+      expect(homeSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(refreshRemote).toHaveBeenCalledOnce();
+      expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(threadItemCache.get('t-home-broad')?.historyStamp).toBeNull();
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(false);
+    } finally {
+      releasePlans();
+      unregHome();
+      unregRemote();
     }
   });
 });

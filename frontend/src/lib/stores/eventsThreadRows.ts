@@ -36,6 +36,7 @@ import { forgetThreadRowFrames, noteThreadPatchFrame, noteThreadRowFrame } from 
 import { deferEmptyDraftDeletion } from './emptyDraftCleanup';
 import { GetThread } from './bindings';
 import { withBackendTarget } from '../transport/backends';
+import type { BackendKey } from '../transport/backendKey';
 import { forgetThread, threadBackend } from '../transport/entityIndex';
 import { threadHasScope } from '../transport/entityScopes';
 import { TransportError } from '../transport/wsClient';
@@ -160,17 +161,17 @@ export function syncThreadActivity(threadId: string, updatedAt: number): void {
  * (./sidebarCatalogs.ts); a resync then closes the panes of threads deleted
  * while their frame was lost.
  */
-async function resyncSidebarRows(): Promise<void> {
+async function resyncSidebarRows(only?: BackendKey): Promise<void> {
   let rows: readonly Thread[];
   try {
-    rows = await loadSidebarCatalogs();
+    rows = await loadSidebarCatalogs(only);
   } catch (err) {
     if (isPassiveConnectionFailure(err)) return;
     console.error('Failed to resync the sidebar after transport gap:', err);
     addErrorToast('Failed to load threads', err);
     return;
   }
-  closePanesOfDeletedThreads(rows);
+  closePanesOfDeletedThreads(rows, only);
 }
 
 /**
@@ -181,7 +182,7 @@ async function resyncSidebarRows(): Promise<void> {
  * listed, so its computer is asked, and only its not_found answer closes the
  * panes the way the `deleted` frame would have.
  */
-function closePanesOfDeletedThreads(rows: readonly Thread[]): void {
+function closePanesOfDeletedThreads(rows: readonly Thread[], only?: BackendKey): void {
   const listed = new Set(rows.map((row) => row.id));
   const asked = new Set<string>();
   for (const pane of ingestPanes()) {
@@ -189,6 +190,7 @@ function closePanesOfDeletedThreads(rows: readonly Thread[]): void {
     if (!id || listed.has(id) || asked.has(id)) continue;
     const backend = threadBackend(id);
     if (backend === undefined || !threadHasScope('threads:read', id)) continue;
+    if (only !== undefined && backend !== only) continue;
     asked.add(id);
     withBackendTarget(backend, () => GetThread(id)).catch((err: unknown) => {
       if (!(err instanceof TransportError) || err.code !== 'not_found') return;
@@ -243,21 +245,41 @@ export function reconcileThreadRows(rows: Thread[]): void {
 }
 
 let sidebarRefreshQueued = false;
+let sidebarRefreshAll = false;
+const sidebarRefreshBackends = new Set<BackendKey>();
 
-export function refreshSidebarProjections(): void {
+export function refreshSidebarProjections(only?: BackendKey): void {
+  if (only === undefined) {
+    sidebarRefreshAll = true;
+    sidebarRefreshBackends.clear();
+  } else if (!sidebarRefreshAll) {
+    sidebarRefreshBackends.add(only);
+  }
   if (sidebarRefreshQueued) return;
   sidebarRefreshQueued = true;
   // Replay recovery can invalidate many channels in one frame. They share
-  // these projections; fetch once after that burst, while later invalidations
-  // still start a fresh read even if this one's RPCs remain outstanding.
+  // these projections; fetch once per computer (or once for all) after that
+  // burst, while later invalidations still start a fresh read even if this
+  // one's RPCs remain outstanding.
   queueMicrotask(() => {
+    const targets = sidebarRefreshAll ? undefined : [...sidebarRefreshBackends];
     sidebarRefreshQueued = false;
+    sidebarRefreshAll = false;
+    sidebarRefreshBackends.clear();
     // The projects, their threads and the groups that gather them, as one
     // round: a computer's three answers commit together, so the tree it
     // shows changes arrangement once.
-    void resyncSidebarRows();
-    void refreshAgentWakes();
-    void refreshThreadWorkerSummaries();
+    if (!targets) {
+      void resyncSidebarRows();
+      void refreshAgentWakes();
+      void refreshThreadWorkerSummaries();
+      return;
+    }
+    for (const backend of targets) {
+      void resyncSidebarRows(backend);
+      void refreshAgentWakes(backend);
+      void refreshThreadWorkerSummaries(backend);
+    }
   });
 }
 

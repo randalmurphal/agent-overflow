@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/devscan"
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/transport"
 )
@@ -513,5 +515,406 @@ func TestReleasingPreviewListenersNeverBuildsAGateway(t *testing.T) {
 	app.releasePreviewListeners()
 	if app.previewGatewayBuilt() {
 		t.Fatal("releasing listeners built a gateway that had never existed")
+	}
+}
+
+func TestTransientScanErrorDoesNotHaltDiscoveryAndRecovers(t *testing.T) {
+	t.Parallel()
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.preview.scanWanted = func() bool { return true }
+	app.SetTransportServer(startTestTransportServer(t))
+	t.Cleanup(func() { _ = app.closePreviewGateway() })
+
+	// First tick succeeds and populates the preview gateway.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("initial tick halted unexpectedly")
+	}
+	if scanner.calls != 1 {
+		t.Fatalf("calls = %d, want 1", scanner.calls)
+	}
+	gateway := app.previewGateway()
+	if len(gateway.Notes())+len(gateway.Ports()) == 0 {
+		t.Fatal("initial scan did not populate preview gateway")
+	}
+
+	// Transient timeout error must NOT permanently halt discovery or release listeners.
+	scanner.err = context.DeadlineExceeded
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("transient timeout permanently halted the scan loop")
+	}
+	if app.previewHalted() != nil {
+		t.Fatalf("previewHalted = %v, want nil on transient error", app.previewHalted())
+	}
+	if len(gateway.Notes())+len(gateway.Ports()) == 0 {
+		t.Fatal("transient error tore down live preview listeners")
+	}
+	if scanner.calls != 2 {
+		t.Fatalf("calls = %d, want 2", scanner.calls)
+	}
+
+	// Next tick is skipped due to 1-tick backoff after the first transient error.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("backoff tick halted the loop")
+	}
+	if scanner.calls != 2 {
+		t.Fatalf("calls = %d during backoff tick, want 2", scanner.calls)
+	}
+
+	// Transient condition clears: the following tick retries and succeeds.
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("recovery tick halted the loop")
+	}
+	if scanner.calls != 3 {
+		t.Fatalf("calls = %d after recovery tick, want 3", scanner.calls)
+	}
+
+	// Backoff is reset after recovery, so the very next tick scans immediately.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("post-recovery tick halted the loop")
+	}
+	if scanner.calls != 4 {
+		t.Fatalf("calls = %d after post-recovery tick, want 4", scanner.calls)
+	}
+
+	// Permanent ErrUnsupported still halts the loop and releases listeners.
+	scanner.err = devscan.ErrUnsupported
+	if app.devServerScanTick(context.Background()) {
+		t.Fatal("ErrUnsupported did not stop the scan loop")
+	}
+	if !errors.Is(app.previewHalted(), devscan.ErrUnsupported) {
+		t.Fatalf("previewHalted = %v, want ErrUnsupported", app.previewHalted())
+	}
+	if len(gateway.Ports()) != 0 || len(gateway.Notes()) != 0 {
+		t.Fatalf("ports = %v, notes = %v after ErrUnsupported", gateway.Ports(), gateway.Notes())
+	}
+}
+
+func TestGetDevServersRetriesAfterTransientError(t *testing.T) {
+	t.Parallel()
+	scanner := &fakeScanner{err: context.DeadlineExceeded}
+	app := newPreviewTestApp(t, scanner)
+
+	if _, err := app.GetDevServers(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first GetDevServers error = %v, want DeadlineExceeded", err)
+	}
+	if app.previewHalted() != nil {
+		t.Fatalf("previewHalted = %v, want nil after transient error", app.previewHalted())
+	}
+
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 3000, ThreadID: "thread-b", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}
+	list, err := app.GetDevServers(context.Background())
+	if err != nil {
+		t.Fatalf("second GetDevServers: %v", err)
+	}
+	if scanner.calls != 2 || len(list.Servers) != 1 || list.Servers[0].Port != 3000 {
+		t.Fatalf("calls = %d, servers = %+v", scanner.calls, list.Servers)
+	}
+}
+
+func TestDisallowPreviewPortRetiresRemovedPortOnTransientScanFailure(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+		{Port: 3000, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) || !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("gateway ports before disallow = %v, want 5173 and 3000", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(5173) before disallow: %v", err)
+	}
+
+	// Follow-up scan after DisallowPreviewPort times out transiently.
+	scanner.err = context.DeadlineExceeded
+	ports, err := app.DisallowPreviewPort(ctx, 5173)
+	if err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+	if len(ports) != 0 {
+		t.Fatalf("remaining allowed ports = %v, want empty", ports)
+	}
+	// The explicitly disallowed port must stop serving and stop minting immediately.
+	if slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("gateway still serves disallowed port 5173: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err == nil {
+		t.Fatal("MintPreviewURL(5173) succeeded after DisallowPreviewPort with transient scan failure")
+	}
+	// Unrelated attributed preview must stay live.
+	if !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("unrelated preview port 3000 was dropped: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 3000, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(3000) after disallowing 5173: %v", err)
+	}
+	app.preview.mu.Lock()
+	cached := append([]devscan.DevServer(nil), app.preview.last...)
+	app.preview.mu.Unlock()
+	var saw5173, saw3000 bool
+	for _, row := range cached {
+		switch row.Port {
+		case 5173:
+			saw5173 = true
+			if row.Allowed {
+				t.Fatalf("cached list marks retired port 5173 allowed: %+v", cached)
+			}
+		case 3000:
+			saw3000 = true
+			if !row.Allowed {
+				t.Fatalf("cached list dropped Allowed on live port 3000: %+v", cached)
+			}
+		}
+	}
+	if !saw5173 || !saw3000 {
+		t.Fatalf("cached list missing expected ports: %+v", cached)
+	}
+}
+
+func TestDisallowPreviewPortOnTransientFailureDoesNotReopenIdleReleasedListeners(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+		{Port: 3000, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) || !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("gateway ports before idle release = %v, want 5173 and 3000", gateway.Ports())
+	}
+
+	// Idle tick releases both ports while preview.last still caches them.
+	if !app.devServerScanTick(ctx) {
+		t.Fatal("idle tick stopped scan loop")
+	}
+	if got := gateway.Ports(); len(got) != 0 {
+		t.Fatalf("gateway ports after idle release = %v, want empty", got)
+	}
+
+	// Disallowing 5173 while scan fails transiently must NOT re-bind idle-released port 3000.
+	scanner.err = context.DeadlineExceeded
+	if _, err := app.DisallowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+	if got := gateway.Ports(); len(got) != 0 {
+		t.Fatalf("gateway ports after disallow on failed scan = %v, want empty (idle-released port 3000 must stay closed)", got)
+	}
+	app.preview.mu.Lock()
+	cached := append([]devscan.DevServer(nil), app.preview.last...)
+	app.preview.mu.Unlock()
+	var saw5173, saw3000 bool
+	for _, row := range cached {
+		switch row.Port {
+		case 5173:
+			saw5173 = true
+			if row.Allowed {
+				t.Fatalf("cached list still marks disallowed port 5173 allowed: %+v", cached)
+			}
+		case 3000:
+			saw3000 = true
+			if row.Allowed {
+				t.Fatalf("cached list advertises idle-released closed port 3000 as allowed: %+v", cached)
+			}
+		}
+	}
+	if !saw5173 || !saw3000 {
+		t.Fatalf("cached list missing expected ports: %+v", cached)
+	}
+}
+
+func TestConcurrentAllowPreviewPortWinsOverStaleDisallowFailureReconcile(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("initial AllowPreviewPort: %v", err)
+	}
+
+	// Gate DisallowPreviewPort right after its failed scan and before
+	// reconcileRemovedPreviewPorts acquires scan.Lock().
+	reachedReconcile := make(chan struct{})
+	releaseReconcile := make(chan struct{})
+	app.preview.beforeReconcileRemoved = func() {
+		close(reachedReconcile)
+		<-releaseReconcile
+	}
+	scanner.err = context.DeadlineExceeded
+
+	disallowErr := make(chan error, 1)
+	go func() {
+		_, err := app.DisallowPreviewPort(ctx, 5173)
+		disallowErr <- err
+	}()
+
+	<-reachedReconcile
+
+	// Concurrent AllowPreviewPort re-enables 5173 and its scan succeeds before
+	// the stale disallow's reconcile runs.
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+	}
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("concurrent AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("gateway ports after concurrent allow = %v, want 5173", gateway.Ports())
+	}
+
+	close(releaseReconcile)
+	if err := <-disallowErr; err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+
+	// The stale disallow reconcile must see 5173 is allowed again and keep it live.
+	if !slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("stale disallow retired concurrently re-allowed port 5173: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(5173) failed after concurrent re-allow: %v", err)
+	}
+}
+
+func TestDisallowPreviewPortOnTransientFailureAfterResetNetworkPreviewsClearsAllowed(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+		{Port: 3000, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	bus := transport.NewEventBus(8)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+	sub := bus.Subscribe()
+	t.Cleanup(sub.Close)
+	sub.SetChannels([]string{eventchan.DevServerList.String()})
+
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+	// Drain all initial AllowPreviewPort broadcasts (refuseSelfHeldPreviewPort
+	// plus setPreviewPorts each scan and emit).
+	drained := 0
+	for {
+		select {
+		case <-sub.Events():
+			drained++
+		default:
+			goto doneDraining
+		}
+	}
+doneDraining:
+	if drained == 0 {
+		t.Fatal("expected initial dev-servers:list broadcast")
+	}
+
+	// Simulate a concurrent network policy reset clearing preview.gateway to nil
+	// in the gap between the failed scan and reconcileRemovedPreviewPorts.
+	app.preview.beforeReconcileRemoved = func() {
+		app.resetNetworkPreviews()
+	}
+	scanner.err = context.DeadlineExceeded
+	if _, err := app.DisallowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+	if app.previewGatewayBuilt() {
+		t.Fatal("reconcileRemovedPreviewPorts built a new gateway after resetNetworkPreviews")
+	}
+
+	var emitted devscan.DevServerList
+	select {
+	case event := <-sub.Events():
+		if err := json.Unmarshal(event.Data, &emitted); err != nil {
+			t.Fatalf("unmarshal emitted dev-servers:list: %v", err)
+		}
+	default:
+		t.Fatal("expected fallback dev-servers:list broadcast")
+	}
+	var saw5173, saw3000 bool
+	for _, row := range emitted.Servers {
+		switch row.Port {
+		case 5173:
+			saw5173 = true
+			if row.Allowed {
+				t.Fatalf("emitted list marks disallowed port 5173 allowed: %+v", emitted.Servers)
+			}
+		case 3000:
+			saw3000 = true
+			if row.Allowed {
+				t.Fatalf("emitted list advertises port 3000 allowed after resetNetworkPreviews cleared gateway: %+v", emitted.Servers)
+			}
+		}
+	}
+	if !saw5173 || !saw3000 {
+		t.Fatalf("emitted list missing expected ports: %+v", emitted.Servers)
 	}
 }

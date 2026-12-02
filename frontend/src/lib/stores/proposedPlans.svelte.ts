@@ -56,9 +56,17 @@ export function hasLoadedThreadProposedPlans(threadId: string | null | undefined
  * mount/open (e.g. after a turn revert, transport gap, or unwatch). Keeps any
  * cached items visible until the refresh resolves.
  */
-export function invalidateProposedPlansLoaded(threadId?: string | null): void {
-  if (threadId) {
-    const entry = cache[threadId];
+export function invalidateProposedPlansLoaded(
+  target?: string | null | ((threadId: string) => boolean),
+): void {
+  if (typeof target === 'function') {
+    for (const [threadId, entry] of Object.entries(cache)) {
+      if (target(threadId)) entry.loaded = false;
+    }
+    return;
+  }
+  if (target) {
+    const entry = cache[target];
     if (entry) entry.loaded = false;
     return;
   }

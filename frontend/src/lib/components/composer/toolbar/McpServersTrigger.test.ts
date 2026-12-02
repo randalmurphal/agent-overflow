@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import McpServersTrigger from './McpServersTrigger.svelte';
@@ -12,6 +12,11 @@ import {
 } from '../../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../../test/mocks/wailsio-runtime';
 import { buildPane, makeThread } from '../../../../test/helpers/chat';
+import { resetStagedBackends, stageBackend } from '../../../../test/helpers/backends';
+import { HOME_BACKEND } from '../../../transport/backendKey';
+import { noteThread } from '../../../transport/entityIndex';
+import { setCarriedSessionScopes } from '../../../transport/scopes';
+import { resetRunMode, setRunMode } from '../../../../test/runMode';
 
 function row(over: Partial<ThreadMCPServer> = {}): ThreadMCPServer {
   return new ThreadMCPServer({
@@ -307,4 +312,135 @@ it('waits for an empty-draft delete, then toggles on the placeholder it leaves r
 
   await waitFor(() => expect(workspaceToggle).toHaveBeenCalledWith('claude', '/repo', 'srv', true));
   expect(threadToggle).not.toHaveBeenCalled();
+});
+
+describe('<McpServersTrigger> remote MCP OAuth behavior', () => {
+  afterEach(() => {
+    resetStagedBackends();
+    resetRunMode();
+    vi.restoreAllMocks();
+  });
+
+  it('completes cached-grant sign-in (no authUrl) from a remote client', async () => {
+    setRunMode('client');
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    setBindingMock('ListThreadMcpServers', async () => [
+      row({
+        provider: 'claude',
+        name: 'atlassian',
+        status: 'needs-auth',
+        authStatus: 'oAuth',
+        source: 'session',
+      }),
+    ]);
+    const auth = setBindingMock('TriggerMcpAuth', async () => ({
+      authUrl: '',
+      provider: 'claude',
+      requiresUserAction: false,
+    }));
+    const openURL = setBindingMock('OpenExternalURL', async () => {});
+    const pane = await buildPane(makeThread({ provider: 'claude' }));
+
+    const { getByTestId, findByRole } = render(McpServersTrigger, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-mcp-trigger'));
+    await fireEvent.click(await findByRole('button', { name: 'Sign in to atlassian' }));
+
+    await waitFor(() => expect(auth).toHaveBeenCalledWith('thread-1', 'atlassian'));
+    await waitFor(() =>
+      expect(getToasts().some((toast) => toast.message.includes('Sign-in already complete for atlassian'))).toBe(true),
+    );
+    expect(windowOpen).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('refuses interactive OAuth URL redirect from a remote client instead of opening a broken localhost redirect', async () => {
+    setRunMode('client');
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    setBindingMock('ListThreadMcpServers', async () => [
+      row({
+        provider: 'claude',
+        name: 'atlassian',
+        status: 'needs-auth',
+        authStatus: 'oAuth',
+        source: 'session',
+      }),
+    ]);
+    const auth = setBindingMock('TriggerMcpAuth', async () => ({
+      authUrl: 'https://example.test/oauth',
+      provider: 'claude',
+      requiresUserAction: true,
+    }));
+    const openURL = setBindingMock('OpenExternalURL', async () => {});
+    const pane = await buildPane(makeThread({ provider: 'claude' }));
+
+    const { getByTestId, findByRole } = render(McpServersTrigger, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-mcp-trigger'));
+    await fireEvent.click(await findByRole('button', { name: 'Sign in to atlassian' }));
+
+    await waitFor(() => expect(auth).toHaveBeenCalledWith('thread-1', 'atlassian'));
+    await waitFor(() =>
+      expect(getToasts().some((toast) => toast.message.includes('Sign in to atlassian from the computer running this workspace'))).toBe(true),
+    );
+    expect(windowOpen).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('uses the initiating backend when the pane switches to a home thread while TriggerMcpAuth is pending', async () => {
+    setRunMode('local');
+    stageBackend({ id: 'laptop' });
+    setCarriedSessionScopes('laptop', ['settings:write']);
+    noteThread('thread-remote', 'laptop');
+    noteThread('thread-home', HOME_BACKEND);
+
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    const list = setBindingMock('ListThreadMcpServers', async () => [
+      row({
+        provider: 'claude',
+        name: 'atlassian',
+        status: 'needs-auth',
+        authStatus: 'oAuth',
+        source: 'session',
+      }),
+    ]);
+    let resolveAuth!: (res: { authUrl: string; provider: string; requiresUserAction: boolean }) => void;
+    const auth = setBindingMock(
+      'TriggerMcpAuth',
+      async () =>
+        new Promise<{ authUrl: string; provider: string; requiresUserAction: boolean }>((resolve) => {
+          resolveAuth = resolve;
+        }),
+    );
+    const openURL = setBindingMock('OpenExternalURL', async () => {});
+
+    const pane = await buildPane(
+      makeThread({ id: 'thread-remote', provider: 'claude', workspacePath: '/remote-repo' }),
+    );
+    const { getByTestId, findByRole } = render(McpServersTrigger, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-mcp-trigger'));
+    await fireEvent.click(await findByRole('button', { name: 'Sign in to atlassian' }));
+
+    await waitFor(() => expect(auth).toHaveBeenCalledWith('thread-remote', 'atlassian'));
+
+    // Switch the pane to a home-backend thread before TriggerMcpAuth resolves.
+    pane.replaceThread(makeThread({ id: 'thread-home', provider: 'claude', workspacePath: '/home-repo' }));
+    await waitFor(() =>
+      expect(list.mock.calls.some((call) => call[0] === 'thread-home')).toBe(true),
+    );
+
+    resolveAuth({
+      authUrl: 'https://example.test/oauth',
+      provider: 'claude',
+      requiresUserAction: true,
+    });
+
+    await waitFor(() =>
+      expect(
+        getToasts().some((toast) =>
+          toast.message.includes('Sign in to atlassian from the computer running this workspace'),
+        ),
+      ).toBe(true),
+    );
+    expect(openURL).not.toHaveBeenCalled();
+    expect(windowOpen).not.toHaveBeenCalled();
+  });
 });

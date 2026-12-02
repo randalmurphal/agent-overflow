@@ -113,7 +113,7 @@ describe('sanitizeEmbeddedHtmlToken', () => {
 			expect(block(`<p><a href="${authored}">x</a><img src="${authored}"></p>`)).toBe(
 				`<p><a href="${canonical}">x</a><img src="${canonical}"></p>`
 			);
-			const nodes = htmlRegionNodes(parseHtmlRegion([`<a href="${authored}">`, { type: 'paragraph' }, '</a>'], true), ['http://', 'https://']);
+			const nodes = htmlRegionNodes(parseHtmlRegion([`<a href="${authored}">`, { type: 'paragraph' }, '</a>'], (token) => token.raw), ['http://', 'https://']);
 			expect(nodes).toMatchObject([{ kind: 'element', tag: 'a', attrs: { href: canonical } }]);
 		}
 	});
@@ -126,8 +126,8 @@ describe('sanitizeEmbeddedHtmlToken', () => {
 			['javascript:alert(1)', false],
 			['https://example.invalid/x', true]
 		] as const) {
-			// `true` keeps authored attributes, so only this check stands.
-			const nodes = htmlRegionNodes(parseHtmlRegion([`<a href="${href}" title="t">`, island, '</a>'], true), ['*']);
+			// A passthrough callback keeps authored attributes, so only this check stands.
+			const nodes = htmlRegionNodes(parseHtmlRegion([`<a href="${href}" title="t">`, island, '</a>'], (token) => token.raw), ['*']);
 			expect(nodes).toEqual([
 				{ kind: 'element', tag: 'a', attrs: kept ? { href, title: 't' } : { title: 't' }, children: [{ kind: 'island', index: 0 }] }
 			]);
@@ -137,7 +137,7 @@ describe('sanitizeEmbeddedHtmlToken', () => {
 	it('renders an element named after an Object.prototype member as its children', () => {
 		for (const tag of ['constructor', 'tostring', 'valueof', 'hasownproperty', '__proto__']) {
 			expect(block(`<${tag}>in <b>bold</b></${tag}>`)).toBe('in <b>bold</b>');
-			const nodes = htmlRegionNodes(parseHtmlRegion([`<${tag}>`, { type: 'paragraph' }, `</${tag}>`], true), ['*']);
+			const nodes = htmlRegionNodes(parseHtmlRegion([`<${tag}>`, { type: 'paragraph' }, `</${tag}>`], (token) => token.raw), ['*']);
 			expect(nodes).toEqual([{ kind: 'island', index: 0 }]);
 		}
 	});

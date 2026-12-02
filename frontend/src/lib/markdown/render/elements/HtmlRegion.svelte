@@ -20,7 +20,7 @@
 	const nodes = $derived.by(() => {
 		const renderHtml = streamdown.renderHtml;
 		const at = reading;
-		return renderHtml
+		return typeof renderHtml === 'function'
 			? renderUnder(at, () => htmlRegionNodes(parseHtmlRegion(token.parts, renderHtml, at), streamdown.allowedLinkPrefixes ?? []))
 			: [];
 	});

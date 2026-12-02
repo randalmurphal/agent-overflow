@@ -25,6 +25,8 @@ import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
 import type { ThreadPaneIngest } from './threadPaneRoles';
 import { itemEventQueued, itemEventsSettled, resetItemEventSettlement } from './itemEventSettlement';
 import { flushPendingHighlightLive } from './eventsHighlight';
+import { errString } from '../utils/errors';
+import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 
 // The registry hands out whole ThreadPanes; this module narrows them to
 // the ingest surface at the one acquisition point, so a new pane member
@@ -242,7 +244,11 @@ function notifyItemUpserts(items: Item[]): void {
   const subscribers = [...itemUpsertSubscribers];
   for (const item of items) {
     for (const handler of subscribers) {
-      handler(item);
+      try {
+        handler(item);
+      } catch (error) {
+        reportFrontendDiagnostic('Item upsert subscriber failed', errString(error));
+      }
     }
   }
 }
@@ -307,18 +313,23 @@ function applyItemUpserts(upserts: Item[]): void {
     const threadItems = itemsByThread.get(threadId);
     if (!threadItems) continue;
     activeThreadIds.add(threadId);
-    const previousItemsById = new Map(
-      threadItems.map((item) => [item.id, pane.getItemById(item.id)] as const),
-    );
-    const applied = pane.applyProviderItemUpserts(threadItems);
-    if (applied) {
-      changedThreadIds.add(threadId);
-      for (const item of applied.changedItems) {
-        const previous = previousItemsById.get(item.id);
-        if (providerUpsertAdvancesLiveContent(previous, item)) {
-          pane.markLiveContentAdvanced(item);
+    try {
+      const previousItemsById = new Map(
+        threadItems.map((item) => [item.id, pane.getItemById(item.id)] as const),
+      );
+      const applied = pane.applyProviderItemUpserts(threadItems);
+      if (applied) {
+        changedThreadIds.add(threadId);
+        for (const item of applied.changedItems) {
+          const previous = previousItemsById.get(item.id);
+          if (providerUpsertAdvancesLiveContent(previous, item)) {
+            pane.markLiveContentAdvanced(item);
+          }
         }
       }
+    } catch (error) {
+      changedThreadIds.add(threadId);
+      reportFrontendDiagnostic('Item upsert pane update failed', errString(error));
     }
   }
   for (const [threadId, items] of itemsByThread) applyTimelineMutation(threadId, { kind: 'upsert', items });
@@ -390,7 +401,12 @@ function applyItemRemoval(threadId: string, itemId: string): void {
   let removed = false;
   for (const pane of ingestPanes()) {
     if (pane.threadId !== threadId) continue;
-    if (pane.removeItemById(itemId, threadId)) removed = true;
+    try {
+      if (pane.removeItemById(itemId, threadId)) removed = true;
+    } catch (error) {
+      removed = true;
+      reportFrontendDiagnostic('Item removal pane update failed', errString(error));
+    }
   }
   confirmFlushedByUserItemId(threadId, itemId);
   if (removed) threadItemCache.evict(threadId);
@@ -404,7 +420,11 @@ function applyItemDelta(evt: ItemDeltaEvent): void {
 
   for (const pane of ingestPanes()) {
     if (pane.threadId !== evt.threadId) continue;
-    pane.applyItemDelta(evt);
+    try {
+      pane.applyItemDelta(evt);
+    } catch (error) {
+      reportFrontendDiagnostic('Item delta pane update failed', errString(error));
+    }
   }
 }
 
@@ -535,8 +555,12 @@ function applyCoalescedDelta(delta: CoalescedDelta): void {
 function applyItemRowEvent(evt: ItemRowEvent): void {
   for (const pane of ingestPanes()) {
     if (pane.threadId !== evt.threadId) continue;
-    if (evt.action === 'meta') pane.applyItemMeta(evt);
-    else pane.applyItemPatch(evt);
+    try {
+      if (evt.action === 'meta') pane.applyItemMeta(evt);
+      else pane.applyItemPatch(evt);
+    } catch (error) {
+      reportFrontendDiagnostic('Item row pane update failed', errString(error));
+    }
   }
   applyTimelineMutation(evt.threadId, evt.action === 'meta'
     ? { kind: 'meta', event: evt }
@@ -600,17 +624,25 @@ export function flushItemEventQueue(): void {
 
   const flushPendingUpserts = () => {
     if (pendingUpserts.length === 0) return;
-    applyItemUpserts(pendingUpserts);
-    notifiedUpserts.push(...pendingUpserts);
-    pendingUpserts.length = 0;
+    const batch = pendingUpserts.splice(0);
     pendingUpsertItemKeys.clear();
+    try {
+      applyItemUpserts(batch);
+    } catch (error) {
+      reportFrontendDiagnostic('Item upsert batch failed', errString(error));
+    }
+    notifiedUpserts.push(...batch);
     if (deferredRowEvents.length === 0) return;
     const deferred = deferredRowEvents.splice(0);
     deferredRowItemKeys.clear();
     deferredDeltaTails.clear();
     for (const evt of deferred) {
-      if (evt.action === 'delta') applyCoalescedDelta(evt);
-      else applyItemRowEvent(evt);
+      try {
+        if (evt.action === 'delta') applyCoalescedDelta(evt);
+        else applyItemRowEvent(evt);
+      } catch (error) {
+        reportFrontendDiagnostic('Deferred item event failed', errString(error));
+      }
     }
   };
 
@@ -652,10 +684,17 @@ export function flushItemEventQueue(): void {
 
   const flushPendingDeltas = () => {
     if (pendingDeltas.size === 0) return;
-    for (const lanes of pendingDeltas.values()) {
-      for (const delta of lanes) applyCoalescedDelta(delta);
-    }
+    const queued = [...pendingDeltas.values()];
     pendingDeltas.clear();
+    for (const lanes of queued) {
+      for (const delta of lanes) {
+        try {
+          applyCoalescedDelta(delta);
+        } catch (error) {
+          reportFrontendDiagnostic('Item delta batch failed', errString(error));
+        }
+      }
+    }
   };
 
   // Apply order is preserved PER ITEM, not globally. Items are independent
@@ -670,44 +709,48 @@ export function flushItemEventQueue(): void {
   // order the row first arrived, which reorders only across rows.
   try {
     for (const entry of events) {
-      if (!survivesCut(entry)) continue;
-      const { evt, rowKey: itemKey } = entry;
-      if (evt.action === 'upsert') {
-        // A queued delta for this row must land before the upsert
-        // replaces the row's summary wholesale, and so must an event
-        // already waiting behind this row's pending upsert.
-        if (pendingDeltas.has(itemKey)) flushPendingDeltas();
-        if (deferredRowItemKeys.has(itemKey)) flushPendingUpserts();
-        pendingUpserts.push(evt.item);
-        pendingUpsertItemKeys.add(itemKey);
-        continue;
-      }
-      if (evt.action === 'meta' || evt.action === 'patch') {
-        // Meta is a re-validated blob (e.g. the live path-link allowlist
-        // for an in-flight assistant_text row) and must land against text
-        // the user has already seen, so the row's pending deltas apply
-        // first. Both need the row to exist, so behind a pending upsert of
-        // the row they wait for that batch.
-        if (pendingDeltas.has(itemKey)) flushPendingDeltas();
-        if (pendingUpsertItemKeys.has(itemKey)) deferRowEvent(evt, itemKey);
-        else applyItemRowEvent(evt);
-        continue;
-      }
-      if (evt.action === 'remove') {
-        // The row is gone from the store. Anything this flush still holds
-        // for it describes a row that no longer exists, so both buffers
-        // drain first and the removal is applied last.
-        if (pendingDeltas.has(itemKey)) flushPendingDeltas();
-        if (pendingUpsertItemKeys.has(itemKey)) flushPendingUpserts();
-        applyItemRemoval(evt.threadId, evt.itemId);
-        continue;
-      }
-      if (evt.action !== 'delta') continue;
+      try {
+        if (!survivesCut(entry)) continue;
+        const { evt, rowKey: itemKey } = entry;
+        if (evt.action === 'upsert') {
+          // A queued delta for this row must land before the upsert
+          // replaces the row's summary wholesale, and so must an event
+          // already waiting behind this row's pending upsert.
+          if (pendingDeltas.has(itemKey)) flushPendingDeltas();
+          if (deferredRowItemKeys.has(itemKey)) flushPendingUpserts();
+          pendingUpserts.push(evt.item);
+          pendingUpsertItemKeys.add(itemKey);
+          continue;
+        }
+        if (evt.action === 'meta' || evt.action === 'patch') {
+          // Meta is a re-validated blob (e.g. the live path-link allowlist
+          // for an in-flight assistant_text row) and must land against text
+          // the user has already seen, so the row's pending deltas apply
+          // first. Both need the row to exist, so behind a pending upsert of
+          // the row they wait for that batch.
+          if (pendingDeltas.has(itemKey)) flushPendingDeltas();
+          if (pendingUpsertItemKeys.has(itemKey)) deferRowEvent(evt, itemKey);
+          else applyItemRowEvent(evt);
+          continue;
+        }
+        if (evt.action === 'remove') {
+          // The row is gone from the store. Anything this flush still holds
+          // for it describes a row that no longer exists, so both buffers
+          // drain first and the removal is applied last.
+          if (pendingDeltas.has(itemKey)) flushPendingDeltas();
+          if (pendingUpsertItemKeys.has(itemKey)) flushPendingUpserts();
+          applyItemRemoval(evt.threadId, evt.itemId);
+          continue;
+        }
+        if (evt.action !== 'delta') continue;
 
-      // A pending upsert for this row carries the full summary; the
-      // delta extends it, so it waits for that batch.
-      if (pendingUpsertItemKeys.has(itemKey)) deferDelta(evt, itemKey);
-      else queueDelta(evt, itemKey);
+        // A pending upsert for this row carries the full summary; the
+        // delta extends it, so it waits for that batch.
+        if (pendingUpsertItemKeys.has(itemKey)) deferDelta(evt, itemKey);
+        else queueDelta(evt, itemKey);
+      } catch (error) {
+        reportFrontendDiagnostic('Item event flush step failed', errString(error));
+      }
     }
 
     // Tail order is safe: no item can be pending in BOTH buffers here.
