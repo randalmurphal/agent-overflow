@@ -365,7 +365,11 @@ func (h *Harness) HarnessReplayBundle(name string, opts harness.ReplayOptions) (
 	}); err != nil {
 		return harness.ReplayStatus{}, err
 	}
-	identity, err := database.RestoreFrom(filepath.Join(dir, "db.snapshot"))
+	restore := database.RestoreFrom
+	if h.restoreSnapshot != nil {
+		restore = h.restoreSnapshot
+	}
+	identity, err := restore(filepath.Join(dir, "db.snapshot"))
 	if identity.ReplicaGeneration != "" || identity.BackendID != "" {
 		// Re-publish immediately: the bootstrap manifest and every sync
 		// response serve from this cache, and a client that keeps seeing the
