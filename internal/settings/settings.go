@@ -499,15 +499,6 @@ type Settings struct {
 	// the cadence.
 	BackgroundGitFetch bool `json:"backgroundGitFetch"`
 
-	// GitLabSelfHostedHosts is the user's allowlist of self-hosted
-	// GitLab hostnames (bare hosts, e.g. "gitlab.mycompany.com").
-	// Origin URLs whose host matches an entry classify as the "gitlab"
-	// forge, enabling the Create MR dialog, MR labels, and the
-	// `glab` CLI integration. `gitlab.com` does not need to be listed;
-	// it is recognised by literal hostname match. Entries are stored
-	// lowercase, deduped, and stripped of scheme/path on write.
-	GitLabSelfHostedHosts []string `json:"gitlabSelfHostedHosts,omitempty"`
-
 	// ProjectSortMode controls sidebar project ordering. One of
 	// {"lastActivity", "createdAt", "manual"}. Persisted here rather
 	// than in the webview's localStorage because localStorage is
@@ -1391,6 +1382,8 @@ func retiredSettingsFieldNames() map[string]struct{} {
 		// republishing them.
 		"notifyMuteWhenFocused":       {},
 		"notifyMuteWhenThreadVisible": {},
+		// Replaced by automatic CLI-config host discovery (gh/glab).
+		"gitlabSelfHostedHosts": {},
 	}
 }
 
@@ -1549,7 +1542,6 @@ func applyPatch(base Settings, patch map[string]any) (Settings, error) {
 func copyDefaults() Settings {
 	d := DefaultSettings
 	d.RecentWorkspaces = nil
-	d.GitLabSelfHostedHosts = nil
 	// The seeds are cloned so an edit made in place never reaches them.
 	d.AgentProfiles = slices.Clone(DefaultSettings.AgentProfiles)
 	d.AgentNotes = slices.Clone(DefaultSettings.AgentNotes)

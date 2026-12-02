@@ -163,12 +163,12 @@ describe('<SettingsView> tabs', () => {
     expect(await findByLabelText('OTLP endpoint')).toBeInTheDocument();
   });
 
-  it('renders the Git page with the sync toggle and the GitLab host editor', async () => {
+  it('renders the Git page with the sync toggle and worktree settings', async () => {
     const { getByRole, findByTestId } = render(SettingsView, { onClose: vi.fn() });
     await fireEvent.click(getByRole('tab', { name: 'Git' }));
 
     expect(await findByTestId('settings-git-sync')).toBeInTheDocument();
-    expect(await findByTestId('settings-gitlab-hosts')).toBeInTheDocument();
+    expect(await findByTestId('settings-git-worktrees')).toBeInTheDocument();
   });
 
   it('renders the Storage page with retention above the archive list', async () => {

@@ -19,13 +19,23 @@ type authTransport struct{ base http.RoundTripper }
 
 type clientKeyCtx struct{}
 
+type clientBaseConfig struct {
+	apiHost     string
+	apiProtocol string
+	network     HostNetwork
+}
+
 func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c, _ := req.Context().Value(clientKeyCtx{}).(*Client)
-	if c == nil || !c.authorizes(req.URL) {
+	if c == nil {
+		return t.base.RoundTrip(req)
+	}
+	c.credMu.RLock()
+	if !c.authorizesLocked(req.URL) {
+		c.credMu.RUnlock()
 		return t.base.RoundTrip(req)
 	}
 	hop := req.Clone(req.Context())
-	c.credMu.RLock()
 	c.token.authorize(hop)
 	fp := c.fp
 	c.credMu.RUnlock()
@@ -39,18 +49,31 @@ func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(hop)
 }
 
-// authorizes reports whether u is one of the forge's own hosts, the only
-// ones that receive the token: the API bases and the forge host itself
-// (an attachment URL).
+// authorizes reports whether u is one of the forge's own hosts on the
+// expected scheme, the only targets that receive the token: the API bases and
+// the forge web host itself (an attachment URL). Scheme matching prevents an
+// HTTPS-to-HTTP redirect downgrade on the same host from carrying credentials.
 func (c *Client) authorizes(u *url.URL) bool {
 	c.credMu.RLock()
 	defer c.credMu.RUnlock()
+	return c.authorizesLocked(u)
+}
+
+func (c *Client) authorizesLocked(u *url.URL) bool {
 	if c.svc.isolated != nil {
-		return strings.EqualFold(u.Host, c.svc.isolated.Host)
+		return strings.EqualFold(u.Scheme, c.svc.isolated.Scheme) && strings.EqualFold(u.Host, c.svc.isolated.Host)
 	}
-	return (c.rest != nil && strings.EqualFold(u.Host, c.rest.Host)) ||
-		(c.graphQL != nil && strings.EqualFold(u.Host, c.graphQL.Host)) ||
-		strings.EqualFold(u.Host, c.host)
+	if c.rest != nil && strings.EqualFold(u.Scheme, c.rest.Scheme) && strings.EqualFold(u.Host, c.rest.Host) {
+		return true
+	}
+	if c.graphQL != nil && strings.EqualFold(u.Scheme, c.graphQL.Scheme) && strings.EqualFold(u.Host, c.graphQL.Host) {
+		return true
+	}
+	webScheme := "https"
+	if c.rest != nil && c.rest.Scheme != "" {
+		webScheme = c.rest.Scheme
+	}
+	return strings.EqualFold(u.Scheme, webScheme) && strings.EqualFold(u.Host, c.host)
 }
 
 // credential makes sure the client holds a current token: read at first
@@ -161,20 +184,39 @@ func (c *Client) readToken(ctx, life context.Context, now time.Time) error {
 		return err
 	}
 	fp := fingerprint(secret)
+	nextCfg := clientBaseConfig{
+		apiHost:     info.APIHost,
+		apiProtocol: info.APIProtocol,
+		network:     info.Network,
+	}
+	c.credMu.RLock()
+	needBase := c.rest == nil || c.baseCfg != nextCfg
+	c.credMu.RUnlock()
+	var (
+		rest, gql  *url.URL
+		httpClient *http.Client
+	)
+	if needBase {
+		rest, gql, err = c.svc.resolveBase(c.forge, c.host, info)
+		if err != nil {
+			c.credMu.Lock()
+			c.failErr, c.failUntil = err, now.Add(tokenFailureTTL)
+			c.credMu.Unlock()
+			return err
+		}
+		httpClient, err = c.svc.hostClient(c.host, info.Network)
+		if err != nil {
+			c.credMu.Lock()
+			c.failErr, c.failUntil = err, now.Add(tokenFailureTTL)
+			c.credMu.Unlock()
+			return err
+		}
+	}
 	c.credMu.Lock()
 	defer c.credMu.Unlock()
-	if c.rest == nil {
-		rest, gql, err := c.svc.resolveBase(c.forge, c.host, info)
-		if err != nil {
-			c.failErr, c.failUntil = err, now.Add(tokenFailureTTL)
-			return err
-		}
-		client, err := c.svc.hostClient(c.host, info.Network)
-		if err != nil {
-			c.failErr, c.failUntil = err, now.Add(tokenFailureTTL)
-			return err
-		}
-		c.rest, c.graphQL, c.http = rest, gql, client
+	if needBase {
+		c.rest, c.graphQL, c.http, c.baseCfg = rest, gql, httpClient, nextCfg
+		c.svc.etags.dropHost(c.host, "")
 	}
 	c.failErr = nil
 	c.readAt = now

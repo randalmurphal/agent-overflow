@@ -82,7 +82,7 @@ type githubFactOwnerRaw struct {
 }
 
 func (f *githubForge) resolveFacts(ctx context.Context, pr PRReference, keys []forgeFactKey, fresh bool) []ForgeFact {
-	client, err := f.core.githubAPI(pr.Host)
+	client, err := f.readClient(ctx, pr.Host)
 	if err != nil {
 		out := make([]ForgeFact, len(keys))
 		for i, k := range keys {

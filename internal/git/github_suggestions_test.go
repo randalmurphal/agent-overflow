@@ -136,7 +136,9 @@ func lastOp(calls *forgeAPICalls, op string) *forgeAPICall {
 func TestGitHubApplySuggestionCommitsAndResolves(t *testing.T) {
 	t.Parallel()
 	core, calls := newGitHubApplyCore(t, githubApplyRig{})
-	if err := core.ApplyPRSuggestion(t.Context(), githubTestRef(5), applyReq()); err != nil {
+	ref := githubTestRef(5)
+	ref.Host = "github.com"
+	if err := core.ApplyPRSuggestion(t.Context(), ref, applyReq()); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(calls.ops(), ","); got != "SuggestionTarget,SuggestionFile,GET "+githubTestBlobPath+gitBlobID([]byte("one\ntwo\nthree\nfour\n"))+",SuggestionCommit,SetThreadResolved" {

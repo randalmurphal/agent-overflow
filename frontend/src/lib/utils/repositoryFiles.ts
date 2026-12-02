@@ -137,13 +137,26 @@ export function repositoryFileOf(href: string, site: RepositorySite, revision: (
     const path = decodeOnce(url.pathname);
     if (path === null) return null;
     const host = url.host.toLowerCase();
-    if (host === RAW_GITHUB_HOST && site.github && site.host === 'github.com') {
+    const isGitHubRawHost =
+      site.github &&
+      (site.host === 'github.com'
+        ? host === RAW_GITHUB_HOST
+        : !site.host.startsWith('[') && host === `raw.${site.host}`);
+    if (isGitHubRawHost) {
       const prefix = `/${site.project}/`;
       if (path.length <= prefix.length || path.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return null;
       const rest = path.slice(prefix.length);
       return atRef(rest.startsWith('refs/heads/') ? rest.slice(11) : rest, site, revision);
     }
-    return host === site.host ? projectPath(path, site, revision) : null;
+    if (host !== site.host) return null;
+    if (site.github && site.host !== 'github.com' && path.startsWith('/raw/')) {
+      const prefix = `/raw/${site.project}/`;
+      if (path.length > prefix.length && path.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase()) {
+        const rest = path.slice(prefix.length);
+        return atRef(rest.startsWith('refs/heads/') ? rest.slice(11) : rest, site, revision);
+      }
+    }
+    return projectPath(path, site, revision);
   }
   const cut = written.search(/[?#]/);
   const path = decodeOnce(cut === -1 ? written : written.slice(0, cut));

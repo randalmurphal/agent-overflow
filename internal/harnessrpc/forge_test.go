@@ -15,8 +15,10 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
+	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/forgefake"
+	"agent-overflow/internal/testutil"
 )
 
 // HarnessMergedPRPoll reports the host's last completed pass in Unix
@@ -377,5 +379,48 @@ func TestForgeAPIOfflineDropsKeepAliveConnections(t *testing.T) {
 	// Back online with the fixture cleared: a reply, the forge's 404.
 	if status, err := get(); err != nil || status != 404 {
 		t.Fatalf("GET after HarnessReset = %d, %v", status, err)
+	}
+}
+
+func TestHarnessForgeSeedHostsAdditiveAndClearedOnReset(t *testing.T) {
+	t.Parallel()
+	h, host := newHarnessTestHost(t)
+	core := gitops.NewCore(gitops.WithIsolatedForgeCLIs("/nonexistent", nil))
+	host.onAddForgeHosts = core.AddIsolatedForgeHosts
+	host.onSetForgeHosts = core.SetIsolatedForgeHosts
+
+	initCheckout := func(origin string) string {
+		dir := t.TempDir()
+		testutil.RunGit(t, dir, "init", "-q")
+		testutil.RunGit(t, dir, "remote", "add", "origin", origin)
+		return dir
+	}
+	ghDir := initCheckout("https://ghes.corp/corp/a.git")
+	glDir := initCheckout("https://gitlab.corp/team/b.git")
+
+	if got := core.DetectForge(ghDir); got != "" {
+		t.Fatalf("before seed gh DetectForge = %q, want empty", got)
+	}
+	if _, err := h.HarnessForgeSeed(json.RawMessage(`{"hosts":{"ghes.corp":"github"},"repos":[{"forge":"github","host":"ghes.corp","project":"corp/a"}]}`)); err != nil {
+		t.Fatalf("first seed: %v", err)
+	}
+	// A hosts-only seed (no repos) is additive and keeps previously seeded hosts.
+	if _, err := h.HarnessForgeSeed(json.RawMessage(`{"hosts":{"gitlab.corp":"gitlab"}}`)); err != nil {
+		t.Fatalf("hosts-only second seed: %v", err)
+	}
+	if got := core.DetectForge(ghDir); got != "github" {
+		t.Fatalf("gh DetectForge after additive seeds = %q, want github", got)
+	}
+	if got := core.DetectForge(glDir); got != "gitlab" {
+		t.Fatalf("gl DetectForge after hosts-only seed = %q, want gitlab", got)
+	}
+	if err := h.HarnessReset(); err != nil {
+		t.Fatalf("HarnessReset: %v", err)
+	}
+	if got := core.DetectForge(ghDir); got != "" {
+		t.Fatalf("gh DetectForge after HarnessReset = %q, want empty", got)
+	}
+	if got := core.DetectForge(glDir); got != "" {
+		t.Fatalf("gl DetectForge after HarnessReset = %q, want empty", got)
 	}
 }

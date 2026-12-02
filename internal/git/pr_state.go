@@ -99,7 +99,7 @@ var githubPRStatesQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, `query PRSt
 }`)
 
 func (f *githubForge) ReadPRStates(ctx context.Context, repo RepoReference, prs []TrackedPR) (map[int]PRState, error) {
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return nil, err
 	}

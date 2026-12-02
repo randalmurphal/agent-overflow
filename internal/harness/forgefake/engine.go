@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/control"
+	"agent-overflow/internal/repoidentity"
 )
 
 // maxInvocations bounds the recorded log. A soak run polls PR state for
@@ -522,13 +523,13 @@ func (e *Engine) repoForCheckout(forge, cwd string) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not read the origin remote of %s: %w", cwd, err)
 	}
-	host, project, ok := parseRemote(remote)
-	if !ok {
-		return nil, fmt.Errorf("origin remote %q of %s is not a forge URL", remote, cwd)
+	orig, ok := repoidentity.ParseOrigin(remote)
+	if !ok || !strings.Contains(orig.Path, "/") {
+		return nil, fmt.Errorf("origin remote of %s is not a forge URL", cwd)
 	}
-	r := e.repo(forge, project)
-	if r == nil || !strings.EqualFold(r.Host, host) {
-		return nil, fmt.Errorf("no seeded %s repository matches the origin remote %q of %s", forge, remote, cwd)
+	r := e.repoOn(forge, orig.Host, orig.Path)
+	if r == nil {
+		return nil, fmt.Errorf("no seeded %s repository matches %s/%s for %s", forge, orig.Host, orig.Path, cwd)
 	}
 	return r, nil
 }
@@ -540,28 +541,4 @@ func gitOrigin(cwd string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-// parseRemote splits an https, ssh:// or scp-style remote into host and
-// project path.
-func parseRemote(remote string) (host, project string, ok bool) {
-	rest := remote
-	switch {
-	case strings.Contains(rest, "://"):
-		_, rest, _ = strings.Cut(rest, "://")
-		if at := strings.Index(rest, "@"); at >= 0 && at < strings.Index(rest+"/", "/") {
-			rest = rest[at+1:]
-		}
-		host, rest, ok = strings.Cut(rest, "/")
-		if h, _, hasPort := strings.Cut(host, ":"); hasPort {
-			host = h
-		}
-	default:
-		if at := strings.Index(rest, "@"); at >= 0 {
-			rest = rest[at+1:]
-		}
-		host, rest, ok = strings.Cut(rest, ":")
-	}
-	project = strings.TrimSuffix(strings.Trim(rest, "/"), ".git")
-	return host, project, ok && host != "" && strings.Contains(project, "/")
 }

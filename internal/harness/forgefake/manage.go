@@ -99,6 +99,10 @@ var gitlabLacks = []string{lacksIntrospection}
 // its repositories names another (Repo.ServerVersion).
 const gitlabDefaultVersion = "19.6.0-ee"
 
+// githubDefaultVersion is the GHES release a custom GitHub host answers on
+// GET meta unless one of its repositories names another (Repo.ServerVersion).
+const githubDefaultVersion = "3.23.0"
+
 // gitlabReviewerStateSince is the release whose draft notes API first
 // documents bulk_publish's reviewer_state (docs.gitlab.com/19.3; absent
 // from 19.2).
@@ -135,6 +139,17 @@ func (e *Engine) gitlabHostVersion(host string) string {
 	return gitlabDefaultVersion
 }
 
+// githubHostVersion is the GHES release host answers on GET meta: the first of
+// its GitHub repositories (by key) that names one, else githubDefaultVersion.
+func (e *Engine) githubHostVersion(host string) string {
+	for _, key := range sortedKeys(e.repos) {
+		if r := e.repos[key]; r.Forge == "github" && strings.EqualFold(r.Host, host) && r.ServerVersion != "" {
+			return r.ServerVersion
+		}
+	}
+	return githubDefaultVersion
+}
+
 // gitlabAtLeast reports whether host runs release (major, minor) or
 // later. A seeded version is validated, so it parses.
 func (e *Engine) gitlabAtLeast(host string, release [2]int) bool {
@@ -163,8 +178,8 @@ func (r *Repo) normalizeManage(ids *idSource) error {
 	if r.Forge != "github" && (len(r.Teams) > 0 || r.TeamsRefused || r.Organization) {
 		return errors.New("teams, teamsRefused and organization are a GitHub organization's")
 	}
-	if r.Forge != "gitlab" && (len(r.ServerLacks) > 0 || r.ServerVersion != "") {
-		return errors.New("serverLacks and serverVersion are a GitLab server's")
+	if r.Forge != "gitlab" && len(r.ServerLacks) > 0 {
+		return errors.New("serverLacks is a GitLab server's")
 	}
 	if r.ServerVersion != "" {
 		if _, err := parseGitLabRelease(r.ServerVersion); err != nil {

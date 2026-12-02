@@ -17,7 +17,6 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     recentWorkspaces: [...SETTINGS_DEFAULTS.recentWorkspaces],
     network: { ...SETTINGS_DEFAULTS.network },
     retention: { ...SETTINGS_DEFAULTS.retention },
-    gitlabSelfHostedHosts: [...SETTINGS_DEFAULTS.gitlabSelfHostedHosts],
     claudeHiddenModels: [...SETTINGS_DEFAULTS.claudeHiddenModels],
     codexHiddenModels: [...SETTINGS_DEFAULTS.codexHiddenModels],
     agyHiddenModels: [...SETTINGS_DEFAULTS.agyHiddenModels],

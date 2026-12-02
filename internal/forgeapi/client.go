@@ -97,7 +97,8 @@ type Client struct {
 	graphQL   *url.URL
 	// http is the host's HTTP client (Service.hostClient), resolved with
 	// the bases; nil until then.
-	http *http.Client
+	http    *http.Client
+	baseCfg clientBaseConfig
 	// expiryLookup is SourceInfo.ExpiryLookup of the current token.
 	expiryLookup bool
 

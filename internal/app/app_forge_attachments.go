@@ -150,7 +150,7 @@ func (a *App) resolveForgeAttachment(ctx context.Context, pr gitops.PRReference,
 		return forgeattach.Entry{}, err
 	}
 	cache := a.forgeAttachments()
-	key := forgeattach.CacheKey(pr.Forge, pr.Project(), pr.Number, href)
+	key := forgeattach.CacheKey(pr.Forge, pr.Host, pr.Project(), pr.Number, href)
 	if entry, ok := cache.Lookup(key); ok {
 		return entry, nil
 	}

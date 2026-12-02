@@ -47,7 +47,7 @@ func TestGitHubCIActionsUnavailableForSomeRuns(t *testing.T) {
 	if pipeline.Actions.Artifacts != CIActionAllowed {
 		t.Fatalf("the run whose artifacts were read offers no download: %+v", pipeline.Actions)
 	}
-	if want := "Some artifact downloads are not shown: this login cannot read the Actions artifacts of o/r on forge.example."; pipeline.ActionsUnavailable != want {
+	if want := "Some artifact downloads are not shown: this login cannot read the Actions artifacts of o/r on " + testGitHubHost + "."; pipeline.ActionsUnavailable != want {
 		t.Fatalf("ActionsUnavailable = %q, want %q", pipeline.ActionsUnavailable, want)
 	}
 }
@@ -85,7 +85,7 @@ func TestGitHubCIActionsUnavailableKeepsTheJobs(t *testing.T) {
 	if unit == nil || unit.Actions.Retry != CIActionAllowed || pipeline.Actions != (CIPipelineActions{RetryFailed: CIActionAllowed}) {
 		t.Fatalf("the read without artifacts = %+v / %+v", unit, pipeline.Actions)
 	}
-	if want := "Artifact downloads are not shown: this login cannot read the Actions artifacts of o/r on forge.example."; pipeline.ActionsUnavailable != want {
+	if want := "Artifact downloads are not shown: this login cannot read the Actions artifacts of o/r on " + testGitHubHost + "."; pipeline.ActionsUnavailable != want {
 		t.Fatalf("ActionsUnavailable = %q, want %q", pipeline.ActionsUnavailable, want)
 	}
 	if _, err := core.ListPRCIJobs(t.Context(), githubTestRef(5), &pipeline, nil); err != nil {
@@ -131,7 +131,7 @@ func githubRunReadCore(t *testing.T, created string, permission forgeAPIAnswer, 
 // the vocabulary's.
 func TestGitHubReadPipelineWithoutPermission(t *testing.T) {
 	t.Parallel()
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	core, calls := githubRunReadCore(t, time.Now().UTC().Format(time.RFC3339), forgeAPIAnswer{Status: http.StatusInternalServerError, Body: `{"message":"Server Error"}`})
 	pipeline, err := core.ReadPipeline(t.Context(), repo, "400", nil, nil)
 	if err != nil {
@@ -152,7 +152,7 @@ func TestGitHubReadPipelineWithoutPermission(t *testing.T) {
 		forgeAPIAnswer{Status: http.StatusForbidden, Body: `{"message":"Resource not accessible by integration"}`},
 		forgeAPIAnswer{Status: http.StatusForbidden, Body: `{"message":"Resource not accessible by integration"}`})
 	pipeline, err = both.ReadPipeline(t.Context(), repo, "400", nil, nil)
-	if want := "Retry, cancel and artifact downloads are not shown: this login cannot read the repository permissions or Actions artifacts of o/r on forge.example."; err != nil || pipeline.ActionsUnavailable != want {
+	if want := "Retry, cancel and artifact downloads are not shown: this login cannot read the repository permissions or Actions artifacts of o/r on " + testGitHubHost + "."; err != nil || pipeline.ActionsUnavailable != want {
 		t.Fatalf("both refused = %q, %v; want %q", pipeline.ActionsUnavailable, err, want)
 	}
 }
@@ -163,7 +163,7 @@ func TestGitHubReadPipelineWithoutPermission(t *testing.T) {
 // being too old.
 func TestGitHubRerunWindow(t *testing.T) {
 	t.Parallel()
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	push := forgeAPIAnswer{Body: `{"id":1,"permissions":{"admin":false,"maintain":false,"push":true}}`}
 	for _, tc := range []struct {
 		age  time.Duration
@@ -195,7 +195,7 @@ func TestGitHubRerunWindow(t *testing.T) {
 // over several runs counts each run's outcome.
 func TestCIWriteOutcomes(t *testing.T) {
 	t.Parallel()
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	core, calls := newForgeAPICore(t, func(call forgeAPICall) forgeAPIAnswer {
 		switch call.Path {
 		case "repos/o/r/actions/runs/333/rerun-failed-jobs", "repos/o/r/actions/jobs/901/rerun":
@@ -368,7 +368,7 @@ func TestGitHubArtifactsFlagFollowsExpiry(t *testing.T) {
 	mu.Lock()
 	expired = true
 	mu.Unlock()
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	if _, err := core.ListCIArtifacts(t.Context(), repo, CIArtifactsRequest{RunIDs: []string{"111"}}); !errors.Is(err, ErrCIArtifactExpired) {
 		t.Fatalf("download of expired artifacts = %v", err)
 	}

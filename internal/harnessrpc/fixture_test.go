@@ -68,6 +68,9 @@ type testHost struct {
 	onResume        func()
 	// trackerResets counts ResetTrackerConnections.
 	trackerResets    int
+	forgeHosts       map[string]string
+	onAddForgeHosts  func(map[string]string)
+	onSetForgeHosts  func(map[string]string)
 	startWorkflowRun func(projectID, workflow, goal string, seeds json.RawMessage, stepMode bool) (store.WorkItem, error)
 	onSubscribe      func(*transport.Subscriber)
 }
@@ -237,7 +240,31 @@ func (h *testHost) ClearUIState() error {
 func (h *testHost) ResetSessionImporter() {}
 func (h *testHost) DropReviewDiffImages() { h.droppedImages++ }
 
-func (h *testHost) ResetForgeCaches()               { h.forgeCachesReset++ }
+func (h *testHost) ResetForgeCaches() { h.forgeCachesReset++ }
+func (h *testHost) AddForgeHosts(hosts map[string]string) {
+	if h.forgeHosts == nil {
+		h.forgeHosts = map[string]string{}
+	}
+	for k, v := range hosts {
+		h.forgeHosts[k] = v
+	}
+	if h.onAddForgeHosts != nil {
+		h.onAddForgeHosts(hosts)
+	}
+}
+func (h *testHost) SetForgeHosts(hosts map[string]string) {
+	if len(hosts) == 0 {
+		h.forgeHosts = nil
+	} else {
+		h.forgeHosts = make(map[string]string, len(hosts))
+		for k, v := range hosts {
+			h.forgeHosts[k] = v
+		}
+	}
+	if h.onSetForgeHosts != nil {
+		h.onSetForgeHosts(hosts)
+	}
+}
 func (h *testHost) ResetProviderUsage()             { h.usageReset++ }
 func (h *testHost) ResetProviderConnections() error { return nil }
 

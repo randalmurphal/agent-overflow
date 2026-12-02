@@ -118,8 +118,15 @@ func TestGitLabHostNetworkSettings(t *testing.T) {
 		t.Fatalf("with proxy: %v, %d proxied", err, proxied.Load())
 	}
 
+	oversizedCA := filepath.Join(dir, "huge.crt")
+	if err := os.WriteFile(oversizedCA, make([]byte, maxPEMFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, bad := range []HostNetwork{
 		{CACert: filepath.Join(dir, "missing.crt")},
+		{CACert: dir},
+		{CACert: oversizedCA},
 		{CACert: keyPath},
 		{ClientCert: certPath},
 		{Proxy: "not a url"},

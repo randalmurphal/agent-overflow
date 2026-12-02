@@ -40,16 +40,25 @@ func (c *Core) ResolveRepository(ctx context.Context, cwd string, identity RepoI
 	caller := ctx
 	raw := identity.RemoteURL
 	identity.RemoteURL = ""
-	locator := repoidentity.Locator(raw)
-	if locator == "" {
+	parsed, ok := repoidentity.ParseOrigin(raw)
+	if !ok {
 		return identity
 	}
+	locator := parsed.Host + "/" + parsed.Path
 	// This checkout-local stamp must also be available when admission or SSH
 	// resolution fails. It never matches different projects or computers.
 	identity.IdentitySource = fmt.Sprintf("%x", sha256.Sum256([]byte(locator)))
-	host, project, _ := strings.Cut(locator, "/")
-	forge := classifyOriginURL("https://"+locator, c.gitLabHostsSnapshot())
-	if forge == "" && !isSSHRemote(raw) {
+	host, project := parsed.Host, parsed.Path
+	res := c.forgeHosts.lookup(host)
+	forge := ""
+	if res.outcome == forgeHostKnown {
+		forge = res.forge
+	}
+	if res.outcome == forgeHostAmbiguous {
+		identity.LookupError = fmt.Sprintf("%s is configured in both gh and glab; remove it from the CLI that does not own it.", host)
+		return identity
+	}
+	if forge == "" && !parsed.IsSSH {
 		identity.IdentitySource = ""
 		return identity
 	}
@@ -63,7 +72,7 @@ func (c *Core) ResolveRepository(ctx context.Context, cwd string, identity RepoI
 		identity.LookupRetryable = true
 		return identity
 	}
-	if forge == "" && isSSHRemote(raw) {
+	if forge == "" && parsed.IsSSH {
 		resolved, err := c.resolveRepositorySSHHost(ctx, cwd, raw, host)
 		if err != nil {
 			identity.LookupError = "Could not resolve the repository's SSH host. Check this computer's SSH configuration."
@@ -74,12 +83,18 @@ func (c *Core) ResolveRepository(ctx context.Context, cwd string, identity RepoI
 			if host == "ssh.github.com" {
 				host = "github.com"
 			}
-			locator = host + "/" + project
-			if host == "github.com" {
-				locator = strings.ToLower(locator)
+			if host == "github.com" || forgeapi.IsGitHubTenancyHost(host) {
 				project = strings.ToLower(project)
 			}
-			forge = classifyOriginURL("https://"+locator, c.gitLabHostsSnapshot())
+			locator = host + "/" + project
+			res = c.forgeHosts.lookup(host)
+			if res.outcome == forgeHostAmbiguous {
+				identity.LookupError = fmt.Sprintf("%s is configured in both gh and glab; remove it from the CLI that does not own it.", host)
+				return identity
+			}
+			if res.outcome == forgeHostKnown {
+				forge = res.forge
+			}
 		}
 	}
 	if forge == "" {
@@ -165,7 +180,7 @@ func (c *Core) lookupRepository(ctx context.Context, forge, host, project string
 	binary, client, path := "glab", (*forgeapi.Client)(nil), gitlabProjectPath(decoded)
 	if forge == "github" {
 		binary, path = "gh", "repos/"+url.PathEscape(parts[0])+"/"+url.PathEscape(parts[1])
-		client, err = c.githubAPI(host)
+		client, err = c.forges["github"].(*githubForge).readClient(ctx, host)
 	} else {
 		client, err = c.gitlabAPI(host)
 	}
@@ -203,6 +218,11 @@ func lookupFailure(ctx context.Context, binary, host string, err error, detail s
 	// someone installs or updates it; its own sentence says how.
 	if setup, ok := errors.AsType[*forgeapi.SetupError](err); ok && (setup.Kind == forgeapi.SetupMissing || setup.Kind == forgeapi.SetupOutdated) {
 		return repositoryLookupResult{problem: setup.Message + "."}
+	}
+	// An explicit forge refusal (e.g. unsupported GHES release below 3.20 or
+	// host admission mismatch) is non-retryable and carries its own message.
+	if refused, ok := errors.AsType[*ForgeActionError](err); ok && refused.Kind == ForgeErrorRefused {
+		return repositoryLookupResult{problem: refused.Message}
 	}
 	return repositoryLookupResult{problem: problem, retryable: true}
 }

@@ -239,18 +239,6 @@ func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (setting
 		a.drainAgyConnections()
 		a.refreshAgyModelCatalog()
 	}
-	if _, ok := patch["gitlabSelfHostedHosts"]; ok {
-		// The forge classifier reads from a Core-held snapshot; push
-		// the new list and drop every cached cwd classification so
-		// the next git-status refresh reclassifies. Without
-		// invalidation, repos whose origin matches the new allowlist
-		// would stay classified as "" until forgeDetectionTTL
-		// expired (up to 5 minutes).
-		if a.git != nil {
-			a.git.SetGitLabHosts(next.GitLabSelfHostedHosts)
-			a.git.InvalidateAllForgeCache()
-		}
-	}
 	return a.settingsForCaller(ctx, next), nil
 }
 

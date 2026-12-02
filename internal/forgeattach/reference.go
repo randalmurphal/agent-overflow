@@ -64,13 +64,12 @@ var gitLabUploadSecret = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // ParseReference resolves one href as written in markdown.
 //
-// host and project are the PR/MR's own ("gitlab.example.com",
-// "namespace/repo"). A GitLab reference is requested from that host with
-// the user's login, so an absolute one must name that host: the path of a
-// URL on any other server says nothing about a project on this one. A
-// reference relative to the repository it was written in resolves against
-// project. Both are ignored for GitHub, whose attachment URLs are always
-// absolute and carry their own identity.
+// host and project are the PR/MR's own ("github.com", "acme.ghe.com",
+// "github.acme.corp", "gitlab.example.com", "namespace/repo"). Both forges
+// scope absolute attachment URLs to the PR/MR's own host so a reference on
+// another server is never fetched with this host's login. GitHub.com also
+// accepts its signed redirect host (private-user-images.githubusercontent.com).
+// A relative GitLab reference resolves against project.
 func ParseReference(forge, host, project, href string) (Target, error) {
 	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
 	if href == "" {
@@ -83,7 +82,7 @@ func ParseReference(forge, host, project, href string) (Target, error) {
 	}
 	switch forge {
 	case "github":
-		return parseGitHubReference(href)
+		return parseGitHubReference(host, href)
 	case "gitlab":
 		return parseGitLabReference(host, project, href)
 	default:
@@ -91,7 +90,11 @@ func ParseReference(forge, host, project, href string) (Target, error) {
 	}
 }
 
-func parseGitHubReference(href string) (Target, error) {
+func parseGitHubReference(prHost, href string) (Target, error) {
+	prAuth := authority("https", strings.TrimSpace(prHost))
+	if prAuth == "" {
+		return Target{}, errNotGitHubAttachment
+	}
 	u, err := url.Parse(href)
 	if err != nil {
 		return Target{}, errNotGitHubAttachment
@@ -101,20 +104,17 @@ func parseGitHubReference(href string) (Target, error) {
 	default:
 		return Target{}, errNotGitHubAttachment
 	}
-	// A port would mean a host we did not check. Both attachment hosts
-	// are served on the default one.
-	if u.Port() != "" || u.User != nil {
+	if u.Host == "" || u.User != nil {
 		return Target{}, errNotGitHubAttachment
 	}
-	host := strings.ToLower(u.Hostname())
+	urlAuth := authority(u.Scheme, u.Host)
 	escaped, decoded, err := pathSegments(u.EscapedPath())
 	if err != nil {
 		return Target{}, errNotGitHubAttachment
 	}
 
-	switch host {
-	case "private-user-images.githubusercontent.com":
-		// The short-lived signed URL GitHub redirects an asset to. Its
+	if prAuth == "github.com" && urlAuth == "private-user-images.githubusercontent.com" {
+		// The short-lived signed URL GitHub.com redirects an asset to. Its
 		// shape is GitHub's to change, so nothing here reads it beyond
 		// requiring a path; the QUERY is the whole point and is kept.
 		if len(escaped) == 0 {
@@ -122,22 +122,22 @@ func parseGitHubReference(href string) (Target, error) {
 		}
 		return Target{
 			Forge:    "github",
-			Request:  "https://" + host + "/" + strings.Join(escaped, "/") + queryOf(u),
+			Request:  "https://" + urlAuth + "/" + strings.Join(escaped, "/") + queryOf(u),
 			Filename: decoded[len(decoded)-1],
 		}, nil
-	case "github.com":
-		name, ok := gitHubAttachmentName(decoded)
-		if !ok {
-			return Target{}, errNotGitHubAttachment
-		}
-		return Target{
-			Forge:    "github",
-			Request:  "https://github.com/" + strings.Join(escaped, "/"),
-			Filename: name,
-		}, nil
-	default:
+	}
+	if urlAuth != prAuth {
 		return Target{}, errNotGitHubAttachment
 	}
+	name, ok := gitHubAttachmentName(decoded)
+	if !ok {
+		return Target{}, errNotGitHubAttachment
+	}
+	return Target{
+		Forge:    "github",
+		Request:  "https://" + prAuth + "/" + strings.Join(escaped, "/"),
+		Filename: name,
+	}, nil
 }
 
 // gitHubAttachmentName matches the four github.com attachment shapes and
@@ -314,10 +314,10 @@ func isDigits(s string) bool {
 	return true
 }
 
-// CacheKey is the dedupe key for one PR's reference to one href, so a
-// second render of the same body reuses the bytes instead of spawning
-// the forge CLI again.
-func CacheKey(forge, project string, number int, href string) string {
-	return fmt.Sprintf("%s\x00%s\x00%d\x00%s", forge, project, number,
+// CacheKey is the dedupe key for one PR's reference to one href, scoped by
+// host so two hosts sharing a project, number and relative upload path never
+// collide in the shared cache.
+func CacheKey(forge, host, project string, number int, href string) string {
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%s", forge, strings.ToLower(host), project, number,
 		strings.TrimFunc(href, func(r rune) bool { return r <= ' ' }))
 }

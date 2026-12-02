@@ -674,14 +674,6 @@ const STATIC_FIELDS = [
     hint: 'Prefix for generated worktree branches.',
     keywords: ['branch name', 'naming'],
   },
-  {
-    id: 'git.gitlab-hosts',
-    section: 'git',
-    heading: 'Self-hosted GitLab hosts',
-    label: 'Self-hosted GitLab hosts',
-    hint: "Treated as GitLab when classifying a repo's origin remote, enabling Create MR, MR labels, and the `glab` CLI. gitlab.com and github.com are automatic.",
-    keywords: ['merge request', 'glab', 'self-hosted'],
-  },
 
   // --- Issues -------------------------------------------------------------
   {

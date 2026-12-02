@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/repoidentity"
 )
 
 // GitPR describes an open pull or merge request. Fields are shared across
@@ -39,6 +42,10 @@ type githubForge struct {
 	// facts holds the facts read of ref: and user: keys
 	// (forge_facts_github.go).
 	facts *factCache[ForgeFact]
+	// servers caches each GHES host's release (github_version.go).
+	servers         gitlabCache[githubServer]
+	versionMu       sync.Mutex
+	versionInflight map[string]*ghesVersionCall
 }
 
 // resetCaches forgets what the adapter remembers of each repository
@@ -48,6 +55,7 @@ func (f *githubForge) resetCaches() {
 	f.ciArtifacts.clear()
 	f.readMemory.clear()
 	f.facts.clear()
+	f.servers.clear()
 }
 
 func (f *githubForge) ID() string         { return "github" }
@@ -59,6 +67,13 @@ func (f *githubForge) BinaryName() string { return "gh" }
 func (f *githubForge) CreatePR(ctx context.Context, cwd, title, body, base string, draft bool) (string, error) {
 	if strings.TrimSpace(title) == "" {
 		return "", errors.New("pull request title is required")
+	}
+	// Preflight GHES version floor before spawning `gh pr create` (which may
+	// push the branch). Cloud hosts (github.com, *.ghe.com) need no check.
+	if host := f.createPRHost(cwd); host != "" && !forgeapi.IsGitHubCloudHost(host) {
+		if _, err := f.writeClient(ctx, host); err != nil {
+			return "", err
+		}
 	}
 
 	args := []string{"pr", "create", "--title", title, "--body", body}
@@ -88,9 +103,76 @@ func (f *githubForge) CreatePR(ctx context.Context, cwd, title, body, base strin
 	return url, nil
 }
 
+// createPRHost resolves the GitHub host `gh pr create` will target, honoring
+// GH_REPO (including GH_HOST and gh's default-host fallback), `gh repo
+// set-default` (`remote.<name>.gh-resolved`), and the checkout's origin remote.
+func (f *githubForge) createPRHost(cwd string) string {
+	if !f.core.forgeCLIs.isolated {
+		if raw := strings.TrimSpace(os.Getenv("GH_REPO")); raw != "" {
+			if strings.Contains(raw, "://") {
+				if orig, ok := repoidentity.ParseOrigin(raw); ok && orig.Host != "" {
+					return orig.Host
+				}
+			}
+			parts := strings.Split(strings.Trim(raw, "/"), "/")
+			if len(parts) == 3 && parts[0] != "" {
+				if host, ok := normalizeHostAuthority(parts[0], false); ok {
+					return host
+				}
+			}
+			if host, ok := normalizeHostAuthority(os.Getenv("GH_HOST"), false); ok {
+				return host
+			}
+			return f.core.forgeHosts.ghDefaultHost()
+		}
+	}
+	if host := f.ghResolvedRemoteHost(cwd); host != "" {
+		return host
+	}
+	if forge, host, _, err := f.core.originCoordinates(cwd); err == nil && forge == "github" {
+		return host
+	}
+	return ""
+}
+
+// ghResolvedRemoteHost inspects `remote.<name>.gh-resolved` (written by
+// `gh repo set-default`) to find the host `gh pr create` targets when a remote
+// other than origin is configured as the default base repository.
+func (f *githubForge) ghResolvedRemoteHost(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	res, err := f.core.runSpec(commandSpec{binary: "git", cwd: cwd, args: []string{"config", "--get-regexp", `^remote\..*\.gh-resolved$`}})
+	if err != nil || res.exitCode != 0 {
+		return ""
+	}
+	for _, line := range strings.Split(res.stdout, "\n") {
+		key, val, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if val == "" || strings.EqualFold(val, "false") {
+			continue
+		}
+		remoteName := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
+		if remoteName == "" {
+			continue
+		}
+		urlRes, urlErr := f.core.runSpec(commandSpec{binary: "git", cwd: cwd, args: []string{"config", "--get", "remote." + remoteName + ".url"}})
+		if urlErr != nil || urlRes.exitCode != 0 {
+			continue
+		}
+		if orig, ok := repoidentity.ParseOrigin(strings.TrimSpace(urlRes.stdout)); ok && orig.Host != "" {
+			return orig.Host
+		}
+	}
+	return ""
+}
+
 // githubOriginRepo is the GitHub repository cwd's origin names, and the
 // API client of its host.
-func (f *githubForge) githubOriginRepo(cwd string) (client *forgeapi.Client, owner, repo string, err error) {
+func (f *githubForge) githubOriginRepo(ctx context.Context, cwd string) (client *forgeapi.Client, owner, repo string, err error) {
 	forge, host, project, err := f.core.originCoordinates(cwd)
 	if err != nil {
 		return nil, "", "", err
@@ -101,7 +183,7 @@ func (f *githubForge) githubOriginRepo(cwd string) (client *forgeapi.Client, own
 	if owner, repo, err = splitGitHubProject(project); err != nil {
 		return nil, "", "", err
 	}
-	if client, err = f.core.githubAPI(host); err != nil {
+	if client, err = f.readClient(ctx, host); err != nil {
 		return nil, "", "", err
 	}
 	return client, owner, repo, nil
@@ -189,7 +271,7 @@ func (f *githubForge) githubPRsByHead(ctx context.Context, cwd, head string, sta
 	if strings.TrimSpace(head) == "" {
 		return nil, errors.New("pull request head branch is required")
 	}
-	client, owner, repo, err := f.githubOriginRepo(cwd)
+	client, owner, repo, err := f.githubOriginRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +353,7 @@ func (f *githubForge) ListMergedPRHeads(ctx context.Context, cwd string, limit i
 	if limit <= 0 {
 		return nil, errors.New("merged PR list limit must be positive")
 	}
-	client, owner, repo, err := f.githubOriginRepo(cwd)
+	client, owner, repo, err := f.githubOriginRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +454,7 @@ func (f *githubForge) SubmitReview(ctx context.Context, ref PRReference, review 
 			lineComments = append(lineComments, comment)
 		}
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return SubmitReviewResult{}, err
 	}
@@ -579,7 +661,7 @@ func (f *githubForge) ReplyToThread(ctx context.Context, ref PRReference, thread
 	if ref.Number <= 0 {
 		return fmt.Errorf("PR number must be positive, got %d", ref.Number)
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -611,7 +693,7 @@ func (f *githubForge) SetThreadResolved(ctx context.Context, ref PRReference, th
 	if strings.TrimSpace(threadID) == "" {
 		return errors.New("GitHub thread resolution requires a review thread id")
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}

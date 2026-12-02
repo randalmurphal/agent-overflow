@@ -185,9 +185,13 @@ func TestCoreForgeByID(t *testing.T) {
 
 // testPRRef is a reference for direct forge-implementation calls, which
 // read only Project() and Number.
-// testForgeHost is the host testPRRef puts on a reference: not either
-// public host, so an argv that drops it fails the mock CLIs.
-const testForgeHost = "forge.example"
+// testForgeHost is the synthetic self-hosted GitLab host newForgeAPICore
+// admits; testGitHubHost is a built-in GHE.com cloud tenant (not github.com,
+// so tests prove Host was passed through without needing a GHES GET meta).
+const (
+	testForgeHost  = "forge.example"
+	testGitHubHost = "acme.ghe.com"
+)
 
 func testPRRef(project string, number int) PRReference {
 	slash := strings.LastIndex(project, "/")

@@ -94,7 +94,11 @@ func newRig(t *testing.T, fixture forgefake.Fixture) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	return &rig{engine: engine, core: gitops.NewCore(gitops.WithIsolatedForgeCLIs(fakeBin, env), gitops.WithForgeAPI(svc))}
+	core := gitops.NewCore(gitops.WithIsolatedForgeCLIs(fakeBin, env), gitops.WithForgeAPI(svc))
+	if len(fixture.Hosts) > 0 {
+		core.AddIsolatedForgeHosts(fixture.Hosts)
+	}
+	return &rig{engine: engine, core: core}
 }
 
 func intPtr(n int) *int { return &n }
@@ -608,8 +612,19 @@ func TestGitHubSecondaryRateLimitAnsweredWith200(t *testing.T) {
 func TestPRReadsAddressTheReferencesHost(t *testing.T) {
 	github, gitlab := githubFixture(), gitlabFixture()
 	github.Repos[0].Host = "ghe.example:8443"
+	github.Repos[0].Attachments = []forgefake.Attachment{{
+		URL:         "https://ghe.example:8443/user-attachments/assets/1a2b",
+		ContentType: "image/png",
+		Base64:      base64.StdEncoding.EncodeToString(pngBytes),
+	}}
 	gitlab.Repos[0].Host = "gitlab.example.com:8443"
-	r := newRig(t, forgefake.Fixture{Repos: append(github.Repos, gitlab.Repos...)})
+	r := newRig(t, forgefake.Fixture{
+		Hosts: map[string]string{
+			"ghe.example:8443":        "github",
+			"gitlab.example.com:8443": "gitlab",
+		},
+		Repos: append(github.Repos, gitlab.Repos...),
+	})
 	refs := []gitops.PRReference{
 		{Forge: "github", Host: "ghe.example:8443", Namespace: "acme", Repo: "widgets", Number: 7},
 		{Forge: "gitlab", Host: "gitlab.example.com:8443", Namespace: "grp/sub", Repo: "tool", Number: 3},
@@ -625,6 +640,10 @@ func TestPRReadsAddressTheReferencesHost(t *testing.T) {
 			t.Fatalf("%s ListPRCIJobs = %+v, %v", ref.Host, pipeline, err)
 		}
 	}
+	ghData, ghName, err := r.core.FetchAttachment(t.Context(), refs[0].Repository(), "https://ghe.example:8443/user-attachments/assets/1a2b", 1<<20)
+	if err != nil || !bytes.Equal(ghData, pngBytes) || ghName != "1a2b" {
+		t.Fatalf("GHES FetchAttachment = %d bytes %q, %v", len(ghData), ghName, err)
+	}
 	if _, _, err := r.core.FetchAttachment(t.Context(), refs[1].Repository(), "/uploads/0123456789abcdef0123456789abcdef/diagram%20one.svg", 1<<20); err != nil {
 		t.Fatalf("self-hosted GitLab FetchAttachment: %v", err)
 	}
@@ -633,10 +652,24 @@ func TestPRReadsAddressTheReferencesHost(t *testing.T) {
 		t.Fatal("no invocations recorded")
 	}
 	hosts := map[string]string{"github": "ghe.example:8443", "gitlab": "gitlab.example.com:8443"}
+	sawGHESAttachment := false
 	for _, inv := range reads {
-		if inv.Via != forgefake.ViaHTTP || inv.Host != hosts[inv.Forge] {
+		if inv.Via != forgefake.ViaHTTP {
+			t.Fatalf("read %+v did not use HTTP", inv)
+		}
+		if inv.Forge == "github" && strings.HasPrefix(inv.Path, "https://") {
+			if inv.Path != "https://ghe.example:8443/user-attachments/assets/1a2b" {
+				t.Fatalf("GHES attachment path = %q, want ghe.example:8443 URL", inv.Path)
+			}
+			sawGHESAttachment = true
+			continue
+		}
+		if inv.Host != hosts[inv.Forge] {
 			t.Fatalf("read %+v does not name its reference's host", inv)
 		}
+	}
+	if !sawGHESAttachment {
+		t.Fatal("expected recorded GHES attachment invocation on ghe.example:8443")
 	}
 
 	for _, ref := range refs {

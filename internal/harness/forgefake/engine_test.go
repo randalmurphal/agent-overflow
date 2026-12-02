@@ -339,25 +339,33 @@ func TestResetClearsStateAndLogButNotIDs(t *testing.T) {
 		t.Fatal("invocation sequence restarted after reset")
 	}
 }
-func TestParseRemote(t *testing.T) {
-	cases := map[string][2]string{
-		"https://github.com/acme/widgets.git":        {"github.com", "acme/widgets"},
-		"https://user@gitlab.com/grp/sub/tool":       {"gitlab.com", "grp/sub/tool"},
-		"ssh://git@gitlab.example.com:2222/g/r.git":  {"gitlab.example.com", "g/r"},
-		"git@github.com:acme/widgets.git":            {"github.com", "acme/widgets"},
-		"https://github.com/acme/widgets/":           {"github.com", "acme/widgets"},
-		"https://token@github.com/acme/widgets.git/": {"github.com", "acme/widgets"},
+func TestRepoForCheckoutPreservesWebPortAndHidesUserinfoInErrors(t *testing.T) {
+	var origin string
+	e := New(Options{Origin: func(string) (string, error) { return origin, nil }})
+	if _, err := e.Seed(Fixture{Repos: []Repo{
+		{Forge: "github", Host: "ghes.example:8443", Project: "acme/widgets"},
+		{Forge: "gitlab", Host: "gitlab.example.com", Project: "grp/sub/tool"},
+	}}); err != nil {
+		t.Fatal(err)
 	}
-	for remote, want := range cases {
-		host, project, ok := parseRemote(remote)
-		if !ok || host != want[0] || project != want[1] {
-			t.Errorf("parseRemote(%q) = %q %q %v", remote, host, project, ok)
-		}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	origin = "https://ghes.example:8443/acme/widgets.git"
+	if r, err := e.repoForCheckout("github", "/repo"); err != nil || r.Host != "ghes.example:8443" {
+		t.Fatalf("port-qualified GHES = %+v, %v", r, err)
 	}
-	for _, bad := range []string{"", "/local/path", "https://github.com/solo"} {
-		if _, _, ok := parseRemote(bad); ok {
-			t.Errorf("parseRemote(%q) accepted", bad)
-		}
+	origin = "https://ghes.example/acme/widgets.git"
+	if _, err := e.repoForCheckout("github", "/repo"); err == nil {
+		t.Fatal("default-port remote matched :8443 repository")
+	}
+	origin = "ssh://git@gitlab.example.com:2222/grp/sub/tool.git"
+	if r, err := e.repoForCheckout("gitlab", "/repo"); err != nil || r.Host != "gitlab.example.com" {
+		t.Fatalf("ssh custom port GitLab = %+v, %v", r, err)
+	}
+	origin = "https://user:supersecret@ghes.example/missing/repo.git"
+	if _, err := e.repoForCheckout("github", "/repo"); err == nil || strings.Contains(err.Error(), "supersecret") {
+		t.Fatalf("error leaked userinfo or succeeded: %v", err)
 	}
 }
 

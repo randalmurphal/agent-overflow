@@ -227,16 +227,79 @@ func TestParseReferenceMatchesTheGitLabHostAsWritten(t *testing.T) {
 	}
 }
 
+func TestParseReferenceGitHubEnterpriseHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		host     string
+		href     string
+		request  string
+		filename string
+	}{
+		{
+			name:     "ghe.com tenant asset",
+			host:     "acme.ghe.com",
+			href:     "https://acme.ghe.com/user-attachments/assets/1a2b",
+			request:  "https://acme.ghe.com/user-attachments/assets/1a2b",
+			filename: "1a2b",
+		},
+		{
+			name:     "ghes host file with case normalization",
+			host:     "github.acme.corp",
+			href:     "https://GitHub.Acme.Corp/user-attachments/files/99/trace%20log.txt",
+			request:  "https://github.acme.corp/user-attachments/files/99/trace%20log.txt",
+			filename: "trace log.txt",
+		},
+		{
+			name:     "ghes non-default port",
+			host:     "github.acme.corp:8443",
+			href:     "https://github.acme.corp:8443/acme/widget/assets/42/img",
+			request:  "https://github.acme.corp:8443/acme/widget/assets/42/img",
+			filename: "img",
+		},
+		{
+			name:     "ghes explicit default https port",
+			host:     "github.acme.corp",
+			href:     "https://github.acme.corp:443/user-attachments/assets/abc",
+			request:  "https://github.acme.corp/user-attachments/assets/abc",
+			filename: "abc",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, err := ParseReference("github", tc.host, "acme/widget", tc.href)
+			if err != nil {
+				t.Fatalf("ParseReference(%q, %q) returned error: %v", tc.host, tc.href, err)
+			}
+			if target.Request != tc.request || target.Filename != tc.filename {
+				t.Fatalf("target = %+v, want request=%q filename=%q", target, tc.request, tc.filename)
+			}
+		})
+	}
+	// Cross-host GitHub URLs and github.com's signed redirect host are refused on enterprise PRs.
+	for _, tc := range []struct{ host, href string }{
+		{"acme.ghe.com", "https://github.com/user-attachments/assets/1a2b"},
+		{"acme.ghe.com", "https://other.ghe.com/user-attachments/assets/1a2b"},
+		{"acme.ghe.com", "https://private-user-images.githubusercontent.com/42/clip.mp4?jwt=x"},
+		{"github.acme.corp", "https://github.com/user-attachments/assets/1a2b"},
+		{"github.acme.corp", "https://github.acme.corp:8443/user-attachments/assets/1a2b"},
+		{"github.acme.corp", "https://private-user-images.githubusercontent.com/42/clip.mp4?jwt=x"},
+	} {
+		if target, err := ParseReference("github", tc.host, "acme/widget", tc.href); err == nil {
+			t.Errorf("ParseReference(host %q, %q) = %+v, want refusal", tc.host, tc.href, target)
+		}
+	}
+}
+
 func TestCacheKeySeparatesReferences(t *testing.T) {
-	a := CacheKey("gitlab", "g/r", 7, "/uploads/x/a.png")
-	b := CacheKey("gitlab", "g/r", 8, "/uploads/x/a.png")
-	c := CacheKey("gitlab", "g/r2", 7, "/uploads/x/a.png")
-	if a == b || a == c {
-		t.Fatalf("CacheKey collides across PRs: %q %q %q", a, b, c)
+	a := CacheKey("gitlab", "gitlab.example.com", "g/r", 7, "/uploads/x/a.png")
+	b := CacheKey("gitlab", "gitlab.example.com", "g/r", 8, "/uploads/x/a.png")
+	c := CacheKey("gitlab", "gitlab.example.com", "g/r2", 7, "/uploads/x/a.png")
+	d := CacheKey("gitlab", "gitlab.other.com", "g/r", 7, "/uploads/x/a.png")
+	if a == b || a == c || a == d {
+		t.Fatalf("CacheKey collides across PRs/hosts: %q %q %q %q", a, b, c, d)
 	}
 	// Trimmed the same way ParseReference trims, so the key a hit is
 	// stored under is the key the next render looks up.
-	if CacheKey("gitlab", "g/r", 7, "  /uploads/x/a.png\n") != a {
-		t.Fatal("CacheKey does not trim the href the way ParseReference does")
+	if CacheKey("gitlab", "GitLab.Example.com", "g/r", 7, "  /uploads/x/a.png\n") != a {
+		t.Fatal("CacheKey does not normalize host and href the way ParseReference does")
 	}
 }

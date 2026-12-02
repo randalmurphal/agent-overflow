@@ -9,7 +9,7 @@ import (
 )
 
 func githubTestRepo() RepoReference {
-	return RepoReference{Forge: "github", Host: testForgeHost, Namespace: "acme", Repo: "widgets"}
+	return RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "acme", Repo: "widgets"}
 }
 
 func gitlabTestRepo() RepoReference {
@@ -45,7 +45,7 @@ func TestGitHubListProjectPRsParsesTheSearch(t *testing.T) {
 	}
 	own, fork, changes := rows[0], rows[1], rows[2]
 	want := PRListRow{
-		Ref:    PRReference{Forge: "github", Host: testForgeHost, Namespace: "acme", Repo: "widgets", Number: 12},
+		Ref:    PRReference{Forge: "github", Host: testGitHubHost, Namespace: "acme", Repo: "widgets", Number: 12},
 		NodeID: "PR_kwDOAAAB12", URL: "https://github.com/acme/widgets/pull/12", Title: "Draft: widgets", Draft: true,
 		Author:    PRListAuthor{Login: "alice", Name: "Alice Ng"},
 		CreatedAt: "2026-10-01T09:00:00Z", UpdatedAt: "2026-10-19T12:00:00Z",
@@ -161,8 +161,8 @@ func TestGitHubListLeavesOutRefusedCheckStates(t *testing.T) {
 		remembered bool
 		notice     string
 	}{
-		{name: "a fine-grained token", errors: `[` + refusal + `]`, remembered: true, notice: "Check states are not shown: forge.example does not let this fine-grained token read them."},
-		{name: "a passing error", errors: `[{"message":"Something went wrong","path":["search","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"]}]`, notice: "Check states are not shown: forge.example refused them (Something went wrong)."},
+		{name: "a fine-grained token", errors: `[` + refusal + `]`, remembered: true, notice: "Check states are not shown: " + testGitHubHost + " does not let this fine-grained token read them."},
+		{name: "a passing error", errors: `[{"message":"Something went wrong","path":["search","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"]}]`, notice: "Check states are not shown: " + testGitHubHost + " refused them (Something went wrong)."},
 		{name: "an error elsewhere too", errors: `[` + refusal + `,{"message":"no","path":["search","nodes",0,"reviewThreads"]}]`, fails: true},
 		{name: "single sign-on", errors: `[` + refusal + `]`, header: http.Header{"X-Github-Sso": {"required; url=https://github.com/orgs/acme/sso?authorization_request=x"}}, fails: true},
 	} {

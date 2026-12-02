@@ -58,7 +58,7 @@ async function downloadForgeAttachment(parsed: ParsedForgeAttachmentHref): Promi
   try {
     const resolved = await handle.value;
     if (typeof document === 'undefined') return;
-    const filename = resolved.filename || forgeAttachmentName(parsed.pr.forge, parsed.href);
+    const filename = resolved.filename || forgeAttachmentName(parsed.pr, parsed.href);
     if (resolved.derived) {
       downloadBlob(await fetchForgeAttachmentBytes(parsed.backend, parsed.pr, parsed.href, 0), filename);
       return;

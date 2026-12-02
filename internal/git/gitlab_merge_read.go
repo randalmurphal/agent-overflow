@@ -28,7 +28,7 @@ import (
 // (a 304 while unchanged). Both caches are keyed on the credential's
 // fingerprint (forgeapi.Client.CredentialFingerprint), so another login
 // never reads the previous one's viewer or permissions.
-const gitlabCacheTTL = 10 * time.Minute
+const gitlabCacheTTL = forgeMetaCacheTTL
 
 // gitlabCacheMax bounds each cache's entries; the oldest read goes first.
 const gitlabCacheMax = 256

@@ -41,6 +41,9 @@ func (h *Harness) HarnessForgeSeed(raw json.RawMessage) (forgefake.Fixture, erro
 	if err != nil {
 		return forgefake.Fixture{}, fmt.Errorf("seed forge: %w", err)
 	}
+	if len(seeded.Hosts) > 0 && h.config.Host != nil {
+		h.config.Host.AddForgeHosts(seeded.Hosts)
+	}
 	return seeded, nil
 }
 

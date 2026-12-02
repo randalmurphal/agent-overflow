@@ -41,6 +41,7 @@ const githubGraphQLPageSize = 100
 
 var githubGraphQL = []graphQLOp{
 	{kind: "query", name: "PRTick", required: []string{"owner", "name", "number", "wantDetail", "wantThreads", "wantEvents", "wantChecks", "wantReactions", "pageSize", "wantManage", "wantTeams", "wantCheckRuns", "wantWorkflowRuns"}, run: withReactionGroups(ghPRTick)},
+	{kind: "query", name: "PRTickWithoutCanAssign", required: []string{"owner", "name", "number", "wantDetail", "wantThreads", "wantEvents", "wantChecks", "wantReactions", "pageSize", "wantManage", "wantTeams", "wantCheckRuns", "wantWorkflowRuns"}, run: withReactionGroups(ghPRTick)},
 	{kind: "query", name: "PRThreadsPage", required: []string{"owner", "name", "number", "after", "wantReactions", "pageSize"}, run: withReactionGroups(ghPRThreadsPage)},
 	{kind: "query", name: "PRCommentsPage", required: []string{"owner", "name", "number", "after", "wantReactions", "pageSize"}, run: withReactionGroups(ghPRCommentsPage)},
 	{kind: "query", name: "PRThreadStatesPage", required: []string{"owner", "name", "number", "after"}, run: ghPRThreadStatesPage},
@@ -350,7 +351,11 @@ func ghPRTick(e *Engine, c *call, v graphQLVars) response {
 		repository["owner"] = map[string]any{"__typename": githubOwnerType(r)}
 		maps.Copy(pull, e.githubPullDetail(r, p))
 		if parts.manage {
-			maps.Copy(pull, e.githubManageDetail(r, p, parts.teams))
+			detail := e.githubManageDetail(r, p, parts.teams)
+			if c.graphQL.OperationName == "PRTickWithoutCanAssign" {
+				delete(detail, "viewerCanAssign")
+			}
+			maps.Copy(pull, detail)
 		}
 	}
 	if wantChecks {

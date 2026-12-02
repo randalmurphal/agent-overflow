@@ -36,6 +36,7 @@ func WithIsolatedForgeCLIs(fake string, env []string) CoreOption {
 			fake:     fake,
 			env:      slices.Clone(env),
 		}
+		c.forgeHosts.disableCLI()
 	}
 }
 

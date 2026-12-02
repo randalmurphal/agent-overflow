@@ -422,7 +422,7 @@ func validateDisabledTool(field, tool string) error {
 }
 
 // sanitizeDisabledTools drops malformed entries on load instead of
-// failing the file, mirroring sanitizeGitLabHosts.
+// failing the file.
 func sanitizeDisabledTools(field string, tools []string) []string {
 	if len(tools) == 0 {
 		return nil

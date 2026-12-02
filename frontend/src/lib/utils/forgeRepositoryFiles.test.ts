@@ -93,6 +93,29 @@ describe('the repository file table', () => {
     (href) => expect(repositoryFileOf(href, GL_SITE, () => REVISION)).toBeNull(),
   );
 
+  it('reads raw.<host> and host blob/raw links on GitHub Enterprise', () => {
+    const gheCom: RepositorySite = { github: true, host: 'acme.ghe.com', project: 'acme/widget' };
+    expect(repositoryFileOf('https://raw.acme.ghe.com/acme/widget/main/docs/a.png', gheCom, () => REVISION))
+      .toEqual({ commit: BASE, path: 'docs/a.png' });
+    expect(repositoryFileOf('https://raw.acme.ghe.com/acme/widget/refs/heads/feature/x/a.png', gheCom, () => REVISION))
+      .toEqual({ commit: HEAD, path: 'a.png' });
+    expect(repositoryFileOf('https://acme.ghe.com/acme/widget/raw/main/a.png', gheCom, () => REVISION))
+      .toEqual({ commit: BASE, path: 'a.png' });
+    expect(repositoryFileOf('https://raw.githubusercontent.com/acme/widget/main/a.png', gheCom, () => REVISION))
+      .toBeNull();
+
+    const ghesPort: RepositorySite = { github: true, host: 'github.acme.corp:8443', project: 'acme/widget' };
+    expect(repositoryFileOf('https://raw.github.acme.corp:8443/acme/widget/main/a.png', ghesPort, () => REVISION))
+      .toEqual({ commit: BASE, path: 'a.png' });
+    // Non-subdomain-isolated GHES serves raw files under /raw/<owner>/<repo>/<ref>/<path>.
+    expect(repositoryFileOf('https://github.acme.corp:8443/raw/acme/widget/main/docs/a.png', ghesPort, () => REVISION))
+      .toEqual({ commit: BASE, path: 'docs/a.png' });
+    expect(repositoryFileOf('https://github.acme.corp:8443/raw/acme/widget/refs/heads/feature/x/a.png', ghesPort, () => REVISION))
+      .toEqual({ commit: HEAD, path: 'a.png' });
+    expect(repositoryFileOf('https://raw.github.acme.corp/acme/widget/main/a.png', ghesPort, () => REVISION))
+      .toBeNull();
+  });
+
   it('matches the longest branch name, slashes included', () => {
     const revision = { ...REVISION, headRef: 'feature/x', baseRef: 'feature' };
     expect(repositoryFileOf('../blob/feature/x/a.png', GH_SITE, () => revision)).toEqual({ commit: HEAD, path: 'a.png' });

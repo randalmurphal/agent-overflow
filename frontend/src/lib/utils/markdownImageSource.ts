@@ -64,7 +64,7 @@ export function forgeMarkdownImageSource(
   const { backend, pr, href } = attachment;
   return {
     key: forgeAttachmentCacheKey(backend, pr, href),
-    filename: forgeAttachmentName(pr.forge, href) || 'attachment',
+    filename: forgeAttachmentName(pr, href) || 'attachment',
     acquire: (tier) => acquireForgeAttachment(backend, pr, href, tier),
     original: (signal, maxWidth) => fetchForgeAttachmentBytes(backend, pr, href, maxWidth, signal),
     menuTag,

@@ -177,7 +177,7 @@ func (f *githubForge) ReadPRHistory(ctx context.Context, repo RepoReference, in 
 	if err != nil {
 		return PRHistory{}, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return PRHistory{}, err
 	}

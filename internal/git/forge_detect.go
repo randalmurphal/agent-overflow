@@ -9,16 +9,15 @@ import (
 	"agent-overflow/internal/repoidentity"
 )
 
-// forgeDetectionTTL bounds how long an origin-URL classification stays
-// cached. Origin URLs change rarely (the user reconfigures the remote
+// forgeDetectionTTL bounds how long an origin-URL read stays cached in
+// forgeCache. Origin URLs change rarely (the user reconfigures the remote
 // or migrates a repo), and the cache prevents `git remote get-url`
-// shell-outs in the lookupOpenPR / forgeFor hot path. We accept a
-// 5-minute window where a recently-changed remote still classifies as
-// the previous forge — a tradeoff documented next to the constant.
+// shell-outs in the lookupOpenPR / forgeFor hot path. Classification itself
+// runs against the current forgeHostCatalog snapshot on read, so newly
+// authenticated CLI hosts take effect without waiting for forgeDetectionTTL.
 const forgeDetectionTTL = 5 * time.Minute
 
 type forgeCacheEntry struct {
-	forge     string
 	origin    originIdentity
 	expiresAt time.Time
 }
@@ -95,9 +94,9 @@ func (c *Core) OriginRemoteURL(cwd string) string {
 
 // DetectForge returns the canonical forge id ("github" | "gitlab") for
 // cwd's origin remote, or "" when the remote is missing or the host is
-// unsupported. Results are memoized for forgeDetectionTTL on the Core
-// instance; callers do not need to invalidate explicitly because
-// Core.Status writes to the same cache on every refresh.
+// unconfigured or ambiguous. The origin URL read is memoized for
+// forgeDetectionTTL; host classification runs against the current
+// forgeHostCatalog snapshot outside forgeCacheMu.
 func (c *Core) DetectForge(cwd string) string {
 	if cwd == "" {
 		return ""
@@ -105,30 +104,23 @@ func (c *Core) DetectForge(cwd string) string {
 	now := c.nowFn()
 
 	c.forgeCacheMu.RLock()
-	if entry, ok := c.forgeCache[cwd]; ok && entry.expiresAt.After(now) {
-		c.forgeCacheMu.RUnlock()
-		return entry.forge
-	}
+	entry, ok := c.forgeCache[cwd]
 	c.forgeCacheMu.RUnlock()
+	if ok && entry.expiresAt.After(now) {
+		return c.classifyOrigin(entry.origin)
+	}
 
 	return c.recordOrigin(cwd, c.originRemote(cwd), now)
 }
 
-// recordOrigin classifies origin, memoizes the classification together
-// with the identity it was derived from, and returns the forge id. Called
-// by both DetectForge (on cache miss) and Status (each refresh) so the two
-// paths share the same TTL window — and so classification can never be
-// cached apart from the origin it describes. Sweeps expired sibling
-// entries on write so the map's footprint stays bounded by the number of
-// active (non-expired) workspaces rather than the lifetime total.
+// recordOrigin memoizes the observed origin identity for cwd and classifies it
+// against the current forgeHostCatalog snapshot. Called by both DetectForge
+// (on cache miss) and Status (each refresh) so the two paths share the same
+// origin TTL window. Sweeps expired sibling entries on write so the map's
+// footprint stays bounded by active workspaces.
 func (c *Core) recordOrigin(cwd string, origin originIdentity, now time.Time) string {
-	forge := ""
-	if origin.known {
-		forge = classifyOriginURL(origin.url, c.gitLabHostsSnapshot())
-	}
 	c.forgeCacheMu.Lock()
 	c.forgeCache[cwd] = forgeCacheEntry{
-		forge:     forge,
 		origin:    origin,
 		expiresAt: now.Add(forgeDetectionTTL),
 	}
@@ -138,13 +130,30 @@ func (c *Core) recordOrigin(cwd string, origin originIdentity, now time.Time) st
 		}
 	}
 	c.forgeCacheMu.Unlock()
-	return forge
+	return c.classifyOrigin(origin)
 }
 
-// cachedOrigin returns the origin identity recorded alongside a live forge
-// classification for cwd, without shelling out. A miss or an expired entry
-// returns an unknown identity — callers must read that as "no information
-// about the remote", never as "no remote".
+// classifyOrigin classifies an origin identity against the current
+// forgeHostCatalog snapshot. Always called outside forgeCacheMu so CLI config
+// stat/read I/O never holds the cache lock.
+func (c *Core) classifyOrigin(origin originIdentity) string {
+	if !origin.known {
+		return ""
+	}
+	parsed, ok := repoidentity.ParseOrigin(origin.url)
+	if !ok {
+		return ""
+	}
+	res := c.forgeHosts.lookup(parsed.Host)
+	if res.outcome != forgeHostKnown {
+		return ""
+	}
+	return res.forge
+}
+
+// cachedOrigin returns the origin identity recorded for cwd without shelling
+// out. A miss or an expired entry returns an unknown identity — callers must
+// read that as "no information about the remote", never as "no remote".
 func (c *Core) cachedOrigin(cwd string) originIdentity {
 	c.forgeCacheMu.RLock()
 	defer c.forgeCacheMu.RUnlock()
@@ -154,179 +163,25 @@ func (c *Core) cachedOrigin(cwd string) originIdentity {
 	return originIdentity{}
 }
 
-// InvalidateForgeCache drops the cached forge classification for cwd,
-// together with the cached origin identity and default branch it was
-// derived from. Use after a known origin-URL change (e.g., the user
-// reconfigured their remote and clicked Refresh) so the next DetectForge
-// / Status call re-runs `git remote get-url origin` rather than waiting
-// up to forgeDetectionTTL / repoMetaTTL for the cached values to expire.
+// InvalidateForgeCache drops the cached origin identity for cwd, together with
+// its cached default branch, and bypasses the CLI-host stat coalesce window so
+// the next DetectForge / Status call observes both remote changes and recent
+// gh/glab logins immediately.
 func (c *Core) InvalidateForgeCache(cwd string) {
 	c.forgeCacheMu.Lock()
 	delete(c.forgeCache, cwd)
 	c.forgeCacheMu.Unlock()
 	c.invalidateRepoMeta(cwd)
+	c.forgeHosts.forceRefresh()
 }
 
-// InvalidateAllForgeCache drops every cached forge classification.
-// Use when the configured GitLab self-hosted host list changes — every
-// cwd's classification could have flipped, and waiting up to
-// forgeDetectionTTL for stale entries to expire would leave Ship
-// Changes showing "remote is not GitHub or GitLab" against repos that
-// just became recognised.
+// InvalidateAllForgeCache drops every cached origin identity and forces the
+// next custom-host lookup to re-stat CLI configs.
 func (c *Core) InvalidateAllForgeCache() {
 	c.forgeCacheMu.Lock()
-	defer c.forgeCacheMu.Unlock()
 	clear(c.forgeCache)
-}
-
-// SetGitLabHosts replaces the self-hosted GitLab hostname snapshot
-// classifyOriginURL consults. Callers (the app's settings side-effect
-// hook) typically pair this with InvalidateAllForgeCache so the next
-// Status / DetectForge call reclassifies under the new list rather
-// than waiting for the per-cwd TTL window to expire. A defensive copy
-// is taken so the caller is free to mutate its slice afterwards.
-func (c *Core) SetGitLabHosts(hosts []string) {
-	var snapshot []string
-	if len(hosts) > 0 {
-		snapshot = make([]string, len(hosts))
-		copy(snapshot, hosts)
-	}
-	c.gitlabHostsMu.Lock()
-	c.gitlabHosts = snapshot
-	c.gitlabHostsMu.Unlock()
-}
-
-// gitLabHostsSnapshot returns a read-locked copy of the current
-// allowlist for classifyOriginURL. Returns nil when no hosts are
-// configured — nil iterates zero times in the classifier's loop.
-func (c *Core) gitLabHostsSnapshot() []string {
-	c.gitlabHostsMu.RLock()
-	defer c.gitlabHostsMu.RUnlock()
-	if len(c.gitlabHosts) == 0 {
-		return nil
-	}
-	out := make([]string, len(c.gitlabHosts))
-	copy(out, c.gitlabHosts)
-	return out
-}
-
-// classifyOriginURL parses a git remote URL and returns the forge id
-// ("github" | "gitlab" | "") for literal hostname matching.
-//
-// Accepted shapes (per host):
-//
-//	HTTPS:    https://github.com/owner/repo[.git]
-//	SSH alias: git@github.com:owner/repo[.git]
-//	SSH URL:  ssh://git@github.com/owner/repo[.git]
-//	git://    git://github.com/owner/repo[.git]
-//
-// `gitlabHosts` is the user-configured allowlist of self-hosted GitLab
-// hostnames; entries match against the canonicalised extractRemoteHost
-// value, so all four URL shapes work for self-hosted GitLab too.
-// Entries are expected to be pre-normalised (lowercase, bare hostname);
-// settings.validateGitLabHosts enforces that on write.
-//
-// Anything else (Bitbucket, Gitea, unrecognised self-hosted) returns ""
-// so the caller surfaces "no forge integration available" to the user.
-func classifyOriginURL(remoteURL string, gitlabHosts []string) string {
-	host := extractRemoteHost(remoteURL)
-	switch host {
-	case "github.com":
-		return "github"
-	case "gitlab.com":
-		return "gitlab"
-	}
-	if host == "" {
-		return ""
-	}
-	for _, h := range gitlabHosts {
-		if h == host {
-			return "gitlab"
-		}
-	}
-	return ""
-}
-
-// unsupportedForgeReason is the sentence a PR feature shows in place of
-// itself for a checkout whose origin is on a forge host this release does
-// not support, and "" for every other origin. GitHub Enterprise Server
-// and GHE.com are such hosts: their API differs from github.com's, so
-// their origins classify as no forge and nothing is sent to them. A GHE.com
-// host is SUBDOMAIN.ghe.com; a GitHub Enterprise Server host is any name,
-// so the one recognized is the conventional github.EXAMPLE or ghe.EXAMPLE.
-// A host the user listed as GitLab is GitLab's.
-func unsupportedForgeReason(remoteURL string, gitlabHosts []string) string {
-	host := extractRemoteHost(remoteURL)
-	if host == "" || classifyOriginURL(remoteURL, gitlabHosts) != "" || !githubEnterpriseHost(host) {
-		return ""
-	}
-	return "Pull requests on GitHub Enterprise (" + host + ") are not supported yet."
-}
-
-// githubEnterpriseHost reports whether host names a GHE.com tenant or
-// looks like a GitHub Enterprise Server (see unsupportedForgeReason).
-func githubEnterpriseHost(host string) bool {
-	if strings.HasSuffix(host, ".ghe.com") && len(host) > len(".ghe.com") {
-		return true
-	}
-	first, rest, ok := strings.Cut(host, ".")
-	return ok && strings.Contains(rest, ".") && (first == "github" || first == "ghe")
-}
-
-// extractRemoteHost reduces a git remote URL to its canonical lowercase
-// host. Returns "" for empty or malformed inputs.
-//
-// Recognised shapes (priority order):
-//  1. SSH alias `user@host:path` — the colon after host is the path
-//     separator, not a port. Detected before scheme parsing because
-//     net/url would mis-interpret this as scheme=user.
-//  2. URL form `scheme://[user@]host[:port]/path`.
-//  3. Bare `host/path`.
-//
-// `@` stripping is scoped to the authority segment (between scheme and
-// the first path slash) so a URL like `https://github.com/foo@bar/repo`
-// is not misclassified by treating the path's `@` as a userinfo
-// delimiter.
-func extractRemoteHost(remoteURL string) string {
-	s := strings.TrimSpace(remoteURL)
-	if s == "" {
-		return ""
-	}
-
-	// SSH alias `user@host:path`: detect before any scheme handling.
-	if !strings.Contains(s, "://") {
-		if at := strings.Index(s, "@"); at >= 0 {
-			rest := s[at+1:]
-			if colon := strings.Index(rest, ":"); colon >= 0 {
-				return strings.ToLower(rest[:colon])
-			}
-		}
-	}
-
-	// Strip scheme.
-	if idx := strings.Index(s, "://"); idx >= 0 {
-		s = s[idx+3:]
-	}
-
-	// Isolate the authority by cutting at the first path slash; only
-	// then look for `@` so an `@` inside the path can't be mistaken
-	// for a userinfo delimiter.
-	authority := s
-	if slash := strings.Index(s, "/"); slash >= 0 {
-		authority = s[:slash]
-	}
-
-	// Strip optional `user@` prefix from the authority.
-	if at := strings.Index(authority, "@"); at >= 0 {
-		authority = authority[at+1:]
-	}
-
-	// Strip optional `:port` suffix.
-	if colon := strings.Index(authority, ":"); colon >= 0 {
-		authority = authority[:colon]
-	}
-
-	return strings.ToLower(authority)
+	c.forgeCacheMu.Unlock()
+	c.forgeHosts.forceRefresh()
 }
 
 // OriginUnknownError is a repository-scoped forge operation on a checkout
@@ -348,11 +203,10 @@ func (e *OriginUnknownError) Error() string {
 // Is matches ErrOriginNotForge, whatever the origin lacked.
 func (e *OriginUnknownError) Is(target error) bool { return target == ErrOriginNotForge }
 
-// originCoordinates is the forge, host and project path a
-// repository-scoped forge operation on cwd addresses, from the origin
-// identity forge detection cached for cwd (read again when none is
-// cached). The host is the bare hostname, as the remote names it, and
-// the project path is unescaped.
+// originCoordinates is the forge, canonical web authority host, and unescaped
+// project path a repository-scoped forge operation on cwd addresses, from the
+// origin identity forge detection cached for cwd (read again when none is
+// cached).
 func (c *Core) originCoordinates(cwd string) (forge, host, project string, err error) {
 	if cwd == "" {
 		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "no checkout path"}
@@ -371,21 +225,24 @@ func (c *Core) originCoordinates(cwd string) (forge, host, project string, err e
 	case !origin.known:
 		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "there is none"}
 	}
-	locator := repoidentity.Locator(origin.url)
-	if locator == "" {
+	parsed, ok := repoidentity.ParseOrigin(origin.url)
+	if !ok {
 		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "the origin URL does not name a network repository"}
 	}
-	host, escaped, _ := strings.Cut(locator, "/")
-	gitlabHosts := c.gitLabHostsSnapshot()
-	forge = classifyOriginURL("https://"+locator, gitlabHosts)
-	if forge == "" {
-		reason := "the origin host " + host + " is not a supported forge"
-		if unsupportedForgeReason("https://"+locator, gitlabHosts) != "" {
-			reason = "the origin host " + host + " is GitHub Enterprise, which this release does not support"
+	host = parsed.Host
+	res := c.forgeHosts.lookup(host)
+	switch res.outcome {
+	case forgeHostKnown:
+		forge = res.forge
+	case forgeHostAmbiguous:
+		return "", "", "", &OriginUnknownError{
+			Cwd:    cwd,
+			Reason: "the origin host " + host + " is configured in both gh and glab; remove it from the CLI that does not own it",
 		}
-		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: reason}
+	case forgeHostUnknown:
+		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "the origin host " + host + " is not a configured forge"}
 	}
-	project, err = url.PathUnescape(escaped)
+	project, err = url.PathUnescape(parsed.Path)
 	if err == nil {
 		_, _, err = SplitProjectForForge(forge, project)
 	}

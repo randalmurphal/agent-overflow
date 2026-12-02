@@ -8,24 +8,32 @@ import (
 	"agent-overflow/internal/testutil"
 )
 
-func TestClassifyOriginURL(t *testing.T) {
+func TestClassifyBuiltInOrigins(t *testing.T) {
 	t.Parallel()
+	core := NewCore()
 	cases := []struct {
 		name string
 		url  string
 		want string
 	}{
-		// GitHub — recognised.
+		// GitHub Cloud — recognised without CLI config.
 		{"github https", "https://github.com/owner/repo", "github"},
 		{"github https with .git", "https://github.com/owner/repo.git", "github"},
+		{"github https explicit 443", "https://github.com:443/owner/repo.git", "github"},
 		{"github http", "http://github.com/owner/repo", "github"},
 		{"github ssh alias", "git@github.com:owner/repo.git", "github"},
+		{"github ssh-over-443 url", "ssh://git@ssh.github.com:443/owner/repo.git", "github"},
+		{"github ssh-over-443 scp", "git@ssh.github.com:owner/repo.git", "github"},
 		{"github ssh url", "ssh://git@github.com/owner/repo.git", "github"},
 		{"github ssh url with port", "ssh://git@github.com:22/owner/repo.git", "github"},
 		{"github git protocol", "git://github.com/owner/repo.git", "github"},
 		{"github mixed case", "https://GitHub.com/owner/repo", "github"},
+		{"github with at-sign in path", "https://github.com/foo@bar/repo", "github"},
+		{"ghe.com tenant https", "https://acme.ghe.com/owner/repo.git", "github"},
+		{"ghe.com tenant ssh", "acme@acme.ghe.com:owner/repo.git", "github"},
+		{"ghe.com tenant mixed case", "https://My-Corp.GHE.COM/Owner/Repo", "github"},
 
-		// GitLab — recognised.
+		// GitLab — recognised without CLI config.
 		{"gitlab https", "https://gitlab.com/group/repo", "gitlab"},
 		{"gitlab https subgroup", "https://gitlab.com/group/sub/repo", "gitlab"},
 		{"gitlab https with .git", "https://gitlab.com/group/repo.git", "gitlab"},
@@ -33,11 +41,17 @@ func TestClassifyOriginURL(t *testing.T) {
 		{"gitlab ssh alias subgroup", "git@gitlab.com:group/sub/repo.git", "gitlab"},
 		{"gitlab ssh url", "ssh://git@gitlab.com/group/repo.git", "gitlab"},
 
-		// Unrecognised → "".
+		// Unrecognised without CLI config → "".
 		{"empty", "", ""},
 		{"whitespace", "   ", ""},
 		{"bitbucket", "https://bitbucket.org/owner/repo", ""},
 		{"gitea self-hosted", "https://git.example.com/owner/repo", ""},
+		{"unconfigured ghes", "https://github.acme.corp/owner/repo.git", ""},
+		{"unconfigured self-hosted gitlab", "https://gitlab.acme.corp/group/repo.git", ""},
+		{"bare ghe.com", "https://ghe.com/owner/repo", ""},
+		{"ghe.com api subdomain", "https://api.acme.ghe.com/owner/repo", ""},
+		{"ghe.com ssh subdomain", "ssh://git@ssh.acme.ghe.com:443/owner/repo.git", ""},
+		{"github non-default web port", "https://github.com:8443/owner/repo", ""},
 		{"github subdomain", "https://api.github.com/owner/repo", ""},
 		{"gitlab subdomain", "https://about.gitlab.com/group/repo", ""},
 		{"plain ssh server", "user@example.com:repo.git", ""},
@@ -47,121 +61,71 @@ func TestClassifyOriginURL(t *testing.T) {
 		{"github lookalike domain", "https://evilgithub.com/owner/repo", ""},
 		{"github subdomain attacker", "https://github.com.attacker.com/owner/repo", ""},
 		{"gitlab lookalike domain", "https://evilgitlab.com/group/repo", ""},
-		// `@` in path must NOT be mistaken for userinfo when the path is
-		// inside the host segment. https://github.com/foo@bar/repo is a
-		// valid github URL with `foo@bar` as the namespace; the host
-		// must remain github.com.
-		{"github with at-sign in path", "https://github.com/foo@bar/repo", "github"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyOriginURL(tc.url, nil); got != tc.want {
-				t.Errorf("classifyOriginURL(%q, nil) = %q, want %q", tc.url, got, tc.want)
+			if got := core.classifyOrigin(originIdentity{url: tc.url, known: tc.url != ""}); got != tc.want {
+				t.Errorf("classifyOrigin(%q) = %q, want %q", tc.url, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestClassifyOriginURLWithSelfHostedGitLab(t *testing.T) {
+func TestClassifyOriginsWithCustomHosts(t *testing.T) {
 	t.Parallel()
-	hosts := []string{"gitlab.mycompany.com", "gl.example.test"}
+	core := NewCore(WithStaticForgeHosts(map[string]string{
+		"github.acme.corp":          "github",
+		"gitlab.mycompany.com":      "gitlab",
+		"gitlab.mycompany.com:8443": "gitlab",
+		"[::1]:8443":                "github",
+		"both.corp.test":            "ambiguous",
+	}))
 	cases := []struct {
 		name string
 		url  string
 		want string
 	}{
-		// Self-hosted GitLab — recognised when the host is in the
-		// allowlist.
-		{"self-hosted https", "https://gitlab.mycompany.com/group/repo", "gitlab"},
-		{"self-hosted https with .git", "https://gitlab.mycompany.com/group/repo.git", "gitlab"},
-		{"self-hosted ssh alias", "git@gitlab.mycompany.com:group/repo.git", "gitlab"},
-		{"self-hosted ssh url", "ssh://git@gitlab.mycompany.com/group/repo.git", "gitlab"},
-		{"self-hosted mixed case", "https://GITLAB.mycompany.com/group/repo", "gitlab"},
-		{"second allowlist host", "https://gl.example.test/group/repo", "gitlab"},
-		// gitlab.com / github.com still match literally even with
-		// allowlist configured.
-		{"literal gitlab.com still works", "https://gitlab.com/group/repo", "gitlab"},
-		{"literal github.com still works", "https://github.com/owner/repo", "github"},
-		// Lookalike-host rejections (security regression guards).
-		{"lookalike domain", "https://evil-gitlab.mycompany.com.attacker.com/x", ""},
-		{"unlisted self-hosted", "https://gitlab.other.com/x/y", ""},
-		{"empty allowlist host", "", ""},
+		{"ghes https", "https://github.acme.corp/owner/repo.git", "github"},
+		{"ghes ssh", "git@github.acme.corp:owner/repo.git", "github"},
+		{"ghes ssh custom port", "ssh://git@github.acme.corp:2222/owner/repo.git", "github"},
+		{"self-hosted gitlab https", "https://gitlab.mycompany.com/group/repo", "gitlab"},
+		{"self-hosted gitlab ssh", "git@gitlab.mycompany.com:group/repo.git", "gitlab"},
+		{"self-hosted gitlab explicit web port", "https://gitlab.mycompany.com:8443/group/repo.git", "gitlab"},
+		{"different web port on same host stays unconfigured", "https://gitlab.mycompany.com:9443/group/repo.git", ""},
+		{"ipv6 web authority", "https://[::1]:8443/owner/repo.git", "github"},
+		{"ambiguous host classifies empty", "https://both.corp.test/owner/repo.git", ""},
+		{"lookalike domain", "https://evil-gitlab.mycompany.com.attacker.com/x/y", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyOriginURL(tc.url, hosts); got != tc.want {
-				t.Errorf("classifyOriginURL(%q, %v) = %q, want %q", tc.url, hosts, got, tc.want)
+			if got := core.classifyOrigin(originIdentity{url: tc.url, known: true}); got != tc.want {
+				t.Errorf("classifyOrigin(%q) = %q, want %q", tc.url, got, tc.want)
 			}
 		})
 	}
 }
 
-// GitHub Enterprise origins are no forge and say so in one sentence; every
-// other origin, github.com through gh's login alone, a listed GitLab host
-// and an unknown host among them, says nothing.
-func TestUnsupportedForgeReasonNamesGitHubEnterprise(t *testing.T) {
-	t.Parallel()
-	gitlabHosts := []string{"github.gitlab-mirror.corp"}
-	for _, tc := range []struct{ url, host string }{
-		{"https://github.acme.corp/acme/widgets.git", "github.acme.corp"},
-		{"git@github.acme.corp:acme/widgets.git", "github.acme.corp"},
-		{"ssh://git@ghe.example.com:2222/acme/widgets.git", "ghe.example.com"},
-		{"https://acme.ghe.com/acme/widgets", "acme.ghe.com"},
-	} {
-		if got := classifyOriginURL(tc.url, gitlabHosts); got != "" {
-			t.Errorf("classifyOriginURL(%q) = %q, want no forge", tc.url, got)
-		}
-		if got, want := unsupportedForgeReason(tc.url, gitlabHosts), "Pull requests on GitHub Enterprise ("+tc.host+") are not supported yet."; got != want {
-			t.Errorf("unsupportedForgeReason(%q) = %q, want %q", tc.url, got, want)
-		}
-	}
-	for _, url := range []string{
-		"https://github.com/acme/widgets.git",
-		"git@ssh.github.com:acme/widgets.git",
-		"https://gitlab.com/grp/widgets.git",
-		"https://github.gitlab-mirror.corp/grp/widgets.git",
-		"https://git.example.com/acme/widgets.git",
-		"https://api.github.com/acme/widgets",
-		"https://ghe.com/acme/widgets",
-		"https://github.local/acme/widgets",
-		"/var/lib/git/widgets.git",
-		"",
-	} {
-		if got := unsupportedForgeReason(url, gitlabHosts); got != "" {
-			t.Errorf("unsupportedForgeReason(%q) = %q, want none", url, got)
-		}
-	}
-}
-
-func TestSetGitLabHostsClassificationRoundTrip(t *testing.T) {
+func TestStaticHostsReclassifyWithoutWaitingForOriginTTL(t *testing.T) {
 	t.Parallel()
 	repo := initGitRepo(t)
 	testutil.RunGit(t, repo, "remote", "add", "origin", "https://gitlab.mycompany.com/group/repo.git")
 
 	core := NewCore()
 	if got := core.DetectForge(repo); got != "" {
-		t.Fatalf("DetectForge before SetGitLabHosts = %q, want empty", got)
+		t.Fatalf("DetectForge before config = %q, want empty", got)
 	}
 
-	core.SetGitLabHosts([]string{"gitlab.mycompany.com"})
-	// Cache still has the stale "" entry from the first call — without
-	// InvalidateAllForgeCache the new allowlist would be invisible until
-	// forgeDetectionTTL elapsed.
-	if got := core.DetectForge(repo); got != "" {
-		t.Errorf("DetectForge before invalidation = %q, want empty (cached)", got)
-	}
-
-	core.InvalidateAllForgeCache()
+	// Updating the host catalog takes effect immediately on the next read
+	// because forgeCache caches the origin identity, not a stale forge string.
+	core.SetIsolatedForgeHosts(map[string]string{"gitlab.mycompany.com": "gitlab"})
 	if got := core.DetectForge(repo); got != "gitlab" {
-		t.Errorf("DetectForge after SetGitLabHosts + invalidation = %q, want gitlab", got)
+		t.Errorf("DetectForge after adding host = %q, want gitlab", got)
 	}
 
-	// Removing the host should reclassify back to "" once invalidated.
-	core.SetGitLabHosts(nil)
-	core.InvalidateAllForgeCache()
+	core.SetIsolatedForgeHosts(nil)
 	if got := core.DetectForge(repo); got != "" {
-		t.Errorf("DetectForge after SetGitLabHosts(nil) = %q, want empty", got)
+		t.Errorf("DetectForge after clearing host = %q, want empty", got)
 	}
 }
 
@@ -181,30 +145,6 @@ func TestInvalidateAllForgeCacheClearsEveryEntry(t *testing.T) {
 	}
 }
 
-func TestExtractRemoteHost(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		input string
-		want  string
-	}{
-		{"https://github.com/owner/repo", "github.com"},
-		{"https://user@github.com/owner/repo", "github.com"},
-		{"https://github.com:443/owner/repo", "github.com"},
-		{"git@github.com:owner/repo.git", "github.com"},
-		{"ssh://git@github.com:22/owner/repo.git", "github.com"},
-		{"git://github.com/owner/repo", "github.com"},
-		{"https://GitLab.com/group/repo", "gitlab.com"},
-		{"  https://github.com/owner/repo  ", "github.com"},
-		{"", ""},
-		{"   ", ""},
-	}
-	for _, tc := range cases {
-		if got := extractRemoteHost(tc.input); got != tc.want {
-			t.Errorf("extractRemoteHost(%q) = %q, want %q", tc.input, got, tc.want)
-		}
-	}
-}
-
 // forgeFor dispatches on the detected forge; an unsupported origin gets the
 // nullForge (empty ID).
 func TestDetectForgeReadsOriginURL(t *testing.T) {
@@ -215,8 +155,9 @@ func TestDetectForgeReadsOriginURL(t *testing.T) {
 		want      string
 	}{
 		{"github", "https://github.com/owner/repo.git", "github"},
+		{"ghe.com", "https://acme.ghe.com/owner/repo.git", "github"},
 		{"gitlab", "git@gitlab.com:group/repo.git", "gitlab"},
-		{"self-hosted", "https://git.example.com/owner/repo", ""},
+		{"unconfigured self-hosted", "https://git.example.com/owner/repo", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,7 +285,7 @@ func TestInvalidateForgeCacheIsScopedToCwd(t *testing.T) {
 	if hasA {
 		t.Error("InvalidateForgeCache did not drop /repo/a")
 	}
-	if !hasB || entryB.forge != "gitlab" {
+	if !hasB || core.classifyOrigin(entryB.origin) != "gitlab" {
 		t.Error("InvalidateForgeCache should not have touched /repo/b")
 	}
 }

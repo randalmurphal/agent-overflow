@@ -54,7 +54,7 @@ func (f *githubForge) PostLineComment(ctx context.Context, ref PRReference, head
 	if err != nil {
 		return err
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func (f *githubForge) PostLineComment(ctx context.Context, ref PRReference, head
 // PostPRComment answers the comment's node id: the read names a
 // conversation comment, and its thread, by it.
 func (f *githubForge) PostPRComment(ctx context.Context, ref PRReference, body string) (string, error) {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +161,7 @@ func requireCommentOnPR(ctx context.Context, client *forgeapi.Client, ref PRRefe
 // answer names the comment: a 200 that updated nothing must not read as
 // an edit.
 func (f *githubForge) EditComment(ctx context.Context, ref PRReference, target CommentTarget, body string) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (f *githubForge) EditComment(ctx context.Context, ref PRReference, target C
 }
 
 func (f *githubForge) DeleteComment(ctx context.Context, ref PRReference, target CommentTarget) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}

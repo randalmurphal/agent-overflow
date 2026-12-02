@@ -211,6 +211,22 @@ describe('bare GitHub attachment URLs', () => {
     // Glued into a longer word: not a reference, so not a bound.
     expect(start('xhttps://github.com/user-attachments/assets/x')).toBeUndefined();
   });
+
+  it('claims bare attachment URLs on a GitHub Enterprise host and ignores other hosts', () => {
+    const ghePr: PRRef = { ...GITHUB_PR, host: 'acme.ghe.com' };
+    const ownUrl = 'https://acme.ghe.com/user-attachments/assets/ghe-123';
+    expect(claimed(lex(`See ${ownUrl}`, fullStack(ghePr)))).toEqual([
+      {
+        type: 'image',
+        raw: ownUrl,
+        text: 'ghe-123',
+        title: ownUrl,
+        href: ownUrl,
+      },
+    ]);
+    expect(claimed(lex('https://github.com/user-attachments/assets/other', fullStack(ghePr)))).toEqual([]);
+    expect(claimed(lex('https://private-user-images.githubusercontent.com/1/shot.png?jwt=abc', fullStack(ghePr)))).toEqual([]);
+  });
 });
 
 describe('embedded HTML', () => {

@@ -540,6 +540,8 @@ func (a *App) buildGitCore(forgeAPI *forgeapi.Service) *gitops.Core {
 		}
 		slices.Sort(env)
 		opts = append(opts, gitops.WithIsolatedForgeCLIs(a.forgeCLIs.fake, env))
+	} else {
+		opts = append(opts, gitops.WithCLIForgeHosts())
 	}
 	return gitops.NewCore(opts...)
 }

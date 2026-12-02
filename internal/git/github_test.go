@@ -26,6 +26,8 @@ func TestCreatePRReturnsURL(t *testing.T) {
 	mockexec.Write(t, ghPath, script)
 
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GH_HOST", "")
 
 	core := NewCore()
 	url, err := core.ForgeByID("github").CreatePR(t.Context(), t.TempDir(), "Demo PR", "Body", "release", false)
@@ -78,6 +80,8 @@ func TestCreatePRHandlesNonZeroExit(t *testing.T) {
 	mockexec.Write(t, ghPath, script)
 
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GH_HOST", "")
 
 	core := NewCore()
 	_, err := core.ForgeByID("github").CreatePR(t.Context(), t.TempDir(), "Test PR", "body", "", false)
@@ -100,6 +104,8 @@ func TestCreatePRHandlesEmptyURL(t *testing.T) {
 	mockexec.Write(t, ghPath, script)
 
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GH_HOST", "")
 
 	core := NewCore()
 	_, err := core.ForgeByID("github").CreatePR(t.Context(), t.TempDir(), "Test PR", "body", "", false)
@@ -113,6 +119,8 @@ func TestCreatePRHandlesEmptyURL(t *testing.T) {
 
 func TestCreatePRHandlesMissingGH(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GH_HOST", "")
 
 	core := NewCore()
 	_, err := core.ForgeByID("github").CreatePR(t.Context(), t.TempDir(), "Test PR", "body", "", false)

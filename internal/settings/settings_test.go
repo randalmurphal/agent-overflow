@@ -65,9 +65,6 @@ func TestGetReturnsDefaultsOnMissingFile(t *testing.T) {
 	if got.FontSize != 13 {
 		t.Errorf("FontSize default = %d, want 13", got.FontSize)
 	}
-	if got.GitLabSelfHostedHosts != nil {
-		t.Errorf("GitLabSelfHostedHosts default = %v, want nil", got.GitLabSelfHostedHosts)
-	}
 	if got.ActivityRunDefault != "collapsed" {
 		t.Errorf("ActivityRunDefault default = %q, want %q", got.ActivityRunDefault, "collapsed")
 	}

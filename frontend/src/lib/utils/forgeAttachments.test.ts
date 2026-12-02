@@ -48,12 +48,28 @@ describe('github attachment shapes', () => {
   });
 
   it('names the file segment when there is one, else the id', () => {
-    expect(forgeAttachmentName('github', 'https://github.com/user-attachments/files/1/a%20b.pdf'))
+    expect(forgeAttachmentName(GITHUB_PR, 'https://github.com/user-attachments/files/1/a%20b.pdf'))
       .toBe('a b.pdf');
-    expect(forgeAttachmentName('github', 'https://github.com/user-attachments/assets/abc-123'))
+    expect(forgeAttachmentName(GITHUB_PR, 'https://github.com/user-attachments/assets/abc-123'))
       .toBe('abc-123');
-    expect(forgeAttachmentName('github', 'https://private-user-images.githubusercontent.com/1/shot.png?jwt=x'))
+    expect(forgeAttachmentName(GITHUB_PR, 'https://private-user-images.githubusercontent.com/1/shot.png?jwt=x'))
       .toBe('shot.png');
+  });
+
+  it('scopes GitHub Enterprise attachments to the PR host and rejects cross-host or public private-user-images URLs', () => {
+    const gheCom: PRRef = { ...GITHUB_PR, host: 'acme.ghe.com' };
+    const ghesPort: PRRef = { ...GITHUB_PR, host: 'github.acme.corp:8443' };
+
+    expect(isForgeAttachmentHref(gheCom, 'https://acme.ghe.com/user-attachments/assets/abc-123')).toBe(true);
+    expect(isForgeAttachmentHref(gheCom, 'https://acme.ghe.com/acme/widget/files/1/report.pdf')).toBe(true);
+    expect(isForgeAttachmentHref(gheCom, 'https://github.com/user-attachments/assets/abc-123')).toBe(false);
+    expect(isForgeAttachmentHref(gheCom, 'https://private-user-images.githubusercontent.com/1/2.png?jwt=x')).toBe(false);
+    expect(forgeAttachmentName(gheCom, 'https://acme.ghe.com/user-attachments/files/1/demo%20clip.mp4')).toBe('demo clip.mp4');
+    expect(browserUrlForForgeAttachment('github', 'http://acme.ghe.com/user-attachments/assets/abc', '', gheCom))
+      .toBe('https://acme.ghe.com/user-attachments/assets/abc');
+
+    expect(isForgeAttachmentHref(ghesPort, 'https://github.acme.corp:8443/user-attachments/assets/abc-123')).toBe(true);
+    expect(isForgeAttachmentHref(ghesPort, 'https://github.acme.corp/user-attachments/assets/abc-123')).toBe(false);
   });
 });
 
@@ -102,7 +118,7 @@ describe('gitlab upload shapes', () => {
   });
 
   it('percent-decodes the upload name', () => {
-    expect(forgeAttachmentName('gitlab', `/uploads/${HEX}/a%20b.png`)).toBe('a b.png');
+    expect(forgeAttachmentName(GITLAB_MR, `/uploads/${HEX}/a%20b.png`)).toBe('a b.png');
   });
 });
 

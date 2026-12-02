@@ -176,7 +176,7 @@ export const SETTINGS_SECTIONS = [
     id: 'git',
     label: 'Git',
     group: 'Workspace',
-    description: 'Background fetching, generated worktree branches, and self-hosted GitLab hosts.',
+    description: 'Background fetching and generated worktree branches.',
   },
   {
     id: 'editor',

@@ -325,7 +325,7 @@ export interface ForgeRepo {
   issues?: { number: number; title: string; state?: 'open' | 'closed' }[];
   milestones?: { title: string; iid?: number; group?: string }[];
   snippets?: { id: number; title: string }[];
-  /** GitLab: the host's release, and what its server lacks. */
+  /** GitHub (GHES) or GitLab: the host's release; `serverLacks` is GitLab-only. */
   serverVersion?: string;
   serverLacks?: 'introspection'[];
   /** The project this one is a fork of, seeded on the same host: a checkout of the fork opens its pull requests there. */
@@ -390,10 +390,20 @@ export interface ForgeAccount {
   epics?: { number: number; title: string; state?: 'open' | 'closed' }[];
 }
 
-/** Seed `repos`, each replacing the same forge and project, and add
- * `accounts`, which stay until HarnessReset. */
-export async function seedForge(harness: HarnessApp, repos: ForgeRepo[], accounts: ForgeAccount[] = []): Promise<void> {
-  await harness.rpc('HarnessForgeSeed', accounts.length ? { repos, accounts } : { repos });
+/** Seed `repos`, each replacing the same forge and project, optional `accounts`,
+ * and optional custom `hosts` (simulating local `gh`/`glab` CLI logins), which
+ * stay until HarnessReset. */
+export async function seedForge(
+  harness: HarnessApp,
+  repos: ForgeRepo[],
+  accounts: ForgeAccount[] = [],
+  hosts?: Record<string, 'github' | 'gitlab'>,
+): Promise<void> {
+  await harness.rpc('HarnessForgeSeed', {
+    repos,
+    ...(accounts.length ? { accounts } : {}),
+    ...(hosts && Object.keys(hosts).length ? { hosts } : {}),
+  });
 }
 
 /**

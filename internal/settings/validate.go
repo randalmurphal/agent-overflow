@@ -132,10 +132,6 @@ func validateSettings(current Settings) (Settings, error) {
 	}
 
 	var err error
-	current.GitLabSelfHostedHosts, err = validateGitLabHosts(current.GitLabSelfHostedHosts)
-	if err != nil {
-		return Settings{}, err
-	}
 	current.WorktreeBranchPrefix, err = validateWorktreeBranchPrefix(current.WorktreeBranchPrefix)
 	if err != nil {
 		return Settings{}, err
@@ -430,7 +426,6 @@ func sanitizeLoadedSettings(current Settings) Settings {
 	)
 	current.RecentWorkspaces = normalizeRecentWorkspaces(current.RecentWorkspaces)
 	current.BrowserChromiumPath = sanitizeChromiumPath(current.BrowserChromiumPath)
-	current.GitLabSelfHostedHosts = sanitizeGitLabHosts(current.GitLabSelfHostedHosts)
 	current.Network = sanitizeNetwork(current.Network)
 	current.ClaudeHiddenModels = dedupeTrimmed(current.ClaudeHiddenModels, MaxHiddenModels)
 	current.CodexHiddenModels = dedupeTrimmed(current.CodexHiddenModels, MaxHiddenModels)
@@ -863,92 +858,6 @@ func normalizeBinaryPath(value, fallback string) string {
 		return fallback
 	}
 	return trimmed
-}
-
-// MaxGitLabSelfHostedHosts caps the allowlist length. A self-hosted-
-// GitLab user usually has one or two corporate hosts; an upper bound of
-// 50 leaves comfortable headroom while keeping the linear scan in
-// classifyOriginURL cheap.
-const MaxGitLabSelfHostedHosts = 50
-
-// validateGitLabHosts strictly validates and normalises the gitlab-host
-// allowlist on Update. Hosts are trimmed, lowercased, deduped, and
-// rejected if they look like anything other than a bare hostname.
-// Empty list / nil round-trip as nil (omitted from sparse JSON).
-func validateGitLabHosts(hosts []string) ([]string, error) {
-	if len(hosts) == 0 {
-		return nil, nil
-	}
-	if len(hosts) > MaxGitLabSelfHostedHosts {
-		return nil, fmt.Errorf(
-			"gitlabSelfHostedHosts has %d entries, max is %d",
-			len(hosts), MaxGitLabSelfHostedHosts,
-		)
-	}
-	out := make([]string, 0, len(hosts))
-	seen := make(map[string]struct{}, len(hosts))
-	for _, raw := range hosts {
-		host := strings.ToLower(strings.TrimSpace(raw))
-		if host == "" {
-			return nil, fmt.Errorf("gitlabSelfHostedHosts contains an empty entry")
-		}
-		if err := validateBareHostname(host); err != nil {
-			return nil, fmt.Errorf("gitlabSelfHostedHosts: %w", err)
-		}
-		if host == "github.com" || host == "gitlab.com" {
-			return nil, fmt.Errorf(
-				"gitlabSelfHostedHosts must not contain %q (already recognised by literal match)",
-				host,
-			)
-		}
-		if _, dup := seen[host]; dup {
-			continue
-		}
-		seen[host] = struct{}{}
-		out = append(out, host)
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
-// sanitizeGitLabHosts is the lenient load-time counterpart to
-// validateGitLabHosts. Invalid entries are dropped (with a log line) so
-// a hand-edited settings.json with one bad host doesn't strand the
-// whole allowlist. Caps the slice length defensively.
-func sanitizeGitLabHosts(hosts []string) []string {
-	if len(hosts) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(hosts))
-	seen := make(map[string]struct{}, len(hosts))
-	for _, raw := range hosts {
-		host := strings.ToLower(strings.TrimSpace(raw))
-		if host == "" {
-			continue
-		}
-		if err := validateBareHostname(host); err != nil {
-			log.Printf("settings: dropping invalid gitlabSelfHostedHosts entry %q: %v", raw, err)
-			continue
-		}
-		if host == "github.com" || host == "gitlab.com" {
-			log.Printf("settings: dropping redundant gitlabSelfHostedHosts entry %q (already recognised)", host)
-			continue
-		}
-		if _, dup := seen[host]; dup {
-			continue
-		}
-		seen[host] = struct{}{}
-		out = append(out, host)
-		if len(out) >= MaxGitLabSelfHostedHosts {
-			break
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 // RFC 1035 §3.1 caps an FQDN at 255 octets in the wire encoding, which

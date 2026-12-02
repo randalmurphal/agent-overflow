@@ -339,7 +339,7 @@ func TestFetchForgeAttachmentServesADerivedTier(t *testing.T) {
 	// A held derivative is answered without decoding the original again:
 	// with the cached original's bytes no longer an image, the tier still
 	// answers.
-	held, ok := app.forgeAttachments().Lookup(forgeattach.CacheKey(testGitLabPR.Forge, testGitLabPR.Project(), testGitLabPR.Number, testUploadHref()))
+	held, ok := app.forgeAttachments().Lookup(forgeattach.CacheKey(testGitLabPR.Forge, testGitLabPR.Host, testGitLabPR.Project(), testGitLabPR.Number, testUploadHref()))
 	if !ok {
 		t.Fatal("the original is not cached")
 	}
@@ -420,6 +420,77 @@ func TestOpenForgeAttachmentMissesAfterEviction(t *testing.T) {
 	app := &App{configDir: t.TempDir()}
 	if _, err := (attachmentTransfer{app: app}).OpenForgeAttachment("never-stored"); err == nil {
 		t.Fatal("OpenForgeAttachment answered for an id nothing stored")
+	}
+}
+
+// TestFetchForgeAttachmentSeparatesCacheByPortAuthority verifies at the App
+// boundary that two self-hosted GitLab authorities sharing a hostname on
+// different ports fetch and cache distinct bytes for the same project, PR
+// number, and relative upload href.
+func TestFetchForgeAttachmentSeparatesCacheByPortAuthority(t *testing.T) {
+	t.Parallel()
+	payloadA := sizedPNG(t, 4, 4)
+	payloadB := sizedPNG(t, 6, 4)
+	var requestsA, requestsB atomic.Int32
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gitlab/api/v4/metadata" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"19.3.0-ee","enterprise":true}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		switch r.Host {
+		case "gitlab.example.test:8443":
+			requestsA.Add(1)
+			_, _ = w.Write(payloadA)
+		case "gitlab.example.test:9443":
+			requestsB.Add(1)
+			_, _ = w.Write(payloadB)
+		default:
+			t.Errorf("unexpected host %q", r.Host)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fake.Close)
+	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: fake.URL, Token: "test-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+
+	core := gitops.NewCore(
+		gitops.WithForgeAPI(svc),
+		gitops.WithStaticForgeHosts(map[string]string{
+			"gitlab.example.test:8443": "gitlab",
+			"gitlab.example.test:9443": "gitlab",
+		}),
+	)
+	app, base := forgeAttachmentApp(t)
+	app.git = core
+
+	prA := gitops.PRReference{Forge: "gitlab", Host: "gitlab.example.test:8443", Namespace: "group", Repo: "widget", Number: 12}
+	prB := gitops.PRReference{Forge: "gitlab", Host: "gitlab.example.test:9443", Namespace: "group", Repo: "widget", Number: 12}
+
+	gotA, err := app.FetchForgeAttachment(t.Context(), prA, testUploadHref(), 0)
+	if err != nil {
+		t.Fatalf("FetchForgeAttachment(:8443): %v", err)
+	}
+	gotB, err := app.FetchForgeAttachment(t.Context(), prB, testUploadHref(), 0)
+	if err != nil {
+		t.Fatalf("FetchForgeAttachment(:9443): %v", err)
+	}
+	// Repeat fetch for :8443 must reuse its own cached bytes without hitting the forge.
+	if _, err := app.FetchForgeAttachment(t.Context(), prA, testUploadHref(), 0); err != nil {
+		t.Fatalf("cached FetchForgeAttachment(:8443): %v", err)
+	}
+	if requestsA.Load() != 1 || requestsB.Load() != 1 {
+		t.Fatalf("requests = (%d, %d), want (1, 1)", requestsA.Load(), requestsB.Load())
+	}
+	if resp, body := getBytes(t, base, gotA.URL); resp.StatusCode != http.StatusOK || !bytes.Equal(body, payloadA) {
+		t.Fatalf(":8443 served status=%d len=%d, want payloadA (%d)", resp.StatusCode, len(body), len(payloadA))
+	}
+	if resp, body := getBytes(t, base, gotB.URL); resp.StatusCode != http.StatusOK || !bytes.Equal(body, payloadB) {
+		t.Fatalf(":9443 served status=%d len=%d, want payloadB (%d)", resp.StatusCode, len(body), len(payloadB))
 	}
 }
 

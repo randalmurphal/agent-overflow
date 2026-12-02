@@ -21,7 +21,6 @@ export function defaultSettings(): Settings {
     recentWorkspaces: [...SETTINGS_DEFAULTS.recentWorkspaces],
     network: { ...SETTINGS_DEFAULTS.network },
     retention: { ...SETTINGS_DEFAULTS.retention },
-    gitlabSelfHostedHosts: [...SETTINGS_DEFAULTS.gitlabSelfHostedHosts],
     claudeHiddenModels: [...SETTINGS_DEFAULTS.claudeHiddenModels],
     codexHiddenModels: [...SETTINGS_DEFAULTS.codexHiddenModels],
     agyHiddenModels: [...SETTINGS_DEFAULTS.agyHiddenModels],
@@ -72,9 +71,6 @@ export function mergeSettingsWithDefaults(raw: Partial<Settings>): Settings {
       ...defaults.retention,
       ...result.retention,
     },
-    gitlabSelfHostedHosts: result.gitlabSelfHostedHosts
-      ? [...result.gitlabSelfHostedHosts]
-      : defaults.gitlabSelfHostedHosts,
     claudeHiddenModels: result.claudeHiddenModels
       ? [...result.claudeHiddenModels]
       : defaults.claudeHiddenModels,
