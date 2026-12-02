@@ -352,8 +352,17 @@ func TestTheSessionCookieCarriesTheLocalCredential(t *testing.T) {
 		// the two halves together.
 		replay := requestWith(t, "", "")
 		replay.AddCookie(cookie)
-		if got := transport.SessionCredential(replay); got != credential {
+		got := transport.SessionCredentials(replay)
+		if len(got) != 1 || got[0] != credential {
 			t.Fatalf("the planted cookie read back as %q", got)
+		}
+		// Shadowing the session cookie with a same-named garbage cookie ahead
+		// of the real one must still resolve the live session.
+		shadowed := requestWith(t, "", "")
+		shadowed.Header.Set("Cookie", cookie.Name+"=garbage; "+cookie.Name+"="+credential)
+		sid, ok := SessionForRequest(app, shadowed)
+		if !ok || sid == "" {
+			t.Fatalf("SessionForRequest with shadowed session cookie = (%q, %v), want live session", sid, ok)
 		}
 		return
 	}

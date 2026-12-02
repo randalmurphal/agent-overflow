@@ -97,14 +97,16 @@ func newAdmissionFixtureWith(t *testing.T, mutate func(*Config)) *admissionFixtu
 		// credential proceeds naming none, and one presenting the known
 		// credential names its session.
 		Sessions: &testSessionAuthority{resolve: func(r *http.Request) (string, bool) {
-			switch SessionCredential(r) {
-			case "":
+			creds := SessionCredentials(r)
+			if len(creds) == 0 {
 				return "", true
-			case admissionSessionCredential:
-				return admissionSessionID, true
-			default:
-				return "", false
 			}
+			for _, cred := range creds {
+				if cred == admissionSessionCredential {
+					return admissionSessionID, true
+				}
+			}
+			return "", false
 		},
 			live: func(id string) bool { return id == admissionSessionID },
 		},
