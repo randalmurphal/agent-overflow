@@ -5,32 +5,31 @@
 // on and the sprite can show (retain.ts), so users with animations off
 // never pay for them.
 //
-// Frame geometry is baked here rather than measured at runtime — the
+// Frame geometry is baked here rather than measured at runtime; the
 // numbers are verified against the committed PNGs by
-// spinnerRail.browser.test.ts, which also proves no frame carries a
-// piece of its neighbour, so a re-exported strip that disagrees fails
-// the gate instead of rendering a smeared cycle.
+// workingIndicatorRail.browser.test.ts, which also proves no frame carries
+// a piece of its neighbour.
 //
 // Custom sprites from <configDir>/spinners/ carry the same fields via
-// their JSON sidecar (see the SPINNERS.md the backend seeds there) and
-// merge with these in stores/spinners.svelte.ts.
+// their JSON sidecar (see SPINNERS.md seeded there) and merge with
+// these in stores/workingSprites.svelte.ts.
 
-import roboJam from '../../assets/spinners/robo-jam.png';
-import roboDance from '../../assets/spinners/robo-dance.png';
-import roboTwerk from '../../assets/spinners/robo-twerk.png';
-import roboTyping from '../../assets/spinners/robo-typing.png';
-import roboPapers from '../../assets/spinners/robo-papers.png';
-import roboRepair from '../../assets/spinners/robo-repair.png';
-import roboDash from '../../assets/spinners/robo-dash.png';
-import roboCollapse from '../../assets/spinners/robo-collapse.png';
-import roboMarathon from '../../assets/spinners/robo-marathon.png';
-import happyCat from '../../assets/spinners/happy-cat.png';
-import nyanCat from '../../assets/spinners/nyan-cat.png';
-import partyParrot from '../../assets/spinners/party-parrot.png';
-import partyParrotClassic from '../../assets/spinners/party-parrot-classic.png';
-import nyanParrot from '../../assets/spinners/nyan-parrot.png';
+import roboJam from '../../assets/working-sprites/robo-jam.png';
+import roboDance from '../../assets/working-sprites/robo-dance.png';
+import roboTwerk from '../../assets/working-sprites/robo-twerk.png';
+import roboTyping from '../../assets/working-sprites/robo-typing.png';
+import roboPapers from '../../assets/working-sprites/robo-papers.png';
+import roboRepair from '../../assets/working-sprites/robo-repair.png';
+import roboDash from '../../assets/working-sprites/robo-dash.png';
+import roboCollapse from '../../assets/working-sprites/robo-collapse.png';
+import roboMarathon from '../../assets/working-sprites/robo-marathon.png';
+import happyCat from '../../assets/working-sprites/happy-cat.png';
+import nyanCat from '../../assets/working-sprites/nyan-cat.png';
+import partyParrot from '../../assets/working-sprites/party-parrot.png';
+import partyParrotClassic from '../../assets/working-sprites/party-parrot-classic.png';
+import nyanParrot from '../../assets/working-sprites/nyan-parrot.png';
 
-export interface SpinnerSprite {
+export interface WorkingSpriteSpec {
   id: string;
   /** Human name for the settings pool list. */
   label: string;
@@ -52,11 +51,11 @@ function sprite(
   frames: number,
   frameMs: number,
   frameWidth: number,
-): SpinnerSprite {
+): WorkingSpriteSpec {
   return { id, label, src, frames, frameMs, frameWidth, frameHeight: 72, custom: false };
 }
 
-export const BUILTIN_SPRITES: readonly SpinnerSprite[] = [
+export const BUILTIN_SPRITES: readonly WorkingSpriteSpec[] = [
   sprite('robo-typing', 'Robot · typing', roboTyping, 6, 200, 75),
   sprite('robo-papers', 'Robot · hauling paperwork', roboPapers, 6, 200, 84),
   sprite('robo-repair', 'Robot · wrench and gears', roboRepair, 6, 200, 72),

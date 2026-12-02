@@ -1,11 +1,11 @@
-# Custom spinners
+# Custom working sprites
 
-<!-- GENERATED FILE — do not edit.
+<!-- GENERATED FILE - do not edit.
      This copy is refreshed from the app at every boot; local edits are
-     overwritten. It documents the sprite contract THIS build reads. -->
+     overwritten. It documents the sprite contract this build reads. -->
 
 Drop a sprite here and the composer's working indicator can play it.
-Everything below is the whole contract — there is no registration step,
+Everything below is the whole contract: there is no registration step,
 no restart, and no other file to touch.
 
 ## Where they live
@@ -19,7 +19,7 @@ no restart, and no other file to touch.
 
 ## The file pair
 
-A spinner is **two files that share a stem**:
+A custom sprite is **two files that share a stem**:
 
 | File | What it is |
 |---|---|
@@ -29,7 +29,7 @@ A spinner is **two files that share a stem**:
 Both must be present. A `.png` with no sidecar (or a `.json` with no
 strip) is skipped, and the app says which half is missing.
 
-`<id>` is the spinner's name everywhere in the UI. It must be
+`<id>` is the sprite's name everywhere in the UI. It must be
 **kebab-case ASCII**: lowercase letters, digits and dashes, starting with
 a letter or digit, at most 64 characters. `robo-papers`, `cat-typing-2`
 and `orb` are ids; `Robo Papers`, `robo_papers` and `-orb` are not.
@@ -94,9 +94,9 @@ listing stops with one message rather than dozens.
 ## Live reload
 
 The app watches this directory. Adding, editing, or removing a sprite
-reaches the UI without a restart — save the pair and it is there. If a
+reaches the UI without a restart: save the pair and it is there. If a
 sprite does not appear, the reason is reported in the UI beside the
-spinner picker; it is never silent.
+sprite picker; it is never silent.
 
 ## Making one
 

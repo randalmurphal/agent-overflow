@@ -28,7 +28,7 @@ func NewSoundWatcher(dir string, emit func()) (*SoundWatcher, error) {
 // Suppress marks path as written by this process so its asynchronous
 // filesystem events do not echo back to the frontend.
 //
-// SpinnerWatcher has no equivalent because nothing in the app writes a
+// WorkingSpriteWatcher has no equivalent because nothing in the app writes a
 // sprite; this directory has PutSoundFile and DeleteSoundFile, whose caller
 // already knows what it just did and would otherwise pay a full listing
 // refetch to be told again.

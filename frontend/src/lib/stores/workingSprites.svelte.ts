@@ -1,44 +1,40 @@
-// Custom working-indicator sprites — one frontend-owned list, mirroring the
+// Custom working-indicator sprites: one frontend-owned list, mirroring the
 // themes pipeline. appearanceFiles.ts selects the local editable directory or
 // this browser/phone's durable library. The backend lists
 // <configDir>/spinners/ `<id>.png` + `<id>.json` pairs as opaque bytes
-// (internal/spinner), this store parses the manifest, decodes the strip
-// to learn its frame geometry, and every consumer (the activity rail's
-// pool, Settings → Working indicator's pool list) derives from the one entry.
+// (internal/workingsprite); this store parses the manifest, decodes the strip
+// to learn its frame geometry, and every consumer (the activity rail's pool,
+// Settings -> Working indicator's pool list) derives from the one entry.
 //
-// Doctrine (frontend/CLAUDE.md → State Boundaries): the entity is the
-// APP — the directory listing takes no key and a `spinner:changed` from
-// the directory watcher invalidates the whole answer. Same shape as
-// chatBarFavorites: one permanent hold, one loader, one retry curve.
-//
-// A bad file costs exactly that sprite: manifest and geometry failures
-// land in `warnings` beside the usable rest (the pure rules live in
-// lib/spinners/customs.ts), matching the themes principle that a broken
-// user file must say so in the UI rather than silently doing nothing.
+// A bad file costs only that sprite: manifest and geometry failures land in
+// `warnings` beside the usable rest (pure rules live in
+// lib/workingIndicator/customs.ts).
 
-import { readSpinnerFiles, usesFrontendAssetLibrary } from './appearanceFiles';
+import { readWorkingSpriteFiles, usesFrontendAssetLibrary } from './appearanceFiles';
 import { onFrontendAssetsChanged } from './frontendAssets';
 import { wailsEventOn } from './wailsEvents';
-import type { SpinnerSprite } from '../spinners/catalog';
-import { buildCustomSprite, parseCustomManifest, pngDimensions, MAX_LIBRARY_PIXELS } from '../spinners/customs';
+import type { WorkingSpriteSpec } from '../workingIndicator/catalog';
+import {
+  buildCustomSprite,
+  parseCustomManifest,
+  pngDimensions,
+  MAX_LIBRARY_PIXELS,
+} from '../workingIndicator/customs';
 import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
 import { getSettings } from './settings.svelte';
-import { showableSprites } from '../spinners/select';
-import { retainSpriteImages } from '../spinners/retain';
+import { showableSprites } from '../workingIndicator/select';
+import { retainSpriteImages } from '../workingIndicator/retain';
 
 const KEY = 'app';
 
-export interface CustomSpinners {
+export interface CustomWorkingSprites {
   dir: string;
-  sprites: SpinnerSprite[];
+  sprites: WorkingSpriteSpec[];
   warnings: string[];
 }
 
-// Sprite.PNG is a base64 STRING on the wire by contract
-// (internal/spinner/AGENTS.md — deliberately not []byte, so the generated
-// binding type and the runtime value agree). No byte-array branch here:
-// one would be dead code, and a per-byte string build over a 4 MiB strip
-// would hitch the main thread if it ever ran.
+// Sprite.PNG is a base64 string on the wire by contract
+// (internal/workingsprite/AGENTS.md).
 interface WireSprite {
   id: string;
   manifest: string;
@@ -56,7 +52,7 @@ function pngDataUrl(png: string): string {
 }
 
 /** Decode one strip to learn its pixel size. Never rejects: a failed
- * decode answers 0×0, which buildCustomSprite turns into a warning. */
+ * decode answers 0x0, which buildCustomSprite turns into a warning. */
 function imageSize(src: string, signal: AbortSignal): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
     if (signal.aborted) { resolve({ width: 0, height: 0 }); return; }
@@ -78,9 +74,9 @@ function imageSize(src: string, signal: AbortSignal): Promise<{ width: number; h
   });
 }
 
-async function fetchCustomSpinners(signal: AbortSignal): Promise<CustomSpinners> {
-  const wire = ((await readSpinnerFiles()) ?? {}) as WireFiles;
-  const result: CustomSpinners = {
+async function fetchCustomWorkingSprites(signal: AbortSignal): Promise<CustomWorkingSprites> {
+  const wire = ((await readWorkingSpriteFiles()) ?? {}) as WireFiles;
+  const result: CustomWorkingSprites = {
     dir: wire.dir ?? '',
     sprites: [],
     warnings: [...(wire.warnings ?? [])],
@@ -117,11 +113,11 @@ async function fetchCustomSpinners(signal: AbortSignal): Promise<CustomSpinners>
   return result;
 }
 
-const store = createEntityStore<CustomSpinners, void>({
-  name: 'spinners',
+const store = createEntityStore<CustomWorkingSprites, void>({
+  name: 'workingSprites',
   backendForKey: () => usesFrontendAssetLibrary() ? null : '',
   source: async ({ apply, signal }) => {
-    apply(await fetchCustomSpinners(signal));
+    apply(await fetchCustomWorkingSprites(signal));
     // Nothing to release: the watcher lives backend-side and pushes
     // `spinner:changed`; the subscription below invalidates.
     return () => {};
@@ -129,8 +125,6 @@ const store = createEntityStore<CustomSpinners, void>({
 });
 
 // Directory watcher push: any change in <configDir>/spinners/ re-lists.
-// Module-scope subscription — the store is app-global and the event is
-// entity-keyed to the app, so there is nothing to scope it to.
 wailsEventOn('spinner:changed', () => {
   if (hold !== null && !usesFrontendAssetLibrary()) store.invalidate(KEY);
 });
@@ -138,28 +132,27 @@ onFrontendAssetsChanged((kind) => {
   if (kind === 'spinners' && hold !== null && usesFrontendAssetLibrary()) store.invalidate(KEY);
 });
 
-let hold: EntityAttachment<CustomSpinners> | null = null;
+let hold: EntityAttachment<CustomWorkingSprites> | null = null;
 
 /** Load the list once, lazily. Safe to call from every consumer. */
-export function ensureCustomSpinners(): void {
+export function ensureCustomWorkingSprites(): void {
   hold ??= store.attach(KEY, undefined);
 }
 
-const EMPTY: CustomSpinners = { dir: '', sprites: [], warnings: [] };
+const EMPTY: CustomWorkingSprites = { dir: '', sprites: [], warnings: [] };
 
 /** Reactive read; empty until the first load resolves. */
-export function peekCustomSpinners(): CustomSpinners {
+export function peekCustomWorkingSprites(): CustomWorkingSprites {
   return store.peek(KEY) ?? EMPTY;
 }
 
-export function customSpinnersError(): string | null { return store.peekError(KEY); }
+export function customWorkingSpritesError(): string | null { return store.peekError(KEY); }
 
 /**
  * Ready the working-indicator sprites before any turn starts, for as long
  * as animations are on: the custom list loads with the setting rather than
- * on the first working chip (a list landing mid-turn would grow the pool
- * and reroll that turn's sprite), and every showable bundled strip stays
- * loaded between turns (spinners/retain.ts). Turning animations off, or
+ * on the first working chip, and every showable bundled strip stays loaded
+ * between turns (workingIndicator/retain.ts). Turning animations off, or
  * the returned stop, releases the strips.
  */
 export function installWorkingSpriteReadiness(): () => void {
@@ -170,9 +163,9 @@ export function installWorkingSpriteReadiness(): () => void {
         retainSpriteImages([]);
         return;
       }
-      ensureCustomSpinners();
+      ensureCustomWorkingSprites();
       retainSpriteImages(showableSprites(
-        peekCustomSpinners().sprites,
+        peekCustomWorkingSprites().sprites,
         settings.spinnerDisabledAnimations ?? [],
         settings.spinnerCompactionAnimation,
       ));
@@ -182,7 +175,7 @@ export function installWorkingSpriteReadiness(): () => void {
 }
 
 /** Test seam: drop the entry and the hold, as a fresh module load would. */
-export function __resetCustomSpinnersForTest(): void {
+export function __resetCustomWorkingSpritesForTest(): void {
   store.resetForTest();
   hold?.release();
   hold = null;

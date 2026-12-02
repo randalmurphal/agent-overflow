@@ -103,7 +103,7 @@ func TestCSPAdmitsWhatTheBundleLoads(t *testing.T) {
 		{"style-src", "'unsafe-inline'", "Svelte writes style attributes on every render, and attribute-level style is not noncable"},
 		{"img-src", "http:", "chat markdown renders remote images by design"},
 		{"img-src", "https:", "chat markdown renders remote images by design"},
-		{"img-src", "data:", "spinner sprite strips and the in-app browser's frame JPEGs"},
+		{"img-src", "data:", "working sprite strips and the in-app browser's frame JPEGs"},
 		{"img-src", "blob:", "attachment previews and the markdown image host"},
 		{"font-src", "data:", "the frontend build inlines small woff2 faces as data URIs"},
 		{"media-src", "blob:", "custom notification cues decoded from the sounds listing"},

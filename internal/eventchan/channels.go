@@ -266,12 +266,13 @@ const (
 	SettingsUpdated Channel = "settings:updated"
 )
 
-// sound:* / spinner:* / theme:* — payload-less refetch nudges from the
-// three client-asset directory watchers.
+// sound:* / spinner:* / theme:* - payload-less refetch nudges from
+// the three client-asset directory watchers. The working-sprites channel
+// keeps the wire string "spinner:changed" for older-release compatibility.
 const (
-	SoundChanged   Channel = "sound:changed"
-	SpinnerChanged Channel = "spinner:changed"
-	ThemeChanged   Channel = "theme:changed"
+	SoundChanged          Channel = "sound:changed"
+	ThemeChanged          Channel = "theme:changed"
+	WorkingSpritesChanged Channel = "spinner:changed"
 )
 
 // system:* — host CPU/memory samples for the sidebar footer.

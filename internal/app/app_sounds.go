@@ -10,7 +10,7 @@ import (
 
 // soundService returns the lazy-initialized sounds-directory service.
 // Construction is one-shot — subsequent calls reuse the same Service (and
-// its mutex), matching themeService and spinnerService.
+// its mutex), matching themeService and workingSpriteService.
 func (a *App) soundService() (*soundlib.Service, error) {
 	a.soundOnce.Do(func() {
 		a.sound, a.soundErr = soundlib.New(a.configDir)
@@ -26,7 +26,7 @@ func (a *App) soundService() (*soundlib.Service, error) {
 // on the machine the notification gate runs on, and every screen attached to
 // that machine picks from the same list. That is why this is one settings-read
 // RPC routed home rather than a frontend-local asset library like themes and
-// spinners, whose selection is per client.
+// working sprites, whose selection is per client.
 //
 // Every file is re-validated on every call (internal/soundlib). The error
 // return covers service construction only (no writable config path);

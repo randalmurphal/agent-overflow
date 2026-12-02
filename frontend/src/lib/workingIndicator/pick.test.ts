@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fnv1a32 } from '../utils/fnv1a';
-import { assembleVerbPool, pickFromPool, stableTurnKey } from './pick';
+import { assembleLabelPool, pickFromPool, stableTurnKey } from './pick';
 
 describe('fnv1a32', () => {
   it('is deterministic and spreads distinct inputs', () => {
@@ -13,52 +13,51 @@ describe('pickFromPool', () => {
   const pool = ['a', 'b', 'c', 'd', 'e'];
 
   it('answers null for an empty pool', () => {
-    expect(pickFromPool([], 't1', 'turn1', 'verb')).toBeNull();
+    expect(pickFromPool([], 't1', 'turn1', 'label')).toBeNull();
   });
 
   it('is stable for the same thread + turn + salt', () => {
-    const first = pickFromPool(pool, 't1', 'turn1', 'verb');
-    expect(pickFromPool(pool, 't1', 'turn1', 'verb')).toBe(first);
+    const first = pickFromPool(pool, 't1', 'turn1', 'label');
+    expect(pickFromPool(pool, 't1', 'turn1', 'label')).toBe(first);
   });
 
   it('varies across turns', () => {
     const picks = new Set(
-      Array.from({ length: 20 }, (_, i) => pickFromPool(pool, 't1', `turn${i}`, 'verb')),
+      Array.from({ length: 20 }, (_, i) => pickFromPool(pool, 't1', `turn${i}`, 'label')),
     );
     expect(picks.size).toBeGreaterThan(1);
   });
 
   it('decorrelates salts', () => {
-    const verbPicks = Array.from({ length: 30 }, (_, i) =>
-      pickFromPool(pool, 't1', `turn${i}`, 'verb'),
+    const labelPicks = Array.from({ length: 30 }, (_, i) =>
+      pickFromPool(pool, 't1', `turn${i}`, 'label'),
     );
     const spritePicks = Array.from({ length: 30 }, (_, i) =>
       pickFromPool(pool, 't1', `turn${i}`, 'sprite'),
     );
-    expect(verbPicks).not.toEqual(spritePicks);
+    expect(labelPicks).not.toEqual(spritePicks);
   });
 });
 
-describe('assembleVerbPool', () => {
+describe('assembleLabelPool', () => {
   it('is builtins alone with no customs', () => {
-    expect(assembleVerbPool(['A', 'B'], [], false)).toEqual(['A', 'B']);
+    expect(assembleLabelPool(['A', 'B'], [], false)).toEqual(['A', 'B']);
   });
 
   it('appends customs', () => {
-    expect(assembleVerbPool(['A'], ['X'], false)).toEqual(['A', 'X']);
+    expect(assembleLabelPool(['A'], ['X'], false)).toEqual(['A', 'X']);
   });
 
   it('drops builtins when disabled', () => {
-    expect(assembleVerbPool(['A'], ['X'], true)).toEqual(['X']);
+    expect(assembleLabelPool(['A'], ['X'], true)).toEqual(['X']);
   });
 
   it('is empty when disabled with no customs', () => {
-    expect(assembleVerbPool(['A'], [], true)).toEqual([]);
+    expect(assembleLabelPool(['A'], [], true)).toEqual([]);
   });
 });
 
 describe('stableTurnKey', () => {
-
   it('a turn with no bridge keys on its own id and holds it', () => {
     expect(stableTurnKey('t1', 'turn-9')).toBe('turn-9');
     expect(stableTurnKey('t1', 'turn-9')).toBe('turn-9');
@@ -72,15 +71,13 @@ describe('stableTurnKey', () => {
   it('the turn following a bridge ADOPTS the bridge key (send-handoff stability)', () => {
     const bridgeKey = stableTurnKey('t1', null);
     expect(stableTurnKey('t1', 'turn-9')).toBe(bridgeKey);
-    // And keeps holding it for the rest of the turn.
     expect(stableTurnKey('t1', 'turn-9')).toBe(bridgeKey);
   });
 
-  it('a bridge after a finished turn reminits (next session rerolls)', () => {
+  it('a bridge after a finished turn remints (next session rerolls)', () => {
     stableTurnKey('t1', 'turn-9');
     const next = stableTurnKey('t1', null);
     expect(next).not.toBe('turn-9');
-    // The turn that follows adopts the fresh bridge key.
     expect(stableTurnKey('t1', 'turn-10')).toBe(next);
   });
 

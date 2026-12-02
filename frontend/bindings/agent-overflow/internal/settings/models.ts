@@ -1194,61 +1194,43 @@ export class Settings {
     "usagePeriod": string;
 
     /**
-     * The composer's working-indicator knobs. Two independent axes —
-     * the WORD beside the spinner and the sprite that animates — plus the
-     * per-axis curation lists.
+     * The composer's working-indicator knobs: rotating status labels and
+     * optional animated sprites, plus their curation lists. Wire JSON keys
+     * stay `spinner*` for persisted-file and older-release compatibility.
      * 
-     * SpinnerVerbsEnabled turns the rotating verb ("Deliberating…",
-     * "Reticulating…") on. Default TRUE, and therefore present in
-     * DefaultSettings: the verbs are what the indicator has always shown,
-     * so an absent key in every settings file that predates this must read
-     * as on. Contrast ClaudeTUIEnabled, whose default is the zero value
-     * and which stays out of DefaultSettings for exactly the mirrored
-     * reason.
+     * WorkingLabelsEnabled turns rotating per-turn labels on. Default true,
+     * so it lives in DefaultSettings to preserve the default for absent keys.
      */
     "spinnerVerbsEnabled": boolean;
 
     /**
-     * SpinnerAnimationsEnabled turns the animated sprite on. Default
-     * false (zero value, so it stays out of DefaultSettings by
-     * construction): motion beside the composer is opt-in, and a user who
-     * upgrades into this feature should not find their indicator moving
-     * unasked.
+     * WorkingAnimationsEnabled turns the animated sprite on. Opt-in (zero
+     * value false), so it stays out of DefaultSettings.
      */
     "spinnerAnimationsEnabled"?: boolean;
 
     /**
-     * SpinnerCustomVerbs are the user's own verbs, added to the pool the
-     * indicator draws from. Trimmed and deduped; bounds and the
-     * reject-don't-truncate rule live in spinner.go.
+     * WorkingCustomLabels are the user's own labels, added to the draw pool.
+     * Trimmed and deduped; bounds live in working_indicator.go.
      */
     "spinnerCustomVerbs"?: string[];
 
     /**
-     * SpinnerBuiltinVerbsDisabled removes the shipped verbs from the pool,
-     * leaving only SpinnerCustomVerbs. Zero-value default: the built-ins
-     * are what the indicator shows today.
+     * WorkingBuiltinLabelsDisabled removes the built-in labels from the pool,
+     * leaving only WorkingCustomLabels.
      */
     "spinnerBuiltinVerbsDisabled"?: boolean;
 
     /**
-     * SpinnerDisabledAnimations lists the animation ids the user
-     * UNCHECKED from the random pool. An EXCLUSION list, not a selection:
-     * a sprite dropped into <configDir>/spinners tomorrow, or one a later
-     * app version bundles, joins the pool automatically instead of staying
-     * invisible until someone goes and ticks it.
+     * WorkingDisabledAnimations lists animation ids unchecked from the random
+     * pool. Exclusion lets new built-in or custom sprites join automatically.
      */
     "spinnerDisabledAnimations"?: string[];
 
     /**
-     * SpinnerCompactionAnimation pins one sprite to auto-compaction, which
-     * is the one moment the indicator means something specific rather than
-     * "working". "" means never chosen and resolves to the default;
-     * "none" is the explicit choice of nothing; anything else is an
-     * animation id. Whether that id still resolves is the frontend's
-     * question — this package cannot see which sprites exist, and the
-     * default sprite for "" is the frontend's to name (catalog.ts), so no
-     * id is ever baked in here.
+     * WorkingCompactionAnimation pins one sprite to auto-compaction: ""
+     * resolves to the frontend default, "none" falls back to the random pool,
+     * and any other valid id selects that sprite.
      */
     "spinnerCompactionAnimation"?: string;
 
@@ -1282,7 +1264,7 @@ export class Settings {
      * the master switch is what decides whether anything is held at all.
      * 
      * Default TRUE, and therefore present in DefaultSettings (the mirror
-     * of KeepAwakeEnabled, and the same reasoning as SpinnerVerbsEnabled):
+     * of KeepAwakeEnabled, and the same reasoning as WorkingLabelsEnabled):
      * "keep awake" colloquially means the screen stays up, so the axis
      * starts at the meaning of the phrase and the user narrows it. An
      * absent key must read as on, which only DefaultSettings can do.

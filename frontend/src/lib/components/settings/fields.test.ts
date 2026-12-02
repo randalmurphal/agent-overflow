@@ -127,7 +127,7 @@ describe('without remote access, every offered page renders exactly its register
       'notifications.phone-push',
       'notifications.phone-push-credential',
       'theme.copy-files',
-      'spinner.copy-files',
+      'working-indicator.copy-files',
       'remote.tailnet',
       'systems.device-name',
     ]) {

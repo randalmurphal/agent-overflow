@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_SPRITES, DEFAULT_COMPACTION_SPRITE_ID, type SpinnerSprite } from './catalog';
+import { BUILTIN_SPRITES, DEFAULT_COMPACTION_SPRITE_ID, type WorkingSpriteSpec } from './catalog';
 import {
   assembleSpritePool,
   mergedSprites,
@@ -8,7 +8,7 @@ import {
   showableSprites,
 } from './select';
 
-function custom(id: string): SpinnerSprite {
+function custom(id: string): WorkingSpriteSpec {
   return {
     id,
     label: id,

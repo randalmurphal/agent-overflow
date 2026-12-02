@@ -36,7 +36,7 @@
   // the todos toggle, which shrinks so its preview can ellipsize when the
   // pane is too narrow to fit everything (see activityRailClasses.ts).
   // Past that, the row steps down a measured density ladder
-  // (activityRailDensity.ts): the preview and the working verb go first,
+  // (activityRailDensity.ts): the preview and the working label go first,
   // then the segment names, so at phone widths the row is icons, counts,
   // the timer and tokens. Cost remains in the usage popover.
   //
@@ -61,7 +61,7 @@
   import type { WakeController } from './activityRailWakes.svelte';
   import type { AgentController } from './activityRailAgents.svelte';
   import ActivityRailAgentsBody from './ActivityRailAgentsBody.svelte';
-  import { stableTurnKey } from '../../spinners/pick';
+  import { stableTurnKey } from '../../workingIndicator/pick';
   import WorkingChip from './WorkingChip.svelte';
   import ActivityRailTodosBody from './ActivityRailTodosBody.svelte';
   import ActivityRailBackgroundBody from './ActivityRailBackgroundBody.svelte';
@@ -111,16 +111,15 @@
   let activeTurn = $derived(getActiveTurn(pane.threadId));
   let isWorking = $derived(isThreadWorking(pane.threadId));
 
-  // Per-turn spinner picks (docs: lib/spinners/) hash over this key in
-  // WorkingChip, so a re-render or pane remount never rerolls mid-turn.
-  // The key spans a WORKING SESSION: the queued-send bridge mints it and
-  // the turn that follows adopts it, so the chip's verb and sprite hold
-  // steady through the send handoff (see stableTurnKey). A pane with no
-  // thread renders no working segment, so the empty-string fallback is
-  // never a rendered pick — it only satisfies the picker's non-null key
-  // contract.
-  let spinnerThreadId = $derived(pane.threadId ?? '');
-  let turnKey = $derived(stableTurnKey(spinnerThreadId, activeTurn?.turnId ?? null));
+  // Per-turn working-indicator picks (lib/workingIndicator/) hash over this key
+  // in WorkingChip, so a re-render or pane remount never rerolls mid-turn.
+  // The key spans a working session: the queued-send bridge mints it and the
+  // turn that follows adopts it, so the chip's label and sprite hold steady
+  // through the send handoff (see stableTurnKey). A pane with no thread
+  // renders no working segment, so the empty-string fallback only satisfies
+  // the picker's non-null key contract.
+  let workingThreadId = $derived(pane.threadId ?? '');
+  let turnKey = $derived(stableTurnKey(workingThreadId, activeTurn?.turnId ?? null));
 
   let elapsedLabel = $derived.by(() => {
     if (!activeTurn) return '0s';
@@ -227,7 +226,7 @@
            across the pending-send handoff, before the provider supplies
            its authoritative start. -->
       <WorkingChip
-        threadId={spinnerThreadId}
+        threadId={workingThreadId}
         pickKey={turnKey}
         compacting={isThreadCompacting(pane.threadId)}
         {elapsedLabel}
@@ -340,10 +339,10 @@
     min-width: 11rem;
   }
   :global([data-activity-rail-row][data-compact] [data-activity-rail-preview]),
-  :global([data-activity-rail-row][data-compact] [data-activity-rail-verb]),
+  :global([data-activity-rail-row][data-compact] [data-activity-rail-label]),
   :global([data-activity-rail-row][data-compact] [data-activity-rail-name]),
   :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-preview]),
-  :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-verb]),
+  :global([data-activity-rail-row]:not([data-density='full']) [data-activity-rail-label]),
   :global([data-activity-rail-row][data-density='minimal'] [data-activity-rail-name]) {
     display: none;
   }
@@ -359,7 +358,7 @@
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-separator]),
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-name]),
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-preview]),
-  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-verb]) {
+  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-label]) {
     display: none;
   }
   :global([data-activity-rail-row][data-density='tight']) {

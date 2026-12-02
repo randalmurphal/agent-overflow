@@ -166,7 +166,7 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   // surface that called SetWindowBackgroundColor outside the store would race
   // the cache the next launch reads.
   GetThemeFiles: owned('lib/stores/appearanceFiles.ts', 'readAppearanceFiles() / copyAppearanceFiles()'),
-  GetSpinnerFiles: owned('lib/stores/appearanceFiles.ts', 'readSpinnerFiles() / copyAppearanceFiles()'),
+  GetSpinnerFiles: owned('lib/stores/appearanceFiles.ts', 'readWorkingSpriteFiles() / copyAppearanceFiles()'),
   // The cue library is one directory on one host with two mutations that
   // invalidate the listing. A section calling PutSoundFile itself would hold a
   // library the store never re-read, and would leave its object URLs to the

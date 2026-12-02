@@ -1,20 +1,24 @@
 <script lang="ts">
-  // Settings → Working indicator: spinner verbs and sprite
-  // animations for the composer's activity rail.
+  // Settings -> Working indicator: rotating labels and sprite animations for
+  // the composer's activity rail.
   //
-  // Verbs default ON (text-only), animations default OFF (the LED chase
-  // is stock). The pool is stored as an EXCLUSION list
-  // (spinnerDisabledAnimations) so a custom sprite dropped into
-  // <configDir>/spinners/ joins the pool without a settings write.
-  // Custom-verb editing commits on blur, like every settings field.
+  // Labels default on (text-only), animations default off (LED chase is stock).
+  // The sprite pool is stored as an exclusion list (spinnerDisabledAnimations)
+  // so custom sprites dropped into <configDir>/spinners/ join without a write.
+  // Custom-label editing commits on blur, like every settings field.
 
   import { settingsComputer } from './settingsComputer';
   const { getSettings, updateSetting } = settingsComputer();
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsField from './SettingsField.svelte';
   import WorkingSprite from '../composer/WorkingSprite.svelte';
-  import { mergedSprites } from '../../spinners/select';
-  import { ensureCustomSpinners, peekCustomSpinners, customSpinnersError } from '../../stores/spinners.svelte';
+  import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
+  import { mergedSprites } from '../../workingIndicator/select';
+  import {
+    ensureCustomWorkingSprites,
+    peekCustomWorkingSprites,
+    customWorkingSpritesError,
+  } from '../../stores/workingSprites.svelte';
   import FrontendAssetImport from './FrontendAssetImport.svelte';
   import SettingsCallout from './SettingsCallout.svelte';
   import { SELECT_CLASS } from './styles';
@@ -22,12 +26,12 @@
   let settings = $derived(getSettings());
 
   // The pool list wants the custom sprites whether or not animations are
-  // currently on — the user is configuring, not running.
+  // currently on: the user is configuring, not running.
   $effect(() => {
-    ensureCustomSpinners();
+    ensureCustomWorkingSprites();
   });
 
-  let customs = $derived(peekCustomSpinners());
+  let customs = $derived(peekCustomWorkingSprites());
   let allSprites = $derived(mergedSprites(customs.sprites));
   let disabled = $derived(new Set(settings.spinnerDisabledAnimations ?? []));
 
@@ -38,86 +42,86 @@
     void updateSetting('spinnerDisabledAnimations', [...next].sort());
   }
 
-  let verbsDraft = $state<string | null>(null);
-  let verbsText = $derived(verbsDraft ?? (settings.spinnerCustomVerbs ?? []).join('\n'));
+  let labelsDraft = $state<string | null>(null);
+  let labelsText = $derived(labelsDraft ?? (settings.spinnerCustomVerbs ?? []).join('\n'));
 
-  function commitVerbs(): void {
-    if (verbsDraft === null) return;
-    const verbs = verbsDraft
+  function commitLabels(): void {
+    if (labelsDraft === null) return;
+    const labels = labelsDraft
       .split('\n')
-      .map((verb) => verb.trim())
-      .filter((verb) => verb !== '');
-    verbsDraft = null;
-    void updateSetting('spinnerCustomVerbs', verbs);
+      .map((label) => label.trim())
+      .filter((label) => label !== '');
+    labelsDraft = null;
+    void updateSetting('spinnerCustomVerbs', labels);
   }
 </script>
 
-<section data-testid="settings-spinner-section">
+<section data-testid="settings-working-indicator-section">
   <div class="flex flex-col gap-1">
     <SettingsField
-      id="spinner.verbs"
-      label="Spinner verbs"
-      hint={'One verb per turn in place of "Working", from Claude Code’s list plus yours.'}
+      id="working-indicator.labels"
+      label="Working labels"
+      hint={'One label per turn in place of "Working", from the built-in list plus yours.'}
     >
       <ToggleSwitch
         checked={settings.spinnerVerbsEnabled}
-        ariaLabel="Toggle spinner verbs"
+        ariaLabel="Toggle working labels"
         onToggle={(value) => updateSetting('spinnerVerbsEnabled', value)}
       />
     </SettingsField>
 
     {#if settings.spinnerVerbsEnabled}
       <SettingsField
-        id="spinner.builtin-verbs"
-        label="Built-in verbs"
-        hint="Draw from the 186 verbs Claude Code ships. Off uses only your own."
+        id="working-indicator.builtin-labels"
+        label="Built-in labels"
+        hint={`Draw from the ${BUILTIN_WORKING_LABELS.length} built-in labels. Off uses only your own.`}
       >
         <ToggleSwitch
           checked={!settings.spinnerBuiltinVerbsDisabled}
-          ariaLabel="Toggle built-in verbs"
+          ariaLabel="Toggle built-in labels"
           onToggle={(value) => updateSetting('spinnerBuiltinVerbsDisabled', !value)}
         />
       </SettingsField>
 
       <SettingsField
-        id="spinner.custom-verbs"
-        label="Custom verbs"
+        id="working-indicator.custom-labels"
+        label="Custom labels"
         hint="One per line. Added to the draw."
-        htmlFor="spinner-custom-verbs"
+        htmlFor="working-indicator-custom-labels"
         stacked
       >
         <textarea
-          id="spinner-custom-verbs"
-          data-testid="settings-spinner-custom-verbs"
+          id="working-indicator-custom-labels"
+          data-testid="settings-working-indicator-custom-labels"
           class="min-h-16 w-full resize-y rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-2 py-1.5 text-[0.8125rem] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
-          placeholder={'Vibing\nGrinding'}
-          value={verbsText}
-          oninput={(e) => (verbsDraft = (e.target as HTMLTextAreaElement).value)}
-          onblur={commitVerbs}
+          placeholder={'Vibing\nLet me cook'}
+          value={labelsText}
+          oninput={(e) => (labelsDraft = (e.target as HTMLTextAreaElement).value)}
+          onblur={commitLabels}
         ></textarea>
       </SettingsField>
     {/if}
 
     <SettingsField
-      id="spinner.animated"
-      label="Animated spinner"
+      id="working-indicator.animated"
+      label="Animated sprite"
       hint="A sprite in place of the LED chase, random per turn from the pool below."
     >
       <ToggleSwitch
         checked={settings.spinnerAnimationsEnabled}
-        ariaLabel="Toggle animated spinner"
+        ariaLabel="Toggle animated sprite"
         onToggle={(value) => updateSetting('spinnerAnimationsEnabled', value)}
       />
     </SettingsField>
 
     {#if settings.spinnerAnimationsEnabled}
       <SettingsField
-        id="spinner.pool"
+        id="working-indicator.pool"
         label="Pool"
         hint="Checked animations are in the per-turn draw."
         stacked
       >
-        <div class="grid grid-cols-1 gap-1 sm:grid-cols-2" data-testid="settings-spinner-pool">
+        <div class="grid grid-cols-1 gap-1 sm:grid-cols-2" data-testid="settings-working-indicator-pool">
           {#each allSprites as sprite (sprite.custom ? `custom:${sprite.id}` : sprite.id)}
             <label
               class="flex cursor-pointer items-center gap-2 rounded-[var(--radius-field)] px-2 py-1 hover:bg-surface-2/45"
@@ -138,14 +142,14 @@
       </SettingsField>
 
       <SettingsField
-        id="spinner.compaction-animation"
+        id="working-indicator.compaction-animation"
         label="Compaction animation"
         hint="Shown while the provider compacts the thread's context."
-        htmlFor="spinner-compaction-select"
+        htmlFor="working-indicator-compaction-select"
       >
         <select
-          id="spinner-compaction-select"
-          data-testid="settings-spinner-compaction"
+          id="working-indicator-compaction-select"
+          data-testid="settings-working-indicator-compaction"
           value={settings.spinnerCompactionAnimation}
           onchange={(e) =>
             updateSetting('spinnerCompactionAnimation', (e.target as HTMLSelectElement).value)}
@@ -170,15 +174,15 @@
       {/if}
 
       {#if customs.warnings.length > 0}
-        <ul class="flex flex-col gap-0.5 px-1 text-[0.75rem] text-warning" data-testid="settings-spinner-warnings">
+        <ul class="flex flex-col gap-0.5 px-1 text-[0.75rem] text-warning" data-testid="settings-working-indicator-warnings">
           {#each customs.warnings as warning (warning)}
             <li>{warning}</li>
           {/each}
         </ul>
       {/if}
     {/if}
-    {#if customSpinnersError()}
-      <SettingsCallout tone="warn">{customSpinnersError()}</SettingsCallout>
+    {#if customWorkingSpritesError()}
+      <SettingsCallout tone="warn">{customWorkingSpritesError()}</SettingsCallout>
     {/if}
   </div>
 </section>

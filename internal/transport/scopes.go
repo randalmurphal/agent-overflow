@@ -62,7 +62,7 @@ const (
 	// ScopeAttachmentsWrite covers uploads; reads ride payload auth.
 	ScopeAttachmentsWrite Scope = "attachments:write"
 	// ScopeSettingsRead covers reads of the settings and preference
-	// surface: settings, keybindings, themes, spinner assets, composer
+	// surface: settings, keybindings, themes, working-sprite assets, composer
 	// favourites, and per-device view state. Observe tier, and the reason
 	// the tier exists at all for this surface: before it, a getter had
 	// only `settings:write` to name itself with, so reading a preference

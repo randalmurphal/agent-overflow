@@ -864,7 +864,7 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	}
 	a.startWorkflowDefinitionsWatcher(dbDir)
 	a.initThemeDirectory()
-	a.initSpinnerDirectory()
+	a.initWorkingSpriteDirectory()
 	a.initSoundDirectory()
 	a.initPromptDirectory()
 	a.startDeviceNameWatcher()
@@ -906,26 +906,20 @@ func (a *App) initThemeDirectory() {
 	a.startThemeWatcher(service.Dir())
 }
 
-// initSpinnerDirectory materializes <configDir>/spinners (dir + the
-// generated SPINNERS.md authoring reference) and arms the live-reload
-// watcher over it.
-//
-// Nothing is migrated here — spinners are a new surface, so unlike
-// initThemeDirectory there is no retiring settings key to consume — and
-// nothing fails boot for the same reason themes does not: a spinners
-// directory that cannot be created costs live reload and the on-disk
-// reference, while GetSpinnerFiles still answers and the composer still
-// animates on the sprites bundled with the frontend.
-func (a *App) initSpinnerDirectory() {
-	service, err := a.spinnerService()
+// initWorkingSpriteDirectory materializes <configDir>/spinners (dir +
+// generated SPINNERS.md reference) and arms the live-reload watcher.
+// Failure logs and moves on; GetSpinnerFiles still answers and bundled
+// sprites still play.
+func (a *App) initWorkingSpriteDirectory() {
+	service, err := a.workingSpriteService()
 	if err != nil {
-		log.Printf("spinner directory unavailable: %v", err)
+		log.Printf("working-sprite directory unavailable: %v", err)
 		return
 	}
 	if err := service.EnsureBoot(); err != nil {
-		log.Printf("spinner directory setup: %v", err)
+		log.Printf("working-sprite directory setup: %v", err)
 	}
-	a.startSpinnerWatcher(service.Dir())
+	a.startWorkingSpriteWatcher(service.Dir())
 }
 
 // initSoundDirectory materializes <configDir>/sounds (dir + the generated

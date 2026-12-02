@@ -3,13 +3,13 @@
 // compaction override. Pure — the rail derives through this so the
 // rules are testable without a Svelte runtime.
 
-import { BUILTIN_SPRITES, DEFAULT_COMPACTION_SPRITE_ID, type SpinnerSprite } from './catalog';
+import { BUILTIN_SPRITES, DEFAULT_COMPACTION_SPRITE_ID, type WorkingSpriteSpec } from './catalog';
 import { pickFromPool } from './pick';
 
 /** Every known sprite, built-ins first. Custom ids shadow nothing:
  * a custom that reuses a built-in id is a distinct entry, and the
  * pool/compaction resolvers below match the first hit. */
-export function mergedSprites(customs: readonly SpinnerSprite[]): SpinnerSprite[] {
+export function mergedSprites(customs: readonly WorkingSpriteSpec[]): WorkingSpriteSpec[] {
   return [...BUILTIN_SPRITES, ...customs];
 }
 
@@ -19,9 +19,9 @@ export function mergedSprites(customs: readonly SpinnerSprite[]): SpinnerSprite[
  * so a newly dropped custom joins the pool without a settings write.
  */
 export function assembleSpritePool(
-  all: readonly SpinnerSprite[],
+  all: readonly WorkingSpriteSpec[],
   disabledIds: readonly string[],
-): SpinnerSprite[] {
+): WorkingSpriteSpec[] {
   if (disabledIds.length === 0) return [...all];
   const disabled = new Set(disabledIds);
   return all.filter((sprite) => !disabled.has(sprite.id));
@@ -36,9 +36,9 @@ export function assembleSpritePool(
  * null and the caller falls through to the random pick.
  */
 export function resolveCompactionSprite(
-  all: readonly SpinnerSprite[],
+  all: readonly WorkingSpriteSpec[],
   compactionId: string,
-): SpinnerSprite | null {
+): WorkingSpriteSpec | null {
   if (compactionId === 'none') return null;
   const id = compactionId === '' ? DEFAULT_COMPACTION_SPRITE_ID : compactionId;
   return all.find((sprite) => sprite.id === id) ?? null;
@@ -49,10 +49,10 @@ export function resolveCompactionSprite(
  * pool plus the compaction override, which may sit outside the pool.
  */
 export function showableSprites(
-  customs: readonly SpinnerSprite[],
+  customs: readonly WorkingSpriteSpec[],
   disabledIds: readonly string[],
   compactionId: string,
-): SpinnerSprite[] {
+): WorkingSpriteSpec[] {
   const all = mergedSprites(customs);
   const showable = assembleSpritePool(all, disabledIds);
   const override = resolveCompactionSprite(all, compactionId);
@@ -66,13 +66,13 @@ export function showableSprites(
  * the LED chase" (empty pool, or animations resolved to nothing).
  */
 export function selectWorkingSprite(
-  customs: readonly SpinnerSprite[],
+  customs: readonly WorkingSpriteSpec[],
   disabledIds: readonly string[],
   compacting: boolean,
   compactionId: string,
   threadId: string,
   turnKey: string,
-): SpinnerSprite | null {
+): WorkingSpriteSpec | null {
   const all = mergedSprites(customs);
   if (compacting) {
     const override = resolveCompactionSprite(all, compactionId);

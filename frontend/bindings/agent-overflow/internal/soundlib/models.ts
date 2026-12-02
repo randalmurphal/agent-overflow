@@ -56,7 +56,7 @@ export class Files {
  * file, base64-encoded.
  * 
  * WAV is a base64 string rather than a []byte for the mechanical reason
- * spinner.Sprite.PNG is: encoding/json base64-encodes a []byte at runtime,
+ * workingsprite.Sprite.PNG is: encoding/json base64-encodes a []byte at runtime,
  * but the Wails binding generator has no special case for it and would emit
  * `number[]` in TypeScript — a declared type that disagrees with the wire.
  * A cue is at most 258 KiB, so it belongs in a frame rather than on the

@@ -42,7 +42,7 @@ export async function readAppearanceFiles(): Promise<ThemeFiles> {
     : GetThemeFiles();
 }
 
-export async function readSpinnerFiles(): Promise<{ dir: string } & AssetFiles['spinners']> {
+export async function readWorkingSpriteFiles(): Promise<{ dir: string } & AssetFiles['spinners']> {
   await pageGrantsResolved();
   return usesFrontendAssetLibrary()
     ? { ...await localFiles('spinners'), dir: '' }

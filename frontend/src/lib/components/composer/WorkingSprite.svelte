@@ -40,10 +40,10 @@
   // handling at all — Chromium does not tick a composited animation for
   // a hidden page, and the document timeline keeps advancing, so the
   // sprite is on the correct frame the instant it comes back.
-  import type { SpinnerSprite } from '../../spinners/catalog';
+  import type { WorkingSpriteSpec } from '../../workingIndicator/catalog';
 
   interface Props {
-    sprite: SpinnerSprite;
+    sprite: WorkingSpriteSpec;
     /** False drops the animation and rests at frame 0 (low-power mode). */
     animate?: boolean;
     /**

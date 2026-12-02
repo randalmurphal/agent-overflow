@@ -8,7 +8,7 @@ import type { SettingsSection } from './sections';
 import ThemeSettings from './ThemeSettings.svelte';
 import TypographySettings from './TypographySettings.svelte';
 import ChatSettings from './ChatSettings.svelte';
-import SpinnerSection from './SpinnerSection.svelte';
+import WorkingIndicatorSettings from './WorkingIndicatorSettings.svelte';
 import ThreadSettings from './ThreadSettings.svelte';
 import SidebarSettings from './SidebarSettings.svelte';
 import PerformanceSettings from './PerformanceSettings.svelte';
@@ -47,7 +47,7 @@ export const SETTINGS_PAGES: Record<SettingsSection, Component> = {
   theme: ThemeSettings,
   typography: TypographySettings,
   chat: ChatSettings,
-  spinner: SpinnerSection,
+  'working-indicator': WorkingIndicatorSettings,
   threads: ThreadSettings,
   sidebar: SidebarSettings,
   performance: PerformanceSettings,

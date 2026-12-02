@@ -104,9 +104,6 @@ import * as settings$0 from "./internal/settings/models.js";
 import * as soundlib$0 from "./internal/soundlib/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as spinner$0 from "./internal/spinner/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as sshsetup$0 from "./internal/sshsetup/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -138,6 +135,9 @@ import * as engine$0 from "./internal/workflow/engine/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as profile$0 from "./internal/workflow/profile/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as workingsprite$0 from "./internal/workingsprite/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as wsllauncher$0 from "./internal/wsllauncher/models.js";
@@ -2465,7 +2465,7 @@ export function GetSettings(): $CancellablePromise<settings$0.Settings> {
  * on the machine the notification gate runs on, and every screen attached to
  * that machine picks from the same list. That is why this is one settings-read
  * RPC routed home rather than a frontend-local asset library like themes and
- * spinners, whose selection is per client.
+ * working sprites, whose selection is per client.
  * 
  * Every file is re-validated on every call (internal/soundlib). The error
  * return covers service construction only (no writable config path);
@@ -2479,21 +2479,16 @@ export function GetSoundFiles(): $CancellablePromise<soundlib$0.Files> {
 }
 
 /**
- * GetSpinnerFiles returns every custom spinner sprite the user has
- * dropped into <configDir>/spinners: the directory it lives in, each
- * sprite as its manifest text plus base64 strip bytes, and the reasons
- * any sprite could not be read.
+ * GetSpinnerFiles returns every custom working sprite the user has dropped
+ * into <configDir>/spinners: the directory it lives in, each sprite as its
+ * manifest text plus base64 strip bytes, and the reasons any sprite could
+ * not be read. Method name stays GetSpinnerFiles for wire compatibility with
+ * older releases.
  * 
- * One RPC rather than one per sprite because a sprite is a PAIR and the
- * frontend cannot render half of one — and because the failures have to
- * arrive with the successes, not after them. Go does not parse the
- * manifests; see internal/spinner.
- * 
- * The error return covers service construction only (no writable config
- * path). Per-sprite problems are Warnings on the result — user-facing
- * state, not log entries.
+ * Go does not parse the manifests; see internal/workingsprite. The error
+ * return covers service construction only; per-sprite problems are Warnings.
  */
-export function GetSpinnerFiles(): $CancellablePromise<spinner$0.Files> {
+export function GetSpinnerFiles(): $CancellablePromise<workingsprite$0.Files> {
     return $Call.ByID(2622552651).then(($result: any) => {
         return $$createType108($result);
     });
@@ -8476,7 +8471,7 @@ const $$createType104 = $Create.Array($$createType103);
 const $$createType105 = sshsetup$0.Status.createFrom;
 const $$createType106 = app$0.ServiceUpdateStatus.createFrom;
 const $$createType107 = soundlib$0.Files.createFrom;
-const $$createType108 = spinner$0.Files.createFrom;
+const $$createType108 = workingsprite$0.Files.createFrom;
 const $$createType109 = store$0.StandingAgent.createFrom;
 const $$createType110 = $Create.Nullable($$createType109);
 const $$createType111 = app$0.TerminalReplay.createFrom;

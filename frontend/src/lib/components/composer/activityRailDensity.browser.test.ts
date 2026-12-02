@@ -8,7 +8,7 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { updateFrontendPreferences } from '../../stores/frontendPreferences.svelte';
-import { BUILTIN_SPRITES } from '../../spinners/catalog';
+import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
 import { raf } from '../../../test/helpers/browserFrames';
 
 afterEach(() => {

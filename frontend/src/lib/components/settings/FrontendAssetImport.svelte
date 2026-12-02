@@ -40,7 +40,7 @@
 <!-- Copies from another computer; a build without remote access reaches none. -->
 {#if remoteAccessAvailable() && usesFrontendAssetLibrary()}
   <SettingsField
-    id={kind === 'themes' ? 'theme.copy-files' : 'spinner.copy-files'}
+    id={kind === 'themes' ? 'theme.copy-files' : 'working-indicator.copy-files'}
     {label}
     hint="Replace this device’s custom files with a copy from a computer. Your selections stay the same."
     stacked

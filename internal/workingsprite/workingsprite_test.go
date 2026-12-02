@@ -1,4 +1,4 @@
-package spinner
+package workingsprite
 
 import (
 	"encoding/base64"
@@ -95,7 +95,7 @@ func TestEnsureBootSeedsTheReferenceAndRefreshesDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtimeSupportsUnixPerms() && info.Mode().Perm() != privateDirPerm {
-		t.Fatalf("spinners dir mode = %v, want %v", info.Mode().Perm(), privateDirPerm)
+		t.Fatalf("working-sprites dir mode = %v, want %v", info.Mode().Perm(), privateDirPerm)
 	}
 }
 

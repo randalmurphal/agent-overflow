@@ -35,7 +35,7 @@ type ContentSecurityPolicy string
 //     writes style attributes on every render, KaTeX and mermaid inject
 //     their own, and inline style ATTRIBUTES are not noncable at all.
 //   - img-src admits http: and https: because chat markdown renders
-//     remote images by design; data: carries the spinner sprite strips
+//     remote images by design; data: carries the working-sprite strips
 //     and the in-app browser's frame JPEGs; blob: carries attachment
 //     previews and the markdown image host.
 //   - font-src needs data: beside 'self': the frontend build inlines

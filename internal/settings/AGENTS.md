@@ -31,7 +31,7 @@ Bound individual and aggregate list/string payloads that cross the wire. Reject 
 
 Generated frontend defaults and Go defaults are one contract. Change generator input, generated artifacts, package-manager-driven generation checks, and frontend consumers together. Do not edit generated outputs by hand.
 
-Settings ids that mirror another package's vocabulary remain pinned by bidirectional tests. Avoid importing provider, spinner, or identity packages solely to share a small string enum when that would invert dependencies.
+Settings ids that mirror another package's vocabulary remain pinned by bidirectional tests. Avoid importing provider, workingsprite, or identity packages solely to share a small string enum when that would invert dependencies.
 
 ### Frontend defaults
 
@@ -47,7 +47,7 @@ Remove a retired setting from validation, residency, generated defaults, binding
 - `promptoverrides.go`: bounded provider prompt overrides and disabled-tool selections; `promptfiles.go` keeps each override's text only in `<configDir>/prompts/<id>.md` and the row without it. The text never crosses the wire (`PromptOverridesForWire`) and a write never takes it from a caller.
 - `claudesession.go`, `claudecrosssession.go`: Claude-only session axes and live reconciliation inputs.
 - `network.go`: LAN, domain/TLS, tailnet, and configured preview ports. Validate independent halves independently.
-- `spinner.go`: custom verbs, animation exclusions, and compaction selection.
+- `working_indicator.go`: custom working labels, animation exclusions, and compaction selection.
 - `voice.go`: the OpenAI API dictation options and their bounds, OpenAI's vocabulary restated (pinned by `internal/openai`'s tests).
 - `agentroster.go`: agent profiles, choosing notes and the sub-thread level limit, with their bounds and the seeds. Seeds are read through `copyDefaults`, never written through; an edited list is the person's. A seeded use-for line or note never names another provider's profile.
 - `notifycue.go`: the notification-cue value rule, the one authority for the built-in names plus the `custom:<id>` form the frontend mirrors.

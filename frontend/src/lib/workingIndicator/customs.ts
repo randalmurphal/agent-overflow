@@ -1,12 +1,12 @@
-// Pure half of custom-sprite loading: manifest parsing and frame-
-// geometry validation for files dropped into <configDir>/spinners/.
+// Pure half of custom-sprite loading: manifest parsing and frame-geometry
+// validation for files dropped into <configDir>/spinners/.
 // The backend lists `<id>.png` + `<id>.json` pairs as opaque bytes
-// (internal/spinner mirrors internal/theme: Go never parses a
+// (internal/workingsprite mirrors internal/theme: Go never parses a
 // manifest); everything that can be wrong with one is decided here so
 // the store and the tests share a single definition. A bad file costs
-// exactly that sprite and produces a warning — never the feature.
+// exactly that sprite and produces a warning, never the feature.
 
-import type { SpinnerSprite } from './catalog';
+import type { WorkingSpriteSpec } from './catalog';
 
 export interface CustomManifest {
   frames: number;
@@ -14,7 +14,7 @@ export interface CustomManifest {
   label?: string;
 }
 
-/** Sane bounds, mirrored in the SPINNERS.md the backend seeds. */
+/** Sane bounds, mirrored in SPINNERS.md seeded by the backend. */
 export const MIN_FRAMES = 1;
 export const MAX_FRAMES = 240;
 export const MIN_FRAME_MS = 20;
@@ -73,7 +73,7 @@ export function parseCustomManifest(id: string, raw: string): CustomManifest | s
 
 /**
  * Combine a parsed manifest with the strip's decoded pixel size into a
- * SpinnerSprite, or a warning when the geometry cannot work (a width
+ * WorkingSpriteSpec, or a warning when the geometry cannot work (a width
  * that does not divide by the frame count would render a smearing
  * cycle, never a clean one).
  */
@@ -83,7 +83,7 @@ export function buildCustomSprite(
   src: string,
   width: number,
   height: number,
-): SpinnerSprite | string {
+): WorkingSpriteSpec | string {
   if (width <= 0 || height <= 0) {
     return `${id}.png: could not decode the image`;
   }

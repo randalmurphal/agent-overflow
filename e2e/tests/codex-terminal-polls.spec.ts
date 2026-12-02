@@ -45,7 +45,7 @@ for (const interrupted of [false, true]) {
     await harness.send(threadId, 'run command');
     await waitForGate(harness, 'polling');
     const chip = page.getByTestId('activity-rail-working');
-    await expect(chip.locator('[data-activity-rail-verb]')).toHaveText('Vibing');
+    await expect(chip.locator('[data-activity-rail-label]')).toHaveText('Vibing');
     if (interrupted) {
       // The chip clears on the click; the send waits for the turn's row to settle.
       const stopped = harness.waitForEvent('provider:turn_completed');
@@ -56,8 +56,8 @@ for (const interrupted of [false, true]) {
     } else await advance(harness, mock, 'polling');
     await waitForGate(harness, 'answer-started');
     await expect(page.getByTestId('assistant-message-body').filter({ hasNotText: 'Ready.' })).toHaveText(PREFIX.trim());
-    await expect(chip.locator('[data-activity-rail-verb]')).toHaveText('Vibing');
-    const chipBefore = await chip.evaluate(el => ({ verb: el.querySelector('[data-activity-rail-verb]')?.textContent,
+    await expect(chip.locator('[data-activity-rail-label]')).toHaveText('Vibing');
+    const chipBefore = await chip.evaluate(el => ({ label: el.querySelector('[data-activity-rail-label]')?.textContent,
       sprite: el.querySelector('.working-sprite')?.getAttribute('data-sprite-id'), leds: !!el.querySelector('[data-testid="activity-rail-working-leds"]') }));
     await advance(harness, mock, 'answer-started');
     await waitForGate(harness, 'late-events');
@@ -67,7 +67,7 @@ for (const interrupted of [false, true]) {
     expect(rows.find(row => row.kind === 'assistant_text' && row.summary !== 'Ready.')?.status).toBe('streaming');
     await expect(page.getByTestId('assistant-message-body').filter({ hasNotText: 'Ready.' })).toHaveCount(1);
     await expect(page.locator('[data-item-id="late-command"]')).toHaveCount(0);
-    expect(await chip.evaluate(el => ({ verb: el.querySelector('[data-activity-rail-verb]')?.textContent,
+    expect(await chip.evaluate(el => ({ label: el.querySelector('[data-activity-rail-label]')?.textContent,
       sprite: el.querySelector('.working-sprite')?.getAttribute('data-sprite-id'), leds: !!el.querySelector('[data-testid="activity-rail-working-leds"]') }))).toEqual(chipBefore);
     await expect(page.getByRole('button', { name: 'Background 1', exact: true })).toBeVisible();
     await advance(harness, mock, 'late-events');

@@ -34,8 +34,8 @@ var BuiltinNotifyCues = []string{
 // kebab-case ASCII, the same rule internal/soundlib applies to a cue's
 // filename stem.
 //
-// Restated rather than imported, for the reason spinnerAnimationIDPattern is
-// (spinner.go): this package stays dependency-free. Unlike that one the
+// Restated rather than imported, for the reason workingAnimationIDPattern is
+// (working_indicator.go): this package stays dependency-free. Unlike that one the
 // vocabulary here is not wider — a `custom:` value can only ever name a file
 // in the sounds directory — so the two are pinned equal by
 // TestNotifyCueCustomIDGrammarMatchesSoundlib, which imports soundlib from
