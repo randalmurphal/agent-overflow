@@ -40,12 +40,12 @@ type workflowHostAdapter struct{ app *App }
 
 var _ workflowhost.Host = workflowHostAdapter{}
 
-func (h workflowHostAdapter) StartSession(ctx context.Context, threadID string) error {
-	return h.app.startSession(ctx, threadID)
+func (h workflowHostAdapter) RunWithThreadLock(ctx context.Context, threadID string, fn func() error) error {
+	return h.app.runWithThreadLock(ctx, threadID, fn)
 }
 
-func (h workflowHostAdapter) StartSessionTakingLock(ctx context.Context, threadID string) error {
-	return h.app.startSessionTakingLock(ctx, threadID)
+func (h workflowHostAdapter) RestartSessionLocked(ctx context.Context, threadID string) error {
+	return h.app.restartSessionLocked(ctx, threadID)
 }
 
 func (h workflowHostAdapter) EnsureProvenSession(ctx context.Context, threadID string, beforeStart func() error) (bool, error) {

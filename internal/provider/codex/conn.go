@@ -542,18 +542,58 @@ func (c *Conn) requestTimeout() time.Duration {
 }
 
 func (c *Conn) sendRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	wait, err := c.startRequest(method, params)
+	wait, err := c.startRequest(ctx, method, params)
 	if err != nil {
 		return nil, err
 	}
 	return wait(ctx)
 }
 
-func (c *Conn) startRequest(method string, params any) (func(context.Context) (json.RawMessage, error), error) {
-	return c.startRequestWithTimeout(method, params, 0)
+func (c *Conn) startRequest(ctx context.Context, method string, params any) (func(context.Context) (json.RawMessage, error), error) {
+	return c.startRequestWithTimeout(ctx, method, params, 0)
 }
 
-func (c *Conn) startRequestWithTimeout(method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
+func (c *Conn) writeLine(ctx context.Context, data []byte) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var err error
+	if w, ok := c.proc.(interface {
+		WriteLineCtx(context.Context, []byte) error
+	}); ok {
+		err = w.WriteLineCtx(ctx, data)
+	} else {
+		err = c.proc.WriteLine(data)
+	}
+	if errors.Is(err, provider.ErrStdinWriteAborted) {
+		c.abortWedgedProcess()
+	}
+	return err
+}
+
+// abortWedgedProcess kills a subprocess whose stdin pipe wedged and had its
+// write aborted (tainting line framing). Deliberately does NOT set c.closing so
+// readLoop reports an unexpected disconnect to sibling sessions sharing this
+// pooled Conn instead of leaving them hung on a dead process.
+func (c *Conn) abortWedgedProcess() {
+	if c == nil || c.proc == nil {
+		return
+	}
+	if k, ok := c.proc.(interface{ Kill() error }); ok {
+		go func() { _ = k.Kill() }()
+	}
+}
+
+func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if timeout <= 0 {
 		timeout = c.requestTimeout()
 	}
@@ -591,46 +631,76 @@ func (c *Conn) startRequestWithTimeout(method string, params any, timeout time.D
 		abandon()
 		return nil, fmt.Errorf("codex: marshal request: %w", err)
 	}
-	if err := c.proc.WriteLine(data); err != nil {
+	writeCtx := ctx
+	var cancelWrite context.CancelFunc
+	if timeout > 0 {
+		writeCtx, cancelWrite = context.WithTimeout(ctx, timeout)
+	}
+	err = c.writeLine(writeCtx, data)
+	if cancelWrite != nil {
+		cancelWrite()
+	}
+	if err != nil {
 		abandon()
 		return nil, err
 	}
 
+	decodeResp := func(resp json.RawMessage, ok bool) (json.RawMessage, error) {
+		c.pendingMu.Lock()
+		delete(c.pending, id)
+		c.pendingMu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
+		}
+		var rpcResp struct {
+			Error *struct {
+				Code    int             `json:"code"`
+				Message string          `json:"message"`
+				Data    json.RawMessage `json:"data,omitempty"`
+			} `json:"error,omitempty"`
+			Result json.RawMessage `json:"result,omitempty"`
+		}
+		if err := json.Unmarshal(resp, &rpcResp); err == nil {
+			if rpcResp.Error != nil {
+				return nil, &RPCError{
+					Method:  method,
+					Code:    rpcResp.Error.Code,
+					Message: rpcResp.Error.Message,
+					Data:    rpcResp.Error.Data,
+				}
+			}
+			if len(rpcResp.Result) > 0 {
+				return rpcResp.Result, nil
+			}
+		}
+		return resp, nil
+	}
+
 	return func(ctx context.Context) (json.RawMessage, error) {
+		// Prefer an already-buffered server response (especially a definitive
+		// rejection) over returning RequestWaitCanceledError when ctx is also done.
+		select {
+		case resp, ok := <-ch:
+			return decodeResp(resp, ok)
+		default:
+		}
 		select {
 		case <-ctx.Done():
+			select {
+			case resp, ok := <-ch:
+				return decodeResp(resp, ok)
+			default:
+			}
 			abandon()
-			return nil, ctx.Err()
+			return nil, &RequestWaitCanceledError{Method: method, Err: ctx.Err()}
 		case resp, ok := <-ch:
-			c.pendingMu.Lock()
-			delete(c.pending, id)
-			c.pendingMu.Unlock()
-			if !ok {
-				return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
-			}
-			var rpcResp struct {
-				Error *struct {
-					Code    int             `json:"code"`
-					Message string          `json:"message"`
-					Data    json.RawMessage `json:"data,omitempty"`
-				} `json:"error,omitempty"`
-				Result json.RawMessage `json:"result,omitempty"`
-			}
-			if err := json.Unmarshal(resp, &rpcResp); err == nil {
-				if rpcResp.Error != nil {
-					return nil, &RPCError{
-						Method:  method,
-						Code:    rpcResp.Error.Code,
-						Message: rpcResp.Error.Message,
-						Data:    rpcResp.Error.Data,
-					}
-				}
-				if len(rpcResp.Result) > 0 {
-					return rpcResp.Result, nil
-				}
-			}
-			return resp, nil
+			return decodeResp(resp, ok)
 		case <-time.After(timeout):
+			select {
+			case resp, ok := <-ch:
+				return decodeResp(resp, ok)
+			default:
+			}
 			abandon()
 			return nil, &RequestTimeoutError{Method: method}
 		}
@@ -666,6 +736,10 @@ func (c *Conn) writeResponse(id int64, result any) error {
 }
 
 func (c *Conn) writeErrorResponseWithData(id int64, code int, message string, data any) error {
+	return c.writeErrorResponseWithDataCtx(context.Background(), id, code, message, data)
+}
+
+func (c *Conn) writeErrorResponseWithDataCtx(ctx context.Context, id int64, code int, message string, data any) error {
 	errFields := map[string]any{
 		"code":    code,
 		"message": message,
@@ -682,7 +756,7 @@ func (c *Conn) writeErrorResponseWithData(id int64, code int, message string, da
 	if err != nil {
 		return fmt.Errorf("codex: marshal error response: %w", err)
 	}
-	return c.proc.WriteLine(encoded)
+	return c.writeLine(ctx, encoded)
 }
 
 func (c *Conn) isThreadLoaded(providerThreadID string) bool {

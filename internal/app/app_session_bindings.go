@@ -18,11 +18,108 @@ import (
 // longer only parks a goroutine that shutdown then has to join.
 const markThreadReadTimeout = 5 * time.Second
 
+// beginThreadSend derives a send context from a.lifeCtx() and registers it so
+// StopSession can cancel an actively blocked Send/Steer on threadID. If a
+// StopSession is already waiting for threadID's action lock, the returned
+// context is already cancelled so the send fails immediately instead of
+// blocking on a wedged pipe.
+func (a *App) beginThreadSend(threadID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(a.lifeCtx())
+	if a == nil || threadID == "" {
+		return ctx, cancel
+	}
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending[threadID] > 0 {
+		a.activeSends.mu.Unlock()
+		cancel()
+		return ctx, func() {}
+	}
+	if a.activeSends.cancels == nil {
+		a.activeSends.cancels = make(map[string]activeThreadSend)
+	}
+	a.activeSends.nextID++
+	id := a.activeSends.nextID
+	prev, hadPrev := a.activeSends.cancels[threadID]
+	a.activeSends.cancels[threadID] = activeThreadSend{id: id, cancel: cancel}
+	a.activeSends.mu.Unlock()
+	if hadPrev {
+		prev.cancel()
+	}
+	return ctx, func() {
+		a.activeSends.mu.Lock()
+		if cur, ok := a.activeSends.cancels[threadID]; ok && cur.id == id {
+			delete(a.activeSends.cancels, threadID)
+		}
+		a.activeSends.mu.Unlock()
+		cancel()
+	}
+}
+
+func (a *App) hasActiveSend(threadID string) bool {
+	a.activeSends.mu.Lock()
+	defer a.activeSends.mu.Unlock()
+	_, ok := a.activeSends.cancels[threadID]
+	return ok
+}
+
+// lockThreadForStop acquires the per-thread action lock for StopSession.
+// If a provider Send/Steer is actively in flight on threadID, it marks ONLY
+// threadID's session intentionally closing and cancels that thread's active
+// send context so a blocked stdin write (Claude, pooled Codex, or ACP) wakes
+// immediately and releases the lock without triggering an unexpected crash or
+// auto-reconnect on threadID. Unrelated lock holders (e.g. git/config/start)
+// are never disturbed: StopSession waits cleanly for the lock.
+func (a *App) lockThreadForStop(threadID string) func() {
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending == nil {
+		a.activeSends.stopPending = make(map[string]int)
+	}
+	a.activeSends.stopPending[threadID]++
+	active, hasActiveSend := a.activeSends.cancels[threadID]
+	a.activeSends.mu.Unlock()
+
+	if hasActiveSend {
+		if sess, ok := a.sessionManager().get(threadID); ok {
+			markSessionClosing(sess)
+		}
+		active.cancel()
+	}
+
+	unlock := a.threadLocks().Lock(threadID)
+
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending[threadID] <= 1 {
+		delete(a.activeSends.stopPending, threadID)
+	} else {
+		a.activeSends.stopPending[threadID]--
+	}
+	a.activeSends.mu.Unlock()
+
+	return unlock
+}
+
+func markSessionClosing(sess session) {
+	if sess.Claude != nil {
+		sess.Claude.MarkClosing()
+	}
+	if sess.ClaudeTUI != nil {
+		sess.ClaudeTUI.MarkClosing()
+	}
+	if sess.Codex != nil {
+		sess.Codex.MarkClosing()
+	}
+	if sess.ACP != nil {
+		sess.ACP.MarkClosing()
+	}
+}
+
 // StopSession tears down the thread's provider session. Idempotent: a thread
 // with no active session still runs triage cleanup so stale state doesn't leak.
 //
 //ao:scope threads:operate
 func (a *App) StopSession(threadID string) error {
+	unlock := a.lockThreadForStop(threadID)
+	defer unlock()
 	sess, _ := a.sessionManager().take(threadID)
 	// teardownAndCloseSession tolerates the zero-value session — when
 	// no entry was registered, closeProviderSession returns nil and
@@ -269,9 +366,11 @@ func (a *App) reconnectSessionLocked(ctx context.Context, threadID string) error
 		return nil
 	}
 	defer a.releaseReconnect(threadID)
-	// The stop half stays uncancellable on purpose: it is provider IO, and it
-	// has already run by the time the start half's join could be abandoned.
-	if err := a.stopSessionForRestart(threadID); err != nil {
+	// Bound the stop half by ctx when a shutdown-aware caller (such as
+	// reconnectDeadSession) passes a cancellable ctx, so a contended mutation
+	// lock unblocks before SQLite closes. Manual ReconnectSession passes
+	// context.Background(), keeping its stop uncancellable as before.
+	if err := a.stopSessionForRestartCtx(ctx, threadID); err != nil {
 		return err
 	}
 	return a.startSession(ctx, threadID)
@@ -349,11 +448,22 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 	})
 }
 
+// stopSession tears down the thread's provider session for an internal caller
+// that does not hold the per-thread action lock, honoring stopSessionFn.
 func (a *App) stopSession(threadID string) error {
+	unlock := a.lockThreadForStop(threadID)
+	defer unlock()
+	return a.stopSessionLocked(threadID)
+}
+
+// stopSessionLocked tears down the thread's provider session for a caller that
+// already holds the per-thread action lock, honoring stopSessionFn.
+func (a *App) stopSessionLocked(threadID string) error {
 	if a.stopSessionFn != nil {
 		return a.stopSessionFn(threadID)
 	}
-	return a.StopSession(threadID)
+	sess, _ := a.sessionManager().take(threadID)
+	return a.teardownAndCloseSession(threadID, sess)
 }
 
 // stopSessionForRestart is the stop half of a reconnect. Nobody asked for
@@ -361,9 +471,13 @@ func (a *App) stopSession(threadID string) error {
 // a session dies (teardownAndCloseSessionRestoringQueue). Caller holds the
 // thread action lock.
 func (a *App) stopSessionForRestart(threadID string) error {
+	return a.stopSessionForRestartCtx(context.Background(), threadID)
+}
+
+func (a *App) stopSessionForRestartCtx(ctx context.Context, threadID string) error {
 	if a.stopSessionFn != nil {
 		return a.stopSessionFn(threadID)
 	}
 	sess, _ := a.sessionManager().take(threadID)
-	return a.teardownAndCloseSessionRestoringQueue(threadID, sess)
+	return a.teardownAndCloseSessionRestoringQueueCtx(ctx, threadID, sess)
 }

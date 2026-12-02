@@ -67,6 +67,8 @@ var _ = func(a *App) []*workGroup {
 		&a.threadRequestsWG,
 		&a.agentNoticeWork.wg,
 		&a.flushDispatch.wg,
+		&a.flushDispatch.activeStoreWG,
+		&a.flushDispatch.postSendWG,
 		&a.prUpdates.wg,
 		&a.terminalThreads.wg,
 		&a.reviewDiffFiles.pins,

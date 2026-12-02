@@ -162,6 +162,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		if a.appCancel != nil {
 			a.appCancel()
 		}
+		a.cancelFlushDispatch()
 		return nil
 	}())
 	// The boot's unattended loops end with the app context. Joined before
@@ -232,9 +233,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// finish. We use a short timeout so a stuck goroutine can't block
 	// the rest of teardown.
 	record("drain triage", a.drainTriage(ctx, reactorDrainTimeout))
-	record("drain flush dispatch", a.drainFlushDispatch(ctx, reactorDrainTimeout))
-	// Fed by triage and the flush dispatcher, both drained above.
-	a.stopSendsPending()
 	// Notification jobs read the thread title out of SQLite, so they drain
 	// with the other reactors rather than after the database closes.
 	record("drain notifications", a.drainNotifications(ctx, notificationDrainTimeout))
@@ -412,6 +410,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// queued (app_provider_event_queue.go).
 	record("drain provider events", a.providerEvents.drainAll())
 
+	// Step 4a2: close the flush-dispatch stop gate and join every in-flight
+	// flush worker, stale-handoff restore, and undelivered-send restore.
+	// Placed after Step 4 and Step 4a so turn-boundary events from closing
+	// sessions cannot spawn new flush workers after the drain, and before
+	// Step 9 closes SQLite.
+	record("drain flush dispatch", a.drainFlushDispatch(ctx, reactorDrainTimeout))
+	// Fed by triage and the flush dispatcher, both drained above.
+	a.stopSendsPending()
+
 	// Step 4b: stop the orphan-reaper sidecar. Sessions whose process exited
 	// above each released their group; any whose Close was abandoned
 	// on the parallel timeout stay watched and get reaped as we close the
@@ -554,10 +561,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// row goroutines can stop and release their parse trees.
 	a.highlightService().Close()
 
-	// Step 9: close SQLite last. Triage, replay, provider sessions,
-	// and the logger have all flushed by this point; anyone calling
-	// into the store after this will see a closed-db error rather
-	// than corrupting a half-shut database.
+	// Step 9: close SQLite last. Close the store-restore/settlement gate and
+	// join any admitted post-send settlement or restore before closing SQLite
+	// so accepted sends always retire their durable queue rows before close.
+	a.closeStoreRestoreGate(ctx)
 	if a.store != nil {
 		record("close store", a.store.Close())
 	}

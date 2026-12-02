@@ -118,9 +118,18 @@ type Session struct {
 	mu        sync.Mutex
 	sessionID string
 	pid       int
-	// closing means the host asked for the end (Close or the context
-	// watcher), so the teardown pair carries no "error".
-	closing bool
+	// closing means the host asked for the end (Close, MarkClosing, or the
+	// context watcher), so the teardown pair carries no "error". closeStarted
+	// records that closeFrom has launched release() so MarkClosing() before
+	// Close() does not prevent Close() from running teardown.
+	closing      bool
+	closeStarted bool
+	// closeTerminalOnce serializes term.Close between a writePTYCtx abort
+	// goroutine and teardown() so the terminal closes at most once and
+	// teardown/onPTYExit always waits for and receives that single close error.
+	closeTerminalOnce sync.Once
+	termCloseErr      error
+	testCloseTerminal func(terminalID string) error
 	// awaited means a Close caller is waiting for the teardown's result. Set
 	// only by Close, before it releases. A teardown error is posted on the
 	// thread exactly when nobody awaits it once the teardown has run.
@@ -514,7 +523,7 @@ func (s *Session) onSessionInfo(sessionID, cwd, version string) {
 // closes. See turndriver.interruptTurn for the ordering caveat when an Esc
 // lands mid-stream.
 func (s *Session) Interrupt(ctx context.Context) error {
-	if err := s.writePTY([]byte(interruptKey)); err != nil {
+	if err := s.writePTYCtx(ctx, []byte(interruptKey)); err != nil {
 		return err
 	}
 	s.recMu.Lock()
@@ -590,11 +599,24 @@ func (s *Session) Close() error {
 	return s.closeFrom(true)
 }
 
+// MarkClosing records that an intentional teardown of this session has begun
+// so aborting a stalled PTY write during StopSession emits an intentional
+// disconnect with no unexpected crash or auto-reconnect. Idempotent.
+func (s *Session) MarkClosing() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+}
+
 // closeFrom is the host's end of the session; awaited says the caller
 // receives the teardown's result.
 func (s *Session) closeFrom(awaited bool) error {
 	s.mu.Lock()
-	first := !s.closing
+	first := !s.closeStarted
+	s.closeStarted = true
 	s.closing = true
 	if awaited {
 		s.awaited = true
@@ -649,17 +671,14 @@ func (s *Session) release() {
 // Every source of events but onPTYExit has returned when it does.
 func (s *Session) teardown() error {
 	s.mu.Lock()
-	terminalID := s.terminalID
 	systemPromptPath := s.systemPromptPath
 	appendSystemPromptPath := s.appendSystemPromptPath
 	mcpConfigPath := s.mcpConfigPath
 	s.mu.Unlock()
 
 	var errs []error
-	if s.term != nil && terminalID != "" {
-		if err := s.term.Close(terminalID); err != nil {
-			errs = append(errs, err)
-		}
+	if err := s.closeTerminal(); err != nil {
+		errs = append(errs, err)
 	}
 	if s.gateway != nil {
 		if err := s.gateway.close(); err != nil {
@@ -776,6 +795,59 @@ func (s *Session) writePTY(data []byte) error {
 		return fmt.Errorf("claudetui: no live terminal to write to")
 	}
 	return term.Write(terminalID, data)
+}
+
+// closeTerminal closes the underlying PTY at most once and returns that single
+// close error to every caller (both a stalled-write abort goroutine and
+// teardown/onPTYExit).
+func (s *Session) closeTerminal() error {
+	s.mu.Lock()
+	term, terminalID := s.term, s.terminalID
+	closeFn := s.testCloseTerminal
+	s.mu.Unlock()
+	if (term == nil && closeFn == nil) || terminalID == "" {
+		return nil
+	}
+	s.closeTerminalOnce.Do(func() {
+		if closeFn != nil {
+			s.termCloseErr = closeFn(terminalID)
+			return
+		}
+		s.termCloseErr = term.Close(terminalID)
+	})
+	return s.termCloseErr
+}
+
+// writePTYCtx writes raw bytes to the PTY while honoring ctx cancellation: if
+// StopSession marked the session closing and cancelled ctx while Write is
+// stalled on a full PTY buffer, closing the PTY wakes the blocked Write cleanly
+// without triggering an unexpected crash or auto-reconnect.
+func (s *Session) writePTYCtx(ctx context.Context, data []byte) error {
+	if ctx == nil {
+		return s.writePTY(data)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var stopAfter func() bool
+	if ctx.Done() != nil {
+		stopAfter = context.AfterFunc(ctx, func() {
+			s.mu.Lock()
+			closing := s.closing
+			s.mu.Unlock()
+			if closing {
+				go func() { _ = s.closeTerminal() }()
+			}
+		})
+	}
+	err := s.writePTY(data)
+	if stopAfter != nil {
+		stopAfter()
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (s *Session) setSessionID(id string) {

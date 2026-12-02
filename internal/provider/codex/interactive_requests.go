@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -24,7 +25,9 @@ func (s *Session) trackPendingApprovalScoped(rpcID int64, resolveKind provider.E
 // with `decision: "lost"` (the session-died-mid-prompt signal triage
 // uses to flip rows to errored).
 func (s *Session) clearPendingApprovals() {
-	s.drainPendingApprovals("lost", true, true)
+	ctx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+	defer cancel()
+	s.drainPendingApprovalsCtx(ctx, "lost", true, true)
 }
 
 // drainPendingApprovals resolves every outstanding approval and
@@ -46,20 +49,24 @@ func (s *Session) clearPendingApprovals() {
 // closeSession=false is the Interrupt path — the session keeps running
 // and may receive new approval requests.
 func (s *Session) drainPendingApprovals(decisionWord string, closeSession bool, writeResponse bool) {
+	s.drainPendingApprovalsCtx(context.Background(), decisionWord, closeSession, writeResponse)
+}
+
+func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decisionWord string, closeSession bool, writeResponse bool) {
 	for _, released := range s.approvals.Drain(closeSession) {
-		s.resolveDrainedApproval(released, decisionWord, writeResponse)
+		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse)
 	}
 }
 
-func (s *Session) drainPendingApprovalsForScope(scope, decisionWord string, writeResponse bool) {
+func (s *Session) drainPendingApprovalsForScopeCtx(ctx context.Context, scope, decisionWord string, writeResponse bool) {
 	for _, released := range s.approvals.DrainScope(scope) {
-		s.resolveDrainedApproval(released, decisionWord, writeResponse)
+		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse)
 	}
 }
 
-func (s *Session) resolveDrainedApproval(released provider.ResolvedApproval, decisionWord string, writeResponse bool) {
+func (s *Session) resolveDrainedApproval(ctx context.Context, released provider.ResolvedApproval, decisionWord string, writeResponse bool) {
 	if writeResponse {
-		s.writeDrainResponse(released, decisionWord)
+		s.writeDrainResponse(ctx, released, decisionWord)
 	}
 	event := provider.ProviderEvent{
 		Kind:      released.ResolveKind,
@@ -86,13 +93,13 @@ func (s *Session) resolveDrainedApproval(released provider.ResolvedApproval, dec
 // for MCP elicitation specifically, picks `Decline` instead of the
 // semantically-correct `Cancel`. Best-effort: a write failure during
 // Close is logged, not surfaced.
-func (s *Session) writeDrainResponse(released provider.ResolvedApproval, decisionWord string) {
+func (s *Session) writeDrainResponse(ctx context.Context, released provider.ResolvedApproval, decisionWord string) {
 	rpcID, err := strconv.ParseInt(released.RequestID, 10, 64)
 	if err != nil {
 		return
 	}
 	message := fmt.Sprintf("client request resolved because the turn state was changed (%s)", decisionWord)
-	if err := s.writeErrorResponseWithData(rpcID, -1, message, map[string]any{
+	if err := s.writeErrorResponseWithDataCtx(ctx, rpcID, -1, message, map[string]any{
 		"reason": codexTurnTransitionReason,
 	}); err != nil {
 		log.Printf("codex: drain response for %s (kind=%v): %v", released.RequestID, released.ResolveKind, err)

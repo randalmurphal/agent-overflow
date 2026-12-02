@@ -671,7 +671,7 @@ func (a *App) sendMessageLocked(
 		if prepared.takeoverItemID == "" {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: thread entered workflow mode mid-send; retry")
 		}
-		if err := a.workflowApplication().RegisterTakeover(ctx, prepared.takeoverItemID, threadID); err != nil {
+		if err := a.workflowApplication().RegisterTakeoverLocked(ctx, prepared.takeoverItemID, threadID); err != nil {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: %w", err)
 		}
 	}
@@ -1016,7 +1016,7 @@ func (a *App) sendMessageLocked(
 	}
 
 	sendInteractionMode := provider.NormalizeInteractionMode(thread.Mode)
-	if err := sendToProvider(sess, threadID, providerContent, provider.SendOptions{
+	if err := a.sendToProvider(sess, threadID, providerContent, provider.SendOptions{
 		InteractionMode:         sendInteractionMode,
 		Attachments:             providerAttachments,
 		UserMessageUUID:         sendUUID,
@@ -1024,6 +1024,19 @@ func (a *App) sendMessageLocked(
 		OutputSchema:            opts.OutputSchema,
 		GuardClaudeSlashCommand: guardSlashCommand,
 	}); err != nil {
+		if sess.Codex != nil && codex.IsAmbiguousTurnStart(err) {
+			// The full turn/start frame was already written to Codex before
+			// timeout or context cancellation ended the ACK wait. Keep the
+			// pending-send marker so a late echo still correlates; when the
+			// wait was cancelled (e.g. StopSession), do not persist a false
+			// send-failure error row declaring already-delivered work failed.
+			if codex.IsRequestWaitCanceled(err, "turn/start") {
+				log.Printf("send message: thread=%s codex turn/start ACK wait canceled after write (%v); leaving pending confirmation", threadID, err)
+				return userItem, nil
+			}
+			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
+			return store.Item{}, err
+		}
 		// Drop the pending-send marker before persisting the error row.
 		// Without this, the marker would still be live when the next AO
 		// send registers a new entry, and a stale wire init for an orphaned
@@ -1168,7 +1181,7 @@ func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, s
 	} else if found {
 		turnID = turn.TurnID
 		canCompleteTurn = true
-	} else if codex.IsAmbiguousTurnStartTimeout(sendErr) {
+	} else if codex.IsAmbiguousTurnStart(sendErr) {
 		// The provider may still announce the turn. A synthetic replacement
 		// would collide with that late authority and falsely settle work that
 		// is still running.
@@ -1803,7 +1816,7 @@ func providerSendIdentity(sess session, rowID, rowMeta, sendUUID string) (client
 // per-turn option cannot reach one send entry point and miss another — the
 // flush dispatcher's dispatchFlushToProvider has the same shape for the same
 // reason.
-func sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
+func (a *App) sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {
 		log.Printf("send message: session for thread %s has no provider", threadID)
@@ -1814,7 +1827,9 @@ func sendToProvider(sess session, threadID string, content string, opts provider
 	// The matching provider events that follow will bump again — the
 	// reaper only cares about the latest stamp.
 	sess.Liveness.BumpActivity(time.Now())
-	return providerSess.Send(context.Background(), content, opts)
+	sendCtx, endSend := a.beginThreadSend(threadID)
+	defer endSend()
+	return providerSess.Send(sendCtx, content, opts)
 }
 
 func (a *App) sendWorkflowMessage(

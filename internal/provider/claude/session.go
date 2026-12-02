@@ -368,6 +368,15 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 	return []provider.OwnedProcess{{PID: pid, PGID: pid}}
 }
 
+// MarkClosing records that an intentional teardown of this session has begun
+// so any disconnect observed before Close acquires the thread lock does not
+// surface as an unexpected crash or trigger auto-reconnect. Idempotent.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
+	}
+}
+
 // Close shuts down the CLI process gracefully.
 // Closes stdin first for graceful shutdown, then cancels the context as fallback.
 func (s *Session) Close() error {

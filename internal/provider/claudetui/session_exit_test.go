@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -872,5 +873,127 @@ func TestTheContextWatcherClosesTheSession(t *testing.T) {
 	assertReleased(t, s, promptDir)
 	if got := statusEvents(rec.snapshot()); !slices.Equal(got, []string{"disconnected"}) {
 		t.Fatalf("statuses = %v, want [disconnected]", got)
+	}
+}
+
+// Regression: when StopSession marks a claudetui session closing and cancels
+// an active Send/Interrupt context while writePTYCtx is stalled on a child
+// that stopped reading the PTY, closing the PTY wakes the blocked Write,
+// Close() still completes cleanly (does not deadlock on closing vs closeStarted),
+// and the teardown status is "disconnected" alone (no "error"/auto-reconnect).
+func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T) {
+	rec := newExitRecorder()
+	promptDir := t.TempDir()
+	// Child switches the PTY to non-canonical raw mode and sleeps without
+	// reading so a large write stalls on the master fd (as a wedged Ink TUI does).
+	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo 2>/dev/null || true\nexec sleep 60\n", promptDir)
+	s := newTestSession(t, context.Background(), cfg, rec)
+	time.Sleep(80 * time.Millisecond)
+
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	writeErrCh := make(chan error, 1)
+	go func() {
+		// 512 KiB exceeds kernel PTY buffer so Write blocks until PTY closes.
+		writeErrCh <- s.writePTYCtx(writeCtx, []byte(strings.Repeat("x", 512*1024)))
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	s.MarkClosing()
+	cancelWrite()
+
+	select {
+	case err := <-writeErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("writePTYCtx err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("writePTYCtx remained stalled after MarkClosing + cancel")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- s.Close()
+	}()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close() after MarkClosing = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() deadlocked after MarkClosing")
+	}
+
+	rec.waitDisconnected(t)
+	assertReleased(t, s, promptDir)
+	if got := statusEvents(rec.snapshot()); !slices.Equal(got, []string{"disconnected"}) {
+		t.Fatalf("statuses = %v, want [disconnected] (no error/auto-reconnect)", got)
+	}
+}
+
+// TestCloseTerminalOnceSharesSingleCloseAndErrorBetweenAbortAndTeardown proves
+// that a writePTYCtx abort goroutine and teardown() share one sync.Once around
+// term.Close: term.Close runs exactly once, teardown waits for the in-flight
+// abort close instead of racing past it, and teardown returns that exact error.
+func TestCloseTerminalOnceSharesSingleCloseAndErrorBetweenAbortAndTeardown(t *testing.T) {
+	injectedErr := errors.New("injected terminal close failure")
+	closeStarted := make(chan struct{})
+	releaseClose := make(chan struct{})
+	var closeCalls atomic.Int32
+
+	s := &Session{
+		terminalID: "term-gated-close",
+		testCloseTerminal: func(id string) error {
+			if id != "term-gated-close" {
+				t.Errorf("closeTerminal id = %q, want term-gated-close", id)
+			}
+			closeCalls.Add(1)
+			close(closeStarted)
+			<-releaseClose
+			return injectedErr
+		},
+	}
+
+	// Simulate the abort goroutine starting term.Close while teardown runs.
+	abortDone := make(chan error, 1)
+	go func() {
+		abortDone <- s.closeTerminal()
+	}()
+	select {
+	case <-closeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("abort goroutine did not enter term.Close")
+	}
+
+	teardownDone := make(chan error, 1)
+	go func() {
+		teardownDone <- s.teardown()
+	}()
+
+	// While the single close is still gated, teardown must wait rather than
+	// returning early with nil or invoking term.Close a second time.
+	select {
+	case err := <-teardownDone:
+		t.Fatalf("teardown() returned early (%v) while abort close was still running", err)
+	case <-time.After(60 * time.Millisecond):
+	}
+	if got := closeCalls.Load(); got != 1 {
+		t.Fatalf("closeCalls = %d while gated, want 1", got)
+	}
+
+	close(releaseClose)
+
+	select {
+	case err := <-teardownDone:
+		if !errors.Is(err, injectedErr) {
+			t.Fatalf("teardown() err = %v, want wrapped %v", err, injectedErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("teardown() did not return after gated close released")
+	}
+	if err := <-abortDone; !errors.Is(err, injectedErr) {
+		t.Fatalf("abort closeTerminal() err = %v, want %v", err, injectedErr)
+	}
+	if got := closeCalls.Load(); got != 1 {
+		t.Fatalf("final closeCalls = %d, want 1", got)
 	}
 }

@@ -272,9 +272,9 @@ func TestAMessageQueuedDuringAStopsDropLandsAfterIt(t *testing.T) {
 		Token:    "tok",
 		Liveness: newSessionLiveness(time.Now()),
 	})
-	if err := app.StopSession(thread.ID); err != nil {
+	if err := app.stopSessionLocked(thread.ID); err != nil {
 		unlock()
-		t.Fatalf("StopSession: %v", err)
+		t.Fatalf("stopSessionLocked: %v", err)
 	}
 	unlock()
 	if !paused {

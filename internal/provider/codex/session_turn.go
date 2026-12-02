@@ -119,7 +119,7 @@ func (s *Session) Send(ctx context.Context, content string, opts provider.SendOp
 	s.mu.Lock()
 	s.settings.pendingEcho = nil
 	s.mu.Unlock()
-	wait, err := s.startRequest("turn/start", params)
+	wait, err := s.startRequest(ctx, "turn/start", params)
 	unlockSettings()
 	var resp json.RawMessage
 	if err == nil {
@@ -127,11 +127,12 @@ func (s *Session) Send(ctx context.Context, content string, opts provider.SendOp
 	}
 	if err != nil {
 		s.clearPendingTurnSchema()
-		if IsAmbiguousTurnStartTimeout(err) {
-			// A timeout leaves the turn's existence unknown, so the claim
-			// stays outstanding to cover a turn/started that still arrives —
-			// but it is now the ONE claim that may describe nothing at all,
-			// and it is released as soon as something proves that.
+		if IsAmbiguousTurnStart(err) {
+			// A timeout or post-write wait cancellation leaves the turn's
+			// existence unknown, so the claim stays outstanding to cover a
+			// turn/started that still arrives — but it is now the ONE claim
+			// that may describe nothing at all, and it is released as soon as
+			// something proves that.
 			s.noteAmbiguousLocalTurnStart()
 		} else {
 			s.abandonLocalTurnStart()
@@ -396,7 +397,7 @@ func (s *Session) InterruptIfCurrent(ctx context.Context, fence InterruptFence) 
 		"turnId":   turnID,
 	})
 
-	s.drainPendingApprovalsForScope(s.rootThreadID(), "cancel", true)
+	s.drainPendingApprovalsForScopeCtx(ctx, s.rootThreadID(), "cancel", true)
 	return true, err
 }
 
