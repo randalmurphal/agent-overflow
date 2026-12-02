@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -97,5 +99,54 @@ func TestLocalClientsReturnToTheMainBindWhenTheListenerFails(t *testing.T) {
 	}
 	if endpoint.Address != mainAddr {
 		t.Fatalf("control.json address = %q, want the main bind %q", endpoint.Address, mainAddr)
+	}
+}
+
+func TestLocalListenerSkipsQuietlyWhenIPv6Unavailable(t *testing.T) {
+	t.Parallel()
+	app, mainAddr := newLocalListenerTestApp(t)
+	progress := newRecordingBootProgress("")
+	app.bootProgress = progress
+
+	app.startLocalListenerWith(func(network, address string) (net.Listener, error) {
+		return nil, &net.OpError{
+			Op:  "listen",
+			Net: network,
+			Err: &os.SyscallError{Syscall: "socket", Err: syscall.EAFNOSUPPORT},
+		}
+	})
+
+	if failures := progress.failures(); len(failures) != 0 {
+		t.Fatalf("bootPhaseFailed called for IPv6 unavailable: %v", failures)
+	}
+	if local := app.localListenerAddr(); local != "" {
+		t.Fatalf("localListenerAddr = %q, want empty", local)
+	}
+	app.publishLocalControl()
+	endpoint, err := localcontrol.Read(app.configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Address != mainAddr {
+		t.Fatalf("control.json address = %q, want the main bind %q", endpoint.Address, mainAddr)
+	}
+}
+
+func TestLocalListenerReportsUnexpectedBindFailure(t *testing.T) {
+	t.Parallel()
+	app, _ := newLocalListenerTestApp(t)
+	progress := newRecordingBootProgress("")
+	app.bootProgress = progress
+
+	app.startLocalListenerWith(func(network, address string) (net.Listener, error) {
+		return nil, &net.OpError{
+			Op:  "listen",
+			Net: network,
+			Err: &os.SyscallError{Syscall: "bind", Err: syscall.EACCES},
+		}
+	})
+
+	if failures := progress.failures(); len(failures) != 1 {
+		t.Fatalf("bootPhaseFailed count = %d, want 1", len(failures))
 	}
 }

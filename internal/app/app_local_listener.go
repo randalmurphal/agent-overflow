@@ -28,12 +28,20 @@ type localListenerState struct {
 // startLocalListener runs once the transport is serving, before the local
 // control file is first published and before any session can start.
 func (a *App) startLocalListener() {
+	a.startLocalListenerWith(net.Listen)
+}
+
+func (a *App) startLocalListenerWith(listen func(network, address string) (net.Listener, error)) {
 	srv := a.transportServer.Load()
 	if srv == nil {
 		return
 	}
-	ln, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	ln, err := listen("tcp6", loopback.EphemeralIPv6)
 	if err != nil {
+		if loopback.IsIPv6Unavailable(err) {
+			log.Printf("transport: IPv6 loopback unavailable, local clients use %s: %v", srv.Addr(), err)
+			return
+		}
 		a.bootPhaseFailed(fmt.Errorf("local ::1 listener unavailable, local clients use %s: %w", srv.Addr(), err))
 		return
 	}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
@@ -144,7 +145,7 @@ func endProcess(t *testing.T, s *Session) {
 }
 
 func dialable(addr string) bool {
-	conn, err := net.Dial("tcp6", addr)
+	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -435,7 +436,7 @@ func newStalledUpstream(t *testing.T) *stalledUpstream {
 			_ = conn.Close()
 		}
 	})}
-	ln, err := net.Listen("tcp6", "[::1]:0")
+	ln, err := loopback.ListenEphemeral()
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
