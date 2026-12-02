@@ -3,8 +3,11 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,7 +60,9 @@ func TestInboundWSFrameExceedingReadLimitIsRejected(t *testing.T) {
 	}
 	writeCtx, writeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer writeCancel()
-	_ = conn.Write(writeCtx, websocket.MessageText, oversized)
+	if err := conn.Write(writeCtx, websocket.MessageText, oversized); err != nil {
+		t.Fatalf("write oversized frame: %v", err)
+	}
 
 	readCtx, readCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer readCancel()
@@ -65,8 +70,11 @@ func TestInboundWSFrameExceedingReadLimitIsRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("connection remained open after oversized inbound frame")
 	}
-	if status := websocket.CloseStatus(err); status != websocket.StatusMessageTooBig && status != -1 {
-		t.Logf("oversized frame closed with status %v (err=%v)", status, err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timed out waiting for close frame after oversized inbound frame: %v", err)
+	}
+	if status := websocket.CloseStatus(err); status != websocket.StatusMessageTooBig {
+		t.Fatalf("close status = %v (err=%v), want %v", status, err, websocket.StatusMessageTooBig)
 	}
 }
 
@@ -95,6 +103,19 @@ func TestHandleReplayPreFiltersUnsubscribedAndUnscopedChannels(t *testing.T) {
 			admits: func(string, string) bool { return true },
 		}
 	})
+
+	var replayMu sync.Mutex
+	var requestedByBus [][]string
+	f.bus.onReplay = func(m map[string]uint64) {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		replayMu.Lock()
+		requestedByBus = append(requestedByBus, keys)
+		replayMu.Unlock()
+	}
 
 	f.bus.Emit(allowedChan, "visible-1")
 	f.bus.Emit(unsubscribedChan, "unsub-1")
@@ -153,6 +174,11 @@ func TestHandleReplayPreFiltersUnsubscribedAndUnscopedChannels(t *testing.T) {
 	}
 	if len(replayed) != 1 || replayed[0] != string(allowedChan) {
 		t.Fatalf("replayed channels = %v, want [%s]", replayed, allowedChan)
+	}
+	replayMu.Lock()
+	defer replayMu.Unlock()
+	if len(requestedByBus) != 1 || !slices.Equal(requestedByBus[0], []string{string(allowedChan)}) {
+		t.Fatalf("channels passed to EventBus.Replay = %v, want [[%s]] (unscoped/unsubscribed channels must be filtered before Replay)", requestedByBus, allowedChan)
 	}
 }
 
