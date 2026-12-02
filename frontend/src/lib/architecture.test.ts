@@ -304,6 +304,7 @@ const BACKEND_ONLY_WIRE_KINDS = new Set(['show']);
 // offender without the rule contradicting itself.
 const BINDINGS_WRAPPER = 'lib/stores/bindings.ts';
 const OPEN_IN_EDITOR_OWNER = 'lib/stores/openInEditor.ts';
+const OPEN_EXTERNAL_URL_OWNER = 'lib/utils/externalLinks.ts';
 
 // Files that still reach an entity-owned RPC they do not own.
 // Currently none — phases 1-3 moved every one of them behind a store, and the
@@ -1107,6 +1108,29 @@ describe('architecture', () => {
       {},
       'New violations.',
       `Call openInEditor() from ${OPEN_IN_EDITOR_OWNER} so view-only sessions cannot reach the host-scoped RPC.`,
+    );
+  });
+
+  it('keeps OpenExternalURL behind handleExternalURL', () => {
+    const offenders = new Map<string, string[]>();
+    for (const source of sources) {
+      if (source.path === BINDINGS_WRAPPER || source.path === OPEN_EXTERNAL_URL_OWNER) continue;
+      const reasons: string[] = [];
+      for (const parsed of source.imports) {
+        if (!isBindingsModule(source.file, parsed.specifier)) continue;
+        if (parsed.wholeModule || parsed.names.includes('OpenExternalURL')) {
+          reasons.push(
+            `imports OpenExternalURL from '${parsed.specifier}' instead of handleExternalURL`,
+          );
+        }
+      }
+      if (reasons.length > 0) offenders.set(source.path, reasons);
+    }
+    expectAllowlistExact(
+      offenders,
+      {},
+      'New violations.',
+      `Call handleExternalURL() from ${OPEN_EXTERNAL_URL_OWNER} so URL validation, remote browser fallback, and error reporting stay in one place.`,
     );
   });
 

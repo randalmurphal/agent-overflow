@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ReviewCIChips from './ReviewCIChips.svelte';
+import { resetRunMode, setRunMode } from '../../../test/runMode';
 import type { CIPipeline } from '../../types/models';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -72,5 +73,31 @@ describe('<ReviewCIChips> job rows', () => {
     await openStage();
     await fireEvent.click(jobRow('unit'));
     expect(onOpenJob).toHaveBeenCalledWith('external', expect.objectContaining({ id: '20' }));
+  });
+
+  afterEach(() => {
+    resetRunMode();
+    vi.restoreAllMocks();
+  });
+
+  it('falls back to window.open in remote client mode without calling OpenExternalURL', async () => {
+    setRunMode('client');
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    const open = setBindingMock('OpenExternalURL', async () => undefined);
+    render(ReviewCIChips, {
+      pipeline: { ...PIPELINE, url: 'https://ci.example/pipeline/1' },
+      loading: false,
+      error: null,
+      onOpenJob: vi.fn(),
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open pipeline in browser' }));
+    expect(windowOpen).toHaveBeenCalledWith('https://ci.example/pipeline/1', '_blank', 'noopener,noreferrer');
+    expect(open).not.toHaveBeenCalled();
+
+    await openStage();
+    await fireEvent.click(jobRow('appveyor'));
+    expect(windowOpen).toHaveBeenCalledWith('https://ci.example/b/1', '_blank', 'noopener,noreferrer');
+    expect(open).not.toHaveBeenCalled();
   });
 });

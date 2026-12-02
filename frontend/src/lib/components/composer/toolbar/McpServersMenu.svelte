@@ -35,9 +35,9 @@
     triggerMcpAuth,
   } from '../../../stores/mcpServers.svelte';
   import type { ThreadMCPServer } from '../../../stores/bindings';
-  import { OpenExternalURL } from '../../../stores/bindings';
   import { addErrorToast, addToast } from '../../../stores/toast.svelte';
   import { errString } from '../../../utils/errors';
+  import { handleExternalURL } from '../../../utils/externalLinks';
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
 
   interface Props {
@@ -141,7 +141,10 @@
     try {
       const res = await triggerMcpAuth(target, row.name);
       if (res?.authUrl) {
-        await OpenExternalURL(res.authUrl);
+        const opened = await handleExternalURL(res.authUrl);
+        if (!opened) {
+          addToast('error', `Sign-in failed for ${row.name}: unsupported auth URL`);
+        }
       } else {
         addToast('info', `Sign-in already complete for ${row.name}.`);
       }

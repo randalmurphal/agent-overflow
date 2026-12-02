@@ -1,10 +1,11 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import PipelineView from './PipelineView.svelte';
 import type { PipelineRowView } from './pipelineRowView';
 import { createCISubjectState } from '../../stores/ciSubject.svelte';
 import { attachPipelineCI } from '../../stores/pipelineCI.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
+import { resetRunMode, setRunMode } from '../../../test/runMode';
 import type { RepoRef } from '../../utils/prReference';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -80,6 +81,23 @@ describe('<PipelineView>', () => {
     expect(view.queryByTestId('review-ci-section-send')).toBeNull();
     ci.closeLogView();
     await waitFor(() => expect(view.getByTestId('pipeline-view-empty')).toBeInTheDocument());
+    hold.release();
+  });
+
+  afterEach(() => {
+    resetRunMode();
+    vi.restoreAllMocks();
+  });
+
+  it('opens the pipeline via window.open in remote client mode instead of host OpenExternalURL', async () => {
+    setRunMode('client');
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    const open = setBindingMock('OpenExternalURL', async () => undefined);
+    const { view, hold } = mountView();
+    await waitFor(() => expect(view.getByTestId('pipeline-view-status')).toHaveTextContent('failed'));
+    await fireEvent.click(view.getByTestId('pipeline-view-open-forge'));
+    expect(windowOpen).toHaveBeenCalledWith(ROW.url, '_blank', 'noopener,noreferrer');
+    expect(open).not.toHaveBeenCalled();
     hold.release();
   });
 

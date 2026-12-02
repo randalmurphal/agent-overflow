@@ -6,9 +6,9 @@
   import ReviewCIJobActions from './ReviewCIJobActions.svelte';
   import ReviewCIPipelineMenu from './ReviewCIPipelineMenu.svelte';
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
-  import { OpenExternalURL } from '../../stores/bindings';
   import type { CIJob, CIPipeline } from '../../types/models';
   import { ciStatusDotClass, ciStatusTextClass, formatCIDuration } from '../../utils/ciStatus';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { uniqueEachKeys } from '../../utils/uniqueEachKeys';
   import { rateLimitMessage, type ForgeFailure } from '../../utils/forgeFailure';
 
@@ -100,7 +100,7 @@
     if (action.kind === 'log') {
       onOpenJob(stageName, job);
     } else {
-      void OpenExternalURL(action.url);
+      void handleExternalURL(action.url);
     }
   }
 </script>
@@ -128,7 +128,7 @@
         class="inline-flex size-6 items-center justify-center rounded text-fg-subtle hover:bg-surface-2 hover:text-fg compact:size-8"
         title="Open pipeline in browser"
         aria-label="Open pipeline in browser"
-        onclick={() => { if (pipeline?.url) void OpenExternalURL(pipeline.url); }}
+        onclick={() => { if (pipeline?.url) void handleExternalURL(pipeline.url); }}
       >
         <Icon icon={ExternalLink} size={11} />
       </button>

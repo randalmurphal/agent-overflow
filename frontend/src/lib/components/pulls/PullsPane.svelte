@@ -33,11 +33,10 @@
   import { provideHostedBack } from '../panes/hostedBack';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import { copyToClipboard } from '../../utils/clipboard';
-  import { errString } from '../../utils/errors';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { forgeLabels } from '../../utils/forgeLabels';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { appStorageGet, appStorageSet } from '../../stores/appStorage';
-  import { OpenExternalURL } from '../../stores/bindings';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import {
     attachPipelinesPage,
@@ -97,7 +96,6 @@
   import { openNamedTicket } from '../../stores/ticketOpen';
   import { trackersOn } from '../../stores/trackers.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
-  import { addErrorToast } from '../../stores/toast.svelte';
   import { paneFindDetailKey } from '../../stores/paneFind.svelte';
   import { registerPaneDetailProbe } from '../../stores/toolPanes.svelte';
   import type { PullRowView } from './pullRowView';
@@ -267,11 +265,7 @@
   async function openOnForge(): Promise<void> {
     const url = agentTarget?.row.url;
     if (!url) return;
-    try {
-      await OpenExternalURL(url);
-    } catch (err) {
-      addErrorToast(`Could not open the pull request: ${errString(err)}`, err);
-    }
+    await handleExternalURL(url);
   }
 </script>
 

@@ -16,13 +16,13 @@
   import ReviewCISectionStatusIcon from './ReviewCISectionStatusIcon.svelte';
   import ReviewIconButton from './ReviewIconButton.svelte';
   import { hostedBackReader } from '../panes/hostedBack';
-  import { OpenExternalURL } from '../../stores/bindings';
   import { CI_LOG_BLOCK_LINES, CILogBlockCache, type CILogFetch } from '../../stores/ciLogBlocks.svelte';
   import type { PRCILogState } from '../../stores/prReviewCI.svelte';
   import type { CILogView } from '../../stores/ciSubject.svelte';
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
   import type { CILogSection } from '../../types/models';
   import { ciJobLive, ciStatusDotClass, ciStatusTextClass, formatCIDuration } from '../../utils/ciStatus';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { reportReaderNavigation } from '../../utils/scroll/readerInput';
   import type { RowEstimate } from '../../utils/virtual/types';
@@ -388,7 +388,7 @@
         class="shrink-0 text-fg-subtle hover:text-fg"
         title="Open job in browser"
         aria-label="Open job in browser"
-        onclick={() => { if (view.job.url) void OpenExternalURL(view.job.url); }}
+        onclick={() => { if (view.job.url) void handleExternalURL(view.job.url); }}
       >
         <Icon icon={ExternalLink} size={12} />
       </button>

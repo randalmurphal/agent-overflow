@@ -15,7 +15,7 @@
   import { PR_MANAGE_ACTION_LABEL } from '../../stores/prManage.svelte';
   import { canBypass, dismissibleChangeRequests, methodHasCommitMessage } from '../../utils/prManage';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
-  import { OpenExternalURL } from '../../stores/bindings';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { relativeTime } from '../../utils/format';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, mergeMethodLabel, mergeQueueNoun, mergeQueuePlace, readinessPill } from '../../utils/reviewReadiness';
@@ -187,7 +187,7 @@
 
   async function openURL(url: string | undefined): Promise<void> {
     if (!url) return;
-    await OpenExternalURL(url);
+    await handleExternalURL(url);
   }
 
   // The pipeline's job that explains a checks blocker: a failed one, else
