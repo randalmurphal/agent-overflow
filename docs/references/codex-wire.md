@@ -1757,25 +1757,24 @@ send it to the root's terminate; its Stop names the launch. A poll yields
 the command its `itemId` names.
 
 An agent's command stops being live work when its thread is reported
-`notLoaded` (`endCodexAgentCommands`) or when Codex refuses a Stop of it
-with `thread not found` (`EndCodexCommands`). A completion Codex still writes
+`notLoaded`, when a `close_agent` item names its thread
+(`endCodexAgentCommands`), or when Codex refuses a Stop of it with
+`thread not found` (`EndCodexCommands`). A completion Codex still writes
 for it saves its row, and so does the completion of a command a revert's
 clean killed. `false` from a terminate ends nothing: the Stop fails and the
 row stays. A clean of a thread Codex refuses as not found has nothing left
 to clean. The live-work rule is `codexCommandLiveLocked` in
 `internal/triage/codex_background_live.go`.
 
-A `close_agent` item does not say the close happened, and the child's own
-`notLoaded` can arrive after the item, when AO has stopped routing the
-child. So the item ends no command. The session asks Codex for the child's
-thread (`confirmChildClosed`, a `thread/backgroundTerminals/list`): a
-successful close removed the thread before the item was written, so
-`thread not found` is reported as the child's `notLoaded`, and a child
-Codex still holds keeps its commands live.
+Two cases the wire does not settle:
 
-One case the wire does not settle: a descendant shut down by its ancestor's
-close is known only by its own `notLoaded`. If that frame does not arrive,
-its command stays counted until a Stop learns the thread is gone.
+- A `close_agent` item reads the same when Codex failed the close. AO
+  takes the item as the close, as it does when it stops routing the child
+  on it, so after a failed close the agent's commands leave the tray and
+  the count while they run, until the session ends.
+- A descendant shut down by its ancestor's close is known only by its own
+  `notLoaded`. If that frame does not arrive, its command stays counted
+  until a Stop learns the thread is gone.
 
 ---
 

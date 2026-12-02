@@ -172,10 +172,22 @@ func TestCodexParentedCommandWithNoAgentThreadIsNotLiveWork(t *testing.T) {
 
 func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 	for name, closeThread := range map[string]func(t *testing.T, r *Router){
-		// Codex's own report, or the provider's once it confirmed a
-		// close_agent closed the thread.
 		"the thread is reported not loaded": func(t *testing.T, r *Router) {
 			childStatus(t, r, "spawn-1", "child-1", "notLoaded")
+		},
+		// A V1 close_agent shut the thread down with the item.
+		"a close_agent item names it": func(t *testing.T, r *Router) {
+			closeAgent, err := json.Marshal(map[string]any{
+				"toolName": "close_agent",
+				"input":    map[string]any{"tool": "close_agent", "receiverThreadIds": []string{"child-1"}},
+			})
+			if err != nil {
+				t.Fatalf("marshal close_agent: %v", err)
+			}
+			handle(t, r, provider.ProviderEvent{
+				Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "close-1", ItemType: "close_agent",
+				TurnID: "turn-0", Meta: closeAgent, Timestamp: time.Now(),
+			})
 		},
 		// The thread closed with no signal, and Codex refused a Stop of
 		// the command because it no longer holds the thread.
@@ -365,30 +377,5 @@ func TestCodexClearedAgentCommandStillSavesItsCompletion(t *testing.T) {
 	handle(t, router, agentCommandEvent(provider.EventToolComplete, "spawn-1", "child-1", "cmd-1", buildUnifiedExecCompleteMeta(t, "failed", "1000", "sleep 60", -1)))
 	if row, found, err := st.GetThreadItem("t1", "cmd-1"); err != nil || !found || row.ParentID != "spawn-1" {
 		t.Fatalf("the killed command's row = %+v found=%v err=%v, want cmd-1 under spawn-1", row, found, err)
-	}
-}
-
-// A close_agent item completes the same way whether the close happened or
-// failed, so the item ends no command: after a failed close the command
-// still runs. The provider asks Codex and reports the thread not loaded.
-func TestCodexCloseAgentItemAloneEndsNoCommand(t *testing.T) {
-	router, _ := newAgentCommandRouter(t)
-	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
-	childStatus(t, router, "spawn-1", "child-1", "completed")
-	closeAgent, err := json.Marshal(map[string]any{
-		"toolName": "close_agent",
-		"input":    map[string]any{"tool": "close_agent", "receiverThreadIds": []string{"child-1"}},
-	})
-	if err != nil {
-		t.Fatalf("marshal close_agent: %v", err)
-	}
-
-	handle(t, router, provider.ProviderEvent{
-		Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "close-1", ItemType: "close_agent",
-		TurnID: "turn-0", Meta: closeAgent, Timestamp: time.Now(),
-	})
-
-	if ids := liveCommandIDs(router); !slices.Equal(ids, []string{"cmd-1"}) {
-		t.Fatalf("live commands after a close_agent item = %v, want cmd-1", ids)
 	}
 }

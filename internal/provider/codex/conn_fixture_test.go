@@ -132,13 +132,6 @@ func (fx *connFixture) answer(method string, result any) {
 	fx.answersMu.Unlock()
 }
 
-// answerCloseProbes answers the request a close_agent item starts
-// (confirmChildClosed) as Codex does for a child it still holds, so a test
-// about something else sees no report from it.
-func (fx *connFixture) answerCloseProbes() {
-	fx.answer("thread/backgroundTerminals/list", `{"data":[]}`)
-}
-
 // respond answers request id with result, as the app-server would. A string
 // result is sent as raw JSON.
 func (fx *connFixture) respond(id int64, result any) {

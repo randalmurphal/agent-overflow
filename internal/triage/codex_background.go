@@ -340,6 +340,14 @@ func (r *Router) observeCodexToolComplete(evt provider.ProviderEvent) error {
 		}
 	}
 
+	// A V1 close_agent shut its receivers' threads down, and the provider
+	// stopped routing their frames with this item. The item reads the same
+	// when Codex failed the close, which the wire gives no way to tell. The
+	// caller's boundary check sends a queued message that waited on them.
+	if evt.ItemType == "close_agent" {
+		r.endCodexAgentCommands(evt.ThreadID, evt.SessionToken, decodeCodexItemMeta(evt.Meta).ReceiverThreadIDs...)
+	}
+
 	// wait_agent completion: the parent just resumed after blocking on
 	// children. Each awaited child is terminal per the wait's
 	// agentsStates map. Find any backgrounded spawn_agent trackers

@@ -598,7 +598,6 @@ func TestResumingAClosedChildArmsTheRolloutTailAtItsEnd(t *testing.T) {
 		ItemID: "spawn-a",
 		Meta:   []byte(`{"input":{"tool":"spawn_agent","receiverThreadIds":["child-a"]}}`),
 	}})
-	fixtureFor(t, s).answerCloseProbes()
 	feed(t, s, v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	if rolloutTailStarted(s) {
 		t.Fatal("the tail armed before the resume")
