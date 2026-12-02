@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"path"
 	"strings"
 	"testing"
 
@@ -58,15 +59,51 @@ func TestAccessDirsRideTheInlinePermissions(t *testing.T) {
 	}
 
 	// ReadFiles emit exact-file Read(//...) allow rules (including paths with
-	// spaces) and are omitted when Read is disallowed.
-	cfg.ReadFiles = []string{"/Users/demo/Application Support/attachments/src/legacy.png"}
+	// spaces, parentheses, and glob metacharacters) and are omitted when Read
+	// is disallowed.
+	cfg.ReadFiles = []string{
+		"/Users/demo/Agent Data (Work)/attachments/src/legacy.png",
+		"/Users/demo/dir [1]/a*b?c.png",
+	}
 	permissions, ok = settingsArg(t, buildArgs(cfg, "", ""))["permissions"].(map[string]any)
 	if !ok {
 		t.Fatal("missing permissions for ReadFiles")
 	}
-	if got, _ := permissions["allow"].([]any); len(got) != 1 || got[0] != "Read(//Users/demo/Application Support/attachments/src/legacy.png)" {
-		t.Fatalf("permissions.allow = %v", permissions["allow"])
+	gotAllow, _ := permissions["allow"].([]any)
+	wantParenRule := `Read(//Users/demo/Agent Data \(Work\)/attachments/src/legacy.png)`
+	wantGlobRule := `Read(//Users/demo/dir \\[1\\]/a\\*b\\?c.png)`
+	if len(gotAllow) != 2 || gotAllow[0] != wantParenRule || gotAllow[1] != wantGlobRule {
+		t.Fatalf("permissions.allow = %#v, want [%q, %q]", gotAllow, wantParenRule, wantGlobRule)
 	}
+	// Verify Claude Code's two-stage decode (unescapeRuleContent -> gitignore
+	// literal match): `[1]` matches `[1]` and does NOT match neighbor `1`.
+	unescapeClaudeRule := func(rule string) string {
+		if !strings.HasPrefix(rule, "Read(") || !strings.HasSuffix(rule, ")") {
+			t.Fatalf("unexpected rule format %q", rule)
+		}
+		raw := rule[len("Read(") : len(rule)-1]
+		raw = strings.ReplaceAll(raw, `\(`, `(`)
+		raw = strings.ReplaceAll(raw, `\)`, `)`)
+		raw = strings.ReplaceAll(raw, `\\`, `\`)
+		return raw
+	}
+	if got := unescapeClaudeRule(wantParenRule); got != `//Users/demo/Agent Data (Work)/attachments/src/legacy.png` {
+		t.Fatalf("unescaped paren rule = %q", got)
+	}
+	globPattern := strings.TrimPrefix(unescapeClaudeRule(wantGlobRule), "/")
+	if globPattern != `/Users/demo/dir \[1\]/a\*b\?c.png` {
+		t.Fatalf("unescaped glob pattern = %q", globPattern)
+	}
+	if ok, err := path.Match(globPattern, "/Users/demo/dir [1]/a*b?c.png"); err != nil || !ok {
+		t.Fatalf("escaped glob pattern %q failed to match literal target (ok=%v err=%v)", globPattern, ok, err)
+	}
+	if ok, err := path.Match(globPattern, "/Users/demo/dir 1/a*b?c.png"); err != nil || ok {
+		t.Fatalf("escaped glob pattern %q matched neighbor '1' (ok=%v err=%v)", globPattern, ok, err)
+	}
+	if ok, err := path.Match(globPattern, "/Users/demo/dir [1]/axbzc.png"); err != nil || ok {
+		t.Fatalf("escaped glob pattern %q matched wildcard expansion (ok=%v err=%v)", globPattern, ok, err)
+	}
+
 	cfg.DisallowedTools = []string{"Read"}
 	if _, ok := settingsArg(t, buildArgs(cfg, "", ""))["permissions"]; ok {
 		t.Fatal("Read allow rule emitted even though Read is disallowed")

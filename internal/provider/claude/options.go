@@ -657,22 +657,72 @@ func AccessPermissions(dirs, readFiles, disallowedTools []string) *InlinePermiss
 }
 
 // exactReadRule formats an absolute filesystem path as a Claude Code
-// `permissions.allow` rule (`Read(//<slash-path>)`). Claude Code treats a
-// double leading slash as filesystem-root anchored, whereas a single slash
-// anchors relative to the settings file.
+// `permissions.allow` rule (`Read(//<escaped-path>)`) matching ONLY that
+// literal file.
+//
+// Claude Code decodes permission rules in two stages:
+//  1. permissionRuleValueFromString strips outer parens and unescapes `\(`,
+//     `\)`, and `\\` (permissionRuleParser.ts).
+//  2. filesystem.ts feeds the resulting `//`-anchored pattern into gitignore
+//     (`ignore().add()`), where `\`, `*`, `?`, `[`, `]`, and trailing spaces
+//     are special, and Windows drive paths use POSIX `//c/...` form.
+//
+// Encoding therefore escapes gitignore metacharacters first, then applies
+// Claude's rule-content escaping (`\` -> `\\`, `(` -> `\(`, `)` -> `\)`).
 func exactReadRule(path string) (string, bool) {
-	if path == "" || strings.ContainsAny(path, ")\r\n\x00") {
+	if path == "" || strings.ContainsAny(path, "\r\n\x00") {
 		return "", false
 	}
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
 		return "", false
 	}
-	slashed := strings.TrimPrefix(filepath.ToSlash(clean), "/")
-	if slashed == "" {
+	slashed := filepath.ToSlash(clean)
+	// Convert Windows drive paths (`C:/Users/...`) into Claude Code's
+	// POSIX-style drive anchor (`//c/Users/...`) expected by patternWithRoot.
+	if len(slashed) >= 3 && isASCIIAlpha(slashed[0]) && slashed[1] == ':' && slashed[2] == '/' {
+		slashed = "/" + strings.ToLower(slashed[:1]) + slashed[2:]
+	}
+	trimmed := strings.TrimPrefix(slashed, "/")
+	if trimmed == "" {
 		return "", false
 	}
-	return "Read(//" + slashed + ")", true
+	gitignorePattern := "//" + escapeGitignoreLiteral(trimmed)
+	return "Read(" + escapeClaudeRuleContent(gitignorePattern) + ")", true
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// escapeGitignoreLiteral escapes gitignore glob/escape metacharacters so the
+// pattern matches only the literal path (never treating `[1]` as a character
+// class matching `1`, or `*`/`?` as wildcards).
+func escapeGitignoreLiteral(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\', '*', '?', '[', ']':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	out := b.String()
+	// Gitignore strips unescaped trailing spaces.
+	if strings.HasSuffix(out, " ") {
+		out = out[:len(out)-1] + `\ `
+	}
+	return out
+}
+
+// escapeClaudeRuleContent mirrors Claude Code's escapeRuleContent
+// (permissionRuleParser.ts): backslashes first, then parentheses.
+func escapeClaudeRuleContent(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `(`, `\(`)
+	s = strings.ReplaceAll(s, `)`, `\)`)
+	return s
 }
 
 // inlineSettingsForCLI builds the JSON payload for the `--settings` CLI
