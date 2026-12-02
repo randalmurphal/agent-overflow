@@ -1024,6 +1024,52 @@ func TestDeleteDoesNotFollowSymlinkedAttachmentDirOrSibling(t *testing.T) {
 	}
 }
 
+func TestDeleteRejectsSymlinkSwapBetweenLstatAndOpenRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink swap test requires Unix symlink permissions")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+
+	victim, err := uploadBytes(attachments, "t1", "victim.txt", "text/plain", textData(t, "victim-bytes"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := uploadBytes(attachments, "t1", "target.txt", "text/plain", textData(t, "target-bytes"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, victimPath, err := attachments.PathForThread("t1", victim.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, targetPath, err := attachments.PathForThread("t1", target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Dir(targetPath)
+
+	// Deterministically swap targetDir for a relative symlink pointing at
+	// victim's per-attachment directory between root.Lstat and root.OpenRoot.
+	attachments.afterAttachmentDirLstat = func() {
+		if err := os.RemoveAll(targetDir); err != nil {
+			t.Errorf("remove targetDir in hook: %v", err)
+			return
+		}
+		if err := os.Symlink(victim.ID, targetDir); err != nil {
+			t.Errorf("symlink swap in hook: %v", err)
+		}
+	}
+
+	if err := attachments.Delete("t1", target.ID); err == nil {
+		t.Fatal("Delete succeeded across symlink swap between Lstat and OpenRoot, want error")
+	}
+	got, err := os.ReadFile(victimPath)
+	if err != nil || string(got) != "victim-bytes" {
+		t.Fatalf("victim attachment damaged after swapped Delete: data=%q err=%v", string(got), err)
+	}
+}
+
 func TestCopySyncFailureKeepsSourceAndRemovesDestination(t *testing.T) {
 	for _, kind := range []string{"image", "file"} {
 		t.Run(kind, func(t *testing.T) {

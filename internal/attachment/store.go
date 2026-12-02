@@ -112,11 +112,12 @@ type Config struct {
 // store. Callers must supply a store.Store; metadata-only round-trips go
 // through that, and this package owns the byte layout on disk.
 type Store struct {
-	root        string
-	maxSize     int64
-	maxFileSize int64
-	meta        *store.Store
-	syncCopy    func(root, path string) error
+	root                    string
+	maxSize                 int64
+	maxFileSize             int64
+	meta                    *store.Store
+	syncCopy                func(root, path string) error
+	afterAttachmentDirLstat func()
 }
 
 // NewStore initializes the exclusively owned root before uploads begin and
@@ -759,9 +760,21 @@ func (s *Store) removeAttachmentFiles(recordID, absolutePath string) error {
 		if !dirInfo.IsDir() {
 			return fmt.Errorf("attachment: %s is not a directory", relDir)
 		}
+		if s.afterAttachmentDirLstat != nil {
+			s.afterAttachmentDirLstat()
+		}
 		attRoot, err := root.OpenRoot(relDir)
 		if err != nil {
 			return fmt.Errorf("attachment: open attachment dir: %w", err)
+		}
+		openedInfo, err := attRoot.Stat(".")
+		if err != nil {
+			_ = attRoot.Close()
+			return fmt.Errorf("attachment: stat opened attachment dir: %w", err)
+		}
+		if !os.SameFile(dirInfo, openedInfo) {
+			_ = attRoot.Close()
+			return fmt.Errorf("attachment: attachment dir %s changed during delete", relDir)
 		}
 		payloadInfo, statErr := attRoot.Lstat(payloadBase)
 		if statErr == nil && payloadInfo.IsDir() {
