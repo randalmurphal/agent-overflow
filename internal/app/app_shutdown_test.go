@@ -969,3 +969,232 @@ func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing
 		t.Fatalf("reopened flush queue items = %+v, want 1 durable row %q", items, queueItemID)
 	}
 }
+
+// TestShutdownMarksContendedCancelledDirectSendForBootRestore verifies that
+// when a cancelled direct send (no durable queue row, no pendingFlush mark)
+// arrives during Shutdown while the thread action lock stays held past
+// shutdownRestoreGrace (250ms), Shutdown marks pendingFlush on the unrun
+// user_text row before store.Close() so the next boot's
+// restoreDurableFlushQueueAtBoot deletes the unrun row and restores its text
+// into the composer draft instead of stranding it as "sent".
+func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-contended-direct-cancel-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "contended direct cancel", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const directText = "contended cancelled direct message"
+	cmdUUID := uuid.NewString()
+	userItem := store.Item{
+		ID:        "user-direct-contended",
+		ThreadID:  thread.ID,
+		TurnIndex: 1,
+		ItemIndex: 0,
+		Kind:      "user_text",
+		Role:      "user",
+		Status:    "completed",
+		Summary:   directText,
+		CreatedAt: 10,
+		UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(userItem); err != nil {
+		t.Fatalf("InsertItem: %v", err)
+	}
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	// Hold threadLocks across the ENTIRE Shutdown call (past 250ms grace).
+	unlock := app.threadLocks().Lock(thread.ID)
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "drain provider events" {
+			app.triage.Handle(provider.ProviderEvent{
+				Kind:     provider.EventCommandLifecycle,
+				ThreadID: thread.ID,
+				ItemID:   cmdUUID,
+				Meta:     lifecycleMeta,
+			})
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	unlock()
+	unlock = nil
+
+	// Reopen the SQLite file and run boot recovery like the next app launch.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, userItem.ID); err != nil {
+		t.Fatalf("GetThreadItem after boot restore: %v", err)
+	} else if found {
+		t.Fatalf("unrun direct send row %q remained shown as sent after boot restore", userItem.ID)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft after boot restore: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, directText) {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, directText)
+	}
+}
+
+// TestShutdownMarksDiscardedDirectSendForBootRestore verifies that a direct
+// send reported as `discarded` by Claude during a clean Shutdown close (which
+// deliberately does not fire sendUndelivered or EventSessionStatus("error"))
+// is marked pendingFlush before store.Close() and recovered to the composer
+// draft on next boot.
+func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-discarded-direct-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "discarded direct shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const directText = "discarded on clean shutdown"
+	cmdUUID := uuid.NewString()
+	userItem := store.Item{
+		ID:        "user-direct-discarded",
+		ThreadID:  thread.ID,
+		TurnIndex: 1,
+		ItemIndex: 0,
+		Kind:      "user_text",
+		Role:      "user",
+		Status:    "completed",
+		Summary:   directText,
+		CreatedAt: 10,
+		UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(userItem); err != nil {
+		t.Fatalf("InsertItem: %v", err)
+	}
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandDiscarded,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "drain provider events" {
+			app.triage.Handle(provider.ProviderEvent{
+				Kind:     provider.EventCommandLifecycle,
+				ThreadID: thread.ID,
+				ItemID:   cmdUUID,
+				Meta:     lifecycleMeta,
+			})
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, userItem.ID); err != nil {
+		t.Fatalf("GetThreadItem after boot restore: %v", err)
+	} else if found {
+		t.Fatalf("discarded direct send row %q remained shown as sent after boot restore", userItem.ID)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft after boot restore: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, directText) {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, directText)
+	}
+}
+
+// TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock verifies that
+// unexpected-death restore goroutines spawned from sessionEventHandler are
+// tracked on flushDispatch.wg and cancel their thread-lock waits during
+// Shutdown so they exit before store.Close() instead of touching SQLite late.
+func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
+	app, _ := newTestAppWithStorePath(t)
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-death-restore-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "death restore shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "tok-death"})
+
+	// Hold threadLocks across Shutdown so the session-death restore goroutines
+	// spawned by EventSessionStatus("error") and "disconnected" block on it.
+	unlock := app.threadLocks().Lock(thread.ID)
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
+	handler := startedSessionEventHandler(app, thread.ID, "tok-death", string(provider.Claude))
+	handler(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: thread.ID, Content: "error"})
+	handler(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: thread.ID, Content: "disconnected"})
+
+	// Wait until at least one death-restore goroutine is parked on threadLocks.
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.threadLocks().Refs(thread.ID) >= 2
+	})
+
+	var refsAtStoreClose atomic.Int32
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" {
+			refsAtStoreClose.Store(int32(app.threadLocks().Refs(thread.ID)))
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if got := refsAtStoreClose.Load(); got != 1 {
+		t.Fatalf("threadLocks Refs at store close = %d, want 1 (only test holder; death restores must exit before store close)", got)
+	}
+
+	unlock()
+	unlock = nil
+	app.flushDispatch.wg.Wait()
+}

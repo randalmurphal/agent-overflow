@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"agent-overflow/internal/agentmeta"
 	attachmentstore "agent-overflow/internal/attachment"
 	"agent-overflow/internal/flushqueue"
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/claude"
@@ -494,7 +496,17 @@ func rowIDs(items []triage.QueuedFlushItem) []string {
 // The timeline row such a message still had goes with it
 // (retireWithdrawnCopies). The caller holds the thread's action lock.
 func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlushItem) {
-	unlock := a.threadApplication().LockMutations(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return
+	}
+	unlock, err := a.threadApplication().LockMutationsCtx(a.flushDispatchCancelContext(), threadID)
+	if err != nil {
+		return
+	}
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		unlock()
+		return
+	}
 	wanted := a.wantedFlushItems(threadID, items)
 	var withdrawn []triage.QueuedFlushItem
 	for _, item := range items {
@@ -504,9 +516,9 @@ func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlus
 			withdrawn = append(withdrawn, item)
 		}
 	}
-	err := a.retireWithdrawnCopies(threadID, withdrawn)
+	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
-	a.finishRequeue(threadID, requeueOutcome{retire: err})
+	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
 }
 
 // retireWithdrawnCopies takes out of the timeline the rows that copies of
@@ -750,7 +762,7 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 	if err := a.waitFlushDispatch(ctx, grace); err == nil {
 		a.flushDispatch.restoreAborted.Store(true)
 		restoreCancel()
-		return nil
+		return a.markUndeliveredDirectSendsForBootRestore()
 	}
 
 	// Any uncontended undelivered-send restore has had grace to acquire locks
@@ -763,7 +775,41 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 	if remaining <= 0 {
 		remaining = 200 * time.Millisecond
 	}
-	return a.waitFlushDispatch(ctx, remaining)
+	waitErr := a.waitFlushDispatch(ctx, remaining)
+	markErr := a.markUndeliveredDirectSendsForBootRestore()
+	return errors.Join(waitErr, markErr)
+}
+
+// markUndeliveredDirectSendsForBootRestore marks any remaining unrun direct
+// sends (a cancelled send whose restore timed out behind a held thread lock, or
+// a clean-exit discarded send that never fired sendUndelivered) with
+// pendingFlush=true on their user_text rows before SQLite closes. Next boot's
+// restoreDurableFlushQueueAtBoot (store.ListUnconfirmedUserRows) then deletes
+// the unrun rows and restores their text into the composer draft.
+func (a *App) markUndeliveredDirectSendsForBootRestore() error {
+	if a == nil || a.triage == nil || a.store == nil {
+		return nil
+	}
+	remaining := a.triage.DrainAllUndeliveredSends()
+	if len(remaining) == 0 {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	var errs []error
+	for threadID, items := range remaining {
+		for _, item := range items {
+			if item.QuietItem == nil || item.QuietItem.ID == "" {
+				continue
+			}
+			_, _, err := a.store.UpdateItemMetaMerge(threadID, item.QuietItem.ID, func(raw string) (string, error) {
+				return itemmeta.SetPendingFlush(raw, true)
+			}, now)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				errs = append(errs, fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, item.QuietItem.ID, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // waitFlushDispatch waits up to timeout for in-flight flush dispatch workers
@@ -1068,7 +1114,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				}) {
 					a.noteAgentNoticeStartFailed(threadID)
 				}
-				a.restoreFlushItemsToDraftLocked(threadID, drained, queueRestoredReasonSessionDied)
+				a.restoreFlushItemsToDraftLockedCtx(a.flushDispatchCancelContext(), threadID, drained, queueRestoredReasonSessionDied)
 				return
 			}
 			a.finishFlushGroup(threadID, generation, back)
@@ -1219,7 +1265,7 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 			return flushSessionNone
 		}
 	}
-	if errors.Is(err, ErrShuttingDown) || a.lifeCtx().Err() != nil {
+	if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || a.lifeCtx().Err() != nil {
 		// The durable rows stay for the next boot's restore.
 		return flushSessionNone
 	}
@@ -1244,7 +1290,9 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 	}) {
 		a.noteAgentNoticeStartFailed(threadID)
 	}
-	a.restoreFlushItemsToDraftLocked(threadID, restored, queueRestoredReasonSessionStartFailed)
+	if _, aborted := a.restoreFlushItemsToDraftLockedCtx(a.flushDispatchCancelContext(), threadID, restored, queueRestoredReasonSessionStartFailed); aborted {
+		return flushSessionNone
+	}
 	a.emitErrorToThread(threadID, "Queued messages could not be sent and are back in the composer: "+err.Error())
 	a.emitQueueStateChanged(threadID)
 	return flushSessionNone

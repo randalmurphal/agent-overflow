@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"sync/atomic"
@@ -188,7 +189,9 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 				}
 				return a.triage != nil && a.triage.ThreadEpoch(threadID) == deathEpoch
 			}
-			go a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)
+			a.flushDispatch.wg.Go(func() {
+				a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)
+			})
 		}
 
 		if evt.Kind == provider.EventSessionStatus && evt.Content == "disconnected" {
@@ -196,14 +199,14 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			a.workflowApplication().SessionDisconnected(threadID)
 			if deathReported {
 				guard := deathRestoreGuard
-				go func() {
+				a.flushDispatch.wg.Go(func() {
 					// The reconnect stops the dead thread first, and a stop
 					// drops its queue. Whichever goroutine reaches the lock
 					// first, the death's queue is restored before that; a
 					// second restore drains nothing.
 					a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, guard)
 					a.attemptAutoReconnect(threadID)
-				}()
+				})
 			}
 			// The provider emits nothing after "disconnected". Only the
 			// disconnect of the session that owns the thread marks the
@@ -305,6 +308,9 @@ func (a *App) attemptAutoReconnect(threadID string) {
 		return
 	}
 	if err := a.reconnectDeadSession(threadID); err != nil {
+		if a.shuttingDown.Load() || errors.Is(err, ErrShuttingDown) || errors.Is(err, context.Canceled) {
+			return
+		}
 		// The death banner says the session died; this says the recovery
 		// the user did not ask for also failed, and why. Without it the
 		// spawn's own refusal (a workspace that is gone, a resume cursor
@@ -319,12 +325,22 @@ func (a *App) attemptAutoReconnect(threadID string) {
 // replaced the dead one, and stopping that would end its turn and drop its
 // queue. A manual Reconnect still restarts unconditionally.
 func (a *App) reconnectDeadSession(threadID string) error {
-	unlock := a.threadLocks().Lock(threadID)
+	if a.shuttingDown.Load() {
+		return nil
+	}
+	dispatchCtx := a.flushDispatchCancelContext()
+	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
+	if err != nil {
+		return nil
+	}
 	defer unlock()
+	if a.shuttingDown.Load() {
+		return nil
+	}
 	if _, live := a.sessionManager().get(threadID); live {
 		return nil
 	}
-	return a.reconnectSessionLocked(context.Background(), threadID)
+	return a.reconnectSessionLocked(dispatchCtx, threadID)
 }
 
 func (a *App) markAutoReconnectAttempted(threadID string) bool {

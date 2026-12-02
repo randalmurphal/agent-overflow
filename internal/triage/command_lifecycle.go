@@ -259,6 +259,40 @@ func (r *Router) DrainUndeliveredSends(threadID string) []UnconfirmedFlushItem {
 	return drained
 }
 
+// RestoreUndeliveredSends returns items that a cancelled restore could not
+// persist back to the front of threadID's undelivered list so shutdown can
+// still mark their unrun user rows for next-boot composer recovery.
+func (r *Router) RestoreUndeliveredSends(threadID string, items []UnconfirmedFlushItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.state(threadID)
+	st.undeliveredSends = append(append([]UnconfirmedFlushItem(nil), items...), st.undeliveredSends...)
+}
+
+// DrainAllUndeliveredSends takes every remaining undelivered send across all
+// threads, used by shutdown after provider sessions and flush workers have
+// stopped so any unrun direct sends (contended cancelled sends or clean-exit
+// discarded sends) can be marked pendingFlush before SQLite closes.
+func (r *Router) DrainAllUndeliveredSends() map[string][]UnconfirmedFlushItem {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out map[string][]UnconfirmedFlushItem
+	for threadID, st := range r.threads {
+		if len(st.undeliveredSends) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][]UnconfirmedFlushItem)
+		}
+		out[threadID] = st.undeliveredSends
+		st.undeliveredSends = nil
+	}
+	return out
+}
+
 // classifyCommandDelivery compares the round open when the message was
 // queued against the round open when it reached the model.
 //
