@@ -1462,7 +1462,7 @@ func (a *App) codexResendAfterInterrupt(
 	}
 	endSend()
 	if sendErr != nil {
-		if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
+		if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
 			// The turn/start was written; the turn — and its echo — may
 			// already be running. Requeueing would re-send content Codex
 			// may have consumed (round-14, D14-2). Keep the pending entry:

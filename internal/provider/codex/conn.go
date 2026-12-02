@@ -557,6 +557,9 @@ func (c *Conn) writeLine(ctx context.Context, data []byte) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var err error
 	if w, ok := c.proc.(interface {
 		WriteLineCtx(context.Context, []byte) error
@@ -587,6 +590,9 @@ func (c *Conn) abortWedgedProcess() {
 func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if timeout <= 0 {
 		timeout = c.requestTimeout()
@@ -643,7 +649,7 @@ func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, param
 		select {
 		case <-ctx.Done():
 			abandon()
-			return nil, ctx.Err()
+			return nil, &RequestWaitCanceledError{Method: method, Err: ctx.Err()}
 		case resp, ok := <-ch:
 			c.pendingMu.Lock()
 			delete(c.pending, id)

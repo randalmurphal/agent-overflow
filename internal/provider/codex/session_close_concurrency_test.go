@@ -394,3 +394,76 @@ while True:
 		t.Fatalf("sibling sessB.Send after Thread A zero-byte cancel failed: %v", err)
 	}
 }
+
+// TestCodexCancelAfterFullWriteReturnsAmbiguousOutcome proves that cancelling
+// ctx AFTER the complete turn/start or turn/steer frame has been read by Codex
+// (while waiting for the JSON-RPC ACK) returns RequestWaitCanceledError
+// (IsAmbiguousTurnStart / IsAmbiguousSteer == true), whereas cancelling BEFORE
+// writing does NOT mark the outcome ambiguous.
+func TestCodexCancelAfterFullWriteReturnsAmbiguousOutcome(t *testing.T) {
+	t.Parallel()
+	const providerThreadID = "codex-thread-post-write-cancel"
+	fx := newConnFixture(t)
+	s := fx.session(testThread, providerThreadID, func(provider.ProviderEvent) {})
+
+	// Pre-write cancel: nothing written -> NOT ambiguous.
+	preCtx, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	if err := s.Send(preCtx, "never-written", provider.SendOptions{}); err == nil {
+		t.Fatal("pre-cancelled Send unexpectedly succeeded")
+	} else if IsAmbiguousTurnStart(err) {
+		t.Fatalf("pre-write cancelled Send reported IsAmbiguousTurnStart=true: %v", err)
+	}
+
+	// Post-write cancel on turn/start: mock server has received the complete
+	// frame (claimRequest succeeded) and holds the ACK until after ctx cancels.
+	sendCtx, cancelSend := context.WithCancel(context.Background())
+	sendErrCh := make(chan error, 1)
+	go func() {
+		sendErrCh <- s.Send(sendCtx, "already-written-turn", provider.SendOptions{})
+	}()
+
+	reqID := fx.claimRequest()
+	cancelSend()
+
+	select {
+	case err := <-sendErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("post-write cancelled Send err = %v, want context.Canceled", err)
+		}
+		if !IsAmbiguousTurnStart(err) || !IsRequestWaitCanceled(err, "turn/start") {
+			t.Fatalf("post-write cancelled Send err = %v, want IsAmbiguousTurnStart && IsRequestWaitCanceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("post-write cancelled Send did not return")
+	}
+	// Late ACK arriving after cancel must not crash or panic.
+	fx.respond(reqID, `{"turn":{"id":"turn-late"}}`)
+
+	// Post-write cancel on turn/steer: set an active turn and hold the steer ACK.
+	s.mu.Lock()
+	s.turn.activeTurnID = "turn-active"
+	s.mu.Unlock()
+
+	steerCtx, cancelSteer := context.WithCancel(context.Background())
+	steerErrCh := make(chan error, 1)
+	go func() {
+		steerErrCh <- s.Steer(steerCtx, "already-written-steer", provider.SendOptions{})
+	}()
+
+	steerReqID := fx.claimRequest()
+	cancelSteer()
+
+	select {
+	case err := <-steerErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("post-write cancelled Steer err = %v, want context.Canceled", err)
+		}
+		if !IsAmbiguousSteer(err) || !IsRequestWaitCanceled(err, "turn/steer") {
+			t.Fatalf("post-write cancelled Steer err = %v, want IsAmbiguousSteer && IsRequestWaitCanceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("post-write cancelled Steer did not return")
+	}
+	fx.respond(steerReqID, `{}`)
+}

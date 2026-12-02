@@ -641,6 +641,118 @@ time.sleep(60)
 	}
 }
 
+// TestCodexPostWriteCancelPreservesDeliveredTurnWithoutSendFailureError gates a
+// mock Codex app-server AFTER reading the complete turn/start frame and BEFORE
+// returning the JSON-RPC ACK, then cancels the active send via StopSession.
+// Because the complete frame reached Codex, SendMessageWithOptions must NOT
+// persist a "Failed to send" error row declaring already-delivered work failed.
+func TestCodexPostWriteCancelPreservesDeliveredTurnWithoutSendFailureError(t *testing.T) {
+	t.Parallel()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+
+	app, _ := setupE2EApp(t)
+	ws := t.TempDir()
+	thread, err := createTestThread(t, app, string(provider.Codex), ws, "gpt-5.4", "chat")
+	if err != nil {
+		t.Fatalf("createTestThread: %v", err)
+	}
+
+	frameReceived := filepath.Join(t.TempDir(), "frame_received")
+	script := "#!" + python + ` -u
+import json, os, sys, time
+
+marker = ` + func() string { b, _ := json.Marshal(frameReceived); return string(b) }() + `
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method", "")
+    req_id = msg.get("id")
+    if method == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{"userAgent":"codex/0.150.0"}}) + "\n")
+        sys.stdout.flush()
+    elif method == "thread/start":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{"thread":{"id":"codex-post-write-1"}}}) + "\n")
+        sys.stdout.flush()
+    elif method == "turn/start":
+        with open(marker, "w") as f:
+            f.write("received")
+        # Deliberately hold the ACK until StopSession cancels the wait,
+        # while still answering subsequent close/unsubscribe RPCs cleanly.
+    elif method == "thread/unsubscribe":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{}}) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","method":"thread/closed","params":{"threadId":"codex-post-write-1"}}) + "\n")
+        sys.stdout.flush()
+    elif req_id is not None:
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{}}) + "\n")
+        sys.stdout.flush()
+`
+	binary := filepath.Join(t.TempDir(), "codex")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
+		t.Fatalf("Update codexBinaryPath: %v", err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatalf("startSessionTakingLock: %v", err)
+	}
+
+	sendDone := make(chan error, 1)
+	go func() {
+		_, sendErr := app.SendMessageWithOptions(context.Background(), thread.ID, "delivered-before-ack", pageSendOptions(uuid.NewString()))
+		sendDone <- sendErr
+	}()
+
+	// Wait until the mock Codex server has received the COMPLETE turn/start frame.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(frameReceived); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, statErr := os.Stat(frameReceived); statErr != nil {
+		t.Fatal("mock Codex never received complete turn/start frame")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- app.StopSession(thread.ID)
+	}()
+
+	select {
+	case err := <-sendDone:
+		if err != nil {
+			t.Fatalf("SendMessageWithOptions returned error after full turn/start frame reached Codex: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SendMessageWithOptions did not unblock when StopSession cancelled post-write ACK wait")
+	}
+
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatalf("StopSession error = %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("StopSession did not complete")
+	}
+
+	// Verify no false "Failed to send" error row was persisted.
+	items, err := app.store.ListItems(thread.ID)
+	if err != nil {
+		t.Fatalf("ListItems: %v", err)
+	}
+	for _, it := range items {
+		if it.Kind == "error" && strings.Contains(it.Summary, "Failed to send") {
+			t.Fatalf("unexpected send-failure error row persisted for already-written Codex turn: %+v", it)
+		}
+	}
+}
+
 // TestCancelledTakeoverWaitDoesNotPreventRetryRestart verifies that if a
 // Claude RegisterTakeover context expires while waiting for the thread action
 // lock, no takeover state is published prematurely and a subsequent retry

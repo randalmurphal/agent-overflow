@@ -1664,8 +1664,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	a.noteRequestsWriting(threadID, sess.Token, usermessage.MemberSendIDs(joinedMeta))
 	dispatchErr := a.dispatchFlushToProvider(threadID, sess, joined.providerContent, sendOpts)
 	if dispatchErr != nil {
-		if codex.IsAmbiguousSteerTimeout(dispatchErr) {
-			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer timed out after write; leaving pending confirmation for provider echo", threadID, flushGroupIDs(group))
+		if codex.IsAmbiguousSteer(dispatchErr) {
+			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), dispatchErr)
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return flushedItems, eagerPersist, nil, sess.Token, nil
 		}
@@ -1739,12 +1739,12 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			}
 			endSend()
 			if sendErr != nil {
-				if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
+				if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
 					// Same ambiguity as the steer timeout above: the
 					// turn/start was written and the echo may already be
 					// coming. A requeue would double-send (round-14,
 					// D14-2) — leave the pending entry for the echo.
-					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start timed out after write; leaving pending confirmation for provider echo", threadID, flushGroupIDs(group))
+					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), sendErr)
 					a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 					return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 				}

@@ -257,6 +257,52 @@ func IsNoActiveTurnRace(err error) bool {
 		isSteerTurnPreconditionMessage(message)
 }
 
+// RequestWaitCanceledError reports that the full JSON-RPC request frame was
+// written to Codex, and caller ctx cancellation ended the wait before the
+// JSON-RPC ACK arrived. Like RequestTimeoutError, Codex may have accepted and
+// started the work, so callers must treat delivery as ambiguous rather than
+// definitively failed.
+type RequestWaitCanceledError struct {
+	Method string
+	Err    error
+}
+
+func (e *RequestWaitCanceledError) Error() string {
+	if e == nil {
+		return "codex: request wait canceled"
+	}
+	return fmt.Sprintf("codex: %s: %v", e.Method, e.Err)
+}
+
+func (e *RequestWaitCanceledError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// IsRequestWaitCanceled reports whether err wraps a post-write context
+// cancellation for the given method (or any method when method == "").
+func IsRequestWaitCanceled(err error, method string) bool {
+	var canceledErr *RequestWaitCanceledError
+	if !errors.As(err, &canceledErr) {
+		return false
+	}
+	return method == "" || canceledErr.Method == method
+}
+
+// IsAmbiguousSteer reports whether err means a `turn/steer` frame reached
+// Codex and either timed out or had its ACK wait cancelled before confirmation.
+func IsAmbiguousSteer(err error) bool {
+	return IsAmbiguousSteerTimeout(err) || IsRequestWaitCanceled(err, "turn/steer")
+}
+
+// IsAmbiguousTurnStart reports whether err means a `turn/start` frame reached
+// Codex and either timed out or had its ACK wait cancelled before confirmation.
+func IsAmbiguousTurnStart(err error) bool {
+	return IsAmbiguousTurnStartTimeout(err) || IsRequestWaitCanceled(err, "turn/start")
+}
+
 // IsAmbiguousSteerTimeout reports whether err is the ambiguous
 // `turn/steer` JSON-RPC timeout where the App cannot decide between
 // "Codex never accepted the steer" and "Codex accepted but the
