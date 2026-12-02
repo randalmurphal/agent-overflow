@@ -33,7 +33,11 @@ import {
   activityRunWindowRows,
 } from '../../stores/activityRunPrefs.svelte';
 import { timelineRowDecorations, type TimelineRowDecorationSets } from './timelineRows';
-import { subagentDisplayLabels } from '../../utils/subagentLaunch';
+import {
+  EMPTY_SUBAGENT_LABELS,
+  sameStringMap,
+  subagentDisplayLabels,
+} from '../../utils/subagentLaunch';
 import { filterRedundantNotifications } from '../../utils/notificationFilter';
 import { isPendingFlushRow } from '../../utils/userMessageMeta';
 import { itemsWithinLoadedWindow } from '../../stores/threadItems';
@@ -187,13 +191,18 @@ export function createTimelineRowProjection(
       return runs;
     });
   });
+  let prevReceiverLabels: ReadonlyMap<string, string> = EMPTY_SUBAGENT_LABELS;
   let codexReceiverLabels = $derived.by(() => {
     const provider = options.getPane().thread?.provider;
     // Subagent labels come from launch-row metadata. Summary-only streaming
     // deltas do not change that metadata and do not bump timelineRevision.
     void options.getPane().timelineRevision;
 
-    return untrack(() => subagentDisplayLabels(options.getPane().items, provider));
+    const next = untrack(() => subagentDisplayLabels(options.getPane().items, provider));
+    if (!sameStringMap(prevReceiverLabels, next)) {
+      prevReceiverLabels = next;
+    }
+    return prevReceiverLabels;
   });
 
   let rowDecorations = $derived.by(() => {

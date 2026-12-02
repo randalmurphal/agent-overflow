@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   NO_LOADED_SUBAGENT_CHILDREN,
+  EMPTY_SUBAGENT_LABELS,
   agentScopeRootId,
   claudeResumeCarrierIdentity,
   claudeResumeTranscriptRootId,
@@ -747,6 +748,12 @@ describe('subagentDisplayLabels', () => {
     expect(labels.get('child-1')).toBe('Track 2 Implementer');
     expect(labels.has('child-2')).toBe(false);
     expect(labels.get('child-3')).toBe('Resumed Auditor');
+  });
+
+  it('returns the shared empty map when no launches have labels', () => {
+    const plain = mkItem({ id: 'msg-1', kind: 'assistant_text', toolName: undefined });
+    expect(subagentDisplayLabels([], 'claude')).toBe(EMPTY_SUBAGENT_LABELS);
+    expect(subagentDisplayLabels([plain], 'agy')).toBe(EMPTY_SUBAGENT_LABELS);
   });
 
   it('preserves Codex nickname and path label rules', () => {

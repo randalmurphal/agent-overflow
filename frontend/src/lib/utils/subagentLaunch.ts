@@ -209,25 +209,42 @@ export function codexSubagentReceiverLabels(items: readonly Item[]): Map<string,
   return labels;
 }
 
+export const EMPTY_SUBAGENT_LABELS: ReadonlyMap<string, string> = new Map();
+
+export function sameStringMap(
+  a: ReadonlyMap<string, string>,
+  b: ReadonlyMap<string, string>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (!b.has(key) || b.get(key) !== value) return false;
+  }
+  return true;
+}
+
 /**
  * Builds a single-pass map from subagent conversation/task id to display label
  * across loaded launch rows. Preserves Codex's exact nickname/path rules while
  * adding Claude and Antigravity launch/carrier labels (`Agent`, `Task`, and
  * background `SendMessage` resume carriers). Non-launch tool calls that merely
  * reference a task id are excluded so labels only come from actual launches.
+ * Returns the shared EMPTY_SUBAGENT_LABELS instance when no labels are present
+ * so callers avoid per-revision allocations and Svelte prop churn.
  */
 export function subagentDisplayLabels(
   items: readonly Item[],
   threadProvider?: string,
-): Map<string, string> {
-  const labels = new Map<string, string>();
-  if (items.length === 0) return labels;
+): ReadonlyMap<string, string> {
+  if (items.length === 0) return EMPTY_SUBAGENT_LABELS;
+  let labels: Map<string, string> | null = null;
   const isCodex = threadProvider === 'codex';
   for (const item of items) {
     if (item.kind !== 'tool_call') continue;
     if (isCodexSubagentLaunchItem(item)) {
       const launchInfo = codexSubagentLaunchInfo(item);
       for (const receiverThreadId of launchInfo.receiverThreadIds) {
+        if (!labels) labels = new Map<string, string>();
         labels.set(receiverThreadId, launchInfo.agentLabel);
       }
       continue;
@@ -240,7 +257,7 @@ export function subagentDisplayLabels(
     const meta = parseJsonObject(item.meta);
     const taskId = extractClaudeTaskID(item)
       ?? (typeof meta?.agent_id === 'string' && meta.agent_id.trim() ? meta.agent_id.trim() : null);
-    if (!taskId || labels.has(taskId)) continue;
+    if (!taskId || labels?.has(taskId)) continue;
     let label = '';
     if (isResumeCarrier) {
       const identity = claudeResumeCarrierIdentity(item);
@@ -253,10 +270,11 @@ export function subagentDisplayLabels(
         || (typeof meta?.subagent_type === 'string' ? meta.subagent_type.trim() : '');
     }
     if (label) {
+      if (!labels) labels = new Map<string, string>();
       labels.set(taskId, label);
     }
   }
-  return labels;
+  return labels ?? EMPTY_SUBAGENT_LABELS;
 }
 
 // ---------------------------------------------------------------------
