@@ -136,6 +136,7 @@
   let slideOffset = 0;
   let slideFrame = 0;
   let slideLastTs: number | null = null;
+  let slideStartedAt: number | null = null;
   // An update whose rendered start advanced (the window's own cut, or the
   // source window's start moving past it) removes height from above the
   // box in the frame of the text that landed, so the observer sees the
@@ -169,6 +170,7 @@
     if (slideFrame !== 0) slideFrames.cancel(slideFrame);
     slideFrame = 0;
     slideLastTs = null;
+    slideStartedAt = null;
     slideOffset = 0;
     if (innerEl) applySlide(innerEl);
   }
@@ -178,27 +180,42 @@
     const inner = innerEl;
     if (!inner || !inner.isConnected) {
       slideLastTs = null;
+      slideStartedAt = null;
       slideOffset = 0;
       return;
     }
     // Seed frame 1 from the shared display period; before any cadence has been
     // observed in the session, anchor `slideLastTs` on frame 1 so a cold
-    // 165Hz/240Hz slide never leaps a 16.67ms 60Hz step. Subsequent frames use
-    // the coordinator's foreign-clock-aware step so repeated timestamps from
-    // another monitor still advance smoothly at the delivered panel rate.
+    // 165Hz/240Hz slide never leaps a 16.67ms 60Hz step. Never exceed one 60Hz
+    // frame or the elapsed time since startSlide so a single slow mount frame
+    // (~49ms) cannot teleport a freshly armed slide on a normal 16.7ms frame.
+    // Subsequent frames use the coordinator's foreign-clock-aware step so
+    // repeated timestamps from another monitor still advance smoothly at the
+    // delivered panel rate.
+    const SIXTY_HZ_MS = 1000 / 60;
     let dtMs: number;
     if (slideLastTs === null) {
       const knownPeriod = getObservedDisplayFramePeriodMs();
       if (knownPeriod === null) {
         slideLastTs = ts;
+        slideStartedAt = null;
         slideFrame = slideFrames.request(onSlideFrame);
         return;
       }
-      dtMs = knownPeriod;
+      dtMs = Math.min(knownPeriod, SIXTY_HZ_MS);
+      const coordinatedStep = getCurrentFrameStepMs();
+      if (coordinatedStep !== null && coordinatedStep > 0) {
+        dtMs = Math.min(dtMs, coordinatedStep);
+      }
+      if (slideStartedAt !== null && typeof performance !== 'undefined') {
+        const wallElapsed = performance.now() - slideStartedAt;
+        if (wallElapsed > 0) dtMs = Math.min(dtMs, wallElapsed);
+      }
     } else {
       dtMs = getCurrentFrameStepMs() ?? Math.max(0, ts - slideLastTs);
     }
     slideLastTs = ts;
+    slideStartedAt = null;
     slideOffset = stepSlide(slideOffset, dtMs);
     applySlide(inner);
     if (slideOffset > 0) slideFrame = slideFrames.request(onSlideFrame);
@@ -210,6 +227,7 @@
     applySlide(inner);
     if (slideFrame === 0) {
       slideLastTs = null;
+      slideStartedAt = typeof performance !== 'undefined' ? performance.now() : null;
       slideFrame = slideFrames.request(onSlideFrame);
     }
   }

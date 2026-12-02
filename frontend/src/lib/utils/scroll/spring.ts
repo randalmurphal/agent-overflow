@@ -441,6 +441,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       let usedCoordinatedStep = false;
       if (previousTickAt === null || previousFrameTimestamp === null) {
         const knownPeriodMs = getObservedDisplayFramePeriodMs();
+        const seededPeriodMs =
+          knownPeriodMs !== null ? Math.min(knownPeriodMs, SIXTY_FPS_INTERVAL_MS) : null;
         const frameElapsedMs =
           chaseStartedAt !== null
             && frameTimestamp > chaseStartedAt
@@ -458,7 +460,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             && now - chaseStartedAt <= SIXTY_FPS_INTERVAL_MS
             ? now - chaseStartedAt
             : null;
-        const firstStepMs = knownPeriodMs ?? frameElapsedMs ?? wallElapsedMs ?? SIXTY_FPS_INTERVAL_MS;
+        const firstStepMs = seededPeriodMs ?? frameElapsedMs ?? wallElapsedMs ?? SIXTY_FPS_INTERVAL_MS;
         rawDtFrames = firstStepMs / SIXTY_FPS_INTERVAL_MS;
       } else {
         const coordinatedStepMs = getCurrentFrameStepMs();

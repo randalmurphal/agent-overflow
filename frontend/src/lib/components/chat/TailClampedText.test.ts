@@ -197,4 +197,56 @@ describe('<TailClampedText>', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('bounds frame 1 of a slide to a single frame even after a slow ~49ms mount frame polluted shared cadence', () => {
+    const clock = installFakeRafClock();
+    let roCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          roCallback = cb;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const { container } = render(TailClampedText, {
+        props: { text: 'line 1\nline 2\nline 3', expanded: false, testId: 'body' },
+      });
+      flushSync();
+      const outer = container.querySelector<HTMLElement>('[data-testid="body"]')!;
+      const inner = outer.firstElementChild as HTMLElement;
+      const emitSizes = (innerH: number, outerH: number) => {
+        roCallback?.(
+          [
+            { target: inner, borderBoxSize: [{ blockSize: innerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+            { target: outer, borderBoxSize: [{ blockSize: outerH, inlineSize: 400 }] } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      };
+      const inlineTranslateY = (el: HTMLElement): number => {
+        const match = /^translateY\(([-\d.]+)px\)$/.exec(el.style.transform);
+        return match ? Number(match[1]) : 0;
+      };
+
+      // Simulate one slow 49ms layout frame during timeline mount seeding shared cadence.
+      observeDisplayFrameStepMs(49, 49);
+
+      // Arm one 19.5px line slide, then advance a single normal 60Hz (16.67ms) frame.
+      emitSizes(58.5, 58.5);
+      emitSizes(78, 58.5);
+      expect(inlineTranslateY(inner)).toBe(19.5);
+
+      clock.tick(1000 / 60);
+      // One 60Hz frame drains 35% of 19.5px -> ~12.75px (dy ~-6.75px),
+      // never a 49ms teleport down to 5.25px (dy -14.25px).
+      expect(inlineTranslateY(inner)).toBeGreaterThanOrEqual(12);
+    } finally {
+      clock.restore();
+      vi.unstubAllGlobals();
+    }
+  });
 });

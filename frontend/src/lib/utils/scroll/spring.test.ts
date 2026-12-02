@@ -479,4 +479,12 @@ describe('spring display cadence seeding', () => {
     expect(frame1Move).toBeGreaterThan(0.15);
     expect(frame1Move).toBeLessThan(0.45);
   });
+
+  it('bounds frame 1 to at most one 60Hz step after a slow ~49ms mount frame polluted shared cadence', () => {
+    observeDisplayFrameStepMs(49, 49);
+    // Baseline: a 60Hz frame 1 on a 40px target moves ~1.1px; an uncapped 49ms
+    // shared period would leap multiple frames on frame 1.
+    const move = firstFrameDisplacement(makeHarness(), 40, 1000 / 60);
+    expect(move).toBeLessThan(1.3);
+  });
 });
