@@ -195,33 +195,33 @@ func (r *Runner) RegisterTakeoverLocked(ctx context.Context, itemID, threadID st
 }
 
 func (r *Runner) registerTakeover(ctx context.Context, itemID, threadID string, lockHeld bool) error {
-	r.mu.Lock()
-	if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
-		if existing.transitioning {
-			r.mu.Unlock()
-			return fmt.Errorf("workflow runner: takeover item %s is completing or resuming", itemID)
-		}
-		r.workItems[threadID] = itemID
-		r.mu.Unlock()
-		return nil
-	}
-	r.mu.Unlock()
-	item, err := r.store.GetWorkItem(itemID)
-	if err != nil {
-		return fmt.Errorf("workflow runner: load takeover item: %w", err)
-	}
-	var snapshot engine.Snapshot
-	if err := json.Unmarshal(item.Snapshot, &snapshot); err != nil {
-		return fmt.Errorf("workflow runner: decode takeover snapshot: %w", err)
-	}
-	element, err := r.takeoverElement(item, snapshot.Workflow, threadID)
-	if err != nil {
-		return err
-	}
-	if _, err := element.contract.Schema(); err != nil {
-		return fmt.Errorf("workflow runner: takeover %s schema: %w", element.description, err)
-	}
 	apply := func() error {
+		r.mu.Lock()
+		if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
+			if existing.transitioning {
+				r.mu.Unlock()
+				return fmt.Errorf("workflow runner: takeover item %s is completing or resuming", itemID)
+			}
+			r.workItems[threadID] = itemID
+			r.mu.Unlock()
+			return nil
+		}
+		r.mu.Unlock()
+		item, err := r.store.GetWorkItem(itemID)
+		if err != nil {
+			return fmt.Errorf("workflow runner: load takeover item: %w", err)
+		}
+		var snapshot engine.Snapshot
+		if err := json.Unmarshal(item.Snapshot, &snapshot); err != nil {
+			return fmt.Errorf("workflow runner: decode takeover snapshot: %w", err)
+		}
+		element, err := r.takeoverElement(item, snapshot.Workflow, threadID)
+		if err != nil {
+			return err
+		}
+		if _, err := element.contract.Schema(); err != nil {
+			return fmt.Errorf("workflow runner: takeover %s schema: %w", element.description, err)
+		}
 		sessionAlive := r.host.SessionActive(threadID)
 		r.mu.Lock()
 		if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
