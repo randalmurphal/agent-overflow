@@ -1389,3 +1389,90 @@ func TestWriteLineCtxUnblocksOnCancelAndTaintsStdin(t *testing.T) {
 		t.Fatalf("subsequent WriteLine = %v, want ErrStdinWriteAborted", err)
 	}
 }
+
+// TestWriteLineCtxZeroByteCancelDoesNotTaintStdin verifies that when a pipe is
+// temporarily full so a WriteLineCtx is cancelled with n==0 bytes written,
+// stdin framing stays intact (no ErrStdinWriteAborted, stdinTainted remains
+// false) and subsequent writes succeed cleanly once the child resumes reading.
+func TestWriteLineCtxZeroByteCancelDoesNotTaintStdin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// Child waits for a trigger file before draining stdin and echoing lines.
+	trigger := filepath.Join(t.TempDir(), "resume")
+	script := `printf 'ready\n'
+while [ ! -f "$1" ]; do sleep 0.02; done
+exec cat`
+	p, err := Spawn(ctx, testLifetime, SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", script, "sh", trigger},
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	defer func() { _ = p.Kill() }()
+
+	waitForScriptReady(t, p)
+
+	// Fill the kernel pipe buffer with complete 4 KiB frames until a 4 KiB
+	// write blocks with zero bytes written (pipe buffer completely full).
+	chunk := bytes.Repeat([]byte("b"), 4095) // 4096 bytes with '\n'
+	filledCount := 0
+	for i := 0; i < 256; i++ {
+		fillCtx, fillCancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		err := p.WriteLineCtx(fillCtx, chunk)
+		fillCancel()
+		if err == nil {
+			filledCount++
+			continue
+		}
+		if errors.Is(err, ErrStdinWriteAborted) {
+			t.Fatalf("zero-byte backpressure write #%d tainted stdin: %v", i, err)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unexpected fill error at #%d: %v", i, err)
+		}
+		break
+	}
+	if filledCount == 0 {
+		t.Fatal("failed to write any frame before pipe filled")
+	}
+
+	// Now explicitly cancel a WriteLineCtx while the pipe is full (n==0).
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	writeErrCh := make(chan error, 1)
+	go func() {
+		writeErrCh <- p.WriteLineCtx(writeCtx, []byte("cancelled-zero-byte"))
+	}()
+	time.Sleep(40 * time.Millisecond)
+	cancelWrite()
+	select {
+	case err := <-writeErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("zero-byte cancelled WriteLineCtx = %v, want context.Canceled", err)
+		}
+		if errors.Is(err, ErrStdinWriteAborted) {
+			t.Fatalf("zero-byte cancelled WriteLineCtx unexpectedly tainted stdin: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("zero-byte WriteLineCtx did not unblock on cancel")
+	}
+
+	// Resume the child reader; drain the buffered frames and verify a fresh
+	// WriteLine succeeds cleanly on the untainted pipe.
+	if err := os.WriteFile(trigger, []byte("go"), 0o600); err != nil {
+		t.Fatalf("write trigger: %v", err)
+	}
+	for i := 0; i < filledCount; i++ {
+		if _, err := p.ReadLine(); err != nil {
+			t.Fatalf("drain buffered frame %d: %v", i, err)
+		}
+	}
+	if err := p.WriteLine([]byte("after-resume")); err != nil {
+		t.Fatalf("WriteLine after zero-byte cancel and resume failed: %v", err)
+	}
+	got, err := p.ReadLine()
+	if err != nil || string(got) != "after-resume" {
+		t.Fatalf("ReadLine after resume = (%q, %v), want (after-resume, nil)", got, err)
+	}
+}

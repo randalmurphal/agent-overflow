@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 )
 
@@ -1553,4 +1554,67 @@ func TestACPNonCommandAsyncToolsPromoteToBackgroundAndCloseSpontaneousWake(t *te
 			}
 		}
 	})
+}
+
+func TestACPPreWriteCancelledSessionNewDoesNotLeakPendingSessionOpen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = proc.Kill() }()
+
+	conn := &Conn{
+		proc:               proc,
+		pending:            make(map[int64]chan json.RawMessage),
+		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
+		pendingOnResponse:  make(map[int64]func([]byte)),
+		sessions:           make(map[string]*Session),
+		replays:            make(map[string]*replayCapture),
+		requestTimeout:     time.Second,
+		done:               make(chan struct{}),
+	}
+
+	canceledCtx, cancelReq := context.WithCancel(context.Background())
+	cancelReq()
+
+	if _, err := conn.NewRawSession(canceledCtx, SessionNewParams{CWD: t.TempDir()}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("NewRawSession(canceled) err = %v, want context.Canceled", err)
+	}
+
+	conn.pendingMu.Lock()
+	leakedOpen := len(conn.pendingSessionOpen)
+	leakedPending := len(conn.pending)
+	conn.pendingMu.Unlock()
+	if leakedOpen != 0 || leakedPending != 0 {
+		t.Fatalf("pre-write cancelled session/new leaked map entries: pendingSessionOpen=%d pending=%d", leakedOpen, leakedPending)
+	}
+}
+
+func TestACPMarkClosingCancelsSessionCtxToUnblockQuestionActionMu(t *testing.T) {
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+
+	select {
+	case <-s.sessionCtx.Done():
+		t.Fatal("sessionCtx already cancelled before MarkClosing")
+	default:
+	}
+
+	s.MarkClosing()
+
+	if !s.closing.Load() {
+		t.Fatal("MarkClosing did not set closing flag")
+	}
+	select {
+	case <-s.sessionCtx.Done():
+	default:
+		t.Fatal("MarkClosing did not cancel sessionCtx (would leave questionActionMu holder wedged)")
+	}
 }

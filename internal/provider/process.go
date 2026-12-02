@@ -281,6 +281,11 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		p.err = cmd.Wait()
 		p.groupErr = p.settleGroup(reaper)
 		close(p.done)
+		// Natural leader exit: release parent-side stdin and arm escaped-writer
+		// stdout EOF draining even when Close/Kill is never called. Normal exits
+		// (POLLHUP) leave stdoutFile open so buffered frames drain to io.EOF.
+		p.CloseStdin()
+		p.releaseStdoutAfterExit()
 	}()
 
 	return p, nil
@@ -368,12 +373,21 @@ func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
 		_ = p.stdinFile.SetWriteDeadline(time.Time{})
 	}
 	if err != nil {
-		if errors.Is(err, os.ErrDeadlineExceeded) || (n > 0 && ctx.Err() != nil) {
+		if n > 0 && (errors.Is(err, os.ErrDeadlineExceeded) || ctx.Err() != nil) {
+			// A partial line entered the pipe before cancellation: stream
+			// framing is now untrusted, so latch stdinTainted and report
+			// ErrStdinWriteAborted so callers tear down the wedged process.
 			p.stdinTainted.Store(true)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("provider: write to stdin (%d/%d bytes): %w: %w", n, len(payload), ErrStdinWriteAborted, ctxErr)
 			}
 			return fmt.Errorf("provider: write to stdin (%d/%d bytes): %w", n, len(payload), ErrStdinWriteAborted)
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) && ctx.Err() != nil {
+			// Zero bytes were written before cancellation: line framing is
+			// intact, so return ctx.Err() without tainting stdin or killing a
+			// potentially shared pooled process.
+			return ctx.Err()
 		}
 		return fmt.Errorf("provider: write to stdin: %w", err)
 	}

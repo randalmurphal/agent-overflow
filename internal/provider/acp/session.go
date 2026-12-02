@@ -696,6 +696,14 @@ func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.
 
 	s.questionActionMu.Lock()
 	defer s.questionActionMu.Unlock()
+	if s.closing.Load() {
+		return errors.New("acp: session is closed")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 
 	if requireActiveTurn {
 		s.mu.Lock()
@@ -1602,6 +1610,16 @@ func buildModelUsage(model string, total *provider.TokenUsage) []provider.ModelT
 // after Stop does not race into the cancelling turn.
 func (s *Session) Interrupt(ctx context.Context) error {
 	s.questionActionMu.Lock()
+	if s.closing.Load() {
+		s.questionActionMu.Unlock()
+		return errors.New("acp: session is closed")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			s.questionActionMu.Unlock()
+			return err
+		}
+	}
 	s.mu.Lock()
 	sessionID := s.sessionID
 	heldForQuestion := s.turnOpen && s.inFlightPrompts == 0 && len(s.pendingToolQuestions) > 0
@@ -1649,7 +1667,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 			s.resolvePendingToolQuestions("declined", nil)
 		}
 		s.drainPendingApprovals("lost", false)
-		writeErr := s.conn.writeNotification("session/cancel", SessionCancelParams{
+		writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 			SessionID: sessionID,
 		})
 		s.questionActionMu.Unlock()
@@ -1670,7 +1688,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		return writeErr
 	}
 	s.drainPendingApprovals("lost", false)
-	writeErr := s.conn.writeNotification("session/cancel", SessionCancelParams{
+	writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 		SessionID: sessionID,
 	})
 	s.questionActionMu.Unlock()
@@ -2017,7 +2035,9 @@ func (s *Session) Close() error {
 
 	if connAlive && sessionID != "" {
 		if inFlight {
-			_ = s.conn.writeNotification("session/cancel", SessionCancelParams{SessionID: sessionID})
+			cancelCtx, cancelNotif := context.WithTimeout(context.Background(), defaultCloseTimeout)
+			_ = s.conn.writeNotificationCtx(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
+			cancelNotif()
 		}
 		closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
 		_, closeErr := s.conn.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: sessionID})
@@ -2042,9 +2062,15 @@ func (s *Session) Close() error {
 // MarkClosing records that an intentional teardown of this session has begun
 // so a concurrent connection disconnect treats this session as intentionally
 // stopped while sibling sessions still observe an unexpected connection loss.
+// Also cancels sessionCtx so any RespondToUserInput follow-up prompt holding
+// questionActionMu unwinds immediately and releases questionActionMu.
 func (s *Session) MarkClosing() {
-	if s != nil {
-		s.closing.Store(true)
+	if s == nil {
+		return
+	}
+	s.closing.Store(true)
+	if s.sessionCancel != nil {
+		s.sessionCancel()
 	}
 }
 

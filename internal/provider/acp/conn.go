@@ -682,6 +682,14 @@ func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params 
 			go func() { _ = c.proc.Kill() }()
 		}
 		abandon()
+		// Nothing complete reached the wire (or the wedged process is being
+		// killed), so no late session/new response can arrive for id. Remove
+		// pendingSessionOpen so pre-write cancellations do not leak map entries.
+		if openEntry != nil {
+			c.pendingMu.Lock()
+			delete(c.pendingSessionOpen, id)
+			c.pendingMu.Unlock()
+		}
 		return nil, fmt.Errorf("acp: write %s: %w", method, err)
 	}
 
@@ -733,6 +741,13 @@ func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params 
 }
 
 func (c *Conn) writeNotification(method string, params any) error {
+	return c.writeNotificationCtx(context.Background(), method, params)
+}
+
+func (c *Conn) writeNotificationCtx(ctx context.Context, method string, params any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	msg := map[string]any{
 		"jsonrpc": "2.0",
 		"method":  method,
@@ -744,7 +759,11 @@ func (c *Conn) writeNotification(method string, params any) error {
 	if err != nil {
 		return fmt.Errorf("acp: marshal notification %s: %w", method, err)
 	}
-	return c.proc.WriteLine(data)
+	err = c.proc.WriteLineCtx(ctx, data)
+	if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
+		go func() { _ = c.proc.Kill() }()
+	}
+	return err
 }
 
 func (c *Conn) writeResponse(id json.RawMessage, result any) error {
