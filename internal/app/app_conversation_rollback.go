@@ -158,7 +158,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.stopSession(args.thread.ID); err != nil {
+		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
 		if err := a.rollbackClaudeThreadToMessage(args.thread, args.anchor, args.userItem); err != nil {
@@ -170,7 +170,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.stopSession(args.thread.ID); err != nil {
+		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
 		if err := a.rollbackAgyThreadToMessage(args.thread, args.anchor, args.userItem); err != nil {
@@ -307,7 +307,7 @@ func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.Mes
 				// A fork changes provider identity and cannot leave this
 				// session bound to the source. Stop only after the in-place
 				// attempt has given a definite fallback answer.
-				if err := a.stopSession(thread.ID); err != nil {
+				if err := a.stopSessionLocked(thread.ID); err != nil {
 					return fmt.Errorf("codex rollback: stop session for fork fallback: %w", err)
 				}
 				cut, err = a.forkCodexThreadHistory(thread, forkAnchor)
@@ -321,7 +321,7 @@ func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.Mes
 			// Cold, legacy and older Codex sessions still require the original
 			// handoff. No live operation can safely keep their runtime while a
 			// fork repoints the AO thread.
-			if err := a.stopSession(thread.ID); err != nil {
+			if err := a.stopSessionLocked(thread.ID); err != nil {
 				return fmt.Errorf("codex rollback: stop session: %w", err)
 			}
 			cut, err = a.cutCodexThreadHistory(thread, forkAnchor, revertAnchor)
@@ -346,7 +346,7 @@ func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.Mes
 	} else {
 		// No provider-backed prefix survives. There is no history operation to
 		// preserve, so close the active turn and let the next send start fresh.
-		if err := a.stopSession(thread.ID); err != nil {
+		if err := a.stopSessionLocked(thread.ID); err != nil {
 			return fmt.Errorf("codex rollback: stop empty-prefix session: %w", err)
 		}
 	}

@@ -170,7 +170,8 @@ func (b *builder) proposedPlan(evt importir.Event) error {
 		return err
 	}
 	turnIndex := b.turns.currentFor(evt)
-	b.closeStreams(turnIndex, "")
+	scope := strings.TrimSpace(evt.ParentToolUseID)
+	b.closeStreams(turnIndex, scope)
 
 	itemID := strings.TrimSpace(evt.ItemID)
 	if itemID == "" {
@@ -195,6 +196,7 @@ func (b *builder) proposedPlan(evt importir.Event) error {
 		Status:    statusCompleted,
 		Summary:   summary,
 		ToolName:  proposedPlanToolName,
+		ParentID:  scope,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, &store.Payload{

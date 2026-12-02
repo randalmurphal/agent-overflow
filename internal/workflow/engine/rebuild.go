@@ -48,9 +48,9 @@ func (e *Engine) rebuild() error {
 				continue
 			}
 			item := &runtimeItem{item: storedItem}
-			e.items[storedItem.ID] = item
 			snapshot, err := decodeSnapshot(storedItem.Snapshot)
 			if err != nil {
+				e.items[storedItem.ID] = item
 				rebuildErr := fmt.Errorf("rebuild item %q snapshot: %w", storedItem.ID, err)
 				parkErr := e.teardown(item, teardownRequest{
 					cause: rebuildErr, phaseStatus: "parked",
@@ -62,8 +62,15 @@ func (e *Engine) rebuild() error {
 			item.adoptSnapshot(snapshot)
 			phases, err := e.store.ListWorkItemPhases(storedItem.ID)
 			if err != nil {
-				return fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err)
+				rebuildErr := fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err)
+				parkErr := e.teardown(item, teardownRequest{
+					cause: rebuildErr, phaseStatus: "parked",
+					nextState: StateNeedsHuman, reason: ReasonInterrupted,
+				})
+				e.emitError(storedItem.ID, errors.Join(rebuildErr, parkErr))
+				continue
 			}
+			e.items[storedItem.ID] = item
 			current, hasCurrent := currentPhaseAttempt(phases)
 			if hasCurrent {
 				item.phaseID = current.PhaseID
@@ -117,7 +124,7 @@ func (e *Engine) rebuild() error {
 					output: current.OutputEnvelope, phaseStatus: "parked",
 					nextState: StateNeedsHuman, reason: ReasonInterrupted,
 				}); err != nil {
-					return fmt.Errorf("crash sweep item %q: %w", storedItem.ID, err)
+					e.emitError(storedItem.ID, fmt.Errorf("crash sweep item %q: %w", storedItem.ID, err))
 				}
 				continue
 			}
@@ -137,7 +144,8 @@ func (e *Engine) rebuild() error {
 	for _, item := range orphanItems {
 		endedAt := e.timestamp()
 		if err := e.store.UpdateWorkItemState(item.ID, string(StateCancelled), string(ReasonInterrupted), endedAt); err != nil {
-			return fmt.Errorf("rebuild workflow engine: cancel orphan item %q: %w", item.ID, err)
+			e.emitError(item.ID, fmt.Errorf("rebuild workflow engine: cancel orphan item %q: %w", item.ID, err))
+			continue
 		}
 		e.emitItemState(item.ID, item.ProjectID, State(item.State), StateCancelled, ReasonInterrupted)
 		e.logEvent(LogEvent{

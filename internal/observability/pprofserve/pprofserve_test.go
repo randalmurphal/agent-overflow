@@ -5,8 +5,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
+
+	"agent-overflow/internal/loopback"
 )
 
 func TestDisabledWhenUnsetOrOff(t *testing.T) {
@@ -93,7 +97,7 @@ func (r rebound) Addr() net.Addr { return r.addr }
 func TestRefusesAListenerThatDidNotBindLoopback(t *testing.T) {
 	var inner net.Listener
 	listen := func(network, addr string) (net.Listener, error) {
-		ln, err := net.Listen(network, "[::1]:0")
+		ln, err := loopback.ListenEphemeral()
 		inner = ln
 		return rebound{ln, &net.TCPAddr{IP: net.IPv4zero, Port: 40561}}, err
 	}
@@ -124,7 +128,93 @@ func TestBareEnableUsesDefaultAddr(t *testing.T) {
 		return
 	}
 	defer stop()
-	if addr != DefaultAddr {
-		t.Fatalf("addr = %q, want %q", addr, DefaultAddr)
+	if addr != DefaultAddr && addr != "127.0.0.1:6363" {
+		t.Fatalf("addr = %q, want %q or 127.0.0.1:6363", addr, DefaultAddr)
 	}
+}
+
+func TestFallsBackToIPv4WhenIPv6Unavailable(t *testing.T) {
+	v6Unavailable := &net.OpError{
+		Op:  "listen",
+		Net: "tcp",
+		Err: &os.SyscallError{Syscall: "socket", Err: syscall.EAFNOSUPPORT},
+	}
+
+	t.Run("bare enable falls back to 127.0.0.1:6363", func(t *testing.T) {
+		var calls []string
+		addr, stop, err := start("1", func(network, address string) (net.Listener, error) {
+			calls = append(calls, network+":"+address)
+			if address == DefaultAddr {
+				return nil, v6Unavailable
+			}
+			// Bind an ephemeral IPv4 loopback listener so the test never
+			// collides with a live process holding port 6363.
+			return net.Listen("tcp4", "127.0.0.1:0")
+		})
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		defer stop()
+		if len(calls) != 2 || calls[0] != "tcp:"+DefaultAddr || calls[1] != "tcp4:127.0.0.1:6363" {
+			t.Fatalf("calls = %v, want [tcp:%s tcp4:127.0.0.1:6363]", calls, DefaultAddr)
+		}
+		if !strings.HasPrefix(addr, "127.0.0.1:") {
+			t.Fatalf("addr = %q, want 127.0.0.1:<port>", addr)
+		}
+	})
+
+	t.Run("isolated ephemeral ::1 falls back to 127.0.0.1:0", func(t *testing.T) {
+		var calls []string
+		addr, stop, err := start(loopback.EphemeralIPv6, func(network, address string) (net.Listener, error) {
+			calls = append(calls, network+":"+address)
+			if address == loopback.EphemeralIPv6 {
+				return nil, v6Unavailable
+			}
+			return net.Listen(network, address)
+		})
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		defer stop()
+		if len(calls) != 2 || calls[0] != "tcp:"+loopback.EphemeralIPv6 || calls[1] != "tcp4:127.0.0.1:0" {
+			t.Fatalf("calls = %v, want [tcp:%s tcp4:127.0.0.1:0]", calls, loopback.EphemeralIPv6)
+		}
+		if !strings.HasPrefix(addr, "127.0.0.1:") {
+			t.Fatalf("addr = %q, want 127.0.0.1:<port>", addr)
+		}
+	})
+
+	t.Run("explicit ipv6 port does not silently move to ipv4", func(t *testing.T) {
+		calls := 0
+		addr, stop, err := start("[::1]:7777", func(network, address string) (net.Listener, error) {
+			calls++
+			return nil, v6Unavailable
+		})
+		if err == nil {
+			stop()
+			t.Fatalf("expected error for explicit [::1]:7777, got %s", addr)
+		}
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1", calls)
+		}
+	})
+
+	t.Run("non-ipv6-unavailable error does not fall back", func(t *testing.T) {
+		calls := 0
+		addr, stop, err := start("1", func(network, address string) (net.Listener, error) {
+			calls++
+			return nil, &net.OpError{
+				Op:  "listen",
+				Net: network,
+				Err: &os.SyscallError{Syscall: "bind", Err: syscall.EADDRINUSE},
+			}
+		})
+		if err == nil {
+			stop()
+			t.Fatalf("expected error on EADDRINUSE, got %s", addr)
+		}
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1", calls)
+		}
+	})
 }

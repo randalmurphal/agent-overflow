@@ -8,6 +8,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/untrustedtext"
 )
 
 // turnStop is who is stopping a turn. Every interrupt names one, because a
@@ -57,12 +58,15 @@ func stopByWorkflow() turnStop {
 func stopByThread(title, threadID, computer string) turnStop {
 	where, on := threadID, ""
 	if computer != "" {
-		where += ", on " + computer
+		where += ", on " + untrustedtext.Field(computer)
 		on = " on " + computer
 	}
 	return turnStop{
 		label: fmt.Sprintf("Stopped by thread %q%s", title, on),
-		cause: threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: fmt.Sprintf("%q (%s)", title, where)},
+		cause: threadtools.Cause{
+			Code: threadtools.CauseThreadCancel,
+			Arg:  fmt.Sprintf("%s (%s)", untrustedtext.Field(title), where),
+		},
 	}
 }
 

@@ -34,6 +34,7 @@ import (
 	"agent-overflow/internal/diagenv"
 	"agent-overflow/internal/harness/darwinbundle"
 	"agent-overflow/internal/logging"
+	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/memory"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/observability/goroutinedump"
@@ -1324,8 +1325,9 @@ func isolatedPprofEphemeralAddr(raw string) string {
 	case "1", "true", "TRUE", "True":
 		// Port 0: the kernel picks. The bound address is logged, and an
 		// isolated instance's discovery files already tell a tool where
-		// that instance lives. ::1 like pprofserve's default.
-		return "[::1]:0"
+		// that instance lives. ::1 like pprofserve's default (falling
+		// back to 127.0.0.1:0 in pprofserve when IPv6 is unavailable).
+		return loopback.EphemeralIPv6
 	}
 	return ""
 }

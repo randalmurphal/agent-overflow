@@ -325,7 +325,7 @@ type Config struct {
 	AttachedBackends AttachedBackends
 
 	// ReadLimit caps the byte size of a single inbound WS message.
-	// Zero defaults to DefaultReadLimit (75 MiB).
+	// Zero defaults to DefaultInboundReadLimit (16 MiB).
 	ReadLimit int64
 
 	// MaxConcurrentRPCs caps how many in-flight RPC handlers a single
@@ -1854,6 +1854,10 @@ const CDPTunnelPath = "/browser-cdp"
 // should not need a parser.
 func (s *Server) handlePageURL(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.NotFound(w, r)
+		return
+	}
+	if !loopback.PeerAddress(r.RemoteAddr) {
 		http.NotFound(w, r)
 		return
 	}

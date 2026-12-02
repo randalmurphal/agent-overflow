@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/diagenv"
+	"agent-overflow/internal/loopback"
 )
 
 // EnvVar names the opt-in environment variable.
@@ -55,14 +56,18 @@ func StartIfEnabled() (addr string, stop func(), err error) {
 
 func start(raw string, listen func(network, addr string) (net.Listener, error)) (addr string, stop func(), err error) {
 	raw = strings.TrimSpace(raw)
+	fallbackIPv4 := false
 	switch {
 	case raw == "" || raw == "0" || strings.EqualFold(raw, "false"):
 		return "", func() {}, nil
 	case raw == "1" || strings.EqualFold(raw, "true"):
 		raw = DefaultAddr
+		fallbackIPv4 = true
+	case raw == loopback.EphemeralIPv6:
+		fallbackIPv4 = true
 	}
 
-	host, _, splitErr := net.SplitHostPort(raw)
+	host, port, splitErr := net.SplitHostPort(raw)
 	if splitErr != nil {
 		return "", nil, fmt.Errorf("pprofserve: %s=%q is not host:port: %w", EnvVar, raw, splitErr)
 	}
@@ -72,6 +77,14 @@ func start(raw string, listen func(network, addr string) (net.Listener, error)) 
 	}
 
 	ln, err := listen("tcp", raw)
+	if err != nil && fallbackIPv4 && loopback.IsIPv6Unavailable(err) {
+		v4Addr := net.JoinHostPort("127.0.0.1", port)
+		ln4, err4 := listen("tcp4", v4Addr)
+		if err4 != nil {
+			return "", nil, fmt.Errorf("pprofserve: listen %s (ipv6: %v) and fallback %s: %w", raw, err, v4Addr, err4)
+		}
+		ln, err = ln4, nil
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("pprofserve: listen %s: %w", raw, err)
 	}

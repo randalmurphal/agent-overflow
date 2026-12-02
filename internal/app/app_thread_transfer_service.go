@@ -82,6 +82,18 @@ func (a *App) threadTransferChanged(row store.ThreadTransfer) {
 }
 
 func (a *App) checkTransferIdle(thread store.Thread) error {
+	return a.checkTransferIdleMode(thread, false)
+}
+
+// checkMovePreflightIdle validates a thread before a move cancels its remote
+// commands and settles its open agent requests, exempting only those two work
+// classes (remote watches and open outgoing thread requests) while still
+// rejecting every other ineligible or busy state.
+func (a *App) checkMovePreflightIdle(thread store.Thread) error {
+	return a.checkTransferIdleMode(thread, true)
+}
+
+func (a *App) checkTransferIdleMode(thread store.Thread, allowMoveStoppedWork bool) error {
 	if thread.Provider != "claude" && thread.Provider != "codex" && thread.Provider != "agy" {
 		return errors.New("conversation transfer currently requires a Claude, Codex, or Antigravity conversation")
 	}
@@ -101,7 +113,11 @@ func (a *App) checkTransferIdle(thread store.Thread) error {
 	// kind of running work refuses but an assistant's watch: the assistant
 	// stays on this computer with its watches (errAssistantStays refuses its
 	// move), and its copy carries none of them.
-	work, err := a.runningWorkIn(workScope{threads: []string{thread.ID}}, workAgentWatch)
+	exempt := []workKind{workAgentWatch}
+	if allowMoveStoppedWork {
+		exempt = append(exempt, workRemoteWatch)
+	}
+	work, err := a.runningWorkIn(workScope{threads: []string{thread.ID}}, exempt...)
 	if err != nil {
 		return err
 	}
@@ -141,10 +157,12 @@ func (a *App) checkTransferIdle(thread store.Thread) error {
 			return errors.New("cancel the scheduled wakeup or one-time scheduled jobs before transferring this conversation")
 		}
 	}
-	if open, err := a.store.HasOpenThreadRequests(thread.ID); err != nil {
-		return err
-	} else if open {
-		return errors.New("Let this conversation's thread requests finish and their answers arrive before copying it. Moving the conversation cancels them.")
+	if !allowMoveStoppedWork {
+		if open, err := a.store.HasOpenThreadRequests(thread.ID); err != nil {
+			return err
+		} else if open {
+			return errors.New("Let this conversation's thread requests finish and their answers arrive before copying it. Moving the conversation cancels them.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
+		}
 	}
 	return nil
 }

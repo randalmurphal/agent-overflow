@@ -387,8 +387,8 @@ func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
 	}
 
 	app.enqueueFlushDispatch(thread.ID, batch)
-	if err := app.drainFlushDispatch(context.Background(), 10*time.Second); err != nil {
-		t.Fatalf("drainFlushDispatch: %v", err)
+	if err := app.waitFlushDispatch(context.Background(), 10*time.Second); err != nil {
+		t.Fatalf("waitFlushDispatch: %v", err)
 	}
 
 	// Verify session reconnected to the new account generation.

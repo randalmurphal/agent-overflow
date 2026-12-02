@@ -65,14 +65,47 @@ type appFlushDispatchState struct {
 	dispatching   map[string][]triage.QueuedFlushItem
 	running       map[string]bool
 	inflightItems map[string]int
+	// stopped is set by drainFlushDispatch during shutdown; once set,
+	// enqueueFlushDispatch refuses new dispatches and releases triage claims
+	// so no worker can start after shutdown drains flush dispatch.
+	stopped bool
+	// dispatchCtx/dispatchCancel bound flush dispatch and stale-handoff workers
+	// on thread/mutation lock waits. Cancelled at Shutdown Step 1b (and by
+	// drainFlushDispatch) even when appCancel is nil (e.g. unit tests).
+	dispatchCtx    context.Context
+	dispatchCancel context.CancelFunc
+	// restoreCtx/restoreCancel stay alive through Shutdown Steps 4..4a2's
+	// restore grace so uncontended restoreUndeliveredSends triggered by closing
+	// sessions can persist cancelled direct sends to the composer draft before
+	// SQLite closes. Cancelled once the grace expires (with restoreAborted set)
+	// so workers parked behind contended locks wake and exit before store.Close().
+	restoreCtx     context.Context
+	restoreCancel  context.CancelFunc
+	restoreAborted atomic.Bool
+	// activeStoreWG tracks flush-restore workers executing SQLite read/write
+	// work. Closed and joined by drainFlushDispatch (Shutdown Step 4a2).
+	activeStoreWG workGroup
+	// postSendWG tracks flush-dispatch post-send settlement reserved BEFORE
+	// the write reaches the provider and held through durable queue row
+	// retirement (settleFlushGroup). Completely independent of activeStoreWG;
+	// closed and joined by closeStoreRestoreGate right before Shutdown Step 9
+	// closes SQLite.
+	postSendWG workGroup
+	// testBeforeRestoreDraftRead is an optional test-only hook invoked right
+	// before restoreQueuedDraft reads the composer draft from SQLite.
+	testBeforeRestoreDraftRead func(threadID string)
+	// testOnJoinActiveStoreWait is an optional test-only hook invoked when
+	// joinWorkGroup enters its post-deadline wait for active store restores or
+	// post-send settlements before store.Close().
+	testOnJoinActiveStoreWait func()
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.
 	// publishSendsPending emits that frame for a listed thread even when
 	// the published answer did not change.
 	flushUnsettled map[string]struct{}
-	// wg is the dispatch workers and stale-handoff restores, which start
-	// from any goroutine while shutdown or a test teardown waits on it. It
-	// is never closed, so Go always starts its member.
+	// wg tracks dispatch workers, stale-handoff restores, and undelivered-send
+	// restores. Closed by drainFlushDispatch during shutdown after provider
+	// sessions and their event queues drain, before SQLite closes.
 	wg workGroup
 	// handoffMu serializes RegisterQueueItem's enqueue→flush handoff
 	// against pendingFlushWorkCount's read of the queued / in-flight
@@ -87,6 +120,22 @@ type appFlushDispatchState struct {
 	// must stay responsive while those run. See RegisterQueueItem for the full
 	// lock hierarchy and deadlock-freedom argument.
 	handoffMu sync.Mutex
+}
+
+// appActiveSendState tracks active provider Send/Steer calls by thread so
+// StopSession can cancel ONLY an actively blocked send (and mark that
+// thread's session intentionally closing before cancelling) without touching
+// unrelated holders of the per-thread action lock.
+type appActiveSendState struct {
+	mu          sync.Mutex
+	nextID      uint64
+	cancels     map[string]activeThreadSend
+	stopPending map[string]int
+}
+
+type activeThreadSend struct {
+	id     uint64
+	cancel context.CancelFunc
 }
 
 // appPRUpdateState is the PR-scope review-pane polling concern

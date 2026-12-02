@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"agent-overflow/internal/agentmeta"
 	attachmentstore "agent-overflow/internal/attachment"
 	"agent-overflow/internal/flushqueue"
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/claude"
@@ -110,8 +112,9 @@ func (a *App) configureTriageQueueCallbacks() {
 	a.triage.SetSendUndeliveredHook(func(threadID string) {
 		// Off the provider event worker: the restore takes the thread
 		// action lock, which an interrupt holds while it waits on this
-		// worker for its ack.
-		go a.restoreUndeliveredSends(threadID)
+		// worker for its ack. Tracked on flushDispatch.wg so shutdown
+		// refuses new restores and joins in-flight ones before SQLite closes.
+		a.flushDispatch.wg.Go(func() { a.restoreUndeliveredSends(threadID) })
 	})
 }
 
@@ -150,6 +153,13 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 		hook(threadID)
 	}
 	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.stopped || a.shuttingDown.Load() {
+		if a.triage != nil {
+			a.triage.ReleaseFlushClaim(threadID, items)
+		}
+		a.flushDispatch.mu.Unlock()
+		return
+	}
 	a.ensureFlushDispatchMapsLocked()
 	// The generation the queue handed the messages out in: a handoff a
 	// teardown or a recovery overtook is not this session's to send.
@@ -166,7 +176,9 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	// The worker may finish before this callback returns. Retire triage's
 	// overlapping claim before starting it, so a later snapshot cannot
 	// resurrect a message whose dispatch has already settled.
-	a.triage.ReleaseFlushClaim(threadID, items)
+	if a.triage != nil {
+		a.triage.ReleaseFlushClaim(threadID, items)
+	}
 	if stale {
 		restore := slices.Clone(items)
 		a.flushDispatch.wg.Go(func() { a.restoreStaleFlushHandoff(threadID, restore) })
@@ -185,10 +197,70 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 // restore or while it waited: the drops mark it under the mutation lock
 // (discardFlushDispatch), which the restore holds from its check through
 // its writes.
+func (a *App) flushDispatchCancelContext() context.Context {
+	a.flushDispatch.mu.Lock()
+	defer a.flushDispatch.mu.Unlock()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(a.lifeCtx())
+		if a.flushDispatch.stopped || a.shuttingDown.Load() {
+			a.flushDispatch.dispatchCancel()
+		}
+	}
+	return a.flushDispatch.dispatchCtx
+}
+
+func (a *App) flushRestoreContext() context.Context {
+	a.flushDispatch.mu.Lock()
+	defer a.flushDispatch.mu.Unlock()
+	if a.flushDispatch.restoreCtx == nil {
+		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
+		if a.flushDispatch.restoreAborted.Load() {
+			a.flushDispatch.restoreCancel()
+		}
+	}
+	return a.flushDispatch.restoreCtx
+}
+
+// cancelFlushDispatch cancels lock waits for flush dispatch and stale-handoff
+// workers at Shutdown Step 1b (even when appCancel is nil in tests), without
+// aborting uncontended restoreUndeliveredSends that still need to save
+// cancelled direct sends before SQLite closes.
+func (a *App) cancelFlushDispatch() {
+	if a == nil {
+		return
+	}
+	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
+	}
+	cancel := a.flushDispatch.dispatchCancel
+	a.flushDispatch.mu.Unlock()
+	cancel()
+}
+
 func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlushItem) {
-	unlock := a.threadLocks().Lock(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return
+	}
+	dispatchCtx := a.flushDispatchCancelContext()
+	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
+	if err != nil {
+		return
+	}
 	defer unlock()
-	unlockMutations := a.threadApplication().LockMutations(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return
+	}
+	unlockMutations, err := a.threadApplication().LockMutationsCtx(dispatchCtx, threadID)
+	if err != nil {
+		return
+	}
+	doneStore, ok := a.beginActiveStoreRestore(dispatchCtx, true)
+	if !ok {
+		unlockMutations()
+		return
+	}
+	defer doneStore()
 	if a.triage.FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
 		unlockMutations()
 		return
@@ -225,14 +297,16 @@ func (a *App) startFlushDispatchWorkerLocked(threadID string) {
 		return
 	}
 	a.flushDispatch.running[threadID] = true
-	a.flushDispatch.wg.Go(func() { a.runFlushDispatchWorker(threadID) })
+	if !a.flushDispatch.wg.Go(func() { a.runFlushDispatchWorker(threadID) }) {
+		delete(a.flushDispatch.running, threadID)
+	}
 }
 
 func (a *App) runFlushDispatchWorker(threadID string) {
 	for {
 		a.flushDispatch.mu.Lock()
 		queue := a.flushDispatch.queues[threadID]
-		if len(queue) == 0 {
+		if len(queue) == 0 || a.shuttingDown.Load() {
 			delete(a.flushDispatch.queues, threadID)
 			delete(a.flushDispatch.running, threadID)
 			a.flushDispatch.mu.Unlock()
@@ -424,7 +498,17 @@ func rowIDs(items []triage.QueuedFlushItem) []string {
 // The timeline row such a message still had goes with it
 // (retireWithdrawnCopies). The caller holds the thread's action lock.
 func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlushItem) {
-	unlock := a.threadApplication().LockMutations(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return
+	}
+	unlock, err := a.threadApplication().LockMutationsCtx(a.flushDispatchCancelContext(), threadID)
+	if err != nil {
+		return
+	}
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		unlock()
+		return
+	}
 	wanted := a.wantedFlushItems(threadID, items)
 	var withdrawn []triage.QueuedFlushItem
 	for _, item := range items {
@@ -434,9 +518,9 @@ func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlus
 			withdrawn = append(withdrawn, item)
 		}
 	}
-	err := a.retireWithdrawnCopies(threadID, withdrawn)
+	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
-	a.finishRequeue(threadID, requeueOutcome{retire: err})
+	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
 }
 
 // retireWithdrawnCopies takes out of the timeline the rows that copies of
@@ -463,7 +547,18 @@ func (a *App) retireWithdrawnCopies(threadID string, copies []triage.QueuedFlush
 // first wins. The timeline row a dropped message still had goes with it
 // (retireWithdrawnCopies). The caller holds the thread's action lock.
 func (a *App) commitFlushGroup(threadID string, generation uint64, group []triage.QueuedFlushItem) ([]triage.QueuedFlushItem, error) {
-	unlock := a.threadApplication().LockMutations(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return nil, ErrShuttingDown
+	}
+	dispatchCtx := a.flushDispatchCancelContext()
+	unlock, err := a.threadApplication().LockMutationsCtx(dispatchCtx, threadID)
+	if err != nil {
+		return nil, ErrShuttingDown
+	}
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		unlock()
+		return nil, ErrShuttingDown
+	}
 	present, err := a.store.FlushQueueItemsPresent(threadID, rowIDs(group))
 	if err != nil {
 		unlock()
@@ -637,7 +732,186 @@ func (a *App) isFlushDispatchGenerationCurrent(threadID string, generation uint6
 	return a.currentFlushDispatchGeneration(threadID) == generation
 }
 
+// shutdownRestoreGrace bounds how long drainFlushDispatch keeps restoreCtx
+// alive so uncontended restoreUndeliveredSends triggered by closing sessions
+// can save cancelled direct sends before aborting any lock-contended restores.
+const shutdownRestoreGrace = 250 * time.Millisecond
+
+// drainFlushDispatch closes the flush-dispatch stop gate so no further flush
+// workers or undelivered-send restores can start, and waits up to timeout for
+// every running member to finish. Shutdown runs this after provider sessions
+// close and their event queues drain, before SQLite closes.
 func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) error {
+	if a == nil {
+		return nil
+	}
+	a.flushDispatch.mu.Lock()
+	a.flushDispatch.stopped = true
+	a.flushDispatch.wg.Stop()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
+	}
+	dispatchCancel := a.flushDispatch.dispatchCancel
+	if a.flushDispatch.restoreCtx == nil {
+		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
+	}
+	restoreCancel := a.flushDispatch.restoreCancel
+	a.flushDispatch.mu.Unlock()
+
+	dispatchCancel()
+
+	grace := min(timeout, shutdownRestoreGrace)
+	if err := a.waitFlushDispatch(ctx, grace); err == nil {
+		a.flushDispatch.mu.Lock()
+		a.flushDispatch.restoreAborted.Store(true)
+		a.flushDispatch.activeStoreWG.Stop()
+		a.flushDispatch.mu.Unlock()
+		restoreCancel()
+		a.joinWorkGroup(ctx, &a.flushDispatch.activeStoreWG, "active flush-restore store work")
+		return a.markUndeliveredDirectSendsForBootRestore()
+	}
+
+	// Any uncontended undelivered-send restore has had grace to acquire locks
+	// and persist its draft. Abort remaining lock waits and close activeStoreWG
+	// under flushDispatch.mu so no new restore can enter SQLite after this
+	// point, then join every already-admitted restore before marking remaining
+	// direct sends and closing SQLite.
+	a.flushDispatch.mu.Lock()
+	a.flushDispatch.restoreAborted.Store(true)
+	a.flushDispatch.activeStoreWG.Stop()
+	a.flushDispatch.mu.Unlock()
+	restoreCancel()
+
+	remaining := timeout - grace
+	if remaining <= 0 {
+		remaining = 200 * time.Millisecond
+	}
+	waitErr := a.waitFlushDispatch(ctx, remaining)
+	a.joinWorkGroup(ctx, &a.flushDispatch.activeStoreWG, "active flush-restore store work")
+	markErr := a.markUndeliveredDirectSendsForBootRestore()
+	return errors.Join(waitErr, markErr)
+}
+
+// beginActiveStoreRestore atomically checks under flushDispatch.mu that
+// shutdown has not aborted restores (and, for non-direct-send paths, is not
+// shutting down) and ctx is live, then registers the caller on activeStoreWG.
+// The returned done function MUST be deferred by the caller so
+// drainFlushDispatch waits for every admitted SQLite restore before
+// store.Close().
+func (a *App) beginActiveStoreRestore(ctx context.Context, rejectOnShuttingDown bool) (func(), bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.restoreAborted.Load() ||
+		(rejectOnShuttingDown && ctx.Done() != nil && a.shuttingDown.Load()) ||
+		(ctx.Done() != nil && ctx.Err() != nil) {
+		a.flushDispatch.mu.Unlock()
+		return nil, false
+	}
+	done, ok := a.flushDispatch.activeStoreWG.Enter()
+	a.flushDispatch.mu.Unlock()
+	return done, ok
+}
+
+// beginPostSendSettlement reserves the independent postSendWG gate BEFORE a
+// flush-dispatch write reaches the provider so Shutdown Step 9's
+// closeStoreRestoreGate waits for durable success/failure settlement before
+// closing SQLite, and aborts pre-write if store close has already begun.
+func (a *App) beginPostSendSettlement() (func(), bool) {
+	return a.flushDispatch.postSendWG.Enter()
+}
+
+// closeStoreRestoreGate closes postSendWG and joins any remaining post-send
+// settlements right before Shutdown Step 9 closes SQLite.
+func (a *App) closeStoreRestoreGate(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.flushDispatch.postSendWG.Stop()
+	a.joinWorkGroup(ctx, &a.flushDispatch.postSendWG, "accepted flush-dispatch post-send settlement")
+}
+
+// joinWorkGroup waits for every admitted member of wg to finish before
+// proceeding, logging if work runs past ctx's deadline (mirroring
+// transport.Server.joinHandlers).
+func (a *App) joinWorkGroup(ctx context.Context, wg *workGroup, label string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if wg.Idle() {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+	log.Printf("app: shutdown: %s is still running past the drain deadline (%v); waiting for it before closing SQLite", label, context.Cause(ctx))
+	if hook := a.flushDispatch.testOnJoinActiveStoreWait; hook != nil {
+		hook()
+	}
+	<-done
+}
+
+// markUserRowConfirmedUnrun persists confirmedUnrun=true on a user_text row so
+// boot recovery unconditionally retires the unrun row and restores its text to
+// the composer draft even if a later turn exists.
+func (a *App) markUserRowConfirmedUnrun(threadID, itemID string) error {
+	if a == nil || a.store == nil || threadID == "" || itemID == "" {
+		return nil
+	}
+	_, _, err := a.store.UpdateItemMetaMerge(threadID, itemID, func(raw string) (string, error) {
+		return itemmeta.SetConfirmedUnrun(raw, true)
+	}, time.Now().UnixMilli())
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, itemID, err)
+	}
+	return nil
+}
+
+// markUndeliveredDirectSendsForBootRestore marks any remaining unrun direct
+// sends (a cancelled send whose restore timed out behind a held thread lock, or
+// a clean-exit discarded send that never fired sendUndelivered) with
+// confirmedUnrun=true on their user_text rows before SQLite closes. Next boot's
+// restoreDurableFlushQueueAtBoot (store.ListUnconfirmedUserRows) unconditionally
+// deletes the unrun rows and restores their text into the composer draft even
+// if a later turn already exists.
+func (a *App) markUndeliveredDirectSendsForBootRestore() error {
+	if a == nil || a.triage == nil || a.store == nil {
+		return nil
+	}
+	remaining := a.triage.DrainAllUndeliveredSends()
+	if len(remaining) == 0 {
+		return nil
+	}
+	var errs []error
+	for threadID, items := range remaining {
+		for _, item := range items {
+			if item.QuietItem == nil || item.QuietItem.ID == "" {
+				continue
+			}
+			if err := a.markUserRowConfirmedUnrun(threadID, item.QuietItem.ID); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// waitFlushDispatch waits up to timeout for in-flight flush dispatch workers
+// to finish without closing the stop gate.
+func (a *App) waitFlushDispatch(ctx context.Context, timeout time.Duration) error {
 	if a == nil {
 		return nil
 	}
@@ -848,6 +1122,13 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		}
 		committed, err := a.commitFlushGroup(threadID, generation, group)
 		if err != nil {
+			if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+				for _, unattempted := range groups[i:] {
+					a.noteFlushDispatchGroupSettled(threadID, unattempted)
+					a.finishFlushGroup(threadID, generation, unattempted)
+				}
+				return
+			}
 			// Nothing of this group or the rest was sent, and without the
 			// rows read none is known withdrawn: all of it goes back.
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
@@ -868,18 +1149,27 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			continue
 		}
 		group = committed
-		flushedItems, flushedEmitted, requeue, written, err := a.dispatchFlushGroup(threadID, group)
+		var doneSettle func()
+		releaseSettle := func() {
+			if doneSettle != nil {
+				doneSettle()
+				doneSettle = nil
+			}
+		}
+		flushedItems, flushedEmitted, requeue, written, err := a.dispatchFlushGroup(threadID, group, &doneSettle)
 		if errors.Is(err, errEmptyUserMessage) {
 			// Older clients admitted empty rows. They have no input to retry
 			// or restore, and must not block the meaningful tail of the queue.
 			a.noteFlushDispatchGroupSettled(threadID, group)
 			a.settleFlushGroup(threadID, group, "")
+			releaseSettle()
 			a.finishFlushGroup(threadID, generation, group)
 			continue
 		}
 		if err != nil {
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
 			if !a.isFlushDispatchGenerationCurrent(threadID, generation) {
+				releaseSettle()
 				return
 			}
 			// The FAILING group requeues too, ahead of the unattempted
@@ -898,11 +1188,27 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			for _, unattempted := range groups[i+1:] {
 				back = append(back, unattempted...)
 			}
+			if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+				// Preserve durable queue rows for next boot without blocking on
+				// mutation locks or emitting a spurious error row during shutdown.
+				// If a rowless retry lost its StaleUserItemID before a durable
+				// replacement landed, persist a queue row before returning.
+				for _, item := range back {
+					if item.NoRow && item.StaleUserItemID == "" {
+						_ = a.persistRequeuedFlushItem(threadID, item)
+					}
+				}
+				releaseSettle()
+				a.finishFlushGroup(threadID, generation, back)
+				a.noteFlushDispatchGroupSettled(threadID, back)
+				return
+			}
 			if _, hasSession := a.sessionManager().get(threadID); !hasSession {
 				if errors.Is(err, ErrShuttingDown) || a.lifeCtx().Err() != nil ||
 					errors.Is(err, store.ErrThreadDeleting) || errors.Is(err, store.ErrThreadDeleteClaimed) {
 					// Preserve durable queue rows for next boot or let deletion
 					// clean them up without emitting a spurious error row.
+					releaseSettle()
 					a.finishFlushGroup(threadID, generation, back)
 					a.noteFlushDispatchGroupSettled(threadID, back)
 					return
@@ -912,6 +1218,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				// one). Restore the batch to the composer with a visible error
 				// instead of silently stranding it in Zone 1.
 				a.emitErrorToThread(threadID, err.Error())
+				releaseSettle()
 				a.finishFlushGroup(threadID, generation, back)
 				a.noteFlushDispatchGroupSettled(threadID, back)
 				drained := make([]triage.UnconfirmedFlushItem, 0, len(back))
@@ -923,11 +1230,12 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				}) {
 					a.noteAgentNoticeStartFailed(threadID)
 				}
-				a.restoreFlushItemsToDraftLocked(threadID, drained, queueRestoredReasonSessionDied)
+				a.restoreFlushItemsToDraftLockedCtx(a.flushDispatchCancelContext(), threadID, drained, queueRestoredReasonSessionDied)
 				return
 			}
 			a.finishFlushGroup(threadID, generation, back)
 			a.requeueWantedFlushItems(threadID, back)
+			releaseSettle()
 			a.noteFlushDispatchGroupSettled(threadID, back)
 			a.emitQueueStateChanged(threadID)
 			return
@@ -943,6 +1251,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		// every member of a joined group settles on the one write that carried
 		// it.
 		a.settleFlushGroup(threadID, group, written)
+		releaseSettle()
 		a.finishFlushGroup(threadID, generation, group)
 	}
 	a.emitQueueStateChanged(threadID)
@@ -963,8 +1272,21 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 // started for the batch (ensureSessionForFlushLocked), and a claim that start
 // meets is waited on the same way.
 func (a *App) lockFlushDispatch(threadID string, items []triage.QueuedFlushItem, generation uint64) (func(), bool) {
+	dispatchCtx := a.flushDispatchCancelContext()
 	for {
-		unlock := a.threadLocks().Lock(threadID)
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+			return nil, false
+		}
+		unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
+		if err != nil {
+			// Shut down while waiting for the thread action lock: durable
+			// queue rows stay in SQLite for the next boot's composer restore.
+			return nil, false
+		}
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+			unlock()
+			return nil, false
+		}
 		outcome := a.readyFlushDispatchLocked(threadID, items, generation)
 		if outcome == flushSessionReady {
 			return unlock, true
@@ -973,7 +1295,7 @@ func (a *App) lockFlushDispatch(threadID string, items []triage.QueuedFlushItem,
 		if outcome != flushSessionClaimed {
 			return nil, false
 		}
-		if !a.waitDeleteDecision(a.lifeCtx(), threadID) {
+		if !a.waitDeleteDecision(dispatchCtx, threadID) {
 			// Shut down, or a claim no delete decides: the rows are the next boot's.
 			return nil, false
 		}
@@ -1061,7 +1383,7 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 			return flushSessionNone
 		}
 	}
-	if errors.Is(err, ErrShuttingDown) || a.lifeCtx().Err() != nil {
+	if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || a.lifeCtx().Err() != nil {
 		// The durable rows stay for the next boot's restore.
 		return flushSessionNone
 	}
@@ -1086,7 +1408,9 @@ func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.Queued
 	}) {
 		a.noteAgentNoticeStartFailed(threadID)
 	}
-	a.restoreFlushItemsToDraftLocked(threadID, restored, queueRestoredReasonSessionStartFailed)
+	if _, aborted := a.restoreFlushItemsToDraftLockedCtx(a.flushDispatchCancelContext(), threadID, restored, queueRestoredReasonSessionStartFailed); aborted {
+		return flushSessionNone
+	}
 	a.emitErrorToThread(threadID, "Queued messages could not be sent and are back in the composer: "+err.Error())
 	a.emitQueueStateChanged(threadID)
 	return flushSessionNone
@@ -1200,7 +1524,7 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 // so one member owns the obligation to clean it up before persisting again).
 // On success requeue is nil, and the string is the token of the session the
 // group was written to.
-func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem) ([]QueueFlushedItem, bool, []triage.QueuedFlushItem, string, error) {
+func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem, doneSettle *func()) ([]QueueFlushedItem, bool, []triage.QueuedFlushItem, string, error) {
 	requeue := slices.Clone(group)
 	if a.shuttingDown.Load() {
 		return nil, false, requeue, "", ErrShuttingDown
@@ -1220,6 +1544,19 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			if err := json.Unmarshal(item.Payload, &payload); err != nil {
 				return nil, false, requeue, "", fmt.Errorf("decode payload: %w", err)
 			}
+		}
+		if item.NoRow && item.StaleUserItemID != "" && payload.SendID == "" {
+			// A rowless retry promoted to a durable flush_queue_items row gets
+			// a real non-empty SendID so the promoted queue row and any fresh
+			// quiet user_text row share the same SendID for boot deduplication
+			// and settleFlushGroup retires the queue row normally.
+			payload.SendID = uuid.NewString()
+			encoded, err := json.Marshal(payload)
+			if err != nil {
+				return nil, false, requeue, "", fmt.Errorf("encode promoted send id payload: %w", err)
+			}
+			requeue[i].Payload = encoded
+			item.Payload = encoded
 		}
 		if item.StaleUserItemID != "" {
 			staleRows = append(staleRows, item.StaleUserItemID)
@@ -1359,12 +1696,38 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			if requeue[i].StaleUserItemID == "" {
 				continue
 			}
-			returned, err := a.cleanupStaleFlushRow(threadID, requeue[i].StaleUserItemID)
-			if err != nil {
-				return nil, false, requeue, "", fmt.Errorf("cleanup stale flush row %s: %w", requeue[i].StaleUserItemID, err)
+			// If this retry has no durable flush_queue_items row (e.g. a
+			// cancelled direct send requeued after a refused draft write),
+			// atomically retire StaleUserItemID and insert the replacement
+			// flush_queue_items row in one SQLite transaction — for BOTH
+			// deferred and eagerPersist dispatches — so neither a failed eager
+			// quiet-row insert nor a pre-write shutdown can leave zero durable
+			// copies (and settleFlushGroup retires the queue row on delivery).
+			var (
+				returned             []store.DiffReviewReturnedComments
+				err                  error
+				persistedReplacement bool
+			)
+			if requeue[i].NoRow {
+				returned, err = a.promoteStaleFlushRowToQueue(threadID, requeue[i], requeue[i].StaleUserItemID)
+				if err != nil {
+					return nil, false, requeue, "", fmt.Errorf("promote stale flush row %s: %w", requeue[i].StaleUserItemID, err)
+				}
+				persistedReplacement = true
+			} else {
+				returned, err = a.cleanupStaleFlushRow(threadID, requeue[i].StaleUserItemID)
+				if err != nil {
+					return nil, false, requeue, "", fmt.Errorf("cleanup stale flush row %s: %w", requeue[i].StaleUserItemID, err)
+				}
 			}
 			requeue[i].StaleUserItemID = ""
 			m := memberOf[i]
+			if persistedReplacement {
+				requeue[i].NoRow = false
+				if m >= 0 {
+					members[m].item.NoRow = false
+				}
+			}
 			if m < 0 || !addReturnedReviewComments(&members[m].payload, returned) {
 				continue
 			}
@@ -1373,6 +1736,13 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				return nil, false, requeue, "", fmt.Errorf("encode payload: %w", err)
 			}
 			requeue[i].Payload = encoded
+			if persistedReplacement {
+				// Update the existing replacement queue row in place so no
+				// failure leaves zero durable rows.
+				if err := a.store.UpdateFlushQueueItemPayload(threadID, requeue[i].ID, requeue[i].Payload); err != nil {
+					return nil, false, requeue, "", fmt.Errorf("update durable copy payload %s: %w", requeue[i].ID, err)
+				}
+			}
 			members[m].resolved.reviewDeliveries, err = a.renderedReviewDeliveries(threadID, members[m].payload.RenderedReviewComments)
 			if err != nil {
 				return nil, false, requeue, "", err
@@ -1501,13 +1871,26 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		GuardClaudeSlashCommand: joined.guardSlashCommand,
 	}
 
+	// Reserve the independent post-send settlement gate BEFORE writing to the
+	// provider: if Shutdown Step 9 has already closed it, abort pre-write;
+	// otherwise hold it across provider acceptance through durable queue row
+	// retirement (settleFlushGroup) so store.Close() never races settlement.
+	if doneSettle != nil {
+		release, ok := a.beginPostSendSettlement()
+		if !ok {
+			a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+			return nil, eagerPersist, requeue, "", unclaim(ErrShuttingDown)
+		}
+		*doneSettle = release
+	}
+
 	// Requests the message carries name this session before it can report
 	// anything about them (receiptGate).
 	a.noteRequestsWriting(threadID, sess.Token, usermessage.MemberSendIDs(joinedMeta))
-	dispatchErr := a.dispatchFlushToProvider(sess, joined.providerContent, sendOpts)
+	dispatchErr := a.dispatchFlushToProvider(threadID, sess, joined.providerContent, sendOpts)
 	if dispatchErr != nil {
-		if codex.IsAmbiguousSteerTimeout(dispatchErr) {
-			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer timed out after write; leaving pending confirmation for provider echo", threadID, flushGroupIDs(group))
+		if codex.IsAmbiguousSteer(dispatchErr) {
+			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), dispatchErr)
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return flushedItems, eagerPersist, nil, sess.Token, nil
 		}
@@ -1572,24 +1955,28 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.triage.RegisterPendingFlushTurnStartWithExpectation(
 				threadID, leadQueueItemID, userItem, leadEnqueuedAt, refreshExpect)
 			sess.Liveness.BumpActivity(time.Now())
+			sendCtx, endSend := a.beginThreadSend(threadID)
 			var sendErr error
 			if sess.Codex != nil {
-				sendErr = sess.Codex.Send(context.Background(), joined.providerContent, sendOpts)
+				sendErr = sess.Codex.Send(sendCtx, joined.providerContent, sendOpts)
 			} else if sess.ACP != nil {
-				sendErr = sess.ACP.Send(context.Background(), joined.providerContent, sendOpts)
+				sendErr = sess.ACP.Send(sendCtx, joined.providerContent, sendOpts)
 			}
+			endSend()
 			if sendErr != nil {
-				if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
+				if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
 					// Same ambiguity as the steer timeout above: the
 					// turn/start was written and the echo may already be
 					// coming. A requeue would double-send (round-14,
 					// D14-2) — leave the pending entry for the echo.
-					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start timed out after write; leaving pending confirmation for provider echo", threadID, flushGroupIDs(group))
+					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), sendErr)
 					a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 					return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 				}
 				a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
-				a.persistFlushDispatchError(threadID, responseTurnIndex, sendErr)
+				if !errors.Is(sendErr, ErrShuttingDown) && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
+					a.persistFlushDispatchError(threadID, responseTurnIndex, sendErr)
+				}
 				return nil, eagerPersist, requeue, "", unclaim(sendErr)
 			}
 			if sess.ACP != nil {
@@ -1599,7 +1986,9 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 		}
 		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
-		a.persistFlushDispatchError(threadID, persistTurnIndex, dispatchErr)
+		if !errors.Is(dispatchErr, ErrShuttingDown) && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
+			a.persistFlushDispatchError(threadID, persistTurnIndex, dispatchErr)
+		}
 		return nil, eagerPersist, requeue, "", unclaim(dispatchErr)
 	}
 	if sess.ACP != nil {
@@ -1681,22 +2070,24 @@ func (a *App) cleanupStaleFlushRows(threadID string, userItemIDs []string) error
 //     package surfaces wire errors as `fmt.Errorf("codex: %s: %s
 //     (code %d)", ...)` rather than a typed wrapper. Upstream's
 //     error string is stable per codex-rs/core/src/session/mod.rs.
-func (a *App) dispatchFlushToProvider(sess session, content string, opts provider.SendOptions) error {
+func (a *App) dispatchFlushToProvider(threadID string, sess session, content string, opts provider.SendOptions) error {
 	// Every branch below writes to provider stdin, so stamp activity
 	// once up front. Matches the pre-Send bump in sendToProvider so the
 	// idle reaper can't reap a session in the middle of a flush dispatch.
 	sess.Liveness.BumpActivity(time.Now())
+	sendCtx, endSend := a.beginThreadSend(threadID)
+	defer endSend()
 	if sess.Codex != nil {
-		return sess.Codex.Steer(context.Background(), content, opts)
+		return sess.Codex.Steer(sendCtx, content, opts)
 	}
 	if sess.ACP != nil {
-		return sess.ACP.Steer(context.Background(), content, opts)
+		return sess.ACP.Steer(sendCtx, content, opts)
 	}
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {
 		return fmt.Errorf("session has no provider")
 	}
-	return providerSess.Send(context.Background(), content, opts)
+	return providerSess.Send(sendCtx, content, opts)
 }
 
 // persistFlushDispatchError persists a system `error` row sibling to

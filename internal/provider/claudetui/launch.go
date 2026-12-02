@@ -32,12 +32,10 @@ import (
 // buildLaunchOptions produces the terminal.SessionOptions that spawn the
 // interactive claude under the session's gateway + relay.
 //
-// systemPromptPath and appendSystemPromptPath are the files
-// claude.WriteSystemPromptFile produced for cfg.SystemPrompt and
-// cfg.AppendSystemPrompt (empty for the one the session does not carry) — a
-// prompt reaches the CLI by path, never as an argv value, so this function
-// never reads either text itself. Same split as the headless buildArgs.
-func buildLaunchOptions(cfg Config, systemPromptPath, appendSystemPromptPath, gatewayURL, hookURL, hookToken string) (terminal.SessionOptions, error) {
+// systemPromptPath, appendSystemPromptPath, and mcpConfigPath are the 0600
+// files materialized before launch so prompts and MCP capability tokens never
+// travel in argv. Same split as the headless buildArgs.
+func buildLaunchOptions(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfigPath, gatewayURL, hookURL, hookToken string) (terminal.SessionOptions, error) {
 	if cfg.Binary == "" {
 		return terminal.SessionOptions{}, fmt.Errorf("claudetui: no claude binary configured")
 	}
@@ -120,10 +118,10 @@ func buildLaunchOptions(cfg Config, systemPromptPath, appendSystemPromptPath, ga
 		args = append(args, "--disallowedTools", tool)
 	}
 
-	if mcpJSON, ok := claude.MCPConfigJSON(cfg.MCPServers); ok {
-		// The same flag and payload as the headless buildArgs; one binary
-		// reads it the same way in both modes.
-		args = append(args, "--mcp-config", mcpJSON)
+	if mcpConfigPath != "" {
+		// Same 0600 file contract as headless buildArgs so per-session MCP
+		// endpoints and capability tokens never appear in argv.
+		args = append(args, "--mcp-config", mcpConfigPath)
 	}
 	for _, tool := range claude.SanitizeAllowedTools(cfg.AllowedTools) {
 		args = append(args, "--allowedTools", tool)
@@ -220,7 +218,7 @@ func hookSettingsJSON(cfg Config) (string, error) {
 		block["autoMemoryEnabled"] = false
 		block["env"] = claude.NativeMemoryOffEnv(true)
 	}
-	if permissions := claude.AccessPermissions(cfg.AccessDirs); permissions != nil {
+	if permissions := claude.AccessPermissions(cfg.AccessDirs, cfg.ReadFiles, cfg.DisallowedTools); permissions != nil {
 		block["permissions"] = permissions
 	}
 

@@ -2549,6 +2549,66 @@ func TestProposedPlanPersistBroadcastsTheThreadRow(t *testing.T) {
 	}
 }
 
+func TestSubagentProposedPlanPreservesParentIDAndSkipsThreadPlanState(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:            provider.EventProposedPlan,
+		ThreadID:        "t1",
+		ItemID:          "child-plan-1",
+		ParentToolUseID: "subagent-1",
+		Content:         "# Same Title\n\n- step",
+		Timestamp:       time.Now(),
+	}); err != nil {
+		t.Fatalf("handle subagent plan: %v", err)
+	}
+
+	child, found, err := st.GetThreadItem("t1", "child-plan-1")
+	if err != nil || !found {
+		t.Fatalf("GetThreadItem(child-plan-1) = (%v, %v), want found", found, err)
+	}
+	if child.ParentID != "subagent-1" {
+		t.Fatalf("child.ParentID = %q, want subagent-1", child.ParentID)
+	}
+	thread, err := st.GetThread("t1")
+	if err != nil {
+		t.Fatalf("GetThread: %v", err)
+	}
+	if thread.HasActionableProposedPlan {
+		t.Fatal("subagent proposed plan set thread.HasActionableProposedPlan = true, want false")
+	}
+	if rows := threadRowEmissions(t, emissions.snapshot()); len(rows) != 0 {
+		t.Fatalf("subagent proposed plan emitted %d parent thread row broadcasts, want 0", len(rows))
+	}
+
+	// A subsequent top-level plan with identical content in the same turn
+	// must NOT collide with or reuse the subagent-scoped item.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:      provider.EventProposedPlan,
+		ThreadID:  "t1",
+		ItemID:    "top-plan-1",
+		Content:   "# Same Title\n\n- step",
+		Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("handle top-level plan: %v", err)
+	}
+	top, found, err := st.GetThreadItem("t1", "top-plan-1")
+	if err != nil || !found {
+		t.Fatalf("GetThreadItem(top-plan-1) = (%v, %v), want separate top-level item", found, err)
+	}
+	if top.ParentID != "" {
+		t.Fatalf("top.ParentID = %q, want empty", top.ParentID)
+	}
+	thread, err = st.GetThread("t1")
+	if err != nil {
+		t.Fatalf("GetThread after top-level plan: %v", err)
+	}
+	if !thread.HasActionableProposedPlan {
+		t.Fatal("top-level proposed plan left HasActionableProposedPlan = false, want true")
+	}
+}
+
 // The plan row frame goes through the announcer the router was given, so it
 // is ordered with the App's frames and carries the row as it is when it
 // leaves: a rename landing while the frame waits is in it.

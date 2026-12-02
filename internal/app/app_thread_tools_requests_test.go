@@ -2542,9 +2542,9 @@ func TestAWakeAStopDropsGoesBackToItsRequest(t *testing.T) {
 					unlock()
 					t.Fatalf("the wake was not queued before the Stop: delivered as %q", row.DeliveryRoute(tc.late))
 				}
-				if err := f.app.StopSession(f.caller.ID); err != nil {
+				if err := f.app.stopSessionLocked(f.caller.ID); err != nil {
 					unlock()
-					t.Fatalf("StopSession: %v", err)
+					t.Fatalf("stopSessionLocked: %v", err)
 				}
 				unlock()
 				f.app.flushDispatch.wg.Wait()
@@ -2637,9 +2637,9 @@ func TestAMessageQueuedDuringADropLandsAfterIt(t *testing.T) {
 				Liveness: newSessionLiveness(time.Now()),
 			})
 			if drop == "Stop" {
-				if err := f.app.StopSession(f.caller.ID); err != nil {
+				if err := f.app.stopSessionLocked(f.caller.ID); err != nil {
 					unlock()
-					t.Fatalf("StopSession: %v", err)
+					t.Fatalf("stopSessionLocked: %v", err)
 				}
 			} else {
 				f.app.dropFlushQueue(f.caller.ID)

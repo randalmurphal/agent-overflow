@@ -2,9 +2,11 @@ package harnessrpc
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -105,6 +107,42 @@ func TestHarnessRecordAndReplayBundleRoundTrip(t *testing.T) {
 	}
 	if want := `provider:item_event:{"n":1}`; replayed[0] != want {
 		t.Fatalf("first replayed event = %q, want %q", replayed[0], want)
+	}
+}
+
+func TestHarnessReplayBundlePublishesCommittedIdentityOnCleanupError(t *testing.T) {
+	h, host := newHarnessTestHost(t)
+	const threadID = "thread-cleanup-err"
+	base := time.Now()
+
+	if _, err := h.HarnessRecordStart("cleanup-err", threadID); err != nil {
+		t.Fatalf("HarnessRecordStart: %v", err)
+	}
+	logHarnessEvent(t, host, base.Add(10*time.Millisecond), threadID, "provider:item_event", map[string]any{"n": 1})
+	if _, err := h.HarnessRecordStop(); err != nil {
+		t.Fatalf("HarnessRecordStop: %v", err)
+	}
+
+	var committed store.Identity
+	cleanupErr := errors.New("store: detach snapshot: busy")
+	h.restoreSnapshot = func(srcPath string) (store.Identity, error) {
+		id, err := host.store.RestoreFrom(srcPath)
+		if err != nil {
+			return store.Identity{}, err
+		}
+		committed = id
+		return id, cleanupErr
+	}
+
+	_, err := h.HarnessReplayBundle("cleanup-err", harness.ReplayOptions{})
+	if err == nil || !strings.Contains(err.Error(), "detach snapshot: busy") {
+		t.Fatalf("HarnessReplayBundle err = %v, want cleanup error", err)
+	}
+	if host.published == nil || *host.published != committed {
+		t.Fatalf("published identity = %+v, want committed %+v", host.published, committed)
+	}
+	if st := h.HarnessReplayStatus(); st.State != "idle" {
+		t.Fatalf("replay state after cleanup error = %q, want idle", st.State)
 	}
 }
 

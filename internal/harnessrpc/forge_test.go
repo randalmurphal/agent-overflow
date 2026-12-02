@@ -130,7 +130,7 @@ func TestForgeAPIRequestsReachTheSeededFixture(t *testing.T) {
 		t.Fatalf("StartForgeAPI: %v", err)
 	}
 	t.Cleanup(server.Shutdown)
-	if endpoint.Token == "" || !strings.HasPrefix(endpoint.BaseURL, "http://[::1]:") {
+	if endpoint.Token == "" || (!strings.HasPrefix(endpoint.BaseURL, "http://[::1]:") && !strings.HasPrefix(endpoint.BaseURL, "http://127.0.0.1:")) {
 		t.Fatalf("endpoint = %+v", endpoint)
 	}
 	if _, err := h.HarnessForgeSeed(json.RawMessage(`{"repos":[{"forge":"gitlab","project":"grp/forge-api","pulls":[{"number":5,"title":"Over HTTP"}]}]}`)); err != nil {

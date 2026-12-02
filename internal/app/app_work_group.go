@@ -48,11 +48,39 @@ func (g *workGroup) GoCounted(counted *workGroup, fn func()) bool {
 	return true
 }
 
-// Close refuses every later Go and waits for the members running.
-func (g *workGroup) Close() {
+// Enter admits a synchronous caller as a member and returns an idempotent
+// release func, or returns (nil, false) once Stop/Close has begun.
+func (g *workGroup) Enter() (func(), bool) {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return nil, false
+	}
+	g.n++
+	g.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() { g.addMember(-1) })
+	}, true
+}
+
+// Idle reports whether zero members are currently active.
+func (g *workGroup) Idle() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.n == 0
+}
+
+// Stop refuses every later Go without waiting. Close is Stop followed by Wait.
+func (g *workGroup) Stop() {
 	g.mu.Lock()
 	g.closed = true
 	g.mu.Unlock()
+}
+
+// Close refuses every later Go and waits for the members running.
+func (g *workGroup) Close() {
+	g.Stop()
 	g.Wait()
 }
 

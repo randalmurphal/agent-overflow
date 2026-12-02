@@ -2,9 +2,11 @@
   // Expanded body for the activity rail's Background segment. Lists
   // tray-eligible background tasks with a per-row stop and a bulk Stop
   // All. A row's stop takes its provider's primitive: Claude stops a task
-  // by its task id (`StopClaudeTask`), Codex terminates one unified-exec
-  // PTY by its process id (`TerminateCodexBackgroundTerminal`) or
-  // interrupts an owned subagent turn by launch id (`StopCodexSubagent`).
+  // by its task id (`StopClaudeTask`), Codex terminates one of the root's
+  // unified-exec PTYs by its process id (`TerminateCodexBackgroundTerminal`),
+  // stops an agent's PTY by its launch id (`StopBackgroundTasks`, since
+  // only the backend knows which Codex thread runs it), or interrupts an
+  // owned subagent turn by launch id (`StopCodexSubagent`).
   // Stop All is one `StopBackgroundTasks` call naming the provider rows,
   // however many there are, and renders the result it returns for each:
   // a failed stop on its row, a task that had already ended in a notice.
@@ -52,9 +54,6 @@
     /** Source pane: the agent rows' digests read from it and the open
      * button opens its agent companion. Absent on surfaces with no pane. */
     pane?: ThreadPane;
-    /** An agent pane's tray lists only that agent's rows, so Stop All
-     * stops only the listed rows. */
-    scoped?: boolean;
     /** Opens a listed agent in place of the companion (an agent pane
      * descends into it). */
     onOpenAgent?: (scopeId: string, label: string) => void;
@@ -72,7 +71,6 @@
     threadId,
     runningCount,
     pane,
-    scoped = false,
     onOpenAgent,
     idPrefix = 'activity-rail',
     wakes,
@@ -128,9 +126,9 @@
   // The provider rows Stop All names: the rows with a stop of their own,
   // through the same helper as the rows' buttons, so the bulk button
   // never disagrees with the rows beneath it. A Codex terminal is named
-  // without a process id too: the backend stops terminals thread-wide.
-  // The backend decides which named tasks get a stop of their own; a
-  // shell dies with the agent that owns it.
+  // without a process id too: the backend resolves each terminal's
+  // process itself. The backend decides which named tasks get a stop of
+  // their own; a Claude shell dies with the agent that owns it.
   function stopAllNames(task: TrayTask): boolean {
     if (task.status !== 'running' || task.launch === null || trayRemoteJob(task)) return false;
     if (backgroundStop === 'codex-background-terminals') return isCodexStoppableTask(task);
@@ -203,13 +201,17 @@
           if (!stopped) addToast('info', 'That subagent had already stopped.');
           return;
         }
-        // The boolean is the wire's own answer: false means the RPC
-        // matched no running process. No item/completed follows, so the
-        // row would sit at "running" with no explanation — say so
-        // instead of letting the click look ignored.
+        if (task.launch?.parentId) {
+          renderStopResults([task], await StopBackgroundTasks(threadId, [task.launch.id]) ?? []);
+          return;
+        }
+        // The boolean is the wire's own answer: false means the kill
+        // matched no process or was not confirmed. The row may never
+        // change on its own, so say so instead of letting the click look
+        // ignored.
         const terminated = await TerminateCodexBackgroundTerminal(threadId, stopTarget);
         if (!terminated) {
-          addToast('info', 'That background terminal had already exited.');
+          addToast('info', 'Codex could not confirm that the terminal stopped.');
         }
       }
     } catch (err) {
@@ -271,12 +273,7 @@
   async function onStopAll() {
     if (!threadId) return;
     const id = threadId;
-    // Codex cleans background terminals thread-wide, so a scoped tray
-    // stops its own terminals one by one and names only the rest.
-    const oneByOne = scoped && backgroundStop === 'codex-background-terminals'
-      ? stopAllTasks.filter((task) => !isCodexSubagentTask(task))
-      : [];
-    const named = stopAllTasks.filter((task) => !oneByOne.includes(task));
+    const named = stopAllTasks;
     const remotes = remoteTasks;
     const rowIds = named.map((task) => task.rowId);
     stopAllInFlight = true;
@@ -286,8 +283,7 @@
       const providerStop = named.length === 0
         ? Promise.resolve<BackgroundTaskStop[]>([])
         : StopBackgroundTasks(id, named.map((task) => task.launch!.id));
-      const rowStops = oneByOne.map((task) => onStopRow(task.rowId, trayRowStopTarget(task, backgroundStop)!));
-      const [stops, cancels] = await Promise.allSettled([providerStop, cancelRemoteJobs(id, remotes), ...rowStops]);
+      const [stops, cancels] = await Promise.allSettled([providerStop, cancelRemoteJobs(id, remotes)]);
       if (stops.status === 'rejected') addErrorToast(`Failed to stop tasks: ${errString(stops.reason)}`, stops.reason);
       else renderStopResults(named, stops.value ?? []);
       const remoteFailures = cancels.status === 'rejected' ? [cancels.reason] : cancels.value;

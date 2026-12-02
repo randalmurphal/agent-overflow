@@ -148,9 +148,12 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   rows run under the agent it shows: the rows the thread's tray nests
   under that agent, depth counted from it (`scopedTrayTasks`). A listed
   agent's open button descends the pane into it. Its Stop All stops only
-  the listed rows; a Codex pane stops its terminals one by one, because the
-  thread's bulk stop cleans every terminal of the thread
-  (`agent-pane-tray.spec.ts`).
+  the listed rows (`agent-pane-tray.spec.ts`).
+- A Codex agent's command is a tray row under its spawn once the agent
+  yielded it to the background or stopped running after starting it; until
+  then the agent's row stands for it. Its Stop names the launch, and
+  the backend terminates the process in the agent's own Codex thread
+  (`agent-visibility-codex.spec.ts`).
 - The initial prompt is a plain user-side message row nested under the
   launch (ruling 2026-08-23), not a bespoke shape: `user_text` with
   `meta.wire_only`, so it renders as a user bubble with no edit / fork /

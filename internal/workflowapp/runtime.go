@@ -143,6 +143,14 @@ func (s *Service) RegisterTakeover(ctx context.Context, itemID, threadID string)
 	return runner.RegisterTakeover(ctx, itemID, threadID)
 }
 
+func (s *Service) RegisterTakeoverLocked(ctx context.Context, itemID, threadID string) error {
+	runner := s.Runner()
+	if runner == nil {
+		return fmt.Errorf("workflow runner unavailable")
+	}
+	return runner.RegisterTakeoverLocked(ctx, itemID, threadID)
+}
+
 func (s *Service) BeginTakeoverTransition(ctx context.Context, itemID, threadID string) error {
 	runner := s.Runner()
 	if runner == nil {

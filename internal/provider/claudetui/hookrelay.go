@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -74,7 +73,7 @@ type compactionHooks struct {
 // records identity from SessionStart; compaction arms/finalizes the
 // compaction-summarizer capture.
 func newHookRelay(feed func(json.RawMessage), onSession func(string, string, string), compaction compactionHooks, onError func(error)) (*hookRelay, error) {
-	ln, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	ln, err := loopback.ListenEphemeral()
 	if err != nil {
 		return nil, fmt.Errorf("claudetui hook relay: bind loopback: %w", err)
 	}

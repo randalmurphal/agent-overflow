@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"log"
@@ -302,7 +303,7 @@ func (s *Session) classifyAndEmitNotification(
 		// routes it to the right prompt and ignores echoes of our own response.
 		for _, event := range events {
 			if released, pending := s.approvals.Cancel(event.ItemID); pending {
-				s.resolveDrainedApproval(released, "lost", false)
+				s.resolveDrainedApproval(context.Background(), released, "lost", false)
 			}
 		}
 		return
@@ -333,6 +334,9 @@ func (s *Session) classifyAndEmitNotification(
 			continue
 		}
 		s.observeStructuredOutputCandidate(evt)
+		if parentToolUseID != "" {
+			evt.ScopeThreadID = providerThreadID
+		}
 		s.prepareNotificationEvent(evt, method, params, parentToolUseID)
 		if evt.Kind == provider.EventTurnStart && evt.TurnID != "" && !s.claimTurnStart(evt.TurnID) {
 			// The app-server occasionally re-sends turn/started (recovery,

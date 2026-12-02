@@ -1,6 +1,10 @@
 package threadtools
 
-import "slices"
+import (
+	"slices"
+
+	"agent-overflow/internal/untrustedtext"
+)
 
 // Cause is why an interrupted request was interrupted, recorded where its
 // settlement decides it: a code from the closed vocabulary below and the one
@@ -149,13 +153,15 @@ func (c Cause) render(text string) shownCause {
 			stoppedBy: "the assistant moving to a new thread",
 		}
 	case CauseMoved:
-		destination := c.Arg
-		if destination == "" {
-			destination = "another computer"
+		destination := "another computer"
+		reasonDest := destination
+		if c.Arg != "" {
+			destination = c.Arg
+			reasonDest = untrustedtext.Field(c.Arg)
 		}
-		return shownCause{reason: "The thread was moved to " + destination + " before it answered.", stoppedBy: "a move to " + destination}
+		return shownCause{reason: "The thread was moved to " + reasonDest + " before it answered.", stoppedBy: "a move to " + destination}
 	case CauseThreadCancel:
-		return stoppedIn(c.Arg + " stopped its turn with thread_cancel before it answered.")
+		return stoppedIn(safeCauseThreadCancelArg(c.Arg) + " stopped its turn with thread_cancel before it answered.")
 	case CauseTrayStop:
 		return stoppedIn("The user stopped its turn from the Agents tray before it answered.")
 	case CauseTakeover:
@@ -200,3 +206,16 @@ const WakePersonStopped = "The user stopped this turn before it answered."
 // WakeDigestPersonStopped follows the count on a digest of requests whose
 // turns the user's Stop cut, the plural of WakePersonStopped.
 const WakeDigestPersonStopped = "The user stopped their turns before they answered."
+
+// safeCauseThreadCancelArg keeps an already-quoted single-line ASCII canceller
+// label (as stopByThread writes) readable while quoting any raw multiline,
+// non-ASCII, or markup-bearing Arg arriving from an older record or peer.
+func safeCauseThreadCancelArg(arg string) string {
+	for i := 0; i < len(arg); i++ {
+		b := arg[i]
+		if b < 0x20 || b >= 0x7f || b == '<' || b == '>' || b == '&' {
+			return untrustedtext.Quote(arg, 0)
+		}
+	}
+	return arg
+}

@@ -65,18 +65,25 @@ type previewState struct {
 	// App, because the probe memo and the grace deadlines are its state.
 	// A fixture may install its own; see previewScanner.
 	scanner devServerScanner
+	// scanWanted overrides devServerScanWanted in tests that exercise
+	// devServerScanTick without standing up a remote-scoped transport session.
+	scanWanted func() bool
+	// beforeReconcileRemoved is a test-only synchronization gate invoked right
+	// before reconcileRemovedPreviewPorts acquires scan.Lock().
+	beforeReconcileRemoved func()
 	// scanScope is an isolated boot's scan roots, set only by
 	// ConfigureIsolation (IsolationConfig.ScanScopePIDs). Nil outside an
 	// isolated boot.
 	scanScope []int
-	// halted is why discovery stopped, once it has. Every error a scan
-	// can return comes from the ENUMERATOR — this platform has no way to
-	// look, or the socket tables cannot be read — and neither answer
-	// changes on a retry. The probe never errors; a port that does not
-	// answer is a false verdict, not a failure. So the loop stops on the
-	// first one and every later read returns the same sentence rather
-	// than an empty list, which would read as "nothing is listening".
+	// halted is set only when discovery is permanently unsupported on this
+	// platform (devscan.ErrUnsupported). Transient scan failures (such as
+	// lsof/ps timeouts under load) back off and retry on subsequent ticks
+	// instead of halting discovery for the process lifetime.
 	halted error
+	// consecutiveFailures and backoffTicks pace retries after transient scan
+	// failures in the periodic scan loop without adding another timer.
+	consecutiveFailures int
+	backoffTicks        int
 	// last is the newest published list, so a caller that arrives between
 	// ticks is answered without a scan of its own.
 	last      []devscan.DevServer
@@ -112,30 +119,50 @@ func (a *App) startDevServerPreviews() {
 }
 
 // devServerScanTick runs one pass and reports whether the loop goes on.
-// Idle discovery retains independently opened previews; a failed scan retires
-// its listeners. Keeping this outside the goroutine makes both paths testable.
+// Idle discovery retains independently opened previews; permanent unsupported
+// errors halt the loop and retire listeners, while transient errors back off
+// and retry on later ticks. Keeping this outside the goroutine makes every
+// path testable.
 func (a *App) devServerScanTick(ctx context.Context) bool {
 	if !a.devServerScanWanted() {
 		// The app's connection may disappear after handing a preview to a
 		// browser. Stop scanning, but let that browser retain its own grant.
 		a.preview.mu.Lock()
 		gateway := a.preview.gateway
+		a.preview.consecutiveFailures = 0
+		a.preview.backoffTicks = 0
 		a.preview.mu.Unlock()
 		if gateway != nil {
 			gateway.ReleaseIdlePorts()
 		}
 		return true
 	}
+	a.preview.mu.Lock()
+	skip := a.preview.backoffTicks > 0
+	if skip {
+		a.preview.backoffTicks--
+	}
+	a.preview.mu.Unlock()
+	if skip {
+		return true
+	}
 	if _, err := a.scanDevServers(ctx); err != nil {
-		// Every error a scan can return is the machine saying it cannot
-		// be looked at, and that does not change on a retry. Stopping is
-		// what makes it an answer rather than a log line repeated every
-		// three seconds; the RPC returns the same sentence to whoever
-		// asks. The listeners were handed back where the halt was
-		// recorded, so an on-demand GetDevServers that halts frees them
-		// too.
-		log.Printf("devscan: dev-server discovery stopped: %v", err)
-		return false
+		if errors.Is(err, devscan.ErrUnsupported) {
+			log.Printf("devscan: dev-server discovery stopped: %v", err)
+			return false
+		}
+		// Transient failure (e.g. lsof/ps timeout under load): back off
+		// exponentially (1, 2, 4, 8 skipped ticks) and keep the loop alive so
+		// discovery recovers once the transient error clears.
+		a.preview.mu.Lock()
+		a.preview.consecutiveFailures++
+		skipTicks := 1 << min(a.preview.consecutiveFailures-1, 3)
+		a.preview.backoffTicks = skipTicks
+		failures := a.preview.consecutiveFailures
+		a.preview.mu.Unlock()
+		log.Printf("devscan: transient dev-server scan error (attempt %d, retrying in %s): %v",
+			failures, time.Duration(skipTicks+1)*devServerScanInterval, err)
+		return true
 	}
 	return true
 }
@@ -171,6 +198,9 @@ func (a *App) devServerScanWanted() bool {
 	if a.shuttingDown.Load() {
 		return false
 	}
+	if a.preview.scanWanted != nil {
+		return a.preview.scanWanted()
+	}
 	bus := a.eventBus.Load()
 	if bus == nil {
 		return false
@@ -193,19 +223,21 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 
 	servers, err := a.previewScanner().Scan(scanCtx, a.devServerOwners(), a.currentSettings().Network.PreviewPorts)
 	if err != nil {
-		a.preview.mu.Lock()
-		a.preview.halted = err
-		a.preview.last = nil
-		a.preview.lastHost = ""
-		a.preview.published = false
-		a.preview.mu.Unlock()
-		// Halting is permanent, so no later pass will ever reconcile the
-		// served set again. Hand the last pass's listeners back here,
-		// where the halt is recorded, rather than in the loop: the
-		// on-demand RPC halts through this same path and would otherwise
-		// leave a backend that can no longer look at itself still
-		// proxying whatever it saw last.
-		a.releasePreviewListeners()
+		if errors.Is(err, devscan.ErrUnsupported) {
+			a.preview.mu.Lock()
+			a.preview.halted = err
+			a.preview.last = nil
+			a.preview.lastHost = ""
+			a.preview.published = false
+			a.preview.mu.Unlock()
+			// Halting is permanent, so no later pass will ever reconcile the
+			// served set again. Hand the last pass's listeners back here,
+			// where the halt is recorded, rather than in the loop: the
+			// on-demand RPC halts through this same path and would otherwise
+			// leave a backend that can no longer look at itself still
+			// proxying whatever it saw last.
+			a.releasePreviewListeners()
+		}
 		return nil, err
 	}
 
@@ -223,6 +255,8 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 		a.preview.lastHost = list.PreviewHost
 		a.preview.published = true
 	}
+	a.preview.consecutiveFailures = 0
+	a.preview.backoffTicks = 0
 	a.preview.mu.Unlock()
 
 	if changed {
@@ -244,11 +278,23 @@ func (a *App) reconcilePreviewListeners(servers []devscan.DevServer) []devscan.D
 		return servers
 	}
 	gateway.SetPorts(previewTargets(servers))
+	return foldPreviewGatewayState(servers, gateway)
+}
 
-	notes := gateway.Notes()
-	served := make(map[int]struct{}, len(servers))
-	for _, port := range gateway.Ports() {
-		served[port] = struct{}{}
+// foldPreviewGatewayState folds the gateway's currently served ports and notes
+// into rows without opening or closing listeners: a row that claims Allowed
+// without a live listener stops claiming Allowed so clients never see an Open
+// action that MintPreviewURL would reject. A nil gateway is treated as an
+// empty served set.
+func foldPreviewGatewayState(servers []devscan.DevServer, gateway *transport.PreviewGateway) []devscan.DevServer {
+	var notes map[int]string
+	var served map[int]struct{}
+	if gateway != nil {
+		notes = gateway.Notes()
+		served = make(map[int]struct{}, len(servers))
+		for _, port := range gateway.Ports() {
+			served[port] = struct{}{}
+		}
 	}
 	for i := range servers {
 		if !servers[i].Allowed {
@@ -694,13 +740,121 @@ func (a *App) setPreviewPorts(ctx context.Context, change func([]int) []int) ([]
 	}
 
 	// Best effort: the set is already persisted, and a scan that fails
-	// here is the platform saying it cannot look — which the caller of
-	// GetDevServers is told about, and which must not turn a successful
-	// write into a failed one.
+	// here must not turn a successful write into a failed one. If the scan
+	// failed transiently after ports were removed from previewPorts, retire
+	// those explicitly disallowed ports from the gateway and cached list
+	// immediately while preserving unrelated live previews.
 	if _, scanErr := a.scanDevServers(ctx); scanErr != nil {
 		log.Printf("devscan: preview set updated but the list could not be refreshed: %v", scanErr)
+		if !errors.Is(scanErr, devscan.ErrUnsupported) {
+			if removed := removedPreviewPorts(stored.PreviewPorts, updated.Network.PreviewPorts); len(removed) > 0 {
+				a.reconcileRemovedPreviewPorts(removed)
+			}
+		}
 	}
 	return previewPortsOf(updated.Network), nil
+}
+
+// removedPreviewPorts returns ports present in before that are absent from after.
+func removedPreviewPorts(before, after []int) map[int]struct{} {
+	if len(before) == 0 {
+		return nil
+	}
+	kept := make(map[int]struct{}, len(after))
+	for _, port := range after {
+		kept[port] = struct{}{}
+	}
+	var removed map[int]struct{}
+	for _, port := range before {
+		if _, ok := kept[port]; ok {
+			continue
+		}
+		if removed == nil {
+			removed = make(map[int]struct{})
+		}
+		removed[port] = struct{}{}
+	}
+	return removed
+}
+
+// reconcileRemovedPreviewPorts applies an explicit DisallowPreviewPort removal
+// against the cached list and preview gateway when the follow-up scan failed
+// transiently. It re-checks the current persisted previewPorts under scan.Lock
+// so a concurrent AllowPreviewPort is never undone, and retires only the
+// disallowed ports via gateway.RetirePorts so idle-released listeners are never
+// reopened. Ports attributed to a live thread remain shared as attributed.
+func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
+	if a.preview.beforeReconcileRemoved != nil {
+		a.preview.beforeReconcileRemoved()
+	}
+	a.preview.scan.Lock()
+	defer a.preview.scan.Unlock()
+	if a.previewHalted() != nil {
+		return
+	}
+
+	currentlyAllowed := make(map[int]struct{})
+	for _, port := range a.currentSettings().Network.PreviewPorts {
+		currentlyAllowed[port] = struct{}{}
+	}
+	stillRemoved := make(map[int]struct{}, len(removed))
+	for port := range removed {
+		if _, reAllowed := currentlyAllowed[port]; !reAllowed {
+			stillRemoved[port] = struct{}{}
+		}
+	}
+	if len(stillRemoved) == 0 {
+		return
+	}
+
+	a.preview.mu.Lock()
+	prior := append([]devscan.DevServer(nil), a.preview.last...)
+	a.preview.mu.Unlock()
+
+	next := make([]devscan.DevServer, 0, len(prior))
+	var retire []int
+	seenInPrior := make(map[int]struct{}, len(prior))
+	for _, row := range prior {
+		seenInPrior[row.Port] = struct{}{}
+		if _, wasRemoved := stillRemoved[row.Port]; wasRemoved && row.Source == devscan.SourceAllowed {
+			if row.ThreadID != "" {
+				row.Source = devscan.SourceAttributed
+				next = append(next, row)
+				continue
+			}
+			retire = append(retire, row.Port)
+			if row.Listening {
+				row.Allowed = false
+				row.Source = devscan.SourceSeen
+				row.Note = ""
+				next = append(next, row)
+			}
+			continue
+		}
+		next = append(next, row)
+	}
+	for port := range stillRemoved {
+		if _, seen := seenInPrior[port]; !seen {
+			retire = append(retire, port)
+		}
+	}
+
+	a.preview.mu.Lock()
+	gateway := a.preview.gateway
+	a.preview.mu.Unlock()
+	if gateway != nil && len(retire) > 0 {
+		gateway.RetirePorts(retire)
+	}
+	next = foldPreviewGatewayState(next, gateway)
+
+	list := a.devServerList(next)
+	a.preview.mu.Lock()
+	a.preview.last = slices.Clone(next)
+	a.preview.lastHost = list.PreviewHost
+	a.preview.published = true
+	a.preview.mu.Unlock()
+
+	a.emit(devServerListChannel.With(list))
 }
 
 // previewPortsOf answers with a non-nil slice, so a client that emptied

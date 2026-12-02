@@ -46,18 +46,31 @@ export function registerTimelineSurface(surface: TimelineSurface): () => void {
 }
 
 export function applyTimelineMutation(threadId: string, mutation: TimelineMutation): void {
-  for (const surface of surfaces) if (surface.threadId === threadId) surface.apply(mutation);
+  for (const surface of surfaces) {
+    if (surface.threadId !== threadId) continue;
+    try {
+      surface.apply(mutation);
+    } catch (error) {
+      reportFrontendDiagnostic('Timeline surface mutation failed', errString(error));
+    }
+  }
 }
 
 /**
  * Refresh every surface, or only the surfaces showing `threads`, or owned
- * by `backend`, when given.
+ * by `backend`, when given. With `includeUnowned`, a backend-scoped refresh
+ * also covers surfaces whose owner is not known yet (`undefined`) while
+ * still skipping surfaces known to belong to another computer.
  */
-export function refreshTimelineSurfaces(which: { threads?: ReadonlySet<string>; backend?: BackendKey } = {}): void {
+export function refreshTimelineSurfaces(
+  which: { threads?: ReadonlySet<string>; backend?: BackendKey; includeUnowned?: boolean } = {},
+): void {
   for (const surface of surfaces) {
     if (which.threads && !which.threads.has(surface.threadId)) continue;
     const owner = surface.backend();
-    if (which.backend !== undefined && owner !== which.backend) continue;
+    if (which.backend !== undefined && owner !== which.backend) {
+      if (!(which.includeUnowned && owner === undefined)) continue;
+    }
     const work = surface.refresh();
     if (owner !== undefined) holdBackendRecovery(owner, work);
     void work.catch(error => reportFrontendDiagnostic('Timeline recovery failed', errString(error)));

@@ -40,6 +40,13 @@ func (r *Router) setCodexAgentRuntime(current store.Item, sessionToken string) e
 		return fmt.Errorf("Codex agent runtime limit reached for thread %s", current.ThreadID)
 	}
 	state.agents[current.ID] = current
+	if !codexRuntimeActive(current) {
+		for _, tracker := range state.unifiedExec {
+			if tracker != nil && tracker.parentID == current.ID {
+				tracker.released = true
+			}
+		}
+	}
 	progress := r.state(current.ThreadID).subagentProgress[current.ID]
 	r.mu.Unlock()
 	projected := itemwire.ProjectItems([]store.Item{current}, true)[0]
@@ -90,9 +97,9 @@ func (r *Router) ListLiveCodexAgentTasks(threadID string) []store.Item {
 	return items
 }
 
-// codexAgentIsLive reports whether id names a Codex agent whose runtime
+// CodexAgentIsLive reports whether id names a Codex agent whose runtime
 // copy ListLiveCodexAgentTasks serves.
-func (r *Router) codexAgentIsLive(threadID, id string) bool {
+func (r *Router) CodexAgentIsLive(threadID, id string) bool {
 	if id == "" {
 		return false
 	}

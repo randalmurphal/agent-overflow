@@ -369,11 +369,12 @@ type Session struct {
 	// reverse direction. controlMu serializes history-sensitive root and child
 	// control requests and is held across their RPC waits; the read loop never
 	// takes it.
-	// The approvals registry's own lock and collabAsyncMu are LEAVES — no
-	// other Session lock may be acquired while either is held
+	// The approvals registry's own lock, collabAsyncMu, and rolloutObserverMu
+	// are LEAVES — no other Session lock may be acquired while any is held
 	// (ApprovalRegistry.Drain returns its entries so drainPendingApprovals
-	// emits with the lock already released; startCollabAsync only starts a
-	// goroutine, which enters the order on its own stack).
+	// emits with the lock already released; startCollabAsync and
+	// startRolloutObserver only start a goroutine, which enters the order on
+	// its own stack).
 	//
 	// Two edges are actually exercised. Close takes childLifecycleMu under mu
 	// to drop childLifecycleRevision. observeAndEmitChildLifecycle and
@@ -438,6 +439,9 @@ type Session struct {
 	// non-zero. Set by tests that exercise the late-response path; a
 	// production Session leaves it at zero to use the default.
 	requestTimeoutOverride time.Duration
+	// closeTimeoutOverride replaces codexCloseInterruptTimeout (and bounds
+	// unsubscribeAndWait) when non-zero, for full-pipe Close tests.
+	closeTimeoutOverride time.Duration
 	// collab is the child-thread identity map, collabHistory the sequential
 	// resume recovery queue for unresolved children, and rawCalls the raw
 	// function-call tracking their enrichment reads. The connection holds the
@@ -458,6 +462,10 @@ type Session struct {
 	// assignment under mu would be a lock-order violation.
 	childLifecycleMu       sync.Mutex
 	childLifecycleRevision map[string]uint64
+	// rolloutObserverMu closes the Add/Wait race on rolloutObserverWG; leaf
+	// lock in the lock order above, matching collabAsyncMu.
+	rolloutObserverMu      sync.Mutex
+	rolloutObserverClosing bool
 	rolloutObserverWG      sync.WaitGroup
 	collabMetadataReads    chan struct{}
 	// Collaboration metadata enrichment and reopen-history traversal run in
@@ -485,14 +493,14 @@ type Session struct {
 	// CleanBackgroundTerminals(). Used by app_codex_background_test.go to
 	// verify the binding wires through to a Codex session without
 	// spinning up a real app-server. Production NewSession never sets it.
-	cleanBackgroundTerminalsFn func(ctx context.Context) error
+	cleanBackgroundTerminalsFn func(ctx context.Context, agentThreadID string) error
 	// terminateBackgroundTerminalFn mirrors cleanBackgroundTerminalsFn for
 	// TerminateBackgroundTerminal(). Used by app_codex_background_test.go to
 	// verify the per-row stop binding forwards the process id and installs a
 	// deadline without spinning up a real app-server. Production NewSession
 	// never sets it; the wire shape itself is pinned by the in-package tests
 	// in session_background_terminals_test.go.
-	terminateBackgroundTerminalFn func(ctx context.Context, processID string) (bool, error)
+	terminateBackgroundTerminalFn func(ctx context.Context, agentThreadID, processID string) (bool, error)
 	// interruptChildTurnFn replaces only the turn/interrupt wire write in
 	// app-layer tests. Ownership and runtime-state validation still run.
 	interruptChildTurnFn func(ctx context.Context, childThreadID, turnID string) error
@@ -933,6 +941,18 @@ func (s *Session) emitEvent(event provider.ProviderEvent) {
 	s.emitEventLocked(event)
 }
 
+// emitEventIfOpen delivers event under eventMu only if the session has neither
+// started closing nor emitted its teardown disconnect, so an async worker
+// racing closeShared/onConnClosed can never emit a notice after disconnect.
+func (s *Session) emitEventIfOpen(event provider.ProviderEvent) {
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		return
+	}
+	s.emitEventLocked(event)
+}
+
 func (s *Session) emitEventLocked(event provider.ProviderEvent) {
 	if s.onEvent == nil {
 		return
@@ -1068,6 +1088,16 @@ func (s *Session) releasePoolRef() {
 	}
 }
 
+// MarkClosing records that an intentional teardown of this session has begun
+// so a concurrent connection disconnect (e.g. from aborting a wedged pooled
+// pipe) treats this session as intentionally stopped while sibling sessions
+// still observe an unexpected connection loss. Idempotent.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
+	}
+}
+
 // Close ends this conversation session. On a standalone NewSession (ownsConn),
 // Close shuts down the app-server process. On a shared Conn, Close interrupts
 // active turns, cleans background terminals, unsubscribes the thread, detaches
@@ -1081,6 +1111,9 @@ func (s *Session) Close() error {
 	s.collabAsyncMu.Lock()
 	s.collabAsyncClosing = true
 	s.collabAsyncMu.Unlock()
+	s.rolloutObserverMu.Lock()
+	s.rolloutObserverClosing = true
+	s.rolloutObserverMu.Unlock()
 	// Wake any reader goroutine backpressured on earlyFrames BEFORE closeShared
 	// sends unsubscribe RPCs that rely on readLoop delivering thread/closed.
 	s.earlyFramesMu.Lock()
@@ -1099,10 +1132,14 @@ func (s *Session) Close() error {
 		if s.readDone != nil {
 			<-s.readDone
 		}
+	default:
+		s.finishReadDone()
 	}
 
-	s.rolloutObserverWG.Wait()
+	// Wait collabAsyncWG before rolloutObserverWG: collab-async workers can
+	// reach armRolloutSubagentNotificationTail via registerChildMailboxTail.
 	s.collabAsyncWG.Wait()
+	s.rolloutObserverWG.Wait()
 	s.settingsSync.wg.Wait()
 	// Drop the session-scoped state so the closed Session doesn't hold onto
 	// per-turn / per-child-thread entries indefinitely. The dispatch
@@ -1138,9 +1175,17 @@ func (s *Session) Close() error {
 	return err
 }
 
+func (s *Session) closeTimeoutDuration() time.Duration {
+	if s.closeTimeoutOverride > 0 {
+		return s.closeTimeoutOverride
+	}
+	return codexCloseInterruptTimeout
+}
+
 func (s *Session) closeShared() error {
 	rootThreadID := s.rootThreadID()
 	rootSessionID := s.rootSessionID()
+	closeTimeout := s.closeTimeoutDuration()
 
 	s.mu.Lock()
 	activeTurnID := s.turn.activeTurnID
@@ -1158,8 +1203,11 @@ func (s *Session) closeShared() error {
 	s.mu.Unlock()
 
 	// Settle any pending approvals with turnTransition so the server drops
-	// them cleanly before we unsubscribe.
-	s.drainPendingApprovals("cancel", true, true)
+	// them cleanly before we unsubscribe, bounded so a full stdin pipe cannot
+	// hang Close indefinitely.
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
+	s.drainPendingApprovalsCtx(drainCtx, "cancel", true, true)
+	cancelDrain()
 	s.endSessionStartDeliveryAtTeardown()
 
 	var closeErrs []error
@@ -1173,7 +1221,7 @@ func (s *Session) closeShared() error {
 	if connAlive && rootThreadID != "" {
 		// 1. Best-effort interrupt of active root and child turns.
 		if activeTurnID != "" {
-			intCtx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": rootThreadID,
 				"turnId":   activeTurnID,
@@ -1181,7 +1229,7 @@ func (s *Session) closeShared() error {
 			cancel()
 		}
 		for _, target := range childTargets {
-			intCtx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": target.threadID,
 				"turnId":   target.turnID,
@@ -1190,22 +1238,30 @@ func (s *Session) closeShared() error {
 		}
 
 		// 2. Best-effort background terminal cleanup for this thread only.
-		cleanCtx, cancelClean := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
-		if err := s.CleanBackgroundTerminals(cleanCtx); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
+		cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
+		if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 			log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 		}
 		cancelClean()
 
 		// 3. Unsubscribe loaded children, then the root thread, waiting for thread/closed.
+		unsubParent := context.Background()
+		var cancelUnsub context.CancelFunc
+		if s.closeTimeoutOverride > 0 {
+			unsubParent, cancelUnsub = context.WithTimeout(context.Background(), s.closeTimeoutOverride)
+		}
 		for _, childID := range childIDs {
 			if s.conn.isThreadLoaded(childID) {
-				if err := s.conn.unsubscribeAndWait(context.Background(), childID); err != nil {
+				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil {
 					closeErrs = append(closeErrs, err)
 				}
 			}
 		}
-		if err := s.conn.unsubscribeAndWait(context.Background(), rootThreadID); err != nil {
+		if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil {
 			closeErrs = append(closeErrs, err)
+		}
+		if cancelUnsub != nil {
+			cancelUnsub()
 		}
 	}
 

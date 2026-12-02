@@ -15,7 +15,7 @@ session-scoped state group and settle pending requests.
 Lock order is `controlMu -> mu -> childLifecycleMu -> eventMu`.
 `settingsWireMu` also precedes `mu`, never nests with `controlMu`, and only
 orders settings and turn pipe writes. `settingsSync.mu` is a leaf lock.
-`ApprovalRegistry` and `collabAsyncMu` are leaf locks. Only `eventMu` may
+`ApprovalRegistry`, `collabAsyncMu`, and `rolloutObserverMu` are leaf locks. Only `eventMu` may
 remain held across `onEvent`; `mu` never may. Keep read-loop coordination
 values on their existing atomics.
 
@@ -87,7 +87,8 @@ anchors separate. A full fork omits `lastTurnId` and skips tail validation.
 
 Typed command-execution items own terminal history. Raw `exec_command` output
 may enrich runtime metadata but must not create or reorder timeline rows.
-Background-terminal termination joins on the provider process ID.
+Background-terminal termination joins on the provider process ID in the
+thread that runs the process: each Codex thread numbers its own.
 
 Account, model, skill, MCP, approval, and dynamic-tool frames retain their
 provider-native wire types inside this package. Unknown notification methods

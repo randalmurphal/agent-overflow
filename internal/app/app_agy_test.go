@@ -1182,6 +1182,9 @@ func TestAgyProposedPlanModeGuards(t *testing.T) {
 		Content:         "# Subagent Plan\n\n- step",
 		Timestamp:       time.Now(),
 	})
+	if err := app.providerEvents.drain(thread.ID); err != nil {
+		t.Fatalf("drain provider events: %v", err)
+	}
 	app.permissionModeFollowWG.Wait()
 	got, err := app.store.GetThread(thread.ID)
 	if err != nil {
@@ -1189,6 +1192,16 @@ func TestAgyProposedPlanModeGuards(t *testing.T) {
 	}
 	if got.Mode != "chat" {
 		t.Fatalf("subagent EventProposedPlan changed parent thread mode to %q, want chat", got.Mode)
+	}
+	if got.HasActionableProposedPlan {
+		t.Fatal("subagent EventProposedPlan set parent thread HasActionableProposedPlan = true, want false")
+	}
+	childPlan, found, err := app.store.GetThreadItem(thread.ID, "child-call:plan")
+	if err != nil || !found {
+		t.Fatalf("GetThreadItem(child-call:plan) = (%v, %v), want persisted subagent item", found, err)
+	}
+	if childPlan.ParentID != "parent-subagent-1" {
+		t.Fatalf("child-call:plan ParentID = %q, want parent-subagent-1", childPlan.ParentID)
 	}
 
 	// 2. If the plan was already implemented before followAgyProposedPlanMode runs, it must not flip back to plan.
@@ -1246,6 +1259,9 @@ done
 		Content:   "# Plan on server without plan mode",
 		Timestamp: time.Now(),
 	})
+	if err := app.providerEvents.drain(noPlanThread.ID); err != nil {
+		t.Fatalf("drain no-plan provider events: %v", err)
+	}
 	app.permissionModeFollowWG.Wait()
 	gotNoPlan, err := app.store.GetThread(noPlanThread.ID)
 	if err != nil {

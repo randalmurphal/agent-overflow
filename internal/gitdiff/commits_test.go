@@ -2,12 +2,16 @@ package gitdiff
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
 )
 
 func writeFile(t *testing.T, repo, name, content string) {
@@ -272,7 +276,7 @@ func TestShowFileAtCommit(t *testing.T) {
 	older := headSHA(t, repo)
 	commitFile(t, repo, "a.txt", "new content\n", "change a")
 
-	content, err := ShowFileAtCommit(context.Background(), repo, older, "a.txt")
+	content, err := ShowFileAtCommit(context.Background(), repo, older, "a.txt", 0)
 	if err != nil {
 		t.Fatalf("ShowFileAtCommit: %v", err)
 	}
@@ -280,14 +284,76 @@ func TestShowFileAtCommit(t *testing.T) {
 		t.Fatalf("expected content at the older commit, got %q", content)
 	}
 
-	if _, err := ShowFileAtCommit(context.Background(), repo, older, "missing.txt"); err == nil {
+	if _, err := ShowFileAtCommit(context.Background(), repo, older, "missing.txt", 0); err == nil {
 		t.Fatal("expected error for a path absent at the commit")
 	}
-	if _, err := ShowFileAtCommit(context.Background(), repo, "HEAD", "a.txt"); err == nil {
+	if _, err := ShowFileAtCommit(context.Background(), repo, "HEAD", "a.txt", 0); err == nil {
 		t.Fatal("expected error for a non-SHA revision")
 	}
-	if _, err := ShowFileAtCommit(context.Background(), repo, older, "a\x00.txt"); err == nil {
+	if _, err := ShowFileAtCommit(context.Background(), repo, older, "a\x00.txt", 0); err == nil {
 		t.Fatal("expected error for a NUL in the path")
+	}
+
+	// Bounded streaming read stops and rejects blobs larger than maxBytes.
+	large := strings.Repeat("line of text\n", 1024)
+	commitFile(t, repo, "big.txt", large, "add big")
+	bigSHA := headSHA(t, repo)
+	if _, err := ShowFileAtCommit(context.Background(), repo, bigSHA, "big.txt", 64); err == nil || !errors.Is(err, ErrOutputLimitExceeded) {
+		t.Fatalf("ShowFileAtCommit(oversized) error = %v, want ErrOutputLimitExceeded", err)
+	}
+	// Exact boundary succeeds.
+	got, err := ShowFileAtCommit(context.Background(), repo, bigSHA, "big.txt", int64(len(large)))
+	if err != nil || got != large {
+		t.Fatalf("ShowFileAtCommit(exact cap) len=%d err=%v, want %d", len(got), err, len(large))
+	}
+
+	// Direct limitedWriter check: never retains more than limit bytes and fires onExceed once.
+	exceedCalls := 0
+	lw := &limitedWriter{limit: 16, onExceed: func() { exceedCalls++ }}
+	for range 10 {
+		if n, err := lw.Write([]byte("0123456789")); err != nil || n != 10 {
+			t.Fatalf("limitedWriter.Write = (%d, %v), want (10, nil)", n, err)
+		}
+	}
+	if !lw.exceeded || exceedCalls != 1 || lw.buf.Len() != 16 {
+		t.Fatalf("limitedWriter state = {exceeded:%v calls:%d len:%d}, want {true, 1, 16}", lw.exceeded, exceedCalls, lw.buf.Len())
+	}
+}
+
+func TestShowFileAtCommitEnforcesDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub for hanging git")
+	}
+	binDir := t.TempDir()
+	fakeGit := mockexec.Write(t, filepath.Join(binDir, "git"), "#!/bin/sh\nexec sleep 30\n")
+	_ = fakeGit
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ws := t.TempDir()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+
+	// Caller-provided deadline cancels a hanging git show promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := ShowFileAtCommit(ctx, ws, sha, "a.txt", 1024)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ShowFileAtCommit(ctx deadline) err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("ShowFileAtCommit(ctx deadline) took %v, expected prompt cancellation", elapsed)
+	}
+
+	// Default subprocess timeout applies even when caller passes context.Background().
+	prevTimeout := defaultGitTimeout
+	defaultGitTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { defaultGitTimeout = prevTimeout })
+	start = time.Now()
+	_, err = ShowFileAtCommit(context.Background(), ws, sha, "a.txt", 1024)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ShowFileAtCommit(default timeout) err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("ShowFileAtCommit(default timeout) took %v, expected prompt cancellation", elapsed)
 	}
 }
 

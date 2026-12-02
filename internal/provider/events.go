@@ -342,10 +342,15 @@ type ProviderEvent struct {
 	// ParentToolUseID links a subagent-emitted event to its parent Task-tool
 	// use. Claude surfaces this on assistant messages when the message is
 	// produced inside a Task (Agent) tool call. Empty for top-level events.
-	ParentToolUseID string           `json:"parentToolUseId,omitempty"`
-	Raw             json.RawMessage  `json:"-"`
-	TurnComplete    TurnCompleteMeta `json:"-"`
-	UsageProgress   *UsageProgress   `json:"-"`
+	ParentToolUseID string `json:"parentToolUseId,omitempty"`
+	// ScopeThreadID is the provider thread that produced a frame scoped
+	// under ParentToolUseID. Codex sets it on an agent's frames to the
+	// agent's own thread, whose process table holds the agent's commands.
+	// Empty on root frames and for providers that run one thread.
+	ScopeThreadID string           `json:"-"`
+	Raw           json.RawMessage  `json:"-"`
+	TurnComplete  TurnCompleteMeta `json:"-"`
+	UsageProgress *UsageProgress   `json:"-"`
 	// Failure is the provider adapter's normalized error disposition. Raw wire
 	// fields remain in Meta/Raw for rendering and diagnostics; control-flow
 	// consumers must use this typed value rather than decoding provider JSON.

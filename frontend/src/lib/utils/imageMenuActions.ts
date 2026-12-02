@@ -303,8 +303,8 @@ function saveAction(target: ImageMenuTarget): { backend: BackendKey; action: Fil
  * Whether this page may carry out Save (`grantBlockedTitle` says why not).
  * A file written on the owning
  * computer needs the scope that computer's save RPC requires
- * (`SaveAttachment` is attachments:write, `SaveForgeAttachment` is
- * git:operate, `SaveLocalImage` and `SaveGitBlobImage` are files:read); a browser download reads
+ * (`SaveAttachment`, `SaveLocalImage` and `SaveGitBlobImage` are
+ * attachments:write, `SaveForgeAttachment` is git:operate); a browser download reads
  * bytes this page can already read, and opening the forge's own page needs
  * no grant. An owner this page cannot resolve answers granted, so the click
  * reports the real error.
@@ -320,8 +320,8 @@ export function saveMenuImageGrant(target: ImageMenuTarget): ScopeGrant {
 const SAVE_SCOPE = {
   attachment: 'attachments:write',
   forge: 'git:operate',
-  local: 'files:read',
-  repository: 'files:read',
+  local: 'attachments:write',
+  repository: 'attachments:write',
 } as const;
 
 /**

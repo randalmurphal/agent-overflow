@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -30,13 +31,13 @@ type Session struct {
 	// lostWrites holds a system/session_writes_lost the CLI sent, for the
 	// app to report after the process ends (TakeLostWritesError).
 	lostWrites lostWrites
-	// systemPromptPath and appendSystemPromptPath are the files
-	// cfg.SystemPrompt and cfg.AppendSystemPrompt were written to for
-	// `--system-prompt-file` and `--append-system-prompt-file`, or "" for
-	// the one the session does not carry. Removed by Close; see
-	// WriteSystemPromptFile for why a prompt does not travel in argv.
+	// systemPromptPath, appendSystemPromptPath, and mcpConfigPath are the
+	// 0600 files materialized before spawn (`--system-prompt-file`,
+	// `--append-system-prompt-file`, `--mcp-config`), or "" when absent.
+	// Removed by Close; see WriteSystemPromptFile and WriteMCPConfigFile.
 	systemPromptPath       string
 	appendSystemPromptPath string
+	mcpConfigPath          string
 	// allowsBypassPermissions records whether the process was spawned with
 	// --allow-dangerously-skip-permissions. The CLI rejects a live
 	// set_permission_mode escalation to bypassPermissions without it
@@ -248,10 +249,17 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		RemoveSystemPromptFile(systemPromptPath)
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	line, err := sessionCommandLine(cfg, systemPromptPath, appendSystemPromptPath)
+	mcpConfigPath, err := WriteMCPConfigFile(cfg.SystemPromptDir, cfg.MCPServers)
 	if err != nil {
 		RemoveSystemPromptFile(systemPromptPath)
 		RemoveSystemPromptFile(appendSystemPromptPath)
+		return nil, fmt.Errorf("claude: %w", err)
+	}
+	line, err := sessionCommandLine(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath)
+	if err != nil {
+		RemoveSystemPromptFile(systemPromptPath)
+		RemoveSystemPromptFile(appendSystemPromptPath)
+		RemoveMCPConfigFile(mcpConfigPath)
 		return nil, err
 	}
 
@@ -270,6 +278,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		cancel()
 		RemoveSystemPromptFile(systemPromptPath)
 		RemoveSystemPromptFile(appendSystemPromptPath)
+		RemoveMCPConfigFile(mcpConfigPath)
 		return nil, fmt.Errorf("claude: spawn: %w", err)
 	}
 
@@ -277,6 +286,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		proc:                     proc,
 		systemPromptPath:         systemPromptPath,
 		appendSystemPromptPath:   appendSystemPromptPath,
+		mcpConfigPath:            mcpConfigPath,
 		threadID:                 threadID,
 		onEvent:                  onEvent,
 		cancel:                   cancel,
@@ -359,6 +369,32 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 	return []provider.OwnedProcess{{PID: pid, PGID: pid}}
 }
 
+// writeLineCtx writes a framed NDJSON line to the CLI process and tears down
+// the subprocess if a partial write aborted on context cancellation, matching
+// Codex/ACP so a wedged child does not leave the session permanently bricked.
+func (s *Session) writeLineCtx(ctx context.Context, data []byte) error {
+	err := s.proc.WriteLineCtx(ctx, data)
+	if errors.Is(err, provider.ErrStdinWriteAborted) && s.proc != nil {
+		go func() { _ = s.proc.Kill() }()
+	}
+	return err
+}
+
+func (s *Session) cleanupTempFiles() {
+	RemoveSystemPromptFile(s.systemPromptPath)
+	RemoveSystemPromptFile(s.appendSystemPromptPath)
+	RemoveMCPConfigFile(s.mcpConfigPath)
+}
+
+// MarkClosing records that an intentional teardown of this session has begun
+// so any disconnect observed before Close acquires the thread lock does not
+// surface as an unexpected crash or trigger auto-reconnect. Idempotent.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
+	}
+}
+
 // Close shuts down the CLI process gracefully.
 // Closes stdin first for graceful shutdown, then cancels the context as fallback.
 func (s *Session) Close() error {
@@ -373,8 +409,7 @@ func (s *Session) Close() error {
 	// After the process is gone: the CLI reads the file at startup, but
 	// removing it while a wedged process might still be starting up would
 	// turn a slow spawn into a missing system prompt.
-	RemoveSystemPromptFile(s.systemPromptPath)
-	RemoveSystemPromptFile(s.appendSystemPromptPath)
+	s.cleanupTempFiles()
 	// Release parser-owned state so the dedup sets
 	// (completedToolUseIDs, completedTasks, backgroundToolUses, etc.)
 	// don't linger after the readLoop exits.

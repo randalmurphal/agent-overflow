@@ -18,11 +18,21 @@ func deleteSharedHistoryItemTx(tx *sql.Tx, w *cardWrite, threadID, itemID string
 
 // deleteSharedHistoryFromTurnTx applies a cut whose predicate only removes
 // rows at or after fromTurn. Chunk references whose turn range ends before
-// it are not read.
+// it are not read. Any chunk reference in that range whose every row is
+// already overridden (for example because every row in it was localized
+// earlier) is also detached so its chunk and payload storage can be
+// garbage-collected once unreferenced.
 func deleteSharedHistoryFromTurnTx(tx *sql.Tx, w *cardWrite, threadID string, fromTurn int, predicate string, args []any) (int64, error) {
-	return deleteSharedHistoryTx(tx, w, threadID,
+	deleted, err := deleteSharedHistoryTx(tx, w, threadID,
 		"thread_import_chunks refs\n CROSS JOIN import_history_items items ON items.chunk_id=refs.chunk_id",
 		"refs.max_turn_index >= ? AND ("+predicate+")", append([]any{fromTurn}, args...))
+	if err != nil {
+		return 0, err
+	}
+	if err := detachOverriddenChunksFromTurnTx(tx, threadID, fromTurn); err != nil {
+		return 0, err
+	}
+	return deleted, nil
 }
 
 // deleteSharedHistoryTx applies the same cut as the private item DELETE.
@@ -143,6 +153,38 @@ func detachOverriddenChunksTx(tx *sql.Tx, threadID string, chunkIDs []string) er
 			if err := detachOverriddenChunkTx(tx, threadID, chunk); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// detachOverriddenChunksFromTurnTx detaches any chunk reference at or after
+// fromTurn whose every row threadID already overrides (either by deletion or
+// prior localization), so wholly localized post-cut chunks do not stay pinned
+// on the thread or holder after their local rows are deleted.
+func detachOverriddenChunksFromTurnTx(tx *sql.Tx, threadID string, fromTurn int) error {
+	rows, err := tx.Query(`SELECT chunk_id FROM thread_import_chunks
+ WHERE thread_id=? AND max_turn_index>=? AND NOT EXISTS (
+ SELECT 1 FROM import_history_items i WHERE i.chunk_id=thread_import_chunks.chunk_id
+ AND NOT EXISTS (SELECT 1 FROM thread_import_item_overrides o WHERE o.thread_id=thread_import_chunks.thread_id AND o.item_id=i.id))`,
+		threadID, fromTurn)
+	if err != nil {
+		return fmt.Errorf("store: find overridden history chunks from turn %d: %w", fromTurn, err)
+	}
+	var empty []string
+	for rows.Next() {
+		var chunk string
+		if err := rows.Scan(&chunk); err != nil {
+			return errors.Join(fmt.Errorf("store: scan overridden history chunk: %w", err), rows.Close())
+		}
+		empty = append(empty, chunk)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("store: read overridden history chunks: %w", err)
+	}
+	for _, chunk := range empty {
+		if err := detachOverriddenChunkTx(tx, threadID, chunk); err != nil {
+			return err
 		}
 	}
 	return nil

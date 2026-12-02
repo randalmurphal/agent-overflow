@@ -4289,6 +4289,78 @@ describe('WSClient', () => {
     client.close();
   });
 
+  it('rejects an oversized outbound RPC locally without sending it and keeps the shared socket alive for subsequent RPCs', async () => {
+    const testCap = 4 * 1024;
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap,
+      maxOutboundFrameBytes: testCap,
+    });
+
+    // Establish the shared socket with a normal RPC first.
+    const firstPromise = client.callByID(7, ['small']);
+    await flushMicrotasks();
+    const ws = MockWebSocket.instances[0]!;
+    ws.acceptOpen();
+    await flushMicrotasks();
+    const firstFrame = ws.sent.find((f) => f.type === 'rpc');
+    expect(firstFrame).toBeDefined();
+    ws.pushFrame({ type: 'rpc', id: firstFrame!.id as string, result: 'ok-1' });
+    await expect(firstPromise).resolves.toBe('ok-1');
+
+    // Exact boundary check: a frame of EXACTLY testCap bytes is sent and succeeds,
+    // while testCap + 1 bytes is rejected locally without calling ws.send.
+    const emptyFrameBytes = new TextEncoder().encode(
+      JSON.stringify({ type: 'rpc', id: firstFrame!.id as string, params: [''], methodId: 8 }),
+    ).byteLength;
+    const exactFill = 'a'.repeat(testCap - emptyFrameBytes);
+    const exactPromise = client.callByID(8, [exactFill]);
+    await flushMicrotasks();
+    const exactFrame = ws.sent.at(-1)!;
+    expect(new TextEncoder().encode(JSON.stringify(exactFrame)).byteLength).toBe(testCap);
+    ws.pushFrame({ type: 'rpc', id: exactFrame.id as string, result: 'ok-exact' });
+    await expect(exactPromise).resolves.toBe('ok-exact');
+
+    const sentCountBefore = ws.sent.length;
+    // Exact testCap + 1 bytes: must reject locally without touching ws.send.
+    let overByOne: unknown;
+    try {
+      await client.callByID(8, [exactFill + 'b']);
+    } catch (err) {
+      overByOne = err;
+    }
+    expect(overByOne).toBeInstanceOf(TransportError);
+    expect((overByOne as TransportError).code).toBe('frame_too_large');
+    expect(ws.sent.length).toBe(sentCountBefore);
+    expect(ws.readyState).toBe(1);
+
+    // A payload whose raw UTF-16 length is well below testCap (1024 chars),
+    // but JSON escaping (`\u0001` = 6 bytes each -> > 6 KiB) pushes the
+    // serialized frame over maxOutboundFrameBytes: must also reject locally
+    // without writing to ws.send.
+    let caught: unknown;
+    try {
+      await client.callByID(8, ['\x01'.repeat(1024)]);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(TransportError);
+    expect((caught as TransportError).code).toBe('frame_too_large');
+    expect(ws.sent.length).toBe(sentCountBefore);
+    expect(ws.readyState).toBe(1);
+
+    // A following small RPC must succeed on the exact same WebSocket instance.
+    const nextPromise = client.callByID(9, ['after']);
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(1);
+    expect(ws.sent.length).toBe(sentCountBefore + 1);
+    const nextFrame = ws.sent.at(-1)!;
+    ws.pushFrame({ type: 'rpc', id: nextFrame.id as string, result: 'ok-2' });
+    await expect(nextPromise).resolves.toBe('ok-2');
+
+    client.close();
+  });
+
   it('dispatches each event in a batch frame to the correct channel subscriber', async () => {
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
 

@@ -484,8 +484,9 @@ type harnessOptions struct {
 	// wrapStore interposes on the engine's persistence handle only; the harness
 	// keeps the real store for its own assertions, so a test can fail one call
 	// and still read what the run record actually holds.
-	wrapStore   func(persistence) persistence
-	beforeStart func(*store.Store)
+	wrapStore         func(persistence) persistence
+	beforeStart       func(*store.Store)
+	beforeStartRunner func(*fakeRunner)
 	// replyBudget shortens the bound on how long an API call's reply waits for
 	// the runner starts it produced. It is applied before Start, so nothing ever
 	// reads the field while a test writes it.
@@ -518,6 +519,9 @@ func newHarnessWith(t *testing.T, options harnessOptions) *testHarness {
 		options.beforeStart(database)
 	}
 	runner := newFakeRunner()
+	if options.beforeStartRunner != nil {
+		options.beforeStartRunner(runner)
+	}
 	emitter := &fakeEmitter{}
 	profiles := &fakeProfiles{profiles: make(map[string]*profile.Profile)}
 	spend := &fakeSpendSource{store: database, spends: make(map[string]Spend), errs: make(map[string]error)}

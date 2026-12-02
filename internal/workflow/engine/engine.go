@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -364,7 +365,7 @@ func (e *Engine) cancelParked(itemID string) error {
 	}
 	parkedAs := item.item.Reason
 	var errs []error
-	if err := e.cancelCallChildren(item); err != nil {
+	if err := e.retireAbandonedAttempt(item, "cancelled"); err != nil {
 		errs = append(errs, err)
 	}
 	// The run comes down even if a descendant would not: a human's cancel that a
@@ -465,16 +466,24 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 	// feedback authored here is the definition-refresh note below.
 	item.feedback = nil
 	e.noteResume(item, freshEntryNote(targetPhase, refreshDefinition))
+	var (
+		pendingSnapshot Snapshot
+		pendingEncoded  json.RawMessage
+		pendingStamp    int64
+		pendingEntry    string
+		targetWorkflow  = item.workflow
+	)
 	switch {
 	case len(item.workflow.Phases) == 0:
 		snapshot, encoded, err := e.resolveDefinition(item, "", "resume setup-failed item")
 		if err != nil {
 			return err
 		}
-		if err := e.freezeSnapshot(item, snapshot, encoded, e.timestamp()); err != nil {
-			return err
+		pendingSnapshot, pendingEncoded, pendingStamp = snapshot, encoded, e.timestamp()
+		targetWorkflow = snapshot.Workflow
+		if targetPhase == "" {
+			targetPhase = targetWorkflow.Phases[0].ID
 		}
-		item.phaseID = item.workflow.Phases[0].ID
 	case refreshDefinition:
 		entry := targetPhase
 		if entry == "" {
@@ -486,16 +495,30 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 		}
 		// The run start is NOT re-stamped: a wall-clock budget is measured against
 		// it, and re-reading a definition is not the run beginning again.
-		if err := e.freezeSnapshot(item, snapshot, encoded, item.item.StartedAt); err != nil {
-			return err
-		}
-		e.noteDefinitionRefresh(item, entry)
+		pendingSnapshot, pendingEncoded, pendingStamp, pendingEntry = snapshot, encoded, item.item.StartedAt, entry
+		targetWorkflow = snapshot.Workflow
 	}
 	if targetPhase == "" {
 		targetPhase = item.phaseID
 	}
-	if _, ok := findPhase(item.workflow, targetPhase); !ok {
+	if _, ok := findPhase(targetWorkflow, targetPhase); !ok {
 		return fmt.Errorf("resume item %q: phase %q is not in the frozen workflow", itemID, targetPhase)
+	}
+	// Retire the abandoned attempt (settling any unswept running attempt AND
+	// cancelling any retained live call children / running call units even if
+	// the attempt was already marked parked) using the ORIGINAL frozen
+	// definition BEFORE persisting a refreshed definition, so a transient
+	// sweep failure leaves the durable original definition intact for retry.
+	if err := e.retireAbandonedAttempt(item, "parked"); err != nil {
+		return fmt.Errorf("resume item %q: %w", itemID, err)
+	}
+	if len(pendingEncoded) > 0 {
+		if err := e.freezeSnapshot(item, pendingSnapshot, pendingEncoded, pendingStamp); err != nil {
+			return err
+		}
+		if pendingEntry != "" {
+			e.noteDefinitionRefresh(item, pendingEntry)
+		}
 	}
 	if err := e.transition(item, StateRunning, ""); err != nil {
 		return err

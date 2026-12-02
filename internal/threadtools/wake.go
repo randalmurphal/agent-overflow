@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/untrustedtext"
 )
 
 // A wake is what a request's caller is told of it: a status line and the
@@ -186,7 +188,7 @@ func (w Wake) status(b *spanBuilder, facts *MessageFacts) {
 		// the computer that restarted.
 		if w.Cause.Code == CauseRestart {
 			facts.StoppedBy = "a restart of " + restartedComputer(source.Computer)
-			b.write(fmt.Sprintf("%s was interrupted by a restart of %s.", who, restartedComputer(source.Computer)))
+			b.write(fmt.Sprintf("%s was interrupted by a restart of %s.", who, restartedComputerPrompt(source.Computer)))
 			return
 		}
 		// With no known cause the text is the answer, whole, and names no
@@ -261,7 +263,7 @@ func (w Wake) digest(b *spanBuilder, facts *MessageFacts) {
 		}
 	case WakeInterrupted:
 		if w.Cause.Code == CauseRestart {
-			head, shared = fmt.Sprintf("%d threads were interrupted by a restart of %s.", count, w.restartedComputers()), false
+			head, shared = fmt.Sprintf("%d threads were interrupted by a restart of %s.", count, w.restartedComputersPrompt()), false
 			facts.StoppedBy = "a restart of " + w.restartedComputers()
 			break
 		}
@@ -318,8 +320,17 @@ func (w Wake) restartedComputers() string {
 	return restartedComputer(w.Sources[0].Computer)
 }
 
+func (w Wake) restartedComputersPrompt() string {
+	for _, source := range w.Sources[1:] {
+		if source.Computer != w.Sources[0].Computer {
+			return "the computer each ran on"
+		}
+	}
+	return restartedComputerPrompt(w.Sources[0].Computer)
+}
+
 func (s WakeSource) who() string {
-	return fmt.Sprintf("%q (%s%s%s)", s.Title, s.ThreadID, onComputer(s.Computer), answered(s.Age))
+	return fmt.Sprintf("%s (%s%s%s)", untrustedtext.Field(s.Title), s.ThreadID, onComputer(s.Computer), answered(s.Age))
 }
 
 // tokenLabel names the requests a wake answers for one thread.
@@ -356,11 +367,20 @@ func answered(age time.Duration) string {
 	return ""
 }
 
-// restartedComputer names the computer a restart stopped a request on:
-// the answering thread's, which is the caller's own when name is empty.
+// restartedComputer names the computer a restart stopped a request on for
+// human-facing facts: the answering thread's, or "this computer" when empty.
 func restartedComputer(name string) string {
 	if name == "" {
 		return "this computer"
 	}
 	return name
+}
+
+// restartedComputerPrompt is restartedComputer quoted as untrusted data for
+// prompt text when naming a remote computer.
+func restartedComputerPrompt(name string) string {
+	if name == "" {
+		return "this computer"
+	}
+	return untrustedtext.Field(name)
 }

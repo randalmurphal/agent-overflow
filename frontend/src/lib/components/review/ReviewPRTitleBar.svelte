@@ -11,7 +11,7 @@
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
   import ReviewCIChips from './ReviewCIChips.svelte';
   import ReviewUnresolvedStepper from './ReviewUnresolvedStepper.svelte';
-  import { OpenExternalURL } from '../../stores/bindings';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { truncateMiddle } from '../../utils/format';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, readinessPill } from '../../utils/reviewReadiness';
@@ -92,7 +92,7 @@
 
   async function openURL(url: string | undefined): Promise<void> {
     if (!url) return;
-    await OpenExternalURL(url);
+    await handleExternalURL(url);
   }
 
   // The PR's state as the forge normalizes it (open, merged, closed,

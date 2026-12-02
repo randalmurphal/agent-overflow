@@ -13,7 +13,7 @@ import (
 // waits for its response; the connection owns correlation, the timeout and
 // dropping a response that arrives after the wait ended.
 func (s *Session) sendRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	wait, err := s.startRequest(method, params)
+	wait, err := s.startRequest(ctx, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -22,8 +22,8 @@ func (s *Session) sendRequest(ctx context.Context, method string, params any) (j
 
 // startRequest separates ordered pipe writes from response waits. The caller
 // must invoke the returned function exactly once to settle the pending request.
-func (s *Session) startRequest(method string, params any) (func(context.Context) (json.RawMessage, error), error) {
-	return s.conn.startRequestWithTimeout(method, params, s.requestTimeoutOverride)
+func (s *Session) startRequest(ctx context.Context, method string, params any) (func(context.Context) (json.RawMessage, error), error) {
+	return s.conn.startRequestWithTimeout(ctx, method, params, s.requestTimeoutOverride)
 }
 
 // RPCError is a JSON-RPC error response from the Codex app-server, kept
@@ -95,6 +95,16 @@ func IsThreadNotFound(err error) bool {
 	message := strings.TrimSpace(rpcErr.Message)
 	return strings.HasPrefix(message, "no rollout found for thread id ") ||
 		strings.HasPrefix(message, "thread not found:") || message == "thread not found"
+}
+
+// isThreadNotLoaded reports the app-server's refusal of a request that
+// names a thread it does not hold in memory (`load_thread` in
+// codex-rs/app-server/src/request_processors/thread_processor.rs). The code
+// is every invalid request's, so the message decides.
+func isThreadNotLoaded(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32600 &&
+		strings.HasPrefix(strings.TrimSpace(rpcErr.Message), "thread not found:")
 }
 
 // Thread writer-ownership refusals.
@@ -257,6 +267,52 @@ func IsNoActiveTurnRace(err error) bool {
 		isSteerTurnPreconditionMessage(message)
 }
 
+// RequestWaitCanceledError reports that the full JSON-RPC request frame was
+// written to Codex, and caller ctx cancellation ended the wait before the
+// JSON-RPC ACK arrived. Like RequestTimeoutError, Codex may have accepted and
+// started the work, so callers must treat delivery as ambiguous rather than
+// definitively failed.
+type RequestWaitCanceledError struct {
+	Method string
+	Err    error
+}
+
+func (e *RequestWaitCanceledError) Error() string {
+	if e == nil {
+		return "codex: request wait canceled"
+	}
+	return fmt.Sprintf("codex: %s: %v", e.Method, e.Err)
+}
+
+func (e *RequestWaitCanceledError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// IsRequestWaitCanceled reports whether err wraps a post-write context
+// cancellation for the given method (or any method when method == "").
+func IsRequestWaitCanceled(err error, method string) bool {
+	var canceledErr *RequestWaitCanceledError
+	if !errors.As(err, &canceledErr) {
+		return false
+	}
+	return method == "" || canceledErr.Method == method
+}
+
+// IsAmbiguousSteer reports whether err means a `turn/steer` frame reached
+// Codex and either timed out or had its ACK wait cancelled before confirmation.
+func IsAmbiguousSteer(err error) bool {
+	return IsAmbiguousSteerTimeout(err) || IsRequestWaitCanceled(err, "turn/steer")
+}
+
+// IsAmbiguousTurnStart reports whether err means a `turn/start` frame reached
+// Codex and either timed out or had its ACK wait cancelled before confirmation.
+func IsAmbiguousTurnStart(err error) bool {
+	return IsAmbiguousTurnStartTimeout(err) || IsRequestWaitCanceled(err, "turn/start")
+}
+
 // IsAmbiguousSteerTimeout reports whether err is the ambiguous
 // `turn/steer` JSON-RPC timeout where the App cannot decide between
 // "Codex never accepted the steer" and "Codex accepted but the
@@ -295,6 +351,10 @@ func (s *Session) writeErrorResponse(id int64, code int, message string) error {
 // elicitation, 2680 for permissions).
 func (s *Session) writeErrorResponseWithData(id int64, code int, message string, data any) error {
 	return s.conn.writeErrorResponseWithData(id, code, message, data)
+}
+
+func (s *Session) writeErrorResponseWithDataCtx(ctx context.Context, id int64, code int, message string, data any) error {
+	return s.conn.writeErrorResponseWithDataCtx(ctx, id, code, message, data)
 }
 
 // codexTurnTransitionReason is the magic string Codex's app-server

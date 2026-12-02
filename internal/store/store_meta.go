@@ -90,15 +90,15 @@ func remintStoreIdentityTx(exec sqlExecutor, backendID, label string) error {
 	return nil
 }
 
-// backendIDForRestore reads this store's own backend id ahead of a
+// backendIDForRestoreQ reads this store's own backend id ahead of a
 // whole-database replace. A store opened through New always has the row
 // (ensureStoreIdentity runs at open), so the missing-row branch covers
 // only hand-surgery cases; it mints a fresh id rather than failing,
 // which is the same "a missing row IS discontinuity" posture the rest of
 // this file takes — and still never adopts the snapshot's.
-func (s *Store) backendIDForRestore() (string, error) {
+func backendIDForRestoreQ(q sqlQueryer) (string, error) {
 	var backendID string
-	err := s.db.QueryRow(`SELECT backend_id FROM store_meta WHERE id = 1`).Scan(&backendID)
+	err := q.QueryRow(`SELECT backend_id FROM store_meta WHERE id = 1`).Scan(&backendID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.NewString(), nil
 	}

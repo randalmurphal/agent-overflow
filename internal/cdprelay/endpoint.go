@@ -96,7 +96,7 @@ func New(config Config) (*Endpoint, error) {
 	if logf == nil {
 		logf = log.Printf
 	}
-	listener, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	listener, err := loopback.ListenEphemeral()
 	if err != nil {
 		return nil, fmt.Errorf("cdprelay: listen on loopback: %w", err)
 	}

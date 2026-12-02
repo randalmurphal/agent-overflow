@@ -105,3 +105,44 @@ func TestMarkPromotedAtInterruptClearsPendingFlush(t *testing.T) {
 		t.Fatalf("promoted meta = %q, want the promotion marker beside the existing keys", promoted)
 	}
 }
+
+func TestSetConfirmedUnrunMarksAndClears(t *testing.T) {
+	marked, err := SetConfirmedUnrun(`{"sendId":"send-1"}`, true)
+	if err != nil {
+		t.Fatalf("mark confirmedUnrun: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(marked), &m); err != nil {
+		t.Fatalf("marked meta is not valid JSON: %v", err)
+	}
+	if m["confirmedUnrun"] != true || m["sendId"] != "send-1" {
+		t.Fatalf("marked meta = %q, want confirmedUnrun beside existing keys", marked)
+	}
+
+	cleared, err := SetConfirmedUnrun(marked, false)
+	if err != nil {
+		t.Fatalf("clear confirmedUnrun: %v", err)
+	}
+	m = nil
+	if err := json.Unmarshal([]byte(cleared), &m); err != nil {
+		t.Fatalf("cleared meta is not valid JSON: %v", err)
+	}
+	if _, present := m["confirmedUnrun"]; present {
+		t.Fatalf("cleared meta = %q, want confirmedUnrun removed", cleared)
+	}
+	if m["sendId"] != "send-1" {
+		t.Fatalf("cleared meta = %q, want unrelated keys preserved", cleared)
+	}
+
+	emptyMarked, err := SetConfirmedUnrun("", true)
+	if err != nil {
+		t.Fatalf("mark empty: %v", err)
+	}
+	emptyCleared, err := SetConfirmedUnrun(emptyMarked, false)
+	if err != nil {
+		t.Fatalf("clear empty: %v", err)
+	}
+	if emptyCleared != "" {
+		t.Fatalf("cleared empty meta = %q, want empty string", emptyCleared)
+	}
+}

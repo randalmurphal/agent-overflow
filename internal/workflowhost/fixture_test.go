@@ -40,6 +40,8 @@ import (
 type fakeHost struct {
 	startSession           func(context.Context, string) error
 	startSessionTakingLock func(context.Context, string) error
+	runWithThreadLock      func(context.Context, string, func() error) error
+	restartSessionLocked   func(context.Context, string) error
 	// proveSession is EnsureProvenSession's proof of the session it found
 	// or started; nil proves every session.
 	proveSession   func(ctx context.Context, threadID string, started bool) error
@@ -65,6 +67,29 @@ type fakeHost struct {
 	observerMu     sync.Mutex
 	observers      map[string]map[int]func(string, provider.ProviderEvent)
 	nextObserverID int
+}
+
+func (h *fakeHost) RunWithThreadLock(ctx context.Context, threadID string, fn func() error) error {
+	if h.runWithThreadLock != nil {
+		return h.runWithThreadLock(ctx, threadID, fn)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+func (h *fakeHost) RestartSessionLocked(ctx context.Context, threadID string) error {
+	if h.restartSessionLocked != nil {
+		return h.restartSessionLocked(ctx, threadID)
+	}
+	if err := h.StopSession(threadID); err != nil {
+		return err
+	}
+	if h.startSessionTakingLock != nil {
+		return h.startSessionTakingLock(ctx, threadID)
+	}
+	return h.StartSession(ctx, threadID)
 }
 
 func (h *fakeHost) StartSession(ctx context.Context, threadID string) error {

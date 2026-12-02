@@ -214,7 +214,7 @@ func newScanner(procRoot string, now func() time.Time) *Scanner {
 // person said so and a row that vanished would read as the setting having
 // been lost.
 func (s *Scanner) Scan(ctx context.Context, owners []Owner, allowed []int) ([]DevServer, error) {
-	listeners, parents, err := enumerateListeners(s.procRoot)
+	listeners, parents, err := enumerateListeners(ctx, s.procRoot)
 	if err != nil {
 		return nil, err
 	}

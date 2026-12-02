@@ -34,7 +34,14 @@ type Config struct {
 	// plugin settings from them, so a session writing one cannot add to
 	// what later sessions load (docs/specs/memory.md, "Writable folders").
 	// Stamped at spawn like AdditionalDirs.
-	AccessDirs  []string
+	AccessDirs []string
+	// ReadFiles are exact absolute file paths outside the workspace that the
+	// session may Read without prompting, granted via `permissions.allow`
+	// `Read(//<path>)` rules in the inline `--settings`. Used for legacy flat
+	// inherited attachments stored directly under an ancestor thread directory
+	// so the fork gains access to that file alone and never its siblings.
+	// Omitted when `Read` is disallowed. Stamped at spawn like AdditionalDirs.
+	ReadFiles   []string
 	Resume      string // session ID to resume, empty for new
 	ResumeAt    string // transcript UUID to resume at inside Resume
 	ForkSession bool
@@ -452,20 +459,61 @@ func RemoveSystemPromptFile(path string) {
 	}
 }
 
+// WriteMCPConfigFile materializes mcpServers as a 0600 JSON file in dir for
+// `--mcp-config <path>`, returning "" when no servers are configured. A
+// non-empty server map with no dir is an error.
+//
+// MCP server entries carry per-session loopback endpoints and capability
+// tokens (such as `/mcp/<uuid>` or auth headers) that must not be exposed
+// in argv / `/proc/<pid>/cmdline`. Claude Code's `--mcp-config` accepts a
+// file path in both headless and interactive TUI modes.
+//
+// The caller owns removal: Close / teardown for a live session, and
+// RemoveMCPConfigFile on every failed-spawn path.
+func WriteMCPConfigFile(dir string, mcpServers map[string]any) (string, error) {
+	mcpJSON, ok := MCPConfigJSON(mcpServers)
+	if !ok {
+		return "", nil
+	}
+	if dir == "" {
+		return "", errors.New("create mcp config file: no session file directory configured")
+	}
+	f, err := os.CreateTemp(dir, "ao-claude-mcp-config-*.json")
+	if err != nil {
+		return "", fmt.Errorf("create mcp config file: %w", err)
+	}
+	path := f.Name()
+	_, writeErr := f.WriteString(mcpJSON)
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		RemoveMCPConfigFile(path)
+		return "", fmt.Errorf("write mcp config file %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// RemoveMCPConfigFile drops the MCP config file a session spawned with.
+func RemoveMCPConfigFile(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		log.Printf("claude: remove mcp config file %s: %v", path, err)
+	}
+}
+
 // sessionCommandLine is the session's command line: its `--settings` block
-// with cfg.Retention's period, then sessionArgs. systemPromptPath and
-// appendSystemPromptPath are the files WriteSystemPromptFile produced for
-// cfg.SystemPrompt and cfg.AppendSystemPrompt (empty when the session
-// carries neither) — a prompt reaches the CLI by path, never as an argv
-// value.
-func sessionCommandLine(cfg Config, systemPromptPath, appendSystemPromptPath string) (CommandLine, error) {
+// with cfg.Retention's period, then sessionArgs. systemPromptPath,
+// appendSystemPromptPath, and mcpConfigPath are the 0600 files materialized
+// before spawn so prompts and MCP capability tokens never travel in argv.
+func sessionCommandLine(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfigPath string) (CommandLine, error) {
 	settings, _ := inlineSettingsForCLI(cfg)
-	return NewCommandLine(cfg.Retention, settings, sessionArgs(cfg, systemPromptPath, appendSystemPromptPath)...)
+	return NewCommandLine(cfg.Retention, settings, sessionArgs(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath)...)
 }
 
 // sessionArgs constructs the session's CLI flags from Config, apart from
 // the `--settings` block sessionCommandLine adds.
-func sessionArgs(cfg Config, systemPromptPath, appendSystemPromptPath string) []string {
+func sessionArgs(cfg Config, systemPromptPath, appendSystemPromptPath, mcpConfigPath string) []string {
 	args := []string{
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
@@ -558,8 +606,10 @@ func sessionArgs(cfg Config, systemPromptPath, appendSystemPromptPath string) []
 	if cfg.ReasoningEffort != "" {
 		args = append(args, "--effort", cfg.ReasoningEffort)
 	}
-	if mcpJSON, ok := mcpConfigForCLI(cfg); ok {
-		args = append(args, "--mcp-config", mcpJSON)
+	// MCP server configs (and their loopback capability tokens) never reach
+	// argv — see WriteMCPConfigFile.
+	if mcpConfigPath != "" {
+		args = append(args, "--mcp-config", mcpConfigPath)
 	}
 	// One `--add-dir <dir>` per entry. The CLI declares the option variadic
 	// (`--add-dir <directories...>` in main.tsx), and commander CONCATENATES

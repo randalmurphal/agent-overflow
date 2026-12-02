@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -102,9 +103,14 @@ type backgroundTerminalTerminateResponse struct {
 // TerminateBackgroundTerminal kills ONE running background PTY by its
 // app-server process id and reports whether a process was actually
 // terminated. `false, nil` means the RPC succeeded but matched nothing —
-// the shell had already exited, or the id belongs to another thread.
-// That is a state answer, not a failure; callers refresh their list
-// rather than surfacing an error.
+// the thread holds no such process, or Codex could not confirm the kill
+// (`terminate_process` in codex-rs unified_exec/process_manager.rs). It does
+// not say the command ended.
+//
+// agentThreadID names the thread whose process table holds the PTY: an
+// agent thread this session owns, or "" for the root's
+// (backgroundTerminalThread). An agent thread Codex no longer holds is
+// ErrAgentThreadClosed: unlike `false`, it says the thread's commands ended.
 //
 // Wire contract (`thread/backgroundTerminals/terminate`, params
 // `{threadId, processId}` → `{terminated: bool}`) is upstream-typed at
@@ -120,26 +126,32 @@ type backgroundTerminalTerminateResponse struct {
 // to has it.
 // provider.TestMinimumCodexCLIVersionCoversBackgroundTerminalTerminate
 // fails if that floor is ever lowered past this method.
-func (s *Session) TerminateBackgroundTerminal(ctx context.Context, processID string) (bool, error) {
+func (s *Session) TerminateBackgroundTerminal(ctx context.Context, agentThreadID, processID string) (bool, error) {
 	processID = strings.TrimSpace(processID)
 	if processID == "" {
 		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate: process id required")
+	}
+	if err := s.requireOwnedAgentThread("thread/backgroundTerminals/terminate", agentThreadID); err != nil {
+		return false, err
 	}
 	// Test-only seam, same shape as cleanBackgroundTerminalsFn. It stands in
 	// for the session/wire half only — argument validation above still runs,
 	// so a test session cannot accept a process id the real one refuses.
 	// Production NewSession never sets it.
 	if s.terminateBackgroundTerminalFn != nil {
-		return s.terminateBackgroundTerminalFn(ctx, processID)
+		return s.terminateBackgroundTerminalFn(ctx, agentThreadID, processID)
 	}
-	rootThreadID := s.rootThreadID()
-	if rootThreadID == "" {
+	threadID := s.backgroundTerminalThread(agentThreadID)
+	if threadID == "" {
 		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate: session has no thread id")
 	}
 	raw, err := s.sendRequest(ctx, "thread/backgroundTerminals/terminate", map[string]any{
-		"threadId":  rootThreadID,
+		"threadId":  threadID,
 		"processId": processID,
 	})
+	if agentThreadID != "" && isThreadNotLoaded(err) {
+		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate %s: %w", processID, ErrAgentThreadClosed)
+	}
 	if err != nil {
 		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate %s: %w", processID, err)
 	}
@@ -156,10 +168,11 @@ func (s *Session) TerminateBackgroundTerminal(ctx context.Context, processID str
 }
 
 // CleanBackgroundTerminals asks the Codex app-server to terminate every
-// running unified-exec background PTY for this session's thread. It is the
-// thread-wide sibling of TerminateBackgroundTerminal — the right call for
-// "stop everything" (thread delete, tray-level stop-all), not for a
-// per-row stop.
+// running unified-exec background PTY one thread of this session holds:
+// agentThreadID's, or the root's for "". It is the thread-wide sibling of
+// TerminateBackgroundTerminal, for a caller that ends everything the
+// thread runs (a revert, a thread delete, a session close). An agent
+// thread Codex no longer holds has nothing to clean and is not an error.
 //
 // Wire contract is owned by the Codex source of truth:
 // https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
@@ -171,14 +184,17 @@ func (s *Session) TerminateBackgroundTerminal(ctx context.Context, processID str
 // Safe to call from any goroutine: sendRequest handles correlation under
 // the session's internal locks. Returns ctx.Err() on cancellation, or a
 // wrapped error on RPC failure.
-func (s *Session) CleanBackgroundTerminals(ctx context.Context) error {
+func (s *Session) CleanBackgroundTerminals(ctx context.Context, agentThreadID string) error {
+	if err := s.requireOwnedAgentThread("thread/backgroundTerminals/clean", agentThreadID); err != nil {
+		return err
+	}
 	// Tests install a cleanBackgroundTerminalsFn override so the binding
 	// layer can verify its session-lookup / provider-mismatch plumbing
 	// without spinning up a real app-server. Production NewSession never
 	// sets it; the wire path below is the only branch that runs in
 	// production.
 	if s.cleanBackgroundTerminalsFn != nil {
-		return s.cleanBackgroundTerminalsFn(ctx)
+		return s.cleanBackgroundTerminalsFn(ctx, agentThreadID)
 	}
 	// NewSession validates the root thread id during the start/resume
 	// handshake and Close's the session on failure, so a live Session always
@@ -186,14 +202,50 @@ func (s *Session) CleanBackgroundTerminals(ctx context.Context) error {
 	// caller that constructs a partial Session for testing still gets a
 	// specific error rather than the app-server rejecting an empty threadId
 	// with a less actionable message.
-	rootThreadID := s.rootThreadID()
-	if rootThreadID == "" {
+	threadID := s.backgroundTerminalThread(agentThreadID)
+	if threadID == "" {
 		return fmt.Errorf("codex: thread/backgroundTerminals/clean: session has no thread id")
 	}
 	if _, err := s.sendRequest(ctx, "thread/backgroundTerminals/clean", map[string]any{
-		"threadId": rootThreadID,
+		"threadId": threadID,
 	}); err != nil {
+		if agentThreadID != "" && isThreadNotLoaded(err) {
+			// Codex closed the agent's thread, and a thread's shutdown
+			// terminates what it ran: nothing is left to clean.
+			return nil
+		}
 		return fmt.Errorf("codex: thread/backgroundTerminals/clean: %w", err)
 	}
 	return nil
+}
+
+// ErrAgentThreadClosed reports a request that named an agent thread Codex no
+// longer holds. A thread's shutdown terminates every process it ran.
+var ErrAgentThreadClosed = errors.New("codex closed the agent's thread")
+
+// requireOwnedAgentThread refuses a background-terminal request that names
+// a thread this session did not spawn. The empty id names the root.
+func (s *Session) requireOwnedAgentThread(method, agentThreadID string) error {
+	if agentThreadID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	owned := s.collab.childParentByThread[agentThreadID] != ""
+	s.mu.Unlock()
+	if !owned {
+		return fmt.Errorf("codex: %s: thread %q is not an agent of this session", method, agentThreadID)
+	}
+	return nil
+}
+
+// backgroundTerminalThread is the Codex thread a background-terminal
+// request names. Each Codex thread numbers its own processes (one
+// UnifiedExecProcessManager per session, ids drawn from the same range), so
+// an agent's command is reached only through the agent's thread: the root's
+// table does not hold it, and may hold another process under the same id.
+func (s *Session) backgroundTerminalThread(agentThreadID string) string {
+	if agentThreadID != "" {
+		return agentThreadID
+	}
+	return s.rootThreadID()
 }

@@ -50,6 +50,13 @@ func (s *Service) LockMutations(threadID string) func() {
 	return s.mutations.Lock(threadID)
 }
 
+// LockMutationsCtx is LockMutations bounded by ctx so shutdown can wake a
+// background flush or restore worker parked on a contended mutation lock
+// before SQLite closes.
+func (s *Service) LockMutationsCtx(ctx context.Context, threadID string) (func(), error) {
+	return s.mutations.LockCtx(ctx, threadID)
+}
+
 // CheckCleanup permits local cache cleanup after the destination has confirmed
 // a move, and the delete of a holder: the history a deleted thread's pointer
 // forks read, which nothing runs in and every other operation refuses

@@ -8,11 +8,9 @@
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import ReviewCIChips from '../review/ReviewCIChips.svelte';
   import ReviewCILogView from '../review/ReviewCILogView.svelte';
-  import { OpenExternalURL } from '../../stores/bindings';
   import type { CISubjectState } from '../../stores/ciSubject.svelte';
-  import { addErrorToast } from '../../stores/toast.svelte';
   import { ciStatusTextClass } from '../../utils/ciStatus';
-  import { errString } from '../../utils/errors';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { pullNumberLabel } from './pullRowView';
   import type { PipelineRowView } from './pipelineRowView';
 
@@ -37,11 +35,7 @@
 
   async function openOnForge(): Promise<void> {
     if (!url) return;
-    try {
-      await OpenExternalURL(url);
-    } catch (err) {
-      addErrorToast(`Could not open the pipeline: ${errString(err)}`, err);
-    }
+    await handleExternalURL(url);
   }
 </script>
 

@@ -177,10 +177,23 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     });
     await harness.rpc('UpdateSettings', { assistantsEnabled: true });
     const assistant = async (name: string, allProjects = false): Promise<string> => {
-      const created = await harness.rpc<{ id: string }>('CreateAssistant', { name, projectIds: allProjects ? [] : [projectId], allProjects });
-      await awaitTurnCompleted(harness, created.id, TURN_TIMEOUT_MS);
-      threadIds.push(created.id);
-      return created.id;
+      // Enabling assistants converges asynchronously (convergeAssistants clears
+      // the store pause after UpdateSettings returns), so the first CreateAssistant
+      // immediately after the toggle can briefly observe the pre-convergence pause.
+      let created: { id: string } | undefined;
+      await expect.poll(async () => {
+        try {
+          created = await harness.rpc<{ id: string }>('CreateAssistant', { name, projectIds: allProjects ? [] : [projectId], allProjects });
+          return true;
+        } catch (err) {
+          if (!String(err).includes('Assistants are turned off')) throw err;
+          return false;
+        }
+      }, { timeout: 10_000, intervals: [25, 50, 100] }).toBe(true);
+      const id = created!.id;
+      await awaitTurnCompleted(harness, id, TURN_TIMEOUT_MS);
+      threadIds.push(id);
+      return id;
     };
     await assistant(`Top-up v${version} ${nonce}: every project`, true);
     const moved = await assistant(`Top-up v${version} ${nonce}: moved on`);

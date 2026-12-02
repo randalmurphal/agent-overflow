@@ -41,10 +41,11 @@ func (a *App) hasRunningBackgroundTasks(threadID string) (bool, error) {
 // cleanRunningBackgroundTasksBeforeProviderRevert terminates
 // provider-owned background work that a session stop alone would not
 // reach cleanly. Only Codex needs it: background terminals belong to
-// the app-server and the protocol exposes only the thread-wide clean
-// RPC, which requires the session to still be LIVE — so this must run
-// before the rollback stops it. Claude background tasks die with
-// stopSession's process-group close; no pre-stop step exists for them.
+// the app-server, and cleaning each Codex thread that runs one
+// (cleanCodexBackgroundTerminals) requires the session to still be LIVE,
+// so this must run before the rollback stops it. Claude background tasks
+// die with stopSession's process-group close; no pre-stop step exists for
+// them.
 func (a *App) cleanRunningBackgroundTasksBeforeProviderRevert(thread store.Thread, errorPrefix string) error {
 	caps := provider.CapabilitiesForProvider(thread.Provider)
 	if caps.BackgroundTerminalCleaner != provider.CodexBackgroundTerminalCleaner {

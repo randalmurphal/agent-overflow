@@ -5,7 +5,7 @@
 # runtime.MemStats the /debug/pprof/heap?debug=1 header carries, the
 # backend's WSL process RSS, and the Windows launcher's private bytes.
 # The backend runs IN WSL (`make dev-wsl`): the WSL process owning the
-# [::1]:6363 listener is the backend, and its VmRSS is what catches memory
+# [::1]:6363 (or IPv4 fallback 127.0.0.1:6363) listener is the backend, and its VmRSS is what catches memory
 # outside the Go heap (tree-sitter's cgo allocations are invisible to
 # pprof). The Windows launcher is the thin WebView2 host that started that
 # backend through wsl.exe, found as the parent of the outermost wsl.exe
@@ -21,7 +21,6 @@
 # agent session): see .claude/skills/perf-investigation/SKILL.md step 2.
 set -u
 
-PPROF="http://[::1]:6363/debug/pprof"
 EVERY=120
 FOR=28800
 OUT="/tmp/ao-gopprof"
@@ -39,8 +38,26 @@ done
 mkdir -p "$OUT/snapshots"
 ticks=$(( FOR / EVERY ))
 
+pprof_base() {
+  local listeners
+  listeners=$(ss -tlnp 2>/dev/null || true)
+  if printf '%s\n' "$listeners" | grep -q '\[::1\]:6363 '; then
+    printf '%s\n' "http://[::1]:6363/debug/pprof"
+  elif printf '%s\n' "$listeners" | grep -q '127\.0\.0\.1:6363 '; then
+    printf '%s\n' "http://127.0.0.1:6363/debug/pprof"
+  else
+    printf '%s\n' "http://[::1]:6363/debug/pprof"
+  fi
+}
+
 backend_pid() {
-  ss -tlnp 2>/dev/null | awk '/\[::1\]:6363 /{match($0, /pid=[0-9]+/); if (RSTART) print substr($0, RSTART+4, RLENGTH-4)}' | head -1
+  local listeners pid
+  listeners=$(ss -tlnp 2>/dev/null || true)
+  pid=$(printf '%s\n' "$listeners" | awk '/\[::1\]:6363 /{match($0, /pid=[0-9]+/); if (RSTART) print substr($0, RSTART+4, RLENGTH-4)}' | head -1)
+  if [ -z "$pid" ]; then
+    pid=$(printf '%s\n' "$listeners" | awk '/127\.0\.0\.1:6363 /{match($0, /pid=[0-9]+/); if (RSTART) print substr($0, RSTART+4, RLENGTH-4)}' | head -1)
+  fi
+  printf '%s\n' "$pid"
 }
 
 backend_rss_mb() {
@@ -66,6 +83,7 @@ foreach (\$p in \$w) { \$parent = Get-Process -Id \$p.ParentProcessId -ErrorActi
 
 for (( i=0; i<ticks; i++ )); do
   t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  PPROF=$(pprof_base)
   goroutines=$(curl -s --max-time 10 "$PPROF/goroutine?debug=1" | head -1 | grep -o '[0-9]*$')
   stats=$(curl -s --max-time 10 "$PPROF/heap?debug=1" | awk '
     /^# HeapAlloc =/   {a=$4} /^# HeapInuse =/ {hi=$4}

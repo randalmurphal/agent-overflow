@@ -6,10 +6,13 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/localcontrol"
+	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/store"
 )
 
@@ -32,6 +35,15 @@ func newLocalListenerTestApp(t *testing.T) (*App, string) {
 // it mints still names the main bind, so a desktop window's origin is stable.
 func TestLocalClientsUseTheIPv6LoopbackListener(t *testing.T) {
 	t.Parallel()
+	probe, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	if loopback.IsIPv6Unavailable(err) {
+		t.Skipf("IPv6 loopback unavailable on this host: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = probe.Close()
+
 	app, mainAddr := newLocalListenerTestApp(t)
 	app.startLocalListener()
 	local := app.localListenerAddr()
@@ -67,12 +79,19 @@ func TestLocalClientsUseTheIPv6LoopbackListener(t *testing.T) {
 func TestLocalClientsReturnToTheMainBindWhenTheListenerFails(t *testing.T) {
 	t.Parallel()
 	app, mainAddr := newLocalListenerTestApp(t)
-	app.startLocalListener()
+	// Inject a loopback listener that works on IPv4-only hosts too so this
+	// test exercises accept-loop failure independently of host IPv6 support.
+	app.startLocalListenerWith(func(_, _ string) (net.Listener, error) {
+		return net.Listen("tcp4", loopback.EphemeralIPv4)
+	})
 	app.publishLocalControl()
 	s := &app.localListener
 	s.mu.Lock()
 	ln := s.ln
 	s.mu.Unlock()
+	if ln == nil {
+		t.Fatal("expected injected local listener to be active")
+	}
 
 	app.localListenerFailed(ln, errors.New("accept loop ended"))
 
@@ -97,5 +116,54 @@ func TestLocalClientsReturnToTheMainBindWhenTheListenerFails(t *testing.T) {
 	}
 	if endpoint.Address != mainAddr {
 		t.Fatalf("control.json address = %q, want the main bind %q", endpoint.Address, mainAddr)
+	}
+}
+
+func TestLocalListenerSkipsQuietlyWhenIPv6Unavailable(t *testing.T) {
+	t.Parallel()
+	app, mainAddr := newLocalListenerTestApp(t)
+	progress := newRecordingBootProgress("")
+	app.bootProgress = progress
+
+	app.startLocalListenerWith(func(network, address string) (net.Listener, error) {
+		return nil, &net.OpError{
+			Op:  "listen",
+			Net: network,
+			Err: &os.SyscallError{Syscall: "socket", Err: syscall.EAFNOSUPPORT},
+		}
+	})
+
+	if failures := progress.failures(); len(failures) != 0 {
+		t.Fatalf("bootPhaseFailed called for IPv6 unavailable: %v", failures)
+	}
+	if local := app.localListenerAddr(); local != "" {
+		t.Fatalf("localListenerAddr = %q, want empty", local)
+	}
+	app.publishLocalControl()
+	endpoint, err := localcontrol.Read(app.configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Address != mainAddr {
+		t.Fatalf("control.json address = %q, want the main bind %q", endpoint.Address, mainAddr)
+	}
+}
+
+func TestLocalListenerReportsUnexpectedBindFailure(t *testing.T) {
+	t.Parallel()
+	app, _ := newLocalListenerTestApp(t)
+	progress := newRecordingBootProgress("")
+	app.bootProgress = progress
+
+	app.startLocalListenerWith(func(network, address string) (net.Listener, error) {
+		return nil, &net.OpError{
+			Op:  "listen",
+			Net: network,
+			Err: &os.SyscallError{Syscall: "bind", Err: syscall.EACCES},
+		}
+	})
+
+	if failures := progress.failures(); len(failures) != 1 {
+		t.Fatalf("bootPhaseFailed count = %d, want 1", len(failures))
 	}
 }

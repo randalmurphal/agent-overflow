@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/untrustedtext"
 )
 
 // The legacy reader: the agent thread messages main wrote, which carry no
@@ -151,7 +152,9 @@ func readLegacyFooter(text string, rule int) (footer threadtools.Footer, end int
 		}
 	}
 	// main's footer, rendered again from what was read, is the text read.
-	if strings.Join(lines[:read], "\n") != strings.TrimPrefix(mainFooter(footer), "---\n") {
+	gotLines := strings.Join(lines[:read], "\n")
+	if gotLines != strings.TrimPrefix(mainFooter(footer), "---\n") &&
+		gotLines != strings.TrimPrefix(legacyMainFooter(footer), "---\n") {
 		return footer, 0, false
 	}
 	end = rule + len("---\n")
@@ -161,17 +164,46 @@ func readLegacyFooter(text string, rule int) (footer threadtools.Footer, end int
 	return footer, end - 1, true
 }
 
-// mainFooter renders a footer as main's Footer.String did: this build's
-// with neither a standing-agent nor a routing line, and the quoted user
-// message as written.
+// mainFooter renders a footer with this build's untrustedtext quoting,
+// without standing-agent or routing lines.
 func mainFooter(footer threadtools.Footer) string {
 	quote := footer.UserMessage
 	footer.UserMessage, footer.Agent, footer.RoutesPrompts = "", nil, false
 	rendered := footer.String()
 	if quote != "" {
-		rendered += "\n" + legacyUserQuote + strconv.Quote(quote)
+		rendered += "\n" + legacyUserQuote + untrustedtext.Quote(quote, 0)
 	}
 	return rendered
+}
+
+// legacyMainFooter renders a footer in the pre-untrustedtext shape written by
+// earlier builds (strconv.Quote titles/quotes and unquoted computer names).
+func legacyMainFooter(footer threadtools.Footer) string {
+	on := ""
+	if footer.Computer != "" {
+		on = ", on " + footer.Computer
+	}
+	lines := []string{
+		"---",
+		threadtools.FooterMarker + strconv.Quote(footer.Title) + " (" + footer.ThreadID + on + ").",
+	}
+	if footer.AnswerRequested {
+		body := legacyWaiting + footer.Token + ", once. The sender sees only your reply text, so make it self-contained."
+		if footer.SenderReachable {
+			body += " To read the sender's thread, use thread_show with its id."
+		}
+		lines = append(lines, body)
+	} else {
+		body := legacyNotWaiting + footer.Token + ", once: the reply reaches it as a message, and it sees only your reply text."
+		if footer.SenderReachable {
+			body += " To read the sender's thread, use thread_show with its id."
+		}
+		lines = append(lines, body)
+	}
+	if footer.UserMessage != "" {
+		lines = append(lines, legacyUserQuote+strconv.Quote(footer.UserMessage))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // legacySender is the attribution of a later request of main's joined row:
@@ -228,6 +260,9 @@ func splitLegacyInner(inner string) (threadID, computer, age string) {
 		inner, age = before, strings.TrimSuffix(after, " ago")
 	}
 	threadID, computer, _ = strings.Cut(inner, ", on ")
+	if unquoted, err := strconv.Unquote(computer); err == nil {
+		computer = unquoted
+	}
 	return threadID, computer, age
 }
 

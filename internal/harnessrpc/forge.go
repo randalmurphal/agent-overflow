@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -169,9 +168,9 @@ func StartForgeAPI(h *Harness) (*ForgeAPIServer, ForgeAPIEndpoint, error) {
 	if h == nil {
 		return nil, ForgeAPIEndpoint{}, fmt.Errorf("harness receiver unavailable")
 	}
-	ln, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	ln, err := loopback.ListenEphemeral()
 	if err != nil {
-		return nil, ForgeAPIEndpoint{}, fmt.Errorf("forge API: listen on %s: %w", loopback.EphemeralIPv6, err)
+		return nil, ForgeAPIEndpoint{}, fmt.Errorf("forge API: listen on loopback: %w", err)
 	}
 	server := &http.Server{Handler: h.forge, ReadHeaderTimeout: 10 * time.Second}
 	go func() {

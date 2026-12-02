@@ -64,7 +64,7 @@ done
 	}
 	defer s.Close()
 
-	if err := s.CleanBackgroundTerminals(context.Background()); err != nil {
+	if err := s.CleanBackgroundTerminals(context.Background(), ""); err != nil {
 		t.Fatalf("CleanBackgroundTerminals: %v", err)
 	}
 
@@ -108,7 +108,7 @@ func TestSession_CleanBackgroundTerminals_ErrorResponse(t *testing.T) {
 
 	cleanDone := make(chan error, 1)
 	go func() {
-		cleanDone <- s.CleanBackgroundTerminals(context.Background())
+		cleanDone <- s.CleanBackgroundTerminals(context.Background(), "")
 	}()
 
 	fx.respondError(fx.claimRequest(), -32603, "thread not found")
@@ -139,9 +139,8 @@ func TestSession_CleanBackgroundTerminals_ContextCanceled(t *testing.T) {
 	cancel() // cancel BEFORE the call so sendRequest sees ctx.Done immediately
 
 	start := time.Now()
-	err := s.CleanBackgroundTerminals(ctx)
+	err := s.CleanBackgroundTerminals(ctx, "")
 	elapsed := time.Since(start)
-	fx.claimRequest()
 
 	if err == nil {
 		t.Fatal("CleanBackgroundTerminals: expected context-canceled error, got nil")
@@ -174,7 +173,7 @@ func TestSession_CleanBackgroundTerminals_MidWaitCancel(t *testing.T) {
 
 	cleanDone := make(chan error, 1)
 	go func() {
-		cleanDone <- s.CleanBackgroundTerminals(ctx)
+		cleanDone <- s.CleanBackgroundTerminals(ctx, "")
 	}()
 
 	// Wait until sendRequest has parked on a pending-channel — proves

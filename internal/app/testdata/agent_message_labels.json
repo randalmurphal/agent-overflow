@@ -127,8 +127,8 @@
   },
   {
     "name": "a move",
-    "text": "\"Worker\" (t-worker) [token tok-1]: The thread was moved to Desk before it answered.",
-    "meta": "{\"sendId\":\"thread-wake:tok-1\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":83,\"outcome\":\"interrupted\",\"tokens\":[\"tok-1\"],\"stoppedBy\":\"a move to Desk\"}}}",
+    "text": "\"Worker\" (t-worker) [token tok-1]: The thread was moved to \"Desk\" before it answered.",
+    "meta": "{\"sendId\":\"thread-wake:tok-1\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":85,\"outcome\":\"interrupted\",\"tokens\":[\"tok-1\"],\"stoppedBy\":\"a move to Desk\"}}}",
     "label": "Worker"
   },
   {
@@ -157,32 +157,32 @@
   },
   {
     "name": "a digest of the same reply",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\nSame answer.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":212,\"start\":200}],\"bytes\":212,\"form\":\"answer\",\"headline\":\"Same answer.\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\nSame answer.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":214,\"start\":202}],\"bytes\":214,\"form\":\"answer\",\"headline\":\"Same answer.\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Same answer."
   },
   {
     "name": "a digest with no text",
-    "text": "2 threads did not answer within a day.\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":207,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"expired\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads did not answer within a day.\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":209,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"expired\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Worker, Lexer"
   },
   {
     "name": "a digest whose shared reply is a Markdown list",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\n- No findings.\n- Nothing else.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":230,\"start\":200}],\"bytes\":230,\"form\":\"answer\",\"headline\":\"- No findings.\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\n- No findings.\n- Nothing else.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":232,\"start\":202}],\"bytes\":232,\"form\":\"answer\",\"headline\":\"- No findings.\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: - No findings."
   },
   {
     "name": "a digest of sessions that ended during the turn",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\nThe thread's session ended during the turn that read the request. What it had written by then:\n\nHalf done.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":329,\"start\":319}],\"bytes\":329,\"form\":\"answer\",\"headline\":\"Half done.\",\"outcome\":\"interrupted\",\"stoppedBy\":\"the session ended during the turn that read the request\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\nThe thread's session ended during the turn that read the request. What it had written by then:\n\nHalf done.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":331,\"start\":321}],\"bytes\":331,\"form\":\"answer\",\"headline\":\"Half done.\",\"outcome\":\"interrupted\",\"stoppedBy\":\"the session ended during the turn that read the request\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Half done."
   },
   {
     "name": "a digest of stops with their recorded cause",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\nIts workflow stopped the turn before it answered.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":272,\"start\":223}],\"bytes\":272,\"form\":\"answer\",\"headline\":\"Its workflow stopped the turn before it answered.\",\"outcome\":\"interrupted\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\nIts workflow stopped the turn before it answered.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":274,\"start\":225}],\"bytes\":274,\"form\":\"answer\",\"headline\":\"Its workflow stopped the turn before it answered.\",\"outcome\":\"interrupted\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Its workflow stopped the turn before it answered."
   },
   {
@@ -217,14 +217,14 @@
   },
   {
     "name": "made in a past thread: reply from 2 sources, Same answer.",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nSame answer.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":280,\"start\":268}],\"bytes\":280,\"form\":\"answer\",\"headline\":\"Same answer.\",\"madeIn\":\"t-old\",\"now\":\"t-new\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nSame answer.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"body\":[{\"end\":282,\"start\":270}],\"bytes\":282,\"form\":\"answer\",\"headline\":\"Same answer.\",\"madeIn\":\"t-old\",\"now\":\"t-new\",\"outcome\":\"reply\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Same answer."
   },
   {
     "name": "made in a past thread: interrupted from 2 sources, The thread's session ended before it read the request.",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on desk) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nThe thread's session ended before it read the request.",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":345,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"madeIn\":\"t-old\",\"now\":\"t-new\",\"outcome\":\"interrupted\",\"stoppedBy\":\"the session ended before it read the request\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-worker) [token tok-1]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer\" (t-lexer, on \"desk\") [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nThe thread's session ended before it read the request.",
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":347,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"madeIn\":\"t-old\",\"now\":\"t-new\",\"outcome\":\"interrupted\",\"stoppedBy\":\"the session ended before it read the request\",\"threads\":[{\"role\":\"Runs the builds.\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"tokens\":[\"tok-1\"]},{\"computerName\":\"desk\",\"threadId\":\"t-lexer\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"tok-1\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\"},\"sendId\":\"thread-wake:tok-1\"}",
     "label": "2 threads: Worker, Lexer"
   },
   {

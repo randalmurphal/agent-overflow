@@ -720,7 +720,7 @@ func (r *Router) hasActiveCodexUnifiedExec(threadID string) bool {
 	}
 	state := st.codexBackground
 	for _, tracker := range state.unifiedExec {
-		if tracker != nil {
+		if tracker != nil && !tracker.ended {
 			return true
 		}
 	}

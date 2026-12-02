@@ -7083,18 +7083,21 @@ export function SyncThreadWindow(threadID: string, req: app$0.SyncThreadWindowRe
 
 /**
  * TerminateCodexBackgroundTerminal stops ONE running unified-exec
- * background PTY on `threadID`, identified by the app-server process id
- * the tray row carries as `meta.process_id`. It is the Codex counterpart
- * of StopClaudeTask — same tray affordance, different id namespace and a
- * different RPC (`thread/backgroundTerminals/terminate`), which is why
- * the frontend branches on provider rather than sharing one binding.
+ * background PTY the root thread of `threadID` runs, identified by the
+ * app-server process id the tray row carries as `meta.process_id`. An
+ * agent's command is in its own thread's table, where a process id alone
+ * does not name it: its row stops by launch id (StopBackgroundTasks). It
+ * is the Codex counterpart of StopClaudeTask — same tray affordance,
+ * different id namespace and a different RPC
+ * (`thread/backgroundTerminals/terminate`), which is why the frontend
+ * branches on provider rather than sharing one binding.
  * 
  * The bool is the wire's own answer, not a success flag: `false, nil`
- * means the RPC succeeded and matched no running process (the shell had
- * already exited, or the id belongs to another thread). Callers must
- * surface that as state — a stop that killed nothing emits no follow-up
- * `item/completed`, so silently discarding it would leave the user
- * staring at a row that never changes.
+ * means the RPC succeeded and either matched no process (the shell had
+ * already exited, or the id belongs to another thread) or could not
+ * confirm the kill. Callers must surface that as state: a stop that
+ * killed nothing emits no follow-up `item/completed`, so silently
+ * discarding it could leave the user staring at a row that never changes.
  * 
  * On a real termination Codex emits `item/completed` for that PTY, which
  * flows through the existing triage path and clears the tray row. No

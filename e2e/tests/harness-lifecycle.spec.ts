@@ -493,11 +493,12 @@ test('writes a backend console, launch record and own logs as diagnostics', asyn
   try {
     // An RPC error is logged with its text. Diagnostics start the moment
     // that line is handed to the console log, before the call's reply, and
-    // a 32 MiB name keeps its write to the file in flight then, so
-    // backend.log holds it only because diagnostics flush first.
+    // a 12 MiB name (under the 16 MiB WS inbound read limit) keeps its
+    // write to the file in flight then, so backend.log holds it only
+    // because diagnostics flush first.
     const dir = testInfo.outputPath('diagnostics');
     const logged = stderrLine(harness, `/${marker}`);
-    const rejected = expect(harness.rpc('HarnessReplayBundle', `${'x'.repeat(32 << 20)}/${marker}`, {})).rejects.toThrow(marker);
+    const rejected = expect(harness.rpc('HarnessReplayBundle', `${'x'.repeat(12 << 20)}/${marker}`, {})).rejects.toThrow(marker);
     await logged;
     await harness.writeDiagnostics(dir);
     await rejected;

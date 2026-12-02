@@ -18,6 +18,9 @@ import (
 // lists attachments at all (attachmentBearingSQL), prefiltered by the id's
 // text, so it costs the ancestors' attachment-bearing rows below the cut,
 // not every row the fork inherits.
+// OwnsAttachment reports whether threadID may access attachment id: either
+// threadID owns it directly in attachment_owners, or an ancestor in its
+// pointer-fork lineage owns it and a row visible to threadID references it.
 func (s *Store) OwnsAttachment(threadID, id string) (bool, error) {
 	query, args := ownsAttachmentQuery(threadID, id)
 	var owned bool
@@ -25,6 +28,35 @@ func (s *Store) OwnsAttachment(threadID, id string) (bool, error) {
 		return false, fmt.Errorf("store: check attachment ownership: %w", err)
 	}
 	return owned, nil
+}
+
+// ReadableAttachmentRelativePaths returns the sorted distinct relative_path
+// values of every attachment threadID may access: directly owned attachments
+// plus inherited pointer-fork attachments referenced by rows visible to
+// threadID (the exact set OwnsAttachment admits).
+func (s *Store) ReadableAttachmentRelativePaths(threadID string) ([]string, error) {
+	inherited, inheritedArgs := inheritedTimelineArms(threadID, allLevels, timelineSelection{
+		Columns: func(string, string) string { return "items.meta AS meta" },
+		Where:   attachmentBearingSQL,
+	})
+	query := `SELECT DISTINCT a.relative_path FROM attachments a
+ WHERE a.id IN (
+   SELECT attachment_id FROM attachment_owners WHERE thread_id=?
+   UNION
+   SELECT o.attachment_id
+   FROM thread_fork_lineage l
+   JOIN attachment_owners o ON o.thread_id=l.ancestor_id
+   WHERE l.thread_id=?
+     AND o.attachment_id IN (
+       SELECT CASE WHEN ref.type='object' THEN json_extract(ref.value,'$.id') ELSE ref.value END
+       FROM (` + inherited + `) shown,
+       json_each(CASE WHEN json_valid(shown.meta) THEN shown.meta ELSE '{}' END,'$.attachments') ref
+       WHERE ref.type IN ('object','text')
+     )
+ )
+ ORDER BY a.relative_path`
+	args := append([]any{threadID, threadID}, inheritedArgs...)
+	return queryIDs(s.reader(), query, args...)
 }
 
 func ownsAttachmentQuery(threadID, id string) (string, []any) {
