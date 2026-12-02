@@ -8,9 +8,23 @@
 package provider
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
+
+type stdoutPipeState uint8
+
+const (
+	stdoutPipeClosed stdoutPipeState = iota
+	stdoutPipeOpenEmpty
+	stdoutPipeOpenReadable
+)
+
+func probeStdoutPipe(f *os.File) stdoutPipeState {
+	_ = f
+	return stdoutPipeClosed
+}
 
 // applySysProcAttr is a no-op on Windows: there's no Setpgid analogue
 // and provider children never spawn here. We deliberately don't reach

@@ -353,3 +353,80 @@ func TestFastExitPreservesBufferedStdoutLines(t *testing.T) {
 		t.Fatalf("lines after fast exit = %v, want %v", got, want)
 	}
 }
+
+// When a child writes two frames and exits cleanly (e.g. Claude emitting a
+// final session_writes_lost frame on stdin EOF), Close() must never close
+// stdoutFile out from under unread kernel-buffered bytes — neither when the
+// reader is paused after frame 1 past stdoutDrainGrace, nor when the reader
+// has not called ReadLine yet.
+func TestClosePreservesBufferedFramesWhenReaderPausedOrUnstarted(t *testing.T) {
+	t.Run("paused after frame 1", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		// Write frame-1 immediately, then write frame-2 on stdin EOF and exit.
+		p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+			Binary: "sh",
+			Args:   []string{"-c", "printf 'frame-1\\n'; cat >/dev/null; printf 'frame-2\\n'"},
+		})
+		if err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+
+		first, err := p.ReadLine()
+		if err != nil || string(first) != "frame-1" {
+			_ = p.Kill()
+			t.Fatalf("first ReadLine = (%q, %v), want (frame-1, nil)", first, err)
+		}
+
+		// Close while the reader is paused after frame 1; the child writes
+		// frame-2 on stdin EOF and exits. Sleep longer than stdoutDrainGrace
+		// before reading frame-2 to prove Close did not discard it.
+		if err := p.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		time.Sleep(stdoutDrainGrace * 3)
+
+		second, err := p.ReadLine()
+		if err != nil || string(second) != "frame-2" {
+			t.Fatalf("second ReadLine after Close = (%q, %v), want (frame-2, nil)", second, err)
+		}
+		if _, err := p.ReadLine(); err != io.EOF {
+			t.Fatalf("final ReadLine = %v, want io.EOF", err)
+		}
+	})
+
+	t.Run("reader unstarted before Close", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+			Binary: "sh",
+			Args:   []string{"-c", "cat >/dev/null; printf 'frame-1\\nframe-2\\n'"},
+		})
+		if err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+
+		// Close before ReadLine has ever been called (readStarted == false).
+		if err := p.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		var got []string
+		for {
+			line, err := p.ReadLine()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("ReadLine: %v", err)
+			}
+			got = append(got, string(line))
+		}
+		want := []string{"frame-1", "frame-2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("lines read after unstarted Close = %v, want %v", got, want)
+		}
+	})
+}

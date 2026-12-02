@@ -74,6 +74,9 @@ type Process struct {
 	// concurrent ReadLine failures (should never happen but defense in
 	// depth) do not double-signal the process group.
 	killOnce sync.Once
+	// stdinCloseOnce makes CloseStdin idempotent so StopSession can unblock a
+	// stuck WriteLine concurrently with Process.Close without double-closing.
+	stdinCloseOnce sync.Once
 	// stdoutCloseOnce closes the parent-side read pipe after ReadLine has
 	// drained it, or when Close/Kill force-closes it after <-p.done to unblock
 	// a reader stuck on an escaped descendant holding stdout open. We
@@ -349,20 +352,57 @@ func (p *Process) markStdoutEOF() {
 	})
 }
 
-// releaseStdoutAfterExit closes the parent-side stdout read end once the
-// leader and its process group have exited (<-p.done). When a reader has
-// started and has not yet reached EOF, give it up to stdoutDrainGrace to finish
-// draining buffered bytes from a normal exit before force-closing stdoutFile.
-// Force-closing wakes a blocked ReadLine with os.ErrClosed (mapped to io.EOF)
-// if a setsid/setpgid descendant or unkillable helper kept the write end open.
+// releaseStdoutAfterExit force-closes the parent-side stdout read end only if
+// an escaped writer (e.g. a setsid/setpgid descendant or unkillable helper)
+// still holds the write end open after <-p.done. When every write end is closed
+// (POLLHUP), ReadLine cannot hang and we leave stdoutFile open so any unread
+// kernel-buffered frames drain cleanly to natural io.EOF even if the reader
+// has not started yet or is paused between frames.
 func (p *Process) releaseStdoutAfterExit() {
-	if p.readStarted.Load() && p.stdoutEOF != nil {
+	if p.stdoutFile == nil {
+		return
+	}
+	state := probeStdoutPipe(p.stdoutFile)
+	if state == stdoutPipeClosed {
+		return
+	}
+	capWait := killGrace
+	if capWait <= 0 {
+		capWait = 2 * time.Second
+	}
+	deadline := time.Now().Add(capWait)
+	for state == stdoutPipeOpenReadable && time.Now().Before(deadline) {
 		select {
 		case <-p.stdoutEOF:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+		state = probeStdoutPipe(p.stdoutFile)
+		if state == stdoutPipeClosed {
+			return
+		}
+	}
+	if state == stdoutPipeOpenEmpty && p.readStarted.Load() && p.stdoutEOF != nil {
+		select {
+		case <-p.stdoutEOF:
+			return
 		case <-time.After(stdoutDrainGrace):
+		}
+		if probeStdoutPipe(p.stdoutFile) == stdoutPipeClosed {
+			return
 		}
 	}
 	p.closeStdout()
+}
+
+// CloseStdin closes the child's stdin pipe without taking p.mu so an in-flight
+// WriteLine blocked on a full pipe unblocks immediately. Idempotent.
+func (p *Process) CloseStdin() {
+	p.stdinCloseOnce.Do(func() {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+	})
 }
 
 // readBoundedLine returns the next newline-terminated line from stdout with
@@ -497,7 +537,7 @@ func (p *Process) Close() error {
 	// a full pipe (a child that stopped reading) owns mu until it drains — and
 	// the unlocked close is what unblocks it, so taking mu here would deadlock
 	// Close against the very caller it is recovering.
-	p.stdin.Close()
+	p.CloseStdin()
 
 	select {
 	case <-p.done:
