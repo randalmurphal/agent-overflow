@@ -75,22 +75,29 @@ func ReadRegular(path string, maxBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-// OpenRegularInRoot opens rel within rootDir using os.OpenRoot so neither an
-// intermediate directory symlink nor a leaf symlink can escape rootDir.
-// Legitimate absolute symlinks whose canonical target resolves inside the
-// canonical rootDir are still admitted via a root-confined open on the
-// resolved root-relative path. Every file-type check runs on the
-// O_NONBLOCK-opened descriptor.
+const maxSymlinkHops = 40
+
+// OpenRegularInRoot opens rel within rootDir using a single os.OpenRoot handle
+// so neither an intermediate directory symlink nor a leaf symlink can escape
+// rootDir. Legitimate absolute symlinks whose target stays within rootDir are
+// resolved through the same pinned *os.Root handle (via Root.Lstat and
+// Root.Readlink) without reopening rootDir by pathname. Every file-type check
+// runs on the O_NONBLOCK-opened descriptor.
 func OpenRegularInRoot(rootDir, rel string) (*os.File, fs.FileInfo, error) {
+	rootPrefixes := rootPrefixesForDir(rootDir)
 	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
+	return openRegularInPinnedRoot(root, rootPrefixes, rel)
+}
+
+func openRegularInPinnedRoot(root *os.Root, rootPrefixes []string, rel string) (*os.File, fs.FileInfo, error) {
 	nativeRel := filepath.FromSlash(rel)
 	file, err := root.OpenFile(nativeRel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		resolvedFile, rerr := openContainedAbsoluteSymlink(rootDir, nativeRel)
+		resolvedFile, rerr := openContainedAbsoluteSymlink(root, rootPrefixes, nativeRel)
 		if rerr != nil {
 			return nil, nil, err
 		}
@@ -106,38 +113,116 @@ func OpenRegularInRoot(rootDir, rel string) (*os.File, fs.FileInfo, error) {
 	return file, info, nil
 }
 
-// openContainedAbsoluteSymlink handles the case where rel traverses an
-// absolute symlink whose target resolves inside rootDir (which Go's os.Root
-// refuses by default). It verifies lexical containment first, resolves the
-// canonical target, verifies containment inside the canonical rootDir, and
-// performs the final open through os.OpenRoot(canonRoot).
-func openContainedAbsoluteSymlink(rootDir, nativeRel string) (*os.File, error) {
-	if nativeRel == "" || filepath.IsAbs(nativeRel) {
+// rootPrefixesForDir returns the cleaned absolute and canonical spellings of
+// rootDir captured alongside os.OpenRoot so in-workspace absolute symlinks can
+// be rebased against the pinned root without touching host pathnames later.
+func rootPrefixesForDir(rootDir string) []string {
+	var prefixes []string
+	if abs, err := filepath.Abs(rootDir); err == nil {
+		abs = filepath.Clean(abs)
+		prefixes = append(prefixes, abs)
+		if canon, err := filepath.EvalSymlinks(abs); err == nil {
+			canon = filepath.Clean(canon)
+			if canon != abs {
+				prefixes = append(prefixes, canon)
+			}
+		}
+	}
+	return prefixes
+}
+
+// openContainedAbsoluteSymlink resolves rel inside the already-open *os.Root
+// when an intermediate or leaf component is an absolute symlink pointing back
+// inside root. Every Lstat, Readlink, and the final OpenFile run on the pinned
+// root handle; no host pathname is opened or stat'd.
+func openContainedAbsoluteSymlink(root *os.Root, rootPrefixes []string, nativeRel string) (*os.File, error) {
+	cur, ok := cleanContainedRel(nativeRel)
+	if !ok {
 		return nil, os.ErrInvalid
 	}
-	canonRoot, err := filepath.EvalSymlinks(rootDir)
-	if err != nil {
-		return nil, err
+	for hops := 0; hops < maxSymlinkHops; hops++ {
+		if file, err := root.OpenFile(cur, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			return file, nil
+		}
+		next, followed, err := resolveFirstSymlinkInRoot(root, rootPrefixes, cur)
+		if err != nil {
+			return nil, err
+		}
+		if !followed {
+			return nil, os.ErrPermission
+		}
+		cur = next
 	}
-	joined := filepath.Join(canonRoot, nativeRel)
-	lexRel, err := filepath.Rel(canonRoot, joined)
-	if err != nil || lexRel == ".." || strings.HasPrefix(lexRel, ".."+string(os.PathSeparator)) || filepath.IsAbs(lexRel) {
-		return nil, os.ErrPermission
+	return nil, errors.New("too many levels of symbolic links")
+}
+
+func resolveFirstSymlinkInRoot(root *os.Root, rootPrefixes []string, cur string) (string, bool, error) {
+	if cur == "." {
+		return "", false, nil
 	}
-	canonTarget, err := filepath.EvalSymlinks(joined)
-	if err != nil {
-		return nil, err
+	sep := string(os.PathSeparator)
+	parts := strings.Split(cur, sep)
+	for i := range parts {
+		prefix := filepath.Join(parts[:i+1]...)
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return "", false, err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := root.Readlink(prefix)
+		if err != nil {
+			return "", false, err
+		}
+		rest := parts[i+1:]
+		var combined string
+		if filepath.IsAbs(target) {
+			rebased, ok := stripAnyRootPrefix(rootPrefixes, target)
+			if !ok {
+				return "", false, os.ErrPermission
+			}
+			combined = filepath.Join(append([]string{rebased}, rest...)...)
+		} else {
+			parent := ""
+			if i > 0 {
+				parent = filepath.Join(parts[:i]...)
+			}
+			combined = filepath.Join(append([]string{parent, target}, rest...)...)
+		}
+		next, ok := cleanContainedRel(combined)
+		if !ok {
+			return "", false, os.ErrPermission
+		}
+		return next, true, nil
 	}
-	resolvedRel, err := filepath.Rel(canonRoot, canonTarget)
-	if err != nil || resolvedRel == ".." || strings.HasPrefix(resolvedRel, ".."+string(os.PathSeparator)) || filepath.IsAbs(resolvedRel) {
-		return nil, os.ErrPermission
+	return "", false, nil
+}
+
+func cleanContainedRel(rel string) (string, bool) {
+	if rel == "" || filepath.IsAbs(rel) {
+		return "", false
 	}
-	canonRootHandle, err := os.OpenRoot(canonRoot)
-	if err != nil {
-		return nil, err
+	clean := filepath.Clean(rel)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || filepath.IsAbs(clean) {
+		return "", false
 	}
-	defer func() { _ = canonRootHandle.Close() }()
-	return canonRootHandle.OpenFile(resolvedRel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	return clean, true
+}
+
+func stripAnyRootPrefix(prefixes []string, absTarget string) (string, bool) {
+	cleanTarget := filepath.Clean(absTarget)
+	for _, prefix := range prefixes {
+		rel, err := filepath.Rel(prefix, cleanTarget)
+		if err != nil {
+			continue
+		}
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+			continue
+		}
+		return rel, true
+	}
+	return "", false
 }
 
 // ReadRegularInRoot is OpenRegularInRoot and ReadOpened in one call.
