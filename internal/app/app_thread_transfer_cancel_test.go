@@ -219,3 +219,82 @@ func TestIneligibleThreadMoveDoesNotCancelRemoteCommandsOrSettleRequests(t *test
 		assertUntouched(t, source, cID, wID, reqTok, rcptTok)
 	})
 }
+
+// TestThreadWithOpenOutboundRequestCopyRefusedMoveSucceeds pins Must-Fix #2:
+// an otherwise idle thread with an open outbound ask request is refused for
+// "copy" (leaving the request and its receipt untouched), while "move"
+// succeeds, cancels the outbound ask via stopThreadRequestsForMovedThread,
+// and records the move fence.
+func TestThreadWithOpenOutboundRequestCopyRefusedMoveSucceeds(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	source := transferTestBackend(t)
+	workspace := testutil.InitGitRepo(t)
+	project, err := source.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "Source", Path: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := store.Thread{
+		ID: uuid.NewString(), ProjectID: project.ID, Title: "Caller", Provider: "claude",
+		RuntimeMode: string(provider.RuntimeApprovalRequired), WorkspacePath: workspace, CreatedAt: 1, UpdatedAt: 1,
+	}
+	scratch := store.Thread{
+		ID: uuid.NewString(), ProjectID: project.ID, Title: "Scratch", Provider: "claude",
+		RuntimeMode: string(provider.RuntimeApprovalRequired), WorkspacePath: workspace, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := source.store.CreateThread(caller); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.store.CreateThread(scratch); err != nil {
+		t.Fatal(err)
+	}
+	reqToken := newThreadRequestToken()
+	if err := source.store.InsertThreadRequest(store.ThreadRequest{
+		Token: reqToken, CallerThreadID: caller.ID, Kind: store.ThreadRequestAsk,
+		TargetThreadID: scratch.ID, State: store.ThreadRequestAccepted, CreatedAt: 1, UpdatedAt: 1,
+	}); err != nil {
+		t.Fatalf("InsertThreadRequest: %v", err)
+	}
+	if _, _, err := source.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+		Token: reqToken, OwnerDeviceID: threadReceiptLocalOwner, SourceThreadID: caller.ID,
+		Kind: store.ThreadRequestAsk, TargetThreadID: scratch.ID,
+	}); err != nil {
+		t.Fatalf("AcceptThreadRequestReceipt: %v", err)
+	}
+
+	// Copy must refuse while the outbound ask is open, leaving request & receipt untouched.
+	if _, err := source.BeginThreadTransfer(context.Background(), caller.ID, uuid.NewString(), uuid.NewString(), "copy", false); err == nil {
+		t.Fatal("expected copy of thread with open outbound ask to be refused")
+	}
+	reqAfterCopy, found, err := source.store.GetThreadRequest(reqToken)
+	if err != nil || !found {
+		t.Fatalf("GetThreadRequest after copy: found=%v err=%v", found, err)
+	}
+	if reqAfterCopy.State != store.ThreadRequestAccepted {
+		t.Fatalf("request state after refused copy = %q, want accepted", reqAfterCopy.State)
+	}
+	rcptAfterCopy, found, err := source.store.GetThreadRequestReceipt(reqToken)
+	if err != nil || !found {
+		t.Fatalf("GetThreadRequestReceipt after copy: found=%v err=%v", found, err)
+	}
+	if rcptAfterCopy.State != store.ThreadReceiptAccepted {
+		t.Fatalf("receipt state after refused copy = %q, want accepted", rcptAfterCopy.State)
+	}
+
+	// Move must succeed: preflight allows open requests that move cleanup stops,
+	// cancels the outbound ask (settling both receipt and request), and records the fence.
+	moveOpID := uuid.NewString()
+	if _, err := source.BeginThreadTransfer(context.Background(), caller.ID, moveOpID, uuid.NewString(), "move", false); err != nil {
+		t.Fatalf("BeginThreadTransfer(move) failed for thread with open outbound ask: %v", err)
+	}
+	reqAfterMove, found, err := source.store.GetThreadRequest(reqToken)
+	if err != nil || !found {
+		t.Fatalf("GetThreadRequest after move: found=%v err=%v", found, err)
+	}
+	if reqAfterMove.State != store.ThreadRequestCancelled {
+		t.Fatalf("request state after move = %q, want cancelled", reqAfterMove.State)
+	}
+	if row, err := source.store.GetThreadTransfer(moveOpID); err != nil || row.ThreadID != caller.ID || row.Kind != "move" {
+		t.Fatalf("transfer row = %+v, %v; want recorded move fence", row, err)
+	}
+}

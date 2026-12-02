@@ -141,9 +141,10 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 		}
 		// Reject ineligible or busy threads (unsupported provider, workflow
 		// mode, active turn, open terminal, etc.) before cancelling remote
-		// commands or settling agent requests; remote watches are exempted
-		// here because cancelThreadRemoteCommands stops them next.
-		if err := a.checkTransferIdleExempt(preThread, workRemoteWatch); err != nil {
+		// commands or settling agent requests; remote watches and open
+		// outgoing thread requests are exempted here because move cleanup
+		// stops both next.
+		if err := a.checkMovePreflightIdle(preThread); err != nil {
 			return ThreadTransferIntent{}, err
 		}
 		ctx = context.WithoutCancel(ctx)
