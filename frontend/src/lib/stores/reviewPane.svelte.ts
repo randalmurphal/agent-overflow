@@ -77,7 +77,7 @@ import type { CIActionsView } from './ciSubjectActions.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import { createPRManageState, type PRManageView } from './prManage.svelte';
 import { createReviewPRIdentity } from './reviewPRIdentity.svelte';
-import { TransportError } from '../transport/wsClient';
+import { MAX_OUTBOUND_FRAME_BYTES, TransportError } from '../transport/wsClient';
 import type { ForgeFailure } from '../utils/forgeFailure';
 import {
   ensurePRConflictFile,
@@ -2258,10 +2258,13 @@ export function createReviewPaneState(
   // Interval between publishes of a diff still arriving.
   const PROGRESS_PUBLISH_MS = 100;
   // One VerifyEditDiffs call: the files the backend verifies per call,
-  // and total JSON-encoded UTF-8 request bytes (including envelope
-  // overhead) that stay well under the server's 16 MiB inbound WS cap.
+  // the 8 MiB multi-file JSON-encoded batching target, and the 15 MiB cap
+  // for a qualifying single-file entry (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw)
+  // whose JSON-escaped frame exceeds 8 MiB but still fits safely under the
+  // server's 16 MiB inbound WebSocket limit (`MAX_OUTBOUND_FRAME_BYTES`).
   const VERIFY_BATCH_FILES = 200;
   const VERIFY_BATCH_BYTES = 8 * 1024 * 1024;
+  const VERIFY_SINGLE_FILE_MAX_BYTES = MAX_OUTBOUND_FRAME_BYTES - 1024 * 1024;
   // Margin for the JSON-RPC call wrapper around VerifyEditDiffs args.
   const VERIFY_RPC_ENVELOPE_MARGIN_BYTES = 512;
 
@@ -2565,7 +2568,20 @@ export function createReviewPaneState(
       for (const entry of materialized) {
         if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
         const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
-        if (baseEnvelopeBytes + entryBytes > VERIFY_BATCH_BYTES) continue;
+        const soloBytes = baseEnvelopeBytes + entryBytes;
+        if (soloBytes > VERIFY_SINGLE_FILE_MAX_BYTES) continue;
+        if (soloBytes > VERIFY_BATCH_BYTES) {
+          // A single qualifying file whose JSON-escaped frame exceeds the 8 MiB
+          // multi-file target still fits under the 16 MiB transport cap on its
+          // own: flush any pending batch and send it solo.
+          await sendBatch(outgoing);
+          if (seq !== loadSeq || disposed) return;
+          outgoing = [];
+          outgoingBytes = baseEnvelopeBytes;
+          await sendBatch([entry]);
+          if (seq !== loadSeq || disposed) return;
+          continue;
+        }
         const separatorBytes = outgoing.length > 0 ? 1 : 0;
         if (outgoing.length >= VERIFY_BATCH_FILES
           || outgoingBytes + separatorBytes + entryBytes > VERIFY_BATCH_BYTES) {
