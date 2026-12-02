@@ -657,8 +657,8 @@ func AccessPermissions(dirs, readFiles, disallowedTools []string) *InlinePermiss
 }
 
 // exactReadRule formats an absolute filesystem path as a Claude Code
-// `permissions.allow` rule (`Read(//<escaped-path>)`) matching ONLY that
-// literal file.
+// `permissions.allow` rule (`Read(//<escaped-path>)`) matching that file
+// without glob expansion.
 //
 // Claude Code decodes permission rules in two stages:
 //  1. permissionRuleValueFromString strips outer parens and unescapes `\(`,
