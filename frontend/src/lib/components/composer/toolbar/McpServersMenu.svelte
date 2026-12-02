@@ -138,16 +138,21 @@
       addToast('info', `Enable ${row.name} first, then sign in.`);
       return;
     }
-    if (!target) return;
+    const initiatingTarget = target;
+    if (!initiatingTarget) return;
+    // Capture the initiating backend before awaiting: switching panes while
+    // triggerMcpAuth is pending must not evaluate loopback reachability against
+    // the newly focused pane's backend (or a cleared target).
+    const canReachProviderLoopback =
+      initiatingTarget.backend === HOME_BACKEND && canUseHostOpenExternalURL();
     try {
-      const res = await triggerMcpAuth(target, row.name);
+      const res = await triggerMcpAuth(initiatingTarget, row.name);
       if (res?.authUrl) {
         // Provider MCP OAuth binds a loopback callback listener on the computer
         // running the provider CLI (internal/provider/claude/mcp.go and
         // internal/app/app_mcp_bindings.go). Cached-grant completions return
         // without an authUrl and succeed from any device; an interactive authUrl
         // requires a browser on the same machine as the provider CLI.
-        const canReachProviderLoopback = target.backend === HOME_BACKEND && canUseHostOpenExternalURL();
         if (!canReachProviderLoopback) {
           addToast(
             'info',
