@@ -59,6 +59,9 @@ var listenerPackageCalls = map[string]map[string]bool{
 	"agent-overflow/internal/transport": {
 		"ListenTCP": true,
 	},
+	"agent-overflow/internal/loopback": {
+		"ListenEphemeral": true,
+	},
 }
 
 // listenerMethodCalls are bind calls reached through a value rather than

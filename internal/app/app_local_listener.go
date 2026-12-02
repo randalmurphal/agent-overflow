@@ -28,7 +28,9 @@ type localListenerState struct {
 // startLocalListener runs once the transport is serving, before the local
 // control file is first published and before any session can start.
 func (a *App) startLocalListener() {
-	a.startLocalListenerWith(net.Listen)
+	a.startLocalListenerWith(func(network, address string) (net.Listener, error) {
+		return net.Listen(network, address)
+	})
 }
 
 func (a *App) startLocalListenerWith(listen func(network, address string) (net.Listener, error)) {
@@ -63,6 +65,9 @@ func (a *App) startLocalListenerWith(listen func(network, address string) (net.L
 // localListenerFailed retires a listener whose accept loop ended and points
 // the local control file back at the main bind.
 func (a *App) localListenerFailed(ln net.Listener, cause error) {
+	if ln == nil {
+		return
+	}
 	s := &a.localListener
 	s.mu.Lock()
 	if s.ln != ln {

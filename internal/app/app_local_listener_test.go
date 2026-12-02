@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/localcontrol"
+	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/store"
 )
 
@@ -34,6 +35,15 @@ func newLocalListenerTestApp(t *testing.T) (*App, string) {
 // it mints still names the main bind, so a desktop window's origin is stable.
 func TestLocalClientsUseTheIPv6LoopbackListener(t *testing.T) {
 	t.Parallel()
+	probe, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	if loopback.IsIPv6Unavailable(err) {
+		t.Skipf("IPv6 loopback unavailable on this host: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = probe.Close()
+
 	app, mainAddr := newLocalListenerTestApp(t)
 	app.startLocalListener()
 	local := app.localListenerAddr()
@@ -69,12 +79,19 @@ func TestLocalClientsUseTheIPv6LoopbackListener(t *testing.T) {
 func TestLocalClientsReturnToTheMainBindWhenTheListenerFails(t *testing.T) {
 	t.Parallel()
 	app, mainAddr := newLocalListenerTestApp(t)
-	app.startLocalListener()
+	// Inject a loopback listener that works on IPv4-only hosts too so this
+	// test exercises accept-loop failure independently of host IPv6 support.
+	app.startLocalListenerWith(func(_, _ string) (net.Listener, error) {
+		return net.Listen("tcp4", loopback.EphemeralIPv4)
+	})
 	app.publishLocalControl()
 	s := &app.localListener
 	s.mu.Lock()
 	ln := s.ln
 	s.mu.Unlock()
+	if ln == nil {
+		t.Fatal("expected injected local listener to be active")
+	}
 
 	app.localListenerFailed(ln, errors.New("accept loop ended"))
 
