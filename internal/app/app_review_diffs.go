@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/highlight"
@@ -219,6 +220,10 @@ const maxDiffContextLines = 1000
 // maxDiffContextFileBytes bounds the new-side file read for hunk-gap context
 // expansion so a pathological file cannot trigger unbounded allocation.
 const maxDiffContextFileBytes int64 = 16 << 20
+
+// diffContextGitTimeout matches git.Core's 45s default subprocess deadline for
+// commit- and PR-scope `git show` reads.
+const diffContextGitTimeout = 45 * time.Second
 
 // GetDiffContextLines returns new-side source lines for review-diff
 // hunk-gap expansion in the LIVE scopes — workspace, branch, commit and pr —
@@ -447,7 +452,9 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: commit SHA is required", action)
 		}
-		content, err := gitdiff.ShowFileAtCommit(context.Background(), workspace, sha, req.Path, maxBytes)
+		ctx, cancel := context.WithTimeout(context.Background(), diffContextGitTimeout)
+		defer cancel()
+		content, err := gitdiff.ShowFileAtCommit(ctx, workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
@@ -463,7 +470,9 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: head SHA is required", action)
 		}
-		content, err := gitdiff.ShowFileAtCommit(context.Background(), workspace, sha, req.Path, maxBytes)
+		ctx, cancel := context.WithTimeout(context.Background(), diffContextGitTimeout)
+		defer cancel()
+		content, err := gitdiff.ShowFileAtCommit(ctx, workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}

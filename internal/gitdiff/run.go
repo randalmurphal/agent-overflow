@@ -19,6 +19,11 @@ import (
 // process git started still holds after git exits.
 var gitPipeWaitDelay = time.Second
 
+// defaultGitTimeout matches git.Core's 45s default subprocess deadline so
+// bounded helpers such as ShowFileAtCommit cannot hang indefinitely when
+// invoked without an explicit deadline on ctx.
+var defaultGitTimeout = 45 * time.Second
+
 // ErrOutputLimitExceeded is returned by runGitLimited when git stdout exceeds
 // the caller's byte cap and the subprocess is cancelled early.
 var ErrOutputLimitExceeded = errors.New("gitdiff: output exceeds byte limit")
@@ -62,6 +67,11 @@ func runGitLimited(
 	allowNonZero bool,
 	args ...string,
 ) (stdout, stderr string, code int, err error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && defaultGitTimeout > 0 {
+		var timeoutCancel context.CancelFunc
+		ctx, timeoutCancel = context.WithTimeout(ctx, defaultGitTimeout)
+		defer timeoutCancel()
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "git", args...)
@@ -134,6 +144,9 @@ func gitResult(ctx context.Context, runErr error, allowNonZero bool, args []stri
 		if allowNonZero && ctx.Err() == nil {
 			return code, nil
 		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return code, fmt.Errorf("git %s: %w", strings.Join(args, " "), ctxErr)
 	}
 	return code, fmt.Errorf("git %s: exit=%d: %s: %w",
 		strings.Join(args, " "), code, strings.TrimSpace(stderr), runErr)

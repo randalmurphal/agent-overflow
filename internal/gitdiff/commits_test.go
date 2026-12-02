@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/testutil"
 )
@@ -314,6 +316,45 @@ func TestShowFileAtCommit(t *testing.T) {
 	}
 	if !lw.exceeded || exceedCalls != 1 || lw.buf.Len() != 16 {
 		t.Fatalf("limitedWriter state = {exceeded:%v calls:%d len:%d}, want {true, 1, 16}", lw.exceeded, exceedCalls, lw.buf.Len())
+	}
+}
+
+func TestShowFileAtCommitEnforcesDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub for hanging git")
+	}
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	if err := os.WriteFile(fakeGit, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatalf("write fake git: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ws := t.TempDir()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+
+	// Caller-provided deadline cancels a hanging git show promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := ShowFileAtCommit(ctx, ws, sha, "a.txt", 1024)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ShowFileAtCommit(ctx deadline) err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("ShowFileAtCommit(ctx deadline) took %v, expected prompt cancellation", elapsed)
+	}
+
+	// Default subprocess timeout applies even when caller passes context.Background().
+	prevTimeout := defaultGitTimeout
+	defaultGitTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { defaultGitTimeout = prevTimeout })
+	start = time.Now()
+	_, err = ShowFileAtCommit(context.Background(), ws, sha, "a.txt", 1024)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ShowFileAtCommit(default timeout) err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("ShowFileAtCommit(default timeout) took %v, expected prompt cancellation", elapsed)
 	}
 }
 
