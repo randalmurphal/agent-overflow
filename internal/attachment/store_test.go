@@ -905,6 +905,61 @@ func TestDeletePerAttachmentDirWithStraySiblingFile(t *testing.T) {
 	}
 }
 
+func TestDeleteSiblingRemovalFailurePreservesPayloadBytes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod-protected sibling directory test requires non-root Unix semantics")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+	want := pngData(t)
+	record, err := uploadBytes(attachments, "t1", "shot.png", "image/png", want, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := attachments.PathForThread("t1", record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir := filepath.Dir(path)
+	lockedDir := filepath.Join(attDir, "locked-sidecar")
+	if err := os.Mkdir(lockedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockedDir, "blocker"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lockedDir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0700) })
+
+	if err := attachments.Delete("t1", record.ID); err == nil {
+		t.Fatal("expected Delete to fail when a sibling dir cannot be removed")
+	}
+	// Ownership rolled back AND the payload bytes must still be intact and readable.
+	if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || !owned {
+		t.Fatalf("OwnsAttachment after failed Delete = (%v, %v), want (true, nil)", owned, err)
+	}
+	_, got, err := attachments.ReadThreadBytes("t1", record.ID)
+	if err != nil {
+		t.Fatalf("ReadThreadBytes after failed Delete: %v (payload was unlinked before sibling failure)", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("payload bytes changed after failed Delete")
+	}
+
+	// Once the blocker is cleared, retry succeeds cleanly.
+	if err := os.Chmod(lockedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", record.ID); err != nil {
+		t.Fatalf("retry Delete after unlocking sibling: %v", err)
+	}
+	if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || owned {
+		t.Fatalf("OwnsAttachment after retry Delete = (%v, %v), want (false, nil)", owned, err)
+	}
+}
+
 func TestCopySyncFailureKeepsSourceAndRemovesDestination(t *testing.T) {
 	for _, kind := range []string{"image", "file"} {
 		t.Run(kind, func(t *testing.T) {

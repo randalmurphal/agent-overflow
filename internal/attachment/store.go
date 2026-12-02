@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -709,17 +710,24 @@ func (s *Store) Delete(threadID, attachmentID string) error {
 	}
 	return s.meta.ReleaseAttachment(threadID, attachmentID, func() error {
 		// Every attachment created under the current layout owns `<thread>/<id>`.
-		// Remove that directory atomically via os.RemoveAll so stray OS files
-		// (e.g., `.DS_Store`) inside `<thread>/<id>` never leave a rolled-back
-		// DB row pointing at already-unlinked bytes. Only fall back to
-		// single-path os.Remove when the payload path is not under a dedicated
-		// `<id>` directory (legacy flat image rows) or when a directory was
-		// unexpectedly planted at `absolutePath`.
+		// Remove sibling entries (e.g., stray `.DS_Store`) BEFORE unlinking the
+		// payload file: if a sibling cannot be removed, fail before touching
+		// `absolutePath` so `ReleaseAttachment` rolls back with the retained
+		// owner still able to read intact bytes. Once `absolutePath` is gone,
+		// directory cleanup is best-effort (logged if blocked by a concurrent
+		// OS metadata write) so a rolled-back DB row can never point at
+		// already-deleted bytes.
 		dir := filepath.Dir(absolutePath)
 		if filepath.Base(dir) == record.ID {
 			if info, err := os.Lstat(absolutePath); err != nil || !info.IsDir() {
-				if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("attachment: remove attachment dir: %w", err)
+				if err := removeAttachmentDirSiblings(dir, filepath.Base(absolutePath)); err != nil {
+					return fmt.Errorf("attachment: remove attachment dir siblings: %w", err)
+				}
+				if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("attachment: remove file: %w", err)
+				}
+				if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+					log.Printf("attachment: remove empty attachment dir %s: %v", dir, err)
 				}
 				return nil
 			}
@@ -729,6 +737,28 @@ func (s *Store) Delete(threadID, attachmentID string) error {
 		}
 		return nil
 	})
+}
+
+// removeAttachmentDirSiblings deletes every entry in a per-attachment dir
+// except keepBase (the payload file), failing before the caller touches the
+// payload if any sibling cannot be removed.
+func removeAttachmentDirSiblings(dir, keepBase string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == keepBase {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) resolveAbsolute(relativePath string) (string, error) {
