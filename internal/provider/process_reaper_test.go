@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,5 +219,137 @@ func TestGracefulCancelEndsAChildThatIgnoresTerm(t *testing.T) {
 	requireGone(t, child)
 	if _, released := reaper.Calls(); !slices.Equal(released, []int{p.PID()}) {
 		t.Fatalf("released %v, want [%d]", released, p.PID())
+	}
+}
+
+// A descendant that escaped the leader's process group (setsid) and kept stdout
+// open cannot be killed by group signals. Once Close or Kill sees <-p.done,
+// force-closing stdoutFile must unblock ReadLine with io.EOF promptly so
+// Session.Close never hangs.
+func TestCloseAndKillUnblockReadLineWhenEscapedGrandchildHoldsStdout(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not installed")
+	}
+	for _, tc := range []struct {
+		name string
+		stop func(*Process) error
+	}{
+		{"Close", func(p *Process) error { return p.Close() }},
+		{"Kill", func(p *Process) error { return p.Kill() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+
+			script := `import subprocess, sys
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True, close_fds=False)
+print(g.pid, flush=True)
+`
+			p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+				Binary: python,
+				Args:   []string{"-c", script},
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+
+			pidLine, err := p.ReadLine()
+			if err != nil {
+				_ = p.Kill()
+				t.Fatalf("read grandchild pid: %v", err)
+			}
+			grandchildPID, err := strconv.Atoi(string(pidLine))
+			if err != nil {
+				_ = p.Kill()
+				t.Fatalf("parse grandchild pid %q: %v", pidLine, err)
+			}
+			t.Cleanup(func() {
+				_ = syscall.Kill(grandchildPID, syscall.SIGKILL)
+			})
+
+			// Leader has exited while the escaped setsid grandchild still holds stdout open.
+			select {
+			case <-p.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("leader did not exit")
+			}
+
+			readErrCh := make(chan error, 1)
+			go func() {
+				_, readErr := p.ReadLine()
+				readErrCh <- readErr
+			}()
+
+			// Verify ReadLine is genuinely blocked on the escaped grandchild's fd.
+			select {
+			case err := <-readErrCh:
+				t.Fatalf("ReadLine returned before %s: %v", tc.name, err)
+			case <-time.After(60 * time.Millisecond):
+			}
+
+			stopDone := make(chan error, 1)
+			go func() {
+				stopDone <- tc.stop(p)
+			}()
+
+			select {
+			case err := <-stopDone:
+				if tc.name == "Close" && err != nil {
+					t.Fatalf("Close() error = %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s hung waiting on escaped grandchild", tc.name)
+			}
+
+			select {
+			case err := <-readErrCh:
+				if err != io.EOF {
+					t.Fatalf("ReadLine after %s = %v, want io.EOF", tc.name, err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("ReadLine stayed blocked after %s returned", tc.name)
+			}
+		})
+	}
+}
+
+// A fast process that writes several lines and exits before ReadLine is called
+// must still yield every buffered line before io.EOF: normal exit never closes
+// stdoutFile out from under unread pipe bytes.
+func TestFastExitPreservesBufferedStdoutLines(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "printf 'one\\ntwo\\nthree\\nfour\\nfive\\n'"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = p.Close() }()
+
+	// Wait for the process to exit completely BEFORE reading any line.
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast process did not exit")
+	}
+
+	want := []string{"one", "two", "three", "four", "five"}
+	var got []string
+	for {
+		line, err := p.ReadLine()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("ReadLine: %v", err)
+		}
+		got = append(got, string(line))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("lines after fast exit = %v, want %v", got, want)
 	}
 }

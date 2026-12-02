@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,6 +35,11 @@ var (
 
 	// killGrace is how long to wait after SIGTERM before sending SIGKILL.
 	killGrace = 2 * time.Second
+
+	// stdoutDrainGrace is how long Close/Kill wait after process exit for an
+	// active ReadLine goroutine to drain any buffered bytes and reach natural
+	// EOF before force-closing the stdout read pipe.
+	stdoutDrainGrace = 50 * time.Millisecond
 )
 
 // stopLeftovers ends what the leader left in its group. A test replaces it
@@ -69,9 +75,17 @@ type Process struct {
 	// depth) do not double-signal the process group.
 	killOnce sync.Once
 	// stdoutCloseOnce closes the parent-side read pipe after ReadLine has
-	// drained it. We intentionally do not close this from the Wait goroutine:
-	// doing so races process exit against the last stdout bytes.
+	// drained it, or when Close/Kill force-closes it after <-p.done to unblock
+	// a reader stuck on an escaped descendant holding stdout open. We
+	// intentionally do not close this from the Wait goroutine: doing so races
+	// normal process exit against unread stdout bytes.
 	stdoutCloseOnce sync.Once
+	// readStarted records that ReadLine was called at least once, so Close/Kill
+	// only spends stdoutDrainGrace when a reader may still be draining buffered
+	// output. stdoutEOF closes via stdoutEOFOnce once ReadLine observes EOF.
+	readStarted   atomic.Bool
+	stdoutEOF     chan struct{}
+	stdoutEOFOnce sync.Once
 }
 
 // SpawnConfig configures subprocess creation.
@@ -227,6 +241,7 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		stdin:            stdin,
 		stdout:           reader,
 		stdoutFile:       stdoutRead,
+		stdoutEOF:        make(chan struct{}),
 		stderrTail:       stderrTail,
 		stderrDrained:    stderrDrained,
 		done:             make(chan struct{}),
@@ -291,6 +306,7 @@ func (p *Process) WriteLine(data []byte) error {
 // ReadLine asynchronously kills the subprocess (so no orphan keeps writing
 // into a buffer nobody reads from) and returns ErrLineTooLong.
 func (p *Process) ReadLine() ([]byte, error) {
+	p.readStarted.Store(true)
 	line, err := p.readBoundedLine()
 	if err != nil {
 		if errors.Is(err, ErrLineTooLong) {
@@ -303,10 +319,12 @@ func (p *Process) ReadLine() ([]byte, error) {
 			})
 			return nil, err
 		}
-		// cmd.Wait() closes the stdout pipe, which can race with the read.
-		// Treat a closed-pipe error as EOF — the process is gone either way.
+		// cmd.Wait() or Close()/Kill() teardown closes the stdout pipe, which
+		// can race with the read. Treat a closed-pipe error as EOF — the
+		// process is gone either way.
 		if err == io.EOF || isClosedPipeErr(err) {
 			p.closeStdout()
+			p.markStdoutEOF()
 			return nil, io.EOF
 		}
 		return nil, err
@@ -321,6 +339,30 @@ func (p *Process) closeStdout() {
 			_ = p.stdoutFile.Close()
 		}
 	})
+}
+
+func (p *Process) markStdoutEOF() {
+	p.stdoutEOFOnce.Do(func() {
+		if p.stdoutEOF != nil {
+			close(p.stdoutEOF)
+		}
+	})
+}
+
+// releaseStdoutAfterExit closes the parent-side stdout read end once the
+// leader and its process group have exited (<-p.done). When a reader has
+// started and has not yet reached EOF, give it up to stdoutDrainGrace to finish
+// draining buffered bytes from a normal exit before force-closing stdoutFile.
+// Force-closing wakes a blocked ReadLine with os.ErrClosed (mapped to io.EOF)
+// if a setsid/setpgid descendant or unkillable helper kept the write end open.
+func (p *Process) releaseStdoutAfterExit() {
+	if p.readStarted.Load() && p.stdoutEOF != nil {
+		select {
+		case <-p.stdoutEOF:
+		case <-time.After(stdoutDrainGrace):
+		}
+	}
+	p.closeStdout()
 }
 
 // readBoundedLine returns the next newline-terminated line from stdout with
@@ -483,11 +525,13 @@ func (p *Process) Close() error {
 func (p *Process) Kill() error {
 	p.signalGroup(syscall.SIGKILL)
 	<-p.done
+	p.releaseStdoutAfterExit()
 	return errors.Join(p.err, p.groupErr)
 }
 
 // closed is Close's result once done has closed.
 func (p *Process) closed() error {
+	p.releaseStdoutAfterExit()
 	return errors.Join(p.closeResult(p.err), p.groupErr)
 }
 
