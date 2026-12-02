@@ -695,18 +695,33 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// escapeGitignoreLiteral escapes gitignore glob/escape metacharacters so the
-// pattern matches only the literal path (never treating `[1]` as a character
-// class matching `1`, or `*`/`?` as wildcards).
+// escapeGitignoreLiteral encodes path characters so Claude Code's `ignore@7.0.5`
+// matcher (filesystem.ts `ignore().add()`) matches ONLY this literal path:
+//   - `?` -> `\x3f`: `ignore@7.0.5`'s `/(?!\\)\?/g` replacer uses a negative
+//     lookahead instead of a lookbehind, so both `\?` and `[?]` fail to match
+//     a literal `?`. `\x3f` survives Step 4+13 as regex `\x3f`, matching only
+//     literal `?` (ASCII 0x3f) and rejecting any other character.
+//   - `*` -> `\x2a`: avoids both intermediate glob expansion and `ignore@7.0.5`'s
+//     unconditional trailing-wildcard replacer (`REGEX_REPLACE_TRAILING_WILDCARD`)
+//     as well as filesystem.ts's trailing `/**` strip.
+//   - `\`, `[`, `]` -> `\\`, `\[`, `\]`: prevents escape/range interpretation
+//     (e.g., `[1]` matching neighbor `1`).
+//   - trailing space -> `\ `: prevents gitignore's trailing-space strip.
 func escapeGitignoreLiteral(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 8)
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '\\', '*', '?', '[', ']':
+		case '?':
+			b.WriteString(`\x3f`)
+		case '*':
+			b.WriteString(`\x2a`)
+		case '\\', '[', ']':
 			b.WriteByte('\\')
+			b.WriteByte(s[i])
+		default:
+			b.WriteByte(s[i])
 		}
-		b.WriteByte(s[i])
 	}
 	out := b.String()
 	// Gitignore strips unescaped trailing spaces.
