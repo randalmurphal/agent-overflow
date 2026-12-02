@@ -1712,6 +1712,37 @@ AO reads the `item/completed` as the PTY's completion, which removes its
 live tray row (`observeCodexUnifiedExecComplete`). The mock writes the same
 frames from the terminals it announced (`cmd/ao-mockprovider/codex_terminals.go`).
 
+### One process table per thread (source-read 0.154.0 and 0.169.0)
+
+Read in `codex-rs/core/src/unified_exec/process_manager.rs`,
+`core/src/session/handlers.rs` and
+`core/src/tools/handlers/multi_agents/close_agent.rs`. Not run against a
+live Codex.
+
+- Each session, an agent's thread included, has its own
+  `UnifiedExecProcessManager`. `allocate_process_id` draws from
+  `1_000..100_000` and checks only that manager's ids, so two threads of one
+  root can hold different processes under one `processId`.
+- The three requests act on the table of the `threadId` they name. An
+  agent's command is reached only through the agent's thread id: the root's
+  `terminate` answers `false` for it and the root's `clean` leaves it running.
+- A thread's shutdown (`shutdown_session_runtime`: an unload, a V1
+  `close_agent`, the app-server's exit) calls `terminate_all_processes`. No
+  `item/completed` for those commands is promised to a client afterwards, and
+  AO stops routing a closed child's frames.
+- A V1 `close_agent` item completes with the receiver's previous status
+  whether `close_agent` returned an error or not.
+
+AO records the agent thread on the command's tracker from the frame that
+started it (`ProviderEvent.ScopeThreadID`). A Stop and a clean of an agent's
+command name that thread (`Session.TerminateBackgroundTerminal`,
+`Session.CleanBackgroundTerminals`), and the session refuses a thread it did
+not spawn. A clean Codex refuses with `thread not found` for an agent's
+thread has nothing left to clean and is not an error. An agent's command stops being live work when its thread reports
+`notLoaded` or a `close_agent` item names it (`endCodexAgentCommands`); a
+completion Codex still writes for it saves its row. The live-work rule is
+`codexCommandLiveLocked` in `internal/triage/codex_background_live.go`.
+
 ---
 
 ## Skills

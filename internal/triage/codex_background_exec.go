@@ -3,6 +3,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,16 @@ type unifiedExecTracker struct {
 	command      string
 	summary      string
 	parentID     string
+	// agentThreadID is the Codex thread that runs an agent's command. Each
+	// Codex thread holds its own processes, so a Stop and a clean of the
+	// command name this thread. Empty for a top-level command, and for a
+	// parented one the provider named no thread for (a code review's).
+	agentThreadID string
+	// ended marks an agent's command whose thread closed before Codex
+	// reported the command complete (endCodexAgentCommands). It is no longer
+	// live work; the tracker stays only so a completion Codex still writes
+	// saves the command's row.
+	ended bool
 	// executionTurnID is the agent turn that started an agent's command:
 	// Codex stamps the command's start and its exit with it
 	// (codex_execution_turn_id on the saved rows). Empty for a top-level
@@ -265,7 +276,7 @@ func codexUnifiedExecTrackerByProcessLocked(state *codexBackgroundState, process
 		delete(state.unifiedExecByProcess, processID)
 	}
 	for _, tracker := range state.unifiedExec {
-		if tracker != nil && tracker.processID == processID {
+		if tracker != nil && !tracker.ended && tracker.processID == processID {
 			state.unifiedExecByProcess[processID] = tracker.launchID
 			return tracker
 		}
@@ -278,7 +289,7 @@ func codexFirstUnboundUnifiedExecTrackerLocked(state *codexBackgroundState) *uni
 		return nil
 	}
 	for _, tracker := range state.unifiedExec {
-		if tracker != nil && tracker.processID == "" {
+		if tracker != nil && !tracker.ended && tracker.processID == "" {
 			return tracker
 		}
 	}
@@ -401,6 +412,36 @@ func removeCodexUnifiedExecTrackerLocked(state *codexBackgroundState, tracker *u
 		delete(state.unifiedExecByProcess, tracker.processID)
 	}
 	delete(state.unifiedExec, tracker.launchID)
+}
+
+// endCodexAgentCommands ends the commands the agent threads in agentThreadIDs
+// run: those threads closed. A Codex thread's shutdown terminates every
+// process it holds (codex-rs shutdown_session_runtime calls
+// terminate_all_processes), and nothing routes a closed thread's frames here,
+// so the close is the last evidence the command's end can have. Without it
+// the command would stay counted until the session ended.
+func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThreadIDs ...string) {
+	ended := false
+	r.mu.Lock()
+	state := r.codexBackgroundIfPresent(threadID)
+	if state != nil && !r.frameRetiredLocked(threadID, sessionToken) {
+		for _, tracker := range state.unifiedExec {
+			if tracker == nil || tracker.ended || tracker.agentThreadID == "" ||
+				!slices.Contains(agentThreadIDs, tracker.agentThreadID) {
+				continue
+			}
+			tracker.ended = true
+			tracker.output = cappedCommandOutput{}
+			if state.unifiedExecByProcess[tracker.processID] == tracker.launchID {
+				delete(state.unifiedExecByProcess, tracker.processID)
+			}
+			ended = true
+		}
+	}
+	r.mu.Unlock()
+	if ended {
+		r.emitCodexBackgroundChanged(threadID)
+	}
 }
 
 // observeCodexCommandOutput buffers output for live Codex unified exec

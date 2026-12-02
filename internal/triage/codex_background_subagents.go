@@ -299,6 +299,9 @@ func (r *Router) observeCodexSubagentStatus(evt provider.ProviderEvent) error {
 	if childID == "" || status == "" {
 		return nil
 	}
+	if status == "notLoaded" {
+		r.endCodexAgentCommands(evt.ThreadID, evt.SessionToken, childID)
+	}
 	launch, found, err := r.findPersistedCodexSpawnLaunchForStatus(evt.ThreadID, evt.ItemID, childID)
 	if err != nil || !found {
 		return err

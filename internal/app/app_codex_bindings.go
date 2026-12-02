@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"agent-overflow/internal/codexapp"
@@ -43,15 +44,16 @@ type CodexAccountUsageBucket struct {
 }
 
 // cleanCodexBackgroundTerminals asks the Codex app-server to terminate
-// every running unified-exec background PTY for `threadID`. This is the
-// thread-wide "Stop all" primitive for Codex; the per-row stop is
-// TerminateCodexBackgroundTerminal below.
+// every running unified-exec background PTY of `threadID`: the root
+// thread's, and those of each agent thread that runs a command, since each
+// Codex thread holds its own. A revert and a thread delete use it; a Stop
+// names one command (stopCodexBackgroundTasks).
 //
-// After the RPC succeeds, Codex emits one `item/completed` notification
+// After a clean succeeds, Codex emits one `item/completed` notification
 // per terminated PTY. Those update triage's transient tray state; the
 // command output becomes transcript history only if the model explicitly
 // waits/polls the terminal with write_stdin. No follow-up work is needed
-// here.
+// here. Every thread is attempted, and the failures are joined.
 //
 // Returns typed errors for:
 //
@@ -66,12 +68,22 @@ func (a *App) cleanCodexBackgroundTerminals(threadID string) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
 	}
-	return a.codexAppService().CleanBackgroundTerminals(threadID)
+	codex := a.codexAppService()
+	errs := []error{codex.CleanBackgroundTerminals(threadID, "")}
+	if a.triage != nil {
+		for _, agentThreadID := range a.triage.CodexAgentThreadsRunningCommands(threadID) {
+			errs = append(errs, codex.CleanBackgroundTerminals(threadID, agentThreadID))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // TerminateCodexBackgroundTerminal stops ONE running unified-exec
-// background PTY on `threadID`, identified by the app-server process id
-// the tray row carries as `meta.process_id`. It is the Codex counterpart
+// background PTY the root thread of `threadID` runs, identified by the
+// app-server process id the tray row carries as `meta.process_id`. An
+// agent's command is in its own thread's table, where a process id alone
+// does not name it: its row stops by launch id (StopBackgroundTasks). It
+// is the Codex counterpart
 // of StopClaudeTask — same tray affordance, different id namespace and a
 // different RPC (`thread/backgroundTerminals/terminate`), which is why
 // the frontend branches on provider rather than sharing one binding.
@@ -101,7 +113,7 @@ func (a *App) TerminateCodexBackgroundTerminal(threadID, processID string) (bool
 	if a.shuttingDown.Load() {
 		return false, ErrShuttingDown
 	}
-	return a.codexAppService().TerminateBackgroundTerminal(threadID, processID)
+	return a.codexAppService().TerminateBackgroundTerminal(threadID, "", processID)
 }
 
 // StopCodexSubagent interrupts the live child turn owned by launchID. The

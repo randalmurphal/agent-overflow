@@ -233,6 +233,7 @@ func (r *Router) observeCodexToolStart(evt provider.ProviderEvent) bool {
 		}
 		if tracker.parentID != "" {
 			tracker.executionTurnID = strings.TrimSpace(evt.TurnID)
+			tracker.agentThreadID = strings.TrimSpace(evt.ScopeThreadID)
 		}
 		state.unifiedExec[itemID] = tracker
 		if meta.ProcessID != "" {
@@ -329,6 +330,12 @@ func (r *Router) observeCodexToolComplete(evt provider.ProviderEvent) error {
 		if shouldStamp {
 			return r.stampCodexItemBackgrounded(evt.ThreadID, itemID, evt.SessionToken)
 		}
+	}
+
+	// A V1 close_agent shut its receivers' threads down, and the provider
+	// stopped routing their frames with this item.
+	if evt.ItemType == "close_agent" {
+		r.endCodexAgentCommands(evt.ThreadID, evt.SessionToken, decodeCodexItemMeta(evt.Meta).ReceiverThreadIDs...)
 	}
 
 	// wait_agent completion: the parent just resumed after blocking on

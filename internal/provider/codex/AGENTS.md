@@ -87,7 +87,8 @@ anchors separate. A full fork omits `lastTurnId` and skips tail validation.
 
 Typed command-execution items own terminal history. Raw `exec_command` output
 may enrich runtime metadata but must not create or reorder timeline rows.
-Background-terminal termination joins on the provider process ID.
+Background-terminal termination joins on the provider process ID in the
+thread that runs the process: each Codex thread numbers its own.
 
 Account, model, skill, MCP, approval, and dynamic-tool frames retain their
 provider-native wire types inside this package. Unknown notification methods

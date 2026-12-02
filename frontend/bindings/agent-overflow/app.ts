@@ -7086,8 +7086,11 @@ export function SyncThreadWindow(threadID: string, req: app$0.SyncThreadWindowRe
 
 /**
  * TerminateCodexBackgroundTerminal stops ONE running unified-exec
- * background PTY on `threadID`, identified by the app-server process id
- * the tray row carries as `meta.process_id`. It is the Codex counterpart
+ * background PTY the root thread of `threadID` runs, identified by the
+ * app-server process id the tray row carries as `meta.process_id`. An
+ * agent's command is in its own thread's table, where a process id alone
+ * does not name it: its row stops by launch id (StopBackgroundTasks). It
+ * is the Codex counterpart
  * of StopClaudeTask — same tray affordance, different id namespace and a
  * different RPC (`thread/backgroundTerminals/terminate`), which is why
  * the frontend branches on provider rather than sharing one binding.

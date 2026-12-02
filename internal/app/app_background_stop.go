@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -17,8 +18,8 @@ import (
 // agent's shell before the agent, which wakes the agent (claude-wire.md
 // §E6b). The call names the launches the person saw, as a confirmed Stop
 // does, and each is stopped by its provider's primitive: Claude's
-// stop_task per task, Codex's subagent interrupt per agent and one
-// terminal cleanup. Every named launch gets one result.
+// stop_task per task, Codex's subagent interrupt per agent and terminate
+// per terminal. Every named launch gets one result.
 
 // Background stop outcomes.
 const (
@@ -251,10 +252,9 @@ func stoppedOwner(row store.Item, byID map[string]store.Item, stoppedRoots map[s
 	return ""
 }
 
-// stopCodexBackgroundTasks interrupts each named live Codex subagent and,
-// when a named launch is a live background terminal, cleans the thread's
-// terminals once: Codex stops a terminal only thread-wide
-// (thread/backgroundTerminals/clean) or by process id.
+// stopCodexBackgroundTasks interrupts each named live Codex subagent and
+// terminates each named live background terminal. An interrupt ends no
+// terminal, so an agent's terminal is stopped only when it is named.
 func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named []string) []BackgroundTaskStop {
 	now := time.Now().UnixMilli()
 	rows = append(rows, a.triage.ListLiveCodexBackgroundTasks(threadID, now, now-store.BackgroundTaskRetentionMillis)...)
@@ -277,20 +277,25 @@ func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named
 	}
 
 	results := make([]BackgroundTaskStop, len(named))
-	var interrupts, cleaned []int
+	var stops []int
 	for i, id := range named {
 		results[i] = BackgroundTaskStop{LaunchItemID: id, Outcome: BackgroundStopEnded}
-		switch {
-		case agents[id]:
-			interrupts = append(interrupts, i)
-		case terminals[id]:
-			cleaned = append(cleaned, i)
+		if agents[id] || terminals[id] {
+			stops = append(stops, i)
 		}
 	}
 	codex := a.codexAppService()
-	runBounded(len(interrupts), backgroundStopsInFlight, func(j int) {
-		i := interrupts[j]
-		stopped, err := codex.StopSubagent(threadID, named[i])
+	runBounded(len(stops), backgroundStopsInFlight, func(j int) {
+		i := stops[j]
+		var (
+			stopped bool
+			err     error
+		)
+		if agents[named[i]] {
+			stopped, err = codex.StopSubagent(threadID, named[i])
+		} else {
+			stopped, err = a.terminateCodexBackgroundCommand(threadID, named[i])
+		}
 		switch {
 		case err != nil:
 			results[i] = BackgroundTaskStop{LaunchItemID: named[i], Outcome: BackgroundStopFailed, Error: err.Error()}
@@ -298,16 +303,27 @@ func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named
 			results[i].Outcome = BackgroundStopStopping
 		}
 	})
-	if len(cleaned) > 0 {
-		err := codex.CleanBackgroundTerminals(threadID)
-		for _, i := range cleaned {
-			results[i].Outcome = BackgroundStopStopping
-			if err != nil {
-				results[i] = BackgroundTaskStop{LaunchItemID: named[i], Outcome: BackgroundStopFailed, Error: err.Error()}
-			}
-		}
-	}
 	return results
+}
+
+// terminateCodexBackgroundCommand terminates one live Codex command by its
+// process id, in the Codex thread that runs it: the root's, or its agent's
+// (triage.CodexCommandStopTarget). False with no error means the command
+// had already ended. A terminate Codex answers false for a command still
+// listed stopped nothing, so it is a failure and the command stays listed.
+func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, error) {
+	target, live := a.triage.LiveCodexCommandStopTarget(threadID, launchID)
+	if !live {
+		return false, nil
+	}
+	if target.ProcessID == "" {
+		return false, errors.New("the command has no process id to stop it by")
+	}
+	terminated, err := a.codexAppService().TerminateBackgroundTerminal(threadID, target.AgentThreadID, target.ProcessID)
+	if err == nil && !terminated {
+		return false, errors.New("the command was not stopped by Codex")
+	}
+	return terminated, err
 }
 
 // runBounded calls fn(0..n-1) with at most limit calls in flight and

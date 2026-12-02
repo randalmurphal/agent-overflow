@@ -73,7 +73,10 @@ func New(deps Deps) *Service {
 	return &Service{deps: deps, skillsCache: skillsCache, usageCache: usageCache}
 }
 
-func (s *Service) CleanBackgroundTerminals(threadID string) error {
+// CleanBackgroundTerminals terminates every background terminal one Codex
+// thread of threadID's session holds: the agent thread agentThreadID, or the
+// root's for "".
+func (s *Service) CleanBackgroundTerminals(threadID, agentThreadID string) error {
 	session, active := s.session(threadID)
 	if !active {
 		return fmt.Errorf("app: clean codex background terminals: no active session for thread %s", threadID)
@@ -83,10 +86,12 @@ func (s *Service) CleanBackgroundTerminals(threadID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), backgroundTerminalStopTimeout)
 	defer cancel()
-	return session.CleanBackgroundTerminals(ctx)
+	return session.CleanBackgroundTerminals(ctx, agentThreadID)
 }
 
-func (s *Service) TerminateBackgroundTerminal(threadID, processID string) (bool, error) {
+// TerminateBackgroundTerminal terminates one background terminal by its
+// process id in the table of agentThreadID, or the root's for "".
+func (s *Service) TerminateBackgroundTerminal(threadID, agentThreadID, processID string) (bool, error) {
 	session, active := s.session(threadID)
 	if !active {
 		return false, fmt.Errorf("app: terminate codex background terminal: no active session for thread %s", threadID)
@@ -96,7 +101,7 @@ func (s *Service) TerminateBackgroundTerminal(threadID, processID string) (bool,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), backgroundTerminalStopTimeout)
 	defer cancel()
-	return session.TerminateBackgroundTerminal(ctx, processID)
+	return session.TerminateBackgroundTerminal(ctx, agentThreadID, processID)
 }
 
 // StopSubagent interrupts the live child turn owned by launchID. Codex's

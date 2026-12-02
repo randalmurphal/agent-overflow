@@ -17,10 +17,10 @@ func TestBackgroundControlsDistinguishMissingMismatchAndForward(t *testing.T) {
 	missing := New(Deps{Reaper: procutiltest.Reaper(), Session: func(threadID string) (*codex.Session, bool) {
 		return nil, threadID == "other-provider"
 	}})
-	if err := missing.CleanBackgroundTerminals("missing"); err == nil || !strings.Contains(err.Error(), "no active session") {
+	if err := missing.CleanBackgroundTerminals("missing", ""); err == nil || !strings.Contains(err.Error(), "no active session") {
 		t.Fatalf("missing error = %v", err)
 	}
-	if _, err := missing.TerminateBackgroundTerminal("other-provider", "42"); err == nil || !strings.Contains(err.Error(), "not a Codex thread") {
+	if _, err := missing.TerminateBackgroundTerminal("other-provider", "", "42"); err == nil || !strings.Contains(err.Error(), "not a Codex thread") {
 		t.Fatalf("mismatch error = %v", err)
 	}
 
@@ -34,7 +34,7 @@ func TestBackgroundControlsDistinguishMissingMismatchAndForward(t *testing.T) {
 		return nil
 	})
 	cleanService := New(Deps{Reaper: procutiltest.Reaper(), Session: func(string) (*codex.Session, bool) { return session, true }})
-	if err := cleanService.CleanBackgroundTerminals("thread"); err != nil {
+	if err := cleanService.CleanBackgroundTerminals("thread", ""); err != nil {
 		t.Fatalf("CleanBackgroundTerminals: %v", err)
 	}
 	terminateSession := codex.NewTerminateBackgroundTerminalTestSession(func(ctx context.Context, id string) (bool, error) {
@@ -45,7 +45,7 @@ func TestBackgroundControlsDistinguishMissingMismatchAndForward(t *testing.T) {
 		return true, nil
 	})
 	terminateService := New(Deps{Reaper: procutiltest.Reaper(), Session: func(string) (*codex.Session, bool) { return terminateSession, true }})
-	terminated, err := terminateService.TerminateBackgroundTerminal("thread", "1734029")
+	terminated, err := terminateService.TerminateBackgroundTerminal("thread", "", "1734029")
 	if err != nil || !terminated || processID != "1734029" || !cleanCalled.Load() {
 		t.Fatalf("terminate=%v id=%q clean=%v err=%v", terminated, processID, cleanCalled.Load(), err)
 	}

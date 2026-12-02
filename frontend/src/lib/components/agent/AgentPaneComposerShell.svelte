@@ -301,7 +301,6 @@
           threadId={bg.threadId}
           runningCount={trayRunningCount}
           {pane}
-          scoped
           {onOpenAgent}
           idPrefix="agent-pane"
         />

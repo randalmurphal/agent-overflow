@@ -37,7 +37,7 @@ func startAgentCommand(t *testing.T, r *Router, threadID, spawnID, itemID, pid, 
 	t.Helper()
 	if err := r.Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: threadID, ItemID: itemID,
-		ItemType: "commandExecution", TurnID: childTurnID, ParentToolUseID: spawnID,
+		ItemType: "commandExecution", TurnID: childTurnID, ParentToolUseID: spawnID, ScopeThreadID: "child-1",
 		Meta: buildUnifiedExecStartMeta(t, pid, "sleep 60"), Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("agent command start %s: %v", itemID, err)

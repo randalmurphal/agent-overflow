@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"maps"
 
 	"agent-overflow/internal/provider"
 )
@@ -58,7 +59,7 @@ func NewProbeAndResumeTestSession(
 // through this path.
 func NewCleanBackgroundTerminalsTestSession(cleanFn func(ctx context.Context) error) *Session {
 	return &Session{
-		cleanBackgroundTerminalsFn: cleanFn,
+		cleanBackgroundTerminalsFn: func(ctx context.Context, _ string) error { return cleanFn(ctx) },
 	}
 }
 
@@ -76,7 +77,27 @@ func NewTerminateBackgroundTerminalTestSession(
 	terminateFn func(ctx context.Context, processID string) (bool, error),
 ) *Session {
 	return &Session{
+		terminateBackgroundTerminalFn: func(ctx context.Context, _ string, processID string) (bool, error) {
+			return terminateFn(ctx, processID)
+		},
+	}
+}
+
+// NewAgentBackgroundTerminalsTestSession returns a session that owns the
+// agent threads in agentLaunches (agent thread id to spawn launch id) and
+// resolves every background-terminal terminate and clean from the supplied
+// functions, which receive the agent thread a request named, "" for the
+// root's. Ownership validation runs as in production. Same caveat as the
+// other helpers: callers MUST NOT call Send / Interrupt / Close on it.
+func NewAgentBackgroundTerminalsTestSession(
+	agentLaunches map[string]string,
+	terminateFn func(ctx context.Context, agentThreadID, processID string) (bool, error),
+	cleanFn func(ctx context.Context, agentThreadID string) error,
+) *Session {
+	return &Session{
+		collab:                        sessionCollabState{childParentByThread: maps.Clone(agentLaunches)},
 		terminateBackgroundTerminalFn: terminateFn,
+		cleanBackgroundTerminalsFn:    cleanFn,
 	}
 }
 
