@@ -264,6 +264,7 @@ func isUnsafeChildProjectionEvent(kind provider.EventKind) bool {
 		provider.EventUserInputRequest,
 		provider.EventUserInputResolved,
 		provider.EventUsageProgress,
+		provider.EventSubagentUsage,
 		provider.EventError,
 		provider.EventNotification,
 		provider.EventContentBlockStart,

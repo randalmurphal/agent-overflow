@@ -129,6 +129,29 @@ type CompactionEvent struct {
 	Summary   string
 }
 
+// SubagentResumeInfo describes an existing subagent being woken for a new round
+// by a follow-up tool call (for example, agy's send_message targeting an idle
+// subagent).
+type SubagentResumeInfo struct {
+	ChildID          string
+	TranscriptRootID string
+	SubagentType     string
+	Description      string
+	Model            string
+	Effort           string
+	Prompt           string
+}
+
+// SubagentResumeHandle encapsulates provider-internal state captured when a
+// tool call starts waking an existing subagent, keeping cursor and inbox
+// ownership inside the provider flavor.
+type SubagentResumeHandle interface {
+	Info() SubagentResumeInfo
+	Claim(carrierToolCallID string) bool
+	Watch(ctx context.Context, launch SubagentLaunchContext)
+	Release()
+}
+
 // SubagentLaunchContext carries the parent session context for a flavor that
 // tracks an asynchronous subagent out of band.
 type SubagentLaunchContext struct {
@@ -137,6 +160,7 @@ type SubagentLaunchContext struct {
 	TurnID              string
 	ToolCallID          string
 	RawLaunchToolCallID string
+	TranscriptRootID    string
 	ParentToolUseID     string
 	RawInput            json.RawMessage
 	Started             NormalizedToolStart
@@ -163,6 +187,7 @@ type Flavor interface {
 	MapRuntimeMode(rt provider.RuntimeMode, im provider.InteractionMode, available []SessionMode) (modeID string, policy PermissionPolicy)
 	ConvertUsage(u Usage, model string) provider.TokenUsage
 	NormalizeToolStart(u *ToolCallUpdate) NormalizedToolStart
+	EnrichToolStart(ctx context.Context, ownerSessionID, parentToolUseID string, u *ToolCallUpdate, norm *NormalizedToolStart)
 	NormalizeToolComplete(u *ToolCallUpdate, started NormalizedToolStart) NormalizedToolComplete
 	ClassifyPermission(threadID, turnID, requestID string, req RequestPermissionParams, policy PermissionPolicy) PermissionClassification
 	ExtractPendingQuestion(u *ToolCallUpdate) ([]provider.UserInputQuestion, bool)
@@ -172,7 +197,11 @@ type Flavor interface {
 	ResolvePromptStepAnchor(ctx context.Context, sessionID, content string, beforeToken any) string
 	AfterPrompt(ctx context.Context, sessionID string, stopReason string, beforeToken any) *PromptOutcomeOverride
 	ShouldHoldSpontaneousWakeClose(ctx context.Context, sessionID string) bool
+	AdvanceSpontaneousWakeUsageCursor(ctx context.Context, sessionID string)
+	CollectSpontaneousWakeUsage(ctx context.Context, sessionID, fallbackModel string) (*provider.TokenUsage, []provider.ModelTokenUsage)
 	CanTrackSubagent(sessionID string) bool
+	PrepareSubagentResume(ctx context.Context, ownerSessionID string, u *ToolCallUpdate) SubagentResumeHandle
+	NudgeSubagentWatchers(sessionID string)
 	WatchSubagent(ctx context.Context, launch SubagentLaunchContext)
 	ResolveSubagentLaunch(ctx context.Context, sessionID, childConversationID string) (string, bool)
 	LookupSubagentParent(ctx context.Context, childConversationID string) (ownerConvID, launchToolCallID string, handled bool)
@@ -667,13 +696,28 @@ func (DefaultFlavor) AfterPrompt(context.Context, string, string, any) *PromptOu
 	return nil
 }
 
+func (DefaultFlavor) EnrichToolStart(context.Context, string, string, *ToolCallUpdate, *NormalizedToolStart) {
+}
+
 func (DefaultFlavor) ShouldHoldSpontaneousWakeClose(context.Context, string) bool {
 	return false
+}
+
+func (DefaultFlavor) AdvanceSpontaneousWakeUsageCursor(context.Context, string) {}
+
+func (DefaultFlavor) CollectSpontaneousWakeUsage(context.Context, string, string) (*provider.TokenUsage, []provider.ModelTokenUsage) {
+	return nil, nil
 }
 
 func (DefaultFlavor) CanTrackSubagent(string) bool {
 	return false
 }
+
+func (DefaultFlavor) PrepareSubagentResume(context.Context, string, *ToolCallUpdate) SubagentResumeHandle {
+	return nil
+}
+
+func (DefaultFlavor) NudgeSubagentWatchers(string) {}
 
 func (DefaultFlavor) WatchSubagent(context.Context, SubagentLaunchContext) {}
 

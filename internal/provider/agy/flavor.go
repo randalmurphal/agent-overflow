@@ -28,9 +28,15 @@ type Flavor struct {
 	AppDataDir string
 
 	subagentMu            sync.Mutex
+	subagentNextClaimID   uint64
 	subagentLaunchByChild map[string]string
 	subagentChildByLaunch map[string]string
 	subagentParentByChild map[string]subagentParentSource
+	subagentWatchStates   map[string]*subagentWatchState
+	subagentDescByChild   map[string]subagentDescriptorInfo
+
+	wakeUsageMu      sync.Mutex
+	wakeUsageCursors map[string]*spontaneousWakeUsageCursor
 
 	// mcpTrustMu guards session-registered AO server membership and whether
 	// any colliding third-party MCP server name exists (in session config or

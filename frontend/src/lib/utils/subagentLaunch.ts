@@ -209,6 +209,74 @@ export function codexSubagentReceiverLabels(items: readonly Item[]): Map<string,
   return labels;
 }
 
+export const EMPTY_SUBAGENT_LABELS: ReadonlyMap<string, string> = new Map();
+
+export function sameStringMap(
+  a: ReadonlyMap<string, string>,
+  b: ReadonlyMap<string, string>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (!b.has(key) || b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+/**
+ * Builds a single-pass map from subagent conversation/task id to display label
+ * across loaded launch rows. Preserves Codex's exact nickname/path rules while
+ * adding Claude and Antigravity launch/carrier labels (`Agent`, `Task`, and
+ * background `SendMessage` resume carriers). Non-launch tool calls that merely
+ * reference a task id are excluded so labels only come from actual launches.
+ * Returns the shared EMPTY_SUBAGENT_LABELS instance when no labels are present
+ * so callers avoid per-revision allocations and Svelte prop churn.
+ */
+export function subagentDisplayLabels(
+  items: readonly Item[],
+  threadProvider?: string,
+): ReadonlyMap<string, string> {
+  if (items.length === 0) return EMPTY_SUBAGENT_LABELS;
+  let labels: Map<string, string> | null = null;
+  const isCodex = threadProvider === 'codex';
+  for (const item of items) {
+    if (item.kind !== 'tool_call') continue;
+    if (isCodexSubagentLaunchItem(item)) {
+      const launchInfo = codexSubagentLaunchInfo(item);
+      for (const receiverThreadId of launchInfo.receiverThreadIds) {
+        if (!labels) labels = new Map<string, string>();
+        labels.set(receiverThreadId, launchInfo.agentLabel);
+      }
+      continue;
+    }
+    if (isCodex) continue;
+    const toolName = (item.toolName ?? '').trim();
+    const isAgentLaunch = toolName === 'Agent' || toolName === 'Task';
+    const isResumeCarrier = !isAgentLaunch && isClaudeResumeCarrierItem(item);
+    if (!isAgentLaunch && !isResumeCarrier) continue;
+    const meta = parseJsonObject(item.meta);
+    const taskId = extractClaudeTaskID(item)
+      ?? (typeof meta?.agent_id === 'string' && meta.agent_id.trim() ? meta.agent_id.trim() : null);
+    if (!taskId || labels?.has(taskId)) continue;
+    let label = '';
+    if (isResumeCarrier) {
+      const identity = claudeResumeCarrierIdentity(item);
+      label = identity.description || (identity.name !== 'Agent' ? identity.name : '');
+    } else {
+      const input = readClaudeSubagentInputFromStrings(item.payloadMeta, item.meta);
+      label = trimmedInputString(input, 'description')
+        || (typeof meta?.description === 'string' ? meta.description.trim() : '')
+        || trimmedInputString(input, 'subagent_type')
+        || (typeof meta?.subagent_type === 'string' ? meta.subagent_type.trim() : '');
+    }
+    if (label) {
+      if (!labels) labels = new Map<string, string>();
+      labels.set(taskId, label);
+    }
+  }
+  return labels ?? EMPTY_SUBAGENT_LABELS;
+}
+
 // ---------------------------------------------------------------------
 // Provider-neutral launch predicate
 // ---------------------------------------------------------------------
@@ -553,9 +621,13 @@ export function subagentLaunchInfo(
     // task id; an ordinary SendMessage is neither.
     if (!isClaudeResumeCarrierItem(item)) return null;
     const identity = claudeResumeCarrierIdentity(item);
+    const provider: 'claude' | 'agy' =
+      ctx.threadProvider === 'agy' || parseJsonObject(item.meta)?.provider === 'agy'
+        ? 'agy'
+        : 'claude';
     return {
       kind: 'agent',
-      provider: 'claude',
+      provider,
       background: true,
       name: identity.name,
       ...(identity.model ? { model: identity.model } : {}),

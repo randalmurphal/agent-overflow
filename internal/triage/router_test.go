@@ -76,6 +76,7 @@ func TestAllEventKindsListIsComplete(t *testing.T) {
 		provider.EventSessionStatus:              true,
 		provider.EventTokenUsage:                 true,
 		provider.EventUsageProgress:              true,
+		provider.EventSubagentUsage:              true,
 		provider.EventError:                      true,
 		provider.EventTodoUpdate:                 true,
 		provider.EventTaskCreate:                 true,

@@ -13,6 +13,7 @@
   import { threadFindBackend } from '../../stores/timelineSelectionSupport';
   import { paneWorkspacePath, type ThreadPane } from '../../stores/thread.svelte';
   import { FIND_TEXT_SELECTOR, rowFindFollowsExpansion, rowFindRuns } from './threadFindText';
+  import { subagentDisplayLabels } from '../../utils/subagentLaunch';
   import { getThreadScrollSnapshot } from '../../utils/threadScrollSnapshots';
   import { createFindHighlighter, findHighlightName, type FindHighlighter } from '../../utils/findHighlights';
 
@@ -40,6 +41,11 @@
   function rowElement(container: HTMLElement, itemId: string): HTMLElement | null {
     return container.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
   }
+
+  let subagentLabels = $derived.by(() => {
+    void timeline?.timelineRevision;
+    return untrack(() => subagentDisplayLabels(timeline?.items ?? [], timeline?.thread?.provider));
+  });
 
   let highlighter: FindHighlighter | null = null;
   let highlighterRoot: HTMLElement | null = null;
@@ -91,6 +97,7 @@
       expandedItemData: (itemId, stateKey) => timeline?.expandedItemData(itemId, stateKey),
       liveReasoningText: (itemId) => timeline?.liveThinkingTailForItem(itemId) ?? null,
       isItemSmoothing: (itemId) => timeline?.isItemSmoothing(itemId) ?? false,
+      subagentLabels,
     }),
     findRunsLive: rowFindFollowsExpansion,
     paint: (query, currentItemId) => {

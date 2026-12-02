@@ -181,14 +181,22 @@ export function classifyToolName(
       };
     case "TaskList":
     case "TaskGet":
+    case "manage_task":
       // Read-only members of the Claude Code 2.1.150+ Task* family
-      // (the new TodoWrite replacement). TaskCreate / TaskUpdate are
-      // intercepted in the Go parser and never reach the timeline;
-      // List/Get stay visible as regular tool rows so users can see
-      // the model inspecting its task list.
+      // (the new TodoWrite replacement) and Antigravity's manage_task tool.
+      // TaskCreate / TaskUpdate are intercepted in the Go parser and never
+      // reach the timeline; List/Get/manage_task stay visible as regular tool
+      // rows so users can see the model inspecting or managing tasks.
       return {
         icon: "checklist",
-        label: raw === "TaskGet" ? "task" : "tasks",
+        label: raw === "TaskGet" || raw === "manage_task" ? "task" : "tasks",
+        isSubagent: false,
+      };
+    case "manage_subagents":
+    case "define_subagent":
+      return {
+        icon: "robot",
+        label: raw === "manage_subagents" ? "subagents" : "subagent",
         isSubagent: false,
       };
     case "ListAgents":

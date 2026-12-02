@@ -33,6 +33,7 @@ export function toolCardInputPreview(
   item: Item,
   summaryMeta: Record<string, unknown> | null,
   itemMeta: Record<string, unknown> | null,
+  aoNames?: AoToolNames,
 ): string {
   if (item.toolName === 'wait_agent') {
     return waitAgentPreview(item, itemMeta);
@@ -46,10 +47,18 @@ export function toolCardInputPreview(
     if (search) return search;
   }
   if (item.toolName === 'SendMessage') {
-    const peer = sendMessagePreview(itemMeta);
+    const peer = sendMessagePreview(itemMeta, aoNames?.subagent);
     if (peer) return peer;
   }
-  const ao = aoToolPresentation(itemMeta);
+  if (item.toolName === 'manage_subagents') {
+    const managed = manageSubagentsPreview(itemMeta, aoNames?.subagent);
+    if (managed) return managed;
+  }
+  if (item.toolName === 'manage_task') {
+    const task = manageTaskPreview(itemMeta, aoNames?.subagent);
+    if (task) return task;
+  }
+  const ao = aoToolPresentation(itemMeta, aoNames);
   if (ao) return ao.what;
   const mcp = mcpPreviewFromMeta(itemMeta);
   if (mcp) return mcp;
@@ -117,7 +126,7 @@ export function presentToolCardInputPreview(
   const ao = aoToolPresentation(itemMeta, aoNames);
   if (ao) return { text: ao.what };
 
-  const raw = toolCardInputPreview(item, summaryMeta, itemMeta);
+  const raw = toolCardInputPreview(item, summaryMeta, itemMeta, aoNames);
   const afterPrefix = stripToolNamePrefix(raw, item.toolName);
   const decoded = decodeToolCardPreview(afterPrefix);
   const text = displayTextForPreview(decoded.text, workspacePath);
@@ -495,7 +504,12 @@ function skillPreviewFromMeta(itemMeta: Record<string, unknown> | null): string 
  * to the empty string, which lets the caller use the ordinary summary
  * path.
  */
-function sendMessagePreview(itemMeta: Record<string, unknown> | null): string {
+const CONV_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sendMessagePreview(
+  itemMeta: Record<string, unknown> | null,
+  resolveSubagent?: (id: string) => string,
+): string {
   const description = itemMeta?.recipient_description;
   if (typeof description === 'string' && description.trim()) return `To ${description.trim()}`;
   const input = itemMeta?.input;
@@ -503,7 +517,77 @@ function sendMessagePreview(itemMeta: Record<string, unknown> | null): string {
   const fields = input as Record<string, unknown>;
   const raw = typeof fields.recipient === 'string' ? fields.recipient : fields.to;
   const recipient = typeof raw === 'string' ? raw.trim() : '';
-  return recipient ? `To ${recipient}` : '';
+  if (!recipient) return '';
+  const resolved = resolveSubagent?.(recipient)?.trim();
+  return `To ${resolved || recipient}`;
+}
+
+function manageSubagentsPreview(
+  itemMeta: Record<string, unknown> | null,
+  resolveSubagent?: (id: string) => string,
+): string {
+  const input = itemMeta?.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
+  const fields = input as Record<string, unknown>;
+  const action = readString(fields.action) || readString(fields.Action);
+  if (!action) return '';
+  const lower = action.toLowerCase();
+  if (lower === 'list') return 'List subagents';
+  if (lower === 'kill_all') return 'Kill all subagents';
+  const hasPreResolvedTargets = Array.isArray(fields.targets) && fields.targets.length > 0;
+  const rawTargets: readonly unknown[] = hasPreResolvedTargets
+    ? (fields.targets as readonly unknown[])
+    : Array.isArray(fields.conversation_ids)
+      ? fields.conversation_ids
+      : Array.isArray(fields.ConversationIds)
+        ? fields.ConversationIds
+        : [];
+  const names = rawTargets
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map((entry) => {
+      const trimmed = entry.trim();
+      if (hasPreResolvedTargets && !CONV_UUID_RE.test(trimmed)) return trimmed;
+      return resolveSubagent?.(trimmed)?.trim() || trimmed;
+    });
+  if (lower === 'kill') {
+    return names.length > 0 ? `Kill ${names.join(', ')}` : 'Kill subagents';
+  }
+  return names.length > 0 ? `${action} ${names.join(', ')}` : action;
+}
+
+function manageTaskPreview(
+  itemMeta: Record<string, unknown> | null,
+  resolveSubagent?: (id: string) => string,
+): string {
+  const input = itemMeta?.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
+  const fields = input as Record<string, unknown>;
+  const action = readString(fields.action) || readString(fields.Action);
+  const taskId = readString(fields.task_id) || readString(fields.TaskId);
+  if (action.toLowerCase() === 'list' && !taskId) return 'List tasks';
+  if (!action && !taskId) return '';
+  if (!taskId) return action;
+  const slash = taskId.indexOf('/');
+  let displayId = taskId;
+  let resolvedFromMap = false;
+  if (slash > 0 && slash + 1 < taskId.length) {
+    const prefix = taskId.slice(0, slash);
+    const slug = taskId.slice(slash + 1);
+    const resolved = resolveSubagent?.(prefix)?.trim();
+    if (resolved) {
+      displayId = `${resolved} / ${slug}`;
+      resolvedFromMap = true;
+    } else if (CONV_UUID_RE.test(prefix)) {
+      displayId = slug;
+    }
+  }
+  if (!resolvedFromMap) {
+    const fromDesc = readString(fields.description);
+    if (fromDesc && !CONV_UUID_RE.test(fromDesc) && !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(fromDesc)) {
+      return fromDesc;
+    }
+  }
+  return action ? `${action} ${displayId}` : displayId;
 }
 
 function toolSearchPreview(itemMeta: Record<string, unknown> | null): string {

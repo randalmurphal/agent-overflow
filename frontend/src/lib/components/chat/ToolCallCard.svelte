@@ -149,7 +149,7 @@
        (rendered via displayModelLabel). -->
   <AdvisorRow {pane} {item} />
 {:else}
-  <GenericToolCallRow {pane} {item} />
+  <GenericToolCallRow {pane} {item} subagentLabels={codexSubagentReceiverLabels} />
 {/if}
 
 {#if notificationSummary}

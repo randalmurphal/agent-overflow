@@ -3,6 +3,7 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1067,5 +1068,956 @@ func TestWatchSubagentFailedAndCancelledEditSuppressesDiff(t *testing.T) {
 	}
 	if gotStatuses["failed"] != 1 || gotStatuses["killed"] != 1 || gotStatuses["declined"] != 1 {
 		t.Fatalf("child completion statuses = %+v, want failed=1 killed=1 declined=1", gotStatuses)
+	}
+}
+
+func TestWatchSubagentResumeWakeRoundAndSubagentUsage(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+		"subagentDescriptor": map[string]any{
+			"typeName": "self",
+			"role":     "Track 2 Triage & Store Implementer",
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender": parentID,
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+
+	fullPath := filepath.Join(appDataDir, "brain", childID, ".system_generated", "logs", "transcript_full.jsonl")
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index":        1,
+		"type":              "PLANNER_RESPONSE",
+		"status":            "DONE",
+		"model":             "gemini-4-neon-high",
+		"input_tokens":      3000,
+		"cache_read_tokens": 40000,
+		"output_tokens":     500,
+		"content":           "Round 1 work done.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-1.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"content":   "Round 1 report.",
+	})
+
+	flavor := NewFlavor(appDataDir)
+	flavor.subagentPollInterval = 10 * time.Millisecond
+	var round1Events []provider.ProviderEvent
+	flavor.WatchSubagent(context.Background(), acp.SubagentLaunchContext{
+		SessionID:        parentID,
+		ThreadID:         "t-wake",
+		TurnID:           "turn-1",
+		ToolCallID:       "call_launch_1",
+		TranscriptRootID: "call_launch_1",
+		RawInput:         json.RawMessage(`{"TypeName":"self","Role":"Track 2 Triage & Store Implementer","Model":"inherit"}`),
+		Started:          acp.NormalizedToolStart{SubagentType: "self", Description: "Track 2 Triage & Store Implementer"},
+		ParentModel:      "gemini-4-neon",
+		ParentEffort:     "high",
+		Emit: func(evt provider.ProviderEvent) {
+			round1Events = append(round1Events, evt)
+		},
+	})
+
+	var r1Usage provider.TokenUsage
+	var r1UsageModel string
+	var r1BatchKey string
+	for _, ev := range round1Events {
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			r1BatchKey = ev.SubagentUsage.BatchKey
+			for _, m := range ev.SubagentUsage.Models {
+				r1UsageModel = m.Model
+				r1Usage.Add(m.TokenUsage)
+			}
+		}
+	}
+	if r1BatchKey == "" {
+		t.Fatal("round 1 EventSubagentUsage missing BatchKey")
+	}
+	if r1UsageModel != "gemini-4-neon" || r1Usage.InputTokens != 3000 || r1Usage.CacheReadInputTokens != 40000 || r1Usage.OutputTokens != 500 {
+		t.Fatalf("round 1 usage = model:%q %+v, want gemini-4-neon in=3000 cache=40000 out=500", r1UsageModel, r1Usage)
+	}
+
+	// Round 2: parent calls send_message to wake the idle subagent.
+	sendTC := &acp.ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"Fix the final sibling case."}`),
+	}
+	handle := flavor.PrepareSubagentResume(context.Background(), parentID, sendTC)
+	if handle == nil {
+		t.Fatal("PrepareSubagentResume returned nil for idle child subagent")
+	}
+	info := handle.Info()
+	if info.ChildID != childID || info.TranscriptRootID != "call_launch_1" || info.Description != "Track 2 Triage & Store Implementer" || info.SubagentType != "self" || info.Model != "gemini-4-neon" || info.Effort != "high" {
+		t.Fatalf("PrepareSubagentResume info = %+v", info)
+	}
+	if !handle.Claim("call_send_2") {
+		t.Fatal("handle.Claim returned false for idle child")
+	}
+
+	// Append Round 2 transcript step (including child calling send_message back to parent).
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index":        5,
+		"type":              "PLANNER_RESPONSE",
+		"status":            "DONE",
+		"model":             "gemini-4-neon-high",
+		"input_tokens":      1200,
+		"cache_read_tokens": 90000,
+		"output_tokens":     250,
+		"content":           "Round 2 fix complete.",
+		"tool_calls": []map[string]any{
+			{"name": "send_message", "args": map[string]any{"Recipient": parentID, "Message": "Round 2 report."}},
+		},
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 6,
+		"type":       "GENERIC",
+		"status":     "DONE",
+		"content":    "Message sent.",
+	})
+
+	var mu sync.Mutex
+	var round2Events []provider.ProviderEvent
+	step5Seen := make(chan struct{})
+	var step5Once sync.Once
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handle.Watch(context.Background(), acp.SubagentLaunchContext{
+			SessionID:        parentID,
+			ThreadID:         "t-wake",
+			TurnID:           "turn-2",
+			ToolCallID:       "call_send_2",
+			TranscriptRootID: info.TranscriptRootID,
+			Started:          acp.NormalizedToolStart{SubagentType: info.SubagentType, Description: info.Description},
+			ParentModel:      "gemini-4-neon",
+			ParentEffort:     "high",
+			Emit: func(evt provider.ProviderEvent) {
+				mu.Lock()
+				round2Events = append(round2Events, evt)
+				mu.Unlock()
+				if evt.Kind == provider.EventTextDelta && evt.ItemID == "agy-sub:"+childID+":text:5" {
+					step5Once.Do(func() { close(step5Seen) })
+				}
+			},
+		})
+	}()
+
+	// Wait deterministically until Round 2 has polled past scanParentInbox and
+	// streamed step 5, then confirm it has NOT prematurely settled on Round 1's report-1.json.
+	select {
+	case <-step5Seen:
+	case <-done:
+		t.Fatal("Round 2 WatchSubagent prematurely settled on Round 1's old parent inbox report")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Round 2 step 5 text")
+	}
+	select {
+	case <-done:
+		t.Fatal("Round 2 WatchSubagent prematurely settled before report-2.json arrived")
+	default:
+	}
+
+	// Deliver Round 2's report to parent inbox.
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-2.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"content":   "Round 2 report.",
+	})
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Round 2 WatchSubagent did not settle after report-2.json arrived")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var r2Usage provider.TokenUsage
+	var sawRound2Text, sawRound1Dup, sawParentRecipientLabel, sawRound2Notif bool
+	for _, ev := range round2Events {
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			for _, m := range ev.SubagentUsage.Models {
+				r2Usage.Add(m.TokenUsage)
+			}
+		} else if ev.Kind == provider.EventTextDelta {
+			if ev.ItemID == "agy-sub:"+childID+":text:1" {
+				sawRound1Dup = true
+			}
+			if ev.ItemID == "agy-sub:"+childID+":text:5" && ev.ParentToolUseID == "call_launch_1" {
+				sawRound2Text = true
+			}
+		} else if ev.Kind == provider.EventToolStart && ev.ParentToolUseID == "call_launch_1" && ev.ItemType == "SendMessage" {
+			var m map[string]any
+			if json.Unmarshal(ev.Meta, &m) == nil && m["recipient_description"] == "Parent Agent" {
+				sawParentRecipientLabel = true
+			}
+		} else if ev.Kind == provider.EventBackgroundTaskNotification && ev.ItemID == "call_send_2" && ev.Content == "Round 2 report." {
+			sawRound2Notif = true
+		}
+	}
+	if sawRound1Dup {
+		t.Fatal("Round 2 re-emitted Round 1 transcript step 1")
+	}
+	if !sawRound2Text {
+		t.Fatalf("Round 2 missing step 5 text parented to transcript root call_launch_1; events=%+v", round2Events)
+	}
+	if !sawParentRecipientLabel {
+		t.Fatalf("child send_message to parent missing recipient_description='Parent Agent'; events=%+v", round2Events)
+	}
+	if !sawRound2Notif {
+		t.Fatalf("Round 2 missing settlement notification on carrier call_send_2; events=%+v", round2Events)
+	}
+	if r2Usage.InputTokens != 1200 || r2Usage.CacheReadInputTokens != 90000 || r2Usage.OutputTokens != 250 {
+		t.Fatalf("round 2 usage = %+v, want ONLY round 2 (in=1200 cache=90000 out=250)", r2Usage)
+	}
+}
+
+func TestWatchSubagentClaimHandoffsSettledRoundWithoutBlockingAndRejectsMidFlight(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+	base := time.Now().UTC()
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender":    parentID,
+		"timestamp": base.Add(-2 * time.Minute).Format(time.RFC3339Nano),
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+
+	flavor := NewFlavor(appDataDir)
+	// Deliberately long poll interval so Round 1 can ONLY settle promptly via nudgeCh.
+	flavor.subagentPollInterval = 5 * time.Second
+
+	discovered := make(chan struct{})
+	r1Settling := make(chan struct{})
+	releaseR1Settle := make(chan struct{})
+	var r1SettleGateOnce sync.Once
+	var orderMu sync.Mutex
+	var eventOrder []string
+	r1Done := make(chan struct{})
+	go func() {
+		defer close(r1Done)
+		flavor.WatchSubagent(context.Background(), acp.SubagentLaunchContext{
+			SessionID:  parentID,
+			ThreadID:   "t-nudge",
+			TurnID:     "turn-1",
+			ToolCallID: "call_launch_1",
+			Started:    acp.NormalizedToolStart{SubagentType: "self"},
+			Emit: func(ev provider.ProviderEvent) {
+				if ev.Kind == provider.EventBackgroundTaskNotification {
+					// Gate Round 1 right in the middle of emitting its settlement so
+					// we deterministically exercise handoff while Round 1 is still active.
+					r1SettleGateOnce.Do(func() {
+						close(r1Settling)
+						<-releaseR1Settle
+					})
+					orderMu.Lock()
+					eventOrder = append(eventOrder, "r1:settle:"+ev.Content)
+					orderMu.Unlock()
+				}
+			},
+			OnChildDiscovered: func(string) {
+				close(discovered)
+			},
+		})
+	}()
+
+	// Because initial WatchSubagent claims atomically BEFORE invoking
+	// OnChildDiscovered, the watch state is already active the instant discovered closes.
+	select {
+	case <-discovered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for child discovery")
+	}
+
+	// Part A: No report in inbox yet -> Claim must reject mid-flight steer immediately.
+	midHandle := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_midflight",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"still running steer"}`),
+	})
+	if midHandle == nil {
+		t.Fatal("expected PrepareSubagentResume handle for active child")
+	}
+	if midHandle.Claim("call_midflight") {
+		t.Fatal("handle.Claim succeeded while Round 1 was genuinely still running")
+	}
+	midHandle.Release()
+
+	// Part B: Write Round 1 report and nudge Round 1 into its gated settlement.
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-1.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": base.Add(-10 * time.Second).Format(time.RFC3339Nano),
+		"content":   "Done round 1",
+	})
+	flavor.NudgeSubagentWatchers(parentID)
+	select {
+	case <-r1Settling:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Round 1 did not enter settlement after nudge")
+	}
+
+	// While Round 1 is STILL blocked inside Emit (st.active == true), Claim MUST
+	// succeed immediately without blocking and queue Round 2 behind Round 1's doneCh.
+	resumeHandle := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"round 2"}`),
+	})
+	if resumeHandle == nil {
+		t.Fatal("PrepareSubagentResume returned nil for settled round 1 child")
+	}
+	if !resumeHandle.Claim("call_send_2") {
+		t.Fatal("handle.Claim failed to hand off active settling Round 1 into Round 2")
+	}
+
+	// Write Round 2 report now and start Round 2's Watch BEFORE releasing Round 1's gate.
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-2.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": base.Add(10 * time.Second).Format(time.RFC3339Nano),
+		"content":   "Done round 2",
+	})
+	r2Done := make(chan struct{})
+	go func() {
+		defer close(r2Done)
+		resumeHandle.Watch(context.Background(), acp.SubagentLaunchContext{
+			SessionID:        parentID,
+			ThreadID:         "t-nudge",
+			TurnID:           "turn-2",
+			ToolCallID:       "call_send_2",
+			TranscriptRootID: "call_launch_1",
+			Started:          acp.NormalizedToolStart{SubagentType: "self"},
+			Emit: func(ev provider.ProviderEvent) {
+				if ev.Kind == provider.EventBackgroundTaskNotification {
+					orderMu.Lock()
+					eventOrder = append(eventOrder, "r2:settle:"+ev.Content)
+					orderMu.Unlock()
+				}
+			},
+		})
+	}()
+
+	// Release Round 1's gate; both rounds must settle in strict order: Round 1 then Round 2.
+	close(releaseR1Settle)
+	select {
+	case <-r1Done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Round 1 watcher did not finish after gate release")
+	}
+	select {
+	case <-r2Done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Round 2 watcher did not finish after Round 1 handoff")
+	}
+
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if len(eventOrder) != 2 || eventOrder[0] != "r1:settle:Done round 1" || eventOrder[1] != "r2:settle:Done round 2" {
+		t.Fatalf("settlement order = %v, want [r1:settle:Done round 1, r2:settle:Done round 2]", eventOrder)
+	}
+}
+
+func TestPrepareSubagentResumeColdRestartSkipsHistoricalStepsAndReports(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+	killedID := "c22025e2-6981-41b9-acea-26f78015e8c8"
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+		"subagentDescriptor": map[string]any{
+			"typeName": "research",
+			"role":     "Security Auditor",
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", killedID+".json"), map[string]any{
+		"conversationId": killedID,
+		"state":          "SUBAGENT_STATE_KILLED",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender":    parentID,
+		"timestamp": time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339Nano),
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_old_launch", "name": "invoke_subagent"},
+			},
+		},
+	})
+	fullPath := filepath.Join(appDataDir, "brain", childID, ".system_generated", "logs", "transcript_full.jsonl")
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 50000, "output_tokens": 2000,
+		"content": "Historical round 1 text.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "old-report.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano),
+		"content":   "Historical report.",
+	})
+
+	// Fresh Flavor (zero in-memory state, simulating cold resume / restart).
+	flavor := NewFlavor(appDataDir)
+	flavor.subagentPollInterval = 10 * time.Millisecond
+
+	// Killed child must NOT be prepared for resume.
+	if h := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_send_killed",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + killedID + `","Message":"hi"}`),
+	}); h != nil {
+		t.Fatal("PrepareSubagentResume returned non-nil for SUBAGENT_STATE_KILLED child")
+	}
+
+	handle := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_cold_resume",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"Check one more file."}`),
+	})
+	if handle == nil {
+		t.Fatal("PrepareSubagentResume returned nil on cold resume")
+	}
+	info := handle.Info()
+	if info.TranscriptRootID != "call_old_launch" || info.Description != "Security Auditor" || info.SubagentType != "research" {
+		t.Fatalf("cold resume info = %+v", info)
+	}
+	if !handle.Claim("call_cold_resume") {
+		t.Fatal("handle.Claim failed on cold resume")
+	}
+
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 900, "cache_read_tokens": 20000, "output_tokens": 100,
+		"content": "Cold resumed round 2 answer.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "new-report.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"content":   "New round 2 report.",
+	})
+
+	var events []provider.ProviderEvent
+	handle.Watch(context.Background(), acp.SubagentLaunchContext{
+		SessionID:        parentID,
+		ThreadID:         "t-cold",
+		TurnID:           "turn-3",
+		ToolCallID:       "call_cold_resume",
+		TranscriptRootID: info.TranscriptRootID,
+		Started:          acp.NormalizedToolStart{SubagentType: info.SubagentType, Description: info.Description},
+		Emit: func(evt provider.ProviderEvent) {
+			events = append(events, evt)
+		},
+	})
+
+	var billedIn int
+	var sawNewReport bool
+	for _, ev := range events {
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			for _, m := range ev.SubagentUsage.Models {
+				billedIn += m.InputTokens
+			}
+		}
+		if ev.Kind == provider.EventBackgroundTaskNotification {
+			if ev.Content == "Historical report." {
+				t.Fatal("cold resume settled on historical round 1 report")
+			}
+			if ev.Content == "New round 2 report." {
+				sawNewReport = true
+			}
+		}
+	}
+	if billedIn != 900 {
+		t.Fatalf("cold resume billed InputTokens = %d, want 900 (must not re-bill historical 50000)", billedIn)
+	}
+	if !sawNewReport {
+		t.Fatal("cold resume did not settle on new round 2 report")
+	}
+}
+
+func TestPrepareSubagentResumeColdRestartRejectsWorkingChild(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+	base := time.Now().UTC()
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender":    parentID,
+		"timestamp": base.Add(-10 * time.Minute).Format(time.RFC3339Nano),
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+	// Round 1 settled at -5m, then parent sent a Round 2 message at -10s that has NOT settled yet.
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-1.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": base.Add(-5 * time.Minute).Format(time.RFC3339Nano),
+		"content":   "Round 1 done.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "msg-2.json"), map[string]any{
+		"sender":    parentID,
+		"timestamp": base.Add(-10 * time.Second).Format(time.RFC3339Nano),
+		"content":   "Still working on Round 2.",
+	})
+
+	flavor := NewFlavor(appDataDir)
+	if h := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_send_while_working",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"mid-flight steer"}`),
+	}); h != nil {
+		t.Fatal("cold PrepareSubagentResume admitted a child whose latest parent message has not settled")
+	}
+}
+
+func TestWatchSubagentEvictionPreservesActiveOwnersAndCursors(t *testing.T) {
+	t.Parallel()
+	flavor := NewFlavor(t.TempDir())
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	liveChild := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+
+	// Claim a live child watcher with a non-zero cursor.
+	liveClaimID, _, liveDone, ok := flavor.claimInitialSubagentWatch(parentID, liveChild, "call_live", "self", "Live Worker", time.Now())
+	if !ok {
+		t.Fatal("failed to claim live watcher")
+	}
+	flavor.subagentMu.Lock()
+	flavor.subagentWatchStates[parentID+":"+liveChild].hasCursor = true
+	flavor.subagentWatchStates[parentID+":"+liveChild].transcriptOffset = 4096
+	// Fill the remaining capacity with inactive entries.
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < maxSubagentCacheEntries; i++ {
+		k := fmt.Sprintf("%s:inactive-%04d", parentID, i)
+		flavor.subagentWatchStates[k] = &subagentWatchState{
+			active:         false,
+			hasCursor:      true,
+			lastActivityAt: base.Add(time.Duration(i) * time.Second),
+		}
+	}
+	flavor.subagentMu.Unlock()
+
+	// Claiming another entry past maxSubagentCacheEntries must evict inactive
+	// entries only and NEVER wipe the live watcher or its cursor.
+	newChild := "cb06ebdb-f8c4-4d47-a239-5dc478c59333"
+	newClaimID, _, newDone, ok := flavor.claimInitialSubagentWatch(parentID, newChild, "call_new", "self", "New Worker", time.Now())
+	if !ok {
+		t.Fatal("failed to claim new watcher after eviction")
+	}
+	defer flavor.releaseSubagentWatch(parentID, newChild, newClaimID, newDone, nil)
+	defer flavor.releaseSubagentWatch(parentID, liveChild, liveClaimID, liveDone, nil)
+
+	flavor.subagentMu.Lock()
+	liveState := flavor.subagentWatchStates[parentID+":"+liveChild]
+	flavor.subagentMu.Unlock()
+	if liveState == nil || !liveState.active || liveState.claimID != liveClaimID || liveState.transcriptOffset != 4096 {
+		t.Fatalf("live watcher state corrupted by eviction: %+v", liveState)
+	}
+}
+
+func TestWatchSubagentTwoReportsOnDiskDelimitsRoundsByTimestampAndOffset(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+	base := time.Now().UTC().Add(-2 * time.Minute)
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+		"subagentDescriptor": map[string]any{
+			"typeName": "self",
+			"role":     "Two-Round Worker",
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender":    parentID,
+		"timestamp": base.Format(time.RFC3339Nano),
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+
+	// Put BOTH rounds' transcript steps and BOTH rounds' reports on disk
+	// (with reverse-sorted filenames: "z-report-1.json" is earlier than "a-report-2.json"!)
+	// BEFORE Round 1's watcher drains!
+	fullPath := filepath.Join(appDataDir, "brain", childID, ".system_generated", "logs", "transcript_full.jsonl")
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"created_at": base.Add(10 * time.Second).Format(time.RFC3339Nano),
+		"model":      "gemini-4-neon-high", "input_tokens": 1111, "output_tokens": 100,
+		"content": "Round 1 answer.",
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"created_at": base.Add(40 * time.Second).Format(time.RFC3339Nano),
+		"model":      "gemini-4-neon-high", "input_tokens": 2222, "output_tokens": 200,
+		"content": "Round 2 answer.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "z-report-1.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": base.Add(12 * time.Second).Format(time.RFC3339Nano),
+		"content":   "Round 1 report.",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "a-report-2.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": base.Add(42 * time.Second).Format(time.RFC3339Nano),
+		"content":   "Round 2 report.",
+	})
+
+	flavor := NewFlavor(appDataDir)
+	flavor.subagentPollInterval = 10 * time.Millisecond
+
+	var r1Events []provider.ProviderEvent
+	flavor.WatchSubagent(context.Background(), acp.SubagentLaunchContext{
+		SessionID:        parentID,
+		ThreadID:         "t-two-reports",
+		TurnID:           "turn-1",
+		ToolCallID:       "call_launch_1",
+		TranscriptRootID: "call_launch_1",
+		Started:          acp.NormalizedToolStart{SubagentType: "self", Description: "Two-Round Worker"},
+		Emit: func(evt provider.ProviderEvent) {
+			r1Events = append(r1Events, evt)
+		},
+	})
+
+	var r1In int
+	var r1Report string
+	for _, ev := range r1Events {
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			for _, m := range ev.SubagentUsage.Models {
+				r1In += m.InputTokens
+			}
+		}
+		if ev.Kind == provider.EventBackgroundTaskNotification {
+			r1Report = ev.Content
+		}
+		if ev.Kind == provider.EventTextDelta && ev.Content == "Round 2 answer." {
+			t.Fatal("Round 1 consumed Round 2 transcript step past signalTime boundary")
+		}
+	}
+	if r1Report != "Round 1 report." {
+		t.Fatalf("Round 1 report = %q, want 'Round 1 report.' (earliest timestamp must win over reverse filename order)", r1Report)
+	}
+	if r1In != 1111 {
+		t.Fatalf("Round 1 InputTokens = %d, want 1111", r1In)
+	}
+
+	// Now Round 2 resumes and must consume ONLY Round 2's step (2222) and report ("Round 2 report.").
+	handle := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"Continue."}`),
+	})
+	if handle == nil || !handle.Claim("call_send_2") {
+		t.Fatal("failed to prepare/claim Round 2")
+	}
+	var r2Events []provider.ProviderEvent
+	handle.Watch(context.Background(), acp.SubagentLaunchContext{
+		SessionID:        parentID,
+		ThreadID:         "t-two-reports",
+		TurnID:           "turn-2",
+		ToolCallID:       "call_send_2",
+		TranscriptRootID: "call_launch_1",
+		Started:          acp.NormalizedToolStart{SubagentType: "self", Description: "Two-Round Worker"},
+		Emit: func(evt provider.ProviderEvent) {
+			r2Events = append(r2Events, evt)
+		},
+	})
+	var r2In int
+	var r2Report string
+	for _, ev := range r2Events {
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			for _, m := range ev.SubagentUsage.Models {
+				r2In += m.InputTokens
+			}
+		}
+		if ev.Kind == provider.EventBackgroundTaskNotification {
+			r2Report = ev.Content
+		}
+	}
+	if r2Report != "Round 2 report." {
+		t.Fatalf("Round 2 report = %q, want 'Round 2 report.'", r2Report)
+	}
+	if r2In != 2222 {
+		t.Fatalf("Round 2 InputTokens = %d, want 2222", r2In)
+	}
+}
+
+func TestWatchSubagentInitialLaunchDoesNotOverwritePriorResumeClaim(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "4d5f2b49-97b2-49e7-a214-7aff00575443"
+	childID := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", childID+".json"), map[string]any{
+		"conversationId": childID,
+		"state":          "SUBAGENT_STATE_ALIVE",
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", childID, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender": parentID,
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-1.json"), map[string]any{
+		"sender":    childID,
+		"timestamp": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+		"content":   "Fast round 1 report.",
+	})
+
+	flavor := NewFlavor(appDataDir)
+	flavor.subagentPollInterval = 10 * time.Millisecond
+
+	// Simulate send_message claiming Round 2 BEFORE the initial WatchSubagent attaches.
+	handle := flavor.PrepareSubagentResume(context.Background(), parentID, &acp.ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		RawInput:   json.RawMessage(`{"Recipient":"` + childID + `","Message":"Next"}`),
+	})
+	if handle == nil || !handle.Claim("call_send_2") {
+		t.Fatal("resume Claim failed before initial attach")
+	}
+	defer handle.Release()
+
+	var initialEvents []provider.ProviderEvent
+	flavor.WatchSubagent(context.Background(), acp.SubagentLaunchContext{
+		SessionID:  parentID,
+		ThreadID:   "t-race",
+		TurnID:     "turn-1",
+		ToolCallID: "call_launch_1",
+		Started:    acp.NormalizedToolStart{SubagentType: "self"},
+		Emit: func(evt provider.ProviderEvent) {
+			initialEvents = append(initialEvents, evt)
+		},
+	})
+	if len(initialEvents) != 0 {
+		t.Fatalf("late initial WatchSubagent emitted %d events over active resume claim", len(initialEvents))
+	}
+	flavor.subagentMu.Lock()
+	st := flavor.subagentWatchStates[parentID+":"+childID]
+	flavor.subagentMu.Unlock()
+	if st == nil || !st.active || st.activeCallID != "call_send_2" {
+		t.Fatalf("resume claim overwritten by late initial WatchSubagent: %+v", st)
+	}
+}
+
+func TestEnrichToolStartTranslatesSubagentAndTaskIDs(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	parentID := "11e12b7c-2611-46da-aab9-cac3b08655d1"
+	child1 := "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d"
+	child2 := "cb06ebdb-f8c4-4d47-a239-5dc478c59333"
+
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", child1+".json"), map[string]any{
+		"conversationId": child1,
+		"state":          "SUBAGENT_STATE_ALIVE",
+		"subagentDescriptor": map[string]any{
+			"typeName": "self",
+			"role":     "Track 2 Triage & Store Implementer",
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "subagents", child2+".json"), map[string]any{
+		"conversationId": child2,
+		"state":          "SUBAGENT_STATE_ALIVE",
+		"subagentDescriptor": map[string]any{
+			"typeName": "self",
+			"role":     "Track 3 Security Auditor",
+		},
+	})
+	writeJSONFile(t, filepath.Join(appDataDir, "brain", child1, ".system_generated", "messages", "launch.json"), map[string]any{
+		"sender": parentID,
+		"sourceMetadata": map[string]any{
+			"tool": map[string]any{
+				"conversationId": parentID,
+				"toolCall":       map[string]any{"id": "call_launch_1", "name": "invoke_subagent"},
+			},
+		},
+	})
+
+	flavor := NewFlavor(appDataDir)
+	ctx := context.Background()
+
+	// 1. Parent send_message -> child1
+	uSend := &acp.ToolCallUpdate{
+		Name:     "send_message",
+		RawInput: json.RawMessage(`{"Recipient":"` + child1 + `","Message":"ping"}`),
+	}
+	normSend := flavor.NormalizeToolStart(uSend)
+	flavor.EnrichToolStart(ctx, parentID, "", uSend, &normSend)
+	if normSend.ExtraMeta["recipient_description"] != "Track 2 Triage & Store Implementer" {
+		t.Fatalf("parent send_message recipient_description = %v, want Track 2 Triage & Store Implementer", normSend.ExtraMeta["recipient_description"])
+	}
+
+	// 2. Child1 send_message -> parent
+	uChildToParent := &acp.ToolCallUpdate{
+		Name:     "send_message",
+		RawInput: json.RawMessage(`{"Recipient":"` + parentID + `","Message":"done"}`),
+	}
+	normC2P := flavor.NormalizeToolStart(uChildToParent)
+	flavor.EnrichToolStart(ctx, child1, "call_launch_1", uChildToParent, &normC2P)
+	if normC2P.ExtraMeta["recipient_description"] != "Parent Agent" {
+		t.Fatalf("child->parent recipient_description = %v, want Parent Agent", normC2P.ExtraMeta["recipient_description"])
+	}
+
+	// 3. Child1 send_message -> sibling child2
+	uChildToSib := &acp.ToolCallUpdate{
+		Name:     "send_message",
+		RawInput: json.RawMessage(`{"Recipient":"` + child2 + `","Message":"check"}`),
+	}
+	normC2S := flavor.NormalizeToolStart(uChildToSib)
+	flavor.EnrichToolStart(ctx, child1, "call_launch_1", uChildToSib, &normC2S)
+	if normC2S.ExtraMeta["recipient_description"] != "Track 3 Security Auditor" {
+		t.Fatalf("child->sibling recipient_description = %v, want Track 3 Security Auditor", normC2S.ExtraMeta["recipient_description"])
+	}
+
+	// 4. manage_subagents kill with UUIDs -> resolved role names
+	uKill := &acp.ToolCallUpdate{
+		Name:     "manage_subagents",
+		RawInput: json.RawMessage(`{"Action":"kill","ConversationIds":["` + child1 + `","` + child2 + `"]}`),
+	}
+	normKill := flavor.NormalizeToolStart(uKill)
+	flavor.EnrichToolStart(ctx, parentID, "", uKill, &normKill)
+	var killIn struct {
+		Description string   `json:"description"`
+		Targets     []string `json:"targets"`
+	}
+	if err := json.Unmarshal(normKill.Input, &killIn); err != nil {
+		t.Fatalf("unmarshal manage_subagents input: %v", err)
+	}
+	if killIn.Description != "Kill Track 2 Triage & Store Implementer, Track 3 Security Auditor" {
+		t.Fatalf("manage_subagents kill description = %q", killIn.Description)
+	}
+
+	// 5. manage_task strips own UUID and resolves subagent UUID
+	uOwnTask := &acp.ToolCallUpdate{
+		Name:     "manage_task",
+		RawInput: json.RawMessage(`{"Action":"status","TaskId":"` + parentID + `/task-42"}`),
+	}
+	normOwnTask := flavor.NormalizeToolStart(uOwnTask)
+	flavor.EnrichToolStart(ctx, parentID, "", uOwnTask, &normOwnTask)
+	var taskIn struct {
+		Description string `json:"description"`
+	}
+	_ = json.Unmarshal(normOwnTask.Input, &taskIn)
+	if taskIn.Description != "status task-42" {
+		t.Fatalf("own manage_task description = %q, want 'status task-42'", taskIn.Description)
+	}
+
+	uChildTask := &acp.ToolCallUpdate{
+		Name:     "manage_task",
+		RawInput: json.RawMessage(`{"Action":"status","TaskId":"` + child1 + `/task-893"}`),
+	}
+	normChildTask := flavor.NormalizeToolStart(uChildTask)
+	flavor.EnrichToolStart(ctx, parentID, "", uChildTask, &normChildTask)
+	_ = json.Unmarshal(normChildTask.Input, &taskIn)
+	if taskIn.Description != "status Track 2 Triage & Store Implementer / task-893" {
+		t.Fatalf("child manage_task description = %q", taskIn.Description)
+	}
+}
+
+func TestSpontaneousWakeUsageCollectionAndCursorAdvance(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	sessionID := "11e12b7c-2611-46da-aab9-cac3b08655d1"
+	fullPath := filepath.Join(appDataDir, "brain", sessionID, ".system_generated", "logs", "transcript_full.jsonl")
+
+	// Steps 1-2 belong to an explicit session/prompt turn (already accounted by ACP result.usage).
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 10000, "cache_read_tokens": 50000, "output_tokens": 500,
+	})
+	flavor := NewFlavor(appDataDir)
+	flavor.AdvanceSpontaneousWakeUsageCursor(context.Background(), sessionID)
+
+	// Spontaneous wake appends steps 2-3.
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 2500, "cache_read_tokens": 80000, "output_tokens": 300,
+	})
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 1500, "cache_read_tokens": 82000, "output_tokens": 200,
+	})
+
+	total, models := flavor.CollectSpontaneousWakeUsage(context.Background(), sessionID, "gemini-4-neon")
+	if total == nil || total.InputTokens != 4000 || total.CacheReadInputTokens != 162000 || total.OutputTokens != 500 {
+		t.Fatalf("wake total = %+v, want in=4000 cache=162000 out=500", total)
+	}
+	if len(models) != 1 || models[0].Model != "gemini-4-neon" || models[0].InputTokens != 4000 {
+		t.Fatalf("wake models = %+v", models)
+	}
+	// Second call with no new lines must return nil (no double-counting).
+	if total2, models2 := flavor.CollectSpontaneousWakeUsage(context.Background(), sessionID, "gemini-4-neon"); total2 != nil || len(models2) != 0 {
+		t.Fatalf("second CollectSpontaneousWakeUsage = (%+v, %+v), want (nil, nil)", total2, models2)
+	}
+}
+
+func TestSpontaneousWakeUsageDrainsSplitLineLargerThanOneMiB(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	sessionID := "11e12b7c-2611-46da-aab9-cac3b08655d1"
+	fullPath := filepath.Join(appDataDir, "brain", sessionID, ".system_generated", "logs", "transcript_full.jsonl")
+
+	// Construct a single valid PLANNER_RESPONSE JSONL line of ~1.4 MiB (between
+	// maxTranscriptReadChunkBytes=1 MiB and maxTranscriptLineBytes=2 MiB) so
+	// readNewJSONLLinesContained must span two 1 MiB reads before reaching '\n'.
+	flavor := NewFlavor(appDataDir)
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 500, "output_tokens": 50,
+	})
+	flavor.AdvanceSpontaneousWakeUsageCursor(context.Background(), sessionID)
+
+	bigContent := strings.Repeat("x", (1400 * 1024))
+	appendJSONLLine(t, fullPath, map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE",
+		"model": "gemini-4-neon-high", "input_tokens": 3333, "cache_read_tokens": 44444, "output_tokens": 555,
+		"content": bigContent,
+	})
+
+	total, models := flavor.CollectSpontaneousWakeUsage(context.Background(), sessionID, "gemini-4-neon")
+	if total == nil || total.InputTokens != 3333 || total.CacheReadInputTokens != 44444 || total.OutputTokens != 555 {
+		t.Fatalf("split-line wake total = %+v, want in=3333 cache=44444 out=555", total)
+	}
+	if len(models) != 1 || models[0].Model != "gemini-4-neon" {
+		t.Fatalf("split-line wake models = %+v", models)
 	}
 }

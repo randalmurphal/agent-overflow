@@ -172,6 +172,7 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 		// carrier takes over. Before the row work, and regardless of
 		// whether the carrier row exists yet.
 		if meta.TaskID != "" && isResumeCarrierMeta(meta) {
+			r.rememberSubagentWorkItem(evt.ThreadID, itemID)
 			if err := r.retireParkedLaunchesForRebind(evt.ThreadID, itemID, meta.TaskID); err != nil {
 				return toolLaunchOutcome{}, err
 			}
@@ -299,6 +300,10 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 			return toolLaunchOutcome{}, err
 		}
 		return toolLaunchOutcome{item: persisted, found: true, alreadySettled: true}, nil
+	}
+
+	if meta.SubagentLaunch || meta.TaskID != "" || isResumeCarrierMeta(meta) {
+		r.rememberSubagentWorkItem(evt.ThreadID, itemID)
 	}
 
 	toolName := stringsx.FirstNonEmptyTrimmed(meta.ToolName, evt.ItemType, "tool")
@@ -637,14 +642,24 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 	// (sendmessage_ack.go). Read it BEFORE status, summary and payload
 	// header derive from meta, and stamp the recipient's name so the row
 	// can show who the message went to without the launch row in view.
+	// Also stamp recipient_description for non-Claude SendMessage rows
+	// (such as agy's send_message) whose recipient id matches a launch in
+	// this thread even without a Claude tool_use_result ack.
 	var sendPatch map[string]json.RawMessage
 	if launch.ToolName == "SendMessage" && !codexThread {
 		var completion map[string]json.RawMessage
-		if err := json.Unmarshal(evt.Meta, &completion); err != nil {
-			log.Printf("triage: decode SendMessage completion meta on %s/%s: %v", evt.ThreadID, itemID, err)
+		if len(evt.Meta) > 0 {
+			if err := json.Unmarshal(evt.Meta, &completion); err != nil {
+				log.Printf("triage: decode SendMessage completion meta on %s/%s: %v", evt.ThreadID, itemID, err)
+			}
 		}
-		if sendPatch = ApplySendMessageAck(launch.ToolName, completion, &meta); sendPatch != nil {
-			r.stampSendMessageRecipient(evt.ThreadID, launch, sendPatch)
+		sendPatch = ApplySendMessageAck(launch.ToolName, completion, &meta)
+		if sendPatch == nil {
+			sendPatch = map[string]json.RawMessage{}
+		}
+		r.stampSendMessageRecipient(evt.ThreadID, launch, sendPatch)
+		if len(sendPatch) == 0 {
+			sendPatch = nil
 		}
 	}
 

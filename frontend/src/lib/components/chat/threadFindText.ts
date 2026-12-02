@@ -48,7 +48,7 @@ import {
   COMPACTION_REASONING_PAYLOAD_EXPANSION_STATE_KEY,
   THINKING_PAYLOAD_EXPANSION_STATE_KEY,
 } from '../../utils/payloadVersion';
-import { aoToolServer } from './aoTools';
+import { aoToolServer, NO_AO_NAMES } from './aoTools';
 import { commandHeaderText } from './commandDisplay';
 import { createMarkdownFindTextCache } from './markdown/markdownFindText';
 import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
@@ -69,6 +69,8 @@ export interface FindTextContext {
   liveReasoningText(itemId: string): string | null;
   /** Whether a row's reveal still drains after it settled. */
   isItemSmoothing(itemId: string): boolean;
+  /** Optional revision-scoped subagent id -> display label map. */
+  subagentLabels?: ReadonlyMap<string, string>;
 }
 
 const REASONING_STATE_KEYS: Record<string, string> = {
@@ -103,7 +105,19 @@ function toolFindRuns(item: Item, context: FindTextContext): readonly string[] {
   if (presentation.kind !== 'generic') return [];
   const meta = parseJsonObject(item.meta);
   if (aoToolServer(meta)) return [];
-  const preview = presentToolCardInputPreview(item, parseJsonObject(item.payloadMeta), meta, context.workspacePath);
+  const aoNames = context.subagentLabels
+    ? {
+        ...NO_AO_NAMES,
+        subagent: (id: string) => context.subagentLabels?.get(id.trim()) ?? '',
+      }
+    : undefined;
+  const preview = presentToolCardInputPreview(
+    item,
+    parseJsonObject(item.payloadMeta),
+    meta,
+    context.workspacePath,
+    aoNames,
+  );
   return preview.path || !preview.text ? [] : [preview.text];
 }
 

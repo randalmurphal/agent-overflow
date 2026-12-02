@@ -33,14 +33,16 @@ import {
   activityRunWindowRows,
 } from '../../stores/activityRunPrefs.svelte';
 import { timelineRowDecorations, type TimelineRowDecorationSets } from './timelineRows';
-import { codexSubagentReceiverLabels } from '../../utils/subagentLaunch';
-import { PROVIDER_DEFINITIONS } from '../../providers/catalog';
+import {
+  EMPTY_SUBAGENT_LABELS,
+  sameStringMap,
+  subagentDisplayLabels,
+} from '../../utils/subagentLaunch';
 import { filterRedundantNotifications } from '../../utils/notificationFilter';
 import { isPendingFlushRow } from '../../utils/userMessageMeta';
 import { itemsWithinLoadedWindow } from '../../stores/threadItems';
 import { getFlushedForThread } from '../../stores/sendQueue.svelte';
 
-const EMPTY_RECEIVER_LABELS = new Map<string, string>();
 /** Shared, so the common "gate is holding nothing" case allocates nothing. */
 const NO_WITHHELD_NODES: readonly TimelineNode[] = [];
 
@@ -189,15 +191,18 @@ export function createTimelineRowProjection(
       return runs;
     });
   });
+  let prevReceiverLabels: ReadonlyMap<string, string> = EMPTY_SUBAGENT_LABELS;
   let codexReceiverLabels = $derived.by(() => {
     const provider = options.getPane().thread?.provider;
-    // Receiver labels come from spawn-row metadata. Summary-only streaming
+    // Subagent labels come from launch-row metadata. Summary-only streaming
     // deltas do not change that metadata and do not bump timelineRevision.
     void options.getPane().timelineRevision;
 
-    return provider === PROVIDER_DEFINITIONS.codex.id
-      ? untrack(() => codexSubagentReceiverLabels(options.getPane().items))
-      : EMPTY_RECEIVER_LABELS;
+    const next = untrack(() => subagentDisplayLabels(options.getPane().items, provider));
+    if (!sameStringMap(prevReceiverLabels, next)) {
+      prevReceiverLabels = next;
+    }
+    return prevReceiverLabels;
   });
 
   let rowDecorations = $derived.by(() => {

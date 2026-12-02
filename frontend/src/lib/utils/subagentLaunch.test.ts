@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   NO_LOADED_SUBAGENT_CHILDREN,
+  EMPTY_SUBAGENT_LABELS,
   agentScopeRootId,
   claudeResumeCarrierIdentity,
   claudeResumeTranscriptRootId,
@@ -8,6 +9,7 @@ import {
   codexSubagentTaskDescription,
   completionAnswerPreview,
   isPotentialSubagentLaunch,
+  subagentDisplayLabels,
   subagentLaunchContextFrom,
   subagentLaunchInfo,
 } from './subagentLaunch';
@@ -253,6 +255,35 @@ describe('subagentLaunchInfo — SendMessage resume carrier (claude-wire.md §E6
       background: true,
       name: 'Frontend transitive suppression fix',
     });
+  });
+
+  it('preserves provider=agy for an Antigravity SendMessage resume carrier', () => {
+    const agyItem = mkItem({
+      id: 'call_send_2',
+      toolName: 'SendMessage',
+      isBackground: true,
+      summary: 'Agent: Track 2 Implementer',
+      meta: meta({
+        toolName: 'SendMessage',
+        provider: 'agy',
+        task_id: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d',
+        transcript_root_id: 'call_launch_1',
+        subagent_type: 'self',
+        description: 'Track 2 Implementer',
+        subagent_model: 'gemini-4-neon',
+        run_effort: 'high',
+      }),
+    });
+
+    expect(subagentLaunchInfo(agyItem, NO_CHILDREN)).toEqual({
+      kind: 'agent',
+      provider: 'agy',
+      background: true,
+      name: 'Self',
+      model: 'gemini-4-neon',
+      agentType: 'self',
+    });
+    expect(agentScopeRootId(agyItem)).toBe('call_launch_1');
   });
 
   it('carries the original agent identity when the triage stamps are present', () => {
@@ -679,5 +710,67 @@ describe('completionAnswerPreview', () => {
     expect(completionAnswerPreview(codexSpawn, bare)).toBe('');
     expect(completionAnswerPreview(null, bare)).toBe('');
     expect(completionAnswerPreview(codexSpawn, null)).toBe('');
+  });
+});
+
+describe('subagentDisplayLabels', () => {
+  it('collects labels from actual launches and ignores non-launch tools carrying task_id', () => {
+    const agyLaunch = mkItem({
+      id: 'launch-1',
+      toolName: 'Agent',
+      meta: meta({
+        provider: 'agy',
+        task_id: 'child-1',
+        input: { description: 'Track 2 Implementer', subagent_type: 'self' },
+      }),
+    });
+    const nonLaunchWithTaskId = mkItem({
+      id: 'bash-1',
+      toolName: 'Bash',
+      meta: meta({
+        task_id: 'child-2',
+        description: 'Should not be treated as subagent',
+      }),
+    });
+    const resumeCarrier = mkItem({
+      id: 'send-2',
+      toolName: 'SendMessage',
+      isBackground: true,
+      meta: meta({
+        provider: 'agy',
+        task_id: 'child-3',
+        transcript_root_id: 'launch-old',
+        description: 'Resumed Auditor',
+        subagent_type: 'research',
+      }),
+    });
+    const labels = subagentDisplayLabels([agyLaunch, nonLaunchWithTaskId, resumeCarrier], 'agy');
+    expect(labels.get('child-1')).toBe('Track 2 Implementer');
+    expect(labels.has('child-2')).toBe(false);
+    expect(labels.get('child-3')).toBe('Resumed Auditor');
+  });
+
+  it('returns the shared empty map when no launches have labels', () => {
+    const plain = mkItem({ id: 'msg-1', kind: 'assistant_text', toolName: undefined });
+    expect(subagentDisplayLabels([], 'claude')).toBe(EMPTY_SUBAGENT_LABELS);
+    expect(subagentDisplayLabels([plain], 'agy')).toBe(EMPTY_SUBAGENT_LABELS);
+  });
+
+  it('preserves Codex nickname and path label rules', () => {
+    const codexLaunch = mkItem({
+      id: 'spawn-1',
+      toolName: 'collab_agent',
+      meta: meta({
+        input: {
+          tool: 'spawn_agent',
+          activityKind: 'subagent',
+          receiverThreadIds: ['codex-child-1'],
+          newAgentNickname: 'Heisenberg',
+          taskName: 'migration_bridge',
+        },
+      }),
+    });
+    const labels = subagentDisplayLabels([codexLaunch], 'codex');
+    expect(labels.get('codex-child-1')).toBe('Heisenberg [migration_bridge]');
   });
 });
