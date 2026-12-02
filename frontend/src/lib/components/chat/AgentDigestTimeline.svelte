@@ -5,7 +5,7 @@
   import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
   import { ACTIVITY_RUN_CHUNK_ROWS } from '../../utils/activityRunWindow';
   import { groupActivityRuns } from '../../utils/activityRunGrouping';
-  import { codexSubagentReceiverLabels } from '../../utils/subagentLaunch';
+  import { subagentDisplayLabels } from '../../utils/subagentLaunch';
   import { subagentDigestNodes } from '../../utils/subagentDigest';
   import SubagentBodyClip from './SubagentBodyClip.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -90,7 +90,7 @@
     observer.observe(element);
     return { destroy() { observer.disconnect(); } };
   }
-  let receiverLabels = $derived(codexSubagentReceiverLabels(view?.items ?? []));
+  let receiverLabels = $derived(subagentDisplayLabels(view?.items ?? [], view?.pane?.thread?.provider));
   let windowOwner = $derived(view ? {
     attach: view.pane.attachScrollController,
     detach: view.pane.detachScrollController,

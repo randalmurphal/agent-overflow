@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -210,5 +211,32 @@ func TestStoreWakeMarkerMatchesTheProviderKey(t *testing.T) {
 	const rel = "internal/store/agent_stops.go"
 	if got := goStringConstants(t, rel)["wakePromptMetaKey"]; got != provider.MetaSubagentWakePromptKey {
 		t.Fatalf("%s wakePromptMetaKey = %q, provider.MetaSubagentWakePromptKey = %q", rel, got, provider.MetaSubagentWakePromptKey)
+	}
+}
+
+// provider.SubagentResumeCarrierMeta is serialized by providers (ACP/Agy) and
+// decoded by triage.ToolStartMeta; pin the round-trip so field names stay aligned.
+func TestSubagentResumeCarrierMetaDecodesIntoToolStartMeta(t *testing.T) {
+	raw, err := json.Marshal(provider.SubagentResumeCarrierMeta{
+		MetaUpdateOnly:   true,
+		TaskID:           "child-uuid",
+		AgentID:          "child-uuid",
+		Provider:         "agy",
+		TranscriptRootID: "launch-1",
+		ResumesToolUseID: "launch-1",
+		SubagentType:     "self",
+		Description:      "Track 2 Implementer",
+		SubagentModel:    "gemini-4-neon",
+		RunEffort:        "high",
+	})
+	if err != nil {
+		t.Fatalf("marshal SubagentResumeCarrierMeta: %v", err)
+	}
+	got := DecodeToolStartMeta(raw)
+	if !got.MetaUpdateOnly || got.TaskID != "child-uuid" || got.SubagentModel != "gemini-4-neon" || got.SubagentType != "self" || got.Description != "Track 2 Implementer" {
+		t.Fatalf("DecodeToolStartMeta(SubagentResumeCarrierMeta) = %+v", got)
+	}
+	if !isResumeCarrierMeta(got) {
+		t.Fatal("SubagentResumeCarrierMeta did not satisfy isResumeCarrierMeta")
 	}
 }

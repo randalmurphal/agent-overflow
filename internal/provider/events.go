@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -23,8 +24,14 @@ const (
 	EventSessionStatus     EventKind = "session_status"
 	EventTokenUsage        EventKind = "token_usage"
 	EventUsageProgress     EventKind = "usage_progress"
-	EventError             EventKind = "error"
-	EventTodoUpdate        EventKind = "todo_update"
+	// EventSubagentUsage carries settled per-model token deltas spent by a
+	// native subagent whose provider (e.g. agy) does not fold subagent spend
+	// into the parent turn's usage report. Triage appends them directly to
+	// usage_ledger (so thread cost, usage stats, and workflow budgets count
+	// them) without adding to thread_tallies.tokens (parent own spend).
+	EventSubagentUsage EventKind = "subagent_usage"
+	EventError         EventKind = "error"
+	EventTodoUpdate    EventKind = "todo_update"
 
 	// EventTaskCreate and EventTaskUpdate are per-task CRUD events
 	// emitted by the Claude Code 2.1.150+ Task* parser path. Triage
@@ -279,6 +286,7 @@ var AllEventKinds = []EventKind{
 	EventSessionStatus,
 	EventTokenUsage,
 	EventUsageProgress,
+	EventSubagentUsage,
 	EventError,
 	EventTodoUpdate,
 	EventTaskCreate,
@@ -347,10 +355,11 @@ type ProviderEvent struct {
 	// under ParentToolUseID. Codex sets it on an agent's frames to the
 	// agent's own thread, whose process table holds the agent's commands.
 	// Empty on root frames and for providers that run one thread.
-	ScopeThreadID string           `json:"-"`
-	Raw           json.RawMessage  `json:"-"`
-	TurnComplete  TurnCompleteMeta `json:"-"`
-	UsageProgress *UsageProgress   `json:"-"`
+	ScopeThreadID string              `json:"-"`
+	Raw           json.RawMessage     `json:"-"`
+	TurnComplete  TurnCompleteMeta    `json:"-"`
+	UsageProgress *UsageProgress      `json:"-"`
+	SubagentUsage *SubagentUsageBatch `json:"-"`
 	// Failure is the provider adapter's normalized error disposition. Raw wire
 	// fields remain in Meta/Raw for rendering and diagnostics; control-flow
 	// consumers must use this typed value rather than decoding provider JSON.
@@ -790,6 +799,69 @@ type TaskUpdateMeta struct {
 	Subject string `json:"subject,omitempty"`
 	Owner   string `json:"owner,omitempty"`
 	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// SubagentUsageBatch carries one idempotently-keyed batch of settled per-model
+// token deltas emitted by a native subagent (EventSubagentUsage). BatchKey
+// uniquely identifies the provider source interval (for example, child step
+// indices) so duplicate delivery never double-bills usage_ledger.
+type SubagentUsageBatch struct {
+	BatchKey string
+	Models   []ModelTokenUsage
+}
+
+// SubagentResumeCarrierMeta is the shared wire metadata payload that binds a
+// resuming tool call (such as Claude or Antigravity SendMessage) onto the
+// original subagent launch's transcript scope.
+type SubagentResumeCarrierMeta struct {
+	MetaUpdateOnly              bool     `json:"meta_update_only,omitempty"`
+	TaskID                      string   `json:"task_id,omitempty"`
+	AgentID                     string   `json:"agent_id,omitempty"`
+	Provider                    string   `json:"provider,omitempty"`
+	TranscriptRootID            string   `json:"transcript_root_id,omitempty"`
+	ResumesToolUseID            string   `json:"resumes_tool_use_id,omitempty"`
+	SubagentType                string   `json:"subagent_type,omitempty"`
+	Description                 string   `json:"description,omitempty"`
+	SubagentModel               string   `json:"subagent_model,omitempty"`
+	RunEffort                   string   `json:"run_effort,omitempty"`
+	InheritedEffort             string   `json:"inherited_effort,omitempty"`
+	InheritedEffortAlternatives []string `json:"inherited_effort_alternatives,omitempty"`
+}
+
+// NewSubagentResumePromptEvent constructs the wire-only EventUserText row that
+// opens a resumed subagent round (shared by Claude §E6 and ACP/Agy). Identity
+// is keyed on carrierToolUseID while ParentToolUseID stays carrierToolUseID and
+// meta.transcript_root_id names the original launch so triage places the row
+// under the transcript root. Returns nil when prompt is blank.
+func NewSubagentResumePromptEvent(threadID, turnID, carrierToolUseID, transcriptRootID, prompt string, now time.Time) *ProviderEvent {
+	if strings.TrimSpace(prompt) == "" || strings.TrimSpace(carrierToolUseID) == "" {
+		return nil
+	}
+	fields := map[string]any{
+		"wire_only":                      true,
+		MetaSubagentResumePromptKey:      true,
+		MetaSubagentPromptProvisionalKey: true,
+		MetaResumeCarrierIDKey:           carrierToolUseID,
+	}
+	if transcriptRootID != "" && transcriptRootID != carrierToolUseID {
+		fields[MetaTranscriptRootIDKey] = transcriptRootID
+	}
+	meta, err := json.Marshal(fields)
+	if err != nil {
+		return nil
+	}
+	return &ProviderEvent{
+		Kind:            EventUserText,
+		ThreadID:        threadID,
+		TurnID:          turnID,
+		ItemID:          SubagentOpeningPromptItemID(carrierToolUseID),
+		Role:            "user",
+		Content:         prompt,
+		ContentPresent:  true,
+		Meta:            meta,
+		ParentToolUseID: carrierToolUseID,
+		Timestamp:       now,
+	}
 }
 
 // SubagentProgressMeta is the typed payload for EventSubagentProgress.

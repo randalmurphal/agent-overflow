@@ -239,6 +239,18 @@ type threadState struct {
 	// session-resume replay case). Set of providerItemIDs already seen.
 	wireOnlyUserTextSeen map[string]struct{}
 
+	// subagentWorkItems snapshots the workflow work_item_id active when each
+	// subagent launch or resume carrier started (keyed by itemID) so late
+	// EventSubagentUsage deliveries keep their originating workflow attribution
+	// even if the live runner map later clears or reassigns the thread.
+	subagentWorkItems     map[string]string
+	subagentWorkItemOrder []string
+
+	// seenSubagentUsageKeys records EventSubagentUsage BatchKeys already
+	// persisted for idempotent replay protection.
+	seenSubagentUsageKeys  map[string]struct{}
+	seenSubagentUsageOrder []string
+
 	// queuedFlushItems is the "queued user message awaiting provider
 	// boundary" state. Populated when the user types into the composer
 	// mid-turn and submits; drained when no top-level foreground tool or

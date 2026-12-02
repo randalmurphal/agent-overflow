@@ -61,6 +61,8 @@ export interface AoToolNames {
   threadId(id: string): string;
   /** A workflow run's name: its workflow and goal. */
   run(runId: string): string;
+  /** Optional: a native subagent's display name by its task/conversation id. */
+  subagent?(id: string): string;
 }
 
 export const NO_AO_NAMES: AoToolNames = {

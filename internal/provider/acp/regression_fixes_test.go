@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1995,5 +1996,384 @@ done
 	}
 	if _, err := os.Stat(promptMarker); err == nil {
 		t.Fatal("session/prompt was written to the wire after MarkClosing()")
+	}
+}
+
+type fakeResumeHandle struct {
+	info        SubagentResumeInfo
+	claimResult bool
+	watchedCh   chan SubagentLaunchContext
+	released    atomic.Int32
+}
+
+func (h *fakeResumeHandle) Info() SubagentResumeInfo { return h.info }
+
+func (h *fakeResumeHandle) Claim(string) bool { return h.claimResult }
+
+func (h *fakeResumeHandle) Watch(_ context.Context, launch SubagentLaunchContext) {
+	if h.watchedCh != nil {
+		h.watchedCh <- launch
+	}
+}
+
+func (h *fakeResumeHandle) Release() { h.released.Add(1) }
+
+type resumeSubagentFlavor struct {
+	DefaultFlavor
+	claimResult  bool
+	watchedCh    chan SubagentLaunchContext
+	wakeUsage    *provider.TokenUsage
+	wakeModels   []provider.ModelTokenUsage
+	prepareInfo  SubagentResumeInfo
+	prepareFound bool
+	lastHandle   *fakeResumeHandle
+	nudgedCh     chan string
+}
+
+func (f *resumeSubagentFlavor) CanTrackSubagent(sessionID string) bool { return sessionID != "" }
+
+func (f *resumeSubagentFlavor) NormalizeToolStart(u *ToolCallUpdate) NormalizedToolStart {
+	norm := f.DefaultFlavor.NormalizeToolStart(u)
+	if u.Name == "send_message" {
+		norm.ToolName = "SendMessage"
+		norm.ItemType = "SendMessage"
+	}
+	return norm
+}
+
+func (f *resumeSubagentFlavor) EnrichToolStart(_ context.Context, _, _ string, u *ToolCallUpdate, norm *NormalizedToolStart) {
+	if u.Name == "send_message" && f.prepareInfo.Description != "" {
+		if norm.ExtraMeta == nil {
+			norm.ExtraMeta = map[string]any{}
+		}
+		norm.ExtraMeta["recipient_description"] = f.prepareInfo.Description
+	}
+}
+
+func (f *resumeSubagentFlavor) PrepareSubagentResume(_ context.Context, _ string, u *ToolCallUpdate) SubagentResumeHandle {
+	if u.Name == "send_message" && f.prepareFound {
+		h := &fakeResumeHandle{
+			info:        f.prepareInfo,
+			claimResult: f.claimResult,
+			watchedCh:   f.watchedCh,
+		}
+		f.lastHandle = h
+		return h
+	}
+	return nil
+}
+
+func (f *resumeSubagentFlavor) NudgeSubagentWatchers(sessionID string) {
+	if f.nudgedCh != nil {
+		select {
+		case f.nudgedCh <- sessionID:
+		default:
+		}
+	}
+}
+
+func (f *resumeSubagentFlavor) WatchSubagent(_ context.Context, launch SubagentLaunchContext) {
+	if f.watchedCh != nil {
+		f.watchedCh <- launch
+	}
+}
+
+func (f *resumeSubagentFlavor) CollectSpontaneousWakeUsage(_ context.Context, _, _ string) (*provider.TokenUsage, []provider.ModelTokenUsage) {
+	u, m := f.wakeUsage, f.wakeModels
+	f.wakeUsage = nil
+	f.wakeModels = nil
+	return u, m
+}
+
+func TestACPSendMessageResumesIdleSubagentAsCarrierAndCollectsWakeUsage(t *testing.T) {
+	t.Parallel()
+	watched := make(chan SubagentLaunchContext, 1)
+	fl := &resumeSubagentFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+		claimResult:   true,
+		watchedCh:     watched,
+		prepareFound:  true,
+		prepareInfo: SubagentResumeInfo{
+			ChildID:          "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d",
+			TranscriptRootID: "call_launch_1",
+			SubagentType:     "self",
+			Description:      "Track 2 Implementer",
+			Model:            "gemini-4-neon",
+			Effort:           "high",
+			Prompt:           "Apply final fix.",
+		},
+		wakeUsage: &provider.TokenUsage{InputTokens: 2000, CacheReadInputTokens: 50000, OutputTokens: 300},
+		wakeModels: []provider.ModelTokenUsage{{
+			Model:      "gemini-4-neon",
+			TokenUsage: provider.TokenUsage{InputTokens: 2000, CacheReadInputTokens: 50000, OutputTokens: 300},
+		}},
+	}
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(fl, &events, &mu)
+	s.sessionID = "sess-parent"
+	s.model = "gemini-4-neon"
+	s.turnOpen = true
+	s.spontaneousTurnOpen = true
+	s.activeTurnID = "acp-wake-1"
+	defer func() {
+		s.closing.Store(true)
+		s.sessionCancel()
+		s.subagentWG.Wait()
+	}()
+
+	s.handleToolCallStart(&ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		Status:     "in_progress",
+		RawInput:   json.RawMessage(`{"Recipient":"b3e34c87-e1cf-4024-a90a-ea95dc3ee16d","Message":"Apply final fix."}`),
+	}, "")
+	// Even if activeTurnID advances before completion, carrier/prompt/watcher
+	// must bind to the turn that started the send_message call.
+	s.mu.Lock()
+	s.activeTurnID = "acp-wake-later"
+	s.mu.Unlock()
+
+	s.handleToolCallComplete(&ToolCallUpdate{
+		ToolCallID: "call_send_2",
+		Name:       "send_message",
+		Status:     "completed",
+	}, "")
+
+	select {
+	case launch := <-watched:
+		if launch.ToolCallID != "call_send_2" || launch.TranscriptRootID != "call_launch_1" || launch.TurnID != "acp-wake-1" {
+			t.Fatalf("WatchSubagent launch = %+v", launch)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WatchSubagent not spawned for send_message resume carrier")
+	}
+
+	// Trailing usage_update closes the spontaneous wake and attaches wake usage.
+	s.handleUsageUpdate(120000, 1000000)
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawCarrierMeta, sawResumePrompt, sawBgComplete, sawWakeTurnUsage bool
+	for _, ev := range events {
+		switch ev.Kind {
+		case provider.EventToolStart:
+			if ev.ItemID == "call_send_2" {
+				var m map[string]any
+				_ = json.Unmarshal(ev.Meta, &m)
+				if m["meta_update_only"] == true && m["transcript_root_id"] == "call_launch_1" && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" && ev.TurnID == "acp-wake-1" {
+					sawCarrierMeta = true
+				}
+			}
+		case provider.EventUserText:
+			if ev.ParentToolUseID == "call_send_2" && ev.ItemID == provider.SubagentOpeningPromptItemID("call_send_2") && ev.ContentPresent && ev.Content == "Apply final fix." && ev.TurnID == "acp-wake-1" {
+				var m map[string]any
+				_ = json.Unmarshal(ev.Meta, &m)
+				if m[provider.MetaSubagentResumePromptKey] == true && m[provider.MetaTranscriptRootIDKey] == "call_launch_1" {
+					sawResumePrompt = true
+				}
+			}
+		case provider.EventToolComplete:
+			if ev.ItemID == "call_send_2" {
+				var m map[string]any
+				_ = json.Unmarshal(ev.Meta, &m)
+				if m["is_background"] == true && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" {
+					sawBgComplete = true
+				}
+			}
+		case provider.EventTurnComplete:
+			if wire, ok := ev.TurnComplete.(*provider.WireTurnCompleteMeta); ok && wire.Usage != nil {
+				if wire.Usage.InputTokens == 2000 && len(wire.ModelUsage) == 1 && wire.ModelUsage[0].Model == "gemini-4-neon" {
+					sawWakeTurnUsage = true
+				}
+			}
+		}
+	}
+	if !sawCarrierMeta || !sawResumePrompt || !sawBgComplete {
+		t.Fatalf("missing carrier events: meta=%v prompt=%v bgComplete=%v", sawCarrierMeta, sawResumePrompt, sawBgComplete)
+	}
+	if !sawWakeTurnUsage {
+		t.Fatal("spontaneous wake EventTurnComplete did not attach CollectSpontaneousWakeUsage")
+	}
+}
+
+func TestACPSendMessageToRunningSubagentStaysOrdinaryRow(t *testing.T) {
+	t.Parallel()
+	watched := make(chan SubagentLaunchContext, 1)
+	fl := &resumeSubagentFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+		claimResult:   false, // already active
+		watchedCh:     watched,
+		prepareFound:  true,
+		prepareInfo: SubagentResumeInfo{
+			ChildID:          "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d",
+			TranscriptRootID: "call_launch_1",
+			Description:      "Track 2 Implementer",
+			Prompt:           "Also check X.",
+		},
+	}
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(fl, &events, &mu)
+	s.sessionID = "sess-parent"
+	s.turnOpen = true
+	s.activeTurnID = "turn-1"
+
+	s.handleToolCallStart(&ToolCallUpdate{
+		ToolCallID: "call_send_live",
+		Name:       "send_message",
+		Status:     "in_progress",
+		RawInput:   json.RawMessage(`{"Recipient":"b3e34c87-e1cf-4024-a90a-ea95dc3ee16d","Message":"Also check X."}`),
+	}, "")
+	s.handleToolCallComplete(&ToolCallUpdate{
+		ToolCallID: "call_send_live",
+		Name:       "send_message",
+		Status:     "completed",
+	}, "")
+
+	select {
+	case l := <-watched:
+		t.Fatalf("WatchSubagent unexpectedly spawned for already-running subagent: %+v", l)
+	default:
+	}
+	if fl.lastHandle == nil || fl.lastHandle.released.Load() != 1 {
+		t.Fatalf("unclaimed resume handle released = %v, want 1", fl.lastHandle)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawRecipientDesc bool
+	for _, ev := range events {
+		if ev.Kind == provider.EventToolStart && ev.ItemID == "call_send_live" {
+			var m map[string]any
+			_ = json.Unmarshal(ev.Meta, &m)
+			if m["recipient_description"] == "Track 2 Implementer" {
+				sawRecipientDesc = true
+			}
+		}
+		if ev.Kind == provider.EventToolComplete && ev.ItemID == "call_send_live" {
+			var m map[string]any
+			_ = json.Unmarshal(ev.Meta, &m)
+			if m["is_background"] == true {
+				t.Fatal("mid-flight SendMessage to running subagent must not become a background carrier")
+			}
+		}
+	}
+	if !sawRecipientDesc {
+		t.Fatal("ordinary SendMessage missing recipient_description from EnrichToolStart")
+	}
+}
+
+func TestACPFinishPromptScrubsAndReleasesOrphanedResumeHandles(t *testing.T) {
+	t.Parallel()
+	fl := &resumeSubagentFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+		claimResult:   true,
+		prepareFound:  true,
+		prepareInfo: SubagentResumeInfo{
+			ChildID:          "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d",
+			TranscriptRootID: "call_launch_1",
+			Description:      "Track 2 Implementer",
+			Prompt:           "Never completed.",
+		},
+	}
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(fl, &events, &mu)
+	s.sessionID = "sess-parent"
+	s.turnOpen = true
+	s.inFlightPrompts = 1
+	s.activeFinishers = 1
+	s.activeTurnID = "turn-1"
+
+	s.handleToolCallStart(&ToolCallUpdate{
+		ToolCallID: "call_send_orphan",
+		Name:       "send_message",
+		Status:     "in_progress",
+		RawInput:   json.RawMessage(`{"Recipient":"b3e34c87-e1cf-4024-a90a-ea95dc3ee16d","Message":"Never completed."}`),
+	}, "")
+	if fl.lastHandle == nil {
+		t.Fatal("expected PrepareSubagentResume to create a handle")
+	}
+
+	// End the prompt without a terminal tool_call_update for call_send_orphan.
+	s.finishPrompt(json.RawMessage(`{"stopReason":"cancelled"}`), nil, nil, nil)
+
+	if fl.lastHandle.released.Load() != 1 {
+		t.Fatalf("orphaned handle Release() calls = %d, want 1", fl.lastHandle.released.Load())
+	}
+	s.mu.Lock()
+	remaining := len(s.trackedSubagentResumes)
+	s.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("trackedSubagentResumes = %d after finishPrompt, want 0", remaining)
+	}
+}
+
+func TestACPSpontaneousWakeSteeredByExplicitPromptPreservesPreSteerWakeUsage(t *testing.T) {
+	t.Parallel()
+	fl := &resumeSubagentFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+		wakeUsage:     &provider.TokenUsage{InputTokens: 1500, CacheReadInputTokens: 25000, OutputTokens: 200},
+		wakeModels: []provider.ModelTokenUsage{{
+			Model:      "model-a",
+			TokenUsage: provider.TokenUsage{InputTokens: 1500, CacheReadInputTokens: 25000, OutputTokens: 200},
+		}},
+		nudgedCh: make(chan string, 1),
+	}
+
+	bin := writeFakeACPServer(t, standardFakeACPServer)
+	conn, err := Dial(context.Background(), ConnConfig{
+		Binary:       bin,
+		WorkDir:      t.TempDir(),
+		Reaper:       procutiltest.Reaper(),
+		ProviderName: "agy",
+		Flavor:       fl,
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	ev := newEventCollector()
+	sess, err := conn.Open(context.Background(), "t-steer-wake", SessionConfig{
+		WorkDir: t.TempDir(),
+		Flavor:  fl,
+	}, ev.record)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	// Open a spontaneous wake turn (also verifies NudgeSubagentWatchers fired).
+	sess.ensureSpontaneousTurnOpen()
+	select {
+	case sid := <-fl.nudgedCh:
+		if sid == "" {
+			t.Fatal("NudgeSubagentWatchers received empty sessionID")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ensureSpontaneousTurnOpen did not nudge subagent watchers")
+	}
+
+	// Explicit user Send steers into the open spontaneous wake; standardFakeACPServer
+	// default prompt returns inputTokens=400, cachedReadTokens=500, outputTokens=120.
+	if err := sess.Send(context.Background(), "Follow-up direction", provider.SendOptions{}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	done := ev.waitFor(t, 5*time.Second, func(e provider.ProviderEvent) bool {
+		return e.Kind == provider.EventTurnComplete
+	})
+
+	got, ok := done.TurnComplete.(*provider.WireTurnCompleteMeta)
+	if !ok || got.Usage == nil {
+		t.Fatalf("missing EventTurnComplete usage after steering spontaneous wake: %+v", done.TurnComplete)
+	}
+	// Combined usage: 1500+400 input, 25000+500 cache read, 200+120 output.
+	if got.Usage.InputTokens != 1900 || got.Usage.CacheReadInputTokens != 25500 || got.Usage.OutputTokens != 320 {
+		t.Fatalf("combined usage = %+v, want in=1900 cache=25500 out=320", got.Usage)
+	}
+	if len(got.ModelUsage) != 1 || got.ModelUsage[0].InputTokens != 1900 || got.ModelUsage[0].OutputTokens != 320 {
+		t.Fatalf("combined ModelUsage = %+v", got.ModelUsage)
 	}
 }

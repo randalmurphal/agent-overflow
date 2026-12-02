@@ -75,6 +75,7 @@
     durationLabel = '',
     showTimestamp = true,
     hostActions,
+    subagentLabels,
   }: {
     pane?: PaneSession & RowUiRegistry & ScrollHost & Partial<Pick<TimelineSource, 'items'>>;
     item: Item;
@@ -83,6 +84,7 @@
     durationLabel?: string;
     showTimestamp?: boolean;
     hostActions?: Snippet;
+    subagentLabels?: ReadonlyMap<string, string>;
   } = $props();
   let effectiveDisplayItem = $derived(displayItem ?? item);
   let effectiveStatusItem = $derived(statusItem ?? item);
@@ -125,6 +127,7 @@
       const goal = run.goal.trim().split('\n')[0];
       return [run.workflowId, goal].filter(Boolean).join(' · ');
     },
+    subagent: (id) => subagentLabels?.get(id.trim()) ?? '',
   };
   let aoTool = $derived(aoServer ? aoToolPresentation(displayMeta, aoNames) : null);
   // The wire projection clips a long input to its opening

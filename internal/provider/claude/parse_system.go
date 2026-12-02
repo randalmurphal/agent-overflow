@@ -1206,34 +1206,7 @@ func ownedBackgroundTaskStarted(raw map[string]json.RawMessage) bool {
 // `ParentToolUseID` stays the carrier, which is what the event means;
 // triage resolves the placement. An empty prompt produces no row.
 func resumePromptEvent(threadID, carrierToolUseID, transcriptRootID, prompt string, now time.Time) *provider.ProviderEvent {
-	if strings.TrimSpace(prompt) == "" {
-		return nil
-	}
-	fields := map[string]any{
-		"wire_only":                               true,
-		provider.MetaSubagentResumePromptKey:      true,
-		provider.MetaSubagentPromptProvisionalKey: true,
-		provider.MetaResumeCarrierIDKey:           carrierToolUseID,
-	}
-	if transcriptRootID != "" && transcriptRootID != carrierToolUseID {
-		fields[provider.MetaTranscriptRootIDKey] = transcriptRootID
-	}
-	meta, err := json.Marshal(fields)
-	if err != nil {
-		log.Printf("claude: encode resume prompt meta for %s: %v", carrierToolUseID, err)
-		return nil
-	}
-	return &provider.ProviderEvent{
-		Kind:            provider.EventUserText,
-		ThreadID:        threadID,
-		ItemID:          provider.SubagentOpeningPromptItemID(carrierToolUseID),
-		Role:            "user",
-		Content:         prompt,
-		ContentPresent:  true,
-		Meta:            meta,
-		ParentToolUseID: carrierToolUseID,
-		Timestamp:       now,
-	}
+	return provider.NewSubagentResumePromptEvent(threadID, "", carrierToolUseID, transcriptRootID, prompt, now)
 }
 
 // parseTaskProgressEvent handles `system/task_progress`: the CLI's

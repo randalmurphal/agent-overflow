@@ -272,7 +272,7 @@ func (b *builder) apply(evt importir.Event) error {
 		provider.EventAPIRetry, provider.EventModelRerouted, provider.EventModelFallback, provider.EventThreadRenamed,
 		provider.EventBlocksAbandoned, provider.EventBackgroundTaskNotification, provider.EventSessionWakeup,
 		provider.EventScheduledJobs, provider.EventCompactionStatus, provider.EventSubagentNotification,
-		provider.EventSubagentProgress, provider.EventSubagentBackgrounded, provider.EventBackgroundTasksChanged,
+		provider.EventSubagentProgress, provider.EventSubagentUsage, provider.EventSubagentBackgrounded, provider.EventBackgroundTasksChanged,
 		provider.EventAgentWakeDropped, provider.EventBackgroundTaskStopAcked, provider.EventCodexExecResult,
 		provider.EventTerminalInteraction, provider.EventCommandLifecycle, provider.EventCommandsChanged,
 		provider.EventWorkspaceChanged, provider.EventPermissionModeChanged:

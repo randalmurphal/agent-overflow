@@ -209,6 +209,56 @@ export function codexSubagentReceiverLabels(items: readonly Item[]): Map<string,
   return labels;
 }
 
+/**
+ * Builds a single-pass map from subagent conversation/task id to display label
+ * across loaded launch rows. Preserves Codex's exact nickname/path rules while
+ * adding Claude and Antigravity launch/carrier labels (`Agent`, `Task`, and
+ * background `SendMessage` resume carriers). Non-launch tool calls that merely
+ * reference a task id are excluded so labels only come from actual launches.
+ */
+export function subagentDisplayLabels(
+  items: readonly Item[],
+  threadProvider?: string,
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  if (items.length === 0) return labels;
+  const isCodex = threadProvider === 'codex';
+  for (const item of items) {
+    if (item.kind !== 'tool_call') continue;
+    if (isCodexSubagentLaunchItem(item)) {
+      const launchInfo = codexSubagentLaunchInfo(item);
+      for (const receiverThreadId of launchInfo.receiverThreadIds) {
+        labels.set(receiverThreadId, launchInfo.agentLabel);
+      }
+      continue;
+    }
+    if (isCodex) continue;
+    const toolName = (item.toolName ?? '').trim();
+    const isAgentLaunch = toolName === 'Agent' || toolName === 'Task';
+    const isResumeCarrier = !isAgentLaunch && isClaudeResumeCarrierItem(item);
+    if (!isAgentLaunch && !isResumeCarrier) continue;
+    const meta = parseJsonObject(item.meta);
+    const taskId = extractClaudeTaskID(item)
+      ?? (typeof meta?.agent_id === 'string' && meta.agent_id.trim() ? meta.agent_id.trim() : null);
+    if (!taskId || labels.has(taskId)) continue;
+    let label = '';
+    if (isResumeCarrier) {
+      const identity = claudeResumeCarrierIdentity(item);
+      label = identity.description || (identity.name !== 'Agent' ? identity.name : '');
+    } else {
+      const input = readClaudeSubagentInputFromStrings(item.payloadMeta, item.meta);
+      label = trimmedInputString(input, 'description')
+        || (typeof meta?.description === 'string' ? meta.description.trim() : '')
+        || trimmedInputString(input, 'subagent_type')
+        || (typeof meta?.subagent_type === 'string' ? meta.subagent_type.trim() : '');
+    }
+    if (label) {
+      labels.set(taskId, label);
+    }
+  }
+  return labels;
+}
+
 // ---------------------------------------------------------------------
 // Provider-neutral launch predicate
 // ---------------------------------------------------------------------
@@ -553,9 +603,13 @@ export function subagentLaunchInfo(
     // task id; an ordinary SendMessage is neither.
     if (!isClaudeResumeCarrierItem(item)) return null;
     const identity = claudeResumeCarrierIdentity(item);
+    const provider: 'claude' | 'agy' =
+      ctx.threadProvider === 'agy' || parseJsonObject(item.meta)?.provider === 'agy'
+        ? 'agy'
+        : 'claude';
     return {
       kind: 'agent',
-      provider: 'claude',
+      provider,
       background: true,
       name: identity.name,
       ...(identity.model ? { model: identity.model } : {}),

@@ -1004,4 +1004,37 @@ describe('<GenericToolCallRow> SendMessage ack line', () => {
     const { queryByTestId } = render(GenericToolCallRow, { props: { item } });
     expect(queryByTestId('tool-call-card-reply')).toBeNull();
   });
+
+  it('resolves subagent UUIDs from subagentLabels map and falls back to persisted description when launch is out of window', () => {
+    const subagentLabels = new Map<string, string>([
+      ['b3e34c87-e1cf-4024-a90a-ea95dc3ee16d', 'Track 2 Implementer'],
+    ]);
+    const inWindow = makeItem({
+      kind: 'tool_call',
+      toolName: 'manage_task',
+      status: 'completed',
+      meta: JSON.stringify({
+        input: {
+          action: 'status',
+          description: 'status task-893',
+          task_id: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d/task-893',
+        },
+      }),
+    });
+    const r1 = render(GenericToolCallRow, { props: { item: inWindow, subagentLabels } });
+    expect(r1.getByTestId('tool-call-card-preview').textContent).toBe('status Track 2 Implementer / task-893');
+    r1.unmount();
+
+    const outOfWindow = makeItem({
+      kind: 'tool_call',
+      toolName: 'SendMessage',
+      status: 'completed',
+      meta: JSON.stringify({
+        recipient_description: 'Track 2 Implementer',
+        input: { to: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d', message: 'ping' },
+      }),
+    });
+    const r2 = render(GenericToolCallRow, { props: { item: outOfWindow, subagentLabels: new Map() } });
+    expect(r2.getByTestId('tool-call-card-preview').textContent).toBe('To Track 2 Implementer');
+  });
 });

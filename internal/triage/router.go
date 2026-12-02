@@ -646,6 +646,8 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 		return r.handleAPIRetry(evt)
 	case provider.EventUsageProgress:
 		return r.handleUsageProgress(evt)
+	case provider.EventSubagentUsage:
+		return r.handleSubagentUsage(evt)
 	case provider.EventTokenUsage:
 		return r.handleTokenUsage(evt)
 	case provider.EventInit:

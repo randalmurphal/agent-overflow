@@ -94,6 +94,19 @@ type pendingPermission struct {
 	isUserInput bool
 }
 
+type pendingSubagentResume struct {
+	ownerSessionID  string
+	rawToolCallID   string
+	parentToolUseID string
+	turnID          string
+	parentModel     string
+	parentEffort    string
+	rawInput        json.RawMessage
+	started         NormalizedToolStart
+	info            SubagentResumeInfo
+	handle          SubagentResumeHandle
+}
+
 type pendingToolQuestion struct {
 	toolCallID string
 	questions  []provider.UserInputQuestion
@@ -198,6 +211,7 @@ type Session struct {
 	turnBeforeSet            bool
 	promptUsage              provider.TokenUsage
 	promptUsageSeen          bool
+	promptModelUsage         []provider.ModelTokenUsage
 	turnHasOutputSchema      bool
 	turnLastAssistantText    strings.Builder
 	activeBlockKind          provider.EventKind
@@ -206,6 +220,7 @@ type Session struct {
 	childLaunchByConvID      map[string]string
 	childToolUses            map[string]int
 	trackedSubagents         map[string]SubagentLaunchContext
+	trackedSubagentResumes   map[string]pendingSubagentResume
 	activeSubagentWatchers   int
 	pendingPerms             map[string]pendingPermission
 	pendingToolQuestions     map[string]pendingToolQuestion
@@ -276,31 +291,32 @@ func (c *Conn) open(
 	}
 
 	s := &Session{
-		conn:                 c,
-		releaseConn:          releaseConn,
-		threadID:             threadID,
-		instanceID:           newSessionInstanceID(),
-		workDir:              cfg.WorkDir,
-		flavor:               flavor,
-		onEvent:              onEvent,
-		disabledTools:        disabledTools,
-		runtimeMode:          rtMode,
-		interactionMode:      imMode,
-		permissionPolicy:     initialPolicy,
-		lastCompactionIdx:    -1,
-		startedTools:         make(map[string]NormalizedToolStart),
-		childStartedTools:    make(map[string]NormalizedToolStart),
-		childLaunchByConvID:  make(map[string]string),
-		childToolUses:        make(map[string]int),
-		trackedSubagents:     make(map[string]SubagentLaunchContext),
-		pendingPerms:         make(map[string]pendingPermission),
-		pendingToolQuestions: make(map[string]pendingToolQuestion),
-		suppressedTodoTools:  make(map[string]bool),
-		pendingBgCommands:    make(map[string]pendingBackgroundCommand),
-		bgCmdWakeCh:          make(chan struct{}, 1),
-		sessionCtx:           sessionCtx,
-		sessionCancel:        sessionCancel,
-		readDone:             make(chan struct{}),
+		conn:                   c,
+		releaseConn:            releaseConn,
+		threadID:               threadID,
+		instanceID:             newSessionInstanceID(),
+		workDir:                cfg.WorkDir,
+		flavor:                 flavor,
+		onEvent:                onEvent,
+		disabledTools:          disabledTools,
+		runtimeMode:            rtMode,
+		interactionMode:        imMode,
+		permissionPolicy:       initialPolicy,
+		lastCompactionIdx:      -1,
+		startedTools:           make(map[string]NormalizedToolStart),
+		childStartedTools:      make(map[string]NormalizedToolStart),
+		childLaunchByConvID:    make(map[string]string),
+		childToolUses:          make(map[string]int),
+		trackedSubagents:       make(map[string]SubagentLaunchContext),
+		trackedSubagentResumes: make(map[string]pendingSubagentResume),
+		pendingPerms:           make(map[string]pendingPermission),
+		pendingToolQuestions:   make(map[string]pendingToolQuestion),
+		suppressedTodoTools:    make(map[string]bool),
+		pendingBgCommands:      make(map[string]pendingBackgroundCommand),
+		bgCmdWakeCh:            make(chan struct{}, 1),
+		sessionCtx:             sessionCtx,
+		sessionCancel:          sessionCancel,
+		readDone:               make(chan struct{}),
 	}
 
 	mcpServers := cfg.MCPServers
@@ -430,6 +446,8 @@ func (c *Conn) open(
 		s.reasoningEffort = currentConfigValue(s.configOptions, "thought_level")
 	}
 	s.mu.Unlock()
+
+	s.flavor.AdvanceSpontaneousWakeUsageCursor(s.sessionCtx, sessionID)
 
 	initMeta, _ := json.Marshal(provider.SessionInfo{
 		SessionID: sessionID,
@@ -1122,6 +1140,8 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	//     spontaneous wake turn.
 	var openTurnID string
 	var prevOutputSchema bool
+	var takeoverSpontaneous bool
+	var takeoverModel string
 	var detachedQuestions map[string]pendingToolQuestion
 	var detachedTools map[string]NormalizedToolStart
 	var detachTurnID string
@@ -1179,6 +1199,7 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.spontaneousTurnOpen = false
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
+		s.promptModelUsage = nil
 		s.turnHasOutputSchema = hasOutputSchema
 		s.turnLastAssistantText.Reset()
 		openTurnID = s.activeTurnID
@@ -1188,6 +1209,8 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		// it and the user prompt confirms before its reply.
 		if s.spontaneousTurnOpen && priorWireInFlight == 0 {
 			s.spontaneousTurnOpen = false
+			takeoverSpontaneous = true
+			takeoverModel = s.model
 		}
 		prevOutputSchema = s.turnHasOutputSchema
 		if hasOutputSchema {
@@ -1207,6 +1230,23 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.stagedSteerConfirms = nil
 	}
 	s.mu.Unlock()
+
+	if takeoverSpontaneous {
+		// Collect any unbilled spontaneous-wake steps written before this
+		// explicit prompt goes on the wire so finishPrompt's cursor advance
+		// does not skip them.
+		if wakeUsage, wakeModelUsage := s.flavor.CollectSpontaneousWakeUsage(s.sessionCtx, sessionID, takeoverModel); wakeUsage != nil && !wakeUsage.IsZero() {
+			s.mu.Lock()
+			s.promptUsage.Add(*wakeUsage)
+			s.promptUsageSeen = true
+			if len(wakeModelUsage) > 0 {
+				s.promptModelUsage = mergeModelUsage(s.promptModelUsage, wakeModelUsage...)
+			} else {
+				s.promptModelUsage = mergeModelUsage(s.promptModelUsage, buildModelUsage(takeoverModel, wakeUsage)...)
+			}
+			s.mu.Unlock()
+		}
+	}
 
 	settleWire := s.makeWirePromptSettler(confirm)
 	wait, err := s.startPromptRequest(ctx, sessionID, blocks, settleWire)
@@ -1231,6 +1271,9 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 			s.turnOpen = false
 			s.turnHasOutputSchema = false
 		} else if openTurnID == "" {
+			if takeoverSpontaneous && s.inFlightPrompts == 0 && s.turnOpen {
+				s.spontaneousTurnOpen = true
+			}
 			s.turnHasOutputSchema = prevOutputSchema
 		}
 		for id, q := range detachedQuestions {
@@ -1321,6 +1364,16 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	closing := s.closing.Load()
 	if closing {
 		s.stopChunkTimer()
+	} else {
+		// Advance the spontaneous-wake cursor while this prompt still owns the
+		// turn (before inFlightPrompts hits 0 and turnOpen becomes false) so a
+		// subsequent spontaneous wake cannot race ahead and get skipped.
+		s.mu.Lock()
+		cursorSessionID := s.sessionID
+		s.mu.Unlock()
+		if cursorSessionID != "" {
+			s.flavor.AdvanceSpontaneousWakeUsageCursor(s.sessionCtx, cursorSessionID)
+		}
 	}
 
 	s.mu.Lock()
@@ -1330,6 +1383,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		converted := s.flavor.ConvertUsage(*res.Usage, model)
 		s.promptUsage.Add(converted)
 		s.promptUsageSeen = true
+		s.promptModelUsage = mergeModelUsage(s.promptModelUsage, buildModelUsage(model, &converted)...)
 	}
 	if s.inFlightPrompts > 0 {
 		s.inFlightPrompts--
@@ -1380,17 +1434,24 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		(res.StopReason == "" || res.StopReason == "end_turn") &&
 		len(s.pendingToolQuestions) > 0
 	var totalUsage *provider.TokenUsage
+	var totalModelUsage []provider.ModelTokenUsage
 	var structuredOutput json.RawMessage
+	var releasedResumes []SubagentResumeHandle
 	if remaining == 0 && !holdForToolQuestion {
 		if s.promptUsageSeen {
 			u := s.promptUsage
 			totalUsage = &u
+		}
+		totalModelUsage = s.promptModelUsage
+		if len(totalModelUsage) == 0 {
+			totalModelUsage = buildModelUsage(model, totalUsage)
 		}
 		if s.turnHasOutputSchema {
 			structuredOutput = extractStructuredJSONObject(s.turnLastAssistantText.String())
 		}
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
+		s.promptModelUsage = nil
 		s.turnHasOutputSchema = false
 		s.turnLastAssistantText.Reset()
 		s.turnBeforeToken = nil
@@ -1418,9 +1479,19 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 				delete(s.pendingBgCommands, id)
 			}
 		}
+		for id, pr := range s.trackedSubagentResumes {
+			if pr.handle != nil {
+				releasedResumes = append(releasedResumes, pr.handle)
+			}
+			delete(s.trackedSubagentResumes, id)
+		}
 		clear(s.suppressedTodoTools)
 	}
 	s.mu.Unlock()
+
+	for _, h := range releasedResumes {
+		h.Release()
+	}
 
 	if closing || s.closing.Load() {
 		return
@@ -1508,7 +1579,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 				UsageScope:   s.usageScope(),
 				StopReason:   "error",
 				Usage:        totalUsage,
-				ModelUsage:   buildModelUsage(model, totalUsage),
+				ModelUsage:   totalModelUsage,
 				OwnUsage:     totalUsage,
 				ErrorMessage: errMsg,
 			},
@@ -1572,7 +1643,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 				UsageScope:   s.usageScope(),
 				StopReason:   "error",
 				Usage:        totalUsage,
-				ModelUsage:   buildModelUsage(model, totalUsage),
+				ModelUsage:   totalModelUsage,
 				OwnUsage:     totalUsage,
 				ErrorMessage: override.ErrorMessage,
 			},
@@ -1584,7 +1655,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		UsageScope: s.usageScope(),
 		StopReason: stopReason,
 		Usage:      totalUsage,
-		ModelUsage: buildModelUsage(model, totalUsage),
+		ModelUsage: totalModelUsage,
 		OwnUsage:   totalUsage,
 		Aborted:    stopReason == "cancelled",
 	}
@@ -1628,6 +1699,59 @@ func buildModelUsage(model string, total *provider.TokenUsage) []provider.ModelT
 	}}
 }
 
+func mergeModelUsage(dst []provider.ModelTokenUsage, src ...provider.ModelTokenUsage) []provider.ModelTokenUsage {
+	for _, m := range src {
+		if m.IsZero() {
+			continue
+		}
+		model := m.Model
+		if model == "" {
+			model = "unknown"
+		}
+		found := false
+		for i := range dst {
+			if dst[i].Model == model {
+				dst[i].Add(m.TokenUsage)
+				found = true
+				break
+			}
+		}
+		if !found {
+			dst = append(dst, provider.ModelTokenUsage{
+				Model:      model,
+				TokenUsage: m.TokenUsage,
+			})
+		}
+	}
+	return dst
+}
+
+func combineWakeUsage(prior *provider.TokenUsage, priorModels []provider.ModelTokenUsage, wake *provider.TokenUsage, wakeModels []provider.ModelTokenUsage, fallbackModel string) (*provider.TokenUsage, []provider.ModelTokenUsage) {
+	var total provider.TokenUsage
+	hasTotal := false
+	if prior != nil && !prior.IsZero() {
+		total.Add(*prior)
+		hasTotal = true
+	}
+	if wake != nil && !wake.IsZero() {
+		total.Add(*wake)
+		hasTotal = true
+	}
+	if !hasTotal {
+		return nil, nil
+	}
+	models := mergeModelUsage(nil, priorModels...)
+	if len(wakeModels) > 0 {
+		models = mergeModelUsage(models, wakeModels...)
+	} else if wake != nil && !wake.IsZero() {
+		models = mergeModelUsage(models, buildModelUsage(fallbackModel, wake)...)
+	}
+	if len(models) == 0 {
+		models = buildModelUsage(fallbackModel, &total)
+	}
+	return &total, models
+}
+
 // Interrupt sends the ACP session/cancel notification, drains pending approvals,
 // and waits briefly for in-flight prompts to settle so a subsequent resend
 // after Stop does not race into the cancelling turn.
@@ -1668,13 +1792,16 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		waitCh = s.inFlightZeroCh
 	}
 	var totalUsage *provider.TokenUsage
+	var totalModelUsage []provider.ModelTokenUsage
 	if heldForQuestion || spontaneousOnly {
 		if s.promptUsageSeen {
 			u := s.promptUsage
 			totalUsage = &u
 		}
+		totalModelUsage = s.promptModelUsage
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
+		s.promptModelUsage = nil
 		s.turnOpen = false
 		s.spontaneousTurnOpen = false
 		s.spontaneousWakeUsageSeen = false
@@ -1701,6 +1828,12 @@ func (s *Session) Interrupt(ctx context.Context) error {
 			SessionID: sessionID,
 		})
 		s.questionActionMu.Unlock()
+		if spontaneousOnly {
+			wakeUsage, wakeModelUsage := s.flavor.CollectSpontaneousWakeUsage(s.sessionCtx, sessionID, model)
+			totalUsage, totalModelUsage = combineWakeUsage(totalUsage, totalModelUsage, wakeUsage, wakeModelUsage, model)
+		} else if len(totalModelUsage) == 0 {
+			totalModelUsage = buildModelUsage(model, totalUsage)
+		}
 		s.emitEvent(provider.ProviderEvent{
 			Kind:      provider.EventTurnComplete,
 			ThreadID:  s.threadID,
@@ -1710,7 +1843,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 				UsageScope: s.usageScope(),
 				StopReason: "cancelled",
 				Usage:      totalUsage,
-				ModelUsage: buildModelUsage(model, totalUsage),
+				ModelUsage: totalModelUsage,
 				OwnUsage:   totalUsage,
 				Aborted:    true,
 			},
@@ -2064,7 +2197,18 @@ func (s *Session) Close() error {
 	inFlight := s.inFlightPrompts > 0 || s.needsCancelOnClose
 	s.needsCancelOnClose = false
 	closeTimeout := s.closeTimeoutDuration()
+	var releasedResumes []SubagentResumeHandle
+	for id, pr := range s.trackedSubagentResumes {
+		if pr.handle != nil {
+			releasedResumes = append(releasedResumes, pr.handle)
+		}
+		delete(s.trackedSubagentResumes, id)
+	}
 	s.mu.Unlock()
+
+	for _, h := range releasedResumes {
+		h.Release()
+	}
 
 	if s.sessionCancel != nil {
 		s.sessionCancel()
@@ -2483,6 +2627,7 @@ func newSessionInstanceID() string {
 
 func (s *Session) ensureSpontaneousTurnOpen() {
 	var openTurnID string
+	var sessionID string
 	s.mu.Lock()
 	s.spontaneousWakeUsageSeen = false
 	if !s.turnOpen && s.inFlightPrompts == 0 {
@@ -2492,10 +2637,17 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 		s.spontaneousTurnOpen = true
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
+		s.promptModelUsage = nil
 		openTurnID = s.activeTurnID
+		sessionID = s.sessionID
 	}
 	s.mu.Unlock()
 	if openTurnID != "" {
+		if sessionID != "" {
+			// Non-blockingly wake any active subagent watchers so a child that
+			// just reported back settles before the parent sends a follow-up.
+			s.flavor.NudgeSubagentWatchers(sessionID)
+		}
 		s.emitEvent(provider.ProviderEvent{
 			Kind:      provider.EventTurnStart,
 			ThreadID:  s.threadID,
@@ -2791,6 +2943,8 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	turnID := s.activeTurnID
 	parentModel := s.model
 	parentEffort := s.reasoningEffort
+	s.mu.Unlock()
+
 	ownerSessionID := sessionID
 	rawLaunchCallID := tc.ToolCallID
 	if parentToolUseID != "" {
@@ -2799,6 +2953,22 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 			rawLaunchCallID = tc.ToolCallID[colon+1:]
 		}
 	}
+
+	s.flavor.EnrichToolStart(s.sessionCtx, ownerSessionID, parentToolUseID, tc, &norm)
+
+	var preparedHandle SubagentResumeHandle
+	var preparedResume SubagentResumeInfo
+	if !norm.SubagentLaunch && s.flavor.CanTrackSubagent(ownerSessionID) {
+		preparedHandle = s.flavor.PrepareSubagentResume(s.sessionCtx, ownerSessionID, tc)
+		if preparedHandle != nil {
+			preparedResume = preparedHandle.Info()
+			if parentToolUseID != "" && preparedResume.TranscriptRootID != "" && !strings.Contains(preparedResume.TranscriptRootID, ":") {
+				preparedResume.TranscriptRootID = ownerSessionID + ":" + preparedResume.TranscriptRootID
+			}
+		}
+	}
+
+	s.mu.Lock()
 	if norm.SubagentLaunch && s.flavor.CanTrackSubagent(ownerSessionID) {
 		norm.IsBackground = true
 		launchCallID := tc.ToolCallID
@@ -2811,6 +2981,7 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 			TurnID:              turnID,
 			ToolCallID:          launchCallID,
 			RawLaunchToolCallID: rawLaunchCallID,
+			TranscriptRootID:    launchCallID,
 			ParentToolUseID:     parentToolUseID,
 			RawInput:            append(json.RawMessage(nil), tc.EffectiveInput()...),
 			Started:             norm,
@@ -2820,6 +2991,25 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 			OnChildDiscovered: func(childConvID string) {
 				s.registerChildLaunch(childConvID, launchCallID)
 			},
+		}
+	} else if preparedHandle != nil {
+		if s.trackedSubagentResumes == nil {
+			s.trackedSubagentResumes = make(map[string]pendingSubagentResume)
+		}
+		if prev, exists := s.trackedSubagentResumes[tc.ToolCallID]; exists && prev.handle != nil {
+			prev.handle.Release()
+		}
+		s.trackedSubagentResumes[tc.ToolCallID] = pendingSubagentResume{
+			ownerSessionID:  ownerSessionID,
+			rawToolCallID:   rawLaunchCallID,
+			parentToolUseID: parentToolUseID,
+			turnID:          turnID,
+			parentModel:     parentModel,
+			parentEffort:    parentEffort,
+			rawInput:        append(json.RawMessage(nil), tc.EffectiveInput()...),
+			started:         norm,
+			info:            preparedResume,
+			handle:          preparedHandle,
 		}
 	}
 	var childToolUses int
@@ -3380,12 +3570,66 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	}
 	trackedLaunch, wasTracked = s.trackedSubagents[tc.ToolCallID]
 	delete(s.trackedSubagents, tc.ToolCallID)
+	pendingResume, hadResume := s.trackedSubagentResumes[tc.ToolCallID]
+	delete(s.trackedSubagentResumes, tc.ToolCallID)
 	watchSubagent = wasTracked && tc.Status == "completed" && !s.closing.Load()
 	if watchSubagent {
 		s.activeSubagentWatchers++
 	}
 	turnID := s.activeTurnID
 	s.mu.Unlock()
+
+	var resumeHandle SubagentResumeHandle
+	var resumeChildID string
+	if !watchSubagent && hadResume && pendingResume.handle != nil {
+		if tc.Status == "completed" && !s.closing.Load() && pendingResume.handle.Claim(tc.ToolCallID) {
+			s.mu.Lock()
+			s.activeSubagentWatchers++
+			s.mu.Unlock()
+			watchSubagent = true
+			resumeHandle = pendingResume.handle
+			resumeChildID = pendingResume.info.ChildID
+
+			resumeTurnID := pendingResume.turnID
+			if resumeTurnID == "" {
+				resumeTurnID = turnID
+			}
+			scopeRootID := pendingResume.info.TranscriptRootID
+			if scopeRootID != "" {
+				s.registerChildLaunch(pendingResume.info.ChildID, scopeRootID)
+			}
+			s.emitSubagentResumeCarrier(tc.ToolCallID, parentToolUseID, resumeTurnID, pendingResume.info)
+
+			carrierStarted := pendingResume.started
+			carrierStarted.SubagentType = pendingResume.info.SubagentType
+			carrierStarted.Description = pendingResume.info.Description
+			if carrierStarted.ExtraMeta == nil {
+				carrierStarted.ExtraMeta = map[string]any{}
+			}
+			carrierStarted.ExtraMeta["agent_id"] = pendingResume.info.ChildID
+			trackedLaunch = SubagentLaunchContext{
+				SessionID:           pendingResume.ownerSessionID,
+				ThreadID:            s.threadID,
+				TurnID:              resumeTurnID,
+				ToolCallID:          tc.ToolCallID,
+				RawLaunchToolCallID: pendingResume.rawToolCallID,
+				TranscriptRootID:    pendingResume.info.TranscriptRootID,
+				ParentToolUseID:     pendingResume.parentToolUseID,
+				RawInput:            pendingResume.rawInput,
+				Started:             carrierStarted,
+				ParentModel:         pendingResume.parentModel,
+				ParentEffort:        pendingResume.parentEffort,
+				Emit:                s.emitEvent,
+				OnChildDiscovered: func(childConvID string) {
+					if scopeRootID != "" {
+						s.registerChildLaunch(childConvID, scopeRootID)
+					}
+				},
+			}
+		} else {
+			pendingResume.handle.Release()
+		}
+	}
 
 	norm := s.flavor.NormalizeToolComplete(tc, started)
 	// Fallback check for a backgrounded tool that finished near or after its
@@ -3416,7 +3660,10 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 			norm.ExtraMeta = map[string]any{}
 		}
 		norm.ExtraMeta["is_background"] = true
-		if agentID, _ := norm.ExtraMeta["agent_id"].(string); agentID != "" {
+		if resumeHandle != nil && resumeChildID != "" {
+			norm.ExtraMeta["task_id"] = resumeChildID
+			norm.ExtraMeta["agent_id"] = resumeChildID
+		} else if agentID, _ := norm.ExtraMeta["agent_id"].(string); agentID != "" {
 			if trackedLaunch.Started.ExtraMeta == nil {
 				trackedLaunch.Started.ExtraMeta = map[string]any{}
 			}
@@ -3502,9 +3749,45 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 					s.mu.Unlock()
 					s.subagentWG.Done()
 				}()
-				s.flavor.WatchSubagent(s.sessionCtx, trackedLaunch)
+				if resumeHandle != nil {
+					resumeHandle.Watch(s.sessionCtx, trackedLaunch)
+				} else {
+					s.flavor.WatchSubagent(s.sessionCtx, trackedLaunch)
+				}
 			}()
+		} else if resumeHandle != nil {
+			resumeHandle.Release()
 		}
+	}
+}
+
+func (s *Session) emitSubagentResumeCarrier(carrierToolCallID, parentToolUseID, turnID string, info SubagentResumeInfo) {
+	now := time.Now()
+	carrierMeta := provider.SubagentResumeCarrierMeta{
+		MetaUpdateOnly:   true,
+		TaskID:           info.ChildID,
+		AgentID:          info.ChildID,
+		Provider:         string(s.flavor.ProviderKind()),
+		TranscriptRootID: info.TranscriptRootID,
+		ResumesToolUseID: info.TranscriptRootID,
+		SubagentType:     info.SubagentType,
+		Description:      info.Description,
+		SubagentModel:    info.Model,
+		RunEffort:        info.Effort,
+	}
+	if encoded, err := json.Marshal(carrierMeta); err == nil {
+		s.emitEvent(provider.ProviderEvent{
+			Kind:            provider.EventToolStart,
+			ThreadID:        s.threadID,
+			TurnID:          turnID,
+			ItemID:          carrierToolCallID,
+			ParentToolUseID: parentToolUseID,
+			Meta:            encoded,
+			Timestamp:       now,
+		})
+	}
+	if promptEvt := provider.NewSubagentResumePromptEvent(s.threadID, turnID, carrierToolCallID, info.TranscriptRootID, info.Prompt, now); promptEvt != nil {
+		s.emitEvent(*promptEvt)
 	}
 }
 
@@ -3926,21 +4209,32 @@ func (s *Session) tryCloseSpontaneousWake(sessionID string) {
 	if s.flavor.ShouldHoldSpontaneousWakeClose(s.sessionCtx, sessionID) {
 		return
 	}
-	var turnID string
+	var turnID, model string
+	var priorUsage *provider.TokenUsage
+	var priorModelUsage []provider.ModelTokenUsage
 	s.mu.Lock()
 	if s.spontaneousTurnOpen && s.spontaneousWakeUsageSeen && s.inFlightPrompts == 0 &&
 		!s.hasForegroundStartedToolsLocked() && len(s.pendingPerms) == 0 && len(s.pendingToolQuestions) == 0 {
+		if s.promptUsageSeen {
+			u := s.promptUsage
+			priorUsage = &u
+		}
+		priorModelUsage = s.promptModelUsage
 		s.spontaneousTurnOpen = false
 		s.spontaneousWakeUsageSeen = false
 		s.turnOpen = false
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
+		s.promptModelUsage = nil
 		turnID = s.activeTurnID
+		model = s.model
 	} else {
 		canClose = false
 	}
 	s.mu.Unlock()
 	if canClose && !s.closing.Load() {
+		wakeUsage, wakeModelUsage := s.flavor.CollectSpontaneousWakeUsage(s.sessionCtx, sessionID, model)
+		totalUsage, totalModelUsage := combineWakeUsage(priorUsage, priorModelUsage, wakeUsage, wakeModelUsage, model)
 		s.emitEvent(provider.ProviderEvent{
 			Kind:      provider.EventTurnComplete,
 			ThreadID:  s.threadID,
@@ -3949,6 +4243,9 @@ func (s *Session) tryCloseSpontaneousWake(sessionID string) {
 			TurnComplete: &provider.WireTurnCompleteMeta{
 				UsageScope: s.usageScope(),
 				StopReason: "end_turn",
+				Usage:      totalUsage,
+				ModelUsage: totalModelUsage,
+				OwnUsage:   totalUsage,
 			},
 		})
 	}

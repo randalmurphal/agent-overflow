@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Item } from '../../types/models';
 import {
   decodeToolCardPreview,
@@ -377,5 +377,149 @@ describe('SendMessage preview', () => {
       meta: JSON.stringify({ input: { to: 'reviewer', message: 'status?' } }),
     });
     expect(toolCardInputPreview(item, null, JSON.parse(item.meta!))).toBe('To reviewer');
+  });
+
+  it('resolves raw subagent UUIDs via aoNames.subagent when recipient_description is absent', () => {
+    const item = makeItem({
+      toolName: 'SendMessage',
+      meta: JSON.stringify({
+        input: { to: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d', message: 'fix sibling' },
+      }),
+    });
+    const names = {
+      computer: () => '',
+      job: () => '',
+      page: () => '',
+      thread: () => '',
+      threadId: () => '',
+      run: () => '',
+      subagent: (id: string) =>
+        id === 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d' ? 'Track 2 Implementer' : '',
+    };
+    expect(presentToolCardInputPreview(item, null, JSON.parse(item.meta!), '', names).text).toBe(
+      'To Track 2 Implementer',
+    );
+  });
+});
+
+describe('manage_subagents and manage_task preview', () => {
+  const names = {
+    computer: () => '',
+    job: () => '',
+    page: () => '',
+    thread: () => '',
+    threadId: () => '',
+    run: () => '',
+    subagent: (id: string) =>
+      id === 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d' ? 'Track 2 Implementer' : '',
+  };
+
+  it('formats manage_subagents actions and resolves UUID targets', () => {
+    const listItem = makeItem({
+      toolName: 'manage_subagents',
+      meta: JSON.stringify({ input: { action: 'list' } }),
+    });
+    expect(presentToolCardInputPreview(listItem, null, JSON.parse(listItem.meta!), '', names).text).toBe(
+      'List subagents',
+    );
+
+    const killAllItem = makeItem({
+      toolName: 'manage_subagents',
+      meta: JSON.stringify({ input: { action: 'kill_all' } }),
+    });
+    expect(presentToolCardInputPreview(killAllItem, null, JSON.parse(killAllItem.meta!), '', names).text).toBe(
+      'Kill all subagents',
+    );
+
+    const killItem = makeItem({
+      toolName: 'manage_subagents',
+      meta: JSON.stringify({
+        input: {
+          action: 'kill',
+          conversation_ids: ['b3e34c87-e1cf-4024-a90a-ea95dc3ee16d'],
+        },
+      }),
+    });
+    expect(presentToolCardInputPreview(killItem, null, JSON.parse(killItem.meta!), '', names).text).toBe(
+      'Kill Track 2 Implementer',
+    );
+
+    // Pre-resolved targets must not re-query resolveSubagent for already-resolved names.
+    const spySubagent = vi.fn(() => 'Wrong Override');
+    const preResolvedKill = makeItem({
+      toolName: 'manage_subagents',
+      meta: JSON.stringify({
+        input: {
+          action: 'kill',
+          conversation_ids: ['b3e34c87-e1cf-4024-a90a-ea95dc3ee16d'],
+          targets: ['Track 2 Implementer'],
+        },
+      }),
+    });
+    expect(
+      presentToolCardInputPreview(preResolvedKill, null, JSON.parse(preResolvedKill.meta!), '', {
+        ...names,
+        subagent: spySubagent,
+      }).text,
+    ).toBe('Kill Track 2 Implementer');
+    expect(spySubagent).not.toHaveBeenCalled();
+  });
+
+  it('formats manage_task actions and translates conversation UUID prefixes', () => {
+    const listTask = makeItem({
+      toolName: 'manage_task',
+      meta: JSON.stringify({ input: { action: 'list' } }),
+    });
+    expect(presentToolCardInputPreview(listTask, null, JSON.parse(listTask.meta!), '', names).text).toBe(
+      'List tasks',
+    );
+
+    // Even when Go persisted the unresolved fallback description ("status task-893"),
+    // resolving the UUID prefix from the subagent label map wins over the fallback.
+    const childTask = makeItem({
+      toolName: 'manage_task',
+      meta: JSON.stringify({
+        input: {
+          action: 'status',
+          description: 'status task-893',
+          task_id: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d/task-893',
+        },
+      }),
+    });
+    expect(presentToolCardInputPreview(childTask, null, JSON.parse(childTask.meta!), '', names).text).toBe(
+      'status Track 2 Implementer / task-893',
+    );
+
+    // When the launch row is outside the loaded window (resolver misses), a persisted
+    // display description stamped by Go still renders cleanly.
+    const persistedChildTask = makeItem({
+      toolName: 'manage_task',
+      meta: JSON.stringify({
+        input: {
+          action: 'status',
+          description: 'status Track 2 Implementer / task-893',
+          task_id: 'b3e34c87-e1cf-4024-a90a-ea95dc3ee16d/task-893',
+        },
+      }),
+    });
+    expect(
+      presentToolCardInputPreview(persistedChildTask, null, JSON.parse(persistedChildTask.meta!), '', {
+        ...names,
+        subagent: () => '',
+      }).text,
+    ).toBe('status Track 2 Implementer / task-893');
+
+    const ownTask = makeItem({
+      toolName: 'manage_task',
+      meta: JSON.stringify({
+        input: {
+          action: 'kill',
+          task_id: '11e12b7c-2611-46da-aab9-cac3b08655d1/task-42',
+        },
+      }),
+    });
+    expect(presentToolCardInputPreview(ownTask, null, JSON.parse(ownTask.meta!), '', names).text).toBe(
+      'kill task-42',
+    );
   });
 });

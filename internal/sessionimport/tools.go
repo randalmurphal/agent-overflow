@@ -197,10 +197,15 @@ func (b *builder) toolComplete(evt importir.Event) error {
 	r.item.Meta = triage.MergeStoredToolCallMetaObject(
 		r.item.Meta, evt.ItemType, r.item.ToolName, metaObject, writerControlMetaKeys[:]...)
 	r.item.Meta = triage.StampAoToolResult(r.item.Meta, evt.Content, r.item.Status != statusCompleted, r.item.CreatedAt)
+	if r.item.ToolName == "SendMessage" && b.thread.Provider != string(provider.Codex) {
+		if sendPatch == nil {
+			sendPatch = map[string]json.RawMessage{}
+		}
+		b.stampSendMessageRecipient(r, sendPatch)
+	}
 	if len(sendPatch) > 0 {
 		// After the wire merge, so the ack's verdict is what the stored
 		// meta says (the wire's own `is_error:false` would otherwise win).
-		b.stampSendMessageRecipient(r, sendPatch)
 		r.item.Meta = triage.MergeStoredToolCallMetaObject(r.item.Meta, evt.ItemType, r.item.ToolName, sendPatch)
 	}
 	r.item.UpdatedAt = now
@@ -561,7 +566,7 @@ func (b *builder) stampSendMessageRecipient(r *row, patch map[string]json.RawMes
 		return
 	}
 	for _, candidate := range b.rows {
-		if candidate == r || triage.TaskIDFromItemMeta(candidate.item.Meta) != taskID {
+		if candidate == r || candidate.item.Kind != kindToolCall || triage.TaskIDFromItemMeta(candidate.item.Meta) != taskID {
 			continue
 		}
 		triage.StampSendMessageRecipient(patch, taskID, candidate.item.Meta)
