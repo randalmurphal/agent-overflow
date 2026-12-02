@@ -38,10 +38,10 @@ import (
 // same Core (`app_worktree.go`), so a test that drives them here drives the same
 // git.
 type fakeHost struct {
-	startSession             func(context.Context, string) error
-	startSessionTakingLock   func(context.Context, string) error
-	restartSessionTakingLock func(context.Context, string) error
-	restartSessionLocked     func(context.Context, string) error
+	startSession           func(context.Context, string) error
+	startSessionTakingLock func(context.Context, string) error
+	runWithThreadLock      func(context.Context, string, func() error) error
+	restartSessionLocked   func(context.Context, string) error
 	// proveSession is EnsureProvenSession's proof of the session it found
 	// or started; nil proves every session.
 	proveSession   func(ctx context.Context, threadID string, started bool) error
@@ -69,14 +69,14 @@ type fakeHost struct {
 	nextObserverID int
 }
 
-func (h *fakeHost) RestartSessionTakingLock(ctx context.Context, threadID string) error {
-	if h.restartSessionTakingLock != nil {
-		return h.restartSessionTakingLock(ctx, threadID)
+func (h *fakeHost) RunWithThreadLock(ctx context.Context, threadID string, fn func() error) error {
+	if h.runWithThreadLock != nil {
+		return h.runWithThreadLock(ctx, threadID, fn)
 	}
-	if err := h.StopSession(threadID); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return h.StartSessionTakingLock(ctx, threadID)
+	return fn()
 }
 
 func (h *fakeHost) RestartSessionLocked(ctx context.Context, threadID string) error {
@@ -85,6 +85,9 @@ func (h *fakeHost) RestartSessionLocked(ctx context.Context, threadID string) er
 	}
 	if err := h.StopSession(threadID); err != nil {
 		return err
+	}
+	if h.startSessionTakingLock != nil {
+		return h.startSessionTakingLock(ctx, threadID)
 	}
 	return h.StartSession(ctx, threadID)
 }

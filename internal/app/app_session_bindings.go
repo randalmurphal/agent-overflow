@@ -18,12 +18,47 @@ import (
 // longer only parks a goroutine that shutdown then has to join.
 const markThreadReadTimeout = 5 * time.Second
 
+// stopSessionUnblockPoll bounds how long StopSession waits for a contended
+// per-thread action lock before closing the currently registered session's
+// stdin pipe to wake a stuck Send/WriteLine holder.
+const stopSessionUnblockPoll = 50 * time.Millisecond
+
+// lockThreadForStop acquires the per-thread action lock for a session stop.
+// If another caller (such as sendMessageLocked blocked on a full Claude stdin
+// pipe) holds the lock while a session is already registered, closing that
+// session's stdin pipe wakes the blocked WriteLine so the holder can unwind
+// and release the lock, allowing teardown to run serialized under the lock.
+// A concurrent startSessionNow that has not registered a session yet is left
+// undisturbed until it finishes and releases the lock.
+func (a *App) lockThreadForStop(threadID string) func() {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), stopSessionUnblockPoll)
+		unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+		cancel()
+		if err == nil {
+			return unlock
+		}
+		if sess, ok := a.sessionManager().get(threadID); ok {
+			abortBlockedSessionWrite(sess)
+		}
+	}
+}
+
+func abortBlockedSessionWrite(sess session) {
+	if sess.Claude != nil {
+		sess.Claude.CloseStdin()
+	}
+	if sess.Codex != nil {
+		sess.Codex.CloseStdin()
+	}
+}
+
 // StopSession tears down the thread's provider session. Idempotent: a thread
 // with no active session still runs triage cleanup so stale state doesn't leak.
 //
 //ao:scope threads:operate
 func (a *App) StopSession(threadID string) error {
-	unlock := a.threadLocks().Lock(threadID)
+	unlock := a.lockThreadForStop(threadID)
 	defer unlock()
 	sess, _ := a.sessionManager().take(threadID)
 	// teardownAndCloseSession tolerates the zero-value session — when
@@ -354,7 +389,7 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 // stopSession tears down the thread's provider session for an internal caller
 // that does not hold the per-thread action lock, honoring stopSessionFn.
 func (a *App) stopSession(threadID string) error {
-	unlock := a.threadLocks().Lock(threadID)
+	unlock := a.lockThreadForStop(threadID)
 	defer unlock()
 	return a.stopSessionLocked(threadID)
 }

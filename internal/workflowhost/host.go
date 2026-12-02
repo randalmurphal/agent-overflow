@@ -60,12 +60,13 @@ import (
 // start, with its synchronous `thread/resume`; a live claude-tui session is
 // accepted. A failed proof stops the session it proved. A beforeStart error
 // is returned as it is.
-// `RestartSessionTakingLock` stops any live session and starts a fresh one
-// under a single per-thread action lock acquisition so no concurrent send or
-// start can interleave between stop and start. `RestartSessionLocked` is the
-// same pair for a caller that already holds that lock.
+// `RunWithThreadLock` acquires threadID's action lock (bounded by ctx) and runs
+// fn under it so checking liveness, mutating takeover/schema state, and
+// restarting a session execute atomically with no cancellation window leaving
+// partial state behind. `RestartSessionLocked` stops any live session and
+// starts a fresh one for a caller that already holds that lock.
 type SessionHost interface {
-	RestartSessionTakingLock(ctx context.Context, threadID string) error
+	RunWithThreadLock(ctx context.Context, threadID string, fn func() error) error
 	RestartSessionLocked(ctx context.Context, threadID string) error
 	EnsureProvenSession(ctx context.Context, threadID string, beforeStart func() error) (started bool, err error)
 	StopSession(threadID string) error

@@ -221,29 +221,51 @@ func (r *Runner) registerTakeover(ctx context.Context, itemID, threadID string, 
 	if _, err := element.contract.Schema(); err != nil {
 		return fmt.Errorf("workflow runner: takeover %s schema: %w", element.description, err)
 	}
-	sessionAlive := r.host.SessionActive(threadID)
-	r.mu.Lock()
-	if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
-		sessionAlive = existing.schemaAttached
-	}
-	r.takeovers[threadID] = workflowTakeover{
-		itemID: itemID, schemaAttached: sessionAlive,
-	}
-	r.workItems[threadID] = itemID
-	delete(r.schemas, threadID)
-	r.mu.Unlock()
-	if element.provider == string(provider.Claude) && sessionAlive {
-		var err error
-		if lockHeld {
-			err = r.host.RestartSessionLocked(ctx, threadID)
-		} else {
-			err = r.host.RestartSessionTakingLock(ctx, threadID)
+	apply := func() error {
+		sessionAlive := r.host.SessionActive(threadID)
+		r.mu.Lock()
+		if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
+			if existing.transitioning {
+				r.mu.Unlock()
+				return fmt.Errorf("workflow runner: takeover item %s is completing or resuming", itemID)
+			}
+			r.workItems[threadID] = itemID
+			r.mu.Unlock()
+			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("workflow runner: restart takeover session without schema: %w", err)
+		prevSchema, hadSchema := r.schemas[threadID]
+		prevWorkItem, hadWorkItem := r.workItems[threadID]
+		r.takeovers[threadID] = workflowTakeover{
+			itemID: itemID, schemaAttached: sessionAlive,
 		}
+		r.workItems[threadID] = itemID
+		delete(r.schemas, threadID)
+		r.mu.Unlock()
+		if element.provider == string(provider.Claude) && sessionAlive {
+			if err := r.host.RestartSessionLocked(ctx, threadID); err != nil {
+				// Roll back takeover registration so a retry does not hit the
+				// already-registered fast path while the schema-attached session
+				// is still live.
+				r.mu.Lock()
+				delete(r.takeovers, threadID)
+				if hadSchema {
+					r.schemas[threadID] = prevSchema
+				}
+				if hadWorkItem {
+					r.workItems[threadID] = prevWorkItem
+				} else {
+					delete(r.workItems, threadID)
+				}
+				r.mu.Unlock()
+				return fmt.Errorf("workflow runner: restart takeover session without schema: %w", err)
+			}
+		}
+		return nil
 	}
-	return nil
+	if lockHeld {
+		return apply()
+	}
+	return r.host.RunWithThreadLock(ctx, threadID, apply)
 }
 
 // takeoverElement resolves the thread to the phase attempt or fan-out unit it

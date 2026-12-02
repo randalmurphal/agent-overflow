@@ -68,24 +68,22 @@ func (a *App) startRegisteredSessionTakingLock(ctx context.Context, threadID str
 	return a.startRegisteredSession(ctx, threadID)
 }
 
-// restartSessionTakingLock stops any live session for threadID and starts a
-// fresh one under a single per-thread action lock acquisition, so no send or
-// competing start can interleave between the stop and start. ctx bounds the
-// lock wait and the start join; once the stop runs, teardown completes.
-func (a *App) restartSessionTakingLock(ctx context.Context, threadID string) error {
+// runWithThreadLock acquires threadID's action lock (bounded by ctx) and runs
+// fn under it, refusing new acquisitions once shutdown has begun.
+func (a *App) runWithThreadLock(ctx context.Context, threadID string, fn func() error) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
 	}
 	unlock, err := a.threadLocks().LockCtx(ctx, threadID)
 	if err != nil {
-		return fmt.Errorf("restart session for thread %s: %w", threadID, err)
+		return fmt.Errorf("lock thread %s: %w", threadID, err)
 	}
 	defer unlock()
-	return a.restartSessionLocked(ctx, threadID)
+	return fn()
 }
 
-// restartSessionLocked is restartSessionTakingLock for a caller that already
-// holds the per-thread action lock.
+// restartSessionLocked stops any live session for threadID and starts a fresh
+// one for a caller that already holds the per-thread action lock.
 func (a *App) restartSessionLocked(ctx context.Context, threadID string) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
