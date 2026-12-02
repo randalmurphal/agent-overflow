@@ -466,3 +466,265 @@ func TestRefusedRestoreNeverExposesDisabledForeignKeys(t *testing.T) {
 		t.Fatalf("foreign_keys after refused restore = %d, want 1", fk)
 	}
 }
+
+// TestRestoreFromDoesNotDeadlockWithConcurrentBeginMirrorRead pins Must-Fix #1:
+// RestoreFrom must release its pinned writer connection (DETACH, PRAGMA
+// foreign_keys=ON verify, conn.Close) BEFORE calling forgetMirrorReads, so a
+// concurrent BeginMirrorRead holding mirrorReads.mu while waiting for s.db
+// cannot deadlock against it.
+func TestRestoreFromDoesNotDeadlockWithConcurrentBeginMirrorRead(t *testing.T) {
+	t.Parallel()
+	s, _, root := newMirror(t)
+	snap := filepath.Join(t.TempDir(), "snap.db")
+	if err := s.SnapshotTo(snap); err != nil {
+		t.Fatalf("SnapshotTo: %v", err)
+	}
+
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := int64(1); !stop.Load(); i++ {
+			// Unseeded root IDs force BeginMirrorRead to query s.db while
+			// holding mirrorReads.mu on every call.
+			_, _ = s.BeginMirrorRead(root+i, 1_000+i)
+			_, _ = s.BeginMirrorRead(root, 1_000+i)
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 6; i++ {
+			if _, err := s.RestoreFrom(snap); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		stop.Store(true)
+		wg.Wait()
+		if err != nil {
+			t.Fatalf("RestoreFrom under concurrent BeginMirrorRead: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		stop.Store(true)
+		t.Fatal("RestoreFrom deadlocked against concurrent BeginMirrorRead")
+	}
+}
+
+// TestRestoreFromRollsBackOnPostCopyFKViolation pins Worth-Fixing #2:
+// when a snapshot introduces a disallowed post-copy FK violation, RestoreFrom
+// refuses and rolls back cleanly, leaving existing live rows and identity
+// untouched and PRAGMA foreign_keys=1.
+func TestRestoreFromRollsBackOnPostCopyFKViolation(t *testing.T) {
+	t.Parallel()
+	st := snapshotTestStore(t)
+	seedSnapshotFixture(t, st, "t1", "live original")
+
+	snap := filepath.Join(t.TempDir(), "corrupt-snap.db")
+	if err := st.SnapshotTo(snap); err != nil {
+		t.Fatalf("SnapshotTo: %v", err)
+	}
+
+	// Corrupt the snapshot so threads.project_id references a missing project.
+	raw, err := sql.Open("sqlite", snap)
+	if err != nil {
+		t.Fatalf("open snapshot raw: %v", err)
+	}
+	if _, err := raw.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		raw.Close()
+		t.Fatalf("disable fk on snapshot: %v", err)
+	}
+	if _, err := raw.Exec(`UPDATE threads SET project_id = 'ghost-project' WHERE id = 't1'`); err != nil {
+		raw.Close()
+		t.Fatalf("corrupt snapshot thread project_id: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close corrupt snapshot: %v", err)
+	}
+
+	// Mutate live DB after snapshot so we can verify rollback keeps live state.
+	if err := st.UpdateTitle("t1", "live kept title"); err != nil {
+		t.Fatalf("UpdateTitle: %v", err)
+	}
+	idBefore, err := st.Identity()
+	if err != nil {
+		t.Fatalf("Identity before restore: %v", err)
+	}
+
+	if _, err := st.RestoreFrom(snap); err == nil {
+		t.Fatal("RestoreFrom accepted a snapshot with broken foreign keys")
+	}
+
+	// Live row and identity must be untouched.
+	gotThread, err := st.GetThread("t1")
+	if err != nil {
+		t.Fatalf("GetThread after failed restore: %v", err)
+	}
+	if gotThread.Title != "live kept title" {
+		t.Errorf("live title = %q, want %q", gotThread.Title, "live kept title")
+	}
+	idAfter, err := st.Identity()
+	if err != nil {
+		t.Fatalf("Identity after failed restore: %v", err)
+	}
+	if idAfter != idBefore {
+		t.Errorf("identity changed after rolled-back restore: before=%+v after=%+v", idBefore, idAfter)
+	}
+	// PRAGMA foreign_keys must remain enabled (1).
+	var fk int
+	if err := st.db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil {
+		t.Fatalf("read PRAGMA foreign_keys: %v", err)
+	}
+	if fk != 1 {
+		t.Fatalf("foreign_keys after rolled-back restore = %d, want 1", fk)
+	}
+}
+
+// TestRollbackImportedThreadDrainsChunkBackedPostCutHistory pins Must-Fix #4:
+// ApplyImportBatch writes chunk-backed history (thread_import_chunks /
+// import_history_items). Rolling back a fork-read imported thread must drain
+// post-cut chunk-backed rows (mid-chunk overrides, wholly post-cut chunk
+// detach/GC, search rows) without disturbing shared chunks referenced by
+// another thread.
+func TestRollbackImportedThreadDrainsChunkBackedPostCutHistory(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+
+	src := makeThread("chunk-src", "claude")
+	src.ImportSource = "claude"
+	if err := s.CreateThread(src); err != nil {
+		t.Fatalf("create chunk-src: %v", err)
+	}
+	peer := makeThread("chunk-peer", "claude")
+	peer.ImportSource = "claude"
+	if err := s.CreateThread(peer); err != nil {
+		t.Fatalf("create chunk-peer: %v", err)
+	}
+
+	makeBatch := func(threadID string, turns []int) ImportBatch {
+		var b ImportBatch
+		for _, turn := range turns {
+			doneAt := int64(turn + 100)
+			id := "c-item-" + string(rune('0'+turn))
+			pid := "c-pay-" + string(rune('0'+turn))
+			b.Turns = append(b.Turns, Turn{
+				TurnID:      threadID + "-turn-" + string(rune('0'+turn)),
+				ThreadID:    threadID,
+				TurnIndex:   turn,
+				StartedAt:   int64(turn + 1),
+				CompletedAt: &doneAt,
+			})
+			b.Rows = append(b.Rows, ImportRow{
+				Item: Item{
+					ID: id, ThreadID: threadID, TurnIndex: turn, ItemIndex: 0,
+					Kind: "assistant_text", Role: "assistant", Status: "completed",
+					Summary: "chunk summary " + id, PayloadID: pid,
+					CreatedAt: int64(turn + 1), UpdatedAt: int64(turn + 1),
+				},
+				Payload: &Payload{
+					ID: pid, Kind: "assistant_text", Meta: `{}`,
+					Data: []byte("chunk body " + id), CreatedAt: int64(turn + 1),
+				},
+			})
+		}
+		return b
+	}
+
+	// Chunk 1 (mid-chunk cut): turns 0 and 1 in one ApplyImportBatch chunk.
+	if err := s.ApplyImportBatch("chunk-src", makeBatch("chunk-src", []int{0, 1})); err != nil {
+		t.Fatalf("ApplyImportBatch chunk 1: %v", err)
+	}
+	// Chunk 2 (wholly post-cut, unshared): turn 2 in its own chunk.
+	if err := s.ApplyImportBatch("chunk-src", makeBatch("chunk-src", []int{2})); err != nil {
+		t.Fatalf("ApplyImportBatch chunk 2: %v", err)
+	}
+	// Chunk 3 (wholly post-cut, shared with peer): turn 3 imported into both
+	// chunk-src and chunk-peer (identical content deduplicates to one shared chunk).
+	if err := s.ApplyImportBatch("chunk-src", makeBatch("chunk-src", []int{3})); err != nil {
+		t.Fatalf("ApplyImportBatch chunk 3 (src): %v", err)
+	}
+	if err := s.ApplyImportBatch("chunk-peer", makeBatch("chunk-peer", []int{3})); err != nil {
+		t.Fatalf("ApplyImportBatch chunk 3 (peer): %v", err)
+	}
+
+	// Verify chunk 2 and chunk 3 exist and chunk 3 is shared across both threads.
+	var chunk2ID, chunk3ID string
+	if err := s.db.QueryRow(`SELECT chunk_id FROM thread_import_chunks WHERE thread_id = 'chunk-src' AND min_turn_index = 2`).Scan(&chunk2ID); err != nil {
+		t.Fatalf("lookup chunk 2: %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT chunk_id FROM thread_import_chunks WHERE thread_id = 'chunk-src' AND min_turn_index = 3`).Scan(&chunk3ID); err != nil {
+		t.Fatalf("lookup chunk 3: %v", err)
+	}
+	var sharedRefs int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM thread_import_chunks WHERE chunk_id = ?`, chunk3ID).Scan(&sharedRefs); err != nil || sharedRefs != 2 {
+		t.Fatalf("prerequisite: chunk 3 refs = %d err=%v, want 2", sharedRefs, err)
+	}
+
+	if err := s.BuildSearchIndex(context.Background()); err != nil {
+		t.Fatalf("BuildSearchIndex: %v", err)
+	}
+
+	// Pointer fork cuts mid-chunk-1 (keeps turn 0 only; turns 1, 2, 3 are post-cut).
+	cutTurn := 0
+	mustPointerFork(t, s, "chunk-src", "chunk-fork", ForkCut{ThroughTurn: &cutTurn})
+
+	if err := s.RollbackImportedThread("chunk-src"); err != nil {
+		t.Fatalf("RollbackImportedThread(chunk-src): %v", err)
+	}
+
+	// Source became a holder with only turn 0 visible.
+	var srcChunks int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM thread_import_chunks WHERE thread_id = 'chunk-src'`).Scan(&srcChunks); err != nil {
+		t.Fatalf("count src chunks: %v", err)
+	}
+	if srcChunks != 1 {
+		t.Fatalf("chunk-src remaining chunk refs = %d, want 1 (only chunk 1 with mid-chunk override)", srcChunks)
+	}
+
+	// Wholly post-cut unshared chunk 2 must be detached AND garbage-collected.
+	var chunk2Alive int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM import_history_chunks WHERE id = ?`, chunk2ID).Scan(&chunk2Alive); err != nil {
+		t.Fatalf("check chunk 2 GC: %v", err)
+	}
+	if chunk2Alive != 0 {
+		t.Fatalf("unshared post-cut chunk 2 still exists in import_history_chunks")
+	}
+
+	// Shared post-cut chunk 3 must be detached from chunk-src, while STILL
+	// alive and readable from chunk-peer.
+	var chunk3PeerRefs int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM thread_import_chunks WHERE chunk_id = ? AND thread_id = 'chunk-peer'`, chunk3ID).Scan(&chunk3PeerRefs); err != nil || chunk3PeerRefs != 1 {
+		t.Fatalf("peer reference to shared chunk 3 = %d err=%v, want 1", chunk3PeerRefs, err)
+	}
+	peerItems, err := s.ListItems("chunk-peer")
+	if err != nil || len(peerItems) != 1 || peerItems[0].ID != "c-item-3" {
+		t.Fatalf("peer items after src rollback = %+v err=%v, want [c-item-3]", peerItems, err)
+	}
+	if data, err := s.GetPayloadData("chunk-peer", "c-pay-3"); err != nil || string(data) != "chunk body c-item-3" {
+		t.Fatalf("peer shared payload = %q err=%v, want %q", string(data), err, "chunk body c-item-3")
+	}
+
+	// No post-cut search rows may remain on chunk-src.
+	var postCutSearch int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM thread_search_rows WHERE thread_id = 'chunk-src' AND item_id IN ('c-item-1', 'c-item-2', 'c-item-3')`).Scan(&postCutSearch); err != nil {
+		t.Fatalf("count post-cut search rows: %v", err)
+	}
+	if postCutSearch != 0 {
+		t.Fatalf("post-cut search rows remaining on chunk-src = %d, want 0", postCutSearch)
+	}
+
+	// Fork still reads turn 0 and its payload cleanly, and never sees turn 1..3.
+	forkItems, err := s.ListItems("chunk-fork")
+	if err != nil || len(forkItems) != 1 || forkItems[0].ID != "c-item-0" {
+		t.Fatalf("fork items = %+v err=%v, want [c-item-0]", forkItems, err)
+	}
+	if data, err := s.GetPayloadData("chunk-fork", "c-pay-0"); err != nil || string(data) != "chunk body c-item-0" {
+		t.Fatalf("fork pre-cut payload = %q err=%v, want %q", string(data), err, "chunk body c-item-0")
+	}
+}

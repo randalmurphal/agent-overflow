@@ -48,12 +48,23 @@ func (s *Store) RollbackImportedThread(threadID string) error {
 	if err != nil {
 		return err
 	}
-	// Drain items (plus their payloads via delete triggers and search rows)
-	// at or after the forks' last cut before retireToHolderTx drops post-cut
-	// turns and turns the thread into a holder.
+	// Drain both local items and chunk-backed shared imported rows (plus their
+	// payloads and thread_search_rows) at or after the forks' last cut before
+	// retireToHolderTx drops post-cut turns and turns the thread into a holder.
 	if cut, read, err := maxReaderCutTx(tx, threadID); err != nil {
 		return err
 	} else if read {
+		w := s.bulkItemWrites(tx, threadID, false)
+		if _, err := deleteSharedHistoryFromTurnTx(
+			tx, w, threadID, cut.turn,
+			"(items.turn_index > "+boundInt+" OR (items.turn_index = "+boundInt+" AND items.item_index >= "+boundInt+"))",
+			[]any{cut.turn, cut.turn, cut.item},
+		); err != nil {
+			return err
+		}
+		if err := w.finish(); err != nil {
+			return err
+		}
 		for {
 			n, err := deleteItemsAndSearchRowsTx(tx, threadID, deleteThreadItemChunkSQL,
 				[]any{threadID, cut.turn, cut.item},
