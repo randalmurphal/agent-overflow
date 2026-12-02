@@ -894,10 +894,11 @@ func TestListWorkItemPhasesFailureBareResumeReusesDurableTerminalDecision(t *tes
 	}
 }
 
-// TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild pins Must-Fix #2:
-// named Resume (enterPhaseFresh) abandoning an unswept running fan-out attempt
-// must retire both its running call units and its live child runs so children
-// are never orphaned.
+// TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild pins Must-Fix #2
+// and #3: named Resume (enterPhaseFresh) abandoning a fan-out attempt must
+// retire both its running call units and its live child runs — whether the
+// attempt is still unswept "running" or was already marked "parked" by a prior
+// restoreFanOut / RetryFailedUnits call.
 func TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild(t *testing.T) {
 	childWf := childWorkflow("child-wf")
 	parentWf := def.Workflow{
@@ -916,89 +917,115 @@ func TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	wrapper := &failListPhasesOnce{targetID: "bad-parent"}
-	h := newHarnessWith(t, harnessOptions{
-		workflows: map[string]def.Workflow{
-			"parent-call-fanout": parentWf,
-			"child-wf":           childWf,
-		},
-		projectIDs: []string{"project"},
-		beforeStart: func(database *store.Store) {
-			parent := testItem("bad-parent", "project", "parent-call-fanout", 0)
-			if err := database.CreateWorkItem(parent); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.UpdateWorkItemRunStart(parent.ID, parentSnap, "", "", "", 20); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.UpdateWorkItemState(parent.ID, string(StateRunning), "", 0); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
-				ItemID: parent.ID, PhaseID: "wave", Attempt: 1,
-				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CreateWorkItemUnits([]store.WorkItemUnit{
-				{
-					ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-unit-0",
-					UnitIndex: 0, Kind: store.WorkItemUnitKindUnit,
-					Status: store.WorkItemUnitRunning, UnitAttempt: 1, StartedAt: 22,
+	for _, tc := range []struct {
+		name               string
+		runRetryFailedUnit bool
+	}{
+		{name: "unswept_running_attempt", runRetryFailedUnit: false},
+		{name: "already_parked_by_retry_failed_units", runRetryFailedUnit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapper := &failListPhasesOnce{targetID: "bad-parent"}
+			h := newHarnessWith(t, harnessOptions{
+				workflows: map[string]def.Workflow{
+					"parent-call-fanout": parentWf,
+					"child-wf":           childWf,
 				},
-				{
-					ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-join",
-					UnitIndex: 1, Kind: store.WorkItemUnitKindJoin, Provider: testProvider,
-					Status: store.WorkItemUnitPending, UnitAttempt: 1,
+				projectIDs: []string{"project"},
+				beforeStart: func(database *store.Store) {
+					parent := testItem("bad-parent", "project", "parent-call-fanout", 0)
+					if err := database.CreateWorkItem(parent); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemRunStart(parent.ID, parentSnap, "", "", "", 20); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemState(parent.ID, string(StateRunning), "", 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+						ItemID: parent.ID, PhaseID: "wave", Attempt: 1,
+						InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+					}); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.CreateWorkItemUnits([]store.WorkItemUnit{
+						{
+							ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-unit-0",
+							UnitIndex: 0, Kind: store.WorkItemUnitKindUnit,
+							Status: store.WorkItemUnitRunning, UnitAttempt: 1, StartedAt: 22,
+						},
+						{
+							ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-join",
+							UnitIndex: 1, Kind: store.WorkItemUnitKindJoin, Provider: testProvider,
+							Status: store.WorkItemUnitPending, UnitAttempt: 1,
+						},
+					}); err != nil {
+						t.Fatal(err)
+					}
+
+					// Live child run owned by wave/1/wave-unit-0.
+					child := testItem("live-call-child", "project", "child-wf", 1)
+					child.ParentItemID = parent.ID
+					child.ParentPhaseID = "wave"
+					child.ParentAttempt = 1
+					child.ParentUnitID = "wave-unit-0"
+					child.CallDepth = 1
+					if err := database.CreateWorkItem(child); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemRunStart(child.ID, childSnap, "", "", "", 22); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemState(child.ID, string(StateRunning), "", 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+						ItemID: child.ID, PhaseID: "work", Attempt: 1,
+						InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 23,
+					}); err != nil {
+						t.Fatal(err)
+					}
 				},
-			}); err != nil {
-				t.Fatal(err)
+				wrapStore: func(handle persistence) persistence {
+					wrapper.persistence = handle
+					return wrapper
+				},
+			})
+			requireItemState(t, h.store, "bad-parent", StateNeedsHuman, ReasonInterrupted)
+			requireItemState(t, h.store, "live-call-child", StateNeedsHuman, ReasonInterrupted)
+
+			if tc.runRetryFailedUnit {
+				// RetryFailedUnits calls restoreFanOut, which marks wave/1 "parked"
+				// while retaining wave-unit-0 and live-call-child, then refuses
+				// because no unit is failed.
+				if err := h.engine.RetryFailedUnits("bad-parent", ""); err == nil || !strings.Contains(err.Error(), "no unit") {
+					t.Fatalf("RetryFailedUnits err = %v, want no-failed-unit refusal", err)
+				}
+				phases, err := h.store.ListWorkItemPhases("bad-parent")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if waveRow, ok := phaseAttempt(phases, "wave", 1); !ok || waveRow.Status != "parked" {
+					t.Fatalf("prerequisite: wave/1 after RetryFailedUnits = %+v (ok=%v), want status=parked", waveRow, ok)
+				}
 			}
 
-			// Live child run owned by wave/1/wave-unit-0.
-			child := testItem("live-call-child", "project", "child-wf", 1)
-			child.ParentItemID = parent.ID
-			child.ParentPhaseID = "wave"
-			child.ParentAttempt = 1
-			child.ParentUnitID = "wave-unit-0"
-			child.CallDepth = 1
-			if err := database.CreateWorkItem(child); err != nil {
-				t.Fatal(err)
+			// Named Resume onto "review" must retire wave/1, fail wave-unit-0, and cancel live-call-child.
+			if err := h.engine.Resume("bad-parent", "review", false); err != nil {
+				t.Fatalf("named Resume(review): %v", err)
 			}
-			if err := database.UpdateWorkItemRunStart(child.ID, childSnap, "", "", "", 22); err != nil {
-				t.Fatal(err)
+			requireItemState(t, h.store, "bad-parent", StateRunning, "")
+			requireItemState(t, h.store, "live-call-child", StateCancelled, ReasonInterrupted)
+			h.requireUnitStatuses(t, "bad-parent", "wave", 1, map[string]string{
+				"wave-unit-0": store.WorkItemUnitFailed,
+				"wave-join":   store.WorkItemUnitPending,
+			})
+			starts := h.runner.started()
+			if len(starts) != 1 || starts[0].Key.ItemID != "bad-parent" || starts[0].Key.PhaseID != "review" {
+				t.Fatalf("starts after named Resume = %+v, want [bad-parent/review/1]", starts)
 			}
-			if err := database.UpdateWorkItemState(child.ID, string(StateRunning), "", 0); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
-				ItemID: child.ID, PhaseID: "work", Attempt: 1,
-				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 23,
-			}); err != nil {
-				t.Fatal(err)
-			}
-		},
-		wrapStore: func(handle persistence) persistence {
-			wrapper.persistence = handle
-			return wrapper
-		},
-	})
-	requireItemState(t, h.store, "bad-parent", StateNeedsHuman, ReasonInterrupted)
-	requireItemState(t, h.store, "live-call-child", StateNeedsHuman, ReasonInterrupted)
-
-	// Named Resume onto "review" must retire wave/1, fail wave-unit-0, and cancel live-call-child.
-	if err := h.engine.Resume("bad-parent", "review", false); err != nil {
-		t.Fatalf("named Resume(review): %v", err)
-	}
-	requireItemState(t, h.store, "bad-parent", StateRunning, "")
-	requireItemState(t, h.store, "live-call-child", StateCancelled, ReasonInterrupted)
-	h.requireUnitStatuses(t, "bad-parent", "wave", 1, map[string]string{
-		"wave-unit-0": store.WorkItemUnitFailed,
-		"wave-join":   store.WorkItemUnitPending,
-	})
-	starts := h.runner.started()
-	if len(starts) != 1 || starts[0].Key.ItemID != "bad-parent" || starts[0].Key.PhaseID != "review" {
-		t.Fatalf("starts after named Resume = %+v, want [bad-parent/review/1]", starts)
+		})
 	}
 }
 

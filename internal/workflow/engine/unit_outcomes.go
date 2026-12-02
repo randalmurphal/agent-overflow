@@ -241,6 +241,28 @@ func (e *Engine) sweepUnsweptRunningAttempt(item *runtimeItem, phaseStatus strin
 	return e.finishDeferredCrashSweep(item, phase, current, phaseStatus, retainCallChildren)
 }
 
+// retireAbandonedAttempt cleans up the previous attempt when enterPhaseFresh
+// starts over on a phase: settles any unswept running attempt left by a
+// startup ListWorkItemPhases failure, AND retires any retained call children
+// and running call units belonging to the abandoned attempt even when its
+// phase row is already "parked" (for example after Pause or RetryFailedUnits).
+func (e *Engine) retireAbandonedAttempt(item *runtimeItem) error {
+	if item.phaseID == "" || item.attempt < 1 {
+		return nil
+	}
+	if err := e.sweepUnsweptRunningAttempt(item, "parked", false); err != nil {
+		return err
+	}
+	var errs []error
+	if err := e.cancelCallChildren(item); err != nil {
+		errs = append(errs, err)
+	}
+	if err := e.sweepPersistedUnits(item, "parked", false); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 // recoverDeferredTerminal replays startup rebuild's terminal-phase recovery
 // when a phase already persisted a durable terminal envelope (and optional
 // gate trace) before a transient startup ListWorkItemPhases failure parked

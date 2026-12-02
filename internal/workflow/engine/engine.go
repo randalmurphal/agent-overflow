@@ -507,12 +507,12 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 	if _, ok := findPhase(targetWorkflow, targetPhase); !ok {
 		return fmt.Errorf("resume item %q: phase %q is not in the frozen workflow", itemID, targetPhase)
 	}
-	// Sweep any unswept running attempt (and retire its live call children)
-	// using the ORIGINAL frozen definition BEFORE persisting a refreshed
-	// definition, so a transient sweep failure leaves the durable original
-	// definition intact for retry even when the refreshed definition renames
-	// the old phase.
-	if err := e.sweepUnsweptRunningAttempt(item, "parked", false); err != nil {
+	// Retire the abandoned attempt (settling any unswept running attempt AND
+	// cancelling any retained live call children / running call units even if
+	// the attempt was already marked parked) using the ORIGINAL frozen
+	// definition BEFORE persisting a refreshed definition, so a transient
+	// sweep failure leaves the durable original definition intact for retry.
+	if err := e.retireAbandonedAttempt(item); err != nil {
 		return fmt.Errorf("resume item %q: %w", itemID, err)
 	}
 	if len(pendingEncoded) > 0 {
