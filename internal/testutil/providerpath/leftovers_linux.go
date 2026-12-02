@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,9 +25,17 @@ import (
 // not start with AO_, which agent watch scripts are started without.
 const markEnvPrefix = "AGENT_OVERFLOW_TEST_PROCESS_"
 
-// leftoverGrace is how long a process a test started may take to exit once
-// the tests are done before it counts as left running.
-const leftoverGrace = 5 * time.Second
+const (
+	// leftoverGrace is how long a process a test started may take to exit once
+	// the tests are done before it counts as left running.
+	leftoverGrace = 5 * time.Second
+	// execSettleGrace bounds how long endLeftovers keeps re-scanning when no
+	// marked process is visible yet, only a live userspace process whose
+	// environ and cmdline are still empty mid-execve.
+	execSettleGrace      = time.Second
+	leftoverPollInterval = 50 * time.Millisecond
+	leftoverExecInterval = 5 * time.Millisecond
+)
 
 // markProcesses sets the variable and returns the check Guard runs after
 // the tests: every process still alive with the variable once
@@ -45,49 +54,159 @@ func markProcesses() (check func() error, err error) {
 }
 
 func endLeftovers(entry []byte) error {
-	deadline := time.Now().Add(leftoverGrace)
+	self := os.Getpid()
+	return waitLeftovers(
+		time.Now,
+		time.Sleep,
+		func() ([]int, bool, error) { return scanMarked("/proc", self, entry) },
+		killLeftovers,
+	)
+}
+
+func waitLeftovers(
+	now func() time.Time,
+	sleep func(time.Duration),
+	scan func() (pids []int, pending bool, err error),
+	kill func([]int) error,
+) error {
+	deadline := now().Add(leftoverGrace)
+	var pendingSince time.Time
 	for {
-		pids, err := marked(entry)
-		if err != nil || len(pids) == 0 {
+		pids, pending, err := scan()
+		if err != nil {
 			return err
 		}
-		if time.Now().After(deadline) {
-			return killLeftovers(pids)
+		if len(pids) == 0 {
+			if !pending {
+				return nil
+			}
+			t := now()
+			if pendingSince.IsZero() {
+				pendingSince = t
+			}
+			if t.After(deadline) || t.Sub(pendingSince) >= execSettleGrace {
+				return nil
+			}
+			sleep(leftoverExecInterval)
+			continue
 		}
-		time.Sleep(50 * time.Millisecond)
+		pendingSince = time.Time{}
+		if now().After(deadline) {
+			return kill(pids)
+		}
+		sleep(leftoverPollInterval)
 	}
 }
 
-// marked lists the processes other than this one whose environment holds
-// entry. A process that exits meanwhile, or that another user owns, is not
-// one; a zombie's environment reads empty.
-func marked(entry []byte) ([]int, error) {
-	procs, err := os.ReadDir("/proc")
+// scanMarked lists the processes under procRoot other than self whose
+// environment holds entry. pending is true when another live userspace
+// process has both an empty environ and an empty cmdline, which happens on
+// Linux between begin_new_exec (which closes O_CLOEXEC fds so exec.Cmd.Start
+// returns) and create_elf_tables (which populates mm->arg_end and mm->env_end).
+// A process that exits meanwhile, or that another user owns, is skipped;
+// zombies and kernel threads have vsize == 0 and are not pending.
+func scanMarked(procRoot string, self int, entry []byte) (pids []int, pending bool, err error) {
+	procs, err := os.ReadDir(procRoot)
 	if err != nil {
-		return nil, fmt.Errorf("list processes: %w", err)
+		return nil, false, fmt.Errorf("list processes: %w", err)
 	}
-	self := os.Getpid()
-	var pids []int
 	for _, proc := range procs {
 		pid, err := strconv.Atoi(proc.Name())
 		if err != nil || pid == self {
 			continue
 		}
-		environ, err := os.ReadFile("/proc/" + proc.Name() + "/environ")
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) || errors.Is(err, fs.ErrPermission) {
+		dir := filepath.Join(procRoot, proc.Name())
+		environ, err := os.ReadFile(filepath.Join(dir, "environ"))
+		if isGoneOrDenied(err) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read the environment of pid %d: %w", pid, err)
+			return nil, false, fmt.Errorf("read the environment of pid %d: %w", pid, err)
 		}
-		for variable := range bytes.SplitSeq(environ, []byte{0}) {
-			if bytes.Equal(variable, entry) {
-				pids = append(pids, pid)
-				break
+		if len(environ) == 0 {
+			inExec, matched, err := inspectEmptyEnviron(dir, pid, entry)
+			if err != nil {
+				return nil, false, err
 			}
+			if matched {
+				pids = append(pids, pid)
+			} else if inExec {
+				pending = true
+			}
+			continue
+		}
+		if hasEnvEntry(environ, entry) {
+			pids = append(pids, pid)
 		}
 	}
-	return pids, nil
+	return pids, pending, nil
+}
+
+func inspectEmptyEnviron(dir string, pid int, entry []byte) (inExec bool, matched bool, err error) {
+	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	if isGoneOrDenied(err) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("read the stat of pid %d: %w", pid, err)
+	}
+	if !statHasLiveMM(stat) {
+		return false, false, nil
+	}
+	cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+	if isGoneOrDenied(err) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("read the command line of pid %d: %w", pid, err)
+	}
+	if len(cmdline) == 0 {
+		return true, false, nil
+	}
+	// create_elf_tables sets arg_end and env_end together; re-read environ
+	// once in case execve finished between reading environ and cmdline.
+	environ, err := os.ReadFile(filepath.Join(dir, "environ"))
+	if isGoneOrDenied(err) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("read the environment of pid %d: %w", pid, err)
+	}
+	return false, hasEnvEntry(environ, entry), nil
+}
+
+// statHasLiveMM reports whether a /proc/<pid>/stat line describes a non-exited
+// userspace process. Zombies and kernel threads have vsize == 0; a process
+// mid-execve already has its initial stack page mapped by __bprm_mm_init.
+func statHasLiveMM(stat []byte) bool {
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 {
+		return false
+	}
+	fields := bytes.Fields(stat[end+1:])
+	// After ") ", field 0 is state (field 3) and field 20 is vsize (field 23).
+	if len(fields) <= 20 {
+		return false
+	}
+	switch string(fields[0]) {
+	case "Z", "X", "x", "I":
+		return false
+	}
+	vsize, err := strconv.ParseUint(string(fields[20]), 10, 64)
+	return err == nil && vsize > 0
+}
+
+func hasEnvEntry(environ, entry []byte) bool {
+	for variable := range bytes.SplitSeq(environ, []byte{0}) {
+		if bytes.Equal(variable, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGoneOrDenied(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) || errors.Is(err, fs.ErrPermission)
 }
 
 func killLeftovers(pids []int) error {
