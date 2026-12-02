@@ -2187,6 +2187,7 @@ func TestACPSendMessageResumesIdleSubagentAsCarrierAndCollectsWakeUsage(t *testi
 					sawWakeTurnUsage = true
 				}
 			}
+		default:
 		}
 	}
 	if !sawCarrierMeta || !sawResumePrompt || !sawBgComplete {

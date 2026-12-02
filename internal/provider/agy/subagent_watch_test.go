@@ -1273,6 +1273,7 @@ func TestWatchSubagentResumeWakeRoundAndSubagentUsage(t *testing.T) {
 			if ev.ItemID == "call_send_2" && ev.Content == "Round 2 report." {
 				sawRound2Notif = true
 			}
+		default:
 		}
 	}
 	if sawRound1Dup {

@@ -1252,7 +1252,6 @@ func (f *Flavor) watchSubagentInternal(ctx context.Context, launch acp.SubagentL
 			// settlement) already owns this child; do not overwrite its claim.
 			return
 		}
-		watchAttached = true
 		defer func() {
 			f.releaseSubagentWatch(launch.SessionID, childID, claimID, doneCh, &subagentWatchState{
 				hasCursor:           true,
