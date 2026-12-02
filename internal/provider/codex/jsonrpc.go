@@ -99,8 +99,8 @@ func IsThreadNotFound(err error) bool {
 
 // isThreadNotLoaded reports the app-server's refusal of a request that
 // names a thread it does not hold in memory (`load_thread` in
-// codex-rs/app-server/src/request_processors/thread_processor.rs, 0.154.0
-// and 0.169.0). The code is every invalid request's, so the message decides.
+// codex-rs/app-server/src/request_processors/thread_processor.rs). The code
+// is every invalid request's, so the message decides.
 func isThreadNotLoaded(err error) bool {
 	var rpcErr *RPCError
 	return errors.As(err, &rpcErr) && rpcErr.Code == -32600 &&
