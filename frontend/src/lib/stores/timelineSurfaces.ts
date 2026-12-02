@@ -46,7 +46,14 @@ export function registerTimelineSurface(surface: TimelineSurface): () => void {
 }
 
 export function applyTimelineMutation(threadId: string, mutation: TimelineMutation): void {
-  for (const surface of surfaces) if (surface.threadId === threadId) surface.apply(mutation);
+  for (const surface of surfaces) {
+    if (surface.threadId !== threadId) continue;
+    try {
+      surface.apply(mutation);
+    } catch (error) {
+      reportFrontendDiagnostic('Timeline surface mutation failed', errString(error));
+    }
+  }
 }
 
 /**
