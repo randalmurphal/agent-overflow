@@ -45,8 +45,9 @@ type unifiedExecTracker struct {
 	// command name this thread. Empty for a top-level command, and for a
 	// parented one the provider named no thread for (a code review's).
 	agentThreadID string
-	// ended marks an agent's command whose thread closed before Codex
-	// reported the command complete (endCodexAgentCommands). It is no longer
+	// ended marks a command Codex no longer runs though it reported no
+	// completion: its agent's thread closed (endCodexAgentCommands), or a
+	// terminate found no such process (EndCodexCommand). It is no longer
 	// live work; the tracker stays only so a completion Codex still writes
 	// saves the command's row.
 	ended bool
@@ -426,22 +427,44 @@ func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThrea
 	state := r.codexBackgroundIfPresent(threadID)
 	if state != nil && !r.frameRetiredLocked(threadID, sessionToken) {
 		for _, tracker := range state.unifiedExec {
-			if tracker == nil || tracker.ended || tracker.agentThreadID == "" ||
-				!slices.Contains(agentThreadIDs, tracker.agentThreadID) {
-				continue
+			if tracker != nil && tracker.agentThreadID != "" && slices.Contains(agentThreadIDs, tracker.agentThreadID) &&
+				endCodexCommandLocked(state, tracker) {
+				ended = true
 			}
-			tracker.ended = true
-			tracker.output = cappedCommandOutput{}
-			if state.unifiedExecByProcess[tracker.processID] == tracker.launchID {
-				delete(state.unifiedExecByProcess, tracker.processID)
-			}
-			ended = true
 		}
 	}
 	r.mu.Unlock()
 	if ended {
 		r.emitCodexBackgroundChanged(threadID)
 	}
+}
+
+// EndCodexCommand ends one command Codex answered it does not run: a
+// terminate found no such process in the table of the thread that ran it.
+// Codex promises no completion for it, so that answer is the last evidence
+// of its end.
+func (r *Router) EndCodexCommand(threadID, launchID string) {
+	r.mu.Lock()
+	state := r.codexBackgroundIfPresent(threadID)
+	ended := state != nil && endCodexCommandLocked(state, state.unifiedExec[launchID])
+	r.mu.Unlock()
+	if ended {
+		r.emitCodexBackgroundChanged(threadID)
+	}
+}
+
+// endCodexCommandLocked marks tracker ended and releases what only a
+// running command needs. It reports whether the tracker changed.
+func endCodexCommandLocked(state *codexBackgroundState, tracker *unifiedExecTracker) bool {
+	if tracker == nil || tracker.ended {
+		return false
+	}
+	tracker.ended = true
+	tracker.output = cappedCommandOutput{}
+	if state.unifiedExecByProcess[tracker.processID] == tracker.launchID {
+		delete(state.unifiedExecByProcess, tracker.processID)
+	}
+	return true
 }
 
 // observeCodexCommandOutput buffers output for live Codex unified exec

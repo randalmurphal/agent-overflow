@@ -122,7 +122,7 @@ describe('Stop All in the background tray', () => {
     const rootTerminal = shell('root-term', { meta: JSON.stringify({ process_id: '1000' }) });
     const agentTerminal = shell('agent-term', { parentId: 'spawn-1', meta: JSON.stringify({ process_id: '1000' }) });
     const stopByLaunch = setBindingMock('StopBackgroundTasks', async (_thread: string, ids: string[]) =>
-      ids.map((launchItemId) => ({ launchItemId, outcome: 'failed', error: 'the command was not stopped by Codex' })));
+      ids.map((launchItemId) => ({ launchItemId, outcome: 'failed', error: 'the command has no process id to stop it by' })));
     const terminate = setBindingMock('TerminateCodexBackgroundTerminal', async () => true);
     const view = render(ActivityRailBackgroundBody, {
       tasks: trayTasks([rootTerminal, agentTerminal]), provider: 'codex' as const, threadId: 'thread', runningCount: 2,
@@ -130,7 +130,7 @@ describe('Stop All in the background tray', () => {
 
     await fireEvent.click(rowStop(view, 'agent-term'));
     // The backend's failure stays on the row it names.
-    await waitFor(() => expect(stopError(view, 'agent-term')).toBe('Stop failed: the command was not stopped by Codex'));
+    await waitFor(() => expect(stopError(view, 'agent-term')).toBe('Stop failed: the command has no process id to stop it by'));
     expect(stopByLaunch).toHaveBeenCalledWith('thread', ['agent-term']);
     expect(terminate).not.toHaveBeenCalled();
 

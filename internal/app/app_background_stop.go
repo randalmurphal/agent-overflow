@@ -309,8 +309,9 @@ func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named
 // terminateCodexBackgroundCommand terminates one live Codex command by its
 // process id, in the Codex thread that runs it: the root's, or its agent's
 // (triage.CodexCommandStopTarget). False with no error means the command
-// had already ended. A terminate Codex answers false for a command still
-// listed stopped nothing, so it is a failure and the command stays listed.
+// had already ended. A terminate Codex answers false found no such process
+// in that thread: Codex sends no completion for it, so the answer ends the
+// command here and its row leaves the tray.
 func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, error) {
 	target, live := a.triage.LiveCodexCommandStopTarget(threadID, launchID)
 	if !live {
@@ -321,7 +322,7 @@ func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, 
 	}
 	terminated, err := a.codexAppService().TerminateBackgroundTerminal(threadID, target.AgentThreadID, target.ProcessID)
 	if err == nil && !terminated {
-		return false, errors.New("the command was not stopped by Codex")
+		a.triage.EndCodexCommand(threadID, launchID)
 	}
 	return terminated, err
 }

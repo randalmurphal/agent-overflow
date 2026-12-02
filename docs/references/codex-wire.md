@@ -1730,18 +1730,29 @@ live Codex.
   `close_agent`, the app-server's exit) calls `terminate_all_processes`. No
   `item/completed` for those commands is promised to a client afterwards, and
   AO stops routing a closed child's frames.
+- A V1 `close_agent` also shuts down the receiver's live descendants
+  (`shutdown_agent_tree`). The item names only the receiver, and the
+  app-server drops the status watch only for the threads the item names, so
+  no `notLoaded` is promised for a descendant.
 - A V1 `close_agent` item completes with the receiver's previous status
-  whether `close_agent` returned an error or not.
+  whether `close_agent` returned an error or not. AO cannot tell a close
+  that failed from one that happened, and treats the item as a close.
+- A request that names a thread the app-server no longer holds is refused
+  with `-32600` `thread not found: <id>` (`load_thread`).
 
 AO records the agent thread on the command's tracker from the frame that
 started it (`ProviderEvent.ScopeThreadID`). A Stop and a clean of an agent's
 command name that thread (`Session.TerminateBackgroundTerminal`,
 `Session.CleanBackgroundTerminals`), and the session refuses a thread it did
-not spawn. A clean Codex refuses with `thread not found` for an agent's
-thread has nothing left to clean and is not an error. An agent's command stops being live work when its thread reports
+not spawn. An agent's command stops being live work when its thread reports
 `notLoaded` or a `close_agent` item names it (`endCodexAgentCommands`); a
-completion Codex still writes for it saves its row. The live-work rule is
-`codexCommandLiveLocked` in `internal/triage/codex_background_live.go`.
+completion Codex still writes for it saves its row. A close AO saw no
+signal for, a descendant's included, is learned from Codex's answer when
+the command is next acted on: a clean of a thread Codex refuses as not
+found has nothing left to clean, and a terminate that matched no process,
+or named such a thread, ends the command (`EndCodexCommand`). Until then
+the command stays counted. The live-work rule is `codexCommandLiveLocked`
+in `internal/triage/codex_background_live.go`.
 
 ---
 

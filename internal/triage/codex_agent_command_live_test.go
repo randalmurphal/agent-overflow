@@ -128,8 +128,9 @@ func TestCodexAgentCommandIsLiveWorkOnceItsAgentYieldsIt(t *testing.T) {
 	}
 }
 
-// An interrupt ends no terminal, so a foreground command outlives the turn
-// that started it. It is live work from the moment its agent stops.
+// An interrupt ends no terminal, so a command its agent never polled
+// outlives the turn that started it. It is live work from the moment its
+// agent stops, and a background row then, so a Stop can name it.
 func TestCodexAgentForegroundCommandIsLiveWorkOnceItsAgentStops(t *testing.T) {
 	router, _ := newAgentCommandRouter(t)
 	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
@@ -137,8 +138,8 @@ func TestCodexAgentForegroundCommandIsLiveWorkOnceItsAgentStops(t *testing.T) {
 	childStatus(t, router, "spawn-1", "child-1", "interrupted")
 
 	live := router.ListLiveCodexBackgroundTasks("t1", time.Now().UnixMilli(), 0)
-	if len(live) != 1 || live[0].ID != "cmd-1" || live[0].IsBackground {
-		t.Fatalf("rows after the agent stopped = %+v, want cmd-1 in the foreground", live)
+	if len(live) != 1 || live[0].ID != "cmd-1" || !live[0].IsBackground {
+		t.Fatalf("rows after the agent stopped = %+v, want cmd-1 as a background row", live)
 	}
 	if got := router.CountLiveCodexBackgroundTasks("t1"); got != 1 {
 		t.Fatalf("count after the agent stopped = %d, want its command", got)
@@ -186,6 +187,11 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 				Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "close-1", ItemType: "close_agent",
 				TurnID: "turn-0", Meta: closeAgent, Timestamp: time.Now(),
 			})
+		},
+		// The thread closed with no signal; a terminate of the command
+		// found no such process.
+		"a terminate finds no process": func(_ *testing.T, r *Router) {
+			r.EndCodexCommand("t1", "cmd-1")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

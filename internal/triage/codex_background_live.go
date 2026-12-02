@@ -32,13 +32,14 @@ func codexCommandLiveLocked(state *codexBackgroundState, tracker *unifiedExecTra
 	case tracker.agentThreadID == "":
 		return false
 	}
-	agent, tracked := state.agents[tracker.parentID]
-	return tracker.backgrounded || !tracked || !codexRuntimeActive(agent)
+	return tracker.backgrounded || !codexRuntimeActive(state.agents[tracker.parentID])
 }
 
 // ListLiveCodexBackgroundTasks returns transient Codex unified exec tray
-// rows (codexCommandLiveLocked). Pending foreground commands are included
-// with IsBackground=false; yielded PTYs are included with IsBackground=true.
+// rows (codexCommandLiveLocked). A pending top-level command is included
+// with IsBackground=false; a yielded PTY is included with IsBackground=true,
+// and so is every listed command of an agent: its agent yielded it or no
+// longer runs, so nothing holds it in a foreground and a Stop can name it.
 // An agent's command carries its spawn as ParentID, so the tray nests it
 // under the agent's row while that row is listed. Completed commands leave
 // the live tray when typed item/completed removes the transient tracker.
@@ -76,7 +77,7 @@ func (r *Router) ListLiveCodexBackgroundTasks(threadID string, _ int64, _ int64)
 			Status:       statusRunning,
 			Summary:      tracker.summary,
 			ParentID:     tracker.parentID,
-			IsBackground: tracker.backgrounded,
+			IsBackground: tracker.backgrounded || tracker.parentID != "",
 			ToolName:     "command_execution",
 			Meta:         codexLiveUnifiedExecMeta(tracker.command, tracker.processID),
 			CreatedAt:    tracker.createdAt,

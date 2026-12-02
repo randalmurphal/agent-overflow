@@ -759,8 +759,8 @@ describe('<ActivityRail>', () => {
   });
 
   it('renders no per-row Stop for a Codex background row the wire has not named a process for', async () => {
-    // Stop-all still applies (it is thread-wide and needs no id), but a
-    // per-row button would have nothing to terminate.
+    // Stop-all still names the row (the backend resolves its process), but
+    // a per-row button would have nothing to terminate.
     let terminateCalls = 0;
     setBindingMock('TerminateCodexBackgroundTerminal', async () => { terminateCalls++; return true; });
 

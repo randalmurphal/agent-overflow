@@ -1645,10 +1645,12 @@ time.
 - **Codex**: per-row Stop when a yielded unified-exec PTY carries
   `process_id` (`TerminateCodexBackgroundTerminal` →
   `thread/backgroundTerminals/terminate`, available since codex 0.140,
-  below AO's provider floor); Stop-all runs the single thread-wide
-  `thread/backgroundTerminals/clean`. The terminate response's
-  `terminated: false` means "matched nothing" and surfaces as an info
-  toast, because no `item/completed` follows to change the row.
+  below AO's provider floor); an agent's PTY stops by its launch id, and
+  Stop-all terminates each named PTY, both through `StopBackgroundTasks`,
+  which resolves the Codex thread that runs it. The terminate response's
+  `terminated: false` means "matched nothing": no `item/completed` follows,
+  so the per-row binding surfaces it as an info toast and
+  `StopBackgroundTasks` ends the command's row.
 - **Codex subagent rows**: per-row Stop interrupts the subagent's turn
   (`StopCodexSubagent`); Stop-all interrupts each named subagent.
 

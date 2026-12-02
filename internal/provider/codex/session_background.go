@@ -108,7 +108,8 @@ type backgroundTerminalTerminateResponse struct {
 //
 // agentThreadID names the thread whose process table holds the PTY: an
 // agent thread this session owns, or "" for the root's
-// (backgroundTerminalThread).
+// (backgroundTerminalThread). An agent thread Codex no longer holds runs
+// nothing, so its refusal is the same `false, nil`.
 //
 // Wire contract (`thread/backgroundTerminals/terminate`, params
 // `{threadId, processId}` → `{terminated: bool}`) is upstream-typed at
@@ -147,6 +148,9 @@ func (s *Session) TerminateBackgroundTerminal(ctx context.Context, agentThreadID
 		"threadId":  threadID,
 		"processId": processID,
 	})
+	if agentThreadID != "" && isThreadNotLoaded(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate %s: %w", processID, err)
 	}
