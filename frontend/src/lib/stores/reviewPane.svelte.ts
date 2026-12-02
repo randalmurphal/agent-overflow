@@ -77,7 +77,7 @@ import type { CIActionsView } from './ciSubjectActions.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import { createPRManageState, type PRManageView } from './prManage.svelte';
 import { createReviewPRIdentity } from './reviewPRIdentity.svelte';
-import { MAX_OUTBOUND_FRAME_BYTES, TransportError } from '../transport/wsClient';
+import { TransportError } from '../transport/wsClient';
 import type { ForgeFailure } from '../utils/forgeFailure';
 import {
   ensurePRConflictFile,
@@ -2259,9 +2259,9 @@ export function createReviewPaneState(
   const PROGRESS_PUBLISH_MS = 100;
   // One VerifyEditDiffs call: the files the backend verifies per call and
   // the 8 MiB multi-file JSON-encoded batching target. A qualifying single
-  // file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose JSON-escaped wire frame
-  // exceeds 8 MiB is sent solo whenever it fits under MAX_OUTBOUND_FRAME_BYTES
-  // (16 MiB, matching the server's DefaultInboundReadLimit).
+  // file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose JSON-escaped frame
+  // exceeds 8 MiB is sent solo and adjudicated by wsClient's exact
+  // MAX_OUTBOUND_FRAME_BYTES (16 MiB) serialized-frame guard.
   const VERIFY_BATCH_FILES = 200;
   const VERIFY_BATCH_BYTES = 8 * 1024 * 1024;
 
@@ -2511,11 +2511,12 @@ export function createReviewPaneState(
     const context = patchScopeContext();
     const editPayloadId = context.editPayloadId ?? '';
     const editTurnIndex = context.editTurnIndex ?? -1;
+    // Baseline JSON-RPC call envelope for multi-file batch packing (generated
+    // bindings dispatch via callByID with methodId rather than method name).
     const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify({
       type: 'rpc',
       id: '00000000-0000-0000-0000-000000000000',
       methodId: 4294967295,
-      method: 'VerifyEditDiffs',
       params: [threadId, { editPayloadId, editTurnIndex, files: [] }],
     }));
 
@@ -2568,12 +2569,12 @@ export function createReviewPaneState(
       for (const entry of materialized) {
         if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
         const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
-        const soloBytes = baseEnvelopeBytes + entryBytes;
-        if (soloBytes > MAX_OUTBOUND_FRAME_BYTES) continue;
-        if (soloBytes > VERIFY_BATCH_BYTES) {
-          // A single qualifying file whose JSON-escaped frame exceeds the 8 MiB
-          // multi-file target still fits under MAX_OUTBOUND_FRAME_BYTES (16 MiB)
-          // on its own: flush any pending batch and send it solo.
+        if (baseEnvelopeBytes + entryBytes > VERIFY_BATCH_BYTES) {
+          // A single qualifying file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose
+          // JSON-escaped frame exceeds the 8 MiB multi-file target is sent solo;
+          // wsClient's exact serialized-frame guard admits frames up to
+          // MAX_OUTBOUND_FRAME_BYTES (16 MiB) and rejects anything strictly
+          // over it locally without closing the shared WebSocket.
           await sendBatch(outgoing);
           if (seq !== loadSeq || disposed) return;
           outgoing = [];
