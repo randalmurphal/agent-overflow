@@ -135,13 +135,14 @@ func (a *App) SaveAttachment(threadID, attachmentID string) (string, error) {
 }
 
 // claudeAdditionalDirs is what every Claude spawn (headless and
-// claude-tui) passes as `--add-dir`: the thread's own attachments directory,
-// created if absent so the CLI accepts the path, so a session can Read a file
-// the user attached to that thread without raising a permission prompt or
-// gaining ambient access to other threads' attachments
+// claude-tui) passes as `--add-dir`: the thread's own attachments directory
+// (created if absent so the CLI accepts the path) plus the existing parent
+// directories of any owned or pointer-fork-inherited attachments, so a session
+// can Read files attached to its own history without raising a permission
+// prompt or gaining ambient access to unrelated threads' attachments
 // (docs/specs/file-attachments.md).
 //
-// The path comes from the store rather than being re-derived from the
+// The paths come from the store rather than being re-derived from the
 // config dir, so there is one answer to "where do attachments live". A
 // boot with no attachment store adds no directory rather than guessing
 // one — and then no file could have been attached either.
@@ -149,11 +150,7 @@ func (a *App) claudeAdditionalDirs(threadID string) ([]string, error) {
 	if a.attachments == nil {
 		return nil, nil
 	}
-	dir, err := a.attachments.EnsureThreadDir(threadID)
-	if err != nil {
-		return nil, err
-	}
-	return []string{dir}, nil
+	return a.attachments.ReadableDirsForThread(threadID)
 }
 
 // ListAttachments returns every attachment metadata row for a thread.

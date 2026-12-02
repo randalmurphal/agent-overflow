@@ -180,6 +180,42 @@ func (s *Store) EnsureThreadDir(threadID string) (string, error) {
 	return dir, nil
 }
 
+// ReadableDirsForThread returns the sorted, deduplicated directories holding
+// attachments threadID may read: its own private thread directory (created if
+// absent) plus the existing parent directories of any owned or pointer-fork-
+// inherited attachments stored outside that directory. It never returns the
+// shared attachments root.
+func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
+	threadDir, err := s.EnsureThreadDir(threadID)
+	if err != nil {
+		return nil, err
+	}
+	relPaths, err := s.meta.ReadableAttachmentRelativePaths(threadID)
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{threadDir}
+	seen := map[string]bool{threadDir: true}
+	threadPrefix := threadDir + string(os.PathSeparator)
+	for _, rel := range relPaths {
+		abs, err := s.resolveAbsolute(rel)
+		if err != nil {
+			continue
+		}
+		dir := filepath.Dir(abs)
+		if dir == s.root || dir == threadDir || strings.HasPrefix(dir, threadPrefix) || seen[dir] {
+			continue
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		seen[dir] = true
+		dirs = append(dirs, dir)
+	}
+	return dirs, nil
+}
+
 // MaxSizeFor is the per-kind payload cap: images are re-encoded into a
 // model's context, a file is only ever referenced by path. Exported so a
 // caller that must refuse an oversize transfer BEFORE it starts (the upload

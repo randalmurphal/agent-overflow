@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,5 +346,108 @@ func TestStartSession_ClaudeGetsAddDirForTheAttachmentsRoot(t *testing.T) {
 		if err != nil || !info.IsDir() {
 			t.Fatalf("per-thread attachment dir %s missing: %v", dir, err)
 		}
+	}
+}
+
+// Pointer forks and grandchildren inherit ancestor attachments at their
+// original path rather than copying them into the child's directory. Both
+// headless Claude and Claude TUI must pass the inherited attachment directory
+// via `--add-dir` for the fork and grandchild while keeping unrelated threads
+// isolated.
+func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDir(t *testing.T) {
+	t.Parallel()
+	for _, prov := range []string{string(provider.Claude), string(provider.ClaudeTUI)} {
+		t.Run(prov, func(t *testing.T) {
+			t.Parallel()
+			app, _ := setupE2EApp(t)
+
+			root := filepath.Join(t.TempDir(), "attachments")
+			attStore, err := attachment.NewStore(attachment.Config{RootDir: root}, app.store)
+			if err != nil {
+				t.Fatalf("attachment.NewStore: %v", err)
+			}
+			app.attachments = attStore
+
+			workspace := t.TempDir()
+			source, err := createTestThread(t, app, prov, workspace, "claude-opus-4-7", "chat")
+			if err != nil {
+				t.Fatalf("CreateThread(source): %v", err)
+			}
+			foreign, err := createTestThread(t, app, prov, workspace, "claude-opus-4-7", "chat")
+			if err != nil {
+				t.Fatalf("CreateThread(foreign): %v", err)
+			}
+
+			const payload = "inherited report bytes"
+			rec, err := attStore.Upload(source.ID, "report.txt", "text/plain", int64(len(payload)), strings.NewReader(payload), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload: %v", err)
+			}
+			_, origPath, err := attStore.PathForThread(source.ID, rec.ID)
+			if err != nil {
+				t.Fatalf("PathForThread: %v", err)
+			}
+			inheritedDir := filepath.Dir(origPath)
+
+			if err := app.store.InsertItem(store.Item{
+				ThreadID:  source.ID,
+				ID:        "prompt-" + uuid.NewString(),
+				Kind:      "user_text",
+				Role:      "user",
+				Status:    "completed",
+				Summary:   "attached",
+				Meta:      fmt.Sprintf(`{"attachments":[{"id":%q,"threadId":%q,"filename":"report.txt","mimeType":"text/plain","size":%d}]}`, rec.ID, source.ID, len(payload)),
+				CreatedAt: 1,
+				UpdatedAt: 1,
+			}); err != nil {
+				t.Fatalf("InsertItem: %v", err)
+			}
+
+			forkThread := source
+			forkThread.ID = "fork-" + uuid.NewString()
+			forkThread.ForkedFromThreadID = source.ID
+			if err := app.store.CreatePointerFork(forkThread, source.ID, store.ForkCut{}, func(s string) string { return s }, 2); err != nil {
+				t.Fatalf("CreatePointerFork(fork): %v", err)
+			}
+			grandchild := forkThread
+			grandchild.ID = "grandchild-" + uuid.NewString()
+			grandchild.ForkedFromThreadID = forkThread.ID
+			if err := app.store.CreatePointerFork(grandchild, forkThread.ID, store.ForkCut{}, func(s string) string { return s }, 3); err != nil {
+				t.Fatalf("CreatePointerFork(grandchild): %v", err)
+			}
+
+			spawnArgv := func(threadID string) []string {
+				t.Helper()
+				argvPath := filepath.Join(t.TempDir(), "argv.txt")
+				binary := writeArgvRecordingClaude(t, argvPath)
+				if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+					t.Fatalf("set binary: %v", err)
+				}
+				if err := app.startSessionTakingLock(context.Background(), threadID); err != nil {
+					t.Fatalf("StartSession(%s): %v", threadID, err)
+				}
+				t.Cleanup(func() { stopSessionChecked(t, app, threadID) })
+				return spawnedClaudeArgv(t, argvPath)
+			}
+
+			for _, id := range []string{forkThread.ID, grandchild.ID} {
+				argv := spawnArgv(id)
+				ownDir := filepath.Join(root, id)
+				if !hasArgPair(argv, "--add-dir", ownDir) {
+					t.Fatalf("%s argv missing own dir %s: %v", id, ownDir, argv)
+				}
+				if !hasArgPair(argv, "--add-dir", inheritedDir) {
+					t.Fatalf("%s argv missing inherited attachment dir %s: %v", id, inheritedDir, argv)
+				}
+				if hasArgPair(argv, "--add-dir", root) {
+					t.Fatalf("%s argv leaked shared attachments root %s: %v", id, root, argv)
+				}
+			}
+
+			foreignArgv := spawnArgv(foreign.ID)
+			if hasArgPair(foreignArgv, "--add-dir", inheritedDir) || hasArgPair(foreignArgv, "--add-dir", root) {
+				t.Fatalf("unrelated thread argv leaked inherited dir or root: %v", foreignArgv)
+			}
+		})
 	}
 }

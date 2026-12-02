@@ -3,6 +3,7 @@ package attachment
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -66,9 +67,26 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 					if owned, err := meta.ListAttachments(id); err != nil || len(owned) != 0 {
 						t.Fatalf("%s owns %d attachments err=%v; a pointer fork owns none", id, len(owned), err)
 					}
+					dirs, err := s.ReadableDirsForThread(id)
+					if err != nil {
+						t.Fatalf("ReadableDirsForThread(%s): %v", id, err)
+					}
+					if !slices.Contains(dirs, filepath.Dir(originalPath)) {
+						t.Fatalf("ReadableDirsForThread(%s) = %v, missing inherited dir %s", id, dirs, filepath.Dir(originalPath))
+					}
+					if slices.Contains(dirs, s.Root()) {
+						t.Fatalf("ReadableDirsForThread(%s) leaked shared root %s: %v", id, s.Root(), dirs)
+					}
 				}
 				if _, _, err := s.PathForThread("foreign", a.ID); err == nil {
 					t.Fatal("unrelated thread gained attachment access")
+				}
+				foreignDirs, err := s.ReadableDirsForThread("foreign")
+				if err != nil {
+					t.Fatalf("ReadableDirsForThread(foreign): %v", err)
+				}
+				if slices.Contains(foreignDirs, filepath.Dir(originalPath)) || slices.Contains(foreignDirs, s.Root()) {
+					t.Fatalf("ReadableDirsForThread(foreign) = %v, leaked source dir or root", foreignDirs)
 				}
 				deleteThread := func(id string) {
 					t.Helper()
@@ -85,6 +103,13 @@ func TestForkAttachmentsFollowTheHistoryThatShowsThem(t *testing.T) {
 				_, path, err := s.PathForThread("grandchild", a.ID)
 				if err != nil || path != originalPath {
 					t.Fatalf("grandchild reads %q, %v; want the source's file", path, err)
+				}
+				gcDirs, err := s.ReadableDirsForThread("grandchild")
+				if err != nil {
+					t.Fatalf("ReadableDirsForThread(grandchild) after source+fork delete: %v", err)
+				}
+				if !slices.Contains(gcDirs, filepath.Dir(originalPath)) {
+					t.Fatalf("ReadableDirsForThread(grandchild) = %v, missing retained holder dir %s", gcDirs, filepath.Dir(originalPath))
 				}
 				if record, found, err := meta.GetAttachment(a.ID); err != nil || !found || record.ThreadID != "source" {
 					t.Fatalf("attachment record = %+v found=%v err=%v; want the holder's", record, found, err)
