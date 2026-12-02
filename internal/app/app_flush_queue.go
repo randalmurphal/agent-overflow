@@ -1545,6 +1545,19 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				return nil, false, requeue, "", fmt.Errorf("decode payload: %w", err)
 			}
 		}
+		if item.NoRow && item.StaleUserItemID != "" && payload.SendID == "" {
+			// A rowless retry promoted to a durable flush_queue_items row gets
+			// a real non-empty SendID so the promoted queue row and any fresh
+			// quiet user_text row share the same SendID for boot deduplication
+			// and settleFlushGroup retires the queue row normally.
+			payload.SendID = uuid.NewString()
+			encoded, err := json.Marshal(payload)
+			if err != nil {
+				return nil, false, requeue, "", fmt.Errorf("encode promoted send id payload: %w", err)
+			}
+			requeue[i].Payload = encoded
+			item.Payload = encoded
+		}
 		if item.StaleUserItemID != "" {
 			staleRows = append(staleRows, item.StaleUserItemID)
 		}
@@ -1661,12 +1674,6 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		sendUUID = uuid.NewString()
 	}
 
-	// Track any rowless retry promoted to a temporary flush_queue_items row
-	// without a SendID: if eagerPersist succeeds in landing a fresh quiet
-	// user_text row, drop the temporary bridge row right away so the fresh
-	// quiet row is the sole durable copy (preventing duplicate boot recovery
-	// since empty SendID cannot be deduplicated by carried[sendID]).
-	var promotedNoSendID []int
 	if len(staleRows) > 0 {
 		// A previous dispatch of this message left a quiet row whose
 		// session-death cleanup failed (see QueuedFlushItem doc). Retry
@@ -1719,9 +1726,6 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				requeue[i].NoRow = false
 				if m >= 0 {
 					members[m].item.NoRow = false
-					if members[m].payload.SendID == "" {
-						promotedNoSendID = append(promotedNoSendID, i)
-					}
 				}
 			}
 			if m < 0 || !addReturnedReviewComments(&members[m].payload, returned) {
@@ -1846,16 +1850,6 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		a.publishFlushDispatch(threadID, group, flushedItems)
 		// One row, one cleanup obligation: the first member owns it.
 		requeue[0].StaleUserItemID = userItem.ID
-		if len(promotedNoSendID) > 0 {
-			bridgeIDs := make([]string, 0, len(promotedNoSendID))
-			for _, idx := range promotedNoSendID {
-				bridgeIDs = append(bridgeIDs, requeue[idx].ID)
-				requeue[idx].NoRow = true
-			}
-			if _, err := a.store.DeleteDispatchedFlushQueueItems(bridgeIDs); err != nil {
-				log.Printf("flush dispatch: delete promoted bridge rows [%s] of %s: %v", strings.Join(bridgeIDs, " "), threadID, err)
-			}
-		}
 
 	} else {
 		// Deferred: row persists at echo time via persistDeferredUserText.

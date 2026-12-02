@@ -2354,15 +2354,16 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 	if err := app.store.InsertItem(turn1Item); err != nil {
 		t.Fatalf("InsertItem turn 1: %v", err)
 	}
-	// Start an active Turn 2 in triage + store so resolveUserMessagePlacement
-	// selects messagePersistQuiet (eagerPersist == true) for Claude flush dispatch.
-	if err := app.triage.Handle(provider.ProviderEvent{
-		Kind:      provider.EventTurnStart,
-		ThreadID:  thread.ID,
-		TurnID:    "turn-2-active",
-		Timestamp: time.Now(),
+	// Seed an active Turn 2 in SQLite (CompletedAt == nil) so
+	// resolveUserMessagePlacement selects messagePersistQuiet (eagerPersist == true)
+	// for Claude flush dispatch.
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-2-active", ThreadID: thread.ID, TurnIndex: 2, StartedAt: 20,
 	}); err != nil {
-		t.Fatalf("Handle(EventTurnStart): %v", err)
+		t.Fatalf("InsertTurn turn 2: %v", err)
+	}
+	if _, found, err := app.store.GetActiveTurn(thread.ID); err != nil || !found {
+		t.Fatalf("GetActiveTurn: found=%v err=%v, want active turn", found, err)
 	}
 	turn2Item := store.Item{
 		ID: "user-turn2-active", ThreadID: thread.ID, TurnIndex: 2, ItemIndex: 0,
@@ -2448,6 +2449,267 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 		t.Fatalf("GetThreadItem(turn1): %v", err)
 	} else if found {
 		t.Fatalf("Turn 1 stale row %q still exists in reopened store", turn1Item.ID)
+	}
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn2Item.ID); err != nil || !found {
+		t.Fatalf("Turn 2 item missing: found=%v err=%v", found, err)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || strings.Count(draft.Content, turn1Text) != 1 {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q exactly once", found, draft.Content, turn1Text)
+	}
+}
+
+// TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce verifies
+// that a promoted empty-SendID cancelled direct send dispatched eagerly on an
+// active Claude turn retires its promoted flush_queue_items row in
+// settleFlushGroup (calling NoteFlushRowRetired), and when the session dies
+// before provider echo, session-death restore puts the message in the composer
+// draft exactly once.
+func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "promoted-empty-sendid-death-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "promoted empty sendid death", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const turn1Text = "promoted empty-sendid message dying before echo"
+	cmdUUID := uuid.NewString()
+	turn1Item := store.Item{
+		ID: "user-turn1-empty-sendid-death", ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: turn1Text,
+		CreatedAt: 10, UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(turn1Item); err != nil {
+		t.Fatalf("InsertItem turn 1: %v", err)
+	}
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-2-death", ThreadID: thread.ID, TurnIndex: 2, StartedAt: 20,
+	}); err != nil {
+		t.Fatalf("InsertTurn turn 2: %v", err)
+	}
+	if _, found, err := app.store.GetActiveTurn(thread.ID); err != nil || !found {
+		t.Fatalf("GetActiveTurn: found=%v err=%v, want active turn", found, err)
+	}
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	// Refuse draft writes so cancelled direct send requeues rowless with confirmedUnrun.
+	restoreDraftWrites := refuseDraftWrites(t, reviewDispatch{dbPath: dbPath})
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID, State: provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
+	}); err != nil {
+		t.Fatalf("Handle(cancelled): %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+	})
+	restoreDraftWrites()
+
+	// Eager dispatch succeeds (provider accepts, settleFlushGroup deletes the
+	// promoted flush_queue_items row and calls NoteFlushRowRetired), then the
+	// session dies BEFORE provider echo arrives.
+	var sendCalls atomic.Int32
+	app.sessionManager().put(thread.ID, session{
+		Provider: string(provider.Claude),
+		Token:    "tok-death-before-echo",
+		Session: &shutdownStubProviderSession{
+			sendFn: func(context.Context, string, provider.SendOptions) error {
+				sendCalls.Add(1)
+				return nil
+			},
+		},
+	})
+	if !app.triage.FlushQueuedItems(thread.ID) {
+		t.Fatal("FlushQueuedItems did not start dispatch")
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		app.flushDispatch.mu.Lock()
+		running := app.flushDispatch.running[thread.ID]
+		app.flushDispatch.mu.Unlock()
+		return !running && sendCalls.Load() == 1
+	})
+
+	// Promoted queue row must already be retired by settleFlushGroup.
+	if rows, err := app.store.ListFlushQueueItems(thread.ID); err != nil {
+		t.Fatalf("ListFlushQueueItems: %v", err)
+	} else if len(rows) != 0 {
+		t.Fatalf("flush_queue_items after settle = %+v, want empty", rows)
+	}
+
+	// Session dies before echo: restore must return the message to composer ONCE.
+	app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
+
+	draft, found, err := app.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || strings.Count(draft.Content, turn1Text) != 1 {
+		t.Fatalf("composer draft after death before echo = (found=%v, content=%q), want %q exactly once", found, draft.Content, turn1Text)
+	}
+	if _, found, err := app.store.GetThreadItem(thread.ID, turn1Item.ID); err != nil || found {
+		t.Fatalf("stale turn 1 row after death restore: found=%v err=%v, want deleted", found, err)
+	}
+}
+
+// TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleRestoresOnce
+// exercises the full two-attempt eager sequence for a promoted empty-SendID
+// direct send:
+//  1. Attempt 1 promotes the confirmedUnrun row to a durable flush_queue_items
+//     row with a fresh non-empty SendID, then fails the quiet-row insert.
+//  2. Attempt 2 succeeds in inserting the fresh quiet user_text row carrying
+//     that same SendID, then Shutdown interrupts before settleFlushGroup can
+//     retire the durable flush_queue_items row (leaving BOTH rows in SQLite).
+//  3. Boot recovery deduplicates them via SendID and restores the message into
+//     the composer draft exactly once.
+func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleRestoresOnce(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "promoted-retry-crash-dedupe-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "promoted retry crash dedupe", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const turn1Text = "promoted direct send deduplicated across crash before settle"
+	cmdUUID := uuid.NewString()
+	turn1Item := store.Item{
+		ID: "user-turn1-crash-dedupe", ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: turn1Text,
+		CreatedAt: 10, UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(turn1Item); err != nil {
+		t.Fatalf("InsertItem turn 1: %v", err)
+	}
+	completedAt := int64(15)
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-1-dedupe", ThreadID: thread.ID, TurnIndex: 1, StartedAt: 10, CompletedAt: &completedAt,
+	}); err != nil {
+		t.Fatalf("InsertTurn turn 1: %v", err)
+	}
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-2-dedupe", ThreadID: thread.ID, TurnIndex: 2, StartedAt: 20,
+	}); err != nil {
+		t.Fatalf("InsertTurn turn 2: %v", err)
+	}
+	if _, found, err := app.store.GetActiveTurn(thread.ID); err != nil || !found {
+		t.Fatalf("GetActiveTurn: found=%v err=%v, want active turn", found, err)
+	}
+	turn2Item := store.Item{
+		ID: "user-turn2-dedupe-kept", ThreadID: thread.ID, TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "turn 2 stays",
+		CreatedAt: 20, UpdatedAt: 20,
+	}
+	if err := app.store.InsertItem(turn2Item); err != nil {
+		t.Fatalf("InsertItem turn 2: %v", err)
+	}
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	// Refuse draft writes so cancelled direct send requeues rowless with confirmedUnrun.
+	restoreDraftWrites := refuseDraftWrites(t, reviewDispatch{dbPath: dbPath})
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID, State: provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
+	}); err != nil {
+		t.Fatalf("Handle(cancelled): %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+	})
+
+	// Attempt 1: fail quiet-row insert after promotion.
+	sendEntered := make(chan struct{})
+	app.sessionManager().put(thread.ID, session{
+		Provider: string(provider.Claude),
+		Token:    "tok-crash-dedupe",
+		Session: &shutdownStubProviderSession{
+			sendFn: func(ctx context.Context, _ string, _ provider.SendOptions) error {
+				close(sendEntered)
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		},
+	})
+	execOnStore(t, dbPath, `CREATE TRIGGER refuse_quiet_insert_once BEFORE INSERT ON items WHEN NEW.kind = 'user_text' BEGIN SELECT RAISE(ABORT, 'injected first quiet-row failure'); END`)
+	if !app.triage.FlushQueuedItems(thread.ID) {
+		t.Fatal("attempt 1 FlushQueuedItems did not start")
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		app.flushDispatch.mu.Lock()
+		running := app.flushDispatch.running[thread.ID]
+		app.flushDispatch.mu.Unlock()
+		return !running && app.triage.QueuedFlushItemCount(thread.ID) == 1
+	})
+	execOnStore(t, dbPath, `DROP TRIGGER refuse_quiet_insert_once`)
+
+	// Attempt 2: quiet-row insert succeeds, then provider Send blocks until
+	// Shutdown cancels it before settleFlushGroup — leaving BOTH the durable
+	// flush_queue_items row and the fresh quiet user_text row in SQLite.
+	if !app.triage.FlushQueuedItems(thread.ID) {
+		t.Fatal("attempt 2 FlushQueuedItems did not start")
+	}
+	select {
+	case <-sendEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("attempt 2 did not reach provider Send after quiet-row insert")
+	}
+
+	// Confirm BOTH durable artifacts exist before Shutdown/restart.
+	qRows, err := app.store.ListFlushQueueItems(thread.ID)
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems before shutdown: %v", err)
+	}
+	unconfRows, err := app.store.ListUnconfirmedUserRows()
+	if err != nil {
+		t.Fatalf("ListUnconfirmedUserRows before shutdown: %v", err)
+	}
+	if len(qRows) != 1 || qRows[0].SendID == "" || len(unconfRows) != 1 {
+		t.Fatalf("pre-shutdown durable state: queueRows=%+v unconfirmedRows=%+v, want 1 queue row with SendID and 1 unconfirmed user row", qRows, unconfRows)
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	restoreDraftWrites()
+
+	// Reopen and run boot recovery: SendID deduplication must restore ONCE.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if rows, err := reopened.store.ListFlushQueueItems(thread.ID); err != nil {
+		t.Fatalf("reopened ListFlushQueueItems: %v", err)
+	} else if len(rows) != 0 {
+		t.Fatalf("reopened flush_queue_items = %+v, want empty", rows)
 	}
 	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn2Item.ID); err != nil || !found {
 		t.Fatalf("Turn 2 item missing: found=%v err=%v", found, err)
