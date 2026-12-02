@@ -26,7 +26,7 @@ type Config struct {
 	IsShuttingDown    func() bool
 	ShutdownError     error
 	ResolveContext    func(workspace, threadID string, req ContextRequest, maxBytes int64) (string, error)
-	ReadWorkspaceFile func(path string, maxBytes int64) (string, error)
+	ReadWorkspaceFile func(workspace, rel string, maxBytes int64) (string, error)
 	EmitLiveCode      func(LiveCodeEvent)
 	EmitDiffSeed      func(DiffSeedEvent)
 	Now               func() time.Time

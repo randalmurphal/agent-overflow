@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"path/filepath"
 	"strings"
 
 	"agent-overflow/internal/gitdiff"
@@ -217,6 +216,10 @@ type DiffContextResult struct {
 // on pathological gaps must step instead of shipping a whole file.
 const maxDiffContextLines = 1000
 
+// maxDiffContextFileBytes bounds the new-side file read for hunk-gap context
+// expansion so a pathological file cannot trigger unbounded allocation.
+const maxDiffContextFileBytes int64 = 16 << 20
+
 // GetDiffContextLines returns new-side source lines for review-diff
 // hunk-gap expansion in the LIVE scopes — workspace, branch, commit and pr —
 // whose new side is content the referenced checkout already holds. The edits
@@ -294,7 +297,7 @@ func (a *App) diffContextLines(action, workspace, threadID string, req DiffConte
 	if req.EndLine-req.StartLine+1 > maxDiffContextLines {
 		return DiffContextResult{}, fmt.Errorf("%s: range exceeds %d lines", action, maxDiffContextLines)
 	}
-	content, tabExpanded, err := a.diffContextContent(action, workspace, threadID, req, 0)
+	content, tabExpanded, err := a.diffContextContent(action, workspace, threadID, req, maxDiffContextFileBytes)
 	if err != nil {
 		return DiffContextResult{}, err
 	}
@@ -432,7 +435,7 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
-		content, err := readWorkspaceFile(filepath.Join(workspace, rel), maxBytes)
+		content, err := readWorkspaceFile(workspace, rel, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %s: %w", action, rel, err)
 		}
@@ -490,7 +493,7 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
-		content, err := readWorkspaceFile(filepath.Join(workspace, rel), maxBytes)
+		content, err := readWorkspaceFile(workspace, rel, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %s: %w", action, rel, err)
 		}
@@ -549,11 +552,12 @@ func capContent(action, path, content string, maxBytes int64) (string, bool, err
 	return content, false, nil
 }
 
-// readWorkspaceFile reads a workspace file that a coding agent may be
-// mutating concurrently (workspacefiles.ReadRegular). maxBytes <= 0 means
-// unbounded; the regular-file check still applies.
-func readWorkspaceFile(path string, maxBytes int64) (string, error) {
-	data, err := workspacefiles.ReadRegular(path, maxBytes)
+// readWorkspaceFile reads a workspace-confined file that a coding agent may be
+// mutating concurrently (workspacefiles.ReadRegularInRoot). Symlinks escaping
+// workspace are rejected. maxBytes <= 0 means unbounded; the regular-file check
+// still applies.
+func readWorkspaceFile(workspace, rel string, maxBytes int64) (string, error) {
+	data, err := workspacefiles.ReadRegularInRoot(workspace, rel, maxBytes)
 	return string(data), err
 }
 

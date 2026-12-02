@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -69,6 +70,45 @@ func ReadRegular(path string, maxBytes int64) ([]byte, error) {
 	}
 	if err := file.Close(); err != nil {
 		return nil, fmt.Errorf("close %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// OpenRegularInRoot opens rel within rootDir using os.OpenRoot so neither an
+// intermediate directory symlink nor a leaf symlink can escape rootDir. Every
+// file-type check still runs on the O_NONBLOCK-opened descriptor.
+func OpenRegularInRoot(rootDir, rel string) (*os.File, fs.FileInfo, error) {
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, nil, closeAfter(file, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, closeAfter(file, ErrNotRegularFile)
+	}
+	return file, info, nil
+}
+
+// ReadRegularInRoot is OpenRegularInRoot and ReadOpened in one call.
+func ReadRegularInRoot(rootDir, rel string, maxBytes int64) ([]byte, error) {
+	file, info, err := OpenRegularInRoot(rootDir, rel)
+	if err != nil {
+		return nil, err
+	}
+	data, err := ReadOpened(file, info, maxBytes)
+	if err != nil {
+		return nil, closeAfter(file, err)
+	}
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("close %s: %w", rel, err)
 	}
 	return data, nil
 }
