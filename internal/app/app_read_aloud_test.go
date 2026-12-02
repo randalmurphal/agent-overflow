@@ -295,7 +295,7 @@ func TestAnAbandonedReadAloudFetchClosesTheOpenAICall(t *testing.T) {
 		}
 		fetched <- err
 	}()
-	waitFor(t, "the stalled OpenAI call", func() bool { return openaifake.OpenSpeechSessions(key) == 1 })
+	waitFor(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
 	cancel()
 	if err := <-fetched; err != nil {
 		t.Fatal(err)
@@ -369,7 +369,7 @@ func TestSwitchingReadAloudOffEndsWhatWasAdmitted(t *testing.T) {
 		}
 		fetched <- answer{resp.StatusCode, string(body)}
 	}()
-	waitFor(t, "the stalled OpenAI call", func() bool { return openaifake.OpenSpeechSessions(key) == 1 })
+	waitFor(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
 
 	enableReadAloud(t, app, false)
 
@@ -436,7 +436,7 @@ func TestReleasedReadAloudSectionsFreeTheirPlaces(t *testing.T) {
 			fetched <- status
 		}()
 	}
-	waitFor(t, "every slot stalled", func() bool { return openaifake.OpenSpeechSessions(key) == readaloud.MaxSpeaking })
+	waitFor(t, "every slot stalled", func() bool { return len(openaifake.SpeechAsks(key)) == readaloud.MaxSpeaking })
 	for _, url := range urls {
 		if err := app.ReleaseReadAloudTicket(url); err != nil {
 			t.Fatal(err)
