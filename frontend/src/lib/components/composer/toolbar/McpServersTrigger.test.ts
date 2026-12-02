@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import McpServersTrigger from './McpServersTrigger.svelte';
@@ -12,6 +12,7 @@ import {
 } from '../../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../../test/mocks/wailsio-runtime';
 import { buildPane, makeThread } from '../../../../test/helpers/chat';
+import { resetRunMode, setRunMode } from '../../../../test/runMode';
 
 function row(over: Partial<ThreadMCPServer> = {}): ThreadMCPServer {
   return new ThreadMCPServer({
@@ -307,4 +308,43 @@ it('waits for an empty-draft delete, then toggles on the placeholder it leaves r
 
   await waitFor(() => expect(workspaceToggle).toHaveBeenCalledWith('claude', '/repo', 'srv', true));
   expect(threadToggle).not.toHaveBeenCalled();
+});
+
+describe('<McpServersTrigger> remote MCP OAuth guard', () => {
+  afterEach(() => {
+    resetRunMode();
+    vi.restoreAllMocks();
+  });
+
+  it('refuses MCP OAuth sign-in from a remote client instead of opening a broken localhost redirect', async () => {
+    setRunMode('client');
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    setBindingMock('ListThreadMcpServers', async () => [
+      row({
+        provider: 'claude',
+        name: 'atlassian',
+        status: 'needs-auth',
+        authStatus: 'oAuth',
+        source: 'session',
+      }),
+    ]);
+    const auth = setBindingMock('TriggerMcpAuth', async () => ({
+      authUrl: 'https://example.test/oauth',
+      provider: 'claude',
+      requiresUserAction: true,
+    }));
+    const openURL = setBindingMock('OpenExternalURL', async () => {});
+    const pane = await buildPane(makeThread({ provider: 'claude' }));
+
+    const { getByTestId, findByRole } = render(McpServersTrigger, { props: { pane } });
+    await fireEvent.click(getByTestId('composer-mcp-trigger'));
+    await fireEvent.click(await findByRole('button', { name: 'Sign in to atlassian' }));
+
+    await waitFor(() =>
+      expect(getToasts().some((toast) => toast.message.includes('Sign in to atlassian from the computer running this workspace'))).toBe(true),
+    );
+    expect(auth).not.toHaveBeenCalled();
+    expect(windowOpen).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
 });
