@@ -48,9 +48,9 @@ func (e *Engine) rebuild() error {
 				continue
 			}
 			item := &runtimeItem{item: storedItem}
-			e.items[storedItem.ID] = item
 			snapshot, err := decodeSnapshot(storedItem.Snapshot)
 			if err != nil {
+				e.items[storedItem.ID] = item
 				rebuildErr := fmt.Errorf("rebuild item %q snapshot: %w", storedItem.ID, err)
 				parkErr := e.teardown(item, teardownRequest{
 					cause: rebuildErr, phaseStatus: "parked",
@@ -62,9 +62,15 @@ func (e *Engine) rebuild() error {
 			item.adoptSnapshot(snapshot)
 			phases, err := e.store.ListWorkItemPhases(storedItem.ID)
 			if err != nil {
-				e.emitError(storedItem.ID, fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err))
+				rebuildErr := fmt.Errorf("rebuild item %q phases: %w", storedItem.ID, err)
+				parkErr := e.teardown(item, teardownRequest{
+					cause: rebuildErr, phaseStatus: "parked",
+					nextState: StateNeedsHuman, reason: ReasonInterrupted,
+				})
+				e.emitError(storedItem.ID, errors.Join(rebuildErr, parkErr))
 				continue
 			}
+			e.items[storedItem.ID] = item
 			current, hasCurrent := currentPhaseAttempt(phases)
 			if hasCurrent {
 				item.phaseID = current.PhaseID

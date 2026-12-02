@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agent-overflow/internal/store"
@@ -466,4 +467,81 @@ func TestCrashSweepTeardownFailureDoesNotAbortRebuild(t *testing.T) {
 	if len(starts) != 1 || starts[0].Key.ItemID != "fresh-after-rebuild" {
 		t.Fatalf("started runs = %+v, want [fresh-after-rebuild]", starts)
 	}
+}
+
+type failListPhasesOnce struct {
+	persistence
+	targetID string
+	failed   atomic.Bool
+}
+
+func (f *failListPhasesOnce) ListWorkItemPhases(itemID string) ([]store.WorkItemPhase, error) {
+	if itemID == f.targetID && f.failed.CompareAndSwap(false, true) {
+		return nil, errors.New("injected list phases error")
+	}
+	return f.persistence.ListWorkItemPhases(itemID)
+}
+
+// TestListWorkItemPhasesFailureDuringRebuildParksItemAndLeavesItResumable pins
+// Must-Fix #6: if ListWorkItemPhases fails during startup rebuild, the item is
+// NOT left registered in e.items as a permanently-unresumable half-built entry;
+// it is parked as NeedsHuman/Interrupted, sibling recovery still completes, and
+// Resume succeeds once the read error clears.
+func TestListWorkItemPhasesFailureDuringRebuildParksItemAndLeavesItResumable(t *testing.T) {
+	workflow := onePhaseWorkflow("phase-read-fail", nil, []def.Route{{To: "done"}})
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRunning := func(database *store.Store, id string, pos int) {
+		item := testItem(id, "project", "phase-read-fail", pos)
+		if err := database.CreateWorkItem(item); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateWorkItemRunStart(item.ID, snapshot, "", "", "", 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+			ItemID: item.ID, PhaseID: "work", Attempt: 1,
+			InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wrapper := &failListPhasesOnce{targetID: "bad-phases"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows:  map[string]def.Workflow{"phase-read-fail": workflow},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			seedRunning(database, "bad-phases", 0)
+			seedRunning(database, "sibling", 1)
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+
+	// Error was emitted for bad-phases without aborting Start.
+	errs := h.emitter.errorEvents("bad-phases")
+	if len(errs) == 0 || errs[0].detail == nil || !strings.Contains(errs[0].detail.Error(), "list phases") {
+		t.Fatalf("expected list phases error emitted for bad-phases, got %+v", errs)
+	}
+	// Both bad-phases and its sibling were parked cleanly.
+	requireItemState(t, h.store, "sibling", StateNeedsHuman, ReasonInterrupted)
+	requireItemState(t, h.store, "bad-phases", StateNeedsHuman, ReasonInterrupted)
+
+	// Once the read error clears, bad-phases is NOT stuck in e.items and can be Resumed.
+	if err := h.engine.Resume("bad-phases", "", false); err != nil {
+		t.Fatalf("Resume(bad-phases) failed: %v", err)
+	}
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.ItemID != "bad-phases" {
+		t.Fatalf("resumed starts = %+v, want [bad-phases]", starts)
+	}
+	requireItemState(t, h.store, "bad-phases", StateRunning, "")
 }
