@@ -724,7 +724,7 @@ func TestWorkflowComposerBlockRendersTheProjectSurface(t *testing.T) {
 	}
 	for _, want := range []string{
 		"run_start(", "workflow_list", workflowtools.MCPServerName,
-		"tool-flow (shared)", fixture.configRoot,
+		`"tool-flow" ("shared")`, fixture.configRoot,
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("composer block is missing %q:\n%s", want, block)
