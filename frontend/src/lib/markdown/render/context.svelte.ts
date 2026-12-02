@@ -192,8 +192,9 @@ export type StreamdownProps = {
         };
     };
     /** `reading` is the block's (parser/documentScope.ts#readingFor): what
-     * the render reads of its scope is recorded there. */
-    renderHtml?: boolean | ((token: Tokens.HTML | Tokens.Tag, reading?: DocumentReading | null) => string);
+     * the render reads of its scope is recorded there. Pass a sanitizer
+     * function to opt into HTML rendering; `false` or omitted disables it. */
+    renderHtml?: false | ((token: Tokens.HTML | Tokens.Tag, reading?: DocumentReading | null) => string);
     icons?: {
         fullscreen?: Snippet;
         note?: Snippet;

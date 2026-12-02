@@ -395,7 +395,7 @@
 		{@render children()}
 	</svelte:element>
 {:else if token.type === 'html'}
-	{#if streamdown.renderHtml}
+	{#if typeof streamdown.renderHtml === 'function'}
 		<!-- The block's reading stays the same object while every key the
 		     last render read resolves alike, so only such a change renders
 		     (sanitizes) the token again. A render is a fresh box: a derived
@@ -404,7 +404,7 @@
 		     string is what the page compares. -->
 		{@const render = streamdown.renderHtml}
 		{@const reading = readingFor(token, blockScope())}
-		{@const rendered = { html: typeof render === 'function' ? renderUnder(reading, () => render(token, reading)) : token.raw }}
+		{@const rendered = { html: renderUnder(reading, () => render(token, reading)) }}
 		{@const content = rendered.html}
 		<!-- The host may own the injection (to hydrate claimed media inside
 		     the fragment); the fallback is the plain injection. -->
@@ -414,7 +414,7 @@
 	{/if}
 {:else if token.type === 'htmlRegion'}
 	<!-- Without `renderHtml`, a region shows its Markdown islands and no HTML. -->
-	{#if streamdown.renderHtml}
+	{#if typeof streamdown.renderHtml === 'function'}
 		<HtmlRegion {token} />
 	{:else}
 		{@render children()}
