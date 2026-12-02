@@ -333,16 +333,19 @@ func (r *Router) drainInterruptQueueIfIdle(threadID string) {
 
 // drainScopeBeforeDirectPersist drains every ready queued row in scope
 // before a synchronous write (such as handleToolStart) allocates a new
-// item_index in that scope. If an earlier queued row hits a transient
-// failure, it retries up to maxInterruptQueuePersistAttempts while scope
-// remains idle so the row either commits with a lower item_index than the
-// incoming launch or exhausts its retries and is reported/dropped before
-// the launch persists.
+// item_index in that scope. Each pass targets only scope and strictly
+// advances (committing at least one row, dropping a row that exhausted
+// maxInterruptQueuePersistAttempts, or incrementing the head row's attempt
+// count) while drainLock prevents new enqueues, so every row in scope gets
+// its full per-row retry budget before the incoming launch persists.
 func (r *Router) drainScopeBeforeDirectPersist(threadID, scope string) {
 	lock := r.drainLock(threadID)
 	lock.Lock()
 	var errs []error
-	for range maxInterruptQueuePersistAttempts {
+	scopeIdleRow := func(st *threadState, queued queuedPersistence) (bool, bool) {
+		return queued.item.ParentID == scope && st.streamingScopeCounts[scope] == 0, false
+	}
+	for {
 		r.mu.Lock()
 		st := r.threadStateIfPresent(threadID)
 		shouldDrain := st != nil && st.streamingScopeCounts[scope] == 0 && hasQueuedForScopeLocked(st, scope)
@@ -350,7 +353,7 @@ func (r *Router) drainScopeBeforeDirectPersist(threadID, scope string) {
 		if !shouldDrain {
 			break
 		}
-		if err := r.drainQueueLocked(threadID, false, idleScopeRow); err != nil {
+		if err := r.drainQueueLocked(threadID, false, scopeIdleRow); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -459,9 +462,16 @@ func (r *Router) drainQueueLocked(threadID string, finalCleanup bool, decide fun
 	var errs []error
 	var requeue []queuedPersistence
 	blockedScopes := make(map[string]bool)
+	var drainingState *threadState
+	defer func() {
+		if drainingState != nil {
+			r.mu.Lock()
+			drainingState.drainingInterruptCount--
+			r.mu.Unlock()
+		}
+	}()
 	for {
 		var batch []drained
-		var drainingState *threadState
 		r.mu.Lock()
 		if st := r.threadStateIfPresent(threadID); st != nil && len(st.interruptQueue) > 0 {
 			var kept []queuedPersistence
@@ -478,7 +488,7 @@ func (r *Router) drainQueueLocked(threadID string, finalCleanup bool, decide fun
 				}
 			}
 			st.interruptQueue = kept
-			if len(batch) > 0 {
+			if len(batch) > 0 && drainingState == nil {
 				st.drainingInterruptCount++
 				drainingState = st
 			}
@@ -519,28 +529,29 @@ func (r *Router) drainQueueLocked(threadID string, finalCleanup bool, decide fun
 				}
 			}
 		}
-		if drainingState != nil {
-			r.mu.Lock()
-			drainingState.drainingInterruptCount--
-			r.mu.Unlock()
-		}
 	}
-	if len(requeue) > 0 {
+	if len(requeue) > 0 || drainingState != nil {
 		r.mu.Lock()
-		if st := r.threadStateIfPresent(threadID); st != nil {
-			existingIDs := make(map[string]struct{}, len(st.interruptQueue))
-			for _, q := range st.interruptQueue {
-				existingIDs[q.item.ID] = struct{}{}
-			}
-			var prefix []queuedPersistence
-			for _, retry := range requeue {
-				if _, superseded := existingIDs[retry.item.ID]; !superseded {
-					prefix = append(prefix, retry)
+		if len(requeue) > 0 {
+			if st := r.threadStateIfPresent(threadID); st != nil {
+				existingIDs := make(map[string]struct{}, len(st.interruptQueue))
+				for _, q := range st.interruptQueue {
+					existingIDs[q.item.ID] = struct{}{}
+				}
+				var prefix []queuedPersistence
+				for _, retry := range requeue {
+					if _, superseded := existingIDs[retry.item.ID]; !superseded {
+						prefix = append(prefix, retry)
+					}
+				}
+				if len(prefix) > 0 {
+					st.interruptQueue = append(prefix, st.interruptQueue...)
 				}
 			}
-			if len(prefix) > 0 {
-				st.interruptQueue = append(prefix, st.interruptQueue...)
-			}
+		}
+		if drainingState != nil {
+			drainingState.drainingInterruptCount--
+			drainingState = nil
 		}
 		r.mu.Unlock()
 	}

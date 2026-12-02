@@ -1023,45 +1023,55 @@ func TestDeferOrPersistSerializesWithInProgressDrainAndRespectsBacklog(t *testin
 
 type dropTriggerAfterNFailuresObserver struct {
 	*unsavedRowRecorder
-	raw       *sql.DB
-	targetID  string
-	dropSQL   string
-	dropAfter int
-	mu        sync.Mutex
-	failures  int
-	dropErr   error
+	raw   *sql.DB
+	rules map[string]struct {
+		dropSQL   string
+		dropAfter int
+	}
+	mu       sync.Mutex
+	failures map[string]int
+	dropErr  error
 }
 
 func (o *dropTriggerAfterNFailuresObserver) RowRefused(row UnsavedRow, err error) {
 	o.unsavedRowRecorder.RowRefused(row, err)
-	if row.ItemID != o.targetID {
+	rule, ok := o.rules[row.ItemID]
+	if !ok {
 		return
 	}
 	o.mu.Lock()
-	o.failures++
-	shouldDrop := o.failures == o.dropAfter
+	o.failures[row.ItemID]++
+	shouldDrop := o.failures[row.ItemID] == rule.dropAfter
 	o.mu.Unlock()
 	if shouldDrop {
-		_, dropErr := o.raw.Exec(o.dropSQL)
+		_, dropErr := o.raw.Exec(rule.dropSQL)
 		o.mu.Lock()
-		o.dropErr = dropErr
+		if o.dropErr == nil {
+			o.dropErr = dropErr
+		}
 		o.mu.Unlock()
 	}
 }
 
 // TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex pins Must-Fix #1:
-// when queued row A fails on attempt 1 (stream close) and attempt 2 (during
-// handleToolStart) before recovering on attempt 3, drainScopeBeforeDirectPersist
-// exhausts A's retries before handleToolStart allocates tool B's item_index so
-// A commits strictly before B (A.ItemIndex < B.ItemIndex).
+// when multiple queued rows (A and B) in the same scope each fail twice before
+// recovering on their 3rd write attempt, drainScopeBeforeDirectPersist gives
+// EVERY row in that scope its full per-row retry budget before handleToolStart
+// allocates the incoming tool launch's item_index, preserving
+// A.ItemIndex < B.ItemIndex < tool.ItemIndex.
 func TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex(t *testing.T) {
 	router, st, raw, recorder, _ := newUnsavedRowRouter(t)
 	obs := &dropTriggerAfterNFailuresObserver{
 		unsavedRowRecorder: recorder,
 		raw:                raw,
-		targetID:           "retry-twice-a",
-		dropSQL:            `DROP TRIGGER IF EXISTS fail_retry_twice_a`,
-		dropAfter:          2,
+		rules: map[string]struct {
+			dropSQL   string
+			dropAfter int
+		}{
+			"retry-twice-a": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_a`, dropAfter: 2},
+			"retry-twice-b": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_b`, dropAfter: 2},
+		},
+		failures: make(map[string]int),
 	}
 	router.SetUnsavedRowObserver(obs)
 
@@ -1082,58 +1092,80 @@ func TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex(t *testing.T) {
 		CreatedAt: now.UnixMilli(),
 		UpdatedAt: now.UnixMilli(),
 	}
+	rowB := store.Item{
+		ID:        "retry-twice-b",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Earlier notice B",
+		CreatedAt: now.Add(time.Millisecond).UnixMilli(),
+		UpdatedAt: now.Add(time.Millisecond).UnixMilli(),
+	}
 	if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
 		t.Fatalf("queue rowA: %v", err)
 	}
-	if _, err := raw.Exec(`CREATE TRIGGER fail_retry_twice_a BEFORE INSERT ON items WHEN NEW.id = 'retry-twice-a' BEGIN SELECT RAISE(ABORT, 'transient busy'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
+	if err := router.maybeDeferOrPersist("t1", rowB, nil); err != nil {
+		t.Fatalf("queue rowB: %v", err)
+	}
+	if _, err := raw.Exec(`CREATE TRIGGER fail_retry_twice_a BEFORE INSERT ON items WHEN NEW.id = 'retry-twice-a' BEGIN SELECT RAISE(ABORT, 'transient busy a'); END`); err != nil {
+		t.Fatalf("create trigger a: %v", err)
 	}
 	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_retry_twice_a`) }()
+	if _, err := raw.Exec(`CREATE TRIGGER fail_retry_twice_b BEFORE INSERT ON items WHEN NEW.id = 'retry-twice-b' BEGIN SELECT RAISE(ABORT, 'transient busy b'); END`); err != nil {
+		t.Fatalf("create trigger b: %v", err)
+	}
+	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_retry_twice_b`) }()
 
-	// Stream close triggers attempt 1 -> fails transiently -> rowA retained.
+	// Stream close triggers attempt 1 on A -> fails transiently -> [A, B] retained.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
 	}); err != nil {
 		t.Fatalf("block stop: %v", err)
 	}
 	router.WaitForPendingSettles()
-	if !router.rowQueued("t1", rowA.ID) {
-		t.Fatalf("prerequisite: expected %s retained after attempt 1", rowA.ID)
+	if !router.rowQueued("t1", rowA.ID) || !router.rowQueued("t1", rowB.ID) {
+		t.Fatalf("prerequisite: expected %s and %s retained after attempt 1", rowA.ID, rowB.ID)
 	}
 
-	// Next top-level tool launch arrives: drainScopeBeforeDirectPersist tries
-	// attempt 2 (fails, observer drops trigger) and attempt 3 (succeeds!) before
-	// allocating tool-b's item_index.
+	// Next top-level tool launch arrives: drainScopeBeforeDirectPersist must
+	// retry A until it commits on attempt 3 AND retry B until it commits on
+	// attempt 3 (4 passes total) before allocating tool-c's item_index.
 	toolMeta, _ := json.Marshal(map[string]any{
 		"toolName": "Read",
 		"input":    map[string]any{"file_path": "/tmp/after.go"},
 	})
 	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "tool-b",
+		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "tool-c",
 		ItemType: "Read", Meta: toolMeta, Timestamp: now.Add(2 * time.Second),
 	}); err != nil {
 		t.Fatalf("tool start: %v", err)
 	}
 
 	obs.mu.Lock()
-	failures, dropErr := obs.failures, obs.dropErr
+	failA, failB, dropErr := obs.failures[rowA.ID], obs.failures[rowB.ID], obs.dropErr
 	obs.mu.Unlock()
 	if dropErr != nil {
 		t.Fatalf("drop trigger: %v", dropErr)
 	}
-	if failures != 2 {
-		t.Fatalf("expected exactly 2 failed attempts before 3rd-attempt recovery, got %d", failures)
+	if failA != 2 || failB != 2 {
+		t.Fatalf("expected 2 failures each before 3rd-attempt recovery, got A=%d B=%d", failA, failB)
 	}
 
 	gotA, foundA, err := st.GetThreadItem("t1", rowA.ID)
 	if err != nil || !foundA {
 		t.Fatalf("lookup rowA: found=%v err=%v", foundA, err)
 	}
-	gotB, foundB, err := st.GetThreadItem("t1", "tool-b")
+	gotB, foundB, err := st.GetThreadItem("t1", rowB.ID)
 	if err != nil || !foundB {
-		t.Fatalf("lookup tool-b: found=%v err=%v", foundB, err)
+		t.Fatalf("lookup rowB: found=%v err=%v", foundB, err)
 	}
-	if gotA.ItemIndex >= gotB.ItemIndex {
-		t.Fatalf("wire order inverted: rowA.ItemIndex=%d >= tool-b.ItemIndex=%d", gotA.ItemIndex, gotB.ItemIndex)
+	gotTool, foundTool, err := st.GetThreadItem("t1", "tool-c")
+	if err != nil || !foundTool {
+		t.Fatalf("lookup tool-c: found=%v err=%v", foundTool, err)
+	}
+	if !(gotA.ItemIndex < gotB.ItemIndex && gotB.ItemIndex < gotTool.ItemIndex) {
+		t.Fatalf("wire order inverted: A=%d B=%d tool-c=%d", gotA.ItemIndex, gotB.ItemIndex, gotTool.ItemIndex)
 	}
 }
