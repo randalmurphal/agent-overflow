@@ -139,23 +139,22 @@
       return;
     }
     if (!target) return;
-    // Provider MCP OAuth binds a loopback callback listener on the computer
-    // running the provider CLI (internal/provider/claude/mcp.go and
-    // internal/app/app_mcp_bindings.go). A browser on another device cannot
-    // reach that loopback port (and window.open after the async RPC is
-    // popup-blocked anyway), so require the same-machine check used by
-    // computerAccounts.svelte.ts before starting a provider OAuth process.
-    const canReachProviderLoopback = target.backend === HOME_BACKEND && canUseHostOpenExternalURL();
-    if (!canReachProviderLoopback) {
-      addToast(
-        'info',
-        `Sign in to ${row.name} from the computer running this workspace (MCP OAuth redirects to its localhost).`,
-      );
-      return;
-    }
     try {
       const res = await triggerMcpAuth(target, row.name);
       if (res?.authUrl) {
+        // Provider MCP OAuth binds a loopback callback listener on the computer
+        // running the provider CLI (internal/provider/claude/mcp.go and
+        // internal/app/app_mcp_bindings.go). Cached-grant completions return
+        // without an authUrl and succeed from any device; an interactive authUrl
+        // requires a browser on the same machine as the provider CLI.
+        const canReachProviderLoopback = target.backend === HOME_BACKEND && canUseHostOpenExternalURL();
+        if (!canReachProviderLoopback) {
+          addToast(
+            'info',
+            `Sign in to ${row.name} from the computer running this workspace (MCP OAuth redirects to its localhost).`,
+          );
+          return;
+        }
         const safeUrl = safeExternalURL(res.authUrl);
         if (!safeUrl) {
           addToast('error', `Sign-in failed for ${row.name}: unsupported auth URL`);
