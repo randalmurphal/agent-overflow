@@ -747,7 +747,7 @@ func (e *engine) dropTurnAdvancesLocked(n int) []pendingAdvance {
 // openGate registers a gate for the engine goroutine to block on. A
 // buffered matching advance from THIS turn is consumed instead (nil
 // return = don't block).
-func (e *engine) openGate(turn int, name string) <-chan struct{} {
+func (e *engine) openGate(turn int, name, waitDetail string) <-chan struct{} {
 	e.mu.Lock()
 	if state := e.turns[turn]; state != nil && state.aborted {
 		e.mu.Unlock()
@@ -759,6 +759,7 @@ func (e *engine) openGate(turn int, name string) <-chan struct{} {
 		}
 		e.pendingAdvances = append(e.pendingAdvances[:i], e.pendingAdvances[i+1:]...)
 		e.mu.Unlock()
+		e.rep.report(control.Report{Kind: control.ReportWaitingSignal, Turn: turn, Detail: waitDetail})
 		e.rep.report(control.Report{Kind: control.ReportAdvanceReleased, Turn: turn, Gate: name})
 		return nil
 	}
@@ -768,6 +769,9 @@ func (e *engine) openGate(turn int, name string) <-chan struct{} {
 	}
 	g := &gate{turn: turn, name: name, ch: make(chan struct{})}
 	e.gate = g
+	// Report while holding e.mu (matching awaitStartup) so any caller that
+	// observes ReportWaitingSignal sees e.gate already open.
+	e.rep.report(control.Report{Kind: control.ReportWaitingSignal, Turn: turn, Detail: waitDetail})
 	e.mu.Unlock()
 	return g.ch
 }

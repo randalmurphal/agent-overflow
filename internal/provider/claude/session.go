@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -368,6 +369,23 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 	return []provider.OwnedProcess{{PID: pid, PGID: pid}}
 }
 
+// writeLineCtx writes a framed NDJSON line to the CLI process and tears down
+// the subprocess if a partial write aborted on context cancellation, matching
+// Codex/ACP so a wedged child does not leave the session permanently bricked.
+func (s *Session) writeLineCtx(ctx context.Context, data []byte) error {
+	err := s.proc.WriteLineCtx(ctx, data)
+	if errors.Is(err, provider.ErrStdinWriteAborted) && s.proc != nil {
+		go func() { _ = s.proc.Kill() }()
+	}
+	return err
+}
+
+func (s *Session) cleanupTempFiles() {
+	RemoveSystemPromptFile(s.systemPromptPath)
+	RemoveSystemPromptFile(s.appendSystemPromptPath)
+	RemoveMCPConfigFile(s.mcpConfigPath)
+}
+
 // MarkClosing records that an intentional teardown of this session has begun
 // so any disconnect observed before Close acquires the thread lock does not
 // surface as an unexpected crash or trigger auto-reconnect. Idempotent.
@@ -391,9 +409,7 @@ func (s *Session) Close() error {
 	// After the process is gone: the CLI reads the file at startup, but
 	// removing it while a wedged process might still be starting up would
 	// turn a slow spawn into a missing system prompt.
-	RemoveSystemPromptFile(s.systemPromptPath)
-	RemoveSystemPromptFile(s.appendSystemPromptPath)
-	RemoveMCPConfigFile(s.mcpConfigPath)
+	s.cleanupTempFiles()
 	// Release parser-owned state so the dedup sets
 	// (completedToolUseIDs, completedTasks, backgroundToolUses, etc.)
 	// don't linger after the readLoop exits.

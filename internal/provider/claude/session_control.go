@@ -231,7 +231,7 @@ func (s *Session) writeControlRequest(ctx context.Context, opName string, reques
 		s.releaseControlRequest(requestID)
 		return "", nil, fmt.Errorf("claude: marshal %s: %w", opName, err)
 	}
-	if err := s.proc.WriteLineCtx(ctx, data); err != nil {
+	if err := s.writeLineCtx(ctx, data); err != nil {
 		s.releaseControlRequest(requestID)
 		return "", nil, fmt.Errorf("claude: write %s: %w", opName, err)
 	}

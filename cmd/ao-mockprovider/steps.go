@@ -353,8 +353,7 @@ func (e *engine) runApproval(vars scenario.Vars, turn int, ap *scenario.Approval
 }
 
 func (e *engine) runWaitSignal(turn int, ws *scenario.WaitSignalStep) {
-	e.rep.report(control.Report{Kind: control.ReportWaitingSignal, Turn: turn, Detail: ws.Name})
-	if ch := e.openGate(turn, ws.Name); ch != nil {
+	if ch := e.openGate(turn, ws.Name, ws.Name); ch != nil {
 		<-ch
 	}
 }
@@ -365,8 +364,7 @@ func (e *engine) runStall(turn int, st *scenario.StallStep) {
 		return
 	}
 	// DurationMs 0: stall until a control advance (or process close).
-	e.rep.report(control.Report{Kind: control.ReportWaitingSignal, Turn: turn, Detail: "stall"})
-	if ch := e.openGate(turn, ""); ch != nil {
+	if ch := e.openGate(turn, "", "stall"); ch != nil {
 		<-ch
 	}
 }

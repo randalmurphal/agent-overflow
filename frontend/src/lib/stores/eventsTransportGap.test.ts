@@ -52,7 +52,7 @@ import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../te
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { onBackendRecovery } from './transportRecovery';
 import { backendById, getPinnedBackend } from '../transport/backends';
-import { noteThread } from '../transport/entityIndex';
+import { forgetThread, noteThread } from '../transport/entityIndex';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 import {
@@ -1541,5 +1541,38 @@ describe('transport gap — targeted surface recovery', () => {
       unregHome();
       unregRemote();
     }
+  });
+
+  it('refreshes unowned open panes defensively on non-home backend gaps without breaking on unindexed lookup failures', async () => {
+    stageLaptop('laptop-unowned-1');
+    setBindingMock('GetThread', async (id: string) => makeThread({ id }));
+    setBindingMock('ListThreads', async () => []);
+    setBindingMock('ListStandingAgentWakes', async () => []);
+    setBindingMock('ListThreadWorkerSummaries', async () => ({ summaries: [], next: '' }));
+
+    noteThread('t-owned-home', HOME_BACKEND);
+    noteThread('t-unowned-remote', 'laptop');
+    const homePane = await buildPane(makeThread({ id: 't-owned-home' }), [], 'pane-owned-home');
+    const unownedPane = await buildPane(makeThread({ id: 't-unowned-remote' }), [], 'pane-unowned-remote');
+    // Drop ownership after mount so neither threadId nor projectId is indexed
+    // when the remote backend gap arrives.
+    forgetThread('t-unowned-remote');
+    const refreshHome = vi.spyOn(homePane, 'refreshFromBackend').mockResolvedValue();
+    const refreshUnowned = vi.spyOn(unownedPane, 'refreshFromBackend').mockResolvedValue();
+
+    applyTransportGap(
+      { channel: 'thread:updated', seq: 20 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await vi.waitFor(() => expect(refreshUnowned).toHaveBeenCalledOnce());
+    expect(refreshHome).not.toHaveBeenCalled();
+
+    // Also verifies provider:todo_update targeted gap refreshes an unowned pane on laptop.
+    applyTransportGap(
+      { channel: 'provider:todo_update', seq: 21, threads: ['t-unowned-remote'] },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await vi.waitFor(() => expect(refreshUnowned).toHaveBeenCalledTimes(2));
+    expect(refreshHome).not.toHaveBeenCalled();
   });
 });

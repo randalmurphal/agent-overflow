@@ -501,11 +501,11 @@ WHERE saved.thread_id = owned.id AND saved.direction = 'incoming' AND saved.phas
 
 // checkRestoreForeignKeysTx verifies foreign-key integrity on all restored and
 // skipped tables before commit, refusing and rolling back if a snapshot would
-// break FK integrity. Preserved thread_requests and thread_request_receipts
-// references to threads are skipped because RestoreFrom intentionally keeps
-// those authoritative records across snapshots that predate the thread
-// (see TestRestoreIssuesFreshRevisionsForChangedWorkerFacts in
-// spawn_revisions_test.go and TestRestoreKeepsOwedOwnerOps in
+// break FK integrity. Preserved thread_requests, thread_request_receipts, and
+// remote_watches references to threads are skipped because RestoreFrom
+// intentionally keeps those authoritative local records across snapshots that
+// predate the thread (see TestRestoreIssuesFreshRevisionsForChangedWorkerFacts
+// in spawn_revisions_test.go and TestRestoreKeepsOwedOwnerOps in
 // thread_owner_ops_test.go).
 func checkRestoreForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
 	if err := compileForeignKeyCheck(ctx, tx); err != nil {
@@ -517,7 +517,7 @@ func checkRestoreForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	checked := map[string]bool{}
 	for _, probe := range probes {
-		if probe.parent == "threads" && (probe.table == "thread_requests" || probe.table == "thread_request_receipts") {
+		if probe.parent == "threads" && (probe.table == "thread_requests" || probe.table == "thread_request_receipts" || probe.table == "remote_watches") {
 			continue
 		}
 		if checked[probe.table] {

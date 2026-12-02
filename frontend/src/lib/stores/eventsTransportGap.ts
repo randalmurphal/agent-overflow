@@ -11,7 +11,8 @@ import { resyncHeldDiffReviewComments } from './diffReviewComments.svelte';
 import type { EventOrigin } from '../transport/handle';
 import { backendKeyForOrigin } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { threadBackend } from '../transport/entityIndex';
+import { projectBackend, threadBackend } from '../transport/entityIndex';
+import { threadClaimant } from '../transport/threadOwner';
 import type { TransportGap } from '../transport/wsClient';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { isKnownEventChannel } from '../generated/eventContracts';
@@ -150,14 +151,36 @@ function resyncThreadLiveActivity(origin?: EventOrigin): void {
   }));
 }
 
-/** Refresh open panes owned by `backend`, narrowed to `threads` when named. */
+function paneOwner(pane: ThreadPaneIngest): BackendKey | undefined {
+  if (!pane.threadId) return undefined;
+  return threadClaimant(pane.threadId) ?? (pane.thread?.projectId ? projectBackend(pane.thread.projectId) : undefined);
+}
+
+/**
+ * Refresh open panes owned by `backend`, narrowed to `threads` when named.
+ * Panes whose owner is not yet indexed (`undefined`) refresh defensively so
+ * remote `--connect` or pre-catalog panes are not skipped across a gap.
+ */
 function refreshBackendPanes(backend: BackendKey, threads?: readonly string[]): void {
   const filter = threads ? new Set(threads) : null;
   for (const pane of ingestPanes()) {
     if (!pane.threadId) continue;
     if (filter && !filter.has(pane.threadId)) continue;
-    if (threadMachine(pane.threadId, pane.thread?.projectId) !== backend) continue;
-    holdBackendRecovery(backend, pane.refreshFromBackend());
+    const owner = paneOwner(pane);
+    if (owner !== undefined && owner !== backend) continue;
+    let refresh: Promise<void>;
+    try {
+      refresh = pane.refreshFromBackend();
+    } catch (err: unknown) {
+      if (owner !== undefined) throw err;
+      console.warn(`events: refresh unowned pane ${pane.threadId} after transport gap: ${err}`);
+      continue;
+    }
+    holdBackendRecovery(backend, owner === undefined
+      ? refresh.catch((err: unknown) => {
+          console.warn(`events: refresh unowned pane ${pane.threadId} after transport gap: ${err}`);
+        })
+      : refresh);
   }
 }
 

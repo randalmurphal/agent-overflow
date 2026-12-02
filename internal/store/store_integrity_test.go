@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"agent-overflow/internal/threadmode"
+
+	"github.com/google/uuid"
 )
 
 // TestPayloadReadsSeeConsistentSnapshotUnderConcurrentReplaceAndAppend pins C9:
@@ -744,5 +746,48 @@ func TestRollbackImportedThreadDrainsChunkBackedPostCutHistory(t *testing.T) {
 	}
 	if data, err := s.GetPayloadData("chunk-fork", "c-pay-0"); err != nil || string(data) != "chunk body c-item-0" {
 		t.Fatalf("fork pre-cut payload = %q err=%v, want %q", string(data), err, "chunk body c-item-0")
+	}
+}
+
+// TestRestorePreservesRemoteWatchesForPostSnapshotThread verifies RestoreFrom
+// succeeds when restoring a snapshot that predates a thread with a preserved
+// remote_watches row (since restoreSkipsTable intentionally retains local
+// remote_watches rows across history restores).
+func TestRestorePreservesRemoteWatchesForPostSnapshotThread(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	mustCreateThread(t, s, "pre-snap")
+
+	snap := filepath.Join(t.TempDir(), "snap.db")
+	if err := s.SnapshotTo(snap); err != nil {
+		t.Fatalf("SnapshotTo: %v", err)
+	}
+
+	postThreadID := uuid.NewString()
+	mustCreateThread(t, s, postThreadID)
+	compID := uuid.NewString()
+	reqID := uuid.NewString()
+	const fp = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if _, err := s.RegisterRemoteWatch(RemoteWatch{
+		ComputerID:  compID,
+		RequestID:   reqID,
+		ThreadID:    postThreadID,
+		Fingerprint: fp,
+		Label:       "build",
+		Command:     "make test",
+	}); err != nil {
+		t.Fatalf("RegisterRemoteWatch: %v", err)
+	}
+
+	if _, err := s.RestoreFrom(snap); err != nil {
+		t.Fatalf("RestoreFrom failed with post-snapshot remote_watches row: %v", err)
+	}
+
+	got, err := s.GetRemoteWatch(compID, reqID)
+	if err != nil {
+		t.Fatalf("GetRemoteWatch after restore: %v", err)
+	}
+	if got.ThreadID != postThreadID || got.Label != "build" {
+		t.Fatalf("preserved remote watch = %+v, want thread %s label build", got, postThreadID)
 	}
 }

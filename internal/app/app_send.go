@@ -983,7 +983,9 @@ func (a *App) sendMessageLocked(
 			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
 			return store.Item{}, fmt.Errorf("send message: %w", err)
 		}
-		reviewCtx, cancel := context.WithTimeout(context.Background(), codexReviewRPCTimeout)
+		sendCtx, endSend := a.beginThreadSend(threadID)
+		defer endSend()
+		reviewCtx, cancel := context.WithTimeout(sendCtx, codexReviewRPCTimeout)
 		defer cancel()
 		if _, startErr := sess.Codex.StartReviewForTurn(
 			reviewCtx,

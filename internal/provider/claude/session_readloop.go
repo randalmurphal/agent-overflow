@@ -39,6 +39,25 @@ func (s *Session) readLoop() {
 		// read loops cannot drift on the signal triage gates its synthesized
 		// turn-complete on. See provider.EmitTeardownStatus.
 		provider.EmitTeardownStatus(s.onEvent, s.threadID, s.proc, s.closing.Load())
+
+		// On unexpected exit, app_provider_events unregisters the session
+		// without calling Close. Remove the 0600 MCP config file once the
+		// process has exited so MCP credentials do not linger until next boot.
+		if !s.closing.Load() && s.mcpConfigPath != "" {
+			if s.proc == nil {
+				RemoveMCPConfigFile(s.mcpConfigPath)
+			} else {
+				select {
+				case <-s.proc.Done():
+					RemoveMCPConfigFile(s.mcpConfigPath)
+				default:
+					go func(proc *provider.Process, path string) {
+						<-proc.Done()
+						RemoveMCPConfigFile(path)
+					}(s.proc, s.mcpConfigPath)
+				}
+			}
+		}
 	}()
 
 	for {
