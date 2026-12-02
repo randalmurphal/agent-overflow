@@ -116,3 +116,58 @@ func TestOpenRegularInRootAbsoluteSymlinksAndEscapes(t *testing.T) {
 		t.Fatal("ReadRegularInRoot(loop-a) succeeded, want loop error")
 	}
 }
+
+// TestOpenRegularInRootPOSIXDotDotResolution verifies component-by-component
+// POSIX resolution: `alias/../notes` resolves `alias -> pkg/sub` BEFORE popping
+// `..` (reading `pkg/notes` rather than root `notes`), and `missing/../notes`
+// fails instead of collapsing away the non-existent directory.
+func TestOpenRegularInRootPOSIXDotDotResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink traversal test requires Unix semantics")
+	}
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "pkg", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "notes"), []byte("root-notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "pkg", "notes"), []byte("pkg-notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Both absolute and relative aliases pointing to pkg/sub.
+	if err := os.Symlink(filepath.Join(ws, "pkg", "sub"), filepath.Join(ws, "abs-alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("pkg", "sub"), filepath.Join(ws, "rel-alias")); err != nil {
+		t.Fatal(err)
+	}
+	// An absolute symlink whose target itself traverses `abs-alias/../notes`
+	// and one whose target traverses `missing/../notes`.
+	if err := os.Symlink(filepath.Join(ws, "abs-alias")+"/../notes", filepath.Join(ws, "jump-alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(ws, "missing")+"/../notes", filepath.Join(ws, "jump-missing")); err != nil {
+		t.Fatal(err)
+	}
+	// An absolute symlink whose target tries to escape via `..` after the root prefix.
+	if err := os.Symlink(ws+"/../outside", filepath.Join(ws, "jump-escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rel := range []string{"abs-alias/../notes", "rel-alias/../notes", "jump-alias"} {
+		data, err := ReadRegularInRoot(ws, rel, 1024)
+		if err != nil {
+			t.Fatalf("ReadRegularInRoot(%q) error = %v, want pkg-notes", rel, err)
+		}
+		if string(data) != "pkg-notes" {
+			t.Fatalf("ReadRegularInRoot(%q) = %q, want %q (must resolve alias before popping ..)", rel, string(data), "pkg-notes")
+		}
+	}
+
+	for _, bad := range []string{"missing/../notes", "jump-missing", "jump-escape", "notes/../notes"} {
+		if data, err := ReadRegularInRoot(ws, bad, 1024); err == nil {
+			t.Fatalf("ReadRegularInRoot(%q) = %q, want error", bad, string(data))
+		}
+	}
+}

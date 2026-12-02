@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -131,96 +132,114 @@ func rootPrefixesForDir(rootDir string) []string {
 	return prefixes
 }
 
-// openContainedAbsoluteSymlink resolves rel inside the already-open *os.Root
-// when an intermediate or leaf component is an absolute symlink pointing back
-// inside root. Every Lstat, Readlink, and the final OpenFile run on the pinned
-// root handle; no host pathname is opened or stat'd.
+// openContainedAbsoluteSymlink resolves rel component-by-component inside the
+// already-open *os.Root in POSIX order: every intermediate symlink is resolved
+// BEFORE any following `..` is popped, non-existent or non-directory
+// intermediate components fail immediately (never collapsed away by
+// filepath.Clean), and every Lstat, Readlink, and the final OpenFile run on
+// the single pinned *os.Root handle.
 func openContainedAbsoluteSymlink(root *os.Root, rootPrefixes []string, nativeRel string) (*os.File, error) {
-	cur, ok := cleanContainedRel(nativeRel)
-	if !ok {
+	if nativeRel == "" || filepath.IsAbs(nativeRel) {
 		return nil, os.ErrInvalid
 	}
-	for hops := 0; hops < maxSymlinkHops; hops++ {
-		if file, err := root.OpenFile(cur, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-			return file, nil
+	if strings.HasSuffix(nativeRel, string(os.PathSeparator)) {
+		return nil, ErrNotRegularFile
+	}
+	pending := splitRawPath(nativeRel)
+	var resolved []string
+	hops := 0
+
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		if comp == "" || comp == "." {
+			continue
 		}
-		next, followed, err := resolveFirstSymlinkInRoot(root, rootPrefixes, cur)
+		if comp == ".." {
+			if len(resolved) == 0 {
+				return nil, os.ErrPermission
+			}
+			// Every component in `resolved` has already been verified as a real
+			// non-symlink directory inside `root`, so popping one element is
+			// exact POSIX `..` traversal.
+			resolved = resolved[:len(resolved)-1]
+			continue
+		}
+
+		candidate := filepath.Join(append(slices.Clone(resolved), comp)...)
+		info, err := root.Lstat(candidate)
 		if err != nil {
 			return nil, err
 		}
-		if !followed {
-			return nil, os.ErrPermission
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxSymlinkHops {
+				return nil, errors.New("too many levels of symbolic links")
+			}
+			target, err := root.Readlink(candidate)
+			if err != nil {
+				return nil, err
+			}
+			if target == "" {
+				return nil, os.ErrInvalid
+			}
+			targetTrailingSep := strings.HasSuffix(target, string(os.PathSeparator))
+			if filepath.IsAbs(target) {
+				rebased, ok := stripRawRootPrefix(rootPrefixes, target)
+				if !ok {
+					return nil, os.ErrPermission
+				}
+				resolved = nil
+				pending = append(splitRawPath(rebased), pending...)
+			} else {
+				pending = append(splitRawPath(target), pending...)
+			}
+			if targetTrailingSep && len(pending) == 0 {
+				return nil, ErrNotRegularFile
+			}
+			continue
 		}
-		cur = next
+
+		if len(pending) > 0 && !info.IsDir() {
+			return nil, errors.New("not a directory")
+		}
+		resolved = append(resolved, comp)
 	}
-	return nil, errors.New("too many levels of symbolic links")
+
+	finalRel := "."
+	if len(resolved) > 0 {
+		finalRel = filepath.Join(resolved...)
+	}
+	return root.OpenFile(finalRel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }
 
-func resolveFirstSymlinkInRoot(root *os.Root, rootPrefixes []string, cur string) (string, bool, error) {
-	if cur == "." {
-		return "", false, nil
+func splitRawPath(p string) []string {
+	if p == "" {
+		return nil
 	}
+	raw := strings.Split(p, string(os.PathSeparator))
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// stripRawRootPrefix strips a matching rootDir prefix from absTarget WITHOUT
+// calling filepath.Clean on the remainder, preserving raw intermediate
+// components (`alias/../notes`, `missing/../notes`, `../outside`) so the
+// component walker resolves symlinks and `..` in POSIX order.
+func stripRawRootPrefix(prefixes []string, absTarget string) (string, bool) {
 	sep := string(os.PathSeparator)
-	parts := strings.Split(cur, sep)
-	for i := range parts {
-		prefix := filepath.Join(parts[:i+1]...)
-		info, err := root.Lstat(prefix)
-		if err != nil {
-			return "", false, err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		target, err := root.Readlink(prefix)
-		if err != nil {
-			return "", false, err
-		}
-		rest := parts[i+1:]
-		var combined string
-		if filepath.IsAbs(target) {
-			rebased, ok := stripAnyRootPrefix(rootPrefixes, target)
-			if !ok {
-				return "", false, os.ErrPermission
-			}
-			combined = filepath.Join(append([]string{rebased}, rest...)...)
-		} else {
-			parent := ""
-			if i > 0 {
-				parent = filepath.Join(parts[:i]...)
-			}
-			combined = filepath.Join(append([]string{parent, target}, rest...)...)
-		}
-		next, ok := cleanContainedRel(combined)
-		if !ok {
-			return "", false, os.ErrPermission
-		}
-		return next, true, nil
-	}
-	return "", false, nil
-}
-
-func cleanContainedRel(rel string) (string, bool) {
-	if rel == "" || filepath.IsAbs(rel) {
-		return "", false
-	}
-	clean := filepath.Clean(rel)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || filepath.IsAbs(clean) {
-		return "", false
-	}
-	return clean, true
-}
-
-func stripAnyRootPrefix(prefixes []string, absTarget string) (string, bool) {
-	cleanTarget := filepath.Clean(absTarget)
 	for _, prefix := range prefixes {
-		rel, err := filepath.Rel(prefix, cleanTarget)
-		if err != nil {
-			continue
+		if absTarget == prefix {
+			return "", true
 		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-			continue
+		if strings.HasPrefix(absTarget, prefix+sep) {
+			return absTarget[len(prefix)+len(sep):], true
 		}
-		return rel, true
 	}
 	return "", false
 }
