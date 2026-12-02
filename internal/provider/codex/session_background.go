@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -102,14 +103,14 @@ type backgroundTerminalTerminateResponse struct {
 // TerminateBackgroundTerminal kills ONE running background PTY by its
 // app-server process id and reports whether a process was actually
 // terminated. `false, nil` means the RPC succeeded but matched nothing —
-// the shell had already exited, or the id belongs to another thread.
-// That is a state answer, not a failure; callers refresh their list
-// rather than surfacing an error.
+// the thread holds no such process, or Codex could not confirm the kill
+// (`terminate_process` in codex-rs unified_exec/process_manager.rs). It does
+// not say the command ended.
 //
 // agentThreadID names the thread whose process table holds the PTY: an
 // agent thread this session owns, or "" for the root's
-// (backgroundTerminalThread). An agent thread Codex no longer holds runs
-// nothing, so its refusal is the same `false, nil`.
+// (backgroundTerminalThread). An agent thread Codex no longer holds is
+// ErrAgentThreadClosed: unlike `false`, it says the thread's commands ended.
 //
 // Wire contract (`thread/backgroundTerminals/terminate`, params
 // `{threadId, processId}` → `{terminated: bool}`) is upstream-typed at
@@ -149,7 +150,7 @@ func (s *Session) TerminateBackgroundTerminal(ctx context.Context, agentThreadID
 		"processId": processID,
 	})
 	if agentThreadID != "" && isThreadNotLoaded(err) {
-		return false, nil
+		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate %s: %w", processID, ErrAgentThreadClosed)
 	}
 	if err != nil {
 		return false, fmt.Errorf("codex: thread/backgroundTerminals/terminate %s: %w", processID, err)
@@ -217,6 +218,10 @@ func (s *Session) CleanBackgroundTerminals(ctx context.Context, agentThreadID st
 	}
 	return nil
 }
+
+// ErrAgentThreadClosed reports a request that named an agent thread Codex no
+// longer holds. A thread's shutdown terminates every process it ran.
+var ErrAgentThreadClosed = errors.New("codex closed the agent's thread")
 
 // requireOwnedAgentThread refuses a background-terminal request that names
 // a thread this session did not spawn. The empty id names the root.

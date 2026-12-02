@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -15,8 +16,9 @@ import (
 //
 //   - A top-level command is, from its start.
 //   - An agent's command is once the agent yielded it to the background or
-//     no longer runs. Until then it is the running agent's own work, which
-//     the agent's row and count stand for.
+//     the execution that started it ended. Until then it is the running
+//     agent's own work, which the agent's row and count stand for. A later
+//     execution of the same agent does not take it back.
 //   - A command whose agent thread closed is not (endCodexAgentCommands).
 //   - A parented command the provider named no thread for is a code
 //     review's. It runs inside the review's turn, which is in flight for
@@ -32,16 +34,39 @@ func codexCommandLiveLocked(state *codexBackgroundState, tracker *unifiedExecTra
 	case tracker.agentThreadID == "":
 		return false
 	}
-	return tracker.backgrounded || !codexRuntimeActive(state.agents[tracker.parentID])
+	return tracker.backgrounded || !codexAgentRunsExecution(state.agents[tracker.parentID], tracker.executionTurnID)
+}
+
+// codexAgentRunsExecution reports whether agent's live runtime is running
+// the execution executionTurnID. An execution either side does not name is
+// taken as the running one.
+func codexAgentRunsExecution(agent store.Item, executionTurnID string) bool {
+	var meta struct {
+		Active  bool             `json:"live_background_active"`
+		Runtime codexRuntimeMeta `json:"codex_runtime"`
+	}
+	if json.Unmarshal([]byte(agent.Meta), &meta) != nil || !meta.Active {
+		return false
+	}
+	return executionTurnID == "" || meta.Runtime.TurnID == "" || meta.Runtime.TurnID == executionTurnID
+}
+
+// codexCommandStoppableLocked reports whether a Stop can name tracker: a
+// live command nothing holds in a foreground. A pending top-level command
+// belongs to the root's running turn, which is what stops it.
+func codexCommandStoppableLocked(state *codexBackgroundState, tracker *unifiedExecTracker) bool {
+	return codexCommandLiveLocked(state, tracker) && (tracker.backgrounded || tracker.parentID != "")
 }
 
 // ListLiveCodexBackgroundTasks returns transient Codex unified exec tray
 // rows (codexCommandLiveLocked). A pending top-level command is included
 // with IsBackground=false; a yielded PTY is included with IsBackground=true,
-// and so is every listed command of an agent: its agent yielded it or no
-// longer runs, so nothing holds it in a foreground and a Stop can name it.
+// and so is every listed command of an agent (codexCommandStoppableLocked).
 // An agent's command carries its spawn as ParentID, so the tray nests it
-// under the agent's row while that row is listed. Completed commands leave
+// under the agent's row while that row is listed. Its row carries no
+// process id: the id names it only in its agent's thread, and a client
+// that sent it to the root's terminate could stop a root command. Its Stop
+// names the launch (LiveCodexCommandStopTarget). Completed commands leave
 // the live tray when typed item/completed removes the transient tracker.
 func (r *Router) ListLiveCodexBackgroundTasks(threadID string, _ int64, _ int64) []store.Item {
 	r.mu.Lock()
@@ -53,7 +78,12 @@ func (r *Router) ListLiveCodexBackgroundTasks(threadID string, _ int64, _ int64)
 	trackers := make([]unifiedExecTracker, 0, len(state.unifiedExec))
 	for _, tracker := range state.unifiedExec {
 		if codexCommandLiveLocked(state, tracker) {
-			trackers = append(trackers, *tracker)
+			listed := *tracker
+			listed.backgrounded = codexCommandStoppableLocked(state, tracker)
+			if listed.parentID != "" {
+				listed.processID = ""
+			}
+			trackers = append(trackers, listed)
 		}
 	}
 	r.mu.Unlock()
@@ -77,7 +107,7 @@ func (r *Router) ListLiveCodexBackgroundTasks(threadID string, _ int64, _ int64)
 			Status:       statusRunning,
 			Summary:      tracker.summary,
 			ParentID:     tracker.parentID,
-			IsBackground: tracker.backgrounded || tracker.parentID != "",
+			IsBackground: tracker.backgrounded,
 			ToolName:     "command_execution",
 			Meta:         codexLiveUnifiedExecMeta(tracker.command, tracker.processID),
 			CreatedAt:    tracker.createdAt,
@@ -97,7 +127,7 @@ type CodexCommandStopTarget struct {
 }
 
 // LiveCodexCommandStopTarget resolves launchID to its stop target. ok is
-// false when launchID is not a live command of threadID.
+// false when launchID is not a command of threadID a Stop can name.
 func (r *Router) LiveCodexCommandStopTarget(threadID, launchID string) (target CodexCommandStopTarget, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -106,17 +136,18 @@ func (r *Router) LiveCodexCommandStopTarget(threadID, launchID string) (target C
 		return CodexCommandStopTarget{}, false
 	}
 	tracker := state.unifiedExec[launchID]
-	if !codexCommandLiveLocked(state, tracker) {
+	if !codexCommandStoppableLocked(state, tracker) {
 		return CodexCommandStopTarget{}, false
 	}
 	return CodexCommandStopTarget{AgentThreadID: tracker.agentThreadID, ProcessID: strings.TrimSpace(tracker.processID)}, true
 }
 
-// CodexAgentThreadsRunningCommands returns the agent threads of threadID
-// that run a command Codex has not reported complete, sorted. A clean of
-// the thread's background terminals has to name each: the root's clean
-// reaches only the root's processes.
-func (r *Router) CodexAgentThreadsRunningCommands(threadID string) []string {
+// CodexAgentThreadsWithCommands returns the agent threads of threadID that
+// started a command Codex has not reported complete, sorted. A clean of the
+// thread's background terminals has to name each: the root's clean reaches
+// only the root's processes. A thread whose commands ended on a close is
+// included, because a close_agent item does not say the close happened.
+func (r *Router) CodexAgentThreadsWithCommands(threadID string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	state := r.codexBackgroundIfPresent(threadID)
@@ -125,8 +156,7 @@ func (r *Router) CodexAgentThreadsRunningCommands(threadID string) []string {
 	}
 	var agentThreadIDs []string
 	for _, tracker := range state.unifiedExec {
-		if tracker == nil || tracker.ended || tracker.agentThreadID == "" ||
-			slices.Contains(agentThreadIDs, tracker.agentThreadID) {
+		if tracker == nil || tracker.agentThreadID == "" || slices.Contains(agentThreadIDs, tracker.agentThreadID) {
 			continue
 		}
 		agentThreadIDs = append(agentThreadIDs, tracker.agentThreadID)

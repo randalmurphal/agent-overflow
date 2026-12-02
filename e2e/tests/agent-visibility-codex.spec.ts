@@ -607,29 +607,23 @@ test('a Codex child’s command from an earlier execution is in neither card whe
     .toEqual(['child-b1', CHILD_BG_CMD, 'child-b2']);
 });
 
-// The mock keeps each terminal under the Codex thread that started it, as
-// Codex does, so a terminate sent to the root thread answers false and the
-// row stays. Only a stop that names the child's thread ends this command.
-test('a Codex child\u2019s background command left running is listed, counted, and stopped on the child\u2019s thread', async ({
+// The child starts the command, never polls it, and finishes. The mock keeps
+// each terminal under the Codex thread that started it, as Codex does, so a
+// terminate sent to the root thread answers false and the row stays. Only a
+// stop that names the child's thread ends this command.
+test('a command a Codex child left running is listed, counted, and stopped on the child\u2019s thread', async ({
   harness,
   page,
 }) => {
-  // The typed empty poll that makes the command a background task.
-  const childPoll = rpc('item/commandExecution/terminalInteraction', {
-    threadId: CHILD_THREAD, turnId: 'child-turn', itemId: CHILD_BG_CMD, processId: '77', stdin: '',
-  });
   await harness.rpc('HarnessSetScenario', {
     scenario: {
       version: 1,
       name: 'codex-child-bg-command-stop',
       provider: 'codex',
-      turns: [{ steps: [
-        { emit: { lines: [...spawnTurnLines, childPoll], delayBetweenMs: 5 } },
-        { waitSignal: { name: 'child-done' } },
-        { emit: { lines: [
-          rpc('turn/completed', { threadId: CHILD_THREAD, turn: { id: 'child-turn', status: 'completed' } }),
-        ], delayBetweenMs: 5 } },
-      ] }],
+      turns: [{ steps: [{ emit: { lines: [
+        ...spawnTurnLines,
+        rpc('turn/completed', { threadId: CHILD_THREAD, turn: { id: 'child-turn', status: 'completed' } }),
+      ], delayBetweenMs: 5 } }] }],
       afterTurns: 'silent',
     },
   });
@@ -637,12 +631,10 @@ test('a Codex child\u2019s background command left running is listed, counted, a
   const threadId = await seedAgentThread(harness, 'codex-child-cmd-stop', title, 'codex');
   await harness.open(page);
   await page.getByText(title).click();
-  const mockId = await startMock(harness, threadId);
+  await startMock(harness, threadId);
   const firstTurnDone = harness.waitForEvent('provider:turn_completed');
   await harness.send(threadId, 'build it in the background');
   await firstTurnDone;
-  await waitForGate(harness, 'child-done');
-  await advance(harness, mockId, 'child-done');
 
   // The root's turn and the child's are over; the command alone is the
   // work ending the session would lose.

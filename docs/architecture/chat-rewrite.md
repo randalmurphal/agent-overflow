@@ -643,8 +643,9 @@ Stop controls split by scope:
   upstream).
 - **Claude background task**: `stop_task` control_request keyed by
   `task_id`.
-- **Codex background tray**: `thread/backgroundTerminals/clean`
-  (thread-wide only; no per-row terminal/subagent stop upstream).
+- **Codex background tray**: `thread/backgroundTerminals/terminate` per
+  terminal and `turn/interrupt` per subagent, each on the Codex thread that
+  runs it ([codex-wire.md](../references/codex-wire.md#one-process-table-per-thread)).
 
 **Cascade behavior: what survives a user interrupt** (verified
 against codex-source and claude-code-source-code; tables below
@@ -1648,9 +1649,9 @@ time.
   below AO's provider floor); an agent's PTY stops by its launch id, and
   Stop-all terminates each named PTY, both through `StopBackgroundTasks`,
   which resolves the Codex thread that runs it. The terminate response's
-  `terminated: false` means "matched nothing": no `item/completed` follows,
-  so the per-row binding surfaces it as an info toast and
-  `StopBackgroundTasks` ends the command's row.
+  `terminated: false` means the kill matched nothing or was not confirmed:
+  no `item/completed` follows, so the per-row binding surfaces it as an
+  info toast and `StopBackgroundTasks` reports the stop failed.
 - **Codex subagent rows**: per-row Stop interrupts the subagent's turn
   (`StopCodexSubagent`); Stop-all interrupts each named subagent.
 

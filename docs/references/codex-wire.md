@@ -1712,31 +1712,39 @@ AO reads the `item/completed` as the PTY's completion, which removes its
 live tray row (`observeCodexUnifiedExecComplete`). The mock writes the same
 frames from the terminals it announced (`cmd/ao-mockprovider/codex_terminals.go`).
 
-### One process table per thread (source-read 0.154.0 and 0.169.0)
+### One process table per thread
 
-Read in `codex-rs/core/src/unified_exec/process_manager.rs`,
-`core/src/session/handlers.rs` and
-`core/src/tools/handlers/multi_agents/close_agent.rs`. Not run against a
+Source-read at 0.154.0, 0.169.0 and 0.173.0, in
+`codex-rs/core/src/unified_exec/process_manager.rs`,
+`core/src/session/handlers.rs`, `core/src/agent/control/` and
+`app-server/src/request_processors/thread_processor.rs`. Not run against a
 live Codex.
 
 - Each session, an agent's thread included, has its own
   `UnifiedExecProcessManager`. `allocate_process_id` draws from
   `1_000..100_000` and checks only that manager's ids, so two threads of one
-  root can hold different processes under one `processId`.
+  root can hold different processes under one `processId`. A command has its
+  id from its start, before any poll.
 - The three requests act on the table of the `threadId` they name. An
-  agent's command is reached only through the agent's thread id: the root's
-  `terminate` answers `false` for it and the root's `clean` leaves it running.
-- A thread's shutdown (`shutdown_session_runtime`: an unload, a V1
-  `close_agent`, the app-server's exit) calls `terminate_all_processes`. No
-  `item/completed` for those commands is promised to a client afterwards, and
-  AO stops routing a closed child's frames.
+  agent's command is reached only through the agent's thread id. The root's
+  `clean` leaves it running, and the root's `terminate` with its id answers
+  `false`, or stops a root process that drew the same id.
+- `terminate` answers `false` when the thread holds no such process and
+  also when the kill could not be confirmed (`terminate_process`). `false`
+  does not say the command ended.
+- A poll's `itemId` on `item/commandExecution/terminalInteraction` is the
+  polled command's own item id (the process entry's call id).
+- A thread's shutdown (`shutdown_session_runtime`) calls
+  `terminate_all_processes` and promises no `item/completed` for those
+  commands. Its `ShutdownComplete` reports the thread `notLoaded` to a client
+  subscribed to it. A thread shuts down on an unload, on a V1 `close_agent`,
+  on the app-server's exit, and when Codex evicts an idle V2 agent to make
+  room (`agent/control/residency.rs`), which does not check for a running
+  command first.
 - A V1 `close_agent` also shuts down the receiver's live descendants
-  (`shutdown_agent_tree`). The item names only the receiver, and the
-  app-server drops the status watch only for the threads the item names, so
-  no `notLoaded` is promised for a descendant.
-- A V1 `close_agent` item completes with the receiver's previous status
-  whether `close_agent` returned an error or not. AO cannot tell a close
-  that failed from one that happened, and treats the item as a close.
+  (`shutdown_agent_tree`); the item names only the receiver. The item
+  completes with the receiver's previous status whether the close happened,
+  failed, or shut down only part of the tree.
 - A request that names a thread the app-server no longer holds is refused
   with `-32600` `thread not found: <id>` (`load_thread`).
 
@@ -1744,15 +1752,27 @@ AO records the agent thread on the command's tracker from the frame that
 started it (`ProviderEvent.ScopeThreadID`). A Stop and a clean of an agent's
 command name that thread (`Session.TerminateBackgroundTerminal`,
 `Session.CleanBackgroundTerminals`), and the session refuses a thread it did
-not spawn. An agent's command stops being live work when its thread reports
-`notLoaded` or a `close_agent` item names it (`endCodexAgentCommands`); a
-completion Codex still writes for it saves its row. A close AO saw no
-signal for, a descendant's included, is learned from Codex's answer when
-the command is next acted on: a clean of a thread Codex refuses as not
-found has nothing left to clean, and a terminate that matched no process,
-or named such a thread, ends the command (`EndCodexCommand`). Until then
-the command stays counted. The live-work rule is `codexCommandLiveLocked`
-in `internal/triage/codex_background_live.go`.
+not spawn. An agent's tray row carries no `process_id`, so a client cannot
+send it to the root's terminate; its Stop names the launch. A poll yields
+the command its `itemId` names.
+
+An agent's command stops being live work when its thread reports
+`notLoaded`, when a `close_agent` item names its thread, or when Codex
+refuses a Stop of it with `thread not found` (`endCodexAgentCommands`). A
+completion Codex still writes for it saves its row. `false` from a terminate
+ends nothing: the Stop fails and the row stays. A clean of a thread Codex
+refuses as not found has nothing left to clean. The live-work rule is
+`codexCommandLiveLocked` in `internal/triage/codex_background_live.go`.
+
+Two cases the wire cannot settle:
+
+- A `close_agent` item does not say the close happened. AO treats it as a
+  close, so after a failed close the agent's commands leave the tray and the
+  count while they run. A revert's and a delete's clean still name that
+  thread (`CodexAgentThreadsWithCommands`).
+- A descendant shut down by its ancestor's close is known only by its own
+  `notLoaded`. If that frame does not arrive, its command stays counted
+  until a Stop or a clean learns the thread is gone.
 
 ---
 

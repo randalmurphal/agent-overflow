@@ -71,7 +71,7 @@ func (a *App) cleanCodexBackgroundTerminals(threadID string) error {
 	codex := a.codexAppService()
 	errs := []error{codex.CleanBackgroundTerminals(threadID, "")}
 	if a.triage != nil {
-		for _, agentThreadID := range a.triage.CodexAgentThreadsRunningCommands(threadID) {
+		for _, agentThreadID := range a.triage.CodexAgentThreadsWithCommands(threadID) {
 			errs = append(errs, codex.CleanBackgroundTerminals(threadID, agentThreadID))
 		}
 	}

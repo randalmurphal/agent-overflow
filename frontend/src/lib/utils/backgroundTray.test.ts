@@ -218,6 +218,23 @@ describe('trayRowStopTarget', () => {
     ).toBe('tsk-7');
   });
 
+  it('resolves an agent’s Codex PTY to its launch, which carries no process id', () => {
+    expect(
+      trayRowStopTarget(
+        makeTrayTask({
+          launch: makeItem({
+            id: 'L',
+            parentId: 'spawn-1',
+            isBackground: true,
+            toolName: 'command_execution',
+            meta: JSON.stringify({ source: 'unifiedExecStartup' }),
+          }),
+        }),
+        'codex-background-terminals',
+      ),
+    ).toBe('L');
+  });
+
   it('resolves the Codex PTY process_id for a codex thread', () => {
     expect(
       trayRowStopTarget(

@@ -335,7 +335,7 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 
 	// A fake Codex session records the terminates and cleans Stop-all
 	// sends.
-	terminates, cleans := agentTerminalSession(t, app, thread.ID, true, nil)
+	terminates, cleans := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: true})
 
 	results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-stop-1", "cmd-stop-2"})
 	if err != nil {

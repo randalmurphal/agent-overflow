@@ -439,18 +439,18 @@ func TestSession_CleanBackgroundTerminals_AgentThreadCodexClosedIsClean(t *testi
 	}
 }
 
-// TestSession_TerminateBackgroundTerminal_AgentThreadCodexClosedMatchesNothing:
-// a closed thread runs no process, so Codex's refusal to find the agent's
-// thread is the wire's "matched nothing". For the root thread it stays an
-// error.
-func TestSession_TerminateBackgroundTerminal_AgentThreadCodexClosedMatchesNothing(t *testing.T) {
+// TestSession_TerminateBackgroundTerminal_NamesAnAgentThreadCodexClosed:
+// Codex's refusal to find an agent's thread says the thread was shut down,
+// which the caller must tell apart from a kill that matched nothing. The
+// same refusal for the root thread is an ordinary error.
+func TestSession_TerminateBackgroundTerminal_NamesAnAgentThreadCodexClosed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, agentThreadID string
-		wantErr             bool
+		wantClosed          bool
 	}{
-		{name: "agent thread not found", agentThreadID: "codex-thread-agent"},
-		{name: "root thread not found", wantErr: true},
+		{name: "agent thread not found", agentThreadID: "codex-thread-agent", wantClosed: true},
+		{name: "root thread not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -459,19 +459,18 @@ func TestSession_TerminateBackgroundTerminal_AgentThreadCodexClosedMatchesNothin
 			s.collab.childParentByThread = map[string]string{"codex-thread-agent": "spawn-1"}
 			s.mu.Unlock()
 
-			type answer struct {
-				terminated bool
-				err        error
-			}
-			done := make(chan answer, 1)
+			done := make(chan error, 1)
 			go func() {
 				terminated, err := s.TerminateBackgroundTerminal(context.Background(), tc.agentThreadID, "42")
-				done <- answer{terminated, err}
+				if terminated {
+					err = errors.New("terminated = true for a refused request")
+				}
+				done <- err
 			}()
 			fx.feed([]byte(fmt.Sprintf(
 				`{"jsonrpc":"2.0","id":%d,"error":{"code":-32600,"message":"thread not found: codex-thread-x"}}`, fx.claimRequest())))
-			if got := <-done; got.terminated || (got.err != nil) != tc.wantErr {
-				t.Fatalf("TerminateBackgroundTerminal = %v, %v; want false and an error: %v", got.terminated, got.err, tc.wantErr)
+			if err := <-done; err == nil || errors.Is(err, ErrAgentThreadClosed) != tc.wantClosed {
+				t.Fatalf("TerminateBackgroundTerminal error = %v, want ErrAgentThreadClosed: %v", err, tc.wantClosed)
 			}
 		})
 	}

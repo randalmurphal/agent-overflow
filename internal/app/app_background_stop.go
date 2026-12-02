@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -83,7 +84,7 @@ func (a *App) StopBackgroundTasks(threadID string, launchIDs []string) ([]Backgr
 			return nil, err
 		}
 	case string(provider.Codex):
-		results = a.stopCodexBackgroundTasks(threadID, rows, named)
+		results = a.stopCodexBackgroundTasks(threadID, named)
 	case string(provider.Agy):
 		liveByID := make(map[string]bool, len(rows))
 		settled := make(map[string]bool, len(rows))
@@ -254,48 +255,25 @@ func stoppedOwner(row store.Item, byID map[string]store.Item, stoppedRoots map[s
 
 // stopCodexBackgroundTasks interrupts each named live Codex subagent and
 // terminates each named live background terminal. An interrupt ends no
-// terminal, so an agent's terminal is stopped only when it is named.
-func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named []string) []BackgroundTaskStop {
-	now := time.Now().UnixMilli()
-	rows = append(rows, a.triage.ListLiveCodexBackgroundTasks(threadID, now, now-store.BackgroundTaskRetentionMillis)...)
-	settled := make(map[string]bool)
-	for _, row := range rows {
-		if row.CompletionOf != "" {
-			settled[row.CompletionOf] = true
-		}
-	}
-	terminals := make(map[string]bool)
-	for _, row := range rows {
-		if row.CompletionOf == "" && row.Kind == "tool_call" && row.IsBackground && row.Status == "running" && !settled[row.ID] {
-			terminals[row.ID] = true
-		}
-	}
+// terminal, so an agent's terminal is stopped only when it is named. A
+// launch that is neither had already ended.
+func (a *App) stopCodexBackgroundTasks(threadID string, named []string) []BackgroundTaskStop {
 	agents := make(map[string]bool)
 	for _, agent := range a.triage.ListLiveCodexAgentTasks(threadID) {
 		agents[agent.ID] = true
-		delete(terminals, agent.ID)
 	}
-
 	results := make([]BackgroundTaskStop, len(named))
-	var stops []int
-	for i, id := range named {
-		results[i] = BackgroundTaskStop{LaunchItemID: id, Outcome: BackgroundStopEnded}
-		if agents[id] || terminals[id] {
-			stops = append(stops, i)
-		}
-	}
-	codex := a.codexAppService()
-	runBounded(len(stops), backgroundStopsInFlight, func(j int) {
-		i := stops[j]
+	runBounded(len(named), backgroundStopsInFlight, func(i int) {
 		var (
 			stopped bool
 			err     error
 		)
 		if agents[named[i]] {
-			stopped, err = codex.StopSubagent(threadID, named[i])
+			stopped, err = a.codexAppService().StopSubagent(threadID, named[i])
 		} else {
 			stopped, err = a.terminateCodexBackgroundCommand(threadID, named[i])
 		}
+		results[i] = BackgroundTaskStop{LaunchItemID: named[i], Outcome: BackgroundStopEnded}
 		switch {
 		case err != nil:
 			results[i] = BackgroundTaskStop{LaunchItemID: named[i], Outcome: BackgroundStopFailed, Error: err.Error()}
@@ -306,12 +284,10 @@ func (a *App) stopCodexBackgroundTasks(threadID string, rows []store.Item, named
 	return results
 }
 
-// terminateCodexBackgroundCommand terminates one live Codex command by its
-// process id, in the Codex thread that runs it: the root's, or its agent's
-// (triage.CodexCommandStopTarget). False with no error means the command
-// had already ended. A terminate Codex answers false found no such process
-// in that thread: Codex sends no completion for it, so the answer ends the
-// command here and its row leaves the tray.
+// terminateCodexBackgroundCommand terminates one Codex command a Stop can
+// name, by its process id in the Codex thread that runs it: the root's, or
+// its agent's (triage.CodexCommandStopTarget). False with no error means the
+// command had already ended.
 func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, error) {
 	target, live := a.triage.LiveCodexCommandStopTarget(threadID, launchID)
 	if !live {
@@ -321,8 +297,15 @@ func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, 
 		return false, errors.New("the command has no process id to stop it by")
 	}
 	terminated, err := a.codexAppService().TerminateBackgroundTerminal(threadID, target.AgentThreadID, target.ProcessID)
-	if err == nil && !terminated {
-		a.triage.EndCodexCommand(threadID, launchID)
+	switch {
+	case errors.Is(err, codex.ErrAgentThreadClosed):
+		// The thread's shutdown ended the command, with no signal here.
+		a.triage.EndCodexAgentCommands(threadID, target.AgentThreadID)
+		return false, nil
+	case err == nil && !terminated:
+		// Codex found no such process or could not confirm the kill. Its
+		// answer does not say which, so the command stays listed.
+		return false, errors.New("the command was not stopped by Codex")
 	}
 	return terminated, err
 }

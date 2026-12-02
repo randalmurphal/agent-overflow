@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/store"
 )
 
 // A command a Codex agent left running is work its session's end would
@@ -37,7 +39,8 @@ func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThrea
 	}}
 	if polled {
 		events = append(events, provider.ProviderEvent{
-			Kind: provider.EventTerminalInteraction, Meta: json.RawMessage(`{"process_id":"` + processID + `","stdin":""}`),
+			Kind: provider.EventTerminalInteraction, ItemID: itemID,
+			Meta: json.RawMessage(`{"process_id":"` + processID + `","stdin":""}`),
 		})
 	}
 	for _, evt := range events {
@@ -53,16 +56,23 @@ func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThrea
 // terminate the process id.
 type terminalCall struct{ AgentThreadID, ProcessID string }
 
+// terminalAnswers is what a fake Codex session answers: every terminate
+// with terminated and terminateErr, and a clean of a thread with that
+// thread's cleanErr.
+type terminalAnswers struct {
+	terminated   bool
+	terminateErr error
+	cleanErr     map[string]error
+}
+
 // agentTerminalSession installs a Codex session on threadID that owns the
-// agent thread child-1 and records every terminate and clean. terminated is
-// each terminate's answer, and cleanErr the error of a clean of the thread
-// it names.
-func agentTerminalSession(t *testing.T, app *App, threadID string, terminated bool, cleanErr map[string]error) (terminates, cleans func() []terminalCall) {
+// agent threads child-1 and child-2 and records every terminate and clean.
+func agentTerminalSession(t *testing.T, app *App, threadID string, answers terminalAnswers) (terminates, cleans func() []terminalCall) {
 	t.Helper()
 	var mu sync.Mutex
 	var terminateCalls, cleanCalls []terminalCall
 	fake := codex.NewAgentBackgroundTerminalsTestSession(
-		map[string]string{"child-1": "spawn-1"},
+		map[string]string{"child-1": "spawn-1", "child-2": "spawn-2"},
 		func(ctx context.Context, agentThreadID, processID string) (bool, error) {
 			if _, ok := ctx.Deadline(); !ok {
 				t.Error("terminate has no deadline")
@@ -70,13 +80,13 @@ func agentTerminalSession(t *testing.T, app *App, threadID string, terminated bo
 			mu.Lock()
 			defer mu.Unlock()
 			terminateCalls = append(terminateCalls, terminalCall{agentThreadID, processID})
-			return terminated, nil
+			return answers.terminated, answers.terminateErr
 		},
 		func(_ context.Context, agentThreadID string) error {
 			mu.Lock()
 			defer mu.Unlock()
 			cleanCalls = append(cleanCalls, terminalCall{AgentThreadID: agentThreadID})
-			return cleanErr[agentThreadID]
+			return answers.cleanErr[agentThreadID]
 		},
 	)
 	app.sessionManager().put(threadID, session{Provider: string(provider.Codex), Codex: fake})
@@ -94,6 +104,41 @@ func agentTerminalSession(t *testing.T, app *App, threadID string, terminated bo
 		}
 	}
 	return sorted(&terminateCalls), sorted(&cleanCalls)
+}
+
+// codexThreadWithAgentCommands returns a Codex thread whose agent child-1
+// runs cmd-agent (polled) and cmd-unpolled, and whose root runs cmd-root.
+func codexThreadWithAgentCommands(t *testing.T) (*App, store.Thread) {
+	t.Helper()
+	app, _ := setupE2EApp(t)
+	thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5", "chat")
+	if err != nil {
+		t.Fatalf("create Codex thread: %v", err)
+	}
+	seedCodexUnifiedExecTracker(t, app, thread.ID, "cmd-root", "1000", "pnpm run dev")
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind: provider.EventTerminalInteraction, ThreadID: thread.ID, ItemID: "cmd-root",
+		Meta: json.RawMessage(`{"process_id":"1000","stdin":""}`), Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("poll the root's command: %v", err)
+	}
+	seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-agent", "2000", true)
+	seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-unpolled", "3000", false)
+	return app, thread
+}
+
+func liveCommandIDs(t *testing.T, app *App, threadID string) []string {
+	t.Helper()
+	live, err := app.ListLiveBackgroundTasks(threadID)
+	if err != nil {
+		t.Fatalf("ListLiveBackgroundTasks: %v", err)
+	}
+	ids := make([]string, 0, len(live))
+	for _, row := range live {
+		ids = append(ids, row.ID)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // The idle reaper keeps a session while a command its agent left running
@@ -138,124 +183,134 @@ func TestReapIdleSessionsSkipsACodexAgentCommandUntilItsThreadUnloads(t *testing
 }
 
 // Each Codex thread holds its own processes. A stop terminates the command
-// it names in the thread that runs it, whether or not the agent polled it.
+// it names in the thread that runs it, whether or not the agent polled it,
+// and cleans no thread.
 func TestStopBackgroundTasksTerminatesACodexCommandOnTheThreadThatRunsIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		named      []string
-		terminated bool
-		wantCalls  []terminalCall
-		want       []BackgroundTaskStop
-		// wantLive is the commands still live after the stop.
-		wantLive []string
+		name      string
+		named     []string
+		wantCalls []terminalCall
 	}{
-		{
-			name: "the agent's command alone", named: []string{"cmd-agent"}, terminated: true,
-			wantCalls: []terminalCall{{"child-1", "2000"}},
-			want:      []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopStopping}},
-			wantLive:  []string{"cmd-agent", "cmd-root", "cmd-unnamed", "cmd-unpolled"},
-		},
-		{
-			name: "the root's and the agent's", named: []string{"cmd-root", "cmd-agent"}, terminated: true,
-			wantCalls: []terminalCall{{"", "1000"}, {"child-1", "2000"}},
-			want: []BackgroundTaskStop{
-				{LaunchItemID: "cmd-root", Outcome: BackgroundStopStopping},
-				{LaunchItemID: "cmd-agent", Outcome: BackgroundStopStopping},
-			},
-			wantLive: []string{"cmd-agent", "cmd-root", "cmd-unnamed", "cmd-unpolled"},
-		},
-		{
-			name: "a command its agent never polled", named: []string{"cmd-unpolled"}, terminated: true,
-			wantCalls: []terminalCall{{"child-1", "3000"}},
-			want:      []BackgroundTaskStop{{LaunchItemID: "cmd-unpolled", Outcome: BackgroundStopStopping}},
-			wantLive:  []string{"cmd-agent", "cmd-root", "cmd-unnamed", "cmd-unpolled"},
-		},
-		{
-			// Codex found no such process and sends no completion for it,
-			// so the answer ends the command.
-			name: "a terminate Codex answers false", named: []string{"cmd-agent"}, terminated: false,
-			wantCalls: []terminalCall{{"child-1", "2000"}},
-			want:      []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopEnded}},
-			wantLive:  []string{"cmd-root", "cmd-unnamed", "cmd-unpolled"},
-		},
-		{
-			name: "a command the wire named no process for", named: []string{"cmd-unnamed"}, terminated: true,
-			want: []BackgroundTaskStop{
-				{LaunchItemID: "cmd-unnamed", Outcome: BackgroundStopFailed, Error: "the command has no process id to stop it by"},
-			},
-			wantLive: []string{"cmd-agent", "cmd-root", "cmd-unnamed", "cmd-unpolled"},
-		},
+		{name: "the agent's command alone", named: []string{"cmd-agent"}, wantCalls: []terminalCall{{"child-1", "2000"}}},
+		{name: "the root's and the agent's", named: []string{"cmd-root", "cmd-agent"}, wantCalls: []terminalCall{{"", "1000"}, {"child-1", "2000"}}},
+		{name: "a command its agent never polled", named: []string{"cmd-unpolled"}, wantCalls: []terminalCall{{"child-1", "3000"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			app, _ := setupE2EApp(t)
-			thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5", "chat")
-			if err != nil {
-				t.Fatalf("create Codex thread: %v", err)
-			}
-			seedCodexUnifiedExecTracker(t, app, thread.ID, "cmd-root", "1000", "pnpm run dev")
-			if err := app.triage.Handle(provider.ProviderEvent{
-				Kind: provider.EventTerminalInteraction, ThreadID: thread.ID,
-				Meta: json.RawMessage(`{"process_id":"1000","stdin":""}`), Timestamp: time.Now(),
-			}); err != nil {
-				t.Fatalf("poll the root's command: %v", err)
-			}
-			seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-agent", "2000", true)
-			seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-unpolled", "3000", false)
-			seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-unnamed", "", false)
-			terminates, cleans := agentTerminalSession(t, app, thread.ID, tc.terminated, nil)
+			app, thread := codexThreadWithAgentCommands(t)
+			terminates, cleans := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: true})
 
 			results, err := app.StopBackgroundTasks(thread.ID, tc.named)
 			if err != nil {
 				t.Fatalf("StopBackgroundTasks: %v", err)
 			}
-			if !reflect.DeepEqual(results, tc.want) {
-				t.Fatalf("results = %+v, want %+v", results, tc.want)
+			for i, result := range results {
+				if result != (BackgroundTaskStop{LaunchItemID: tc.named[i], Outcome: BackgroundStopStopping}) {
+					t.Fatalf("result %d = %+v, want %s stopping", i, result, tc.named[i])
+				}
 			}
 			if got := terminates(); !slices.Equal(got, tc.wantCalls) {
 				t.Fatalf("terminates = %+v, want %+v", got, tc.wantCalls)
 			}
-			// A stop of named commands ends no command it does not name.
 			if got := cleans(); len(got) != 0 {
 				t.Fatalf("cleans = %+v, want none", got)
-			}
-			live, err := app.ListLiveBackgroundTasks(thread.ID)
-			if err != nil {
-				t.Fatalf("ListLiveBackgroundTasks: %v", err)
-			}
-			var liveIDs []string
-			for _, row := range live {
-				liveIDs = append(liveIDs, row.ID)
-			}
-			slices.Sort(liveIDs)
-			if !slices.Equal(liveIDs, tc.wantLive) {
-				t.Fatalf("live commands after the stop = %v, want %v", liveIDs, tc.wantLive)
 			}
 		})
 	}
 }
 
+// Codex answers false both when the thread holds no such process and when
+// it could not confirm the kill, so false does not end the command: it
+// stays listed, and a second Stop reaches Codex again.
+func TestStopBackgroundTasksKeepsACodexCommandCodexDidNotStop(t *testing.T) {
+	t.Parallel()
+	app, thread := codexThreadWithAgentCommands(t)
+	terminates, _ := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: false})
+	want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopFailed, Error: "the command was not stopped by Codex"}}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-agent"})
+		if err != nil || !reflect.DeepEqual(results, want) {
+			t.Fatalf("stop %d = %+v, %v; want %+v", attempt, results, err, want)
+		}
+		if got := terminates(); len(got) != attempt {
+			t.Fatalf("terminates after stop %d = %+v, want %d", attempt, got, attempt)
+		}
+	}
+	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-agent", "cmd-root", "cmd-unpolled"}; !slices.Equal(got, want) {
+		t.Fatalf("live commands = %v, want %v", got, want)
+	}
+}
+
+// A thread Codex no longer holds was shut down, which ended every command
+// it ran. A Stop that learns it ends that thread's commands and no other's.
+func TestStopBackgroundTasksEndsTheCommandsOfAnAgentThreadCodexClosed(t *testing.T) {
+	t.Parallel()
+	app, thread := codexThreadWithAgentCommands(t)
+	agentTerminalSession(t, app, thread.ID, terminalAnswers{terminateErr: codex.ErrAgentThreadClosed})
+
+	results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-agent"})
+
+	if want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopEnded}}; err != nil || !reflect.DeepEqual(results, want) {
+		t.Fatalf("results = %+v, %v; want %+v", results, err, want)
+	}
+	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-root"}; !slices.Equal(got, want) {
+		t.Fatalf("live commands = %v, want %v", got, want)
+	}
+}
+
+// A command the wire named no process for cannot be terminated, and the
+// stop says so instead of reporting it ended.
+func TestStopBackgroundTasksFailsACodexCommandWithNoProcessID(t *testing.T) {
+	t.Parallel()
+	app, thread := codexThreadWithAgentCommands(t)
+	seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-unnamed", "", false)
+	terminates, _ := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: true})
+
+	results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-unnamed"})
+
+	want := []BackgroundTaskStop{{LaunchItemID: "cmd-unnamed", Outcome: BackgroundStopFailed, Error: "the command has no process id to stop it by"}}
+	if err != nil || !reflect.DeepEqual(results, want) {
+		t.Fatalf("results = %+v, %v; want %+v", results, err, want)
+	}
+	if got := terminates(); len(got) != 0 {
+		t.Fatalf("terminates = %+v, want none", got)
+	}
+}
+
 // A revert and a thread delete end every command the thread runs. The
 // root's clean reaches only the root's, so each agent thread that runs one
-// is cleaned too, and one thread's failure does not skip the others.
-func TestCleanCodexBackgroundTerminalsCleansEachAgentThreadThatRunsACommand(t *testing.T) {
+// is cleaned too, and one thread's refusal does not skip the others. The
+// revert stops on the refusal; the delete goes on.
+func TestRevertAndDeleteCleanEachCodexThreadThatRunsACommand(t *testing.T) {
 	t.Parallel()
-	app, _ := setupE2EApp(t)
-	thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5", "chat")
-	if err != nil {
-		t.Fatalf("create Codex thread: %v", err)
-	}
-	seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-agent", "1000", true)
-	rootFailed := errors.New("root clean refused")
-	_, cleans := agentTerminalSession(t, app, thread.ID, true, map[string]error{"": rootFailed})
+	refused := errors.New("child-1 clean refused")
+	for name, clean := range map[string]func(app *App, thread store.Thread) error{
+		"revert": func(app *App, thread store.Thread) error {
+			if err := app.cleanRunningBackgroundTasksBeforeProviderRevert(thread, "revert"); !errors.Is(err, refused) {
+				return fmt.Errorf("the revert's clean = %v, want the refusal", err)
+			}
+			return nil
+		},
+		"delete": func(app *App, thread store.Thread) error {
+			return app.cleanThreadProviderBackground(thread)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app, thread := codexThreadWithAgentCommands(t)
+			seedCodexAgentCommand(t, app, thread.ID, "spawn-2", "child-2", "cmd-agent-2", "4000", true)
+			_, cleans := agentTerminalSession(t, app, thread.ID, terminalAnswers{cleanErr: map[string]error{"child-1": refused}})
 
-	err = app.cleanCodexBackgroundTerminals(thread.ID)
+			if err := clean(app, thread); err != nil {
+				t.Fatal(err)
+			}
 
-	if !errors.Is(err, rootFailed) {
-		t.Fatalf("clean error = %v, want the root's failure", err)
-	}
-	if got, want := cleans(), []terminalCall{{AgentThreadID: ""}, {AgentThreadID: "child-1"}}; !slices.Equal(got, want) {
-		t.Fatalf("cleans = %+v, want the root and the agent thread", got)
+			want := []terminalCall{{AgentThreadID: ""}, {AgentThreadID: "child-1"}, {AgentThreadID: "child-2"}}
+			if got := cleans(); !slices.Equal(got, want) {
+				t.Fatalf("cleans = %+v, want the root and both agent threads", got)
+			}
+		})
 	}
 }

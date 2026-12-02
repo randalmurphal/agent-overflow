@@ -139,9 +139,12 @@ thread's background terminals (`ClearLiveCodexBackgroundTasks`) drops every
 tracker, its agents' included. Which tracked commands are live work, listed
 in the tray and counted by every gate on ending the session, is one rule
 (`codexCommandLiveLocked`): a top-level command, and an agent's command once
-the agent yielded it to the background or stopped running. An agent's
-command whose thread closed stays tracked for a late completion but is no
-longer live work ([one process table per thread](../references/codex-wire.md#one-process-table-per-thread-source-read-01540-and-01690)). Raw `exec_command` output may enrich live process metadata,
+the agent yielded it to the background or the execution that started it
+ended. An agent's command whose thread closed stays tracked for a late
+completion but is no longer live work, and a queued message that waited on
+it is sent then
+([one process table per thread](../references/codex-wire.md#one-process-table-per-thread)).
+Raw `exec_command` output may enrich live process metadata,
 but it does not create, delay, or reorder command history. Empty `write_stdin`
 polls update process tracking without creating history rows or ending text
 streams. Non-empty stdin produces a completed interaction marker without

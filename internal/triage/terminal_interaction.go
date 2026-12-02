@@ -38,7 +38,7 @@ func (r *Router) handleTerminalInteraction(evt provider.ProviderEvent) error {
 	}
 	// The notification arrives after the poll returns, potentially after its
 	// turn was interrupted. Preserve process state without creating history.
-	r.markCodexUnifiedExecProcessBackgrounded(evt.ThreadID, meta.ProcessID)
+	r.markCodexUnifiedExecProcessBackgrounded(evt.ThreadID, evt.ItemID, meta.ProcessID)
 	if evt.Content == "" && meta.Stdin == "" {
 		return nil
 	}

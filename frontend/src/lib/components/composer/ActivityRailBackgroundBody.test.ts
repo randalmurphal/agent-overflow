@@ -4,7 +4,7 @@ import ActivityRailBackgroundBody from './ActivityRailBackgroundBody.svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { normalizedTextContent } from '../../../test/helpers/textContent';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { deriveTrayTasks } from '../../utils/backgroundTray';
+import { deriveTrayTasks, scopedTrayTasks } from '../../utils/backgroundTray';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import type { Item } from '../../types/models';
 
@@ -96,23 +96,25 @@ describe('Stop All in the background tray', () => {
     expect(toasts()).toEqual([]);
   });
 
-  // The backend terminates each named Codex terminal in the Codex thread
-  // that runs it, so one bulk call names terminals and subagents alike.
-  it('names a Codex tray’s terminals and subagents in one bulk stop', async () => {
-    const terminal = shell('term', { meta: JSON.stringify({ process_id: 'pid-7' }) });
-    const agent = shell('agent', { toolName: 'collab_agent', meta: JSON.stringify({ input: { tool: 'spawn_agent' } }) });
+  // An agent pane's tray lists the rows under its agent, and its Stop All
+  // names only those: the backend stops each named Codex terminal by itself,
+  // so the root's terminal beside the agent keeps running.
+  it('stops only an agent pane’s own Codex terminals', async () => {
+    const rootTerminal = shell('root-term', { meta: JSON.stringify({ process_id: 'pid-7' }) });
+    const agent = shell('spawn-1', { toolName: 'collab_agent', meta: JSON.stringify({ input: { tool: 'spawn_agent' } }) });
+    const agentTerminal = shell('agent-term', { parentId: 'spawn-1', meta: '{}' });
     const stopAll = setBindingMock('StopBackgroundTasks', async (_thread: string, ids: string[]) =>
       ids.map((launchItemId) => ({ launchItemId, outcome: 'stopping' })));
     const terminate = setBindingMock('TerminateCodexBackgroundTerminal', async () => true);
     const view = render(ActivityRailBackgroundBody, {
-      tasks: trayTasks([terminal, agent]), provider: 'codex' as const, threadId: 'thread', runningCount: 2,
+      tasks: scopedTrayTasks(trayTasks([rootTerminal, agent, agentTerminal]), 'spawn-1'),
+      provider: 'codex' as const, threadId: 'thread', runningCount: 1, idPrefix: 'agent-pane',
     });
 
-    await fireEvent.click(view.getByTestId('activity-rail-background-stop-all'));
+    await fireEvent.click(view.getByTestId('agent-pane-background-stop-all'));
     await waitFor(() => expect(stopAll).toHaveBeenCalledTimes(1));
-    expect(stopAll).toHaveBeenCalledWith('thread', ['term', 'agent']);
+    expect(stopAll).toHaveBeenCalledWith('thread', ['agent-term']);
     expect(terminate).not.toHaveBeenCalled();
-    expect(toasts()).toEqual([]);
   });
 
   // A process id names a command only inside the Codex thread that runs
@@ -120,7 +122,7 @@ describe('Stop All in the background tray', () => {
   // launch, which the backend resolves to the agent's thread.
   it('stops an agent’s Codex terminal by its launch and the root’s by its process id', async () => {
     const rootTerminal = shell('root-term', { meta: JSON.stringify({ process_id: '1000' }) });
-    const agentTerminal = shell('agent-term', { parentId: 'spawn-1', meta: JSON.stringify({ process_id: '1000' }) });
+    const agentTerminal = shell('agent-term', { parentId: 'spawn-1', meta: '{}' });
     const stopByLaunch = setBindingMock('StopBackgroundTasks', async (_thread: string, ids: string[]) =>
       ids.map((launchItemId) => ({ launchItemId, outcome: 'failed', error: 'the command has no process id to stop it by' })));
     const terminate = setBindingMock('TerminateCodexBackgroundTerminal', async () => true);
