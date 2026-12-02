@@ -35,11 +35,6 @@ var (
 
 	// killGrace is how long to wait after SIGTERM before sending SIGKILL.
 	killGrace = 2 * time.Second
-
-	// stdoutDrainGrace is how long Close/Kill wait after process exit for an
-	// active ReadLine goroutine to drain any buffered bytes and reach natural
-	// EOF before force-closing the stdout read pipe.
-	stdoutDrainGrace = 50 * time.Millisecond
 )
 
 // stopLeftovers ends what the leader left in its group. A test replaces it
@@ -83,12 +78,17 @@ type Process struct {
 	// intentionally do not close this from the Wait goroutine: doing so races
 	// normal process exit against unread stdout bytes.
 	stdoutCloseOnce sync.Once
-	// readStarted records that ReadLine was called at least once, so Close/Kill
-	// only spends stdoutDrainGrace when a reader may still be draining buffered
-	// output. stdoutEOF closes via stdoutEOFOnce once ReadLine observes EOF.
-	readStarted   atomic.Bool
-	stdoutEOF     chan struct{}
-	stdoutEOFOnce sync.Once
+	// readStarted records that ReadLine was called at least once.
+	// escapedWriter is set by releaseStdoutAfterExit when <-p.done has closed
+	// yet an escaped writer (e.g. a setsid/setpgid grandchild) still holds the
+	// stdout pipe open; stdoutPipeReader then drains already-buffered bytes
+	// (capped at maxLineSize) without blocking and closes stdoutFile once the
+	// pipe buffer is empty. stdoutDeadlineMu serializes the wakeup deadline in
+	// releaseStdoutAfterExit against clearing it in readEscapedStdout.
+	readStarted      atomic.Bool
+	escapedWriter    atomic.Bool
+	escapedBytesRead atomic.Int64
+	stdoutDeadlineMu sync.Mutex
 }
 
 // SpawnConfig configures subprocess creation.
@@ -232,19 +232,10 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		}
 	}()
 
-	// We use bufio.Reader (not Scanner) so we control the per-line size
-	// check ourselves. Scanner's ErrTooLong path aborts the scan but leaves
-	// the subprocess alive; our readNDJSONLine below kills the process on
-	// overflow so no orphan remains. 64 KB initial buffer matches the
-	// previous Scanner sizing; the reader grows internally as needed.
-	reader := bufio.NewReaderSize(stdoutRead, 64*1024)
-
 	p := &Process{
 		cmd:              cmd,
 		stdin:            stdin,
-		stdout:           reader,
 		stdoutFile:       stdoutRead,
-		stdoutEOF:        make(chan struct{}),
 		stderrTail:       stderrTail,
 		stderrDrained:    stderrDrained,
 		done:             make(chan struct{}),
@@ -253,6 +244,12 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		threadID:         cfg.ThreadID,
 		provider:         cfg.Provider,
 	}
+	// We use bufio.Reader (not Scanner) so we control the per-line size
+	// check ourselves. Scanner's ErrTooLong path aborts the scan but leaves
+	// the subprocess alive; our readNDJSONLine below kills the process on
+	// overflow so no orphan remains. 64 KB initial buffer matches the
+	// previous Scanner sizing; the reader grows internally as needed.
+	p.stdout = bufio.NewReaderSize(stdoutPipeReader{p: p}, 64*1024)
 
 	// Wait goroutine: detect process exit. Wait sees only the leader; what
 	// it left in the group (an MCP server, a backgrounded helper) has nobody
@@ -327,13 +324,63 @@ func (p *Process) ReadLine() ([]byte, error) {
 		// process is gone either way.
 		if err == io.EOF || isClosedPipeErr(err) {
 			p.closeStdout()
-			p.markStdoutEOF()
 			return nil, io.EOF
 		}
 		return nil, err
 	}
 	p.logEvent("in", line)
 	return line, nil
+}
+
+type stdoutPipeReader struct {
+	p *Process
+}
+
+func (r stdoutPipeReader) Read(b []byte) (int, error) {
+	p := r.p
+	if p.escapedWriter.Load() {
+		return p.readEscapedStdout(b)
+	}
+	n, err := p.stdoutFile.Read(b)
+	if n > 0 || !p.escapedWriter.Load() {
+		return n, err
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return p.readEscapedStdout(b)
+	}
+	return n, err
+}
+
+func (p *Process) readEscapedStdout(b []byte) (int, error) {
+	if p.escapedBytesRead.Load() >= maxLineSize {
+		p.closeStdout()
+		return 0, io.EOF
+	}
+	// Serialize with releaseStdoutAfterExit so its wakeup SetReadDeadline(now)
+	// cannot race ahead of clearing the deadline before a buffered read.
+	p.stdoutDeadlineMu.Lock()
+	_ = p.stdoutFile.SetReadDeadline(time.Time{})
+	p.stdoutDeadlineMu.Unlock()
+
+	switch probeStdoutPipe(p.stdoutFile) {
+	case stdoutPipeOpenReadable:
+		n, err := p.stdoutFile.Read(b)
+		if n > 0 {
+			p.escapedBytesRead.Add(int64(n))
+			return n, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		return 0, io.EOF
+	case stdoutPipeClosed:
+		return p.stdoutFile.Read(b)
+	default:
+		// stdoutPipeOpenEmpty: no unread bytes remain and the leader is dead,
+		// so only an escaped writer is holding stdout open.
+		p.closeStdout()
+		return 0, io.EOF
+	}
 }
 
 func (p *Process) closeStdout() {
@@ -344,20 +391,14 @@ func (p *Process) closeStdout() {
 	})
 }
 
-func (p *Process) markStdoutEOF() {
-	p.stdoutEOFOnce.Do(func() {
-		if p.stdoutEOF != nil {
-			close(p.stdoutEOF)
-		}
-	})
-}
-
-// releaseStdoutAfterExit force-closes the parent-side stdout read end only if
-// an escaped writer (e.g. a setsid/setpgid descendant or unkillable helper)
-// still holds the write end open after <-p.done. When every write end is closed
-// (POLLHUP), ReadLine cannot hang and we leave stdoutFile open so any unread
-// kernel-buffered frames drain cleanly to natural io.EOF even if the reader
-// has not started yet or is paused between frames.
+// releaseStdoutAfterExit handles the case where an escaped writer (e.g. a
+// setsid/setpgid descendant or unkillable helper) still holds the stdout write
+// end open after <-p.done. When every write end is closed (POLLHUP), ReadLine
+// cannot hang and stdoutFile stays open for natural drain to io.EOF. When an
+// escaped writer remains open, it sets escapedWriter and wakes any blocked
+// ReadLine via SetReadDeadline without closing stdoutFile out from under unread
+// kernel-buffered leader frames; readEscapedStdout drains buffered bytes and
+// closes stdoutFile as soon as the pipe buffer is empty.
 func (p *Process) releaseStdoutAfterExit() {
 	if p.stdoutFile == nil {
 		return
@@ -366,33 +407,15 @@ func (p *Process) releaseStdoutAfterExit() {
 	if state == stdoutPipeClosed {
 		return
 	}
-	capWait := killGrace
-	if capWait <= 0 {
-		capWait = 2 * time.Second
+	if !p.readStarted.Load() && state == stdoutPipeOpenEmpty {
+		p.closeStdout()
+		return
 	}
-	deadline := time.Now().Add(capWait)
-	for state == stdoutPipeOpenReadable && time.Now().Before(deadline) {
-		select {
-		case <-p.stdoutEOF:
-			return
-		case <-time.After(10 * time.Millisecond):
-		}
-		state = probeStdoutPipe(p.stdoutFile)
-		if state == stdoutPipeClosed {
-			return
-		}
+	p.stdoutDeadlineMu.Lock()
+	if !p.escapedWriter.Swap(true) {
+		_ = p.stdoutFile.SetReadDeadline(time.Now())
 	}
-	if state == stdoutPipeOpenEmpty && p.readStarted.Load() && p.stdoutEOF != nil {
-		select {
-		case <-p.stdoutEOF:
-			return
-		case <-time.After(stdoutDrainGrace):
-		}
-		if probeStdoutPipe(p.stdoutFile) == stdoutPipeClosed {
-			return
-		}
-	}
-	p.closeStdout()
+	p.stdoutDeadlineMu.Unlock()
 }
 
 // CloseStdin closes the child's stdin pipe without taking p.mu so an in-flight
