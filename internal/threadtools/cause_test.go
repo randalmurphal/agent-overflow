@@ -26,7 +26,7 @@ func TestCauseAnswerKeepsItsWords(t *testing.T) {
 		{Cause{Code: CauseNotTakenIn}, "", "The thread did not take the request in."},
 		{Cause{Code: CauseNotTakenInToComposer}, "", "The thread did not take the request in, and its message went back to that thread's composer."},
 		{Cause{Code: CauseHandedOff, Arg: "t-old"}, "", "The assistant moved to a new thread before it answered. Its previous thread is t-old; read it with thread_show to see what was done, or ask the assistant again by name."},
-		{Cause{Code: CauseMoved, Arg: "Desk (Linux)"}, "", "The thread was moved to Desk (Linux) before it answered."},
+		{Cause{Code: CauseMoved, Arg: "Desk (Linux)"}, "", `The thread was moved to "Desk (Linux)" before it answered.`},
 		{Cause{Code: CauseMoved}, "", "The thread was moved to another computer before it answered."},
 		{Cause{Code: CauseThreadCancel, Arg: `"Lead" (t-lead, on desk)`}, "", `"Lead" (t-lead, on desk) stopped its turn with thread_cancel before it answered.`},
 		{Cause{Code: CauseTrayStop}, "", "The user stopped its turn from the Agents tray before it answered."},
@@ -71,7 +71,7 @@ func TestCauseVocabularyIsClosed(t *testing.T) {
 func TestWakeOfACauseFromAnotherWording(t *testing.T) {
 	sources := []WakeSource{{Title: "Worker", ThreadID: "t-work", Computer: "desk", Tokens: []string{"tok"}}}
 	text, facts := Wake{Kind: WakeInterrupted, Sources: sources, Cause: Cause{Code: CauseMoved, Arg: "Desk"}}.Message()
-	if want := `"Worker" (t-work, on desk) [token tok]: The thread was moved to Desk before it answered.`; text != want {
+	if want := `"Worker" (t-work, on "desk") [token tok]: The thread was moved to "Desk" before it answered.`; text != want {
 		t.Fatalf("wake = %q, want %q", text, want)
 	}
 	if facts.StoppedBy != "a move to Desk" || len(facts.Body) != 0 {

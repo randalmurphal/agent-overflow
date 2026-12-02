@@ -1,6 +1,10 @@
 package threadtools
 
-import "slices"
+import (
+	"slices"
+
+	"agent-overflow/internal/untrustedtext"
+)
 
 // Cause is why an interrupted request was interrupted, recorded where its
 // settlement decides it: a code from the closed vocabulary below and the one
@@ -149,11 +153,13 @@ func (c Cause) render(text string) shownCause {
 			stoppedBy: "the assistant moving to a new thread",
 		}
 	case CauseMoved:
-		destination := c.Arg
-		if destination == "" {
-			destination = "another computer"
+		destination := "another computer"
+		reasonDest := destination
+		if c.Arg != "" {
+			destination = c.Arg
+			reasonDest = untrustedtext.Field(c.Arg)
 		}
-		return shownCause{reason: "The thread was moved to " + destination + " before it answered.", stoppedBy: "a move to " + destination}
+		return shownCause{reason: "The thread was moved to " + reasonDest + " before it answered.", stoppedBy: "a move to " + destination}
 	case CauseThreadCancel:
 		return stoppedIn(c.Arg + " stopped its turn with thread_cancel before it answered.")
 	case CauseTrayStop:

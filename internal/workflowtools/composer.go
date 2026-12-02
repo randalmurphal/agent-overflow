@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"agent-overflow/internal/untrustedtext"
 )
 
 // The `/workflow` composer context (D31). Typing `/workflow` in a chat composer
@@ -159,7 +161,7 @@ func RenderComposerContext(context ComposerContext) string {
 	} else {
 		block.WriteString("Configured workflows:\n")
 		for _, workflow := range context.Workflows {
-			fmt.Fprintf(&block, "  %s (%s): %s\n", workflow.ID, workflow.Scope, displayName(workflow.Name))
+			fmt.Fprintf(&block, "  %s (%s): %s\n", untrustedtext.Field(workflow.ID), untrustedtext.Field(workflow.Scope), displayName(workflow.Name))
 		}
 		if context.WorkflowOverflow > 0 {
 			fmt.Fprintf(&block, "  ... and %d more; workflow_list shows all of them.\n", context.WorkflowOverflow)
@@ -173,8 +175,8 @@ func RenderComposerContext(context ComposerContext) string {
 		block.WriteString("Active runs:\n")
 		for _, run := range context.Runs {
 			fmt.Fprintf(&block, "  %s\n", fields(
-				run.ItemID, optionalField("workflow", run.WorkflowID),
-				"state="+run.State, optionalField("reason", run.Reason), optionalField("phase", run.PhaseID)))
+				untrustedtext.Field(run.ItemID), optionalField("workflow", run.WorkflowID),
+				"state="+untrustedtext.Field(run.State), optionalField("reason", run.Reason), optionalField("phase", run.PhaseID)))
 		}
 		if context.RunOverflow > 0 {
 			fmt.Fprintf(&block, "  ... and %d more; run_list with active_only shows all of them.\n", context.RunOverflow)
@@ -199,7 +201,7 @@ func optionalField(name, value string) string {
 	if strings.TrimSpace(value) == "" {
 		return ""
 	}
-	return name + "=" + value
+	return name + "=" + untrustedtext.Field(value)
 }
 
 // writeComposerRows renders a two-column table with the left column padded to a
@@ -219,12 +221,12 @@ func displayName(name string) string {
 	if strings.TrimSpace(name) == "" {
 		return "(unnamed)"
 	}
-	return name
+	return untrustedtext.Field(name)
 }
 
 func displayPath(path string) string {
 	if strings.TrimSpace(path) == "" {
 		return "(not created yet)"
 	}
-	return path
+	return untrustedtext.Field(path)
 }

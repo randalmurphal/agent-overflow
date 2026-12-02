@@ -47,9 +47,9 @@
   },
   {
     "name": "request not waiting, another computer, unreachable",
-    "text": "FYI: done.\n\n---\nAgent request from thread \"Builder\" (t-build, on laptop).\nIt is not waiting for an answer. If it should hear something back, call thread_reply with token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d, once: the reply reaches it as a message, and it sees only your reply text.",
+    "text": "FYI: done.\n\n---\nAgent request from thread \"Builder\" (t-build, on \"laptop\").\nIt is not waiting for an answer. If it should hear something back, call thread_reply with token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d, once: the reply reaches it as a message, and it sees only your reply text.",
     "members": [
-      282
+      284
     ],
     "legacy": true,
     "origins": [
@@ -62,7 +62,7 @@
         "kind": "send",
         "facts": {
           "form": "request",
-          "bytes": 282,
+          "bytes": 284,
           "body": [
             {
               "start": 0,
@@ -274,9 +274,9 @@
   },
   {
     "name": "request whose body mimics the footer",
-    "text": "\u003e Agent request from thread \"x\" (y).\n---\nreal text\n\n---\nAgent request from thread \"Tab\\tand \\\"quote\\\" and é\" (t-odd).\nIt is waiting for your answer. When you are done, call thread_reply with token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d, once. The sender sees only your reply text, so make it self-contained. To read the sender's thread, use thread_show with its id.\nThe user's latest message in that thread: \"long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long …\"",
+    "text": "\u003e Agent request from thread \"x\" (y).\n---\nreal text\n\n---\nAgent request from thread \"Tab\\tand \\\"quote\\\" and \\u00e9\" (t-odd).\nIt is waiting for your answer. When you are done, call thread_reply with token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d, once. The sender sees only your reply text, so make it self-contained. To read the sender's thread, use thread_show with its id.\nThe user's latest message in that thread: \"long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long \\u2026\"",
     "members": [
-      712
+      719
     ],
     "legacy": true,
     "origins": [
@@ -287,7 +287,7 @@
         "kind": "send",
         "facts": {
           "form": "request",
-          "bytes": 712,
+          "bytes": 719,
           "body": [
             {
               "start": 0,
@@ -411,9 +411,9 @@
   },
   {
     "name": "late reply with age, computer and a standing agent",
-    "text": "Reply from \"Worker\" (t-work, on desk, answered 5m ago) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]:\nThat thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\nDone.",
+    "text": "Reply from \"Worker\" (t-work, on \"desk\", answered 5m ago) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]:\nThat thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\nDone.",
     "members": [
-      186
+      188
     ],
     "legacy": false,
     "origins": [
@@ -426,12 +426,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 186,
+          "bytes": 188,
           "outcome": "reply",
           "body": [
             {
-              "start": 181,
-              "end": 186
+              "start": 183,
+              "end": 188
             }
           ],
           "role": "Runs the builds.",
@@ -721,9 +721,9 @@
   },
   {
     "name": "interrupted by a restart on another computer",
-    "text": "\"Worker\" (t-work, on desk) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of desk.",
+    "text": "\"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of \"desk\".",
     "members": [
-      109
+      113
     ],
     "legacy": false,
     "origins": [
@@ -736,7 +736,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 109,
+          "bytes": 113,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
@@ -1121,9 +1121,9 @@
   },
   {
     "name": "interrupted by a move",
-    "text": "\"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]: The thread was moved to Desk (Linux) before it answered.",
+    "text": "\"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]: The thread was moved to \"Desk (Linux)\" before it answered.",
     "members": [
-      120
+      122
     ],
     "legacy": false,
     "origins": [
@@ -1134,7 +1134,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 120,
+          "bytes": 122,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
@@ -1893,9 +1893,9 @@
   },
   {
     "name": "stopped by the person before it said anything, standing agent",
-    "text": "\"Worker\" (t-work, on desk) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]: The user stopped this turn before it answered.\nThat thread is a standing agent. Its role, in its own words: \"Runs the builds.\"",
+    "text": "\"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]: The user stopped this turn before it answered.\nThat thread is a standing agent. Its role, in its own words: \"Runs the builds.\"",
     "members": [
-      199
+      201
     ],
     "legacy": false,
     "origins": [
@@ -1908,7 +1908,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 199,
+          "bytes": 201,
           "outcome": "interrupted",
           "role": "Runs the builds.",
           "tokens": [
@@ -2264,9 +2264,9 @@
   },
   {
     "name": "digest: the same reply, a standing agent and an age",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer \\\"two\\\"\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nDone.\nSecond line.",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n  That thread is a standing agent. Its role, in its own words: \"Runs the builds.\"\n- \"Lexer \\\"two\\\"\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nDone.\nSecond line.",
     "members": [
-      270
+      272
     ],
     "legacy": false,
     "origins": [
@@ -2277,12 +2277,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 270,
+          "bytes": 272,
           "outcome": "reply",
           "body": [
             {
-              "start": 252,
-              "end": 270
+              "start": 254,
+              "end": 272
             }
           ],
           "tokens": [
@@ -2366,9 +2366,9 @@
   },
   {
     "name": "digest: the same final message",
-    "text": "2 threads finished their turns without calling thread_reply, each with the same final message:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nok",
+    "text": "2 threads finished their turns without calling thread_reply, each with the same final message:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nok",
     "members": [
-      228
+      230
     ],
     "legacy": false,
     "origins": [
@@ -2379,12 +2379,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 228,
+          "bytes": 230,
           "outcome": "finished",
           "body": [
             {
-              "start": 226,
-              "end": 228
+              "start": 228,
+              "end": 230
             }
           ],
           "tokens": [
@@ -2467,9 +2467,9 @@
   },
   {
     "name": "digest: errored with one error",
-    "text": "2 threads errored, each with the same error:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nThe thread was deleted before it answered.",
+    "text": "2 threads errored, each with the same error:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nThe thread was deleted before it answered.",
     "members": [
-      218
+      220
     ],
     "legacy": false,
     "origins": [
@@ -2480,12 +2480,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 218,
+          "bytes": 220,
           "outcome": "errored",
           "body": [
             {
-              "start": 176,
-              "end": 218
+              "start": 178,
+              "end": 220
             }
           ],
           "tokens": [
@@ -2568,9 +2568,9 @@
   },
   {
     "name": "digest: errored with no text",
-    "text": "2 threads errored.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads errored.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      149
+      151
     ],
     "legacy": false,
     "origins": [
@@ -2581,7 +2581,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 149,
+          "bytes": 151,
           "outcome": "errored",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -2663,9 +2663,9 @@
   },
   {
     "name": "digest: cancelled",
-    "text": "2 threads were cancelled.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads were cancelled.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      156
+      158
     ],
     "legacy": false,
     "origins": [
@@ -2676,7 +2676,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 156,
+          "bytes": 158,
           "outcome": "cancelled",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -2758,9 +2758,9 @@
   },
   {
     "name": "digest: cancelled for the caller",
-    "text": "2 threads were cancelled, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nIts workflow cancelled it.",
+    "text": "2 threads were cancelled, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nIts workflow cancelled it.",
     "members": [
-      209
+      211
     ],
     "legacy": false,
     "origins": [
@@ -2771,12 +2771,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 209,
+          "bytes": 211,
           "outcome": "cancelled",
           "body": [
             {
-              "start": 183,
-              "end": 209
+              "start": 185,
+              "end": 211
             }
           ],
           "tokens": [
@@ -2859,9 +2859,9 @@
   },
   {
     "name": "digest: interrupted by restarts of several computers",
-    "text": "2 threads were interrupted by a restart of the computer each ran on.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads were interrupted by a restart of the computer each ran on.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      199
+      201
     ],
     "legacy": false,
     "origins": [
@@ -2872,7 +2872,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 199,
+          "bytes": 201,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -2955,9 +2955,9 @@
   },
   {
     "name": "digest: interrupted by a restart of one computer",
-    "text": "2 threads were interrupted by a restart of desk.\n- \"Worker\" (t-work, on desk) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk) [token tok-2]",
+    "text": "2 threads were interrupted by a restart of \"desk\".\n- \"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\") [token tok-2]",
     "members": [
-      163
+      169
     ],
     "legacy": false,
     "origins": [
@@ -2970,7 +2970,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 163,
+          "bytes": 169,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -3050,9 +3050,9 @@
   },
   {
     "name": "digest: interrupted by their sessions ending",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended before it read the request.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended before it read the request.",
     "members": [
-      239
+      241
     ],
     "legacy": false,
     "origins": [
@@ -3063,7 +3063,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 239,
+          "bytes": 241,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -3146,9 +3146,9 @@
   },
   {
     "name": "digest: interrupted mid-turn, with what they wrote",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended during the turn that read the request. What it had written by then:\n\nHalf done.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended during the turn that read the request. What it had written by then:\n\nHalf done.",
     "members": [
-      291
+      293
     ],
     "legacy": false,
     "origins": [
@@ -3159,12 +3159,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 291,
+          "bytes": 293,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 281,
-              "end": 291
+              "start": 283,
+              "end": 293
             }
           ],
           "tokens": [
@@ -3248,9 +3248,9 @@
   },
   {
     "name": "digest: interrupted, recorded with no cause by another computer's earlier build",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended before it read the request.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended before it read the request.",
     "members": [
-      239
+      241
     ],
     "legacy": false,
     "origins": [
@@ -3261,12 +3261,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 239,
+          "bytes": 241,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 185,
-              "end": 239
+              "start": 187,
+              "end": 241
             }
           ],
           "tokens": [
@@ -3349,9 +3349,9 @@
   },
   {
     "name": "digest: interrupted, with no cause this build knows and no text",
-    "text": "2 threads were interrupted.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads were interrupted.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      158
+      160
     ],
     "legacy": false,
     "origins": [
@@ -3362,7 +3362,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 158,
+          "bytes": 160,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -3444,9 +3444,9 @@
   },
   {
     "name": "digest: interrupted by a workflow",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nIts workflow stopped the turn before it answered.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nIts workflow stopped the turn before it answered.",
     "members": [
-      234
+      236
     ],
     "legacy": false,
     "origins": [
@@ -3457,12 +3457,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 234,
+          "bytes": 236,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 185,
-              "end": 234
+              "start": 187,
+              "end": 236
             }
           ],
           "tokens": [
@@ -3545,9 +3545,9 @@
   },
   {
     "name": "digest: interrupted by assistants being turned off",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nAssistants were turned off in Settings before it answered.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nAssistants were turned off in Settings before it answered.",
     "members": [
-      243
+      245
     ],
     "legacy": false,
     "origins": [
@@ -3558,12 +3558,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 243,
+          "bytes": 245,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 185,
-              "end": 243
+              "start": 187,
+              "end": 245
             }
           ],
           "tokens": [
@@ -3646,9 +3646,9 @@
   },
   {
     "name": "digest: interrupted while still working, with what they wrote, past the preview",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended while it was still working on the request. What it had written by then:\n\nLong answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long a\n[preview; thread_status 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d for the whole answer]",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nThe thread's session ended while it was still working on the request. What it had written by then:\n\nLong answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long answer. Long a\n[preview; thread_status 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d for the whole answer]",
     "members": [
-      24944
+      24946
     ],
     "legacy": false,
     "origins": [
@@ -3659,12 +3659,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 24944,
+          "bytes": 24946,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 285,
-              "end": 24861
+              "start": 287,
+              "end": 24863
             }
           ],
           "tokens": [
@@ -3749,9 +3749,9 @@
   },
   {
     "name": "digest: stopped by the person",
-    "text": "2 threads: The user stopped their turns before they answered.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads: The user stopped their turns before they answered.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      192
+      194
     ],
     "legacy": false,
     "origins": [
@@ -3762,7 +3762,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 192,
+          "bytes": 194,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -3845,9 +3845,9 @@
   },
   {
     "name": "digest: stopped by the person, with the same last message",
-    "text": "2 threads: The user stopped their turns before they answered. Each one's last message:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nHalf done.",
+    "text": "2 threads: The user stopped their turns before they answered. Each one's last message:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nHalf done.",
     "members": [
-      228
+      230
     ],
     "legacy": false,
     "origins": [
@@ -3858,12 +3858,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 228,
+          "bytes": 230,
           "outcome": "interrupted",
           "body": [
             {
-              "start": 218,
-              "end": 228
+              "start": 220,
+              "end": 230
             }
           ],
           "tokens": [
@@ -3947,9 +3947,9 @@
   },
   {
     "name": "digest: expired",
-    "text": "2 threads did not answer within a day.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads did not answer within a day.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      169
+      171
     ],
     "legacy": false,
     "origins": [
@@ -3960,7 +3960,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 169,
+          "bytes": 171,
           "outcome": "expired",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -4042,9 +4042,9 @@
   },
   {
     "name": "digest: clipped shared error",
-    "text": "2 threads errored, each with the same error:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n[preview; thread_status 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d for the whole answer]",
+    "text": "2 threads errored, each with the same error:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n[preview; thread_status 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d for the whole answer]",
     "members": [
-      24835
+      24837
     ],
     "legacy": false,
     "origins": [
@@ -4055,12 +4055,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 24835,
+          "bytes": 24837,
           "outcome": "errored",
           "body": [
             {
-              "start": 176,
-              "end": 24752
+              "start": 178,
+              "end": 24754
             }
           ],
           "tokens": [
@@ -4144,9 +4144,9 @@
   },
   {
     "name": "digest: the same reply, a Markdown list",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\n- No findings.\n- \"Lexer\" (t-lex) [token tok-2]",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\n- No findings.\n- \"Lexer\" (t-lex) [token tok-2]",
     "members": [
-      208
+      210
     ],
     "legacy": false,
     "origins": [
@@ -4157,12 +4157,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 208,
+          "bytes": 210,
           "outcome": "reply",
           "body": [
             {
-              "start": 162,
-              "end": 208
+              "start": 164,
+              "end": 210
             }
           ],
           "tokens": [
@@ -4567,9 +4567,9 @@
   },
   {
     "name": "digest: the same reply, made in a past thread",
-    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nDone.",
+    "text": "2 threads sent the same reply:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nDone.",
     "members": [
-      235
+      237
     ],
     "legacy": false,
     "origins": [
@@ -4580,12 +4580,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 235,
+          "bytes": 237,
           "outcome": "reply",
           "body": [
             {
-              "start": 230,
-              "end": 235
+              "start": 232,
+              "end": 237
             }
           ],
           "tokens": [
@@ -4670,9 +4670,9 @@
   },
   {
     "name": "digest: interrupted by their sessions ending, made in a past thread",
-    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nThe thread's session ended before it read the request.",
+    "text": "2 threads were interrupted, each for the same reason:\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.\nThe thread's session ended before it read the request.",
     "members": [
-      307
+      309
     ],
     "legacy": false,
     "origins": [
@@ -4683,7 +4683,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 307,
+          "bytes": 309,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -4768,9 +4768,9 @@
   },
   {
     "name": "digest: stopped by the person, made in a past thread",
-    "text": "2 threads: The user stopped their turns before they answered.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on desk, answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.",
+    "text": "2 threads: The user stopped their turns before they answered.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]\nMade in thread t-old, before New Thread, Same Assistant; now t-new.",
     "members": [
-      260
+      262
     ],
     "legacy": false,
     "origins": [
@@ -4781,7 +4781,7 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 260,
+          "bytes": 262,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
@@ -5071,9 +5071,9 @@
   },
   {
     "name": "two wakes joined, the first answer quoting a wake",
-    "text": "Reply from \"Café\" (t-a) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]:\nExample:\n\n---\n\nReply from \"B\" (t-b) [token tok-2]:\nnot B's answer\n\n---\n\n\"B\" (t-b) [token tok-2] finished its turn without calling thread_reply. Its final message:\nB's answer, naïve",
+    "text": "Reply from \"Caf\\u00e9\" (t-a) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]:\nExample:\n\n---\n\nReply from \"B\" (t-b) [token tok-2]:\nnot B's answer\n\n---\n\n\"B\" (t-b) [token tok-2] finished its turn without calling thread_reply. Its final message:\nB's answer, naïve",
     "members": [
-      136,
+      140,
       109
     ],
     "legacy": false,
@@ -5085,12 +5085,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 136,
+          "bytes": 140,
           "outcome": "reply",
           "body": [
             {
-              "start": 71,
-              "end": 136
+              "start": 75,
+              "end": 140
             }
           ],
           "tokens": [

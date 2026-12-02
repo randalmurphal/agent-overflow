@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/untrustedtext"
 )
 
 // PromptSnapshotLimits bound the sections of a PromptSnapshot. The
@@ -47,17 +49,24 @@ type PromptSnapshot struct {
 func (s PromptSnapshot) PromptBlock() string {
 	var b strings.Builder
 	if s.Branch != "" {
-		fmt.Fprintf(&b, "Current branch: %s\n", s.Branch)
+		fmt.Fprintf(&b, "Current branch: %s\n", untrustedtext.Field(s.Branch))
 	}
 	if s.ShortStatus != "" {
 		b.WriteString("Status:\n")
-		b.WriteString(s.ShortStatus)
-		b.WriteString("\n")
+		for line := range strings.SplitSeq(s.ShortStatus, "\n") {
+			if line == "" {
+				continue
+			}
+			b.WriteString(untrustedtext.Field(line))
+			b.WriteByte('\n')
+		}
 	}
 	if len(s.RecentCommits) > 0 {
 		b.WriteString("Recent commits:\n")
-		b.WriteString(strings.Join(s.RecentCommits, "\n"))
-		b.WriteString("\n")
+		for _, commit := range s.RecentCommits {
+			b.WriteString(untrustedtext.Field(commit))
+			b.WriteByte('\n')
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
