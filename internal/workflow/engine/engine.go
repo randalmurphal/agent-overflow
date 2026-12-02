@@ -364,6 +364,9 @@ func (e *Engine) cancelParked(itemID string) error {
 	}
 	parkedAs := item.item.Reason
 	var errs []error
+	if err := e.sweepUnsweptRunningAttempt(item, item.workflow, "cancelled"); err != nil {
+		errs = append(errs, err)
+	}
 	if err := e.cancelCallChildren(item); err != nil {
 		errs = append(errs, err)
 	}
@@ -459,6 +462,7 @@ func (e *Engine) resume(itemID, targetPhase string, refreshDefinition bool) erro
 // through — so this is where that fact is recorded, once, for all of them.
 func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshDefinition bool) error {
 	itemID := item.item.ID
+	priorWorkflow := item.workflow
 	// A deliberate start-over does not inherit the parked attempt's control note
 	// (for example, "continue from where the previous turn stopped"). Callers
 	// with real fresh-entry feedback enter through enterPhase directly; the only
@@ -496,6 +500,9 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 	}
 	if _, ok := findPhase(item.workflow, targetPhase); !ok {
 		return fmt.Errorf("resume item %q: phase %q is not in the frozen workflow", itemID, targetPhase)
+	}
+	if err := e.sweepUnsweptRunningAttempt(item, priorWorkflow, "parked"); err != nil {
+		return fmt.Errorf("resume item %q: %w", itemID, err)
 	}
 	if err := e.transition(item, StateRunning, ""); err != nil {
 		return err

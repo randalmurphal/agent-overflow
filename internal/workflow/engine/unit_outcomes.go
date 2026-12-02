@@ -177,12 +177,18 @@ func (e *Engine) sweepPersistedUnits(item *runtimeItem, phaseStatus string, reta
 
 // finishDeferredCrashSweep completes the crash sweep that startup rebuild
 // could not run when ListWorkItemPhases failed transiently while parking the
-// item: dead non-call running units are marked failed and the still-running
-// phase attempt is marked parked so Resume and unit recovery can reopen it.
-func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, attempt store.WorkItemPhase) error {
+// item: dead running units are marked failed and the still-running phase
+// attempt is settled to phaseStatus ("parked" or "cancelled") so bare Resume,
+// named Resume, Cancel, and unit recovery never leave or select a stale
+// running attempt.
+func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, attempt store.WorkItemPhase, phaseStatus string) error {
 	e.observePhaseTimestamps(attempt)
 	if phase.EffectiveShape() == def.ShapeFanOut {
-		if err := e.failInterruptedUnitRows(item, phase, attempt); err != nil {
+		if phaseStatus == "cancelled" {
+			if err := e.sweepPersistedUnits(item, phaseStatus, false); err != nil {
+				return err
+			}
+		} else if err := e.failInterruptedUnitRows(item, phase, attempt); err != nil {
 			return err
 		}
 	}
@@ -190,14 +196,61 @@ func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, at
 	if err := e.store.CompleteWorkItemPhase(
 		item.item.ID, attempt.PhaseID, attempt.Attempt,
 		attempt.OutputEnvelope, attempt.GateTrace,
-		"parked", attempt.ParkCause, 0, endedAt,
+		phaseStatus, attempt.ParkCause, 0, endedAt,
 	); err != nil {
 		return fmt.Errorf("finish deferred crash sweep %s/%s/%d: %w", item.item.ID, attempt.PhaseID, attempt.Attempt, err)
 	}
 	e.emitPhaseState(PhaseEvent{
 		ItemID: item.item.ID, PhaseID: attempt.PhaseID,
-		Attempt: attempt.Attempt, Status: "parked", OccurredAt: endedAt,
+		Attempt: attempt.Attempt, Status: phaseStatus, OccurredAt: endedAt,
 	})
+	return nil
+}
+
+// sweepUnsweptRunningAttempt settles a stale "running" attempt left behind
+// when startup rebuild parked an item as interrupted because
+// ListWorkItemPhases failed transiently. Normal parked items already settled
+// their attempt and are unaffected.
+func (e *Engine) sweepUnsweptRunningAttempt(item *runtimeItem, workflow def.Workflow, phaseStatus string) error {
+	if Reason(item.item.Reason) != ReasonInterrupted || item.phaseID == "" || item.attempt < 1 {
+		return nil
+	}
+	phases, err := e.store.ListWorkItemPhases(item.item.ID)
+	if err != nil {
+		return fmt.Errorf("sweep unswept attempt %q phases: %w", item.item.ID, err)
+	}
+	current, found := phaseAttempt(phases, item.phaseID, item.attempt)
+	if !found || current.Status != "running" {
+		return nil
+	}
+	phase, ok := findPhase(workflow, current.PhaseID)
+	if !ok {
+		return fmt.Errorf("sweep unswept attempt %s/%s: phase is absent from workflow", item.item.ID, current.PhaseID)
+	}
+	return e.finishDeferredCrashSweep(item, phase, current, phaseStatus)
+}
+
+// recoverDeferredTerminal replays startup rebuild's terminal-phase recovery
+// when a phase already persisted a durable terminal envelope (and optional
+// gate trace) before a transient startup ListWorkItemPhases failure parked
+// the item as interrupted. Bare Resume reuses that durable outcome instead of
+// re-executing the finished phase.
+func (e *Engine) recoverDeferredTerminal(item *runtimeItem, current store.WorkItemPhase) error {
+	e.observePhaseTimestamps(current)
+	if err := e.transition(item, StateRunning, ""); err != nil {
+		return err
+	}
+	e.items[item.item.ID] = item
+	if err := e.recoverTerminal(item, current); err != nil {
+		recoverErr := fmt.Errorf("recover terminal phase for item %q: %w", item.item.ID, err)
+		if State(item.item.State) == StateRunning {
+			recoverErr = errors.Join(recoverErr, e.teardown(item, teardownRequest{
+				output: current.OutputEnvelope, cause: recoverErr, phaseStatus: "parked",
+				nextState: StateNeedsHuman, reason: ReasonWiringError,
+			}))
+		}
+		return recoverErr
+	}
 	return nil
 }
 
@@ -231,7 +284,7 @@ func (e *Engine) restoreFanOut(item *runtimeItem) error {
 	// running units were never swept. Finish that crash sweep now that the
 	// phase data is readable again so bare Resume and unit actions can recover.
 	if State(item.item.State) == StateNeedsHuman && Reason(item.item.Reason) == ReasonInterrupted && attempt.Status == "running" {
-		if err := e.finishDeferredCrashSweep(item, phase, attempt); err != nil {
+		if err := e.finishDeferredCrashSweep(item, phase, attempt, "parked"); err != nil {
 			return fmt.Errorf("restore fan-out %s/%s/%d: %w", item.item.ID, item.phaseID, item.attempt, err)
 		}
 	}

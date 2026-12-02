@@ -655,3 +655,241 @@ func TestFanOutListWorkItemPhasesFailureDuringRebuildRecoversOnBareResume(t *tes
 		"work-join":   store.WorkItemUnitPending,
 	})
 }
+
+// TestListWorkItemPhasesFailureNamedResumeSweepsStaleRunningAttempt pins
+// Must-Fix #4 (named Resume): after startup ListWorkItemPhases fails and parks
+// an item with an unswept running attempt, named Resume(phaseID) sweeps the
+// stale running attempt to parked before starting the new phase, so a later
+// park + bare Resume selects the new attempt rather than the stale old one.
+func TestListWorkItemPhasesFailureNamedResumeSweepsStaleRunningAttempt(t *testing.T) {
+	workflow := def.Workflow{
+		ID: "two-phase-named-resume",
+		Phases: []def.Phase{
+			agentPhase("build", nil, []def.Route{{To: "review"}}),
+			agentPhase("review", nil, []def.Route{{To: "done"}}),
+		},
+	}
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := &failListPhasesOnce{targetID: "bad-named"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows:  map[string]def.Workflow{"two-phase-named-resume": workflow},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			item := testItem("bad-named", "project", "two-phase-named-resume", 0)
+			if err := database.CreateWorkItem(item); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(item.ID, snapshot, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: item.ID, PhaseID: "build", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+	requireItemState(t, h.store, "bad-named", StateNeedsHuman, ReasonInterrupted)
+
+	// Named Resume onto "review" must sweep stale "build"/1 to parked first.
+	if err := h.engine.Resume("bad-named", "review", false); err != nil {
+		t.Fatalf("named Resume(review): %v", err)
+	}
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.PhaseID != "review" || starts[0].Key.Attempt != 1 {
+		t.Fatalf("starts after named Resume = %+v, want [review/1]", starts)
+	}
+	phases, err := h.store.ListWorkItemPhases("bad-named")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buildRow, ok := phaseAttempt(phases, "build", 1); !ok || buildRow.Status != "parked" {
+		t.Fatalf("stale build/1 row after named Resume = %+v (ok=%v), want status=parked", buildRow, ok)
+	}
+
+	// Park review/1 and run bare Resume -> must select review, NOT stale build/1.
+	h.runner.complete(t, "bad-named", Outcome{Kind: OutcomeStopped})
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	requireItemState(t, h.store, "bad-named", StateNeedsHuman, ReasonInterrupted)
+
+	if err := h.engine.Resume("bad-named", "", false); err != nil {
+		t.Fatalf("bare Resume after review park: %v", err)
+	}
+	starts = h.runner.started()
+	if len(starts) != 2 || starts[1].Key.PhaseID != "review" || starts[1].Key.Attempt != 2 {
+		t.Fatalf("bare Resume after named Resume started %+v, want review/2", starts)
+	}
+}
+
+// TestListWorkItemPhasesFailureCancelSweepsRunningAttemptAndUnits pins
+// Must-Fix #4 (Cancel): cancelling an item parked after a startup
+// ListWorkItemPhases failure sweeps its stale running attempt to cancelled and
+// fails its stale running units instead of leaving them recorded as running.
+func TestListWorkItemPhasesFailureCancelSweepsRunningAttemptAndUnits(t *testing.T) {
+	workflow := fanOutWorkflow("fanout-cancel-sweep", 2)
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := &failListPhasesOnce{targetID: "bad-cancel"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows:  map[string]def.Workflow{"fanout-cancel-sweep": workflow},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			item := testItem("bad-cancel", "project", "fanout-cancel-sweep", 0)
+			if err := database.CreateWorkItem(item); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(item.ID, snapshot, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: item.ID, PhaseID: "work", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemUnits([]store.WorkItemUnit{
+				{
+					ItemID: item.ID, PhaseID: "work", Attempt: 1, UnitID: "work-unit-0",
+					UnitIndex: 0, Kind: store.WorkItemUnitKindUnit, Provider: testProvider,
+					Status: store.WorkItemUnitDone, UnitAttempt: 1,
+					Envelope: doneEnvelope(true), StartedAt: 22, EndedAt: 23,
+				},
+				{
+					ItemID: item.ID, PhaseID: "work", Attempt: 1, UnitID: "work-unit-1",
+					UnitIndex: 1, Kind: store.WorkItemUnitKindUnit, Provider: testProvider,
+					Status: store.WorkItemUnitRunning, UnitAttempt: 1, StartedAt: 22,
+				},
+				{
+					ItemID: item.ID, PhaseID: "work", Attempt: 1, UnitID: "work-join",
+					UnitIndex: 2, Kind: store.WorkItemUnitKindJoin, Provider: testProvider,
+					Status: store.WorkItemUnitPending, UnitAttempt: 1,
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+	requireItemState(t, h.store, "bad-cancel", StateNeedsHuman, ReasonInterrupted)
+
+	if err := h.engine.Cancel("bad-cancel"); err != nil {
+		t.Fatalf("Cancel(bad-cancel): %v", err)
+	}
+	requireItemState(t, h.store, "bad-cancel", StateCancelled, ReasonInterrupted)
+
+	phases, err := h.store.ListWorkItemPhases("bad-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(phases) != 1 || phases[0].Status != "cancelled" {
+		t.Fatalf("phases after Cancel = %+v, want status=cancelled", phases)
+	}
+	h.requireUnitStatuses(t, "bad-cancel", "work", 1, map[string]string{
+		"work-unit-0": store.WorkItemUnitDone,
+		"work-unit-1": store.WorkItemUnitFailed,
+		"work-join":   store.WorkItemUnitPending,
+	})
+}
+
+// TestListWorkItemPhasesFailureBareResumeReusesDurableTerminalDecision pins
+// Must-Fix #5: when a phase already persisted a durable terminal done envelope
+// (with or without its persisted gate decision) before a transient startup
+// ListWorkItemPhases failure parked the item, bare Resume replays terminal
+// recovery and advances to the next phase instead of re-executing the finished
+// phase.
+func TestListWorkItemPhasesFailureBareResumeReusesDurableTerminalDecision(t *testing.T) {
+	workflow := def.Workflow{
+		ID: "two-phase-terminal-recover",
+		Phases: []def.Phase{
+			agentPhase("build", nil, []def.Route{{To: "review"}}),
+			agentPhase("review", nil, []def.Route{{To: "done"}}),
+		},
+	}
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceTrace, err := json.Marshal(def.GateTrace{
+		Decision: def.RouteDecision{Kind: def.DecisionAdvance, RouteIndex: 0, Target: "review"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name      string
+		status    string
+		gateTrace json.RawMessage
+		endedAt   int64
+	}{
+		{name: "completed_with_gate_trace", status: "completed", gateTrace: advanceTrace, endedAt: 22},
+		{name: "running_with_done_envelope", status: "running", gateTrace: nil, endedAt: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			itemID := "bad-terminal-" + tc.name
+			wrapper := &failListPhasesOnce{targetID: itemID}
+			h := newHarnessWith(t, harnessOptions{
+				workflows:  map[string]def.Workflow{"two-phase-terminal-recover": workflow},
+				projectIDs: []string{"project"},
+				beforeStart: func(database *store.Store) {
+					item := testItem(itemID, "project", "two-phase-terminal-recover", 0)
+					if err := database.CreateWorkItem(item); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemRunStart(item.ID, snapshot, "", "", "", 20); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+						ItemID: item.ID, PhaseID: "build", Attempt: 1,
+						InputEnvelope: json.RawMessage(`{"vars":{}}`), OutputEnvelope: doneEnvelope(true),
+						GateTrace: tc.gateTrace, Status: tc.status, StartedAt: 21, EndedAt: tc.endedAt,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wrapStore: func(handle persistence) persistence {
+					wrapper.persistence = handle
+					return wrapper
+				},
+			})
+			requireItemState(t, h.store, itemID, StateNeedsHuman, ReasonInterrupted)
+
+			if err := h.engine.Resume(itemID, "", false); err != nil {
+				t.Fatalf("bare Resume(%s): %v", itemID, err)
+			}
+			requireItemState(t, h.store, itemID, StateRunning, "")
+			starts := h.runner.started()
+			if len(starts) != 1 || starts[0].Key.PhaseID != "review" || starts[0].Key.Attempt != 1 {
+				t.Fatalf("bare Resume started %+v, want direct advance to [review/1] without re-running build", starts)
+			}
+		})
+	}
+}
