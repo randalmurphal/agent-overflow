@@ -114,6 +114,51 @@ func (c *subagentCards) holds(threadID string) bool {
 	return c.threads[threadID] != nil
 }
 
+// lockForRemoval acquires threadID's card mutex before a thread delete or
+// holder-retirement transaction opens s.db, serializing against concurrent
+// card opens, writes, and flushes. Call commit once the transaction commits
+// to discard all pending accumulators/seeds and evict the entry from
+// c.threads; always defer unlock.
+func (c *subagentCards) lockForRemoval(threadID string) (commit func(), unlock func()) {
+	t := c.acquire(threadID, true)
+	t.mu.Lock()
+	dropped := false
+	commit = func() {
+		dropped = true
+		t.clearStamps()
+		c.mu.Lock()
+		t.stale, t.invalid, t.all, t.relive = nil, false, false, nil
+		if c.threads[t.id] == t {
+			delete(c.threads, t.id)
+		}
+		c.mu.Unlock()
+	}
+	unlock = func() {
+		if dropped {
+			c.mu.Lock()
+			t.refs--
+			if t.refs == 0 && c.threads[t.id] == t {
+				delete(c.threads, t.id)
+			}
+			c.mu.Unlock()
+		} else {
+			c.release(t)
+		}
+		t.mu.Unlock()
+	}
+	return commit, unlock
+}
+
+// clearStamps drops every held accumulator and seed and disconnects open
+// handles from them. The caller holds t.mu.
+func (t *cardThread) clearStamps() {
+	for h := range t.handles {
+		h.levels, h.tray, h.resolved = nil, nil, false
+	}
+	clear(t.stamps)
+	clear(t.seeds)
+}
+
 // relive records that the agents of anchors ids may have started or
 // stopped running: the next card operation makes the cards whose
 // liveness they decide read their chain again (SubagentCard.live), and

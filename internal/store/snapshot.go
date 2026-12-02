@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -50,9 +53,8 @@ func (s *Store) SnapshotTo(destPath string) error {
 // generation exists to prevent).
 func (s *Store) RestoreFrom(srcPath string) (identity Identity, retErr error) {
 	// The copy below toggles foreign_keys and attaches a second database
-	// on the writer connection and relies on the whole sequence running
-	// on that one connection. fileMu keeps the conversion swap, which
-	// retires that connection, from running underneath it.
+	// on one pinned writer connection. fileMu keeps the conversion swap,
+	// which retires connections, from running underneath it.
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()
 	if _, err := os.Stat(srcPath); err != nil {
@@ -66,7 +68,18 @@ func (s *Store) RestoreFrom(srcPath string) (identity Identity, retErr error) {
 	}
 	defer os.Remove(scratch)
 
-	tables, err := s.userTables()
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return Identity{}, fmt.Errorf("store: acquire restore connection: %w", err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil && retErr == nil {
+			retErr = fmt.Errorf("store: release restore connection: %w", err)
+		}
+	}()
+
+	tables, err := userTablesConn(ctx, conn)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -80,35 +93,54 @@ func (s *Store) RestoreFrom(srcPath string) (identity Identity, retErr error) {
 	// orphan every client replica keyed to the real id and, worse, make
 	// two stores claim the same identity. The re-mint below writes it
 	// back.
-	liveBackendID, err := s.backendIDForRestore()
+	liveBackendID, err := backendIDForRestoreQ(&connQueryer{ctx: ctx, conn: conn})
 	if err != nil {
 		return Identity{}, err
 	}
 
-	if _, err := s.db.Exec("PRAGMA foreign_keys=OFF"); err != nil {
-		return Identity{}, fmt.Errorf("store: disable foreign keys: %w", err)
-	}
-	defer func() {
-		if _, err := s.db.Exec("PRAGMA foreign_keys=ON"); err != nil && retErr == nil {
-			retErr = fmt.Errorf("store: re-enable foreign keys: %w", err)
-		}
-	}()
-
-	if _, err := s.db.Exec("ATTACH DATABASE ? AS restore_src", scratch); err != nil {
+	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS restore_src", scratch); err != nil {
 		return Identity{}, fmt.Errorf("store: attach snapshot: %w", err)
 	}
 	defer func() {
-		if _, err := s.db.Exec("DETACH DATABASE restore_src"); err != nil && retErr == nil {
+		if _, err := conn.ExecContext(ctx, "DETACH DATABASE restore_src"); err != nil && retErr == nil {
 			retErr = fmt.Errorf("store: detach snapshot: %w", err)
 		}
 	}()
 
-	srcTables, err := attachedTables(s)
+	srcTables, err := attachedTablesConn(ctx, conn)
 	if err != nil {
 		return Identity{}, err
 	}
 
-	tx, err := s.db.Begin()
+	// Run refusal and snapshot-compatibility checks BEFORE disabling
+	// foreign keys so a refused restore never toggles foreign_keys=OFF.
+	if err := checkRestorePreconditions(ctx, conn, tables, srcTables); err != nil {
+		return Identity{}, err
+	}
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return Identity{}, fmt.Errorf("store: disable foreign keys: %w", err)
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
+			if retErr == nil {
+				retErr = fmt.Errorf("store: re-enable foreign keys: %w", err)
+			}
+			return
+		}
+		var fk int
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
+			if retErr == nil {
+				retErr = fmt.Errorf("store: verify foreign keys enabled: %w", err)
+			}
+			return
+		}
+		if fk != 1 && retErr == nil {
+			retErr = fmt.Errorf("store: foreign keys remained disabled after restore (foreign_keys=%d)", fk)
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return Identity{}, fmt.Errorf("store: begin restore: %w", err)
 	}
@@ -119,42 +151,6 @@ func (s *Store) RestoreFrom(srcPath string) (identity Identity, retErr error) {
 			}
 		}
 	}()
-
-	// A prepared installation and an unsealed snapshot refer to the current
-	// history/projects. Rewinding them underneath a host job would invalidate
-	// a promise already made to the other computer. Completed tombstones remain
-	// preserved below; pending operations must settle before a history restore.
-	var transferring bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM thread_transfers WHERE phase NOT IN ('complete','canceled'))`).Scan(&transferring); err != nil {
-		return Identity{}, err
-	}
-	if transferring {
-		return Identity{}, fmt.Errorf("Finish or cancel conversation transfers before restoring history.")
-	}
-	var recovering bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM main.thread_draft_recoveries) OR EXISTS(SELECT 1 FROM restore_src.thread_draft_recoveries)`).Scan(&recovering); err != nil {
-		return Identity{}, err
-	}
-	if recovering {
-		return Identity{}, fmt.Errorf("Finish recovering edited messages before restoring history; the snapshot must also have no pending edits.")
-	}
-	var commandsRunning bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM remote_jobs WHERE state = 'running')`).Scan(&commandsRunning); err != nil {
-		return Identity{}, err
-	}
-	if commandsRunning {
-		return Identity{}, fmt.Errorf("Finish or cancel remote commands before restoring history.")
-	}
-	var missingOwnership bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM main.owned_threads owned
-WHERE EXISTS(SELECT 1 FROM main.thread_transfers live WHERE live.thread_id = owned.id AND live.direction = 'incoming' AND live.phase = 'complete')
-AND NOT EXISTS(SELECT 1 FROM restore_src.thread_transfers saved JOIN restore_src.threads history ON history.id = saved.thread_id
-WHERE saved.thread_id = owned.id AND saved.direction = 'incoming' AND saved.phase = 'complete' AND saved.ownership_epoch = owned.ownership_epoch))`).Scan(&missingOwnership); err != nil {
-		return Identity{}, err
-	}
-	if missingOwnership {
-		return Identity{}, fmt.Errorf("This snapshot predates a conversation received from another computer. Choose a snapshot made after that transfer completed.")
-	}
 
 	// Bracket the row copy with the history triggers dropped. They exist
 	// to catch writes nobody remembered to account for; a whole-database
@@ -332,6 +328,9 @@ WHERE saved.thread_id = owned.id AND saved.direction = 'incoming' AND saved.phas
 	if err := writeDeferredWatermark(tx, watermark); err != nil {
 		return Identity{}, err
 	}
+	if err := checkRestoreForeignKeysTx(ctx, tx); err != nil {
+		return Identity{}, err
+	}
 	// The subagent card accumulators describe the rows being replaced.
 	s.cards.resetAll()
 
@@ -387,23 +386,24 @@ func restoreEmptiesTable(table string) bool {
 	return strings.HasPrefix(table, "tracker_cache_")
 }
 
-// migratedScratchCopy copies the snapshot beside itself and runs the
+// migratedScratchCopy streams the snapshot to a temp file and runs the
 // migration chain on the copy, returning the scratch path. The caller
 // removes it.
 func migratedScratchCopy(srcPath string) (string, error) {
-	data, err := os.ReadFile(srcPath)
+	srcFile, err := os.Open(srcPath)
 	if err != nil {
-		return "", fmt.Errorf("store: read snapshot: %w", err)
+		return "", fmt.Errorf("store: open snapshot: %w", err)
 	}
+	defer srcFile.Close()
 	scratchFile, err := os.CreateTemp("", "ao-restore-*.db")
 	if err != nil {
 		return "", fmt.Errorf("store: scratch copy: %w", err)
 	}
 	scratch := scratchFile.Name()
-	if _, err := scratchFile.Write(data); err != nil {
+	if _, err := io.Copy(scratchFile, srcFile); err != nil {
 		scratchFile.Close()
 		os.Remove(scratch)
-		return "", fmt.Errorf("store: write scratch copy: %w", err)
+		return "", fmt.Errorf("store: copy snapshot to scratch: %w", err)
 	}
 	if err := scratchFile.Close(); err != nil {
 		os.Remove(scratch)
@@ -421,11 +421,112 @@ func migratedScratchCopy(srcPath string) (string, error) {
 	return scratch, nil
 }
 
-// userTables lists main-schema tables in a stable order, excluding
+type connQueryer struct {
+	ctx  context.Context
+	conn *sql.Conn
+}
+
+func (c *connQueryer) Query(query string, args ...any) (*sql.Rows, error) {
+	return c.conn.QueryContext(c.ctx, query, args...)
+}
+
+func (c *connQueryer) QueryRow(query string, args ...any) *sql.Row {
+	return c.conn.QueryRowContext(c.ctx, query, args...)
+}
+
+func checkRestorePreconditions(ctx context.Context, conn *sql.Conn, tables []string, srcTables map[string]bool) error {
+	// A prepared installation and an unsealed snapshot refer to the current
+	// history/projects. Rewinding them underneath a host job would invalidate
+	// a promise already made to the other computer. Completed tombstones remain
+	// preserved below; pending operations must settle before a history restore.
+	var transferring bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_transfers WHERE phase NOT IN ('complete','canceled'))`).Scan(&transferring); err != nil {
+		return err
+	}
+	if transferring {
+		return fmt.Errorf("Finish or cancel conversation transfers before restoring history.")
+	}
+	var recovering bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.thread_draft_recoveries) OR EXISTS(SELECT 1 FROM restore_src.thread_draft_recoveries)`).Scan(&recovering); err != nil {
+		return err
+	}
+	if recovering {
+		return fmt.Errorf("Finish recovering edited messages before restoring history; the snapshot must also have no pending edits.")
+	}
+	var commandsRunning bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM remote_jobs WHERE state = 'running')`).Scan(&commandsRunning); err != nil {
+		return err
+	}
+	if commandsRunning {
+		return fmt.Errorf("Finish or cancel remote commands before restoring history.")
+	}
+	var missingOwnership bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.owned_threads owned
+WHERE EXISTS(SELECT 1 FROM main.thread_transfers live WHERE live.thread_id = owned.id AND live.direction = 'incoming' AND live.phase = 'complete')
+AND NOT EXISTS(SELECT 1 FROM restore_src.thread_transfers saved JOIN restore_src.threads history ON history.id = saved.thread_id
+WHERE saved.thread_id = owned.id AND saved.direction = 'incoming' AND saved.phase = 'complete' AND saved.ownership_epoch = owned.ownership_epoch))`).Scan(&missingOwnership); err != nil {
+		return err
+	}
+	if missingOwnership {
+		return fmt.Errorf("This snapshot predates a conversation received from another computer. Choose a snapshot made after that transfer completed.")
+	}
+	for _, table := range tables {
+		if restoreEmptiesTable(table) || restoreSkipsTable(table) {
+			continue
+		}
+		if !srcTables[table] {
+			return fmt.Errorf("store: restore: snapshot missing table %s", table)
+		}
+	}
+	return nil
+}
+
+// checkRestoreForeignKeysTx verifies foreign-key integrity on all restored and
+// skipped tables before commit, refusing and rolling back if a snapshot would
+// break FK integrity. Preserved thread_requests and thread_request_receipts
+// references to threads are skipped because RestoreFrom intentionally keeps
+// those authoritative records across snapshots that predate the thread
+// (see TestRestoreIssuesFreshRevisionsForChangedWorkerFacts in
+// spawn_revisions_test.go and TestRestoreKeepsOwedOwnerOps in
+// thread_owner_ops_test.go).
+func checkRestoreForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
+	if err := compileForeignKeyCheck(ctx, tx); err != nil {
+		return fmt.Errorf("store: restore: %w", err)
+	}
+	probes, err := foreignKeyProbes(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("store: restore: %w", err)
+	}
+	checked := map[string]bool{}
+	for _, probe := range probes {
+		if probe.parent == "threads" && (probe.table == "thread_requests" || probe.table == "thread_request_receipts") {
+			continue
+		}
+		if checked[probe.table] {
+			continue
+		}
+		if probe.query != "" {
+			found, err := foreignKeyProbeFinds(ctx, tx, probe.query)
+			if err != nil {
+				return fmt.Errorf("store: restore: foreign key check of %q (foreign key %d): %w", probe.table, probe.id, err)
+			}
+			if !found {
+				continue
+			}
+		}
+		checked[probe.table] = true
+		if err := reportForeignKeyViolation(ctx, tx, probe.table); err != nil {
+			return fmt.Errorf("store: restore: snapshot breaks foreign key integrity of %s: %w", probe.table, err)
+		}
+	}
+	return nil
+}
+
+// userTablesConn lists main-schema tables in a stable order, excluding
 // SQLite internals. Order doesn't matter for the restore copy (FKs are
 // off) but stability keeps errors reproducible.
-func (s *Store) userTables() ([]string, error) {
-	rows, err := s.db.Query(`SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+func userTablesConn(ctx context.Context, conn *sql.Conn) ([]string, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list tables: %w", err)
 	}
@@ -441,10 +542,10 @@ func (s *Store) userTables() ([]string, error) {
 	return out, rows.Err()
 }
 
-// attachedTables reports the restore_src schema's table set (including
+// attachedTablesConn reports the restore_src schema's table set (including
 // sqlite_sequence when present).
-func attachedTables(s *Store) (map[string]bool, error) {
-	rows, err := s.db.Query(`SELECT name FROM restore_src.sqlite_master WHERE type='table'`)
+func attachedTablesConn(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT name FROM restore_src.sqlite_master WHERE type='table'`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list snapshot tables: %w", err)
 	}

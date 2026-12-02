@@ -507,6 +507,8 @@ func readsThroughLineageTx(tx *sql.Tx, id string) (bool, error) {
 // false when rows remain that no fork reads any more, for the drain to
 // take first.
 func (s *Store) finishThreadDelete(id string) (bool, error) {
+	dropCards, unlockCards := s.cards.lockForRemoval(id)
+	defer unlockCards()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin delete thread %s: %w", id, err)
@@ -551,6 +553,7 @@ func (s *Store) finishThreadDelete(id string) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("store: commit delete thread %s: %w", id, err)
 	}
+	dropCards()
 	s.noteAgentRecordDeleted(deletedHome)
 	if reads {
 		s.holdersMayBeReleased()
@@ -587,6 +590,11 @@ func maxReaderCutTx(q sqlQueryer, id string) (timelineRow, bool, error) {
 // transaction: readers either see the prior chunk or the shortened history
 // with its new stamp, and any failure rolls the flag back with the rows.
 func (s *Store) deleteThreadItemsChunk(id string) (int64, error) {
+	t := s.cards.acquire(id, true)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	defer s.cards.release(t)
+
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("store: begin delete thread %s item chunk: %w", id, err)
@@ -638,6 +646,9 @@ func (s *Store) deleteThreadItemsChunk(id string) (int64, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: commit delete thread %s item chunk: %w", id, err)
+	}
+	if n > 0 {
+		t.clearStamps()
 	}
 	return n, nil
 }

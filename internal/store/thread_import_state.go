@@ -21,6 +21,8 @@ func (s *Store) RollbackImportedThread(threadID string) error {
 	if threadID == "" {
 		return fmt.Errorf("store: rollback imported thread: thread id is required")
 	}
+	dropCards, unlockCards := s.cards.lockForRemoval(threadID)
+	defer unlockCards()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin rollback imported thread %s: %w", threadID, err)
@@ -46,6 +48,25 @@ func (s *Store) RollbackImportedThread(threadID string) error {
 	if err != nil {
 		return err
 	}
+	// Drain items (plus their payloads via delete triggers and search rows)
+	// at or after the forks' last cut before retireToHolderTx drops post-cut
+	// turns and turns the thread into a holder.
+	if cut, read, err := maxReaderCutTx(tx, threadID); err != nil {
+		return err
+	} else if read {
+		for {
+			n, err := deleteItemsAndSearchRowsTx(tx, threadID, deleteThreadItemChunkSQL,
+				[]any{threadID, cut.turn, cut.item},
+				fmt.Sprintf("store: delete rolled-back post-cut items of %s", threadID),
+			)
+			if err != nil {
+				return err
+			}
+			if n < deleteThreadItemChunk {
+				break
+			}
+		}
+	}
 	retired, err := retireToHolderTx(tx, threadID)
 	if err != nil {
 		return err
@@ -65,6 +86,7 @@ func (s *Store) RollbackImportedThread(threadID string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit rollback imported thread %s: %w", threadID, err)
 	}
+	dropCards()
 	if reads {
 		s.holdersMayBeReleased()
 	}
