@@ -100,13 +100,29 @@ func (e *Engine) cancelSubtree(child store.WorkItem, depth int) error {
 }
 
 // cancelEvictedChild cancels a parked descendant the scheduler no longer holds
-// in memory. It owns no resources and no runner — parking released both — so
-// the transition is the whole teardown for it.
+// in memory. It owns no resources and no runner — parking released both — but
+// it may still hold an unswept running attempt or retained running call units
+// (for example a paused middle fan-out whose children cancelSubtree just
+// cancelled), so those are swept while preserving an already-parked phase row.
 func (e *Engine) cancelEvictedChild(child store.WorkItem) error {
+	var errs []error
+	if State(child.State) == StateNeedsHuman {
+		loaded, err := e.loadParked(child.ID)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			if err := e.sweepUnsweptRunningAttempt(loaded, "cancelled", false); err != nil {
+				errs = append(errs, err)
+			}
+			if err := e.sweepPersistedUnits(loaded, "cancelled", false); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	endedAt := e.timestamp()
 	if err := e.store.UpdateWorkItemState(child.ID, string(StateCancelled), string(ReasonInterrupted), endedAt); err != nil {
-		return fmt.Errorf("cancel parked child %q: %w", child.ID, err)
+		return errors.Join(append(errs, fmt.Errorf("cancel parked child %q: %w", child.ID, err))...)
 	}
 	e.emitItemState(child.ID, child.ProjectID, State(child.State), StateCancelled, ReasonInterrupted)
-	return nil
+	return errors.Join(errs...)
 }

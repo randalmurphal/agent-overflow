@@ -45,6 +45,8 @@ func (s *Store) DeleteEmptyDraftThread(threadID string) (bool, error) {
 	if threadID == "" {
 		return false, fmt.Errorf("store: delete empty draft thread: thread id is required")
 	}
+	dropCards, unlockCards := s.cards.lockForRemoval(threadID)
+	defer unlockCards()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin delete empty draft thread %s: %w", threadID, err)
@@ -82,6 +84,7 @@ func (s *Store) DeleteEmptyDraftThread(threadID string) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("store: commit delete empty draft thread %s: %w", threadID, err)
 	}
+	dropCards()
 	if reads {
 		s.holdersMayBeReleased()
 	}

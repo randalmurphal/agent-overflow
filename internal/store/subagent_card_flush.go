@@ -6,33 +6,40 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"agent-overflow/internal/threadmode"
 )
 
 // Flush.
 
 var (
 	// flushSubagentStampSQL writes an accumulator back to its stamp row
-	// while the row is at the generation and state it was read at.
+	// while the row is at the generation and state it was read at and the
+	// thread is not a frozen holder (subagentStampsFrozen).
 	flushSubagentStampSQL = `UPDATE subagent_aggregates SET ` +
 		strings.Join(subagentAggregateValueColumns, " = ?, ") + ` = ?
- WHERE thread_id = ? AND item_id = ? AND gen = ? AND state = ` + aggCleanLiteral
+ WHERE thread_id = ? AND item_id = ? AND gen = ? AND state = ` + aggCleanLiteral + `
+   AND EXISTS (SELECT 1 FROM threads th WHERE th.id = subagent_aggregates.thread_id AND th.mode <> ` + sqlTextLiteral(threadmode.ModeHolder) + `)`
 	// flushSubagentStampInsertSQL writes the first stamp of an anchor
-	// that had none, while it has none and the row still anchors.
+	// that had none, while it has none, the row still anchors, and the
+	// thread is not a frozen holder.
 	flushSubagentStampInsertSQL = `INSERT INTO subagent_aggregates (thread_id, item_id, state, gen, ` +
 		strings.Join(subagentAggregateValueColumns, ", ") + `)
 SELECT ?1, ?2, ` + aggCleanLiteral + `, ?3` + strings.Repeat(", ?", len(subagentAggregateValueColumns)) + `
  WHERE EXISTS (SELECT 1 FROM items a WHERE a.thread_id = ?1 AND a.id = ?2 AND ` + aggAnchorableSQL("a.") + `)
+   AND EXISTS (SELECT 1 FROM threads th WHERE th.id = ?1 AND th.mode <> ` + sqlTextLiteral(threadmode.ModeHolder) + `)
 ON CONFLICT (thread_id, item_id) DO NOTHING`
 	// flushSubagentCarrierInsertSQL writes the first stamp of a carrier a
 	// resume prompt opened in memory (notePrompt), while the row is still
 	// the carrier of the root the last parameter names, with no stamp and
-	// no child of its own.
+	// no child of its own, and the thread is not a frozen holder.
 	flushSubagentCarrierInsertSQL = `INSERT INTO subagent_aggregates (thread_id, item_id, state, gen, ` +
 		strings.Join(subagentAggregateValueColumns, ", ") + `)
 SELECT ?1, ?2, ` + aggCleanLiteral + `, ?3` + strings.Repeat(", ?", len(subagentAggregateValueColumns)) + `
  WHERE EXISTS (SELECT 1 FROM items a WHERE a.thread_id = ?1 AND a.id = ?2 AND ` + aggAnchorableSQL("a.") + `
                  AND ` + aggTranscriptRootSQL("a.") + ` = ` + carrierRootParam + `
                  AND NOT ` + aggHasLocalChildSQL("a.thread_id", "a.id", "") + `)
+   AND EXISTS (SELECT 1 FROM threads th WHERE th.id = ?1 AND th.mode <> ` + sqlTextLiteral(threadmode.ModeHolder) + `)
 ON CONFLICT (thread_id, item_id) DO NOTHING`
 )
 
@@ -60,6 +67,18 @@ func (s *Store) flushLocked(t *cardThread, only map[*cardStamp]struct{}, changed
 // first stamp write; a flush inside an item write, whose own rows already
 // did, passes one that does nothing.
 func (s *Store) flushCardsTx(tx *sql.Tx, t *cardThread, only map[*cardStamp]struct{}, changedOut *[]string, bump func() error) (func(), error) {
+	var mode string
+	err := tx.QueryRow(`SELECT mode FROM threads WHERE id = ?`, t.id).Scan(&mode)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) || mode == threadmode.ModeHolder:
+		// Deleted threads and frozen holders never take stamp writes or
+		// history_rev bumps (subagentStampsFrozen).
+		return func() {
+			t.clearStamps()
+		}, nil
+	case err != nil:
+		return nil, fmt.Errorf("store: check thread %s before flushing subagent cards: %w", t.id, err)
+	}
 	var ids []string
 	if only == nil {
 		for id, st := range t.stamps {

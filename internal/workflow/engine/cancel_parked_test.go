@@ -102,6 +102,69 @@ func TestCancelOfAPausedCampaignCancelsItsUnitCallChildren(t *testing.T) {
 	h.requireNoHeldResources(t)
 }
 
+// In a 3-level tree (root -> middle fan-out -> leaf), pausing the root evicts
+// the middle fan-out while retaining its call unit as running. Cancelling the
+// paused root routes the middle run through cancelEvictedChild, which must
+// settle the middle fan-out's retained call unit while preserving its parked
+// phase row.
+func TestCancelOfPausedThreeLevelTreeSweepsMiddleFanOutUnits(t *testing.T) {
+	middleWf := callUnitWorkflow("leaf", 1)
+	middleWf.ID = "middle"
+	workflows := map[string]def.Workflow{
+		"root": {
+			ID: "root",
+			Phases: []def.Phase{
+				callPhaseDef("dispatch", "middle", nil, 0, []def.Route{{To: "done"}}),
+			},
+		},
+		"middle": middleWf,
+		"leaf":   childWorkflow("leaf"),
+	}
+	h := newCallHarness(t, workflows, nil)
+	root := testItem("root", "project", "root", 0)
+	root.WorktreePath = "/tmp/root-worktree"
+	root.Branch = "ao-root"
+	root.BaseBranch = "main"
+	if err := h.engine.StartItem(root); err != nil {
+		t.Fatal(err)
+	}
+	middle := h.callChild(t, "root", "dispatch", 1)
+	h.runner.complete(t, middle.ID, Outcome{Kind: OutcomeDone, Envelope: doneEnvelope(true)})
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	leaf := h.unitCallChild(t, middle.ID, "wave", 1, "wave-unit-0")
+
+	if err := h.engine.PauseItem("root"); err != nil {
+		t.Fatal(err)
+	}
+	requireItemState(t, h.store, "root", StateNeedsHuman, ReasonPaused)
+	requireItemState(t, h.store, middle.ID, StateNeedsHuman, ReasonPaused)
+	requireItemState(t, h.store, leaf.ID, StateNeedsHuman, ReasonPaused)
+	h.requireUnitStatuses(t, middle.ID, "wave", 1, map[string]string{
+		"wave-unit-0": store.WorkItemUnitRunning,
+		"wave-join":   store.WorkItemUnitPending,
+	})
+
+	if err := h.engine.Cancel("root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	requireItemState(t, h.store, "root", StateCancelled, ReasonInterrupted)
+	requireItemState(t, h.store, middle.ID, StateCancelled, ReasonInterrupted)
+	requireItemState(t, h.store, leaf.ID, StateCancelled, ReasonInterrupted)
+	if waveRow := h.phaseAttempt(t, middle.ID, "wave", 1); waveRow.Status != "parked" {
+		t.Fatalf("middle wave/1 status after root Cancel = %q, want parked", waveRow.Status)
+	}
+	h.requireUnitStatuses(t, middle.ID, "wave", 1, map[string]string{
+		"wave-unit-0": store.WorkItemUnitFailed,
+		"wave-join":   store.WorkItemUnitPending,
+	})
+	h.requireNoHeldResources(t)
+}
+
 // A parked descendant cancelled on its own reaches the parent still waiting on
 // it through the ordinary terminal-transition path. The parent does not fail:
 // the child was stopped on purpose and the parent's own work is intact, so

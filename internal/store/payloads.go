@@ -140,38 +140,40 @@ func (s *Store) GetPayloadMeta(threadID, id string) (PayloadMeta, error) {
 }
 
 func (s *Store) GetPayloadData(threadID, id string) ([]byte, error) {
-	var data []byte
-	query, args, err := payloadByIDQuery(s.reader(), threadID, id, "p.data")
-	if err != nil {
-		return nil, fmt.Errorf("store: get payload data %s: %w", id, err)
-	}
-	err = s.reader().QueryRow(query, args...).Scan(&data)
-	if err != nil {
-		return nil, fmt.Errorf("store: get payload data %s: %w", id, err)
-	}
-	rows, err := s.reader().Query(
-		`SELECT data
-		   FROM timeline_payload_chunks
-		  WHERE thread_id = ? AND payload_id = ?
-		  ORDER BY chunk_index`,
-		threadID, id,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("store: get payload data chunks %s: %w", id, err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var chunk []byte
-		if err := rows.Scan(&chunk); err != nil {
-			return nil, fmt.Errorf("store: scan payload chunk %s: %w", id, err)
+	return readSnapshot(s.reader(), "payload data", func(q sqlQueryer) ([]byte, error) {
+		var data []byte
+		query, args, err := payloadByIDQuery(q, threadID, id, "p.data")
+		if err != nil {
+			return nil, fmt.Errorf("store: get payload data %s: %w", id, err)
 		}
-		data = append(data, chunk...)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: payload chunk rows %s: %w", id, err)
-	}
-	return data, nil
+		err = q.QueryRow(query, args...).Scan(&data)
+		if err != nil {
+			return nil, fmt.Errorf("store: get payload data %s: %w", id, err)
+		}
+		rows, err := q.Query(
+			`SELECT data
+			   FROM timeline_payload_chunks
+			  WHERE thread_id = ? AND payload_id = ?
+			  ORDER BY chunk_index`,
+			threadID, id,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("store: get payload data chunks %s: %w", id, err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var chunk []byte
+			if err := rows.Scan(&chunk); err != nil {
+				return nil, fmt.Errorf("store: scan payload chunk %s: %w", id, err)
+			}
+			data = append(data, chunk...)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("store: payload chunk rows %s: %w", id, err)
+		}
+		return data, nil
+	})
 }
 
 // GetPayloadChunk returns up to maxBytes of a payload starting at byte
@@ -187,79 +189,91 @@ func (s *Store) GetPayloadChunk(threadID, id string, offset, maxBytes int) ([]by
 	if maxBytes < 0 {
 		maxBytes = 0
 	}
-	baseLen, total, err := s.payloadLengths(threadID, id)
+	type payloadChunkResult struct {
+		data  []byte
+		total int
+		eof   bool
+	}
+	res, err := readSnapshot(s.reader(), "payload chunk", func(q sqlQueryer) (payloadChunkResult, error) {
+		baseLen, total, err := payloadLengthsQ(q, threadID, id)
+		if err != nil {
+			return payloadChunkResult{}, err
+		}
+		if maxBytes == 0 || offset >= total {
+			return payloadChunkResult{data: []byte{}, total: total, eof: offset >= total}, nil
+		}
+
+		requestOffset := offset
+		curOffset := offset
+		// Compared before it is added: offset + maxBytes can overflow.
+		limit := total
+		if maxBytes < total-curOffset {
+			limit = curOffset + maxBytes
+		}
+		result := make([]byte, 0, limit-curOffset)
+		if curOffset < baseLen {
+			baseLimit := limit
+			if baseLimit > baseLen {
+				baseLimit = baseLen
+			}
+			var base []byte
+			query, args, err := payloadByIDQuery(q, threadID, id, "p.data AS data")
+			if err != nil {
+				return payloadChunkResult{}, fmt.Errorf("store: get payload base chunk %s: %w", id, err)
+			}
+			err = q.QueryRow(
+				`SELECT substr(data, ?, ?) FROM (`+query+`)`,
+				append([]any{curOffset + 1, baseLimit - curOffset}, args...)...,
+			).Scan(&base)
+			if err != nil {
+				return payloadChunkResult{}, fmt.Errorf("store: get payload base chunk %s: %w", id, err)
+			}
+			result = append(result, base...)
+			curOffset = baseLimit
+		}
+		if curOffset < limit {
+			rows, err := q.Query(
+				`SELECT substr(
+				            data,
+				            CASE WHEN ? > start_offset THEN ? - start_offset + 1 ELSE 1 END,
+				            ?
+				        )
+				   FROM timeline_payload_chunks
+				  WHERE thread_id = ? AND payload_id = ?
+				    AND start_offset + data_length > ?
+				    AND start_offset < ?
+				  ORDER BY chunk_index`,
+				curOffset, curOffset, limit-curOffset, threadID, id, curOffset, limit,
+			)
+			if err != nil {
+				return payloadChunkResult{}, fmt.Errorf("store: get payload chunks %s: %w", id, err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var chunk []byte
+				if err := rows.Scan(&chunk); err != nil {
+					return payloadChunkResult{}, fmt.Errorf("store: scan payload chunk %s: %w", id, err)
+				}
+				remaining := limit - (requestOffset + len(result))
+				if remaining <= 0 {
+					break
+				}
+				if len(chunk) > remaining {
+					chunk = chunk[:remaining]
+				}
+				result = append(result, chunk...)
+			}
+			if err := rows.Err(); err != nil {
+				return payloadChunkResult{}, fmt.Errorf("store: payload chunk rows %s: %w", id, err)
+			}
+		}
+		nextOffset := requestOffset + len(result)
+		return payloadChunkResult{data: result, total: total, eof: nextOffset >= total}, nil
+	})
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if maxBytes == 0 || offset >= total {
-		return []byte{}, total, offset >= total, nil
-	}
-
-	requestOffset := offset
-	// Compared before it is added: offset + maxBytes can overflow.
-	limit := total
-	if maxBytes < total-offset {
-		limit = offset + maxBytes
-	}
-	result := make([]byte, 0, limit-offset)
-	if offset < baseLen {
-		baseLimit := limit
-		if baseLimit > baseLen {
-			baseLimit = baseLen
-		}
-		var base []byte
-		query, args, err := payloadByIDQuery(s.reader(), threadID, id, "p.data AS data")
-		if err != nil {
-			return nil, 0, false, fmt.Errorf("store: get payload base chunk %s: %w", id, err)
-		}
-		err = s.reader().QueryRow(
-			`SELECT substr(data, ?, ?) FROM (`+query+`)`,
-			append([]any{offset + 1, baseLimit - offset}, args...)...,
-		).Scan(&base)
-		if err != nil {
-			return nil, 0, false, fmt.Errorf("store: get payload base chunk %s: %w", id, err)
-		}
-		result = append(result, base...)
-		offset = baseLimit
-	}
-	if offset < limit {
-		rows, err := s.reader().Query(
-			`SELECT substr(
-			            data,
-			            CASE WHEN ? > start_offset THEN ? - start_offset + 1 ELSE 1 END,
-			            ?
-			        )
-			   FROM timeline_payload_chunks
-			  WHERE thread_id = ? AND payload_id = ?
-			    AND start_offset + data_length > ?
-			    AND start_offset < ?
-			  ORDER BY chunk_index`,
-			offset, offset, limit-offset, threadID, id, offset, limit,
-		)
-		if err != nil {
-			return nil, 0, false, fmt.Errorf("store: get payload chunks %s: %w", id, err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var chunk []byte
-			if err := rows.Scan(&chunk); err != nil {
-				return nil, 0, false, fmt.Errorf("store: scan payload chunk %s: %w", id, err)
-			}
-			remaining := limit - (requestOffset + len(result))
-			if remaining <= 0 {
-				break
-			}
-			if len(chunk) > remaining {
-				chunk = chunk[:remaining]
-			}
-			result = append(result, chunk...)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, 0, false, fmt.Errorf("store: payload chunk rows %s: %w", id, err)
-		}
-	}
-	nextOffset := requestOffset + len(result)
-	return result, total, nextOffset >= total, nil
+	return res.data, res.total, res.eof, nil
 }
 
 // payloadLengthsQuery reads a payload's base length and the end of its
@@ -279,13 +293,17 @@ func payloadLengthsQuery(q sqlQueryer, threadID, id string) (string, []any, erro
 }
 
 func (s *Store) payloadLengths(threadID, id string) (int, int, error) {
+	return payloadLengthsQ(s.reader(), threadID, id)
+}
+
+func payloadLengthsQ(q sqlQueryer, threadID, id string) (int, int, error) {
 	var baseLen int
 	var appendedEnd sql.NullInt64
-	query, args, err := payloadLengthsQuery(s.reader(), threadID, id)
+	query, args, err := payloadLengthsQuery(q, threadID, id)
 	if err != nil {
 		return 0, 0, fmt.Errorf("store: get payload length %s: %w", id, err)
 	}
-	err = s.reader().QueryRow(query, args...).Scan(&baseLen, &appendedEnd)
+	err = q.QueryRow(query, args...).Scan(&baseLen, &appendedEnd)
 	if err != nil {
 		return 0, 0, fmt.Errorf("store: get payload length %s: %w", id, err)
 	}

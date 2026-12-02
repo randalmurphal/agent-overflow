@@ -73,6 +73,9 @@ type Harness struct {
 	// primeTemplate builds the migrated database image under a directory;
 	// a test replaces it to hold the build.
 	primeTemplate func(ctx context.Context, parent string) error
+	// restoreSnapshot restores a database snapshot; nil uses database.RestoreFrom.
+	// Tests replace it to simulate a post-commit cleanup error.
+	restoreSnapshot func(srcPath string) (store.Identity, error)
 
 	mu            sync.Mutex
 	replayer      *harness.Replayer     // lazy; see replayerEngine
