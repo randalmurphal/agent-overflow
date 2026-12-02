@@ -1248,32 +1248,24 @@ func TestWatchSubagentResumeWakeRoundAndSubagentUsage(t *testing.T) {
 	var r2Usage provider.TokenUsage
 	var sawRound2Text, sawRound1Dup, sawParentRecipientLabel, sawRound2Notif bool
 	for _, ev := range round2Events {
-		switch ev.Kind {
-		case provider.EventSubagentUsage:
-			if ev.SubagentUsage != nil {
-				for _, m := range ev.SubagentUsage.Models {
-					r2Usage.Add(m.TokenUsage)
-				}
+		if ev.Kind == provider.EventSubagentUsage && ev.SubagentUsage != nil {
+			for _, m := range ev.SubagentUsage.Models {
+				r2Usage.Add(m.TokenUsage)
 			}
-		case provider.EventTextDelta:
+		} else if ev.Kind == provider.EventTextDelta {
 			if ev.ItemID == "agy-sub:"+childID+":text:1" {
 				sawRound1Dup = true
 			}
 			if ev.ItemID == "agy-sub:"+childID+":text:5" && ev.ParentToolUseID == "call_launch_1" {
 				sawRound2Text = true
 			}
-		case provider.EventToolStart:
-			if ev.ParentToolUseID == "call_launch_1" && ev.ItemType == "SendMessage" {
-				var m map[string]any
-				if json.Unmarshal(ev.Meta, &m) == nil && m["recipient_description"] == "Parent Agent" {
-					sawParentRecipientLabel = true
-				}
+		} else if ev.Kind == provider.EventToolStart && ev.ParentToolUseID == "call_launch_1" && ev.ItemType == "SendMessage" {
+			var m map[string]any
+			if json.Unmarshal(ev.Meta, &m) == nil && m["recipient_description"] == "Parent Agent" {
+				sawParentRecipientLabel = true
 			}
-		case provider.EventBackgroundTaskNotification:
-			if ev.ItemID == "call_send_2" && ev.Content == "Round 2 report." {
-				sawRound2Notif = true
-			}
-		default:
+		} else if ev.Kind == provider.EventBackgroundTaskNotification && ev.ItemID == "call_send_2" && ev.Content == "Round 2 report." {
+			sawRound2Notif = true
 		}
 	}
 	if sawRound1Dup {

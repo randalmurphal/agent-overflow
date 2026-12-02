@@ -2156,38 +2156,30 @@ func TestACPSendMessageResumesIdleSubagentAsCarrierAndCollectsWakeUsage(t *testi
 	defer mu.Unlock()
 	var sawCarrierMeta, sawResumePrompt, sawBgComplete, sawWakeTurnUsage bool
 	for _, ev := range events {
-		switch ev.Kind {
-		case provider.EventToolStart:
-			if ev.ItemID == "call_send_2" {
-				var m map[string]any
-				_ = json.Unmarshal(ev.Meta, &m)
-				if m["meta_update_only"] == true && m["transcript_root_id"] == "call_launch_1" && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" && ev.TurnID == "acp-wake-1" {
-					sawCarrierMeta = true
-				}
+		if ev.Kind == provider.EventToolStart && ev.ItemID == "call_send_2" {
+			var m map[string]any
+			_ = json.Unmarshal(ev.Meta, &m)
+			if m["meta_update_only"] == true && m["transcript_root_id"] == "call_launch_1" && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" && ev.TurnID == "acp-wake-1" {
+				sawCarrierMeta = true
 			}
-		case provider.EventUserText:
-			if ev.ParentToolUseID == "call_send_2" && ev.ItemID == provider.SubagentOpeningPromptItemID("call_send_2") && ev.ContentPresent && ev.Content == "Apply final fix." && ev.TurnID == "acp-wake-1" {
-				var m map[string]any
-				_ = json.Unmarshal(ev.Meta, &m)
-				if m[provider.MetaSubagentResumePromptKey] == true && m[provider.MetaTranscriptRootIDKey] == "call_launch_1" {
-					sawResumePrompt = true
-				}
+		} else if ev.Kind == provider.EventUserText && ev.ParentToolUseID == "call_send_2" && ev.ItemID == provider.SubagentOpeningPromptItemID("call_send_2") && ev.ContentPresent && ev.Content == "Apply final fix." && ev.TurnID == "acp-wake-1" {
+			var m map[string]any
+			_ = json.Unmarshal(ev.Meta, &m)
+			if m[provider.MetaSubagentResumePromptKey] == true && m[provider.MetaTranscriptRootIDKey] == "call_launch_1" {
+				sawResumePrompt = true
 			}
-		case provider.EventToolComplete:
-			if ev.ItemID == "call_send_2" {
-				var m map[string]any
-				_ = json.Unmarshal(ev.Meta, &m)
-				if m["is_background"] == true && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" {
-					sawBgComplete = true
-				}
+		} else if ev.Kind == provider.EventToolComplete && ev.ItemID == "call_send_2" {
+			var m map[string]any
+			_ = json.Unmarshal(ev.Meta, &m)
+			if m["is_background"] == true && m["task_id"] == "b3e34c87-e1cf-4024-a90a-ea95dc3ee16d" {
+				sawBgComplete = true
 			}
-		case provider.EventTurnComplete:
+		} else if ev.Kind == provider.EventTurnComplete {
 			if wire, ok := ev.TurnComplete.(*provider.WireTurnCompleteMeta); ok && wire.Usage != nil {
 				if wire.Usage.InputTokens == 2000 && len(wire.ModelUsage) == 1 && wire.ModelUsage[0].Model == "gemini-4-neon" {
 					sawWakeTurnUsage = true
 				}
 			}
-		default:
 		}
 	}
 	if !sawCarrierMeta || !sawResumePrompt || !sawBgComplete {
