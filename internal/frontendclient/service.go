@@ -16,36 +16,36 @@ import (
 	"agent-overflow/internal/highlightapp"
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/soundlib"
-	"agent-overflow/internal/spinner"
 	"agent-overflow/internal/sshsetup"
 	"agent-overflow/internal/theme"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/uitrace"
+	"agent-overflow/internal/workingsprite"
 )
 
 // Only these methods are registered on the local controller. Their names use
 // the existing App wire IDs; all actual behavior stays in its owning package.
 type service struct {
-	ctx          context.Context
-	cancel       context.CancelFunc
-	cfg          Config
-	computers    *attachedbackends.Manager
-	bus          *transport.EventBus
-	theme        *theme.Service
-	spinner      *spinner.Service
-	sound        *soundlib.Service
-	keys         *keybindings.Service
-	highlight    *highlightapp.Service
-	updater      *appupdate.Service
-	errors       *uitrace.Tracer
-	ssh          *sshsetup.Manager
-	nameWatch    *assetwatch.DeviceNameWatcher
-	themeWatch   *assetwatch.ThemeWatcher
-	spinnerWatch *assetwatch.SpinnerWatcher
-	soundWatch   *assetwatch.SoundWatcher
-	mu           sync.Mutex
-	closed       bool
-	jobs         sync.WaitGroup
+	ctx                context.Context
+	cancel             context.CancelFunc
+	cfg                Config
+	computers          *attachedbackends.Manager
+	bus                *transport.EventBus
+	theme              *theme.Service
+	workingSprite      *workingsprite.Service
+	sound              *soundlib.Service
+	keys               *keybindings.Service
+	highlight          *highlightapp.Service
+	updater            *appupdate.Service
+	errors             *uitrace.Tracer
+	ssh                *sshsetup.Manager
+	nameWatch          *assetwatch.DeviceNameWatcher
+	themeWatch         *assetwatch.ThemeWatcher
+	workingSpriteWatch *assetwatch.WorkingSpriteWatcher
+	soundWatch         *assetwatch.SoundWatcher
+	mu                 sync.Mutex
+	closed             bool
+	jobs               sync.WaitGroup
 }
 
 func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, computers *attachedbackends.Manager, bus *transport.EventBus) (*service, error) {
@@ -59,7 +59,7 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	if s.theme, err = theme.New(cfg.ConfigDir); err != nil {
 		return nil, err
 	}
-	if s.spinner, err = spinner.New(cfg.ConfigDir); err != nil {
+	if s.workingSprite, err = workingsprite.New(cfg.ConfigDir); err != nil {
 		return nil, err
 	}
 	if s.sound, err = soundlib.New(cfg.ConfigDir); err != nil {
@@ -76,8 +76,8 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	if err := s.theme.EnsureBoot("system"); err != nil {
 		log.Printf("frontend client: theme files: %v", err)
 	}
-	if err := s.spinner.EnsureBoot(); err != nil {
-		log.Printf("frontend client: spinner files: %v", err)
+	if err := s.workingSprite.EnsureBoot(); err != nil {
+		log.Printf("frontend client: working-sprite files: %v", err)
 	}
 	if err := s.sound.EnsureBoot(); err != nil {
 		log.Printf("frontend client: sound files: %v", err)
@@ -86,9 +86,9 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	if err != nil {
 		log.Printf("frontend client: theme watcher: %v", err)
 	}
-	s.spinnerWatch, err = assetwatch.NewSpinnerWatcher(s.spinner.Dir(), func() { s.emit(eventchan.SpinnerChangedSignal.Event()) })
+	s.workingSpriteWatch, err = assetwatch.NewWorkingSpriteWatcher(s.workingSprite.Dir(), func() { s.emit(eventchan.WorkingSpritesChangedSignal.Event()) })
 	if err != nil {
-		log.Printf("frontend client: spinner watcher: %v", err)
+		log.Printf("frontend client: working-sprite watcher: %v", err)
 	}
 	s.soundWatch, err = assetwatch.NewSoundWatcher(s.sound.Dir(), func() { s.emit(eventchan.SoundChangedSignal.Event()) })
 	if err != nil {
@@ -137,10 +137,19 @@ func (s *service) close() {
 	s.jobs.Wait()
 	s.computers.WaitOwnDevices()
 	s.computers.Close()
-	_ = s.nameWatch.Close()
-	_ = s.themeWatch.Close()
-	_ = s.spinnerWatch.Close()
-	_ = s.soundWatch.Close()
+	for _, entry := range []struct {
+		name string
+		fn   func() error
+	}{
+		{"device name watcher", s.nameWatch.Close},
+		{"theme watcher", s.themeWatch.Close},
+		{"working-sprite watcher", s.workingSpriteWatch.Close},
+		{"sound watcher", s.soundWatch.Close},
+	} {
+		if err := entry.fn(); err != nil {
+			log.Printf("frontend client: close %s: %v", entry.name, err)
+		}
+	}
 	s.bus.Close()
 }
 
@@ -232,8 +241,10 @@ func (s *service) SetWindowBackgroundColor(hex string) error {
 	}
 	return err
 }
-func (s *service) GetSpinnerFiles() (spinner.Files, error) { return s.spinner.Files(), nil }
-func (s *service) GetSoundFiles() (soundlib.Files, error)  { return s.sound.Files(), nil }
+func (s *service) GetSpinnerFiles() (workingsprite.Files, error) {
+	return s.workingSprite.Files(), nil
+}
+func (s *service) GetSoundFiles() (soundlib.Files, error) { return s.sound.Files(), nil }
 
 // The cue library is this installation's, on the machine whose speakers play
 // it, so the controller owns the same three methods App does rather than

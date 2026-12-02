@@ -63,7 +63,7 @@ const IDPattern = `[a-z0-9][a-z0-9-]{0,63}`
 // file, base64-encoded.
 //
 // WAV is a base64 string rather than a []byte for the mechanical reason
-// spinner.Sprite.PNG is: encoding/json base64-encodes a []byte at runtime,
+// workingsprite.Sprite.PNG is: encoding/json base64-encodes a []byte at runtime,
 // but the Wails binding generator has no special case for it and would emit
 // `number[]` in TypeScript — a declared type that disagrees with the wire.
 // A cue is at most 258 KiB, so it belongs in a frame rather than on the
@@ -102,8 +102,7 @@ type Service struct {
 
 // New returns a Service rooted at <configDir>/sounds. When configDir is
 // empty it falls back to ~/.agent-overflow/sounds so an early-boot RPC
-// still resolves a writable path — the same fallback theme.New and
-// spinner.New use.
+// still resolves a writable path, matching theme.New and workingsprite.New.
 func New(configDir string) (*Service, error) {
 	if strings.TrimSpace(configDir) != "" {
 		return &Service{dir: filepath.Join(configDir, DirName)}, nil
@@ -200,8 +199,8 @@ func (s *Service) retryPendingBoot() {
 // that has to hold.
 //
 // The mutex covers the pending-boot retry only; the directory listing and
-// the file reads run unlocked, exactly as theme.Files() and spinner.Files()
-// do — a sounds directory on a slow or wedged filesystem must not be able to
+// the file reads run unlocked, matching theme.Files() and
+// workingsprite.Files(): a sounds directory on a slow or wedged filesystem
 // block a write behind a background refetch. `dir` is written once at
 // construction, so reading it unlocked is exact for the whole call.
 func (s *Service) Files() Files {

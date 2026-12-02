@@ -75,7 +75,7 @@ describe('settings section map', () => {
       'Data',
     ]);
     expect(settingsSectionGroups().map((g) => g.sections.map((s) => s.id))).toEqual([
-      ['theme', 'typography', 'chat', 'sidebar', 'spinner'],
+      ['theme', 'typography', 'chat', 'sidebar', 'working-indicator'],
       ['threads', 'performance', 'keybindings', 'notifications', 'voice', 'updates', 'experimental'],
       ['claude', 'codex', 'agy', 'commit-messages', 'browser', 'thread-tools', 'agent-profiles', 'agent-guide', 'memory'],
       ['projects', 'git', 'editor'],

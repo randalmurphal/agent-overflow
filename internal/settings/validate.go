@@ -366,20 +366,20 @@ func validateSettings(current Settings) (Settings, error) {
 		return Settings{}, err
 	}
 
-	current.SpinnerCustomVerbs, err = validateSpinnerCustomVerbs("spinnerCustomVerbs", current.SpinnerCustomVerbs)
+	current.WorkingCustomLabels, err = validateWorkingCustomLabels("spinnerCustomVerbs", current.WorkingCustomLabels)
 	if err != nil {
 		return Settings{}, err
 	}
-	current.SpinnerDisabledAnimations, err = validateSpinnerDisabledAnimations(
+	current.WorkingDisabledAnimations, err = validateWorkingDisabledAnimations(
 		"spinnerDisabledAnimations",
-		current.SpinnerDisabledAnimations,
+		current.WorkingDisabledAnimations,
 	)
 	if err != nil {
 		return Settings{}, err
 	}
-	current.SpinnerCompactionAnimation, err = validateSpinnerCompactionAnimation(
+	current.WorkingCompactionAnimation, err = validateWorkingCompactionAnimation(
 		"spinnerCompactionAnimation",
-		current.SpinnerCompactionAnimation,
+		current.WorkingCompactionAnimation,
 	)
 	if err != nil {
 		return Settings{}, err
@@ -565,14 +565,14 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		current.AccountAutoSwitchThreshold,
 	)
 	current.ClaudeThinking = sanitizeClaudeThinking("claudeThinking", current.ClaudeThinking)
-	current.SpinnerCustomVerbs = sanitizeSpinnerCustomVerbs("spinnerCustomVerbs", current.SpinnerCustomVerbs)
-	current.SpinnerDisabledAnimations = sanitizeSpinnerDisabledAnimations(
+	current.WorkingCustomLabels = sanitizeWorkingCustomLabels("spinnerCustomVerbs", current.WorkingCustomLabels)
+	current.WorkingDisabledAnimations = sanitizeWorkingDisabledAnimations(
 		"spinnerDisabledAnimations",
-		current.SpinnerDisabledAnimations,
+		current.WorkingDisabledAnimations,
 	)
-	current.SpinnerCompactionAnimation = sanitizeSpinnerCompactionAnimation(
+	current.WorkingCompactionAnimation = sanitizeWorkingCompactionAnimation(
 		"spinnerCompactionAnimation",
-		current.SpinnerCompactionAnimation,
+		current.WorkingCompactionAnimation,
 	)
 	sanitizeDictationAPI(&current)
 	sanitizeAgentRoster(&current)

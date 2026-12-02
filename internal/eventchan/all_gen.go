@@ -82,7 +82,7 @@ func All() []Channel {
 		SettingsUpdated,
 		ShellCommand,
 		SoundChanged,
-		SpinnerChanged,
+		WorkingSpritesChanged,
 		SystemStats,
 		TerminalEndFailed,
 		TerminalExit,

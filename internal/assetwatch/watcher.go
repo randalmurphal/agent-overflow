@@ -30,7 +30,7 @@ import (
 // suppression consume, and the silent-death-on-directory-removal case
 // each have a comment below explaining a tradeoff that was chosen once.
 //
-// ThemeWatcher, SpinnerWatcher, SoundWatcher, PromptWatcher and
+// ThemeWatcher, WorkingSpriteWatcher, SoundWatcher, PromptWatcher and
 // DeviceNameWatcher wrap this core so their capabilities remain distinct.
 type watcher struct {
 	// label prefixes every log line and error so a message names the

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../../app.css';
 import { AMBIENT_SLOT_MS } from './ambientTicker';
 import { startAmbientPhase } from './ambientPhase';
-import { BUILTIN_SPRITES } from '../spinners/catalog';
+import { BUILTIN_SPRITES } from '../workingIndicator/catalog';
 
 // The indicator animations moved from a JS ticker into CSS so the browser
 // can run them off the main thread (measured 2026-08-23: 163.0ms of

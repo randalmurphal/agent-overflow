@@ -11,7 +11,7 @@
   // different screen.
   //
   // The master switch hides rather than disables the rows beneath it, the
-  // SpinnerSection pattern: a stack of greyed-out toggles reads as broken,
+  // WorkingIndicatorSettings pattern: a stack of greyed-out toggles reads as broken,
   // while their absence reads as "nothing to configure until you turn this
   // on". Every per-kind toggle defaults ON, because notifications were
   // unconditional before these keys existed.

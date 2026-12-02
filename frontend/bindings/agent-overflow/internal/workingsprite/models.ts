@@ -6,14 +6,12 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * Files is the single spinner RPC's answer: where the directory is,
- * every readable sprite, and every reason a file or the directory could
- * not be fully read.
+ * Files is the working-sprite RPC's answer: where the directory is, every
+ * readable sprite, and every reason a file or the directory could not be
+ * fully read.
  * 
- * Warnings are DATA, not log lines: a strip the user just dropped in
- * that is missing its sidecar, oversized, or unreadable has to say so in
- * the UI, because the symptom otherwise is "my spinner silently does
- * nothing".
+ * Warnings are data, not log lines: a strip the user dropped in that is
+ * missing its sidecar, oversized, or unreadable reports in the UI.
  */
 export class Files {
     "dir": string;
@@ -53,8 +51,8 @@ export class Files {
 }
 
 /**
- * Sprite is one custom spinner as it crosses the wire: the id both files
- * share, the sidecar manifest verbatim, and the strip's PNG bytes
+ * Sprite is one custom working sprite as it crosses the wire: the id both
+ * files share, the sidecar manifest verbatim, and the strip's PNG bytes
  * base64-encoded.
  * 
  * Manifest is deliberately a string and not a parsed structure. Go never

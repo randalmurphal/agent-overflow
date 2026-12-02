@@ -2,7 +2,7 @@
 // backend fetch. The backend serves /assets/* to a loopback page as
 // no-store, so a strip whose image the renderer has collected between
 // turns is refetched, and the chip shows an empty slot until the backend
-// answers (seconds under load). lib/spinners/retain.ts holds every
+// answers (seconds under load). lib/workingIndicator/retain.ts holds every
 // showable strip from the moment animations are on; this proves the
 // strip is fetched once across two turns with a garbage collection
 // between them. Real backend headers and real Chromium on purpose: the
@@ -12,8 +12,8 @@ import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures
 
 const SPRITE = 'party-parrot';
 // One sprite in the pool, so both turns show the same strip: every other
-// bundled strip (frontend/src/assets/spinners/<id>.png) is unchecked.
-const OTHER_SPRITE_IDS = readdirSync(new URL('../../frontend/src/assets/spinners/', import.meta.url))
+// bundled strip (frontend/src/assets/working-sprites/<id>.png) is unchecked.
+const OTHER_SPRITE_IDS = readdirSync(new URL('../../frontend/src/assets/working-sprites/', import.meta.url))
   .filter((name) => name.endsWith('.png'))
   .map((name) => name.slice(0, -'.png'.length))
   .filter((id) => id !== SPRITE);

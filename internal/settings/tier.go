@@ -37,8 +37,8 @@ const (
 	// text-generation routing, hidden models, agent behaviour axes.
 	TierUser Tier = "user"
 	// TierDevice is a property of the screen in front of the user: fonts,
-	// density, motion, sort order, the recent list, and the spinner's
-	// appearance.
+	// density, motion, sort order, the recent list, and the working
+	// indicator's appearance.
 	TierDevice Tier = "device"
 )
 
@@ -246,7 +246,7 @@ var tierByKey = map[string]Tier{
 	"notifySoundCueTurnComplete": TierDevice,
 	"notifySoundCueInputNeeded":  TierDevice,
 	"notifySoundCueAttention":    TierDevice,
-	// Spinner appearance is display, like fonts and motion.
+	// Working indicator appearance is display, like fonts and motion.
 	"spinnerVerbsEnabled":         TierDevice,
 	"spinnerAnimationsEnabled":    TierDevice,
 	"spinnerBuiltinVerbsDisabled": TierDevice,

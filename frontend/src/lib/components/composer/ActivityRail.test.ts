@@ -12,9 +12,9 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { getSettings } from '../../stores/settings.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { applyCompactingState, resetForTest as resetCompactingState } from '../../stores/compactingState.svelte';
-import { BUILTIN_SPINNER_VERBS } from '../../spinners/builtinVerbs';
-import { BUILTIN_SPRITES } from '../../spinners/catalog';
-import { __resetCustomSpinnersForTest } from '../../stores/spinners.svelte';
+import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
+import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
+import { __resetCustomWorkingSpritesForTest } from '../../stores/workingSprites.svelte';
 import { replaceQueueForThread } from '../../stores/sendQueue.svelte';
 import { LIVE_TODO_AUTOHIDE_MS } from '../../stores/liveTodoState.svelte';
 import type { QueueItem } from '../../stores/sendQueue.svelte';
@@ -483,12 +483,12 @@ describe('<ActivityRail>', () => {
     expect(row!.dataset.density).toBe('full');
     expect(preview.hasAttribute('data-activity-rail-preview')).toBe(true);
     expect(todosToggle.hasAttribute('data-activity-rail-shrinker')).toBe(true);
-    expect((await findByTestId('activity-rail-working-label')).querySelector('[data-activity-rail-verb]')).not.toBeNull();
+    expect((await findByTestId('activity-rail-working-label')).querySelector('[data-activity-rail-label]')).not.toBeNull();
     const names = Array.from(row!.querySelectorAll('[data-activity-rail-name]')).map((el) => el.textContent);
     expect(names).toEqual(['Todos', 'Background']);
     // The counts and the timer are never tagged: they survive every rung.
     expect((await findByTestId('activity-rail-todos-count')).hasAttribute('data-activity-rail-name')).toBe(false);
-    expect((await findByTestId('activity-rail-working-elapsed')).closest('[data-activity-rail-verb]')).toBeNull();
+    expect((await findByTestId('activity-rail-working-elapsed')).closest('[data-activity-rail-label]')).toBeNull();
   });
 
   it('carries the usage chip at its right end under compact, and not on desktop', async () => {
@@ -1067,8 +1067,8 @@ describe('<ActivityRail>', () => {
     expect(queryByTestId('activity-rail-hairline')).toBeNull();
   });
 
-  describe('spinner verbs + sprites', () => {
-    it('shows one built-in verb per turn by default (verbs default on)', async () => {
+  describe('working labels + sprites', () => {
+    it('shows one built-in label per turn by default (labels default on)', async () => {
       const pane = await buildPane();
       pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: Date.now() - 3_000 });
       const { findByTestId } = render(ActivityRailHost, { props: { pane } });
@@ -1076,10 +1076,10 @@ describe('<ActivityRail>', () => {
       const working = await findByTestId('activity-rail-working');
       const label = working.textContent ?? '';
       expect(label).not.toContain('Working');
-      expect(BUILTIN_SPINNER_VERBS.some((verb) => label.includes(verb))).toBe(true);
+      expect(BUILTIN_WORKING_LABELS.some((entry) => label.includes(entry))).toBe(true);
     });
 
-    it('falls back to the plain Working label when verbs are off', async () => {
+    it('falls back to the plain Working label when labels are off', async () => {
       getSettings().spinnerVerbsEnabled = false;
       const pane = await buildPane();
       pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: Date.now() - 3_000 });
@@ -1088,7 +1088,7 @@ describe('<ActivityRail>', () => {
       expect((await findByTestId('activity-rail-working')).textContent).toContain('Working');
     });
 
-    it('draws only custom verbs when built-ins are disabled', async () => {
+    it('draws only custom labels when built-ins are disabled', async () => {
       getSettings().spinnerCustomVerbs = ['Vibing'];
       getSettings().spinnerBuiltinVerbsDisabled = true;
       const pane = await buildPane();
@@ -1098,7 +1098,7 @@ describe('<ActivityRail>', () => {
       expect((await findByTestId('activity-rail-working')).textContent).toContain('Vibing');
     });
 
-    it('the compacting label beats the verb', async () => {
+    it('the compacting label beats the working label', async () => {
       const pane = await buildPane();
       pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: Date.now() - 3_000 });
       applyCompactingState({ threadId: pane.threadId!, active: true, sinceUnixMs: Date.now() });
@@ -1118,7 +1118,7 @@ describe('<ActivityRail>', () => {
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')).not.toBeNull();
       expect(queryByTestId('activity-rail-working-leds')).toBeNull();
-      __resetCustomSpinnersForTest();
+      __resetCustomWorkingSpritesForTest();
     });
 
     it('keeps the LED cluster when animations are on but every sprite is unchecked', async () => {
@@ -1132,17 +1132,13 @@ describe('<ActivityRail>', () => {
       await tick();
       expect(await findByTestId('activity-rail-working-leds')).toBeInTheDocument();
       expect(queryByTestId('activity-rail-sprite')).toBeNull();
-      __resetCustomSpinnersForTest();
+      __resetCustomWorkingSpritesForTest();
     });
 
     it('shows the default compaction sprite while compacting, even unchecked from the pool', async () => {
       setBindingMock('GetSpinnerFiles', async () => ({ dir: '/cfg', sprites: [], warnings: [] }));
       const settings = getSettings();
       settings.spinnerAnimationsEnabled = true;
-      // Field-observed configuration (2026-08-22): the compaction slot
-      // untouched ("" = built-in default) and the default's own sprite
-      // unchecked from the random pool — a coherent setup the resolver
-      // must honor by resolving against ALL sprites, not the pool.
       settings.spinnerDisabledAnimations = [
         'nyan-cat',
         'party-parrot-classic',
@@ -1158,7 +1154,7 @@ describe('<ActivityRail>', () => {
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('robo-papers');
       resetCompactingState();
-      __resetCustomSpinnersForTest();
+      __resetCustomWorkingSpritesForTest();
     });
   });
 });

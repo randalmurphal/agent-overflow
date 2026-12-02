@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { getAppearance, isAppearanceLoaded, loadAppearance, resetAppearanceForTest, setAppearance } from './appearance.svelte';
-import { readSpinnerFiles } from './appearanceFiles';
+import { readWorkingSpriteFiles } from './appearanceFiles';
 
 beforeEach(() => {
   resetAppearanceForTest();
@@ -16,19 +16,19 @@ beforeEach(() => {
 });
 afterEach(() => { setPageGrantsFromBootstrap(false); });
 
-it('waits for desktop bootstrap before loading appearance or choosing spinner storage', async () => {
+it('waits for desktop bootstrap before loading appearance or choosing working-sprite storage', async () => {
   const loading = loadAppearance();
-  const spinners = readSpinnerFiles();
+  const sprites = readWorkingSpriteFiles();
   // Attach the rejection handler immediately: the old code rejects before
   // bootstrap because an imperative scope read cannot use its placeholder.
-  const spinnerResult = spinners.then(value => ({ value }), error => ({ error }));
+  const spriteResult = sprites.then(value => ({ value }), error => ({ error }));
   await Promise.resolve();
   await Promise.resolve();
   expect(isAppearanceLoaded()).toBe(false);
   expect(getBindingMock('GetThemeFiles')).not.toHaveBeenCalled();
   setPageGrantsFromBootstrap(false);
   await loading;
-  expect(await spinnerResult).not.toHaveProperty('error');
+  expect(await spriteResult).not.toHaveProperty('error');
   expect(getBindingMock('GetSpinnerFiles')).toHaveBeenCalledOnce();
   expect(getAppearance()).toMatchObject({ uiTheme: 'blacklight', mode: 'dark' });
   expect(getBindingMock('SetAppearance')).not.toHaveBeenCalled();

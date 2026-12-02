@@ -25,6 +25,7 @@ import { remoteAccessAvailable } from '../../transport/buildVariant';
 import { anyAssistantsOn, assistantsOn } from '../../stores/assistants.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { PROVIDER_DEFINITIONS } from '../../providers/catalog';
+import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
 import { settingsSectionAvailable, type SettingsSection } from './sections';
 
 export interface SettingsFieldDef {
@@ -273,43 +274,44 @@ const STATIC_FIELDS = [
 
   // --- Working indicator --------------------------------------------------
   {
-    id: 'spinner.verbs',
-    section: 'spinner',
-    label: 'Spinner verbs',
-    hint: 'One verb per turn in place of "Working", from Claude Code’s list plus yours.',
-    keywords: ['working', 'status text', 'thinking words'],
+    id: 'working-indicator.labels',
+    section: 'working-indicator',
+    label: 'Working labels',
+    hint: 'One label per turn in place of "Working", from the built-in list plus yours.',
+    keywords: ['working', 'status text', 'thinking words', 'verbs', 'spinner'],
   },
   {
-    id: 'spinner.builtin-verbs',
-    section: 'spinner',
-    label: 'Built-in verbs',
-    hint: 'Draw from the 186 verbs Claude Code ships. Off uses only your own.',
+    id: 'working-indicator.builtin-labels',
+    section: 'working-indicator',
+    label: 'Built-in labels',
+    hint: `Draw from the ${BUILTIN_WORKING_LABELS.length} built-in labels. Off uses only your own.`,
+    keywords: ['verbs', 'spinner'],
   },
   {
-    id: 'spinner.custom-verbs',
-    section: 'spinner',
-    label: 'Custom verbs',
+    id: 'working-indicator.custom-labels',
+    section: 'working-indicator',
+    label: 'Custom labels',
     hint: 'One per line. Added to the draw.',
-    keywords: ['own words'],
+    keywords: ['own words', 'verbs'],
   },
   {
-    id: 'spinner.animated',
-    section: 'spinner',
-    label: 'Animated spinner',
+    id: 'working-indicator.animated',
+    section: 'working-indicator',
+    label: 'Animated sprite',
     hint: 'A sprite in place of the LED chase, random per turn from the pool below.',
-    keywords: ['emoji', 'animation', 'sprite', 'led'],
+    keywords: ['emoji', 'animation', 'sprite', 'led', 'spinner'],
   },
   {
-    id: 'spinner.pool',
-    section: 'spinner',
+    id: 'working-indicator.pool',
+    section: 'working-indicator',
     label: 'Pool',
     hint: 'Checked animations are in the per-turn draw.',
     keywords: ['sprites', 'animations'],
     conditional: true,
   },
   {
-    id: 'spinner.compaction-animation',
-    section: 'spinner',
+    id: 'working-indicator.compaction-animation',
+    section: 'working-indicator',
     label: 'Compaction animation',
     hint: "Shown while the provider compacts the thread's context.",
     keywords: ['compact', 'context'],
@@ -317,7 +319,7 @@ const STATIC_FIELDS = [
   },
 
   {
-    id: 'spinner.copy-files', section: 'spinner', label: 'Copy animations',
+    id: 'working-indicator.copy-files', section: 'working-indicator', label: 'Copy animations',
     hint: 'Replace this device’s custom files with a copy from a computer. Your selections stay the same.',
     keywords: ['import', 'custom', 'offline', 'phone', 'files'], conditional: true, remote: true,
   },

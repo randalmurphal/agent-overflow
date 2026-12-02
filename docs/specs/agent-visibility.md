@@ -224,7 +224,7 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   segment (see the tray decision above); background button and
   status/elapsed sit in the pane header beside the breadcrumb (Q20).
   While the agent runs, the shell's top row is the working chip: the
-  agent's own spinner sprite / LED chase, verb and elapsed timer, keyed
+  agent's own working sprite / LED chase, label and elapsed timer, keyed
   on the launch (ruling 2026-08-23, reversing the earlier "no run timer,
   no spinner" call); idle, the row stays as a height twin.
 - Pane lifetime mirrors the review pane: persisted and restored, hidden

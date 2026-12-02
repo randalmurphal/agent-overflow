@@ -427,31 +427,29 @@ export interface Settings {
   /** Which built-in cue the attention event plays. */
   notifySoundCueAttention: NotifyCue;
   /**
-   * Working-indicator spinner verbs: replace the rail's "Working" label
-   * with one verb per turn, drawn from the built-in list plus
-   * `spinnerCustomVerbs`. Default ON — the verbs are text-only and the
-   * plain label is one toggle away.
+   * Working-indicator rotating labels: replace the rail's "Working" label
+   * with one label per turn, drawn from the built-in list plus
+   * `spinnerCustomVerbs`. Wire JSON keys stay `spinner*` for persisted and
+   * older-release compatibility.
    */
   spinnerVerbsEnabled: boolean;
   /**
    * Working-indicator sprite animations: replace the LED chase with a
-   * per-turn random sprite from the pool. Default OFF — the LED chase
-   * is the stock behavior.
+   * per-turn random sprite from the pool. Opt-in (default false).
    */
   spinnerAnimationsEnabled: boolean;
-  /** User-added verbs, appended to the built-in pool. */
+  /** User-added working labels, appended to the built-in pool. */
   spinnerCustomVerbs?: string[];
-  /** Draw verbs from `spinnerCustomVerbs` only. */
+  /** Draw working labels from `spinnerCustomVerbs` only. */
   spinnerBuiltinVerbsDisabled: boolean;
   /**
-   * Animation ids UNCHECKED from the random pool. Exclusion list so a
-   * newly dropped custom sprite joins the pool without a settings
-   * write.
+   * Animation ids unchecked from the random pool. Exclusion list so a newly
+   * dropped custom sprite joins the pool without a settings write.
    */
   spinnerDisabledAnimations?: string[];
   /**
-   * Sprite shown while compacting: "" = the built-in default
-   * (robo-papers), "none" = no override, else a sprite id.
+   * Sprite shown while compacting: "" = the built-in default (robo-papers),
+   * "none" = no override, else a sprite id.
    */
   spinnerCompactionAnimation: string;
   confirmArchive: boolean;

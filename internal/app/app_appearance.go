@@ -5,8 +5,8 @@ import (
 
 	"agent-overflow/internal/assetwatch"
 	"agent-overflow/internal/eventchan"
-	"agent-overflow/internal/spinner"
 	"agent-overflow/internal/theme"
+	"agent-overflow/internal/workingsprite"
 )
 
 // themeService returns the lazy-initialized themes-directory service.
@@ -125,51 +125,43 @@ func (a *App) suppressThemeWatch(path string) {
 	a.themeWatcher.Suppress(path)
 }
 
-// spinnerService returns the lazy-initialized spinners-directory service.
-// Construction is one-shot — subsequent calls reuse the same Service (and
-// its mutex), matching themeService and keybindingsService.
-func (a *App) spinnerService() (*spinner.Service, error) {
-	a.spinnerOnce.Do(func() {
-		a.spinner, a.spinnerErr = spinner.New(a.configDir)
+// workingSpriteService returns the lazy-initialized working-sprites directory
+// service. Construction is one-shot, matching themeService and keybindingsService.
+func (a *App) workingSpriteService() (*workingsprite.Service, error) {
+	a.workingSpriteOnce.Do(func() {
+		a.workingSprite, a.workingSpriteErr = workingsprite.New(a.configDir)
 	})
-	return a.spinner, a.spinnerErr
+	return a.workingSprite, a.workingSpriteErr
 }
 
-// GetSpinnerFiles returns every custom spinner sprite the user has
-// dropped into <configDir>/spinners: the directory it lives in, each
-// sprite as its manifest text plus base64 strip bytes, and the reasons
-// any sprite could not be read.
+// GetSpinnerFiles returns every custom working sprite the user has dropped
+// into <configDir>/spinners: the directory it lives in, each sprite as its
+// manifest text plus base64 strip bytes, and the reasons any sprite could
+// not be read. Method name stays GetSpinnerFiles for wire compatibility with
+// older releases.
 //
-// One RPC rather than one per sprite because a sprite is a PAIR and the
-// frontend cannot render half of one — and because the failures have to
-// arrive with the successes, not after them. Go does not parse the
-// manifests; see internal/spinner.
-//
-// The error return covers service construction only (no writable config
-// path). Per-sprite problems are Warnings on the result — user-facing
-// state, not log entries.
+// Go does not parse the manifests; see internal/workingsprite. The error
+// return covers service construction only; per-sprite problems are Warnings.
 //
 //ao:scope settings:read
 //ao:route home
-func (a *App) GetSpinnerFiles() (spinner.Files, error) {
-	service, err := a.spinnerService()
+func (a *App) GetSpinnerFiles() (workingsprite.Files, error) {
+	service, err := a.workingSpriteService()
 	if err != nil {
-		return spinner.Files{}, err
+		return workingsprite.Files{}, err
 	}
 	return service.Files(), nil
 }
 
-// startSpinnerWatcher arms the spinners-directory watcher. A watcher that
-// cannot start is logged and skipped rather than failing boot: live
-// reload is a convenience on top of GetSpinnerFiles, and the app is fully
-// usable without it (built-in sprites ship with the frontend).
-func (a *App) startSpinnerWatcher(dir string) {
-	watcher, err := assetwatch.NewSpinnerWatcher(dir, func() {
-		a.emit(eventchan.SpinnerChangedSignal.Event())
+// startWorkingSpriteWatcher arms the working-sprites directory watcher. A
+// watcher that cannot start is logged and skipped rather than failing boot.
+func (a *App) startWorkingSpriteWatcher(dir string) {
+	watcher, err := assetwatch.NewWorkingSpriteWatcher(dir, func() {
+		a.emit(eventchan.WorkingSpritesChangedSignal.Event())
 	})
 	if err != nil {
-		log.Printf("spinner watcher unavailable: %v", err)
+		log.Printf("working-sprite watcher unavailable: %v", err)
 		return
 	}
-	a.spinnerWatcher = watcher
+	a.workingSpriteWatcher = watcher
 }

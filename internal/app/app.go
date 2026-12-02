@@ -52,7 +52,6 @@ import (
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/soundlib"
-	"agent-overflow/internal/spinner"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/textgen"
@@ -64,6 +63,7 @@ import (
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/uitrace"
 	"agent-overflow/internal/workflowapp"
+	"agent-overflow/internal/workingsprite"
 	"agent-overflow/internal/workspacefiles"
 	"agent-overflow/internal/worktreeapp"
 	"agent-overflow/internal/worktreesetupapp"
@@ -173,15 +173,14 @@ type App struct {
 	// Nil when the watcher could not start — live reload is a
 	// convenience on top of GetThemeFiles, never a requirement.
 	themeWatcher *assetwatch.ThemeWatcher
-	// spinnerWatcher watches <configDir>/spinners so a sprite dropped
-	// into the directory reaches the composer's working indicator
-	// without a restart. Nil on the same terms as themeWatcher — live
-	// reload is a convenience on top of GetSpinnerFiles.
-	spinnerWatcher *assetwatch.SpinnerWatcher
+	// workingSpriteWatcher watches <configDir>/spinners so a sprite dropped
+	// into the directory reaches the working indicator without a restart.
+	// Nil on the same terms as themeWatcher.
+	workingSpriteWatcher *assetwatch.WorkingSpriteWatcher
 	// soundWatcher watches <configDir>/sounds so a custom notification
 	// cue added, replaced or removed reaches every attached screen
 	// without a restart. Nil on the same terms as themeWatcher; unlike
-	// spinnerWatcher it also suppresses this process's own cue writes,
+	// workingSpriteWatcher it also suppresses this process's own cue writes,
 	// which are RPCs rather than hand edits.
 	soundWatcher *assetwatch.SoundWatcher
 	// promptWatcher watches <configDir>/prompts so a system prompt override
@@ -386,15 +385,13 @@ type App struct {
 	themeOnce sync.Once
 	theme     *theme.Service
 	themeErr  error
-	// spinner is the lazy-init spinners-directory service backing
-	// GetSpinnerFiles. Same construction contract as theme above: one
-	// Service per App, configDir-rooted, with the ~/.agent-overflow
-	// fallback for an early-boot RPC.
-	spinnerOnce sync.Once
-	spinner     *spinner.Service
-	spinnerErr  error
+	// workingSprite is the lazy-init custom working-sprites service backing
+	// GetSpinnerFiles. Same construction contract as theme.
+	workingSpriteOnce sync.Once
+	workingSprite     *workingsprite.Service
+	workingSpriteErr  error
 	// sound is the lazy-init sounds-directory service backing the custom
-	// notification-cue bindings. Same construction contract as spinner
+	// notification-cue bindings. Same construction contract as workingSprite
 	// above.
 	soundOnce sync.Once
 	sound     *soundlib.Service

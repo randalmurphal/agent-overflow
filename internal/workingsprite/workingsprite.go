@@ -1,4 +1,4 @@
-package spinner
+package workingsprite
 
 import (
 	"embed"
@@ -16,21 +16,20 @@ import (
 	"agent-overflow/internal/atomicfile"
 )
 
-// assets holds the authoring reference seeded into the user's spinners
+// assets holds the authoring reference seeded into the user's working-sprites
 // directory at boot. The embedded copy is authoritative and the on-disk
-// copy is refreshed whenever it differs — it documents THIS build's
-// contract, so a stale copy would teach an agent a format that is no
-// longer read.
+// copy is refreshed whenever it differs so it always documents this build's
+// contract.
 //
 //go:embed assets/*
 var assets embed.FS
 
 const (
-	// DirName is the spinners directory's basename inside <configDir>.
+	// DirName is the custom sprites directory's basename inside <configDir>.
+	// Kept as "spinners" for on-disk compatibility with existing installations.
 	DirName = "spinners"
 	// ReferenceFileName is the generated authoring doc seeded from the
-	// embedded assets. Named in caps like themes' TOKENS.md because it is
-	// documentation sitting in a directory of content files.
+	// embedded assets.
 	ReferenceFileName = "SPINNERS.md"
 
 	// MaxSpritePNGBytes and MaxManifestBytes cap ONE file each. A sprite
@@ -64,8 +63,8 @@ const privateDirPerm os.FileMode = 0o700
 // frontend.
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
-// Sprite is one custom spinner as it crosses the wire: the id both files
-// share, the sidecar manifest verbatim, and the strip's PNG bytes
+// Sprite is one custom working sprite as it crosses the wire: the id both
+// files share, the sidecar manifest verbatim, and the strip's PNG bytes
 // base64-encoded.
 //
 // Manifest is deliberately a string and not a parsed structure. Go never
@@ -91,57 +90,46 @@ type Sprite struct {
 	PNG      string `json:"png"`
 }
 
-// Files is the single spinner RPC's answer: where the directory is,
-// every readable sprite, and every reason a file or the directory could
-// not be fully read.
+// Files is the working-sprite RPC's answer: where the directory is, every
+// readable sprite, and every reason a file or the directory could not be
+// fully read.
 //
-// Warnings are DATA, not log lines: a strip the user just dropped in
-// that is missing its sidecar, oversized, or unreadable has to say so in
-// the UI, because the symptom otherwise is "my spinner silently does
-// nothing".
+// Warnings are data, not log lines: a strip the user dropped in that is
+// missing its sidecar, oversized, or unreadable reports in the UI.
 type Files struct {
 	Dir      string   `json:"dir"`
 	Sprites  []Sprite `json:"sprites"`
 	Warnings []string `json:"warnings"`
 }
 
-// Service owns <configDir>/spinners and serializes boot against it under
-// a private mutex.
+// Service owns <configDir>/spinners and serializes boot against it
+// under a private mutex.
 type Service struct {
 	mu  sync.Mutex
 	dir string
 
-	// bootPending records that EnsureBoot ran and the spinners directory
-	// still does not exist — something is sitting on the path (a FILE with
-	// that name, a read-only parent, a full disk). Files() retries, so the
-	// seed heals the moment the blocker is removed rather than waiting for
-	// the next launch.
-	//
-	// Unlike theme.Service there is no value to carry across the retry:
-	// nothing is being migrated here, so the retry is just the seed again.
+	// bootPending records that EnsureBoot ran and the directory still does
+	// not exist. Files() retries so seeding heals once the blocker clears.
 	bootPending bool
 }
 
 // New returns a Service rooted at <configDir>/spinners. When configDir is
-// empty it falls back to ~/.agent-overflow/spinners so an early-boot RPC
-// still resolves a writable path — the same fallback theme.New and
-// keybindings.New use. Returns an error only when neither path is
-// available.
+// empty it falls back to ~/.agent-overflow/spinners.
 func New(configDir string) (*Service, error) {
 	if strings.TrimSpace(configDir) != "" {
 		return &Service{dir: filepath.Join(configDir, DirName)}, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("spinner: cannot determine home directory: %w", err)
+		return nil, fmt.Errorf("workingsprite: cannot determine home directory: %w", err)
 	}
 	return &Service{dir: filepath.Join(home, ".agent-overflow", DirName)}, nil
 }
 
-// Dir returns the absolute spinners-directory path.
+// Dir returns the absolute working-sprites directory path.
 func (s *Service) Dir() string { return s.dir }
 
-// EnsureBoot creates the spinners directory and refreshes the generated
+// EnsureBoot creates the custom sprites directory and refreshes the generated
 // authoring reference from the embedded copy.
 //
 // The reference is refreshed rather than merely seeded because it is
@@ -176,7 +164,7 @@ func (s *Service) ensureBootLocked() error {
 
 func (s *Service) bootLocked() error {
 	if err := ensurePrivateDir(s.dir); err != nil {
-		return fmt.Errorf("spinner: create spinners dir: %w", err)
+		return fmt.Errorf("workingsprite: create working-sprites dir: %w", err)
 	}
 	return refreshEmbeddedAsset(s.dir, ReferenceFileName)
 }
@@ -236,7 +224,7 @@ func (s *Service) Files() Files {
 		// %q, not %s: a dotfile named exactly ".png" has an EMPTY stem, and
 		// a bare-%s warning about it would open with no subject at all.
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
-			"%q: skipped, the filename stem is not a valid spinner id (lowercase letters, digits and dashes, starting with a letter or digit, at most 64 characters)", stem))
+			"%q: skipped, the filename stem is not a valid sprite id (lowercase letters, digits and dashes, starting with a letter or digit, at most 64 characters)", stem))
 	}
 
 	ids := make([]string, 0, len(pairs))
@@ -313,10 +301,9 @@ func (p spritePair) missing(id string) string {
 // collectPairs folds a directory listing into per-id pair state plus the
 // sorted set of stems that could never be an id.
 //
-// Directories and symlinks are skipped SILENTLY: a spinners/ entry ending
-// in .png that is really a directory is the user's own filing decision,
-// and following a symlink would read a file outside the directory the RPC
-// claims to describe.
+// Directories and symlinks are skipped silently: an entry ending in .png that
+// is really a directory is the user's own filing decision, and following a
+// symlink would read a file outside the directory the RPC claims to describe.
 func collectPairs(entries []os.DirEntry) (map[string]*spritePair, []string) {
 	pairs := make(map[string]*spritePair)
 	invalid := make(map[string]struct{})
@@ -403,14 +390,14 @@ func humanBytes(bytes int) string {
 func refreshEmbeddedAsset(dir, name string) error {
 	want, err := assets.ReadFile("assets/" + name)
 	if err != nil {
-		return fmt.Errorf("spinner: read embedded %s: %w", name, err)
+		return fmt.Errorf("workingsprite: read embedded %s: %w", name, err)
 	}
 	path := filepath.Join(dir, name)
 	if have, err := os.ReadFile(path); err == nil && string(have) == string(want) {
 		return nil
 	}
 	if err := atomicfile.Write(path, want); err != nil {
-		return fmt.Errorf("spinner: seed %s: %w", name, err)
+		return fmt.Errorf("workingsprite: seed %s: %w", name, err)
 	}
 	return nil
 }

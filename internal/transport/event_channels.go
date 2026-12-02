@@ -1307,21 +1307,17 @@ var channelPolicies = []ChannelPolicy{
 			"the nudge must reach remote peers too.",
 	},
 	{
-		Channel:   eventchan.SpinnerChanged,
+		Channel:   eventchan.WorkingSpritesChanged,
 		Audience:  AudienceAny,
 		Retention: RetentionLatestOnly,
 		Scope:     ScopeSettingsRead,
-		Why: "Retention: a payload-less refetch signal — `emit(name, " +
-			"nil)` from a debounced fsnotify watcher over one directory, " +
-			"meaning exactly \"read that directory again\". N retained frames " +
-			"are N IDENTICAL frames, so a reconnect after an agent rewrote a " +
-			"file a dozen times would replay a dozen full-listing refetches. " +
-			"Latest-only rather than ephemeral: a client that was disconnected " +
-			"while the directory changed DOES need to hear about it once. " +
-			"Unkeyed (one directory, one global answer), so it satisfies the " +
-			"membership rule. Audience: GetSpinnerFiles is deliberately " +
-			"wire-safe — remote clients fetch the same sprite assets, so the " +
-			"nudge must reach them too.",
+		Why: "Retention: a payload-less refetch signal (`emit(name, nil)`) " +
+			"from a debounced fsnotify watcher over one directory, meaning " +
+			"read that directory again. N retained frames are N identical " +
+			"frames, so latest-only avoids replaying redundant refetches " +
+			"while still informing a reconnecting client once. Unkeyed (one " +
+			"directory, one global answer). Audience: GetSpinnerFiles " +
+			"is wire-safe, so remote clients receive the nudge too.",
 	},
 	{
 		Channel:   eventchan.SystemStats,

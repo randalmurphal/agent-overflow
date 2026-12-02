@@ -73,7 +73,7 @@
   import { applyDiscardedDim } from './lib/theme/discardedDim';
   import { applyFonts } from './lib/utils/fonts';
   import { startAmbientTicker } from './lib/utils/ambientTicker';
-  import { installWorkingSpriteReadiness } from './lib/stores/spinners.svelte';
+  import { installWorkingSpriteReadiness } from './lib/stores/workingSprites.svelte';
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/utils/idleMemoryTrim';
   import { applyFontScale, installZoomKeybindings } from './lib/utils/zoom';

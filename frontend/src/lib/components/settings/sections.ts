@@ -52,7 +52,7 @@ export const SETTINGS_SECTIONS = [
     description: 'Provider icons, pinning new threads, and project order.',
   },
   {
-    id: 'spinner',
+    id: 'working-indicator',
     label: 'Working indicator',
     group: 'Appearance',
     description: 'What a thread shows while a turn is running.',

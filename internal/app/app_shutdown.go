@@ -190,8 +190,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.themeWatcher != nil {
 		record("close theme watcher", a.themeWatcher.Close())
 	}
-	if a.spinnerWatcher != nil {
-		record("close spinner watcher", a.spinnerWatcher.Close())
+	if a.workingSpriteWatcher != nil {
+		record("close working-sprite watcher", a.workingSpriteWatcher.Close())
 	}
 	if a.soundWatcher != nil {
 		record("close sound watcher", a.soundWatcher.Close())

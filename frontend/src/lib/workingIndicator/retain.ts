@@ -12,11 +12,11 @@
 // built-in); decoded bitmaps stay under Chromium's own decode cache.
 //
 // Custom sprites are data URLs, which load without a server round trip,
-// so retaining them would only duplicate bytes the spinner store already
-// holds.
+// so retaining them would only duplicate bytes the working-sprites store
+// already holds.
 
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import type { SpinnerSprite } from './catalog';
+import type { WorkingSpriteSpec } from './catalog';
 
 const retained = new Map<string, HTMLImageElement>();
 
@@ -25,7 +25,7 @@ const retained = new Map<string, HTMLImageElement>();
  * rest. An empty list releases everything. Idempotent for an unchanged
  * set.
  */
-export function retainSpriteImages(sprites: readonly SpinnerSprite[]): void {
+export function retainSpriteImages(sprites: readonly WorkingSpriteSpec[]): void {
   const wanted = new Set<string>();
   for (const sprite of sprites) if (!sprite.custom) wanted.add(sprite.src);
   for (const [src, image] of retained) {

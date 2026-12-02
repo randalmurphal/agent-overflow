@@ -2140,7 +2140,7 @@ func withAssetHeaders(next http.Handler, csp ContentSecurityPolicy) http.Handler
 				// renavigates — a cached asset can never be reused.
 				// Images it remounts (the per-turn working sprite)
 				// stay loaded in the page instead: see
-				// frontend/src/lib/spinners/retain.ts.
+				// frontend/src/lib/workingIndicator/retain.ts.
 				// Cacheable scripts DO cost: Blink's in-memory HTTP
 				// cache retains their decoded text for the page's
 				// lifetime (~6 MB measured 2026-07-21, renderer

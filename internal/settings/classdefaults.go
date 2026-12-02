@@ -23,7 +23,7 @@ import (
 // MIRRORED RATHER THAN IMPORTED, and the direction is the deliberate half.
 // This package is dependency-free on purpose (see the Anti-patterns section
 // of AGENTS.md: internal/provider's two tables are duplicated here, and
-// internal/spinner's id grammar with them), while internal/identity sits on
+// internal/workingsprite's id grammar with them), while internal/identity sits on
 // internal/store. Importing identity would put a database package underneath
 // every pre-database settings reader — main.go and main_desktop.go build a
 // Service before the store exists — to gain five string constants.

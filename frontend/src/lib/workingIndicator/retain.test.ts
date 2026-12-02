@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BUILTIN_SPRITES, type SpinnerSprite } from './catalog';
+import { BUILTIN_SPRITES, type WorkingSpriteSpec } from './catalog';
 
 const reportFrontendDiagnostic = vi.fn();
 vi.mock('../utils/frontendErrorCapture', () => ({ reportFrontendDiagnostic }));
@@ -16,7 +16,7 @@ class FakeImage {
 }
 
 const [a, b] = BUILTIN_SPRITES;
-const custom: SpinnerSprite = { ...a, id: 'mine', src: 'data:image/png;base64,AAAA', custom: true };
+const custom: WorkingSpriteSpec = { ...a, id: 'mine', src: 'data:image/png;base64,AAAA', custom: true };
 
 beforeEach(() => {
   FakeImage.created = [];

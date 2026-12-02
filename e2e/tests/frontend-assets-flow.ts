@@ -48,8 +48,8 @@ export function frontendAssetsFlow(): void {
     page.on('pageerror', (error) => errors.push(error.message));
     try {
       const themes = await harness.rpc<{ dir: string }>('GetThemeFiles');
-      const spinners = await harness.rpc<{ dir: string }>('GetSpinnerFiles');
-      for (const dir of [themes.dir, spinners.dir]) {
+      const workingSprites = await harness.rpc<{ dir: string }>('GetSpinnerFiles');
+      for (const dir of [themes.dir, workingSprites.dir]) {
         const within = relative(harness.bootstrap.dataDir, dir);
         expect(isAbsolute(within) || within.startsWith('..'), 'fixture must own its appearance files').toBe(false);
       }
@@ -80,16 +80,16 @@ export function frontendAssetsFlow(): void {
       await screenshot(page, { path: `/tmp/ao-frontend-assets-${test.info().project.name}.png` });
 
       await settingsPage(page, 'Working indicator');
-      const animations = page.getByRole('switch', { name: 'Toggle animated spinner' });
+      const animations = page.getByRole('switch', { name: 'Toggle animated sprite' });
       await animations.click();
-      await writeFile(join(spinners.dir, 'travel.png'), PNG_BYTES);
-      await writeFile(join(spinners.dir, 'travel.json'), JSON.stringify({ frames: 4, frameMs: 100, label: 'Travel sprite' }));
-      await page.locator('[data-settings-field="spinner.copy-files"]').getByRole('button', { name: 'Copy', exact: true }).click();
-      await expect(page.getByTestId('settings-spinner-pool')).toContainText('Travel sprite (custom)');
-      await expect(page.getByTestId('settings-spinner-warnings')).toHaveCount(0);
+      await writeFile(join(workingSprites.dir, 'travel.png'), PNG_BYTES);
+      await writeFile(join(workingSprites.dir, 'travel.json'), JSON.stringify({ frames: 4, frameMs: 100, label: 'Travel sprite' }));
+      await page.locator('[data-settings-field="working-indicator.copy-files"]').getByRole('button', { name: 'Copy', exact: true }).click();
+      await expect(page.getByTestId('settings-working-indicator-pool')).toContainText('Travel sprite (custom)');
+      await expect(page.getByTestId('settings-working-indicator-warnings')).toHaveCount(0);
       await page.reload();
       await settingsPage(page, 'Working indicator');
-      await expect(page.getByTestId('settings-spinner-pool')).toContainText('Travel sprite (custom)');
+      await expect(page.getByTestId('settings-working-indicator-pool')).toContainText('Travel sprite (custom)');
 
       // Cues are NOT copied to the device the way themes and spinners are:
       // the library belongs to the backend, and the paired screen offers

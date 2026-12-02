@@ -1,7 +1,7 @@
 // Durable presentation files owned by this browser/shell, independent of the
 // execution-computer cache. Forgetting a computer must never delete these.
 import type { File as ThemeFile } from '../../../bindings/agent-overflow/internal/theme/models';
-import type { Sprite } from '../../../bindings/agent-overflow/internal/spinner/models';
+import type { Sprite } from '../../../bindings/agent-overflow/internal/workingsprite/models';
 import { randomId } from '../utils/randomId';
 
 export type AssetKind = 'themes' | 'spinners';

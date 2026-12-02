@@ -18,7 +18,7 @@ export const SETTINGS_PAGE_LOADERS: Record<SettingsSection, CachedComponentLoade
   theme: createEagerComponentLoader(ThemeSettings),
   typography: createCachedComponentLoader(() => import('./TypographySettings.svelte')),
   chat: createCachedComponentLoader(() => import('./ChatSettings.svelte')),
-  spinner: createCachedComponentLoader(() => import('./SpinnerSection.svelte')),
+  'working-indicator': createCachedComponentLoader(() => import('./WorkingIndicatorSettings.svelte')),
   threads: createCachedComponentLoader(() => import('./ThreadSettings.svelte')),
   sidebar: createCachedComponentLoader(() => import('./SidebarSettings.svelte')),
   performance: createCachedComponentLoader(() => import('./PerformanceSettings.svelte')),

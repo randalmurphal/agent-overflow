@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
-import { copyAppearanceFiles, readAppearanceFiles, readSpinnerFiles } from './appearanceFiles';
+import { copyAppearanceFiles, readAppearanceFiles, readWorkingSpriteFiles } from './appearanceFiles';
 import { getAppearance, loadAppearance, setAppearance } from './appearance.svelte';
 
 const context = vi.hoisted(() => ({ local: false, home: true, targets: [] as string[], grants: Promise.resolve() }));
@@ -59,7 +59,7 @@ describe('appearance file residency', () => {
   it('a fresh frontend with no first host loads built-ins without a remote call', async () => {
     context.home = false;
     expect((await readAppearanceFiles()).themes).toEqual([]);
-    expect((await readSpinnerFiles()).sprites).toEqual([]);
+    expect((await readWorkingSpriteFiles()).sprites).toEqual([]);
     expect(context.targets).toEqual([]);
   });
 
@@ -83,7 +83,7 @@ describe('appearance file residency', () => {
   it('the desktop continues reading its own editable directory', async () => {
     context.local = true;
     expect((await readAppearanceFiles()).dir).toBe('/mac/themes');
-    expect((await readSpinnerFiles()).dir).toBe('/mac/spinners');
+    expect((await readWorkingSpriteFiles()).dir).toBe('/mac/spinners');
     expect(context.targets).toEqual([]);
     await expect(copyAppearanceFiles('themes', 'gpu-computer')).rejects.toThrow('own appearance directory');
   });

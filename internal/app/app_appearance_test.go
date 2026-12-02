@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"agent-overflow/internal/settings"
-	"agent-overflow/internal/spinner"
 	"agent-overflow/internal/theme"
+	"agent-overflow/internal/workingsprite"
 )
 
 // newThemeTestApp builds the narrowest App that can answer the theme
@@ -246,12 +246,9 @@ func TestThemeSeedSurvivesABlockedBootAndHealsOnTheNextRead(t *testing.T) {
 	}
 }
 
-// newSpinnerTestApp builds the narrowest App that can answer the spinner
-// binding: a config dir and nothing else. The spinners surface touches no
-// store, no provider, and no process — and it must never resolve the
-// developer's real config dir, which is what configDir being set to
-// t.TempDir() guarantees.
-func newSpinnerTestApp(t *testing.T) (*App, string) {
+// newWorkingSpriteTestApp builds the narrowest App that can answer the
+// working-sprite binding: a config dir and nothing else.
+func newWorkingSpriteTestApp(t *testing.T) (*App, string) {
 	t.Helper()
 	configDir := t.TempDir()
 	return &App{configDir: configDir}, configDir
@@ -259,14 +256,14 @@ func newSpinnerTestApp(t *testing.T) (*App, string) {
 
 func TestGetSpinnerFilesListsUserSprites(t *testing.T) {
 	t.Parallel()
-	app, configDir := newSpinnerTestApp(t)
+	app, configDir := newWorkingSpriteTestApp(t)
 
 	files, err := app.GetSpinnerFiles()
 	if err != nil {
 		t.Fatalf("GetSpinnerFiles: %v", err)
 	}
-	if files.Dir != filepath.Join(configDir, spinner.DirName) {
-		t.Fatalf("dir = %q, want the spinners subdirectory of %q", files.Dir, configDir)
+	if files.Dir != filepath.Join(configDir, workingsprite.DirName) {
+		t.Fatalf("dir = %q, want the custom sprites subdirectory of %q", files.Dir, configDir)
 	}
 	if len(files.Sprites) != 0 || len(files.Warnings) != 0 {
 		t.Fatalf("a fresh install answered %+v, want an empty, warning-free listing", files)
@@ -294,9 +291,6 @@ func TestGetSpinnerFilesListsUserSprites(t *testing.T) {
 	if files.Sprites[0].Manifest != manifest {
 		t.Fatalf("manifest = %q, want the file's bytes verbatim", files.Sprites[0].Manifest)
 	}
-	// The strip crosses the wire as base64 rather than a []byte, because
-	// the binding generator has no []byte case and would type it
-	// `number[]` while JSON actually carries a string.
 	decoded, err := base64.StdEncoding.DecodeString(files.Sprites[0].PNG)
 	if err != nil {
 		t.Fatalf("png is not base64: %v", err)
@@ -309,45 +303,40 @@ func TestGetSpinnerFilesListsUserSprites(t *testing.T) {
 	}
 }
 
-// initSpinnerDirectory is boot: it materializes the directory, seeds the
-// authoring reference, and arms live reload. None of it may fail boot.
-func TestInitSpinnerDirectorySeedsTheReferenceAndArmsTheWatcher(t *testing.T) {
+func TestInitWorkingSpriteDirectorySeedsTheReferenceAndArmsTheWatcher(t *testing.T) {
 	t.Parallel()
-	app, configDir := newSpinnerTestApp(t)
-	app.initSpinnerDirectory()
+	app, configDir := newWorkingSpriteTestApp(t)
+	app.initWorkingSpriteDirectory()
 	t.Cleanup(func() {
-		if app.spinnerWatcher != nil {
-			_ = app.spinnerWatcher.Close()
+		if app.workingSpriteWatcher != nil {
+			_ = app.workingSpriteWatcher.Close()
 		}
 	})
 
-	dir := filepath.Join(configDir, spinner.DirName)
-	if _, err := os.Stat(filepath.Join(dir, spinner.ReferenceFileName)); err != nil {
-		t.Fatalf("%s was not seeded: %v", spinner.ReferenceFileName, err)
+	dir := filepath.Join(configDir, workingsprite.DirName)
+	if _, err := os.Stat(filepath.Join(dir, workingsprite.ReferenceFileName)); err != nil {
+		t.Fatalf("%s was not seeded: %v", workingsprite.ReferenceFileName, err)
 	}
-	if app.spinnerWatcher == nil {
-		t.Fatal("the spinners watcher did not start")
+	if app.workingSpriteWatcher == nil {
+		t.Fatal("the working-sprites watcher did not start")
 	}
 }
 
-// A blocked spinners directory is degraded, not broken: boot logs and
-// moves on, the RPC still answers, and the seed heals from the next read
-// once the blocker is gone.
-func TestInitSpinnerDirectorySurvivesABlockedBoot(t *testing.T) {
+func TestInitWorkingSpriteDirectorySurvivesABlockedBoot(t *testing.T) {
 	t.Parallel()
-	app, configDir := newSpinnerTestApp(t)
-	blocker := filepath.Join(configDir, spinner.DirName)
+	app, configDir := newWorkingSpriteTestApp(t)
+	blocker := filepath.Join(configDir, workingsprite.DirName)
 	if err := os.WriteFile(blocker, []byte("in the way"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	app.initSpinnerDirectory()
+	app.initWorkingSpriteDirectory()
 	t.Cleanup(func() {
-		if app.spinnerWatcher != nil {
-			_ = app.spinnerWatcher.Close()
+		if app.workingSpriteWatcher != nil {
+			_ = app.workingSpriteWatcher.Close()
 		}
 	})
-	if app.spinnerWatcher != nil {
+	if app.workingSpriteWatcher != nil {
 		t.Fatal("a watcher armed over a path that is a file")
 	}
 
@@ -368,7 +357,7 @@ func TestInitSpinnerDirectorySurvivesABlockedBoot(t *testing.T) {
 	if len(files.Warnings) != 0 {
 		t.Fatalf("a healed listing still warns: %v", files.Warnings)
 	}
-	if _, err := os.Stat(filepath.Join(files.Dir, spinner.ReferenceFileName)); err != nil {
+	if _, err := os.Stat(filepath.Join(files.Dir, workingsprite.ReferenceFileName)); err != nil {
 		t.Fatalf("the reference was never seeded after unblocking: %v", err)
 	}
 }
