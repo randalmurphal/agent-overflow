@@ -1734,9 +1734,9 @@ func TestStopDropsTheBatchADispatchIsWaitingToSend(t *testing.T) {
 	}
 	app.triage.FlushQueuedItems(thread.ID)
 	waitUntil(t, 10*time.Second, func() bool { return app.threadLocks().Refs(thread.ID) == 2 })
-	if err := app.StopSession(thread.ID); err != nil {
+	if err := app.stopSessionLocked(thread.ID); err != nil {
 		unlock()
-		t.Fatalf("StopSession: %v", err)
+		t.Fatalf("stopSessionLocked: %v", err)
 	}
 	unlock()
 	app.flushDispatch.wg.Wait()
