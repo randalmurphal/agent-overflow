@@ -709,44 +709,104 @@ func (s *Store) Delete(threadID, attachmentID string) error {
 		return err
 	}
 	return s.meta.ReleaseAttachment(threadID, attachmentID, func() error {
-		// Every attachment created under the current layout owns `<thread>/<id>`.
-		// Remove sibling entries (e.g., stray `.DS_Store`) BEFORE unlinking the
-		// payload file: if a sibling cannot be removed, fail before touching
-		// `absolutePath` so `ReleaseAttachment` rolls back with the retained
-		// owner still able to read intact bytes. Once `absolutePath` is gone,
-		// directory cleanup is best-effort (logged if blocked by a concurrent
-		// OS metadata write) so a rolled-back DB row can never point at
-		// already-deleted bytes.
-		dir := filepath.Dir(absolutePath)
-		if filepath.Base(dir) == record.ID {
-			if info, err := os.Lstat(absolutePath); err != nil || !info.IsDir() {
-				if err := removeAttachmentDirSiblings(dir, filepath.Base(absolutePath)); err != nil {
-					return fmt.Errorf("attachment: remove attachment dir siblings: %w", err)
-				}
-				if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("attachment: remove file: %w", err)
-				}
-				if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-					log.Printf("attachment: remove empty attachment dir %s: %v", dir, err)
-				}
-				return nil
-			}
-		}
-		if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("attachment: remove file: %w", err)
-		}
-		return nil
+		return s.removeAttachmentFiles(record.ID, absolutePath)
 	})
 }
 
-// removeAttachmentDirSiblings deletes every entry in a per-attachment dir
-// except keepBase (the payload file), failing before the caller touches the
-// payload if any sibling cannot be removed.
-func removeAttachmentDirSiblings(dir, keepBase string) error {
-	entries, err := os.ReadDir(dir)
+// removeAttachmentFiles deletes the backing files of one attachment strictly
+// inside s.root via os.OpenRoot so symlinks at `<thread>`, `<thread>/<id>`,
+// or any sibling entry can never be descended into or delete external targets.
+//
+// For per-attachment directories (`<thread>/<id>/<payload>`), sibling entries
+// (e.g., stray `.DS_Store`) are removed BEFORE unlinking the payload file: if
+// removing a sibling fails, this returns before touching the payload so
+// ReleaseAttachment rolls back with intact bytes. Once the payload is unlinked,
+// removing the empty `<thread>/<id>` directory is best-effort (logged on error)
+// so a concurrent metadata write can never leave a live DB row pointing at
+// missing bytes.
+func (s *Store) removeAttachmentFiles(recordID, absolutePath string) error {
+	relPath, err := filepath.Rel(s.root, absolutePath)
+	if err != nil || relPath == "" || relPath == ".." || strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) || filepath.IsAbs(relPath) {
+		return fmt.Errorf("attachment: path %q is outside root", absolutePath)
+	}
+	root, err := os.OpenRoot(s.root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("attachment: open root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	relDir := filepath.Dir(relPath)
+	payloadBase := filepath.Base(relPath)
+	if filepath.Base(relDir) == recordID {
+		dirInfo, err := root.Lstat(relDir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("attachment: stat attachment dir: %w", err)
+		}
+		// Never follow a symlink planted at `<thread>/<id>`: unlink only the
+		// symlink itself so external directories and their files survive.
+		if dirInfo.Mode()&os.ModeSymlink != 0 {
+			if err := root.Remove(relDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("attachment: remove attachment dir symlink: %w", err)
+			}
+			return nil
+		}
+		if !dirInfo.IsDir() {
+			return fmt.Errorf("attachment: %s is not a directory", relDir)
+		}
+		attRoot, err := root.OpenRoot(relDir)
+		if err != nil {
+			return fmt.Errorf("attachment: open attachment dir: %w", err)
+		}
+		payloadInfo, statErr := attRoot.Lstat(payloadBase)
+		if statErr == nil && payloadInfo.IsDir() {
+			// Unexpected directory planted at the payload path: fail via
+			// non-recursive Remove without deleting anything.
+			remErr := attRoot.Remove(payloadBase)
+			_ = attRoot.Close()
+			if remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+				return fmt.Errorf("attachment: remove file: %w", remErr)
+			}
+			return nil
+		}
+		if err := removeAttachmentDirSiblingsInRoot(attRoot, payloadBase); err != nil {
+			_ = attRoot.Close()
+			return fmt.Errorf("attachment: remove attachment dir siblings: %w", err)
+		}
+		if err := attRoot.Remove(payloadBase); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = attRoot.Close()
+			return fmt.Errorf("attachment: remove file: %w", err)
+		}
+		// Close attRoot before removing relDir so Windows releases the dir handle.
+		_ = attRoot.Close()
+		if err := root.Remove(relDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("attachment: remove empty attachment dir %s: %v", filepath.Join(s.root, relDir), err)
+		}
+		return nil
+	}
+	if err := root.Remove(relPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("attachment: remove file: %w", err)
+	}
+	return nil
+}
+
+// removeAttachmentDirSiblingsInRoot deletes every entry in an opened
+// per-attachment *os.Root except keepBase (the payload file), failing before
+// the caller touches the payload if any sibling cannot be removed. Because
+// RemoveAll on *os.Root never follows symlinks, a symlinked sibling is
+// unlinked without descending into its target.
+func removeAttachmentDirSiblingsInRoot(attRoot *os.Root, keepBase string) error {
+	d, err := attRoot.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := d.ReadDir(-1)
+	_ = d.Close()
 	if err != nil {
 		return err
 	}
@@ -754,7 +814,7 @@ func removeAttachmentDirSiblings(dir, keepBase string) error {
 		if entry.Name() == keepBase {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+		if err := attRoot.RemoveAll(entry.Name()); err != nil {
 			return err
 		}
 	}

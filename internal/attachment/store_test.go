@@ -960,6 +960,70 @@ func TestDeleteSiblingRemovalFailurePreservesPayloadBytes(t *testing.T) {
 	}
 }
 
+func TestDeleteDoesNotFollowSymlinkedAttachmentDirOrSibling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink deletion boundary test requires Unix symlink permissions")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+
+	// Case 1: `<thread>/<id>` itself replaced with a symlink to an external dir.
+	rec1, err := uploadBytes(attachments, "t1", "shot.png", "image/png", pngData(t), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path1, err := attachments.PathForThread("t1", rec1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir1 := filepath.Dir(path1)
+	externalDir1 := t.TempDir()
+	sentinel1 := filepath.Join(externalDir1, "keep-me.txt")
+	if err := os.WriteFile(sentinel1, []byte("precious-1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(attDir1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(externalDir1, attDir1); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", rec1.ID); err != nil {
+		t.Fatalf("Delete on symlinked attachment dir: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel1); err != nil || string(data) != "precious-1" {
+		t.Fatalf("external sentinel1 damaged after Delete: data=%q err=%v", string(data), err)
+	}
+	if _, err := os.Lstat(attDir1); !os.IsNotExist(err) {
+		t.Fatalf("symlink %s still exists after Delete: %v", attDir1, err)
+	}
+
+	// Case 2: real `<thread>/<id>` containing a symlinked sibling pointing to an external dir.
+	rec2, err := uploadBytes(attachments, "t1", "doc.txt", "text/plain", textData(t, "hello"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path2, err := attachments.PathForThread("t1", rec2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir2 := filepath.Dir(path2)
+	externalDir2 := t.TempDir()
+	sentinel2 := filepath.Join(externalDir2, "keep-me.txt")
+	if err := os.WriteFile(sentinel2, []byte("precious-2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(externalDir2, filepath.Join(attDir2, "sidecar-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", rec2.ID); err != nil {
+		t.Fatalf("Delete with symlinked sibling: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel2); err != nil || string(data) != "precious-2" {
+		t.Fatalf("external sentinel2 damaged after Delete: data=%q err=%v", string(data), err)
+	}
+}
+
 func TestCopySyncFailureKeepsSourceAndRemovesDestination(t *testing.T) {
 	for _, kind := range []string{"image", "file"} {
 		t.Run(kind, func(t *testing.T) {
