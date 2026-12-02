@@ -1363,4 +1363,132 @@ describe('transport gap — targeted surface recovery', () => {
       warn.mockRestore();
     }
   });
+
+  it('provider:subagent_progress refreshes only affected panes on the origin computer without a blanket refresh', async () => {
+    stageLaptop('laptop-subagent-1');
+    noteThread('t-home-a', HOME_BACKEND);
+    noteThread('t-home-b', HOME_BACKEND);
+    noteThread('t-remote', 'laptop');
+    const homeA = await buildPane(makeThread({ id: 't-home-a' }), [], 'pane-home-a');
+    const homeB = await buildPane(makeThread({ id: 't-home-b' }), [], 'pane-home-b');
+    const remotePane = await buildPane(makeThread({ id: 't-remote' }), [], 'pane-remote');
+    const refreshHomeB = vi.spyOn(homeB, 'refreshFromBackend').mockResolvedValue();
+    const refreshRemote = vi.spyOn(remotePane, 'refreshFromBackend').mockResolvedValue();
+    const liveState = setBindingMock('GetThreadLiveState', async (threadId: string) => ({
+      threadId,
+      subagentProgress: threadId === 't-home-a'
+        ? [{ threadId: 't-home-a', itemId: 'agent-1', progress: { toolUses: 4, totalTokens: 250 }, updatedAt: 42 }]
+        : [],
+      codexAgents: [],
+    }));
+
+    // Named-thread gap: only t-home-a refreshes, not t-home-b, t-remote, or sidebar catalogs.
+    getBindingMock('ListThreads')?.mockClear();
+    applyTransportGap({ channel: 'provider:subagent_progress', seq: 3, threads: ['t-home-a'] });
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-home-a'));
+    await vi.waitFor(() => expect(liveSubagentProgress('t-home-a', 'agent-1')?.toolUses).toBe(4));
+    expect(refreshHomeB).not.toHaveBeenCalled();
+    expect(refreshRemote).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+
+    // Unscoped gap on laptop: only laptop's pane refreshes, never home's panes or ListThreads.
+    const refreshHomeA = vi.spyOn(homeA, 'refreshFromBackend').mockResolvedValue();
+    applyTransportGap(
+      { channel: 'provider:subagent_progress', seq: 4 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await flushMicrotasks();
+    expect(refreshRemote).toHaveBeenCalledOnce();
+    expect(refreshHomeA).not.toHaveBeenCalled();
+    expect(refreshHomeB).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('provider:todo_update refreshes only affected panes on the origin computer without a blanket refresh', async () => {
+    stageLaptop('laptop-todo-1');
+    noteThread('t-todo-a', HOME_BACKEND);
+    noteThread('t-todo-b', HOME_BACKEND);
+    noteThread('t-todo-remote', 'laptop');
+    const todoA = await buildPane(makeThread({ id: 't-todo-a' }), [], 'pane-todo-a');
+    const todoB = await buildPane(makeThread({ id: 't-todo-b' }), [], 'pane-todo-b');
+    const todoRemote = await buildPane(makeThread({ id: 't-todo-remote' }), [], 'pane-todo-remote');
+    const refreshTodoB = vi.spyOn(todoB, 'refreshFromBackend').mockResolvedValue();
+    const refreshTodoRemote = vi.spyOn(todoRemote, 'refreshFromBackend').mockResolvedValue();
+    const liveState = setBindingMock('GetThreadLiveState', async (threadId: string) => ({
+      threadId,
+      todo: threadId === 't-todo-a'
+        ? { threadId: 't-todo-a', steps: [{ step: 'Verify fix', status: 'in_progress' }], updatedAt: Date.now() }
+        : undefined,
+    }));
+
+    getBindingMock('ListThreads')?.mockClear();
+    applyTransportGap({ channel: 'provider:todo_update', seq: 5, threads: ['t-todo-a'] });
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-todo-a'));
+    await vi.waitFor(() => expect(todoA.liveTodo?.steps).toEqual([{ step: 'Verify fix', status: 'in_progress' }]));
+    expect(refreshTodoB).not.toHaveBeenCalled();
+    expect(refreshTodoRemote).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+
+    // Unscoped gap on laptop: only laptop's pane refreshes.
+    const refreshTodoA = vi.spyOn(todoA, 'refreshFromBackend').mockResolvedValue();
+    applyTransportGap(
+      { channel: 'provider:todo_update', seq: 6 },
+      { backendId: backendById('laptop')!.backendId },
+    );
+    await flushMicrotasks();
+    expect(refreshTodoRemote).toHaveBeenCalledOnce();
+    expect(refreshTodoA).not.toHaveBeenCalled();
+    expect(refreshTodoB).not.toHaveBeenCalled();
+    expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
+  });
+
+  it('scopes broad refreshEverything gaps to panes and timeline surfaces owned by the origin backend', async () => {
+    stageLaptop('laptop-broad-1');
+    setBindingMock('GetThread', async (id: string) => makeThread({ id }));
+    noteThread('t-home-broad', HOME_BACKEND);
+    noteThread('t-remote-broad', 'laptop');
+    const homePane = await buildPane(makeThread({ id: 't-home-broad' }), [], 'pane-home-broad');
+    const remotePane = await buildPane(makeThread({ id: 't-remote-broad' }), [], 'pane-remote-broad');
+    const refreshHome = vi.spyOn(homePane, 'refreshFromBackend').mockResolvedValue();
+    const refreshRemote = vi.spyOn(remotePane, 'refreshFromBackend').mockResolvedValue();
+
+    const homeSurfaceRefresh = vi.fn(async () => {});
+    const remoteSurfaceRefresh = vi.fn(async () => {});
+    const unregHome = registerTimelineSurface({
+      threadId: 't-home-broad',
+      backend: () => HOME_BACKEND,
+      apply: () => {},
+      refresh: homeSurfaceRefresh,
+    });
+    const unregRemote = registerTimelineSurface({
+      threadId: 't-remote-broad',
+      backend: () => 'laptop',
+      apply: () => {},
+      refresh: remoteSurfaceRefresh,
+    });
+
+    try {
+      // Gap on laptop refreshes laptop's pane & surface, NOT home's.
+      applyTransportGap(
+        { channel: 'thread:updated', seq: 10 },
+        { backendId: backendById('laptop')!.backendId },
+      );
+      await flushMicrotasks();
+      expect(refreshRemote).toHaveBeenCalledOnce();
+      expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(refreshHome).not.toHaveBeenCalled();
+      expect(homeSurfaceRefresh).not.toHaveBeenCalled();
+
+      // Gap on home refreshes home's pane & surface, NOT laptop's.
+      applyTransportGap({ channel: 'thread:updated', seq: 11 });
+      await flushMicrotasks();
+      expect(refreshHome).toHaveBeenCalledOnce();
+      expect(homeSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(refreshRemote).toHaveBeenCalledOnce();
+      expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
+    } finally {
+      unregHome();
+      unregRemote();
+    }
+  });
 });

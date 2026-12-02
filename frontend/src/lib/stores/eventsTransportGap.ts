@@ -10,7 +10,7 @@ import {
 import { resyncHeldDiffReviewComments } from './diffReviewComments.svelte';
 import type { EventOrigin } from '../transport/handle';
 import { backendKeyForOrigin } from '../transport/backends';
-import { HOME_BACKEND } from '../transport/backendKey';
+import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import type { TransportGap } from '../transport/wsClient';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { isKnownEventChannel } from '../generated/eventContracts';
@@ -139,16 +139,24 @@ function resyncThreadLiveActivity(origin?: EventOrigin): void {
   }));
 }
 
-/** Forget unattested stamps, re-read sidebar projections, and refresh every open pane. */
-function refreshEverything(): void {
-  refreshTimelineSurfaces();
+/** Refresh open panes owned by `backend`, narrowed to `threads` when named. */
+function refreshBackendPanes(backend: BackendKey, threads?: readonly string[]): void {
+  const filter = threads ? new Set(threads) : null;
+  for (const pane of ingestPanes()) {
+    if (!pane.threadId) continue;
+    if (filter && !filter.has(pane.threadId)) continue;
+    if (threadMachine(pane.threadId, pane.thread?.projectId) !== backend) continue;
+    holdBackendRecovery(backend, pane.refreshFromBackend());
+  }
+}
+
+/** Forget unattested stamps, re-read sidebar projections, and refresh open panes on `backend`. */
+function refreshEverything(backend: BackendKey): void {
+  refreshTimelineSurfaces({ backend, includeUnowned: true });
   invalidateProposedPlansLoaded();
   dropStampsAfterGap();
   refreshSidebarProjections();
-  for (const pane of ingestPanes()) {
-    if (!pane.threadId) continue;
-    holdBackendRecovery(threadMachine(pane.threadId, pane.thread?.projectId), pane.refreshFromBackend());
-  }
+  refreshBackendPanes(backend);
 }
 
 export function applyTransportGap(gap: TransportGap, origin?: EventOrigin): void {
@@ -173,7 +181,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     console.warn(
       `events: transport gap on unknown channel "${gap.channel}" - refreshing active panes`,
     );
-    refreshEverything();
+    refreshEverything(backend);
     return;
   }
 
@@ -220,12 +228,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
       // subscribe to transport:gap directly.
       resyncRemoteJobsAfterGap(backend);
       resyncWorkspaceChangeLockAfterGap(backend);
-      for (const pane of ingestPanes()) {
-        if (!pane.threadId) continue;
-        if (threadMachine(pane.threadId, pane.thread?.projectId) === backend) {
-          holdBackendRecovery(backend, pane.refreshFromBackend());
-        }
-      }
+      refreshBackendPanes(backend);
       return;
     case 'provider:background_task_state':
       // Open EnvPicker popovers subscribe to transport:gap directly.
@@ -243,12 +246,12 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'provider:turn_completed':
       resyncThreadLiveActivity(origin);
       resyncWorkspaceChangeLockAfterGap(backend);
-      refreshEverything();
+      refreshEverything(backend);
       return;
     case 'provider:approval':
     case 'provider:user_input':
       resyncThreadLiveActivity(origin);
-      refreshEverything();
+      refreshEverything(backend);
       return;
     case 'provider:compacting':
       resyncThreadLiveActivity(origin);
@@ -263,30 +266,35 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     // --- Timeline, thread rows, and broad pane state ---
     case 'user_message:reverted':
       refreshAsyncQuestions(undefined, backend);
-      refreshEverything();
+      refreshEverything(backend);
       return;
     case 'provider:item_event':
       if (gap.threads) {
         recoverThreadWindows(new Set(gap.threads));
         return;
       }
-      refreshEverything();
+      refreshEverything(backend);
+      return;
+    case 'provider:subagent_progress':
+    case 'provider:todo_update':
+      // Both channels are hydrated by revision-guarded GetThreadLiveState on
+      // mounted panes; refresh only affected panes owned by this computer
+      // without triggering sidebar projections or disturbing other computers.
+      refreshBackendPanes(backend, gap.threads);
       return;
     case 'thread:updated':
     case 'provider:session_died':
     case 'provider:model_fallback':
     case 'provider:session_account':
-    case 'provider:subagent_progress':
-    case 'provider:todo_update':
     case 'thread:unsaved_rows':
     case 'thread:error_notice':
     case 'thread:mode_changed':
     case 'thread:runtime_mode_changed':
-      refreshEverything();
+      refreshEverything(backend);
       return;
     case 'provider:status':
       void loadProviderStatuses(backend);
-      refreshEverything();
+      refreshEverything(backend);
       return;
 
     // --- Provider accounts, login, usage, and cost ---
@@ -441,10 +449,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'provider:queue_flushed':
     case 'provider:queue_restored':
       dropStampsAfterGap();
-      for (const pane of ingestPanes()) {
-        if (!pane.threadId) continue;
-        holdBackendRecovery(threadMachine(pane.threadId, pane.thread?.projectId), pane.refreshFromBackend());
-      }
+      refreshBackendPanes(backend);
       return;
 
     // --- Drafts, settings, and keybindings ---
