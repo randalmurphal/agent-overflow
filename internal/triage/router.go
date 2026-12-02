@@ -816,6 +816,14 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	if r.observeCodexToolStart(evt) {
 		return r.emitInline(evt)
 	}
+	// Preserve wire order: if earlier same-scope rows (such as background
+	// completion siblings) were deferred behind the stream just settled
+	// above or are mid-drain, wait for pending settles and drain ready rows
+	// before persisting this later tool launch.
+	if r.hasQueuedOrDrainingInterruptItemsForScope(evt.ThreadID, eventParentID(evt)) {
+		r.waitThreadSettles(evt.ThreadID)
+		r.drainInterruptQueueIfIdle(evt.ThreadID)
+	}
 	// Lifecycle row first so the file-change / command-mutation helpers
 	// below find an existing item to attach their rich payload onto via
 	// UpsertItem — otherwise they'd race to AppendItem with the same

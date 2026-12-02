@@ -188,14 +188,17 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (store.Item, 
 			})
 			return store.Item{}, false, nil
 		}
-		if meta.ToolName != "" {
-			existing.ToolName = meta.ToolName
-		}
-		// Only an update that names the tool re-derives the summary. A marker
-		// that names none (the session mirror taking over a backgrounded
-		// agent's rows) would rename the row to the fallback "tool".
-		if meta.MetaUpdateOnly && (strings.TrimSpace(meta.ToolName) != "" || strings.TrimSpace(evt.ItemType) != "") {
-			existing.Summary = BuildToolCallSummary(meta, evt.ItemType)
+		settled := existing.Status != "" && existing.Status != statusRunning
+		if !settled {
+			if meta.ToolName != "" {
+				existing.ToolName = meta.ToolName
+			}
+			// Only an update that names the tool re-derives the summary. A marker
+			// that names none (the session mirror taking over a backgrounded
+			// agent's rows) would rename the row to the fallback "tool".
+			if meta.MetaUpdateOnly && (strings.TrimSpace(meta.ToolName) != "" || strings.TrimSpace(evt.ItemType) != "") {
+				existing.Summary = BuildToolCallSummary(meta, evt.ItemType)
+			}
 		}
 		parentToolUseID := stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID)
 		baseMeta := mergeItemMetaJSON(existing.Meta, evt.Meta)
@@ -221,13 +224,69 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (store.Item, 
 		if backgroundChanged {
 			existing.IsBackground = true
 		}
-		existing.UpdatedAt = now
+		if !settled {
+			existing.UpdatedAt = now
+		}
 		// Re-shape after the merge: a metaUpdateOnly never carries
 		// heavy input bytes today, but trimming is idempotent and the
 		// existing.InputPayloadID is preserved by shapeToolItemMeta so
 		// the launch's payload stays canonical.
 		inputPayload := r.shapeToolItemMeta(&existing, now)
 		persisted, err := r.persistItemWithEmit(existing, nil, inputPayload, true)
+		if err != nil {
+			return store.Item{}, false, err
+		}
+		return persisted, true, nil
+	}
+
+	// Completed history is immutable: a re-delivered EventToolStart for an
+	// already-settled row (completed/errored/cancelled) must never overwrite
+	// Summary, ToolName, IsBackground, Status, or UpdatedAt, and must not
+	// re-emit when nothing legitimately backfills.
+	if found && existing.Status != "" && existing.Status != statusRunning {
+		item := existing
+		parentToolUseID := stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID)
+		parentChanged := item.ParentID == "" && parentToolUseID != ""
+		if parentChanged {
+			item.ParentID = parentToolUseID
+		}
+		decisionChanged := false
+		if item.Decision == "" {
+			if decision := r.takeApprovalDecision(evt.ThreadID, itemID); decision != "" {
+				item.Decision = decision
+				decisionChanged = true
+			}
+		}
+		mergedMeta, err := mergeItemMetaCorrelationFields(item.Meta, itemMetaCorrelationFields{
+			TaskID:          meta.TaskID,
+			SubagentModel:   meta.SubagentModel,
+			ParentToolUseID: parentToolUseID,
+		})
+		if err != nil {
+			log.Printf("triage: merge correlation fields into settled item meta %s: %v", itemID, err)
+			mergedMeta = item.Meta
+		}
+		if held, heldFound := r.takePendingToolCorrelation(evt.ThreadID, itemID); heldFound {
+			if merged, err := mergeItemMetaCorrelationFields(mergedMeta, held); err != nil {
+				log.Printf("triage: apply held correlation fields to settled %s: %v", itemID, err)
+			} else {
+				mergedMeta = merged
+			}
+			if item.ParentID == "" && held.ParentToolUseID != "" {
+				item.ParentID = held.ParentToolUseID
+				parentChanged = true
+			}
+			if len(held.LaunchStamps) > 0 {
+				if stamps, err := json.Marshal(held.LaunchStamps); err == nil {
+					mergedMeta = keepFirstLaunchStamps(item.Meta, mergeItemMetaJSON(mergedMeta, stamps))
+				}
+			}
+		}
+		if !parentChanged && !decisionChanged && mergedMeta == existing.Meta {
+			return existing, true, nil
+		}
+		item.Meta = mergedMeta
+		persisted, err := r.persistItemWithEmit(item, nil, nil, true)
 		if err != nil {
 			return store.Item{}, false, err
 		}
@@ -1380,12 +1439,14 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	r.settleSubagentCard(evt.ThreadID, launch.ID)
 
 	var notification store.Item
+	var notificationPayload *store.Payload
 	var notificationFound bool
 	if meta.TaskID != "" {
-		if item, found, err := r.findTaskNotificationItem(evt.ThreadID, meta.TaskID); err != nil {
+		if item, payload, found, err := r.findTaskNotificationItem(evt.ThreadID, meta.TaskID); err != nil {
 			log.Printf("triage: lookup task notification for %s: %v", meta.TaskID, err)
 		} else if found {
 			notification = item
+			notificationPayload = payload
 			notificationFound = true
 			notificationMeta := decodeBackgroundTaskNotificationMeta(json.RawMessage(notification.Meta))
 			if meta.OutputFile == "" && notificationMeta.OutputFile != "" {
@@ -1401,12 +1462,16 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	// ride the sibling's FIRST write. A later write (a task_updated
 	// status flip after a TaskOutput drain already created the row)
 	// adding it would grow a mounted card, which the row contract
-	// forbids — same rule as the enrich path.
+	// forbids — same rule as the enrich path. Queue-aware so a second
+	// terminal arriving while the first sibling sits in interruptQueue
+	// merges monotonically instead of overwriting it.
 	var existing *store.Item
-	if persisted, ok, err := r.store.GetThreadItemForWrite(evt.ThreadID, completionID); err != nil {
+	var existingPayload *store.Payload
+	if persisted, queuedPayload, ok, err := r.writtenOrQueuedItemForWrite(evt.ThreadID, completionID); err != nil {
 		return fmt.Errorf("bg task terminal existing lookup %s: %w", completionID, err)
 	} else if ok {
 		existing = &persisted
+		existingPayload = queuedPayload
 	}
 	if existing != nil {
 		// First-write-only, enforced at the one writer regardless of
@@ -1493,7 +1558,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	}
 
 	var payload *store.Payload
-	if meta.AgentReport != nil && (existing == nil || !showsAgentStopReport(*existing, nil)) {
+	if meta.AgentReport != nil && (existing == nil || !showsAgentStopReport(*existing, existingPayload)) {
 		// An agent's stop lands with its report, so its card never gains
 		// or changes its answer after it mounts. A sibling that already
 		// shows one keeps it.
@@ -1520,6 +1585,12 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	}
 	if payload == nil && existing != nil && existing.PayloadID != "" {
 		completion.PayloadID = existing.PayloadID
+	}
+	if payload == nil && notificationPayload != nil && completion.PayloadID == notificationPayload.ID {
+		payload = notificationPayload
+	}
+	if payload == nil && existingPayload != nil && completion.PayloadID == existingPayload.ID {
+		payload = existingPayload
 	}
 
 	// The sibling is the background launch's record (the launch row

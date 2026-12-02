@@ -267,7 +267,26 @@ func (r *Router) persistSubagentFinalProgress(launch store.Item, final provider.
 			r.mergeLiveSubagentProgress(launch.ThreadID, launch.ID, final, sessionToken)
 		}
 		completionID := ToolCompletionID(launch.ID)
+		lock := r.drainLock(launch.ThreadID)
+		lock.Lock()
+		r.mu.Lock()
+		if st := r.threadStateIfPresent(launch.ThreadID); st != nil {
+			for i := len(st.interruptQueue) - 1; i >= 0; i-- {
+				if queued := &st.interruptQueue[i]; queued.item.ID == completionID {
+					live := st.subagentProgress[launch.ID]
+					if meta, changed := completionMetaFoldProgress(launch.ID, queued.item.Meta, live); changed {
+						queued.item.Meta = meta
+					}
+					delete(st.subagentProgress, launch.ID)
+					r.mu.Unlock()
+					lock.Unlock()
+					return nil
+				}
+			}
+		}
+		r.mu.Unlock()
 		completion, found, err := r.store.GetThreadItemForWrite(launch.ThreadID, completionID)
+		lock.Unlock()
 		if err != nil {
 			return fmt.Errorf("triage: final subagent progress completion lookup %s: %w", completionID, err)
 		}
@@ -275,12 +294,10 @@ func (r *Router) persistSubagentFinalProgress(launch store.Item, final provider.
 			// The sibling write folds the live entry in.
 			return nil
 		}
-		meta, changed := r.completionMetaWithFinalProgress(launch, completion.Meta)
-		if !changed {
-			return nil
-		}
-		if err := r.persistItemFieldsAndPatch(completion, store.ItemPartialUpdate{Meta: &meta}); err != nil {
-			return err
+		if meta, changed := r.completionMetaWithFinalProgress(launch, completion.Meta); changed {
+			if err := r.persistItemFieldsAndPatch(completion, store.ItemPartialUpdate{Meta: &meta}); err != nil {
+				return err
+			}
 		}
 		r.TakeSubagentProgress(launch.ThreadID, launch.ID)
 		return nil
@@ -317,8 +334,12 @@ func (r *Router) persistSubagentFinalProgress(launch store.Item, final provider.
 // entry: the caller consumes it with TakeSubagentProgress once the record
 // is durable, so a failed write leaves the counters for the next terminal.
 func (r *Router) completionMetaWithFinalProgress(launch store.Item, completionMeta string) (string, bool) {
-	base := persistedSubagentProgress(completionMeta)
 	live, _ := r.PeekSubagentProgress(launch.ThreadID, launch.ID)
+	return completionMetaFoldProgress(launch.ID, completionMeta, live)
+}
+
+func completionMetaFoldProgress(launchID, completionMeta string, live provider.SubagentProgressMeta) (string, bool) {
+	base := persistedSubagentProgress(completionMeta)
 	merged := mergeSubagentProgress(base, live)
 	merged.Activity = ""
 	if merged == (provider.SubagentProgressMeta{}) || merged == base {
@@ -326,7 +347,7 @@ func (r *Router) completionMetaWithFinalProgress(launch store.Item, completionMe
 	}
 	encoded, err := json.Marshal(map[string]any{subagentProgressMetaKey: merged})
 	if err != nil {
-		log.Printf("triage: marshal final subagent progress for %s: %v", launch.ID, err)
+		log.Printf("triage: marshal final subagent progress for %s: %v", launchID, err)
 		return completionMeta, false
 	}
 	return mergeItemMetaJSON(completionMeta, encoded), true

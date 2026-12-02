@@ -238,7 +238,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 		Meta:      backgroundNotificationItemMeta(meta, "ready", "", watchTask),
 	}
 	if writeBell {
-		if persisted, ok, err := r.store.GetThreadItem(evt.ThreadID, notification.ID); err != nil {
+		if persisted, _, ok, err := r.writtenOrQueuedItemForWrite(evt.ThreadID, notification.ID); err != nil {
 			return fmt.Errorf("task notification existing lookup %s: %w", notification.ID, err)
 		} else if ok && persisted.Kind == itemKindNotification {
 			notification.CreatedAt = persisted.CreatedAt
@@ -260,6 +260,9 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	persistBell := func(state, readError string, payload *store.Payload) error {
 		if !writeBell {
 			return nil
+		}
+		if payload != nil {
+			notification.PayloadID = payload.ID
 		}
 		notification.Meta = backgroundNotificationItemMeta(meta, state, readError, watchTask)
 		return r.maybeDeferOrPersist(evt.ThreadID, notification, payload)
@@ -496,12 +499,35 @@ func (r *Router) resolveBackgroundTaskLaunch(threadID, eventItemIDValue, toolUse
 	return launch, found, nil
 }
 
-func (r *Router) findTaskNotificationItem(threadID, taskID string) (store.Item, bool, error) {
+func (r *Router) findTaskNotificationItem(threadID, taskID string) (store.Item, *store.Payload, bool, error) {
+	lock := r.drainLock(threadID)
+	lock.Lock()
+	defer lock.Unlock()
+	r.mu.Lock()
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		for i := len(st.interruptQueue) - 1; i >= 0; i-- {
+			queued := st.interruptQueue[i]
+			if queued.item.Kind != itemKindNotification {
+				continue
+			}
+			meta := decodeBackgroundTaskNotificationMeta(json.RawMessage(queued.item.Meta))
+			if meta.TaskID != taskID {
+				continue
+			}
+			item := queued.item
+			if queued.payload != nil && item.PayloadID == "" {
+				item.PayloadID = queued.payload.ID
+			}
+			r.mu.Unlock()
+			return item, queued.payload, true, nil
+		}
+	}
+	r.mu.Unlock()
 	item, found, err := r.store.FindNotificationItemByTaskID(threadID, taskID)
 	if err != nil || !found {
-		return store.Item{}, false, err
+		return store.Item{}, nil, false, err
 	}
-	return item, true, nil
+	return item, nil, true, nil
 }
 
 // launchIsWatchTask reports whether a persisted launch row was marked as
