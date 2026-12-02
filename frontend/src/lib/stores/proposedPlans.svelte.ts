@@ -363,7 +363,7 @@ export function scheduleThreadProposedPlansRefresh(threadId: string | null | und
 // tree) until the last release, long after that pane closed. Found via the
 // DOM-retention probe (chatview-dom-retention.test.ts).
 function handlePlanItemUpsert(item: Item): void {
-  if (item.payloadKind !== 'proposed_plan') return;
+  if (item.payloadKind !== 'proposed_plan' || item.parentId) return;
   // Synchronous insert ensures observers (PlanSidebar, Composer) see the
   // new plan immediately — without this, getThreadCurrentProposedPlan
   // returns stale data for ~100ms until the debounced refresh resolves.
@@ -415,7 +415,7 @@ export function retainProposedPlanEventListener(threadIdScope?: () => string | n
  * cache stays the single source of truth.
  */
 export function upsertProposedPlanForTests(item: Item): void {
-  if (item.payloadKind !== 'proposed_plan') return;
+  if (item.payloadKind !== 'proposed_plan' || item.parentId) return;
   upsertItemIntoCache(item);
 }
 

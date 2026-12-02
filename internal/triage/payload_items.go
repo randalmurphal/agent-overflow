@@ -177,6 +177,7 @@ func (r *Router) flushCommandOutputPersistence(flush pendingStreamFlush) error {
 func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 
 	now := eventTimestampMillis(evt)
+	parentID := eventParentID(evt)
 	metaJSON := BuildPayloadMeta("proposed_plan", evt)
 	summary := buildSummary("proposed_plan", metaJSON)
 	itemID := eventItemID(evt)
@@ -201,12 +202,16 @@ func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 		if err != nil {
 			return fmt.Errorf("plan create tool_call %s: %w", itemID, err)
 		}
+		item.ParentID = parentID
 	} else {
 		item.Kind = itemKindToolCall
 		item.Role = "assistant"
 		item.Status = statusCompleted
 		item.ToolName = "plan"
 		item.Summary = summary
+		if item.ParentID == "" && parentID != "" {
+			item.ParentID = parentID
+		}
 		item.UpdatedAt = now
 	}
 
@@ -215,6 +220,13 @@ func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 	// against the workspace so the frontend can linkify file mentions
 	// in the rendered plan and inline-comment review surface.
 	r.enrichPathRefsFromTexts(evt.ThreadID, &item, evt.Content)
+
+	// Subagent plans stay scoped to their parent tool call: do not record
+	// them in the parent thread's proposed_plans state or flip the parent
+	// thread's hasActionableProposedPlan indicator.
+	if item.ParentID != "" {
+		return r.attachPayloadToItem(item, evt, "proposed_plan", item.Summary, true)
+	}
 
 	if err := r.attachPayloadToItemQuiet(item, evt, "proposed_plan", item.Summary, true); err != nil {
 		return err
@@ -256,8 +268,9 @@ func (r *Router) findMatchingProposedPlanItemInCurrentTurn(evt provider.Provider
 	if err != nil {
 		return store.Item{}, false, fmt.Errorf("plan matching items for turn %d: %w", turnIndex, err)
 	}
+	parentID := eventParentID(evt)
 	for _, item := range items {
-		if item.PayloadKind != "proposed_plan" || item.PayloadID == "" {
+		if item.PayloadKind != "proposed_plan" || item.PayloadID == "" || item.ParentID != parentID {
 			continue
 		}
 		data, err := r.store.GetPayloadData(evt.ThreadID, item.PayloadID)
