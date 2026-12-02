@@ -184,19 +184,26 @@ func openContainedAbsoluteSymlink(root *os.Root, rootPrefixes []string, nativeRe
 				return nil, os.ErrInvalid
 			}
 			targetTrailingSep := strings.HasSuffix(target, string(os.PathSeparator))
+			var targetParts []string
 			if filepath.IsAbs(target) {
 				rebased, ok := stripRawRootPrefix(rootPrefixes, target)
 				if !ok {
 					return nil, os.ErrPermission
 				}
 				resolved = nil
-				pending = append(splitRawPath(rebased), pending...)
+				targetParts = splitRawPath(rebased)
 			} else {
-				pending = append(splitRawPath(target), pending...)
+				targetParts = splitRawPath(target)
 			}
-			if targetTrailingSep && len(pending) == 0 {
-				return nil, ErrNotRegularFile
+			// A symlink target ending with `/` requires its resolved target to
+			// be a directory (POSIX ENOTDIR on a regular file). Pushing `.`
+			// keeps len(pending) > 0 when evaluating the target leaf so a
+			// regular file is rejected as non-directory even across chained
+			// symlinks.
+			if targetTrailingSep {
+				targetParts = append(targetParts, ".")
 			}
+			pending = append(targetParts, pending...)
 			continue
 		}
 

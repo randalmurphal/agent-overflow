@@ -154,8 +154,16 @@ func TestOpenRegularInRootPOSIXDotDotResolution(t *testing.T) {
 	if err := os.Symlink(ws+"/../outside", filepath.Join(ws, "jump-escape")); err != nil {
 		t.Fatal(err)
 	}
+	// Symlinks whose target ends with `/` require a directory (must fail when
+	// pointing at a regular file, even through a chained symlink).
+	if err := os.Symlink(filepath.Join(ws, "notes")+"/", filepath.Join(ws, "trailing-slash-file")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(ws, "pkg")+"/", filepath.Join(ws, "trailing-slash-dir")); err != nil {
+		t.Fatal(err)
+	}
 
-	for _, rel := range []string{"abs-alias/../notes", "rel-alias/../notes", "jump-alias"} {
+	for _, rel := range []string{"abs-alias/../notes", "rel-alias/../notes", "jump-alias", "trailing-slash-dir/notes"} {
 		data, err := ReadRegularInRoot(ws, rel, 1024)
 		if err != nil {
 			t.Fatalf("ReadRegularInRoot(%q) error = %v, want pkg-notes", rel, err)
@@ -165,7 +173,7 @@ func TestOpenRegularInRootPOSIXDotDotResolution(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"missing/../notes", "jump-missing", "jump-escape", "notes/../notes"} {
+	for _, bad := range []string{"missing/../notes", "jump-missing", "jump-escape", "notes/../notes", "trailing-slash-file", "trailing-slash-dir"} {
 		if data, err := ReadRegularInRoot(ws, bad, 1024); err == nil {
 			t.Fatalf("ReadRegularInRoot(%q) = %q, want error", bad, string(data))
 		}
