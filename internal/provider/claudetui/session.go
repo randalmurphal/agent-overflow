@@ -108,6 +108,7 @@ type Session struct {
 	// write, so a failure between the two still removes the first.
 	systemPromptPath       string
 	appendSystemPromptPath string
+	mcpConfigPath          string
 
 	// emitMu serializes every onEvent call so the parser goroutine, the proxy
 	// error path, and the PTY-exit path can't interleave events into triage —
@@ -278,8 +279,15 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	s.mu.Lock()
 	s.appendSystemPromptPath = appendSystemPromptPath
 	s.mu.Unlock()
+	mcpConfigPath, err := claude.WriteMCPConfigFile(cfg.SystemPromptDir, cfg.MCPServers)
+	if err != nil {
+		return nil, fmt.Errorf("claudetui: %w", err)
+	}
+	s.mu.Lock()
+	s.mcpConfigPath = mcpConfigPath
+	s.mu.Unlock()
 
-	launchOpts, err := buildLaunchOptions(cfg, systemPromptPath, appendSystemPromptPath, gw.baseURL(), relay.url(), relay.authToken())
+	launchOpts, err := buildLaunchOptions(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath, gw.baseURL(), relay.url(), relay.authToken())
 	if err != nil {
 		return nil, err
 	}
@@ -644,6 +652,7 @@ func (s *Session) teardown() error {
 	terminalID := s.terminalID
 	systemPromptPath := s.systemPromptPath
 	appendSystemPromptPath := s.appendSystemPromptPath
+	mcpConfigPath := s.mcpConfigPath
 	s.mu.Unlock()
 
 	var errs []error
@@ -684,6 +693,7 @@ func (s *Session) teardown() error {
 	// Best-effort with a log line, same as headless.
 	claude.RemoveSystemPromptFile(systemPromptPath)
 	claude.RemoveSystemPromptFile(appendSystemPromptPath)
+	claude.RemoveMCPConfigFile(mcpConfigPath)
 	return errors.Join(errs...)
 }
 

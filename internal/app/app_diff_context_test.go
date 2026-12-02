@@ -20,7 +20,7 @@ func TestReadWorkspaceFile(t *testing.T) {
 	if err := os.WriteFile(regular, []byte("hello\nworld\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	got, err := readWorkspaceFile(regular, 64)
+	got, err := readWorkspaceFile(dir, "regular.txt", 64)
 	if err != nil {
 		t.Fatalf("readWorkspaceFile(regular) error = %v", err)
 	}
@@ -29,15 +29,15 @@ func TestReadWorkspaceFile(t *testing.T) {
 	}
 
 	// maxBytes <= 0 is unbounded but still type-checked.
-	if _, err := readWorkspaceFile(regular, 0); err != nil {
+	if _, err := readWorkspaceFile(dir, "regular.txt", 0); err != nil {
 		t.Errorf("readWorkspaceFile(regular, 0) error = %v", err)
 	}
 
-	if _, err := readWorkspaceFile(regular, 5); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := readWorkspaceFile(dir, "regular.txt", 5); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Errorf("oversized read error = %v, want exceeds", err)
 	}
 
-	if _, err := readWorkspaceFile(dir, 64); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+	if _, err := readWorkspaceFile(dir, ".", 64); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("directory read error = %v, want not a regular file", err)
 	}
 }
@@ -473,5 +473,128 @@ func TestGetDiffContextLinesEditsScopeTabMangledPatch(t *testing.T) {
 	}
 	if result.Lines[3] != "  before()" || result.Lines[4] != "  call()" {
 		t.Fatalf("served lines not tab-expanded: %q", result.Lines[3:5])
+	}
+}
+
+func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	outside := t.TempDir()
+	secretPath := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("top secret\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(outside) error = %v", err)
+	}
+	outsideDir := filepath.Join(outside, "dir")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(outsideDir) error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "nested.txt"), []byte("nested secret\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(nested) error = %v", err)
+	}
+
+	workspace := t.TempDir()
+	ref := testWorkspaceRef(t, app, workspace)
+
+	// Leaf symlink escaping workspace.
+	if err := os.Symlink(secretPath, filepath.Join(workspace, "leaf-escape.txt")); err != nil {
+		t.Fatalf("Symlink(leaf) error = %v", err)
+	}
+	// Intermediate directory symlink escaping workspace.
+	if err := os.Symlink(outsideDir, filepath.Join(workspace, "dir-escape")); err != nil {
+		t.Fatalf("Symlink(dir) error = %v", err)
+	}
+	// Relative symlink staying inside workspace must still work.
+	if err := os.WriteFile(filepath.Join(workspace, "inside.txt"), []byte("safe line\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(inside) error = %v", err)
+	}
+	if err := os.Symlink("inside.txt", filepath.Join(workspace, "intra-link.txt")); err != nil {
+		t.Fatalf("Symlink(intra) error = %v", err)
+	}
+	// Absolute symlink pointing INSIDE workspace must also work.
+	if err := os.Symlink(filepath.Join(workspace, "inside.txt"), filepath.Join(workspace, "abs-intra-link.txt")); err != nil {
+		t.Fatalf("Symlink(abs-intra) error = %v", err)
+	}
+
+	for _, rel := range []string{"leaf-escape.txt", "dir-escape/nested.txt"} {
+		for _, scope := range []string{"workspace", "branch"} {
+			if _, err := app.GetDiffContextLines(ref, DiffContextRequest{
+				Scope:     scope,
+				Path:      rel,
+				StartLine: 1,
+				EndLine:   5,
+			}); err == nil {
+				t.Errorf("GetDiffContextLines(scope=%q, path=%q) succeeded across symlink escape", scope, rel)
+			}
+		}
+	}
+
+	for _, rel := range []string{"intra-link.txt", "abs-intra-link.txt"} {
+		got, err := app.GetDiffContextLines(ref, DiffContextRequest{
+			Scope:     "workspace",
+			Path:      rel,
+			StartLine: 1,
+			EndLine:   5,
+		})
+		if err != nil {
+			t.Fatalf("GetDiffContextLines(%s) error = %v", rel, err)
+		}
+		if len(got.Lines) != 1 || got.Lines[0] != "safe line" {
+			t.Fatalf("%s lines = %q, want [safe line]", rel, got.Lines)
+		}
+	}
+
+	// HighlightPatchWithContext must also refuse symlink escape (degrading to unprimed,
+	// never reading the external file).
+	outsidePy := filepath.Join(outside, "route.py")
+	pyContent := "def handler(request):\n" +
+		"    \"\"\"Docstring prose already open.\n" +
+		"    New line with for and while keywords.\n" +
+		"    Another prose line.\n" +
+		"    \"\"\"\n"
+	if err := os.WriteFile(outsidePy, []byte(pyContent), 0o644); err != nil {
+		t.Fatalf("WriteFile(outsidePy) error = %v", err)
+	}
+	if err := os.Symlink(outsidePy, filepath.Join(workspace, "escape.py")); err != nil {
+		t.Fatalf("Symlink(escape.py) error = %v", err)
+	}
+	res, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+		Scope: "workspace",
+		Path:  "escape.py",
+		Patch: testDocstringPatch,
+	})
+	if err != nil {
+		t.Fatalf("HighlightPatchWithContext(escape.py) error = %v", err)
+	}
+	if res.Primed {
+		t.Fatal("HighlightPatchWithContext primed from a symlink escaping the workspace")
+	}
+}
+
+func TestGetDiffContextLinesRejectsOversizedFile(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	workspace := t.TempDir()
+	ref := testWorkspaceRef(t, app, workspace)
+
+	hugePath := filepath.Join(workspace, "huge.txt")
+	f, err := os.Create(hugePath)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := f.Truncate(maxDiffContextFileBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatalf("Truncate() error = %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	if _, err := app.GetDiffContextLines(ref, DiffContextRequest{
+		Scope:     "workspace",
+		Path:      "huge.txt",
+		StartLine: 1,
+		EndLine:   10,
+	}); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("GetDiffContextLines(oversized) error = %v, want exceeds cap error", err)
 	}
 }

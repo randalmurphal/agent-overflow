@@ -155,7 +155,7 @@ func (a *App) GetGitBlobImage(ctx context.Context, ws WorkspaceRef, oid string, 
 // displays, or a Git LFS pointer whose verified object in the local LFS
 // store is one, read without the network.
 //
-//ao:scope files:read
+//ao:scope attachments:write
 func (a *App) SaveGitBlobImage(ctx context.Context, ws WorkspaceRef, oid string, name string) (string, error) {
 	const action = "save git blob image"
 	workspace, info, err := a.displayGitBlob(ctx, action, ws, oid)

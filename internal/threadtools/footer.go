@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"agent-overflow/internal/untrustedtext"
 )
 
 // The fixed templates both ends read. A footer says where a message came
@@ -73,7 +75,7 @@ func (a *SenderAgent) sentence(who string) string {
 	if a.Role == "" {
 		return who + " " + AgentSentence
 	}
-	return fmt.Sprintf("%s %s Its role, in its own words: %q", who, AgentSentence, a.Role)
+	return fmt.Sprintf("%s %s Its role, in its own words: %s", who, AgentSentence, untrustedtext.Field(a.Role))
 }
 
 // FooterMarker opens every footer. The receiver is told the last `---`
@@ -146,7 +148,7 @@ func (f Footer) quotedUserMessage() string {
 // String renders the footer. It always starts with the "Agent request"
 // marker the server instructions tell the receiver to look for.
 func (f Footer) String() string {
-	lines := []string{"---", fmt.Sprintf("%s%q (%s%s).", FooterMarker, f.Title, f.ThreadID, onComputer(f.Computer))}
+	lines := []string{"---", fmt.Sprintf("%s%s (%s%s).", FooterMarker, untrustedtext.Field(f.Title), f.ThreadID, onComputer(f.Computer))}
 	switch {
 	case f.Agent != nil:
 		line := f.Agent.sentence("The sender")
@@ -171,7 +173,7 @@ func (f Footer) String() string {
 		lines = append(lines, body)
 	}
 	if quote := f.quotedUserMessage(); quote != "" {
-		lines = append(lines, fmt.Sprintf("The user's latest message in that thread: %q", quote))
+		lines = append(lines, fmt.Sprintf("The user's latest message in that thread: %s", untrustedtext.Quote(quote, 0)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -180,7 +182,7 @@ func onComputer(name string) string {
 	if name == "" {
 		return ""
 	}
-	return ", on " + name
+	return ", on " + untrustedtext.Field(name)
 }
 
 // Age renders a duration the way a status line states it: one unit, no

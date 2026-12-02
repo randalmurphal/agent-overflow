@@ -500,21 +500,28 @@ func TestBootstrapPlantsTheSessionCookie(t *testing.T) {
 	}
 }
 
-// TestSessionCredentialPrefersTheForwardedHeader — a relay forwarding a
-// credential on purpose is making a statement about whose request this is;
-// an ambient cookie is the browser's default. The deliberate one wins.
-func TestSessionCredentialPrefersTheForwardedHeader(t *testing.T) {
+// TestSessionCredentialsPrefersTheForwardedHeaderAndReturnsAllCookies — a
+// relay forwarding a credential on purpose comes first, and every non-empty
+// same-named cookie is returned so a shadowed cookie cannot block auth.
+func TestSessionCredentialsPrefersTheForwardedHeaderAndReturnsAllCookies(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:9999/ws", nil)
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
-	req.AddCookie(&http.Cookie{Name: sessionCookieName(req.Host), Value: "from-the-cookie"})
-	if got := SessionCredential(req); got != "from-the-cookie" {
-		t.Fatalf("cookie carrier = %q", got)
+	cookieName := sessionCookieName(req.Host)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: "garbage"})
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: ""})
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: "real"})
+	got := SessionCredentials(req)
+	want := []string{"garbage", "real"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("cookie carriers = %q, want %q", got, want)
 	}
 	req.Header.Set(SessionCredentialHeader, "from-the-header")
-	if got := SessionCredential(req); got != "from-the-header" {
-		t.Fatalf("with both carriers = %q, want the header's", got)
+	got = SessionCredentials(req)
+	want = []string{"from-the-header"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("with forwarded header present = %q, want %q (header must be authoritative without cookie fallback)", got, want)
 	}
 }
 

@@ -631,7 +631,10 @@ func (a *App) spawnProviderSession(
 		cfg.EventLogger = a.logger
 		cfg.Reaper = a.groupReaper("claude session")
 		cfg.MCPServers = mcpServers
-		cfg.AdditionalDirs = a.claudeAdditionalDirs()
+		cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
+		if err != nil {
+			return session{}, err
+		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
 		cfg.Retention = a.claudeRetention(cfg.WorkDir)
@@ -924,14 +927,17 @@ func (a *App) claudeTUISessionConfig(
 		a.sessionProcessEnv(string(provider.ClaudeTUI)),
 		opts.ClaudeMaxCommandTimeoutHours,
 	)
-	cfg.AdditionalDirs = a.claudeAdditionalDirs()
+	var err error
+	cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
+	if err != nil {
+		return claudetui.Config{}, err
+	}
 	cfg.AccessDirs = mem.Dirs
 	cfg.MCPServers, cfg.AllowedTools = claudeTUIMCPServers(mcpServers)
 	cfg.Retention = a.claudeRetention(cfg.WorkDir)
 	cfg.Upstream = a.claudetuiUpstream()
 	cfg.EventLogger = a.logger
 	cfg.Reaper = a.groupReaper("claude terminal session")
-	var err error
 	cfg.SystemPromptDir, err = a.claudePromptFileDir()
 	if err != nil {
 		return claudetui.Config{}, err

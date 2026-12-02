@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"path/filepath"
 	"unicode/utf8"
 
 	"agent-overflow/internal/highlight"
@@ -86,7 +85,7 @@ func (s *Service) workspacePrimer(workspace string) func(string) string {
 		}
 		content := ""
 		if rel, err := workspacepath.NormalizeRelative(path); err == nil {
-			if read, err := s.config.ReadWorkspaceFile(filepath.Join(workspace, rel), highlight.MaxPrimeBytes); err == nil {
+			if read, err := s.config.ReadWorkspaceFile(workspace, rel, highlight.MaxPrimeBytes); err == nil {
 				content = read
 			}
 		}

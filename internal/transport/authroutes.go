@@ -548,31 +548,31 @@ func writeAuthResult(w http.ResponseWriter, csp ContentSecurityPolicy, grant Tok
 	writeAuthJSON(w, csp, grant)
 }
 
-// SessionCredential returns the session credential a request carries, or
-// "" when it names no session.
+// SessionCredentials returns the candidate session credentials a request
+// carries.
 //
-// Two carriers, one reader, and the HEADER wins. A relay that forwards a
-// credential on purpose (the WSL launcher) is making a statement about
-// whose request this is; an ambient cookie is the browser's default
-// behavior. When both are present the deliberate one is the one to
-// believe.
+// When the deliberate forwarded header (SessionCredentialHeader) is present,
+// it is authoritative and returned as the sole candidate so a revoked or
+// invalid header can never silently fall back to an ambient browser cookie.
+// Otherwise, every non-empty cookie matching the port-qualified session
+// cookie name is returned (matching Credential.Authenticate), so another
+// page on this host planting a same-named cookie on a narrower path cannot
+// shadow our live session cookie.
 //
-// This package decides where the string is; internal/identity decides
-// what it means. Nothing here parses or validates it.
-func SessionCredential(r *http.Request) string {
+// This package decides where the strings are; internal/identity decides
+// what they mean. Nothing here parses or validates them.
+func SessionCredentials(r *http.Request) []string {
 	if presented := r.Header.Get(SessionCredentialHeader); presented != "" {
-		return presented
+		return []string{presented}
 	}
 	name := sessionCookieName(r.Host)
+	var candidates []string
 	for _, cookie := range r.Cookies() {
-		// Every cookie of the name, not just the first: another page on
-		// this host can write a same-named cookie on a different path,
-		// which the browser then sends ahead of ours.
 		if cookie.Name == name && cookie.Value != "" {
-			return cookie.Value
+			candidates = append(candidates, cookie.Value)
 		}
 	}
-	return ""
+	return candidates
 }
 
 // WriteSessionCookie plants a session credential as the page's HttpOnly

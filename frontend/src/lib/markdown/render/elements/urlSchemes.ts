@@ -20,12 +20,27 @@ export const DENIED_LINK_SCHEMES: ReadonlySet<string> = new Set([
   // Java archive protocol handler.
   'jar',
   // Windows protocol handlers with remote-code-execution history
-  // (Follina and the search-ms / Office URI handler chains).
+  // (Follina, App Installer, Office URI handlers, HTML Help / MHTML chains).
   'ms-msdt',
   'search-ms',
   'ms-officecmd',
   'ms-cxh',
   'ms-cxh-full',
+  'ms-appinstaller',
+  'ms-word',
+  'ms-excel',
+  'ms-powerpoint',
+  'ms-visio',
+  'ms-access',
+  'ms-project',
+  'ms-publisher',
+  'ms-spd',
+  'ms-infopath',
+  'ms-hta',
+  'mhtml',
+  'ms-its',
+  'its',
+  'mk',
   // This app's own scheme. Real path links carry a per-page nonce and are
   // admitted by explicit prefix; a bare one in model text is a forgery.
   'agent-overflow',

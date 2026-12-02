@@ -46,6 +46,10 @@ type Config struct {
 	// write, granted as claude.Config.AccessDirs grants them: in the
 	// session's `--settings` block (hookSettingsJSON).
 	AccessDirs []string
+	// ReadFiles are exact absolute file paths outside the workspace that the
+	// session may Read without prompting, granted via `permissions.allow`
+	// `Read(//<path>)` rules in the session's `--settings` block.
+	ReadFiles []string
 	// SystemPrompt REPLACES the CLI's default system prompt for this
 	// session. It reaches the TUI as `--system-prompt-file <path>`, never as
 	// an argv value — same MAX_ARG_STRLEN / /proc reasoning as the headless

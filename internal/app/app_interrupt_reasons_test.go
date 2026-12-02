@@ -147,7 +147,7 @@ func TestEachInterruptionTellsTheSenderWhy(t *testing.T) {
 			`[token tok-takeover]: The turn was interrupted before it answered.`, "an interrupt"},
 		{thread.ID, "tok-stop-2", threadtools.Cause{Code: threadtools.CauseWorkflow},
 			`[token tok-stop-2]: Its workflow stopped the turn before it answered.`, ""},
-		{thread.ID, "tok-stop-3", threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: `"Lead" (lead-id, on Studio)`},
+		{thread.ID, "tok-stop-3", threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: `"Lead" (lead-id, on "Studio")`},
 			`[token tok-stop-3]: "Lead" (lead-id, on Studio) stopped its turn with thread_cancel before it answered.`, ""},
 		{thread.ID, "tok-stop-4", threadtools.Cause{Code: threadtools.CauseTrayStop},
 			`[token tok-stop-4]: The user stopped its turn from the Agents tray before it answered.`, ""},

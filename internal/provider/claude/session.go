@@ -30,13 +30,13 @@ type Session struct {
 	// lostWrites holds a system/session_writes_lost the CLI sent, for the
 	// app to report after the process ends (TakeLostWritesError).
 	lostWrites lostWrites
-	// systemPromptPath and appendSystemPromptPath are the files
-	// cfg.SystemPrompt and cfg.AppendSystemPrompt were written to for
-	// `--system-prompt-file` and `--append-system-prompt-file`, or "" for
-	// the one the session does not carry. Removed by Close; see
-	// WriteSystemPromptFile for why a prompt does not travel in argv.
+	// systemPromptPath, appendSystemPromptPath, and mcpConfigPath are the
+	// 0600 files materialized before spawn (`--system-prompt-file`,
+	// `--append-system-prompt-file`, `--mcp-config`), or "" when absent.
+	// Removed by Close; see WriteSystemPromptFile and WriteMCPConfigFile.
 	systemPromptPath       string
 	appendSystemPromptPath string
+	mcpConfigPath          string
 	// allowsBypassPermissions records whether the process was spawned with
 	// --allow-dangerously-skip-permissions. The CLI rejects a live
 	// set_permission_mode escalation to bypassPermissions without it
@@ -248,10 +248,17 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		RemoveSystemPromptFile(systemPromptPath)
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	line, err := sessionCommandLine(cfg, systemPromptPath, appendSystemPromptPath)
+	mcpConfigPath, err := WriteMCPConfigFile(cfg.SystemPromptDir, cfg.MCPServers)
 	if err != nil {
 		RemoveSystemPromptFile(systemPromptPath)
 		RemoveSystemPromptFile(appendSystemPromptPath)
+		return nil, fmt.Errorf("claude: %w", err)
+	}
+	line, err := sessionCommandLine(cfg, systemPromptPath, appendSystemPromptPath, mcpConfigPath)
+	if err != nil {
+		RemoveSystemPromptFile(systemPromptPath)
+		RemoveSystemPromptFile(appendSystemPromptPath)
+		RemoveMCPConfigFile(mcpConfigPath)
 		return nil, err
 	}
 
@@ -270,6 +277,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		cancel()
 		RemoveSystemPromptFile(systemPromptPath)
 		RemoveSystemPromptFile(appendSystemPromptPath)
+		RemoveMCPConfigFile(mcpConfigPath)
 		return nil, fmt.Errorf("claude: spawn: %w", err)
 	}
 
@@ -277,6 +285,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		proc:                     proc,
 		systemPromptPath:         systemPromptPath,
 		appendSystemPromptPath:   appendSystemPromptPath,
+		mcpConfigPath:            mcpConfigPath,
 		threadID:                 threadID,
 		onEvent:                  onEvent,
 		cancel:                   cancel,
@@ -375,6 +384,7 @@ func (s *Session) Close() error {
 	// turn a slow spawn into a missing system prompt.
 	RemoveSystemPromptFile(s.systemPromptPath)
 	RemoveSystemPromptFile(s.appendSystemPromptPath)
+	RemoveMCPConfigFile(s.mcpConfigPath)
 	// Release parser-owned state so the dedup sets
 	// (completedToolUseIDs, completedTasks, backgroundToolUses, etc.)
 	// don't linger after the readLoop exits.

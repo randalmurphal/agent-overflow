@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,11 +285,10 @@ func usermessageMetaFromItem(item store.Item) (userMessageMeta, error) {
 	return meta, err
 }
 
-// Claude gets `--add-dir <attachmentsRoot>` on every spawn so a Read of an
-// attached file never raises a permission prompt for a path outside the
-// workspace. This asserts the whole chain — attachment store root → App
-// stamp → claude.Config → buildArgs → argv — by recording the real argv
-// the spawned binary was given.
+// Claude gets `--add-dir <attachmentsRoot>/<threadID>` on every spawn so a
+// Read of a file attached to that thread never raises a permission prompt,
+// while two distinct threads receive distinct per-thread directories rather
+// than the shared attachments root.
 func TestStartSession_ClaudeGetsAddDirForTheAttachmentsRoot(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
@@ -300,22 +301,255 @@ func TestStartSession_ClaudeGetsAddDirForTheAttachmentsRoot(t *testing.T) {
 	app.attachments = attStore
 
 	workspace := t.TempDir()
-	thread, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
+	threadA, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
 	if err != nil {
-		t.Fatalf("CreateThread: %v", err)
+		t.Fatalf("CreateThread(A): %v", err)
+	}
+	threadB, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
+	if err != nil {
+		t.Fatalf("CreateThread(B): %v", err)
 	}
 
-	argvPath := filepath.Join(t.TempDir(), "argv.txt")
-	binary := writeArgvRecordingClaude(t, argvPath)
-	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
-		t.Fatalf("set binary: %v", err)
-	}
-	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
-		t.Fatalf("StartSession: %v", err)
+	spawnAndReadArgv := func(threadID string) []string {
+		t.Helper()
+		argvPath := filepath.Join(t.TempDir(), "argv.txt")
+		binary := writeArgvRecordingClaude(t, argvPath)
+		if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+			t.Fatalf("set binary: %v", err)
+		}
+		if err := app.startSessionTakingLock(context.Background(), threadID); err != nil {
+			t.Fatalf("StartSession(%s): %v", threadID, err)
+		}
+		t.Cleanup(func() { stopSessionChecked(t, app, threadID) })
+		return spawnedClaudeArgv(t, argvPath)
 	}
 
-	argv := spawnedClaudeArgv(t, argvPath)
-	if !hasArgPair(argv, "--add-dir", root) {
-		t.Fatalf("argv has no `--add-dir %s`: %v", root, argv)
+	argvA := spawnAndReadArgv(threadA.ID)
+	argvB := spawnAndReadArgv(threadB.ID)
+
+	dirA := filepath.Join(root, threadA.ID)
+	dirB := filepath.Join(root, threadB.ID)
+
+	if !hasArgPair(argvA, "--add-dir", dirA) {
+		t.Fatalf("thread A argv has no `--add-dir %s`: %v", dirA, argvA)
+	}
+	if hasArgPair(argvA, "--add-dir", root) || hasArgPair(argvA, "--add-dir", dirB) {
+		t.Fatalf("thread A argv exposes shared root or thread B dir: %v", argvA)
+	}
+	if !hasArgPair(argvB, "--add-dir", dirB) {
+		t.Fatalf("thread B argv has no `--add-dir %s`: %v", dirB, argvB)
+	}
+	if hasArgPair(argvB, "--add-dir", root) || hasArgPair(argvB, "--add-dir", dirA) {
+		t.Fatalf("thread B argv exposes shared root or thread A dir: %v", argvB)
+	}
+	for _, dir := range []string{dirA, dirB} {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("per-thread attachment dir %s missing: %v", dir, err)
+		}
+	}
+}
+
+// Pointer forks and grandchildren inherit ancestor attachments at their
+// original path rather than copying them into the child's directory. Both
+// headless Claude and Claude TUI must pass the inherited attachment directory
+// via `--add-dir` for the fork and grandchild while keeping unrelated threads
+// isolated.
+func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDir(t *testing.T) {
+	t.Parallel()
+	for _, prov := range []string{string(provider.Claude), string(provider.ClaudeTUI)} {
+		t.Run(prov, func(t *testing.T) {
+			t.Parallel()
+			app, _ := setupE2EApp(t)
+
+			root := filepath.Join(t.TempDir(), "attachments")
+			attStore, err := attachment.NewStore(attachment.Config{RootDir: root}, app.store)
+			if err != nil {
+				t.Fatalf("attachment.NewStore: %v", err)
+			}
+			app.attachments = attStore
+
+			workspace := t.TempDir()
+			source, err := createTestThread(t, app, prov, workspace, "claude-opus-4-7", "chat")
+			if err != nil {
+				t.Fatalf("CreateThread(source): %v", err)
+			}
+			foreign, err := createTestThread(t, app, prov, workspace, "claude-opus-4-7", "chat")
+			if err != nil {
+				t.Fatalf("CreateThread(foreign): %v", err)
+			}
+
+			const payload = "inherited report bytes"
+			rec, err := attStore.Upload(source.ID, "report.txt", "text/plain", int64(len(payload)), strings.NewReader(payload), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload file: %v", err)
+			}
+			_, origFilePath, err := attStore.PathForThread(source.ID, rec.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(file): %v", err)
+			}
+			inheritedFileDir := filepath.Dir(origFilePath)
+
+			pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+			imgRec, err := attStore.Upload(source.ID, "shot.png", "image/png", int64(len(pngBytes)), bytes.NewReader(pngBytes), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload image: %v", err)
+			}
+			_, origImgPath, err := attStore.PathForThread(source.ID, imgRec.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(image): %v", err)
+			}
+			inheritedImgDir := filepath.Dir(origImgPath)
+
+			if err := app.store.InsertItem(store.Item{
+				ThreadID:  source.ID,
+				ID:        "prompt-" + uuid.NewString(),
+				Kind:      "user_text",
+				Role:      "user",
+				Status:    "completed",
+				Summary:   "attached",
+				Meta:      fmt.Sprintf(`{"attachments":[{"id":%q,"threadId":%q,"filename":"report.txt","mimeType":"text/plain","size":%d},{"id":%q,"threadId":%q,"filename":"shot.png","mimeType":"image/png","size":%d}]}`, rec.ID, source.ID, len(payload), imgRec.ID, source.ID, len(pngBytes)),
+				CreatedAt: 1,
+				UpdatedAt: 1,
+			}); err != nil {
+				t.Fatalf("InsertItem: %v", err)
+			}
+
+			forkThread := source
+			forkThread.ID = "fork-" + uuid.NewString()
+			forkThread.ForkedFromThreadID = source.ID
+			if err := app.store.CreatePointerFork(forkThread, source.ID, store.ForkCut{}, func(s string) string { return s }, 2); err != nil {
+				t.Fatalf("CreatePointerFork(fork): %v", err)
+			}
+			grandchild := forkThread
+			grandchild.ID = "grandchild-" + uuid.NewString()
+			grandchild.ForkedFromThreadID = forkThread.ID
+			if err := app.store.CreatePointerFork(grandchild, forkThread.ID, store.ForkCut{}, func(s string) string { return s }, 3); err != nil {
+				t.Fatalf("CreatePointerFork(grandchild): %v", err)
+			}
+
+			// Add post-cut private siblings (both file and image) to the ancestor
+			// thread. Forks and grandchildren must never get `--add-dir` for the
+			// ancestor's whole thread directory or these post-cut directories.
+			const secretPayload = "post-cut private secret"
+			postCutFile, err := attStore.Upload(source.ID, "secret.txt", "text/plain", int64(len(secretPayload)), strings.NewReader(secretPayload), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload post-cut file: %v", err)
+			}
+			_, postCutFilePath, err := attStore.PathForThread(source.ID, postCutFile.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(post-cut file): %v", err)
+			}
+			postCutImg, err := attStore.Upload(source.ID, "private.png", "image/png", int64(len(pngBytes)), bytes.NewReader(pngBytes), time.Now().UnixMilli())
+			if err != nil {
+				t.Fatalf("Upload post-cut image: %v", err)
+			}
+			_, postCutImgPath, err := attStore.PathForThread(source.ID, postCutImg.ID)
+			if err != nil {
+				t.Fatalf("PathForThread(post-cut image): %v", err)
+			}
+			sourceThreadDir := filepath.Join(root, source.ID)
+
+			spawnArgv := func(threadID string) []string {
+				t.Helper()
+				argvPath := filepath.Join(t.TempDir(), "argv.txt")
+				binary := writeArgvRecordingClaude(t, argvPath)
+				if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+					t.Fatalf("set binary: %v", err)
+				}
+				if err := app.startSessionTakingLock(context.Background(), threadID); err != nil {
+					t.Fatalf("StartSession(%s): %v", threadID, err)
+				}
+				t.Cleanup(func() { stopSessionChecked(t, app, threadID) })
+				return spawnedClaudeArgv(t, argvPath)
+			}
+
+			for _, id := range []string{forkThread.ID, grandchild.ID} {
+				argv := spawnArgv(id)
+				ownDir := filepath.Join(root, id)
+				for _, want := range []string{ownDir, inheritedFileDir, inheritedImgDir} {
+					if !hasArgPair(argv, "--add-dir", want) {
+						t.Fatalf("%s argv missing expected --add-dir %s: %v", id, want, argv)
+					}
+				}
+				for _, forbidden := range []string{root, sourceThreadDir, filepath.Dir(postCutFilePath), filepath.Dir(postCutImgPath)} {
+					if hasArgPair(argv, "--add-dir", forbidden) {
+						t.Fatalf("%s argv leaked forbidden --add-dir %s: %v", id, forbidden, argv)
+					}
+				}
+			}
+
+			foreignArgv := spawnArgv(foreign.ID)
+			for _, forbidden := range []string{root, sourceThreadDir, inheritedFileDir, inheritedImgDir} {
+				if hasArgPair(foreignArgv, "--add-dir", forbidden) {
+					t.Fatalf("unrelated thread argv leaked forbidden --add-dir %s: %v", forbidden, foreignArgv)
+				}
+			}
+
+			// Legacy flat image (`<source>/<id>.png`) stored directly under the
+			// ancestor's thread dir: forks must receive an exact-file Read allow
+			// rule in `--settings` for ONLY that legacy image without granting
+			// `--add-dir` on `<source>` or exposing a post-cut flat sibling.
+			legacyRel := filepath.ToSlash(filepath.Join(source.ID, "legacy-precut.png"))
+			legacyAbs := filepath.Join(root, filepath.FromSlash(legacyRel))
+			if err := os.WriteFile(legacyAbs, pngBytes, 0o600); err != nil {
+				t.Fatalf("write legacy flat image: %v", err)
+			}
+			postCutFlatAbs := filepath.Join(root, source.ID, "post-cut-flat.png")
+			if err := os.WriteFile(postCutFlatAbs, pngBytes, 0o600); err != nil {
+				t.Fatalf("write post-cut flat sibling: %v", err)
+			}
+			if err := app.store.InsertAttachment(store.Attachment{
+				ID:           "legacy-precut",
+				ThreadID:     source.ID,
+				Filename:     "legacy.png",
+				MimeType:     "image/png",
+				Size:         int64(len(pngBytes)),
+				RelativePath: legacyRel,
+				CreatedAt:    1,
+				Kind:         store.AttachmentKindImage,
+			}); err != nil {
+				t.Fatalf("InsertAttachment(legacy): %v", err)
+			}
+			if err := app.store.InsertItem(store.Item{
+				ThreadID:  source.ID,
+				ID:        "prompt-legacy-" + uuid.NewString(),
+				TurnIndex: 1,
+				Kind:      "user_text",
+				Role:      "user",
+				Status:    "completed",
+				Summary:   "legacy flat image",
+				Meta:      fmt.Sprintf(`{"attachments":[{"id":"legacy-precut","threadId":%q,"filename":"legacy.png","mimeType":"image/png","size":%d}]}`, source.ID, len(pngBytes)),
+				CreatedAt: 1,
+				UpdatedAt: 1,
+			}); err != nil {
+				t.Fatalf("InsertItem(legacy): %v", err)
+			}
+			legacyFork := source
+			legacyFork.ID = "legacy-fork-" + uuid.NewString()
+			legacyFork.ForkedFromThreadID = source.ID
+			if err := app.store.CreatePointerFork(legacyFork, source.ID, store.ForkCut{}, func(s string) string { return s }, 4); err != nil {
+				t.Fatalf("CreatePointerFork(legacyFork): %v", err)
+			}
+
+			legacyArgv := spawnArgv(legacyFork.ID)
+			if hasArgPair(legacyArgv, "--add-dir", sourceThreadDir) || hasArgPair(legacyArgv, "--add-dir", root) {
+				t.Fatalf("legacy fork argv leaked ancestor thread dir or root: %v", legacyArgv)
+			}
+			var settingsJSON string
+			for i := 0; i+1 < len(legacyArgv); i++ {
+				if legacyArgv[i] == "--settings" {
+					settingsJSON = legacyArgv[i+1]
+					break
+				}
+			}
+			wantRule := "Read(//" + strings.TrimPrefix(filepath.ToSlash(filepath.Clean(legacyAbs)), "/") + ")"
+			if !strings.Contains(settingsJSON, wantRule) {
+				t.Fatalf("legacy fork --settings = %q, want exact Read rule %q", settingsJSON, wantRule)
+			}
+			if strings.Contains(settingsJSON, "post-cut-flat.png") {
+				t.Fatalf("legacy fork --settings leaked post-cut flat sibling: %q", settingsJSON)
+			}
+		})
 	}
 }

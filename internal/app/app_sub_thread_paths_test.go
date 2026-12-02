@@ -209,13 +209,20 @@ func TestStartSession_AnAskCopyFromTheLimitStartsWithoutSpawning(t *testing.T) {
 			t.Errorf("the ask copy's argv does not disallow %s: %v", tool, argv)
 		}
 	}
-	raw, _ := argValue(argv, "--mcp-config")
+	mcpPath, _ := argValue(argv, "--mcp-config")
+	if strings.Contains(mcpPath, "/mcp/") {
+		t.Fatalf("--mcp-config leaked URL in argv: %q", mcpPath)
+	}
+	raw, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read --mcp-config file %q: %v", mcpPath, err)
+	}
 	var config struct {
 		MCPServers map[string]struct {
 			URL string `json:"url"`
 		} `json:"mcpServers"`
 	}
-	if err := json.Unmarshal([]byte(raw), &config); err != nil || config.MCPServers[threadMCPName].URL == "" {
+	if err := json.Unmarshal(raw, &config); err != nil || config.MCPServers[threadMCPName].URL == "" {
 		t.Fatalf("--mcp-config = %q, %v", raw, err)
 	}
 	status, reply := remoteMCPRequest(t, config.MCPServers[threadMCPName].URL, "tools/list", map[string]any{})
