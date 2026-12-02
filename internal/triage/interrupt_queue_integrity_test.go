@@ -505,3 +505,234 @@ func TestDrainInterruptQueueSurfacesShownHistoryRefusal(t *testing.T) {
 		t.Fatalf("expected shown-history refusal error row on thread after idle drain, got items: %+v", items)
 	}
 }
+
+// TestAgentEndPostCommitAncillaryErrorDoesNotRequeueOrResettleResumedWork pins
+// Must-Fix #5: once UpsertAgentEnd commits the agent-end sibling, an ancillary
+// error (such as a failed nested queue drain for an agent-scoped row) must be
+// reported without re-queueing the committed agent-end sibling, so later
+// resumed work under the same transcript root is not re-settled on the next drain.
+func TestAgentEndPostCommitAncillaryErrorDoesNotRequeueOrResettleResumedWork(t *testing.T) {
+	router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+
+	now := time.UnixMilli(1_700_000_000_000)
+	rootID := "agent-root-1"
+	endID := ToolCompletionID(rootID)
+
+	// Launch the background Agent card so child rows under rootID are valid.
+	launchMeta, _ := json.Marshal(map[string]any{
+		"toolName":      "Agent",
+		"is_background": true,
+		"task_id":       "task-ancillary-1",
+		"input":         map[string]any{"description": "Resumable agent"},
+	})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: rootID,
+		ItemType: "Agent", Meta: launchMeta, Timestamp: now,
+	}); err != nil {
+		t.Fatalf("agent launch: %v", err)
+	}
+
+	// Open an agent-scoped stream so ancillaryRow stays queued behind it while
+	// the main-scope endSibling is popped into the outer drain batch; then
+	// persistAgentEndLocked settles the agent stream, drains ancillaryRow inside
+	// persistAgentEndLocked (producing queueErr), and still commits UpsertAgentEnd.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t1", ParentToolUseID: rootID, Content: "agent streaming", Timestamp: now.Add(500 * time.Millisecond),
+	}); err != nil {
+		t.Fatalf("agent text delta: %v", err)
+	}
+
+	// Open a main-scope stream so the agent-end sibling queues.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t1", Content: "main streaming", Timestamp: now.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("main text delta: %v", err)
+	}
+
+	// Queue an agent-scoped item that will fail to insert (triggering an
+	// ancillary queueErr inside persistAgentEndLocked), plus the main-scope
+	// agent-end completion sibling whose UpsertAgentEnd itself succeeds.
+	ancillaryRow := store.Item{
+		ID:        "ancillary-agent-row",
+		ThreadID:  "t1",
+		ParentID:  rootID,
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Agent ancillary notice",
+		CreatedAt: now.UnixMilli(),
+		UpdatedAt: now.UnixMilli(),
+	}
+	endSibling := store.Item{
+		ID:           endID,
+		ThreadID:     "t1",
+		TurnIndex:    1,
+		Kind:         itemKindBackgroundDone,
+		CompletionOf: rootID,
+		Role:         "assistant",
+		ToolName:     "Agent",
+		Status:       statusCompleted,
+		Summary:      "Agent completed",
+		CreatedAt:    now.UnixMilli(),
+		UpdatedAt:    now.UnixMilli(),
+	}
+	endSpec := newAgentEnd(rootID, statusCompleted, "task_output")
+
+	router.mu.Lock()
+	state := router.state("t1")
+	state.interruptQueue = append(state.interruptQueue,
+		queuedPersistence{item: endSibling, end: &endSpec},
+		queuedPersistence{item: ancillaryRow},
+	)
+	router.mu.Unlock()
+
+	if _, err := raw.Exec(`CREATE TRIGGER fail_ancillary_agent_row BEFORE INSERT ON items WHEN NEW.id = 'ancillary-agent-row' BEGIN SELECT RAISE(ABORT, 'ancillary write busy'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_ancillary_agent_row`) }()
+
+	// Stop the main stream -> drain runs persistAgentEndLocked.
+	// UpsertAgentEnd commits endSibling, while nested drain fails on ancillary-agent-row.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("block stop: %v", err)
+	}
+	router.WaitForPendingSettles()
+
+	// The committed agent-end sibling must be persisted and MUST NOT be re-queued.
+	if _, found, err := st.GetThreadItem("t1", endID); err != nil || !found {
+		t.Fatalf("expected agent-end sibling to be committed: found=%v err=%v", found, err)
+	}
+	if router.rowQueued("t1", endID) {
+		t.Fatalf("committed agent-end sibling %s was re-queued after ancillary error", endID)
+	}
+	reports := recorder.snapshot()
+	foundAncillaryErr := false
+	for _, rep := range reports {
+		if rep.row.ItemID == "ancillary-agent-row" && rep.err != nil {
+			foundAncillaryErr = true
+			break
+		}
+	}
+	if !foundAncillaryErr {
+		t.Fatalf("expected ancillary write failure to be reported, got %+v", reports)
+	}
+
+	// Simulate resumed work under the same transcript root: a new running tool call.
+	resumedMeta, _ := json.Marshal(map[string]any{
+		"toolName": "Bash",
+		"input":    map[string]any{"command": "echo resumed"},
+	})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:            provider.EventToolStart,
+		ThreadID:        "t1",
+		ItemID:          "resumed-child-tool",
+		ParentToolUseID: rootID,
+		ItemType:        "Bash",
+		Meta:            resumedMeta,
+		Timestamp:       now.Add(2 * time.Second),
+	}); err != nil {
+		t.Fatalf("start resumed child tool: %v", err)
+	}
+
+	// Drop trigger and trigger another idle drain. Because endSibling was NOT
+	// re-queued, resumed-child-tool must remain running (not forcibly settled).
+	if _, err := raw.Exec(`DROP TRIGGER fail_ancillary_agent_row`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	router.drainInterruptQueueIfIdle("t1")
+
+	got, found, err := st.GetThreadItem("t1", "resumed-child-tool")
+	if err != nil || !found {
+		t.Fatalf("lookup resumed child tool: found=%v err=%v", found, err)
+	}
+	if got.Status != statusRunning {
+		t.Fatalf("resumed child tool status = %q, want %q (committed agent end must not replay and re-settle resumed work)", got.Status, statusRunning)
+	}
+}
+
+// TestDrainInterruptQueuePreservesFIFOOrderAcrossTransientFailure pins
+// Worth-Fixing #1: when an earlier queued row in a scope fails transiently,
+// later queued rows in the same scope stay behind it so item_index order is
+// preserved when the transient failure clears.
+func TestDrainInterruptQueuePreservesFIFOOrderAcrossTransientFailure(t *testing.T) {
+	router, st, raw, _, _ := newUnsavedRowRouter(t)
+
+	now := time.UnixMilli(1_700_000_000_000)
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
+	}); err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+
+	rowA := store.Item{
+		ID:        "fifo-row-a",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "First queued notice",
+		CreatedAt: now.UnixMilli(),
+		UpdatedAt: now.UnixMilli(),
+	}
+	rowB := store.Item{
+		ID:        "fifo-row-b",
+		ThreadID:  "t1",
+		TurnIndex: 1,
+		Kind:      itemKindNotification,
+		Role:      "system",
+		Status:    statusCompleted,
+		Summary:   "Second queued notice",
+		CreatedAt: now.Add(time.Millisecond).UnixMilli(),
+		UpdatedAt: now.Add(time.Millisecond).UnixMilli(),
+	}
+	if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
+		t.Fatalf("queue rowA: %v", err)
+	}
+	if err := router.maybeDeferOrPersist("t1", rowB, nil); err != nil {
+		t.Fatalf("queue rowB: %v", err)
+	}
+
+	// Fail ONLY rowA transiently.
+	if _, err := raw.Exec(`CREATE TRIGGER fail_fifo_a BEFORE INSERT ON items WHEN NEW.id = 'fifo-row-a' BEGIN SELECT RAISE(ABORT, 'temporary busy'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_fifo_a`) }()
+
+	// Close stream -> drain hits transient failure on rowA.
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("block stop: %v", err)
+	}
+	router.WaitForPendingSettles()
+
+	// Both A and B must remain queued so B does not leapfrog A's item_index.
+	if !router.rowQueued("t1", rowA.ID) || !router.rowQueued("t1", rowB.ID) {
+		t.Fatalf("expected both %s and %s to remain queued after transient failure on %s", rowA.ID, rowB.ID, rowA.ID)
+	}
+	if _, found, err := st.GetThreadItem("t1", rowB.ID); err != nil || found {
+		t.Fatalf("rowB persisted ahead of failed rowA: found=%v err=%v", found, err)
+	}
+
+	// Clear transient failure and drain -> both persist in original FIFO order.
+	if _, err := raw.Exec(`DROP TRIGGER fail_fifo_a`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	router.drainInterruptQueueIfIdle("t1")
+
+	gotA, foundA, err := st.GetThreadItem("t1", rowA.ID)
+	if err != nil || !foundA {
+		t.Fatalf("lookup rowA: found=%v err=%v", foundA, err)
+	}
+	gotB, foundB, err := st.GetThreadItem("t1", rowB.ID)
+	if err != nil || !foundB {
+		t.Fatalf("lookup rowB: found=%v err=%v", foundB, err)
+	}
+	if gotA.ItemIndex >= gotB.ItemIndex {
+		t.Fatalf("FIFO order inverted across retry: rowA.ItemIndex=%d >= rowB.ItemIndex=%d", gotA.ItemIndex, gotB.ItemIndex)
+	}
+}

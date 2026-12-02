@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,5 +187,109 @@ func TestDuplicateToolStartPreservesErroredSummaryAndMetadata(t *testing.T) {
 	}
 	if afterMeta.UpdatedAt != before.UpdatedAt {
 		t.Errorf("updatedAt after meta_update_only = %d, want %d", afterMeta.UpdatedAt, before.UpdatedAt)
+	}
+}
+
+// TestDuplicateCodexFileChangeToolStartDoesNotOverwriteCompletedDiff pins
+// Must-Fix #3: a replayed Codex file_change EventToolStart carrying a
+// different diff must not overwrite the completed row's payload, summary,
+// or timestamp, nor emit a duplicate patch.
+func TestDuplicateCodexFileChangeToolStartDoesNotOverwriteCompletedDiff(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	workspace := t.TempDir()
+	createToolResultThread(t, st, "t1", workspace)
+
+	t0 := time.UnixMilli(1_700_000_000_000)
+	itemID := "item-file-change-dup"
+	payloadID := ToolResultPayloadID(itemID)
+
+	firstStartMeta := json.RawMessage(`{"item": {"id": "item-file-change-dup", "type": "file_change", "title": "File change",
+		"data": {"item": {"changes": [{"path": "src/app.ts", "kind": {"type": "update", "move_path": null},
+			"diff": "@@ -1 +1,2 @@\n export const value = 1;\n+export const originalDiff = 2;"}]}}}}`)
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:      provider.EventToolStart,
+		ThreadID:  "t1",
+		ItemID:    itemID,
+		ItemType:  "file_change",
+		Meta:      firstStartMeta,
+		Timestamp: t0,
+	}); err != nil {
+		t.Fatalf("first file_change start: %v", err)
+	}
+
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:      provider.EventToolComplete,
+		ThreadID:  "t1",
+		ItemID:    itemID,
+		ItemType:  "file_change",
+		Meta:      firstStartMeta,
+		Timestamp: t0.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("file_change complete: %v", err)
+	}
+
+	before, found, err := st.GetThreadItem("t1", itemID)
+	if err != nil || !found {
+		t.Fatalf("lookup completed file_change: found=%v err=%v", found, err)
+	}
+	if before.Status != statusCompleted {
+		t.Fatalf("prerequisite: status = %q, want %q", before.Status, statusCompleted)
+	}
+	beforePayload, err := st.GetPayloadData("t1", payloadID)
+	if err != nil {
+		t.Fatalf("get original payload: %v", err)
+	}
+	if !strings.Contains(string(beforePayload), "originalDiff") {
+		t.Fatalf("prerequisite: expected originalDiff in payload, got %q", string(beforePayload))
+	}
+
+	emitsBefore := len(emissions.snapshot())
+
+	// Replay EventToolStart with a different file path and diff.
+	replayMeta := json.RawMessage(`{"item": {"id": "item-file-change-dup", "type": "file_change", "title": "File change",
+		"data": {"item": {"changes": [{"path": "src/other.ts", "kind": {"type": "update", "move_path": null},
+			"diff": "@@ -1 +1,2 @@\n export const value = 1;\n+export const overwrittenDiff = 99;"}]}}}}`)
+	if err := router.Handle(provider.ProviderEvent{
+		Kind:      provider.EventToolStart,
+		ThreadID:  "t1",
+		ItemID:    itemID,
+		ItemType:  "file_change",
+		Meta:      replayMeta,
+		Timestamp: t0.Add(10 * time.Second),
+	}); err != nil {
+		t.Fatalf("replayed file_change start: %v", err)
+	}
+
+	after, _, err := st.GetThreadItem("t1", itemID)
+	if err != nil {
+		t.Fatalf("lookup after replay: %v", err)
+	}
+	if after.Status != statusCompleted {
+		t.Errorf("status = %q, want %q", after.Status, statusCompleted)
+	}
+	if after.Summary != before.Summary {
+		t.Errorf("summary drifted: before=%q after=%q", before.Summary, after.Summary)
+	}
+	if after.UpdatedAt != before.UpdatedAt {
+		t.Errorf("updatedAt drifted: before=%d after=%d", before.UpdatedAt, after.UpdatedAt)
+	}
+	if after.PayloadID != before.PayloadID {
+		t.Errorf("payloadID drifted: before=%q after=%q", before.PayloadID, after.PayloadID)
+	}
+
+	afterPayload, err := st.GetPayloadData("t1", payloadID)
+	if err != nil {
+		t.Fatalf("get payload after replay: %v", err)
+	}
+	if string(afterPayload) != string(beforePayload) {
+		t.Errorf("payload overwritten on replayed file_change start:\nbefore=%s\nafter=%s", beforePayload, afterPayload)
+	}
+	if strings.Contains(string(afterPayload), "overwrittenDiff") {
+		t.Errorf("replayed diff leaked into completed payload: %s", afterPayload)
+	}
+	for _, em := range emissions.snapshot()[emitsBefore:] {
+		if em.eventName == "provider:item_event" || em.eventName == "provider:item_patch" {
+			t.Errorf("unexpected item stream emission on replayed settled file_change start: %+v", em)
+		}
 	}
 }

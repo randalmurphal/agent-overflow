@@ -795,7 +795,7 @@ func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEven
 
 func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	if isToolStartMetaUpdateOnly(evt.Meta) {
-		_, _, err := r.persistToolCallLaunch(evt)
+		_, err := r.persistToolCallLaunch(evt)
 		return err
 	}
 	var err error
@@ -829,11 +829,17 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	// UpsertItem — otherwise they'd race to AppendItem with the same
 	// evt.ItemID and trip the UNIQUE id constraint. The launch row is
 	// carried to them rather than read again.
-	launch, launchFound, err := r.persistToolCallLaunch(evt)
+	launch, err := r.persistToolCallLaunch(evt)
 	if err != nil {
 		return err
 	}
-	if _, _, err := r.persistFileChangeToolResult(evt, launch, launchFound); err != nil {
+	// Completed history is immutable: a duplicate EventToolStart for an
+	// already-settled row must not overwrite its file-change diff payload,
+	// summary, or timestamp, nor stage a fresh command inline diff.
+	if launch.alreadySettled {
+		return r.emitInline(evt)
+	}
+	if _, _, err := r.persistFileChangeToolResult(evt, launch.item, launch.found); err != nil {
 		return err
 	}
 	if err := r.capturePendingCommandInlineDiff(evt); err != nil {

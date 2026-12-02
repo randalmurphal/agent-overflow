@@ -116,7 +116,8 @@ func (r *Router) deferOrPersist(threadID string, queued queuedPersistence) error
 	lock := r.drainLock(threadID)
 	lock.Lock()
 	defer lock.Unlock()
-	return r.persistAgentEndLocked(queued.item, queued.payload, *queued.end)
+	_, err := r.persistAgentEndLocked(queued.item, queued.payload, *queued.end)
+	return err
 }
 
 // writtenOrQueuedItemForWrite returns row id of threadID where its latest
@@ -375,9 +376,12 @@ func isPermanentInterruptQueueError(err error) bool {
 // (erroring the ones it marks errored) and keeps the rest queued in
 // order. It repeats until a pass finds nothing ready: persisting an
 // agent's end settles streams, which can make more rows ready. The caller
-// holds the drain lock. Every row is attempted; retryable failures are
-// re-queued after the pass (bounded by maxInterruptQueuePersistAttempts so
-// permanent errors never spin), and all failures are logged and returned.
+// holds the drain lock. Every eligible row is attempted; retryable failures
+// are re-queued after the pass (bounded by maxInterruptQueuePersistAttempts
+// so permanent errors never spin) and block later rows in the same scope so
+// FIFO item_index order is preserved across retries. Already-committed agent
+// ends that report post-commit ancillary errors are reported without
+// re-queueing.
 func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, queuedPersistence) (ready, errored bool)) error {
 	type drained struct {
 		queued  queuedPersistence
@@ -385,6 +389,7 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 	}
 	var errs []error
 	var requeue []queuedPersistence
+	blockedScopes := make(map[string]bool)
 	for {
 		var batch []drained
 		var drainingState *threadState
@@ -392,6 +397,10 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 		if st := r.threadStateIfPresent(threadID); st != nil && len(st.interruptQueue) > 0 {
 			var kept []queuedPersistence
 			for _, queued := range st.interruptQueue {
+				if blockedScopes[queued.item.ParentID] {
+					kept = append(kept, queued)
+					continue
+				}
 				ready, errored := decide(st, queued)
 				if ready {
 					batch = append(batch, drained{queued: queued, errored: errored})
@@ -416,16 +425,24 @@ func (r *Router) drainQueueLocked(threadID string, decide func(*threadState, que
 				item.Summary = interruptedSummary(item.Summary)
 				item.UpdatedAt = time.Now().UnixMilli()
 			}
+			if blockedScopes[item.ParentID] {
+				deferred := next.queued
+				deferred.item = item
+				requeue = append(requeue, deferred)
+				continue
+			}
+			var committed bool
 			var err error
 			if next.queued.end != nil {
-				err = r.persistAgentEndLocked(item, next.queued.payload, *next.queued.end)
+				committed, err = r.persistAgentEndLocked(item, next.queued.payload, *next.queued.end)
 			} else {
 				err = r.persistItem(item, next.queued.payload)
 			}
 			if err != nil {
 				log.Printf("triage: drain persist failed for item %s on thread %s: %v", item.ID, threadID, err)
 				errs = append(errs, fmt.Errorf("persist queued item %s: %w", item.ID, err))
-				if !isPermanentInterruptQueueError(err) && next.queued.persistAttempts+1 < maxInterruptQueuePersistAttempts {
+				if !committed && !isPermanentInterruptQueueError(err) && next.queued.persistAttempts+1 < maxInterruptQueuePersistAttempts {
+					blockedScopes[item.ParentID] = true
 					retry := next.queued
 					retry.item = item
 					retry.persistAttempts++

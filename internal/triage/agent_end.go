@@ -67,7 +67,13 @@ func newAgentEnd(rootID, status, source string) agentEnd {
 // with every row still open under the agent settled in its transaction.
 // The prompts the agent left open end with it. A failed stream settle
 // does not hold the sibling back: the store settles that row with it.
-func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, end agentEnd) error {
+//
+// committed reports whether UpsertAgentEnd durably committed the agent-end
+// sibling. When committed is true, any non-nil error is an ancillary stream,
+// queue, request, or flush error that must be reported without re-queueing
+// the already-committed agent end (replaying UpsertAgentEnd would re-settle
+// later resumed work under the same transcript root).
+func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, end agentEnd) (committed bool, err error) {
 	threadID := item.ThreadID
 	streamErr := r.settleAgentStreams(threadID, end)
 	queueErr := r.drainQueueLocked(threadID, idleScopeRow)
@@ -79,9 +85,9 @@ func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, 
 			item.ParentID = ""
 		}
 	}
-	persisted, settled, err := r.store.UpsertAgentEnd(item, payload, end.rootID, end.rule, time.Now().UnixMilli())
-	if err != nil {
-		return errors.Join(streamErr, queueErr, requestErr, fmt.Errorf("end agent %s/%s: %w", threadID, end.rootID, err))
+	persisted, settled, upsertErr := r.store.UpsertAgentEnd(item, payload, end.rootID, end.rule, time.Now().UnixMilli())
+	if upsertErr != nil {
+		return false, errors.Join(streamErr, queueErr, requestErr, fmt.Errorf("end agent %s/%s: %w", threadID, end.rootID, upsertErr))
 	}
 	rows := make([]store.Item, 0, 1+len(settled))
 	rows = append(rows, persisted)
@@ -103,7 +109,7 @@ func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, 
 		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
 			metric.WithAttributes(attribute.String("kind", payload.Kind)))
 	}
-	return errors.Join(streamErr, queueErr, requestErr, errors.Join(flushErrs...))
+	return true, errors.Join(streamErr, queueErr, requestErr, errors.Join(flushErrs...))
 }
 
 // settleAgentStreams settles every streaming row end's agent owns through
