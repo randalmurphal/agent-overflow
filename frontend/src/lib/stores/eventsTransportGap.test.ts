@@ -51,7 +51,7 @@ import { resetToLocalPage, pairViewOnly, grantBackendScopes, revokeBackendScopes
 import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { onBackendRecovery } from './transportRecovery';
-import { backendById } from '../transport/backends';
+import { backendById, getPinnedBackend } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
@@ -1404,7 +1404,7 @@ describe('transport gap — targeted surface recovery', () => {
     expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
   });
 
-  it('provider:todo_update refreshes only affected panes on the origin computer without a blanket refresh', async () => {
+  it('provider:todo_update refreshes mounted panes on the origin computer without a blanket refresh', async () => {
     stageLaptop('laptop-todo-1');
     noteThread('t-todo-a', HOME_BACKEND);
     noteThread('t-todo-b', HOME_BACKEND);
@@ -1412,25 +1412,29 @@ describe('transport gap — targeted surface recovery', () => {
     const todoA = await buildPane(makeThread({ id: 't-todo-a' }), [], 'pane-todo-a');
     const todoB = await buildPane(makeThread({ id: 't-todo-b' }), [], 'pane-todo-b');
     const todoRemote = await buildPane(makeThread({ id: 't-todo-remote' }), [], 'pane-todo-remote');
-    const refreshTodoB = vi.spyOn(todoB, 'refreshFromBackend').mockResolvedValue();
     const refreshTodoRemote = vi.spyOn(todoRemote, 'refreshFromBackend').mockResolvedValue();
     const liveState = setBindingMock('GetThreadLiveState', async (threadId: string) => ({
       threadId,
       todo: threadId === 't-todo-a'
         ? { threadId: 't-todo-a', steps: [{ step: 'Verify fix', status: 'in_progress' }], updatedAt: Date.now() }
-        : undefined,
+        : { threadId, steps: [{ step: 'Second pane', status: 'pending' }], updatedAt: Date.now() },
     }));
 
+    // Production provider:todo_update gaps are unscoped (not EntityFiltered):
+    // all mounted panes on the origin computer re-hydrate, while other computers
+    // and sidebar catalogs stay untouched.
     getBindingMock('ListThreads')?.mockClear();
-    applyTransportGap({ channel: 'provider:todo_update', seq: 5, threads: ['t-todo-a'] });
+    applyTransportGap({ channel: 'provider:todo_update', seq: 5 });
     await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-todo-a'));
+    await vi.waitFor(() => expect(liveState).toHaveBeenCalledWith('t-todo-b'));
     await vi.waitFor(() => expect(todoA.liveTodo?.steps).toEqual([{ step: 'Verify fix', status: 'in_progress' }]));
-    expect(refreshTodoB).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(todoB.liveTodo?.steps).toEqual([{ step: 'Second pane', status: 'pending' }]));
     expect(refreshTodoRemote).not.toHaveBeenCalled();
     expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
 
     // Unscoped gap on laptop: only laptop's pane refreshes.
     const refreshTodoA = vi.spyOn(todoA, 'refreshFromBackend').mockResolvedValue();
+    const refreshTodoB = vi.spyOn(todoB, 'refreshFromBackend').mockResolvedValue();
     applyTransportGap(
       { channel: 'provider:todo_update', seq: 6 },
       { backendId: backendById('laptop')!.backendId },
@@ -1442,9 +1446,25 @@ describe('transport gap — targeted surface recovery', () => {
     expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
   });
 
-  it('scopes broad refreshEverything gaps to panes and timeline surfaces owned by the origin backend', async () => {
+  it('scopes broad refreshEverything gaps to panes, timeline surfaces, and sidebar projections of the origin backend', async () => {
     stageLaptop('laptop-broad-1');
     setBindingMock('GetThread', async (id: string) => makeThread({ id }));
+    const listThreadsTargets: Array<string | null> = [];
+    const listWakesTargets: Array<string | null> = [];
+    const listWorkerSummariesTargets: Array<string | null> = [];
+    setBindingMock('ListThreads', async () => {
+      listThreadsTargets.push(getPinnedBackend());
+      return [];
+    });
+    setBindingMock('ListStandingAgentWakes', async () => {
+      listWakesTargets.push(getPinnedBackend());
+      return [];
+    });
+    setBindingMock('ListThreadWorkerSummaries', async () => {
+      listWorkerSummariesTargets.push(getPinnedBackend());
+      return { summaries: [], next: '' };
+    });
+
     noteThread('t-home-broad', HOME_BACKEND);
     noteThread('t-remote-broad', 'laptop');
     const homePane = await buildPane(makeThread({ id: 't-home-broad' }), [], 'pane-home-broad');
@@ -1468,20 +1488,32 @@ describe('transport gap — targeted surface recovery', () => {
     });
 
     try {
-      // Gap on laptop refreshes laptop's pane & surface, NOT home's.
+      listThreadsTargets.length = 0;
+      listWakesTargets.length = 0;
+      listWorkerSummariesTargets.length = 0;
+
+      // Gap on laptop refreshes laptop's pane, surface, and sidebar projections — NOT home's.
       applyTransportGap(
         { channel: 'thread:updated', seq: 10 },
         { backendId: backendById('laptop')!.backendId },
       );
-      await flushMicrotasks();
+      await vi.waitFor(() => expect(listThreadsTargets).toEqual(['laptop']));
+      await vi.waitFor(() => expect(listWakesTargets).toEqual(['laptop']));
+      await vi.waitFor(() => expect(listWorkerSummariesTargets).toEqual(['laptop']));
       expect(refreshRemote).toHaveBeenCalledOnce();
       expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
       expect(refreshHome).not.toHaveBeenCalled();
       expect(homeSurfaceRefresh).not.toHaveBeenCalled();
 
-      // Gap on home refreshes home's pane & surface, NOT laptop's.
+      listThreadsTargets.length = 0;
+      listWakesTargets.length = 0;
+      listWorkerSummariesTargets.length = 0;
+
+      // Gap on home refreshes home's pane, surface, and sidebar projections — NOT laptop's.
       applyTransportGap({ channel: 'thread:updated', seq: 11 });
-      await flushMicrotasks();
+      await vi.waitFor(() => expect(listThreadsTargets).toEqual([HOME_BACKEND]));
+      await vi.waitFor(() => expect(listWakesTargets).toEqual([HOME_BACKEND]));
+      await vi.waitFor(() => expect(listWorkerSummariesTargets).toEqual([HOME_BACKEND]));
       expect(refreshHome).toHaveBeenCalledOnce();
       expect(homeSurfaceRefresh).toHaveBeenCalledOnce();
       expect(refreshRemote).toHaveBeenCalledOnce();

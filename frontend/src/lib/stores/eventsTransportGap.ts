@@ -150,12 +150,12 @@ function refreshBackendPanes(backend: BackendKey, threads?: readonly string[]): 
   }
 }
 
-/** Forget unattested stamps, re-read sidebar projections, and refresh open panes on `backend`. */
+/** Forget unattested stamps, re-read sidebar projections for `backend`, and refresh open panes on `backend`. */
 function refreshEverything(backend: BackendKey): void {
   refreshTimelineSurfaces({ backend, includeUnowned: true });
   invalidateProposedPlansLoaded();
   dropStampsAfterGap();
-  refreshSidebarProjections();
+  refreshSidebarProjections(backend);
   refreshBackendPanes(backend);
 }
 
@@ -276,10 +276,15 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
       refreshEverything(backend);
       return;
     case 'provider:subagent_progress':
+      // EntityFiltered: mid-connection gaps carry `gap.threads`, while
+      // reconnect gaps omit it and re-hydrate mounted panes on this computer.
+      refreshBackendPanes(backend, gap.threads);
+      return;
     case 'provider:todo_update':
-      // Both channels are hydrated by revision-guarded GetThreadLiveState on
-      // mounted panes; refresh only affected panes owned by this computer
-      // without triggering sidebar projections or disturbing other computers.
+      // Not EntityFiltered, so production gaps arrive without `gap.threads`;
+      // re-hydrate mounted panes on this computer through revision-guarded
+      // GetThreadLiveState without triggering sidebar projections or other
+      // computers (still narrowing to `gap.threads` if supplied).
       refreshBackendPanes(backend, gap.threads);
       return;
     case 'thread:updated':
@@ -413,7 +418,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     // --- Sidebar catalogs, inline review comments, drafts, and defaults ---
     case 'project:updated':
     case 'thread-group:updated':
-      refreshSidebarProjections();
+      refreshSidebarProjections(backend);
       return;
     case 'review:comments-changed':
       holdBackendRecovery(
