@@ -61,32 +61,35 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeathIf(
 	if guard != nil && !guard() {
 		return nil
 	}
-	return a.restoreUnconfirmedQueueLockedCtx(dispatchCtx, threadID)
+	requeued, _ := a.restoreUnconfirmedQueueLockedCtx(dispatchCtx, threadID)
+	return requeued
 }
 
 // restoreUnconfirmedQueueLocked is the restore itself, for a caller that
 // already holds the thread action lock: a session the app is about to stop
 // for a reason other than the person's own Stop hands its queued messages
-// back to the composer the same way a death does.
-func (a *App) restoreUnconfirmedQueueLocked(threadID string) []triage.UnconfirmedFlushItem {
+// back to the composer the same way a death does. Returns both requeued items
+// and any doubly-failed untransferred items so callers running CleanupThread
+// afterwards can preserve both.
+func (a *App) restoreUnconfirmedQueueLocked(threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
 	return a.restoreUnconfirmedQueueLockedCtx(context.Background(), threadID)
 }
 
-func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string) []triage.UnconfirmedFlushItem {
+func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
 	unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	doneStore, ok := a.beginActiveStoreRestore(ctx, true)
 	if !ok {
 		unlock()
-		return nil
+		return nil, nil
 	}
 	defer doneStore()
 	restore := a.restoreUnconfirmedQueueOwing(threadID)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
-	return restore.requeued
+	return restore.requeued, restore.requeueFailed.untransferred
 }
 
 // restoreUnconfirmedQueueOwing is restoreUnconfirmedQueueLocked leaving the
@@ -753,6 +756,31 @@ func (a *App) queueRowsPresent(threadID string, ids []string) (map[string]bool, 
 // job, or a deferred message never had one) is success.
 func (a *App) cleanupStaleFlushRow(threadID, userItemID string) ([]store.DiffReviewReturnedComments, error) {
 	returned, err := a.store.RetireUndeliveredUserRow(threadID, userItemID)
+	if err != nil {
+		return nil, err
+	}
+	a.announceReturnedReviewComments(returned)
+	return returned, nil
+}
+
+// promoteStaleFlushRowToQueue atomically retires staleUserItemID and inserts
+// queued's durable flush_queue_items row in one SQLite transaction, then
+// announces any returned diff-review comments.
+func (a *App) promoteStaleFlushRowToQueue(threadID string, queued triage.QueuedFlushItem, staleUserItemID string) ([]store.DiffReviewReturnedComments, error) {
+	var payload flushQueuePayload
+	if len(queued.Payload) > 0 {
+		if err := json.Unmarshal(queued.Payload, &payload); err != nil {
+			log.Printf("flush queue: decode promoted payload %s/%s for its send id: %v", threadID, queued.ID, err)
+		}
+	}
+	returned, err := a.store.PromoteStaleUserRowToFlushQueueItem(store.FlushQueueItem{
+		ID:         queued.ID,
+		ThreadID:   threadID,
+		SendID:     payload.SendID,
+		Message:    queued.Message,
+		Payload:    queued.Payload,
+		EnqueuedAt: queued.EnqueuedAt,
+	}, staleUserItemID)
 	if err != nil {
 		return nil, err
 	}

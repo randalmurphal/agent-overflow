@@ -582,3 +582,70 @@ func TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn(t *testing
 		t.Fatal("RetireUndeliveredUserRow(ordinary pendingFlush history) = nil, want history error")
 	}
 }
+
+func TestPromoteStaleUserRowToFlushQueueItemAndUpdatePayload(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	mustCreateThread(t, s, "promote-t")
+
+	// Seed a confirmedUnrun Turn 1 row followed by Turn 2, plus an ordinary
+	// pendingFlush history row (which must refuse retirement and roll back the
+	// queue insert atomically).
+	if err := s.InsertItem(Item{
+		ID: "user:1:unrun", ThreadID: "promote-t", TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "promote me",
+		Meta: `{"confirmedUnrun":true}`, CreatedAt: now + 1, UpdatedAt: now + 1,
+	}); err != nil {
+		t.Fatalf("insert unrun: %v", err)
+	}
+	if err := s.InsertItem(Item{
+		ID: "user:1:history", ThreadID: "promote-t", TurnIndex: 1, ItemIndex: 1,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "history",
+		Meta: `{"pendingFlush":true}`, CreatedAt: now + 2, UpdatedAt: now + 2,
+	}); err != nil {
+		t.Fatalf("insert history: %v", err)
+	}
+	if err := s.InsertTurn(Turn{
+		TurnID: "turn-2", ThreadID: "promote-t", TurnIndex: 2, StartedAt: now + 3,
+	}); err != nil {
+		t.Fatalf("insert turn 2: %v", err)
+	}
+
+	// Atomicity: refusing the history row must NOT insert a flush_queue_items row.
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-rollback", ThreadID: "promote-t", Message: "history", EnqueuedAt: now + 4,
+	}, "user:1:history"); err == nil {
+		t.Fatal("PromoteStaleUserRowToFlushQueueItem(history) = nil, want error")
+	}
+	rows, err := s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after rollback: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("flush_queue_items after rolled-back promote = %+v, want empty", rows)
+	}
+
+	// Success: retires user:1:unrun and inserts q-promoted in one transaction.
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-promoted", ThreadID: "promote-t", Message: "promote me",
+		Payload: json.RawMessage(`{"v":1}`), EnqueuedAt: now + 5,
+	}, "user:1:unrun"); err != nil {
+		t.Fatalf("PromoteStaleUserRowToFlushQueueItem: %v", err)
+	}
+	if _, found, err := s.GetThreadItem("promote-t", "user:1:unrun"); err != nil || found {
+		t.Fatalf("user:1:unrun after promote: found=%v err=%v, want deleted", found, err)
+	}
+
+	// In-place payload update replaces payload without deleting the row.
+	if err := s.UpdateFlushQueueItemPayload("promote-t", "q-promoted", json.RawMessage(`{"v":2}`)); err != nil {
+		t.Fatalf("UpdateFlushQueueItemPayload: %v", err)
+	}
+	rows, err = s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after update: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "q-promoted" || string(rows[0].Payload) != `{"v":2}` {
+		t.Fatalf("ListFlushQueueItems = %+v, want q-promoted with payload {\"v\":2}", rows)
+	}
+}

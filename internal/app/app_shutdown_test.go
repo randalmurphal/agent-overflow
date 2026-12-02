@@ -2110,28 +2110,26 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	}
 
 	var sendAccepted atomic.Bool
+	enteredAfterAccept := make(chan struct{})
+	releaseAfterAccept := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(releaseAfterAccept) })
 	app.sessionManager().put(thread.ID, session{
 		Provider: string(provider.Claude),
 		Token:    "tok-accepted-settle",
 		Session: &shutdownStubProviderSession{
 			sendFn: func(context.Context, string, provider.SendOptions) error {
+				// Provider accepted the write, then delays returning to
+				// dispatchFlushGroup/settleFlushGroup until after Shutdown's
+				// context expires — proving postSendWG was reserved BEFORE the
+				// provider write and keeps SQLite open through row retirement.
 				sendAccepted.Store(true)
+				close(enteredAfterAccept)
+				<-releaseAfterAccept
 				return nil
 			},
 		},
 	})
-
-	enteredSettle := make(chan struct{})
-	releaseSettle := make(chan struct{})
-	var releaseOnce sync.Once
-	defer releaseOnce.Do(func() { close(releaseSettle) })
-	app.flushDispatch.testBeforeSettleFlushGroup = func(gotThreadID string) {
-		if gotThreadID != thread.ID {
-			return
-		}
-		close(enteredSettle)
-		<-releaseSettle
-	}
 
 	app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{
 		ID:                 queueID,
@@ -2141,12 +2139,12 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	}})
 
 	select {
-	case <-enteredSettle:
+	case <-enteredAfterAccept:
 	case <-time.After(3 * time.Second):
-		t.Fatal("flush dispatch worker did not reach settleFlushGroup after provider acceptance")
+		t.Fatal("flush dispatch worker did not reach provider Send acceptance gate")
 	}
 	if !sendAccepted.Load() {
-		t.Fatal("expected provider Send to have accepted before settleFlushGroup")
+		t.Fatal("expected provider Send to have accepted before gating return")
 	}
 
 	var storeClosed atomic.Bool
@@ -2172,18 +2170,18 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	select {
 	case <-enteredJoinActiveStore:
 	case <-time.After(3 * time.Second):
-		t.Fatal("Shutdown did not enter joinActiveStoreRestores wait for accepted post-send settlement")
+		t.Fatal("Shutdown did not enter postSendWG wait for accepted post-send settlement")
 	}
 	time.Sleep(300 * time.Millisecond)
 	if storeClosed.Load() {
 		t.Fatal("store.Close() ran while accepted flush dispatch settlement was still retiring durable queue row")
 	}
 
-	releaseOnce.Do(func() { close(releaseSettle) })
+	releaseOnce.Do(func() { close(releaseAfterAccept) })
 	select {
 	case <-shutdownDone:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Shutdown did not finish after releasing settleFlushGroup")
+		t.Fatal("Shutdown did not finish after releasing provider Send return")
 	}
 	app.flushDispatch.wg.Wait()
 
@@ -2203,5 +2201,124 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	}
 	if found && strings.Contains(draft.Content, deliveredText) {
 		t.Fatalf("already-delivered message %q reappeared in composer draft after reopen: %q", deliveredText, draft.Content)
+	}
+}
+
+// TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce proves that
+// CleanupThread (restart teardown via stopSessionForRestart) and
+// CleanupThreadIfEpoch (pre-init teardown via teardownDeadPreInitSessionLocked)
+// both preserve doubly-failed untransferred direct sends in undeliveredSends so
+// lifting write failures and running restore recovers the text exactly once.
+func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testing.T) {
+	cases := []struct {
+		name     string
+		teardown func(t *testing.T, app *App, threadID, token string)
+	}{
+		{
+			name: "restart_teardown",
+			teardown: func(t *testing.T, app *App, threadID, _ string) {
+				t.Helper()
+				unlock := app.threadLocks().Lock(threadID)
+				defer unlock()
+				if err := app.stopSessionForRestart(threadID); err != nil {
+					t.Fatalf("stopSessionForRestart: %v", err)
+				}
+			},
+		},
+		{
+			name: "pre_init_teardown",
+			teardown: func(t *testing.T, app *App, threadID, token string) {
+				t.Helper()
+				unlock := app.threadLocks().Lock(threadID)
+				defer unlock()
+				if err := app.teardownDeadPreInitSessionLocked(threadID, token); err != nil {
+					t.Fatalf("teardownDeadPreInitSessionLocked: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app, dbPath := newTestAppWithStorePath(t)
+			app.appCtx, app.appCancel = context.WithCancel(context.Background())
+			app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+
+			thread := store.Thread{
+				ID: "double-fail-" + tc.name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+				Title: tc.name, Provider: string(provider.Claude), Model: "sonnet",
+				Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+			}
+			if err := app.store.CreateThread(thread); err != nil {
+				t.Fatalf("CreateThread: %v", err)
+			}
+
+			const text = "doubly-failed direct send surviving teardown"
+			itemID := "user-double-fail-" + tc.name
+			cmdUUID := uuid.NewString()
+			if err := app.store.InsertItem(store.Item{
+				ID: itemID, ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+				Kind: "user_text", Role: "user", Status: "completed", Summary: text,
+				CreatedAt: 10, UpdatedAt: 10,
+			}); err != nil {
+				t.Fatalf("InsertItem: %v", err)
+			}
+			app.triage.RegisterPendingSendWithExpectation(thread.ID, itemID, 1, triage.PendingSendExpectation{
+				ProviderItemID: cmdUUID,
+			})
+			meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: cmdUUID, State: provider.CommandCancelled})
+			if err != nil {
+				t.Fatalf("marshal lifecycle meta: %v", err)
+			}
+			if err := app.triage.Handle(provider.ProviderEvent{
+				Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: meta,
+			}); err != nil {
+				t.Fatalf("Handle(cancelled): %v", err)
+			}
+
+			token := "tok-" + tc.name
+			app.sessionManager().put(thread.ID, session{
+				Provider: string(provider.Claude),
+				Token:    token,
+				Session:  &shutdownStubProviderSession{},
+			})
+
+			// Inject both draft-write refusal AND items UPDATE refusal so
+			// teardown's restore fails both draft save and confirmedUnrun mark.
+			restoreDraftWrites := refuseDraftWrites(t, reviewDispatch{dbPath: dbPath})
+			triggerName := "refuse_meta_update_" + tc.name
+			execOnStore(t, dbPath, fmt.Sprintf(`CREATE TRIGGER %s BEFORE UPDATE ON items WHEN NEW.id = '%s' BEGIN SELECT RAISE(ABORT, 'injected meta failure'); END`, triggerName, itemID))
+			restoreMetaUpdate := func() {
+				execOnStore(t, dbPath, "DROP TRIGGER "+triggerName)
+			}
+
+			tc.teardown(t, app, thread.ID, token)
+
+			// Must NOT be in flush queue (single owner), MUST survive in undeliveredSends.
+			if got := app.triage.QueuedFlushItemCount(thread.ID); got != 0 {
+				t.Fatalf("%s: QueuedFlushItemCount = %d, want 0", tc.name, got)
+			}
+			remaining := app.triage.PeekUndeliveredSends(thread.ID)
+			if len(remaining) != 1 || remaining[0].QuietItem == nil || remaining[0].QuietItem.ID != itemID {
+				t.Fatalf("%s: PeekUndeliveredSends after teardown = %+v, want [%s]", tc.name, remaining, itemID)
+			}
+
+			// Lift write failures and run restore: text recovers exactly once.
+			restoreMetaUpdate()
+			restoreDraftWrites()
+
+			app.restoreUndeliveredSends(thread.ID)
+
+			if after := app.triage.PeekUndeliveredSends(thread.ID); len(after) != 0 {
+				t.Fatalf("%s: PeekUndeliveredSends after restore = %+v, want empty", tc.name, after)
+			}
+			draft, found, err := app.store.GetThreadDraft(thread.ID)
+			if err != nil {
+				t.Fatalf("GetThreadDraft: %v", err)
+			}
+			if !found || strings.Count(draft.Content, text) != 1 {
+				t.Fatalf("%s: draft = (found=%v, content=%q), want %q exactly once", tc.name, found, draft.Content, text)
+			}
+		})
 	}
 }

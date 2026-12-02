@@ -82,26 +82,21 @@ type appFlushDispatchState struct {
 	restoreCtx     context.Context
 	restoreCancel  context.CancelFunc
 	restoreAborted atomic.Bool
-	// activeStoreWG tracks flush-restore workers and accepted post-send
-	// settlements executing SQLite read/write work. drainFlushDispatch and
-	// Shutdown Step 9 (via closeStoreRestoreGate) join activeStoreWG before
-	// SQLite closes so admitted work never runs against a closed store even
-	// when Shutdown's ctx expires.
-	activeStoreWG    sync.WaitGroup
-	activeStoreCount atomic.Int64
-	// storeClosing is set under mu right before Shutdown Step 9 closes SQLite,
-	// preventing any post-send settlement from entering activeStoreWG once the
-	// final pre-close join has started.
-	storeClosing bool
+	// activeStoreWG tracks flush-restore workers executing SQLite read/write
+	// work. Closed and joined by drainFlushDispatch (Shutdown Step 4a2).
+	activeStoreWG workGroup
+	// postSendWG tracks flush-dispatch post-send settlement reserved BEFORE
+	// the write reaches the provider and held through durable queue row
+	// retirement (settleFlushGroup). Completely independent of activeStoreWG;
+	// closed and joined by closeStoreRestoreGate right before Shutdown Step 9
+	// closes SQLite.
+	postSendWG workGroup
 	// testBeforeRestoreDraftRead is an optional test-only hook invoked right
 	// before restoreQueuedDraft reads the composer draft from SQLite.
 	testBeforeRestoreDraftRead func(threadID string)
-	// testBeforeSettleFlushGroup is an optional test-only hook invoked right
-	// before settleFlushGroup deletes dispatched durable queue rows from SQLite.
-	testBeforeSettleFlushGroup func(threadID string)
 	// testOnJoinActiveStoreWait is an optional test-only hook invoked when
-	// joinActiveStoreRestores enters its post-deadline wait for active store
-	// restores before store.Close().
+	// joinWorkGroup enters its post-deadline wait for active store restores or
+	// post-send settlements before store.Close().
 	testOnJoinActiveStoreWait func()
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.

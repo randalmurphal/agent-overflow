@@ -44,6 +44,53 @@ func (s *Store) EnsureFlushQueueItem(item FlushQueueItem) error {
 	return writeFlushQueueItem(s.db, item, ` ON CONFLICT(id) DO NOTHING`)
 }
 
+// PromoteStaleUserRowToFlushQueueItem atomically retires staleUserItemID (its
+// timeline user row and any diff-review claims) and inserts item into
+// flush_queue_items in one SQLite transaction. Used before a deferred
+// (!eagerPersist) redispatch of a rowless retry so no crash window leaves
+// either zero durable copies or two durable copies.
+func (s *Store) PromoteStaleUserRowToFlushQueueItem(item FlushQueueItem, staleUserItemID string) ([]DiffReviewReturnedComments, error) {
+	if strings.TrimSpace(item.ID) == "" {
+		return nil, fmt.Errorf("store: promote stale user row: flush queue item id is required")
+	}
+	if strings.TrimSpace(item.ThreadID) == "" || strings.TrimSpace(staleUserItemID) == "" {
+		return nil, fmt.Errorf("store: promote stale user row: thread and stale user item id are required")
+	}
+	var returned []DiffReviewReturnedComments
+	err := s.writeItems(item.ThreadID, nil, "promote stale user row "+item.ThreadID+"/"+staleUserItemID+" to "+item.ID, func(tx *sql.Tx, w *cardWrite) error {
+		var err error
+		returned, err = retireUndeliveredUserRowTx(tx, w, item.ThreadID, staleUserItemID)
+		if err != nil {
+			return err
+		}
+		return writeFlushQueueItem(tx, item, ` ON CONFLICT(id) DO NOTHING`)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return returned, nil
+}
+
+// UpdateFlushQueueItemPayload replaces the opaque payload column of an
+// existing flush_queue_items row in place so refreshing returned review
+// comments never deletes the row first.
+func (s *Store) UpdateFlushQueueItemPayload(threadID, id string, payload json.RawMessage) error {
+	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(id) == "" {
+		return fmt.Errorf("store: update flush queue item payload: thread and id are required")
+	}
+	var raw any
+	if len(payload) > 0 {
+		raw = []byte(payload)
+	}
+	if _, err := s.db.Exec(
+		`UPDATE flush_queue_items SET payload = ? WHERE thread_id = ? AND id = ?`,
+		raw, threadID, id,
+	); err != nil {
+		return fmt.Errorf("store: update flush queue item payload %s/%s: %w", threadID, id, err)
+	}
+	return nil
+}
+
 func insertFlushQueueItem(db interface {
 	Exec(string, ...any) (sql.Result, error)
 }, item FlushQueueItem) error {

@@ -1541,9 +1541,9 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 		// Restore before cleanup: the sweep drops the thread's triage
 		// state, queued items included, and they only exist in router memory —
 		// without the restore the user's queued text would vanish.
-		var requeued []triage.UnconfirmedFlushItem
+		var requeued, untransferred []triage.UnconfirmedFlushItem
 		if a.triage.ThreadEpoch(threadID) == epoch {
-			requeued = a.restoreUnconfirmedQueueLocked(threadID)
+			requeued, untransferred = a.restoreUnconfirmedQueueLocked(threadID)
 		}
 		if !a.triage.CleanupThreadIfEpoch(threadID, epoch) {
 			log.Printf("app: skipped triage cleanup for thread %s — a replacement session reactivated it mid-teardown", threadID)
@@ -1552,6 +1552,11 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 			// failed restores requeued the same still-pending settlement below.
 			// Releasing all usage claims here would detach those survivors from
 			// their durable storm-suppression record.
+			if len(untransferred) > 0 {
+				// Cleanup wiped undeliveredSends; re-add doubly-failed direct
+				// sends so they stay owned solely by undeliveredSends.
+				a.triage.ReaddUndeliveredSends(threadID, untransferred)
+			}
 			if len(requeued) > 0 {
 				// The restore REQUEUED these (failed stale-row cleanup or
 				// failed draft restore) and the cleanup just wiped the queue
@@ -1810,12 +1815,20 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		a.dropUnconfirmedSends(threadID, dispatched, requests)
 	}
 	a.triage.CleanupThread(threadID)
+	if len(restore.requeueFailed.untransferred) > 0 {
+		// Cleanup wiped undeliveredSends; re-add doubly-failed direct sends so
+		// they remain owned solely by undeliveredSends for retry or shutdown.
+		a.triage.ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
+	}
 	if len(restore.requeued) > 0 {
 		// The cleanup wiped the queue these re-entered: they are queued
 		// again under the same hold of the mutation lock as the restore
 		// read their rows, and finishFlushRestore announces the queue.
 		var failures requeueOutcome
 		restore.requeued, failures = a.requeueUnconfirmedFlushItemsLocked(threadID, restore.requeued, queueRestoredReasonSessionDied)
+		if len(failures.untransferred) > 0 {
+			a.triage.ReaddUndeliveredSends(threadID, failures.untransferred)
+		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
 	return held, requests, restore, false, doneStore
