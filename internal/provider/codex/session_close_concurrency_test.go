@@ -100,12 +100,17 @@ func TestQueueReconcileJoinedByCloseAndSuppressesPostCloseEmit(t *testing.T) {
 	fx := newConnFixture(t)
 	fx.conn.recordInitialize(json.RawMessage(`{"userAgent":"codex_cli_rs/0.149.0 (test)"}`))
 	fx.answer("thread/backgroundTerminals/clean", `{}`)
+	closedLine := mustJSONLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "thread/closed",
+		"params":  map[string]any{"threadId": providerThreadID},
+	})
 	fx.answer("thread/unsubscribe", func(_ json.RawMessage) any {
-		go fx.feed(mustJSONLine(t, map[string]any{
-			"jsonrpc": "2.0",
-			"method":  "thread/closed",
-			"params":  map[string]any{"threadId": providerThreadID},
-		}))
+		go func() {
+			if err := fx.pipe.deliver(closedLine); err != nil {
+				t.Errorf("deliver thread/closed: %v", err)
+			}
+		}()
 		return map[string]any{}
 	})
 
@@ -160,12 +165,17 @@ func TestQueueReconcileSuppressesNoticeAfterSharedDisconnect(t *testing.T) {
 	fx := newConnFixture(t)
 	fx.conn.recordInitialize(json.RawMessage(`{"userAgent":"codex_cli_rs/0.149.0 (test)"}`))
 	fx.answer("thread/backgroundTerminals/clean", `{}`)
+	closedLine := mustJSONLine(t, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "thread/closed",
+		"params":  map[string]any{"threadId": providerThreadID},
+	})
 	fx.answer("thread/unsubscribe", func(_ json.RawMessage) any {
-		go fx.feed(mustJSONLine(t, map[string]any{
-			"jsonrpc": "2.0",
-			"method":  "thread/closed",
-			"params":  map[string]any{"threadId": providerThreadID},
-		}))
+		go func() {
+			if err := fx.pipe.deliver(closedLine); err != nil {
+				t.Errorf("deliver thread/closed: %v", err)
+			}
+		}()
 		return map[string]any{}
 	})
 	fx.answer("thread/queue/list", `{"data":[{"id":"foreign-after-disconnect","clientUserMessageId":"foreign-client-id"}]}`)

@@ -161,7 +161,7 @@ func (a *App) checkTransferIdleMode(thread store.Thread, allowMoveStoppedWork bo
 		if open, err := a.store.HasOpenThreadRequests(thread.ID); err != nil {
 			return err
 		} else if open {
-			return errors.New("Let this conversation's thread requests finish and their answers arrive before copying it. Moving the conversation cancels them.")
+			return errors.New("Let this conversation's thread requests finish and their answers arrive before copying it. Moving the conversation cancels them.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	return nil

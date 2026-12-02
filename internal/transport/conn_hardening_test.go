@@ -117,9 +117,15 @@ func TestHandleReplayPreFiltersUnsubscribedAndUnscopedChannels(t *testing.T) {
 		replayMu.Unlock()
 	}
 
-	f.bus.Emit(allowedChan, "visible-1")
-	f.bus.Emit(unsubscribedChan, "unsub-1")
-	f.bus.Emit(unscopedChan, "secret-terminal-1")
+	if _, err := f.bus.Emit(allowedChan, "visible-1"); err != nil {
+		t.Fatalf("emit allowed: %v", err)
+	}
+	if _, err := f.bus.Emit(unsubscribedChan, "unsub-1"); err != nil {
+		t.Fatalf("emit unsubscribed: %v", err)
+	}
+	if _, err := f.bus.Emit(unscopedChan, "secret-terminal-1"); err != nil {
+		t.Fatalf("emit unscoped: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -185,7 +191,9 @@ func TestHandleReplayPreFiltersUnsubscribedAndUnscopedChannels(t *testing.T) {
 func TestHandleReplayRateLimitsStormsWithoutBlockingEmptyBarriers(t *testing.T) {
 	t.Parallel()
 	f := newServerFixture(t)
-	f.bus.Emit(eventchan.ProviderItemEvent, "payload")
+	if _, err := f.bus.Emit(eventchan.ProviderItemEvent, "payload"); err != nil {
+		t.Fatalf("emit item event: %v", err)
+	}
 
 	conn := f.dial(t)
 

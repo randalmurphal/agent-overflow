@@ -160,7 +160,7 @@ func (s *Store) GetPayloadData(threadID, id string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("store: get payload data chunks %s: %w", id, err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 
 		for rows.Next() {
 			var chunk []byte
@@ -248,7 +248,7 @@ func (s *Store) GetPayloadChunk(threadID, id string, offset, maxBytes int) ([]by
 			if err != nil {
 				return payloadChunkResult{}, fmt.Errorf("store: get payload chunks %s: %w", id, err)
 			}
-			defer rows.Close()
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var chunk []byte
 				if err := rows.Scan(&chunk); err != nil {

@@ -845,12 +845,14 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
 			lifeCtxWasCancelled.Store(app.lifeCtx().Err() != nil)
-			app.triage.Handle(provider.ProviderEvent{
+			if err := app.triage.Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
 				Meta:     lifecycleMeta,
-			})
+			}); err != nil {
+				t.Errorf("triage.Handle: %v", err)
+			}
 		}
 	}
 
@@ -1031,12 +1033,14 @@ func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			app.triage.Handle(provider.ProviderEvent{
+			if err := app.triage.Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
 				Meta:     lifecycleMeta,
-			})
+			}); err != nil {
+				t.Errorf("triage.Handle: %v", err)
+			}
 		}
 	}
 
@@ -1114,12 +1118,14 @@ func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			app.triage.Handle(provider.ProviderEvent{
+			if err := app.triage.Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
 				Meta:     lifecycleMeta,
-			})
+			}); err != nil {
+				t.Errorf("triage.Handle: %v", err)
+			}
 		}
 	}
 
@@ -1266,12 +1272,14 @@ func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			app.triage.Handle(provider.ProviderEvent{
+			if err := app.triage.Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
 				Meta:     lifecycleMeta,
-			})
+			}); err != nil {
+				t.Errorf("triage.Handle: %v", err)
+			}
 		}
 	}
 

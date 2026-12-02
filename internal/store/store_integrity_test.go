@@ -537,11 +537,11 @@ func TestRestoreFromRollsBackOnPostCopyFKViolation(t *testing.T) {
 		t.Fatalf("open snapshot raw: %v", err)
 	}
 	if _, err := raw.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
-		raw.Close()
+		_ = raw.Close()
 		t.Fatalf("disable fk on snapshot: %v", err)
 	}
 	if _, err := raw.Exec(`UPDATE threads SET project_id = 'ghost-project' WHERE id = 't1'`); err != nil {
-		raw.Close()
+		_ = raw.Close()
 		t.Fatalf("corrupt snapshot thread project_id: %v", err)
 	}
 	if err := raw.Close(); err != nil {

@@ -17,7 +17,7 @@ func TestEphemeralIPv6BindsIPv6Loopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	addr, err := netip.ParseAddrPort(ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -33,13 +33,13 @@ func TestEphemeralIPv6BindsIPv6Loopback(t *testing.T) {
 			return
 		}
 		accepted <- conn.RemoteAddr().String()
-		conn.Close()
+		_ = conn.Close()
 	}()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if peer := <-accepted; !PeerAddress(peer) {
 		t.Fatalf("peer %q is not loopback; clients must keep loopback trust", peer)
 	}
@@ -50,7 +50,7 @@ func TestListenEphemeralBindsLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	addr, err := netip.ParseAddrPort(ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -66,13 +66,13 @@ func TestListenEphemeralBindsLoopback(t *testing.T) {
 			return
 		}
 		accepted <- conn.RemoteAddr().String()
-		conn.Close()
+		_ = conn.Close()
 	}()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	if peer := <-accepted; !PeerAddress(peer) {
 		t.Fatalf("peer %q is not loopback; clients must keep loopback trust", peer)
 	}
@@ -96,7 +96,7 @@ func TestListenEphemeralFallsBackToIPv4WhenIPv6Unavailable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("listenEphemeralWith: %v", err)
 			}
-			defer ln.Close()
+			defer func() { _ = ln.Close() }()
 			if len(calls) != 2 || calls[0] != "tcp6:"+EphemeralIPv6 || calls[1] != "tcp4:"+EphemeralIPv4 {
 				t.Fatalf("calls = %v, want [tcp6:%s tcp4:%s]", calls, EphemeralIPv6, EphemeralIPv4)
 			}

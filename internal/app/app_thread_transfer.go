@@ -246,7 +246,7 @@ func (a *App) checkExistingTransfer(operationID, threadID, destinationBackendID,
 	var details transferSourceDetails
 	if previous.ThreadID != threadID || previous.PeerBackendID != destinationBackendID || previous.Kind != kind || previous.Direction != "outgoing" ||
 		json.Unmarshal(previous.PrivateState, &data) != nil || json.Unmarshal(data.Details, &details) != nil || details.IncludeWorkspace != includeWorkspace || !reflect.DeepEqual(data.DraftToConsume, draft) {
-		return ThreadTransferIntent{}, false, errors.New("This transfer ID already belongs to a different request.")
+		return ThreadTransferIntent{}, false, errors.New("This transfer ID already belongs to a different request.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return a.transferIntent(previous, details), true, nil
 }

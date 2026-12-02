@@ -412,7 +412,7 @@ func migratedScratchCopy(srcPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("store: open snapshot: %w", err)
 	}
-	defer srcFile.Close()
+	defer func() { _ = srcFile.Close() }()
 	scratchFile, err := os.CreateTemp("", "ao-restore-*.db")
 	if err != nil {
 		return "", fmt.Errorf("store: scratch copy: %w", err)
@@ -462,21 +462,21 @@ func checkRestorePreconditions(ctx context.Context, conn *sql.Conn, tables []str
 		return err
 	}
 	if transferring {
-		return fmt.Errorf("Finish or cancel conversation transfers before restoring history.")
+		return fmt.Errorf("Finish or cancel conversation transfers before restoring history.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	var recovering bool
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.thread_draft_recoveries) OR EXISTS(SELECT 1 FROM restore_src.thread_draft_recoveries)`).Scan(&recovering); err != nil {
 		return err
 	}
 	if recovering {
-		return fmt.Errorf("Finish recovering edited messages before restoring history; the snapshot must also have no pending edits.")
+		return fmt.Errorf("Finish recovering edited messages before restoring history; the snapshot must also have no pending edits.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	var commandsRunning bool
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM remote_jobs WHERE state = 'running')`).Scan(&commandsRunning); err != nil {
 		return err
 	}
 	if commandsRunning {
-		return fmt.Errorf("Finish or cancel remote commands before restoring history.")
+		return fmt.Errorf("Finish or cancel remote commands before restoring history.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	var missingOwnership bool
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.owned_threads owned
@@ -486,7 +486,7 @@ WHERE saved.thread_id = owned.id AND saved.direction = 'incoming' AND saved.phas
 		return err
 	}
 	if missingOwnership {
-		return fmt.Errorf("This snapshot predates a conversation received from another computer. Choose a snapshot made after that transfer completed.")
+		return fmt.Errorf("This snapshot predates a conversation received from another computer. Choose a snapshot made after that transfer completed.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	for _, table := range tables {
 		if restoreEmptiesTable(table) || restoreSkipsTable(table) {

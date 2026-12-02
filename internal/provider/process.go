@@ -175,8 +175,8 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 
 	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
-		stdinRead.Close()
-		stdinWrite.Close()
+		_ = stdinRead.Close()
+		_ = stdinWrite.Close()
 		return nil, fmt.Errorf("provider: stdout pipe: %w", err)
 	}
 	cmd.Stdout = stdoutWrite
@@ -196,10 +196,10 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	// drain goroutine below consumes the read end independently.
 	stderrRead, stderrWrite, err := os.Pipe()
 	if err != nil {
-		stdinRead.Close()
-		stdinWrite.Close()
-		stdoutRead.Close()
-		stdoutWrite.Close()
+		_ = stdinRead.Close()
+		_ = stdinWrite.Close()
+		_ = stdoutRead.Close()
+		_ = stdoutWrite.Close()
 		return nil, fmt.Errorf("provider: stderr pipe: %w", err)
 	}
 	cmd.Stderr = stderrWrite
@@ -207,12 +207,12 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	stderrDrained := make(chan struct{})
 
 	if err := cmd.Start(); err != nil {
-		stdinRead.Close()
-		stdinWrite.Close()
-		stdoutRead.Close()
-		stdoutWrite.Close()
-		stderrRead.Close()
-		stderrWrite.Close()
+		_ = stdinRead.Close()
+		_ = stdinWrite.Close()
+		_ = stdoutRead.Close()
+		_ = stdoutWrite.Close()
+		_ = stderrRead.Close()
+		_ = stderrWrite.Close()
 		return nil, fmt.Errorf("provider: start %s: %w", cfg.Binary, err)
 	}
 	reaper.Watch(cmd.Process.Pid)
@@ -222,10 +222,10 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	// The child inherited stdoutWrite. The parent must close its copy so the
 	// reader observes EOF after the child exits and its final bytes drain.
 	if err := stdoutWrite.Close(); err != nil {
-		stdinWrite.Close()
-		stdoutRead.Close()
-		stderrRead.Close()
-		stderrWrite.Close()
+		_ = stdinWrite.Close()
+		_ = stdoutRead.Close()
+		_ = stderrRead.Close()
+		_ = stderrWrite.Close()
 		return nil, fmt.Errorf("provider: close parent stdout writer: %w", err)
 	}
 	// Same for the parent's stderr write end. Best-effort: a failed
@@ -470,12 +470,12 @@ func (p *Process) readEscapedStdout(b []byte) (int, error) {
 		return 0, io.EOF
 	case stdoutPipeClosed:
 		return p.stdoutFile.Read(b)
-	default:
-		// stdoutPipeOpenEmpty: no unread bytes remain and the leader is dead,
-		// so only an escaped writer is holding stdout open.
-		p.closeStdout()
-		return 0, io.EOF
+	case stdoutPipeOpenEmpty:
+		// No unread bytes remain and the leader is dead, so only an escaped
+		// writer is holding stdout open.
 	}
+	p.closeStdout()
+	return 0, io.EOF
 }
 
 func (p *Process) closeStdout() {

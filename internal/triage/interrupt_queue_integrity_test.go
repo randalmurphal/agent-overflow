@@ -1165,7 +1165,7 @@ func TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex(t *testing.T) {
 	if err != nil || !foundTool {
 		t.Fatalf("lookup tool-c: found=%v err=%v", foundTool, err)
 	}
-	if !(gotA.ItemIndex < gotB.ItemIndex && gotB.ItemIndex < gotTool.ItemIndex) {
+	if gotA.ItemIndex >= gotB.ItemIndex || gotB.ItemIndex >= gotTool.ItemIndex {
 		t.Fatalf("wire order inverted: A=%d B=%d tool-c=%d", gotA.ItemIndex, gotB.ItemIndex, gotTool.ItemIndex)
 	}
 }

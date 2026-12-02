@@ -53,7 +53,7 @@ func TestInjectedTicketBuysTheCookie(t *testing.T) {
 		t.Fatalf("mint page ticket: %v", err)
 	}
 	resp := bootstrapWithTicket(t, f.srv.Addr(), ticket)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -110,7 +110,7 @@ func TestPageURLRouteSplitsForWebviewHosts(t *testing.T) {
 
 	t.Run("browsers still get one ticketed URL as plain text", func(t *testing.T) {
 		resp := ask(t, "")
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
 			t.Fatalf("content-type = %q, want text/plain", got)
 		}
@@ -124,7 +124,7 @@ func TestPageURLRouteSplitsForWebviewHosts(t *testing.T) {
 
 	t.Run("window hosts get the URL and the ticket apart", func(t *testing.T) {
 		resp := ask(t, "?"+pagehost.Param+"="+pagehost.Webview)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
 		}
@@ -162,7 +162,7 @@ func TestPageURLRouteSplitsForWebviewHosts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("page url request: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", resp.StatusCode)
 		}
@@ -189,7 +189,7 @@ func TestPageURLDecoratorAppliesToBothShapes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("page url request: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body := make([]byte, 4096)
 		n, _ := resp.Body.Read(body)
 		return strings.TrimSpace(string(body[:n]))
@@ -240,7 +240,7 @@ func TestPageURLRefusesOffHostPeer(t *testing.T) {
 		t.Fatalf("off-host /pageurl changed ticket book count %d -> %d", before, after)
 	}
 	resp := bootstrapWithTicket(t, f.srv.Addr(), keepTicket)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("pre-existing ticket was evicted by off-host /pageurl: status = %d, want 200", resp.StatusCode)
 	}
