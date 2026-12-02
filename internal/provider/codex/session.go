@@ -439,6 +439,9 @@ type Session struct {
 	// non-zero. Set by tests that exercise the late-response path; a
 	// production Session leaves it at zero to use the default.
 	requestTimeoutOverride time.Duration
+	// closeTimeoutOverride replaces codexCloseInterruptTimeout (and bounds
+	// unsubscribeAndWait) when non-zero, for full-pipe Close tests.
+	closeTimeoutOverride time.Duration
 	// collab is the child-thread identity map, collabHistory the sequential
 	// resume recovery queue for unresolved children, and rawCalls the raw
 	// function-call tracking their enrichment reads. The connection holds the
@@ -1172,9 +1175,17 @@ func (s *Session) Close() error {
 	return err
 }
 
+func (s *Session) closeTimeoutDuration() time.Duration {
+	if s.closeTimeoutOverride > 0 {
+		return s.closeTimeoutOverride
+	}
+	return codexCloseInterruptTimeout
+}
+
 func (s *Session) closeShared() error {
 	rootThreadID := s.rootThreadID()
 	rootSessionID := s.rootSessionID()
+	closeTimeout := s.closeTimeoutDuration()
 
 	s.mu.Lock()
 	activeTurnID := s.turn.activeTurnID
@@ -1194,7 +1205,7 @@ func (s *Session) closeShared() error {
 	// Settle any pending approvals with turnTransition so the server drops
 	// them cleanly before we unsubscribe, bounded so a full stdin pipe cannot
 	// hang Close indefinitely.
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
 	s.drainPendingApprovalsCtx(drainCtx, "cancel", true, true)
 	cancelDrain()
 	s.endSessionStartDeliveryAtTeardown()
@@ -1210,7 +1221,7 @@ func (s *Session) closeShared() error {
 	if connAlive && rootThreadID != "" {
 		// 1. Best-effort interrupt of active root and child turns.
 		if activeTurnID != "" {
-			intCtx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": rootThreadID,
 				"turnId":   activeTurnID,
@@ -1218,7 +1229,7 @@ func (s *Session) closeShared() error {
 			cancel()
 		}
 		for _, target := range childTargets {
-			intCtx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": target.threadID,
 				"turnId":   target.turnID,
@@ -1227,22 +1238,30 @@ func (s *Session) closeShared() error {
 		}
 
 		// 2. Best-effort background terminal cleanup for this thread only.
-		cleanCtx, cancelClean := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+		cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
 		if err := s.CleanBackgroundTerminals(cleanCtx); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 			log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 		}
 		cancelClean()
 
 		// 3. Unsubscribe loaded children, then the root thread, waiting for thread/closed.
+		unsubParent := context.Background()
+		var cancelUnsub context.CancelFunc
+		if s.closeTimeoutOverride > 0 {
+			unsubParent, cancelUnsub = context.WithTimeout(context.Background(), s.closeTimeoutOverride)
+		}
 		for _, childID := range childIDs {
 			if s.conn.isThreadLoaded(childID) {
-				if err := s.conn.unsubscribeAndWait(context.Background(), childID); err != nil {
+				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil {
 					closeErrs = append(closeErrs, err)
 				}
 			}
 		}
-		if err := s.conn.unsubscribeAndWait(context.Background(), rootThreadID); err != nil {
+		if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil {
 			closeErrs = append(closeErrs, err)
+		}
+		if cancelUnsub != nil {
+			cancelUnsub()
 		}
 	}
 

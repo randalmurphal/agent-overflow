@@ -183,6 +183,7 @@ type Session struct {
 	inFlightPrompts          int
 	activeFinishers          int
 	wireInFlightPrompts      int
+	closeTimeout             time.Duration
 	cancelling               bool
 	inFlightZeroCh           chan struct{}
 	inFlightConfirms         []*pendingPromptConfirm
@@ -1092,6 +1093,10 @@ func buildDetachedQuestionAnswers(questions []provider.UserInputQuestion, reply 
 
 func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, hasOutputSchema bool, userMsgUUID, userContent string, detachQuestions bool) error {
 	s.mu.Lock()
+	if s.closed || s.closing.Load() {
+		s.mu.Unlock()
+		return errors.New("acp: session is closed")
+	}
 	sessionID := s.sessionID
 	s.mu.Unlock()
 	if sessionID == "" {
@@ -1122,6 +1127,19 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	var detachedTools map[string]NormalizedToolStart
 	var detachTurnID string
 	s.mu.Lock()
+	// Re-check closing/closed under s.mu after BeforePrompt so MarkClosing
+	// (which sets closing and latches needsCancelOnClose under s.mu) and prompt
+	// admission are strictly ordered: either inFlightPrompts++ runs first so
+	// MarkClosing latches needsCancelOnClose, or closing is seen here and no
+	// prompt is admitted or written to the wire.
+	if s.closed || s.closing.Load() {
+		s.mu.Unlock()
+		return errors.New("acp: session is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	if detachQuestions && len(s.pendingToolQuestions) > 0 {
 		detachedQuestions = make(map[string]pendingToolQuestion, len(s.pendingToolQuestions))
 		detachedTools = make(map[string]NormalizedToolStart, len(s.pendingToolQuestions))
@@ -1894,6 +1912,15 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		placeholder := &pendingPromptConfirm{}
 		placeholder.confirmed.Store(true)
 		s.mu.Lock()
+		if s.closed || s.closing.Load() {
+			if cur, ok := s.pendingToolQuestions[resp.RequestID]; ok {
+				cur.answering = false
+				s.pendingToolQuestions[resp.RequestID] = cur
+			}
+			s.mu.Unlock()
+			s.approvals.Track(resp.RequestID, provider.EventUserInputResolved, pendingQPeek.questions)
+			return errors.New("acp: session is closed")
+		}
 		s.inFlightPrompts++
 		s.activeFinishers++
 		s.wireInFlightPrompts++
@@ -2023,6 +2050,13 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 	return nil
 }
 
+func (s *Session) closeTimeoutDuration() time.Duration {
+	if s.closeTimeout > 0 {
+		return s.closeTimeout
+	}
+	return defaultCloseTimeout
+}
+
 // Close detaches this session from its Conn, sending session/close on it.
 func (s *Session) Close() error {
 	s.mu.Lock()
@@ -2031,13 +2065,14 @@ func (s *Session) Close() error {
 	sessionID := s.sessionID
 	inFlight := s.inFlightPrompts > 0 || s.needsCancelOnClose
 	s.needsCancelOnClose = false
+	closeTimeout := s.closeTimeoutDuration()
 	s.mu.Unlock()
 
 	if s.sessionCancel != nil {
 		s.sessionCancel()
 	}
 	s.stopChunkTimer()
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), defaultCloseTimeout)
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
 	s.drainPendingApprovalsCtx(drainCtx, "lost", true, true)
 	cancelDrain()
 
@@ -2051,16 +2086,19 @@ func (s *Session) Close() error {
 	}
 
 	if connAlive && sessionID != "" {
+		var cancelErr error
 		if inFlight {
-			cancelCtx, cancelNotif := context.WithTimeout(context.Background(), defaultCloseTimeout)
-			_ = s.conn.writeNotificationCtx(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
+			cancelCtx, cancelNotif := context.WithTimeout(context.Background(), closeTimeout)
+			cancelErr = s.conn.writeNotificationCtx(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 			cancelNotif()
 		}
-		closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
+		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		_, closeErr := s.conn.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: sessionID})
 		cancel()
 		if closeErr != nil && !IsMethodNotFound(closeErr) && !IsSessionNotFound(closeErr) {
 			err = closeErr
+		} else if IsMethodNotFound(closeErr) && cancelErr != nil {
+			err = fmt.Errorf("acp: close could not cancel in-flight prompt (session/close unsupported): %w", cancelErr)
 		}
 	}
 

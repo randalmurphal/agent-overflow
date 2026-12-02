@@ -527,10 +527,11 @@ func TestCodexDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	defer func() { _ = proc.Kill() }()
 
 	conn := &Conn{
-		proc:    proc,
-		pending: make(map[int64]chan json.RawMessage),
-		done:    make(chan struct{}),
-		loaded:  make(map[string]struct{}),
+		proc:          proc,
+		pending:       make(map[int64]chan json.RawMessage),
+		done:          make(chan struct{}),
+		loaded:        make(map[string]struct{}),
+		closedWaiters: make(map[string][]chan struct{}),
 	}
 	rootID := "codex-approval-full-pipe"
 	s := conn.newSession(ctx, "ao-codex-approval-full-pipe", Config{ResumeThreadID: rootID}, func(provider.ProviderEvent) {}, false, nil, nil)
@@ -547,35 +548,35 @@ func TestCodexDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 		}
 	}
 
-	// Track a pending approval and drain with a cancellable ctx (Interrupt path).
+	// Track a pending approval and exercise actual Session.Interrupt(ctx) on a full pipe.
+	s.mu.Lock()
+	s.turn.activeTurnID = "turn-full-pipe"
+	s.mu.Unlock()
 	s.trackPendingApprovalScoped(77, provider.EventApprovalResolved, s.rootThreadID())
-	drainCtx, cancelDrain := context.WithCancel(ctx)
-	done := make(chan struct{})
+	intCtx, cancelInt := context.WithCancel(ctx)
+	intDone := make(chan error, 1)
 	go func() {
-		defer close(done)
-		s.drainPendingApprovalsForScopeCtx(drainCtx, s.rootThreadID(), "cancel", true)
+		intDone <- s.Interrupt(intCtx)
 	}()
 	time.Sleep(40 * time.Millisecond)
-	cancelDrain()
+	cancelInt()
 
 	select {
-	case <-done:
+	case <-intDone:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Codex drainPendingApprovalsForScopeCtx hung on full stdin pipe after ctx cancel")
+		t.Fatal("Codex Session.Interrupt() hung draining pending approval on full stdin pipe")
 	}
 
-	// Also verify the Close-path bounded timeout unblocks on a full pipe.
+	// Track another pending approval and exercise actual Session.Close() on a full pipe.
 	s.trackPendingApprovalScoped(78, provider.EventApprovalResolved, s.rootThreadID())
-	boundedCtx, cancelBounded := context.WithTimeout(ctx, 80*time.Millisecond)
-	defer cancelBounded()
-	doneClose := make(chan struct{})
+	s.closeTimeoutOverride = 100 * time.Millisecond
+	closeDone := make(chan error, 1)
 	go func() {
-		defer close(doneClose)
-		s.drainPendingApprovalsCtx(boundedCtx, "cancel", true, true)
+		closeDone <- s.Close()
 	}()
 	select {
-	case <-doneClose:
+	case <-closeDone:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Codex Close-path drainPendingApprovalsCtx hung on full stdin pipe")
+		t.Fatal("Codex Session.Close() hung draining pending approval on full stdin pipe")
 	}
 }

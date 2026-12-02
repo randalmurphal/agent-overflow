@@ -213,10 +213,11 @@ type Conn struct {
 	sessions map[string]*Session
 	replays  map[string]*replayCapture
 
-	closing   atomic.Bool
-	closeOnce sync.Once
-	closeErr  error
-	done      chan struct{}
+	closing               atomic.Bool
+	closeOnce             sync.Once
+	testWriteNotification func(ctx context.Context, method string, params any) error
+	closeErr              error
+	done                  chan struct{}
 }
 
 var _ provider.Connection = (*Conn)(nil)
@@ -745,6 +746,9 @@ func (c *Conn) writeNotification(method string, params any) error {
 }
 
 func (c *Conn) writeNotificationCtx(ctx context.Context, method string, params any) error {
+	if c.testWriteNotification != nil {
+		return c.testWriteNotification(ctx, method, params)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

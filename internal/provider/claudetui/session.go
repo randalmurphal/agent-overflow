@@ -123,10 +123,12 @@ type Session struct {
 	// Close() does not prevent Close() from running teardown.
 	closing      bool
 	closeStarted bool
-	// ptyAbortErr records an error from aborting a stalled PTY write via
-	// term.Close during StopSession so teardown surfaces it instead of
-	// silently discarding cleanup failures.
-	ptyAbortErr error
+	// closeTerminalOnce serializes term.Close between a writePTYCtx abort
+	// goroutine and teardown() so the terminal closes at most once and
+	// teardown/onPTYExit always waits for and receives that single close error.
+	closeTerminalOnce sync.Once
+	termCloseErr      error
+	testCloseTerminal func(terminalID string) error
 	// awaited means a Close caller is waiting for the teardown's result. Set
 	// only by Close, before it releases. A teardown error is posted on the
 	// thread exactly when nobody awaits it once the teardown has run.
@@ -661,20 +663,13 @@ func (s *Session) release() {
 // Every source of events but onPTYExit has returned when it does.
 func (s *Session) teardown() error {
 	s.mu.Lock()
-	terminalID := s.terminalID
 	systemPromptPath := s.systemPromptPath
 	appendSystemPromptPath := s.appendSystemPromptPath
-	ptyAbortErr := s.ptyAbortErr
 	s.mu.Unlock()
 
 	var errs []error
-	if ptyAbortErr != nil {
-		errs = append(errs, ptyAbortErr)
-	}
-	if s.term != nil && terminalID != "" {
-		if err := s.term.Close(terminalID); err != nil {
-			errs = append(errs, err)
-		}
+	if err := s.closeTerminal(); err != nil {
+		errs = append(errs, err)
 	}
 	if s.gateway != nil {
 		if err := s.gateway.close(); err != nil {
@@ -792,6 +787,27 @@ func (s *Session) writePTY(data []byte) error {
 	return term.Write(terminalID, data)
 }
 
+// closeTerminal closes the underlying PTY at most once and returns that single
+// close error to every caller (both a stalled-write abort goroutine and
+// teardown/onPTYExit).
+func (s *Session) closeTerminal() error {
+	s.mu.Lock()
+	term, terminalID := s.term, s.terminalID
+	closeFn := s.testCloseTerminal
+	s.mu.Unlock()
+	if (term == nil && closeFn == nil) || terminalID == "" {
+		return nil
+	}
+	s.closeTerminalOnce.Do(func() {
+		if closeFn != nil {
+			s.termCloseErr = closeFn(terminalID)
+			return
+		}
+		s.termCloseErr = term.Close(terminalID)
+	})
+	return s.termCloseErr
+}
+
 // writePTYCtx writes raw bytes to the PTY while honoring ctx cancellation: if
 // StopSession marked the session closing and cancelled ctx while Write is
 // stalled on a full PTY buffer, closing the PTY wakes the blocked Write cleanly
@@ -808,18 +824,9 @@ func (s *Session) writePTYCtx(ctx context.Context, data []byte) error {
 		stopAfter = context.AfterFunc(ctx, func() {
 			s.mu.Lock()
 			closing := s.closing
-			term, terminalID := s.term, s.terminalID
 			s.mu.Unlock()
-			if closing && term != nil && terminalID != "" {
-				go func() {
-					if closeErr := term.Close(terminalID); closeErr != nil {
-						s.mu.Lock()
-						if s.ptyAbortErr == nil {
-							s.ptyAbortErr = closeErr
-						}
-						s.mu.Unlock()
-					}
-				}()
+			if closing {
+				go func() { _ = s.closeTerminal() }()
 			}
 		})
 	}
