@@ -463,9 +463,6 @@ func tearDownTestAppAtCleanup(t *testing.T, app *App) {
 			app.appCancel()
 		}
 		app.threadRequestsWG.Close()
-		if err := app.drainFlushDispatch(context.Background(), 30*time.Second); err != nil {
-			t.Errorf("join flush dispatch workers: %v", err)
-		}
 		app.stopAgentNoticeWork()
 		// Shutdown does not wait here (sessionruntime StartsInFlight).
 		if err := waitForSessionStarts(app.sessionManager().runtime, sessionStartsBound); err != nil {
@@ -473,6 +470,12 @@ func tearDownTestAppAtCleanup(t *testing.T, app *App) {
 		}
 		for _, err := range closeLeftSessions(app) {
 			t.Error(err)
+		}
+		if err := app.providerEvents.drainAll(); err != nil {
+			t.Error(err)
+		}
+		if err := app.drainFlushDispatch(context.Background(), 30*time.Second); err != nil {
+			t.Errorf("join flush dispatch workers: %v", err)
 		}
 	})
 }

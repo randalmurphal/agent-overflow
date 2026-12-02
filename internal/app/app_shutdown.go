@@ -232,9 +232,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// finish. We use a short timeout so a stuck goroutine can't block
 	// the rest of teardown.
 	record("drain triage", a.drainTriage(ctx, reactorDrainTimeout))
-	record("drain flush dispatch", a.drainFlushDispatch(ctx, reactorDrainTimeout))
-	// Fed by triage and the flush dispatcher, both drained above.
-	a.stopSendsPending()
 	// Notification jobs read the thread title out of SQLite, so they drain
 	// with the other reactors rather than after the database closes.
 	record("drain notifications", a.drainNotifications(ctx, notificationDrainTimeout))
@@ -411,6 +408,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// session that exited on its own and whose final events are still
 	// queued (app_provider_event_queue.go).
 	record("drain provider events", a.providerEvents.drainAll())
+
+	// Step 4a2: close the flush-dispatch stop gate and join every in-flight
+	// flush worker, stale-handoff restore, and undelivered-send restore.
+	// Placed after Step 4 and Step 4a so turn-boundary events from closing
+	// sessions cannot spawn new flush workers after the drain, and before
+	// Step 9 closes SQLite.
+	record("drain flush dispatch", a.drainFlushDispatch(ctx, reactorDrainTimeout))
+	// Fed by triage and the flush dispatcher, both drained above.
+	a.stopSendsPending()
 
 	// Step 4b: stop the orphan-reaper sidecar. Sessions whose process exited
 	// above each released their group; any whose Close was abandoned

@@ -65,7 +65,7 @@ func TestAQueueFlushedForAPausedAssistantWaitsForAssistants(t *testing.T) {
 	if _, err := a.RegisterQueueItem(context.Background(), target.ID, "are you there", SendMessageOptions{SendID: "person-send"}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
-	if err := a.drainFlushDispatch(t.Context(), 10*time.Second); err != nil {
+	if err := a.waitFlushDispatch(t.Context(), 10*time.Second); err != nil {
 		t.Fatalf("the dispatcher did not finish: %v", err)
 	}
 	a.waitAgentNoticeWork()

@@ -65,14 +65,18 @@ type appFlushDispatchState struct {
 	dispatching   map[string][]triage.QueuedFlushItem
 	running       map[string]bool
 	inflightItems map[string]int
+	// stopped is set by drainFlushDispatch during shutdown; once set,
+	// enqueueFlushDispatch refuses new dispatches and releases triage claims
+	// so no worker can start after shutdown drains flush dispatch.
+	stopped bool
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.
 	// publishSendsPending emits that frame for a listed thread even when
 	// the published answer did not change.
 	flushUnsettled map[string]struct{}
-	// wg is the dispatch workers and stale-handoff restores, which start
-	// from any goroutine while shutdown or a test teardown waits on it. It
-	// is never closed, so Go always starts its member.
+	// wg tracks dispatch workers, stale-handoff restores, and undelivered-send
+	// restores. Closed by drainFlushDispatch during shutdown after provider
+	// sessions and their event queues drain, before SQLite closes.
 	wg workGroup
 	// handoffMu serializes RegisterQueueItem's enqueue→flush handoff
 	// against pendingFlushWorkCount's read of the queued / in-flight

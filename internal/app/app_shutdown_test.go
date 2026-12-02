@@ -162,7 +162,6 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// connections started.
 		"close review diffs",
 		"drain triage",
-		"drain flush dispatch",
 		// "drain notifications" MUST appear before "close store" — a queued
 		// notification reads the thread's title out of SQLite to name it,
 		// and it joins the other reactor drains because the events it
@@ -229,6 +228,11 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// "drain provider events" follows session close, whose final
 		// events it handles, and precedes "close store".
 		"drain provider events",
+		// "drain flush dispatch" MUST follow "close provider sessions" and
+		// "drain provider events", and precede "close store" — final
+		// turn-boundary events from closing sessions must not spawn flush
+		// workers after the drain or race SQLite close.
+		"drain flush dispatch",
 		// "stop orphan reaper" follows session close: each session
 		// releases its watched group on a clean close, so the sidecar has
 		// nothing left to reap by the time we close its control pipe.
@@ -597,5 +601,87 @@ func TestASettlementAfterShutdownIsRefused(t *testing.T) {
 	app.threadRequestSettling.Wait()
 	if ran.Load() {
 		t.Fatal("work ran after shutdown")
+	}
+}
+
+// TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose verifies that:
+//  1. A flush worker already running when Shutdown begins is joined before
+//     "close store" runs.
+//  2. A turn-boundary enqueueFlushDispatch triggered during Step 4/4a (after
+//     shutdown starts) or after drainFlushDispatch is refused cleanly without
+//     spawning a worker or leaking a triage claim.
+func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
+	app, _ := newFullyWiredTestApp(t)
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "flush-shutdown-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "flush shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	// Simulate an in-flight flush worker started before shutdown that finishes
+	// shortly after shutdown enters drainFlushDispatch.
+	workerStarted := make(chan struct{})
+	releaseWorker := make(chan struct{})
+	var workerFinished atomic.Bool
+	if !app.flushDispatch.wg.Go(func() {
+		close(workerStarted)
+		<-releaseWorker
+		workerFinished.Store(true)
+	}) {
+		t.Fatal("flushDispatch.wg refused pre-shutdown worker")
+	}
+	<-workerStarted
+
+	// Track whether the in-flight worker finished before store close, and fire
+	// a late turn-boundary flush enqueue during Step 4a (after sessions close,
+	// before drain flush dispatch) to prove it is safely refused.
+	var lateClaimReleased atomic.Bool
+	var workerDoneBeforeStoreClose atomic.Bool
+	prevHook := app.shutdownStepFn
+	app.shutdownStepFn = func(step string, err error) {
+		if prevHook != nil {
+			prevHook(step, err)
+		}
+		if step == "drain provider events" {
+			app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{
+				{ID: "late-turn-boundary", Message: "late", DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID)},
+			})
+			lateClaimReleased.Store(app.triage.QueuedFlushItemCount(thread.ID) == 0)
+			close(releaseWorker)
+		}
+		if step == "close store" {
+			workerDoneBeforeStoreClose.Store(workerFinished.Load())
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if !workerDoneBeforeStoreClose.Load() {
+		t.Fatal("in-flight flush dispatch worker was not joined before store close")
+	}
+	if !lateClaimReleased.Load() {
+		t.Fatal("refused shutdown flush handoff left triage claim unreleased")
+	}
+
+	// After Shutdown, flushDispatch.wg and enqueueFlushDispatch both refuse work.
+	var postShutdownRan atomic.Bool
+	if app.flushDispatch.wg.Go(func() { postShutdownRan.Store(true) }) {
+		t.Fatal("flushDispatch.wg started a worker after drainFlushDispatch closed it")
+	}
+	app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{
+		{ID: "after-shutdown", Message: "after", DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID)},
+	})
+	app.flushDispatch.mu.Lock()
+	inflight := app.flushDispatch.inflightItems[thread.ID]
+	running := app.flushDispatch.running[thread.ID]
+	app.flushDispatch.mu.Unlock()
+	if inflight != 0 || running || postShutdownRan.Load() {
+		t.Fatalf("post-shutdown flush state = (inflight=%d, running=%v, ran=%v), want all zero/false", inflight, running, postShutdownRan.Load())
 	}
 }

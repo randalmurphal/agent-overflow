@@ -110,8 +110,9 @@ func (a *App) configureTriageQueueCallbacks() {
 	a.triage.SetSendUndeliveredHook(func(threadID string) {
 		// Off the provider event worker: the restore takes the thread
 		// action lock, which an interrupt holds while it waits on this
-		// worker for its ack.
-		go a.restoreUndeliveredSends(threadID)
+		// worker for its ack. Tracked on flushDispatch.wg so shutdown
+		// refuses new restores and joins in-flight ones before SQLite closes.
+		a.flushDispatch.wg.Go(func() { a.restoreUndeliveredSends(threadID) })
 	})
 }
 
@@ -150,6 +151,13 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 		hook(threadID)
 	}
 	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.stopped || a.shuttingDown.Load() {
+		if a.triage != nil {
+			a.triage.ReleaseFlushClaim(threadID, items)
+		}
+		a.flushDispatch.mu.Unlock()
+		return
+	}
 	a.ensureFlushDispatchMapsLocked()
 	// The generation the queue handed the messages out in: a handoff a
 	// teardown or a recovery overtook is not this session's to send.
@@ -166,7 +174,9 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	// The worker may finish before this callback returns. Retire triage's
 	// overlapping claim before starting it, so a later snapshot cannot
 	// resurrect a message whose dispatch has already settled.
-	a.triage.ReleaseFlushClaim(threadID, items)
+	if a.triage != nil {
+		a.triage.ReleaseFlushClaim(threadID, items)
+	}
 	if stale {
 		restore := slices.Clone(items)
 		a.flushDispatch.wg.Go(func() { a.restoreStaleFlushHandoff(threadID, restore) })
@@ -225,7 +235,9 @@ func (a *App) startFlushDispatchWorkerLocked(threadID string) {
 		return
 	}
 	a.flushDispatch.running[threadID] = true
-	a.flushDispatch.wg.Go(func() { a.runFlushDispatchWorker(threadID) })
+	if !a.flushDispatch.wg.Go(func() { a.runFlushDispatchWorker(threadID) }) {
+		delete(a.flushDispatch.running, threadID)
+	}
 }
 
 func (a *App) runFlushDispatchWorker(threadID string) {
@@ -637,7 +649,25 @@ func (a *App) isFlushDispatchGenerationCurrent(threadID string, generation uint6
 	return a.currentFlushDispatchGeneration(threadID) == generation
 }
 
+// drainFlushDispatch closes the flush-dispatch stop gate so no further flush
+// workers or undelivered-send restores can start, and waits up to timeout for
+// every running member to finish. Shutdown runs this after provider sessions
+// close and their event queues drain, before SQLite closes.
 func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) error {
+	if a == nil {
+		return nil
+	}
+	a.flushDispatch.mu.Lock()
+	a.flushDispatch.stopped = true
+	a.flushDispatch.wg.Stop()
+	a.flushDispatch.mu.Unlock()
+
+	return a.waitFlushDispatch(ctx, timeout)
+}
+
+// waitFlushDispatch waits up to timeout for in-flight flush dispatch workers
+// to finish without closing the stop gate.
+func (a *App) waitFlushDispatch(ctx context.Context, timeout time.Duration) error {
 	if a == nil {
 		return nil
 	}

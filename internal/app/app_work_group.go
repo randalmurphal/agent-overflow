@@ -48,11 +48,16 @@ func (g *workGroup) GoCounted(counted *workGroup, fn func()) bool {
 	return true
 }
 
-// Close refuses every later Go and waits for the members running.
-func (g *workGroup) Close() {
+// Stop refuses every later Go without waiting. Close is Stop followed by Wait.
+func (g *workGroup) Stop() {
 	g.mu.Lock()
 	g.closed = true
 	g.mu.Unlock()
+}
+
+// Close refuses every later Go and waits for the members running.
+func (g *workGroup) Close() {
+	g.Stop()
 	g.Wait()
 }
 
