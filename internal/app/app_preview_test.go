@@ -618,3 +618,58 @@ func TestGetDevServersRetriesAfterTransientError(t *testing.T) {
 		t.Fatalf("calls = %d, servers = %+v", scanner.calls, list.Servers)
 	}
 }
+
+func TestDisallowPreviewPortRetiresRemovedPortOnTransientScanFailure(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, Allowed: true, Source: devscan.SourceAllowed, Listening: true, Scheme: "http"},
+		{Port: 3000, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true, Scheme: "http"},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.SetTransportServer(startTestTransportServer(t))
+	source := &listeningPreviewSource{}
+	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
+		Sources:     []transport.PreviewListenerSource{source},
+		SessionLive: func(string) bool { return true },
+	})
+	t.Cleanup(gateway.Close)
+	app.preview.mu.Lock()
+	app.preview.gateway = gateway
+	app.preview.mu.Unlock()
+
+	ctx := context.Background()
+	if _, err := app.AllowPreviewPort(ctx, 5173); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+	if !slices.Contains(gateway.Ports(), 5173) || !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("gateway ports before disallow = %v, want 5173 and 3000", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(5173) before disallow: %v", err)
+	}
+
+	// Follow-up scan after DisallowPreviewPort times out transiently.
+	scanner.err = context.DeadlineExceeded
+	ports, err := app.DisallowPreviewPort(ctx, 5173)
+	if err != nil {
+		t.Fatalf("DisallowPreviewPort: %v", err)
+	}
+	if len(ports) != 0 {
+		t.Fatalf("remaining allowed ports = %v, want empty", ports)
+	}
+	// The explicitly disallowed port must stop serving and stop minting immediately.
+	if slices.Contains(gateway.Ports(), 5173) {
+		t.Fatalf("gateway still serves disallowed port 5173: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 5173, "/"); err == nil {
+		t.Fatal("MintPreviewURL(5173) succeeded after DisallowPreviewPort with transient scan failure")
+	}
+	// Unrelated attributed preview must stay live.
+	if !slices.Contains(gateway.Ports(), 3000) {
+		t.Fatalf("unrelated preview port 3000 was dropped: %v", gateway.Ports())
+	}
+	if _, err := app.MintPreviewURL(ctx, "thread-a", 3000, "/"); err != nil {
+		t.Fatalf("MintPreviewURL(3000) after disallowing 5173: %v", err)
+	}
+}

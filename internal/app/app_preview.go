@@ -710,13 +710,85 @@ func (a *App) setPreviewPorts(ctx context.Context, change func([]int) []int) ([]
 	}
 
 	// Best effort: the set is already persisted, and a scan that fails
-	// here is the platform saying it cannot look — which the caller of
-	// GetDevServers is told about, and which must not turn a successful
-	// write into a failed one.
+	// here must not turn a successful write into a failed one. If the scan
+	// failed transiently after ports were removed from previewPorts, retire
+	// those explicitly disallowed ports from the gateway and cached list
+	// immediately while preserving unrelated live previews.
 	if _, scanErr := a.scanDevServers(ctx); scanErr != nil {
 		log.Printf("devscan: preview set updated but the list could not be refreshed: %v", scanErr)
+		if !errors.Is(scanErr, devscan.ErrUnsupported) {
+			if removed := removedPreviewPorts(stored.PreviewPorts, updated.Network.PreviewPorts); len(removed) > 0 {
+				a.reconcileRemovedPreviewPorts(removed)
+			}
+		}
 	}
 	return previewPortsOf(updated.Network), nil
+}
+
+// removedPreviewPorts returns ports present in before that are absent from after.
+func removedPreviewPorts(before, after []int) map[int]struct{} {
+	if len(before) == 0 {
+		return nil
+	}
+	kept := make(map[int]struct{}, len(after))
+	for _, port := range after {
+		kept[port] = struct{}{}
+	}
+	var removed map[int]struct{}
+	for _, port := range before {
+		if _, ok := kept[port]; ok {
+			continue
+		}
+		if removed == nil {
+			removed = make(map[int]struct{})
+		}
+		removed[port] = struct{}{}
+	}
+	return removed
+}
+
+// reconcileRemovedPreviewPorts applies an explicit DisallowPreviewPort removal
+// against the cached list and preview gateway when the follow-up scan failed
+// transiently. Ports attributed to a live thread remain shared as attributed;
+// ports shared solely by the persisted set are retired immediately while
+// unrelated previews stay up.
+func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
+	a.preview.scan.Lock()
+	defer a.preview.scan.Unlock()
+	if a.previewHalted() != nil {
+		return
+	}
+
+	a.preview.mu.Lock()
+	prior := append([]devscan.DevServer(nil), a.preview.last...)
+	a.preview.mu.Unlock()
+
+	next := make([]devscan.DevServer, 0, len(prior))
+	for _, row := range prior {
+		if _, wasRemoved := removed[row.Port]; wasRemoved && row.Source == devscan.SourceAllowed {
+			if row.ThreadID != "" {
+				row.Source = devscan.SourceAttributed
+				next = append(next, row)
+				continue
+			}
+			if row.Listening {
+				row.Allowed = false
+				row.Source = devscan.SourceSeen
+				row.Note = ""
+				next = append(next, row)
+			}
+			continue
+		}
+		next = append(next, row)
+	}
+
+	next = a.reconcilePreviewListeners(next)
+
+	a.preview.mu.Lock()
+	a.preview.last = next
+	a.preview.mu.Unlock()
+
+	a.emit(devServerListChannel.With(a.devServerList(next)))
 }
 
 // previewPortsOf answers with a non-nil slice, so a client that emptied

@@ -3,6 +3,8 @@
 package devscan
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -231,6 +233,24 @@ func TestEnumerateReadsListenerCWD(t *testing.T) {
 	}
 	if len(listeners) != 1 || listeners[0].CWD != "/work/repo/frontend" {
 		t.Fatalf("listeners = %+v, want CWD /work/repo/frontend", listeners)
+	}
+}
+
+func TestEnumerateAndSocketOwnersAbortOnCanceledContext(t *testing.T) {
+	f := newProcFixture(t)
+	f.listenRow(false, hexLoopbackV4, portDev, 400)
+	f.process(t, 500, 300, 300, "vite", 400)
+	root := f.write(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, _, err := enumerateListeners(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("enumerateListeners(canceled) = %v, want context.Canceled", err)
+	}
+	inodes := map[uint64]socket{400: {port: portDev, addr: netip.MustParseAddr("127.0.0.1")}}
+	if owners, err := socketOwners(ctx, root, inodes); !errors.Is(err, context.Canceled) || owners != nil {
+		t.Fatalf("socketOwners(canceled) = (%v, %v), want (nil, context.Canceled)", owners, err)
 	}
 }
 

@@ -72,7 +72,10 @@ func enumerateListeners(ctx context.Context, _ string) ([]listener, map[int]int,
 
 	stats, parents := parsePSTable(table)
 	listeners := parseLSOF(sockets)
-	cwds := readListenerCWDs(ctx, listeners)
+	cwds, err := readListenerCWDs(ctx, listeners)
+	if err != nil {
+		return nil, nil, fmt.Errorf("devscan: read listener working directories: %w", err)
+	}
 	for i := range listeners {
 		if stat, ok := stats[listeners[i].PID]; ok {
 			listeners[i].PPID = stat.ppid
@@ -89,12 +92,17 @@ func enumerateListeners(ctx context.Context, _ string) ([]listener, map[int]int,
 }
 
 // readListenerCWDs reads the current working directory of each distinct
-// listening PID in one bounded lsof call. Failures are non-fatal: single-owner
-// attribution does not need CWD, and multi-owner attribution declines cleanly
-// when CWD is absent.
-func readListenerCWDs(ctx context.Context, listeners []listener) map[int]string {
-	if len(listeners) == 0 || ctx.Err() != nil {
-		return nil
+// listening PID in one bounded lsof call. Non-cancellation failures are
+// non-fatal (single-owner attribution does not need CWD, and multi-owner
+// attribution declines cleanly when CWD is absent), while context cancellation
+// or deadline expiration is returned so a timed-out scan never publishes
+// partial results.
+func readListenerCWDs(ctx context.Context, listeners []listener) (map[int]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(listeners) == 0 {
+		return nil, nil
 	}
 	seen := make(map[int]struct{}, len(listeners))
 	pids := make([]string, 0, len(listeners))
@@ -109,13 +117,16 @@ func readListenerCWDs(ctx context.Context, listeners []listener) map[int]string 
 		pids = append(pids, strconv.Itoa(l.PID))
 	}
 	if len(pids) == 0 {
-		return nil
+		return nil, nil
 	}
 	out, err := runEnumerator(ctx, true, "lsof", "-a", "-p", strings.Join(pids, ","), "-d", "cwd", "-Fn")
 	if err != nil {
-		return nil
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, nil
 	}
-	return parseLSOFCWDs(out)
+	return parseLSOFCWDs(out), nil
 }
 
 // parseLSOFCWDs parses `lsof -d cwd -Fn` output into a pid -> cwd map.

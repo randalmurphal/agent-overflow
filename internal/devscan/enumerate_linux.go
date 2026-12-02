@@ -55,6 +55,9 @@ func enumerateListeners(ctx context.Context, procRoot string) ([]listener, map[i
 	}
 	inodes := map[uint64]socket{}
 	for _, name := range []string{"net/tcp", "net/tcp6"} {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		raw, err := os.ReadFile(filepath.Join(procRoot, name))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -70,7 +73,10 @@ func enumerateListeners(ctx context.Context, procRoot string) ([]listener, map[i
 		return nil, map[int]int{}, nil
 	}
 
-	owners := socketOwners(procRoot, inodes)
+	owners, err := socketOwners(ctx, procRoot, inodes)
+	if err != nil {
+		return nil, nil, err
+	}
 	stats := map[int]procStat{}
 	listeners := make([]listener, 0, len(owners))
 	// Inode order, so the socket Scan sees first for a port, whose process
@@ -82,6 +88,9 @@ func enumerateListeners(ctx context.Context, procRoot string) ([]listener, map[i
 	}
 	slices.Sort(order)
 	for _, inode := range order {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		sock := inodes[inode]
 		pid, ok := owners[inode]
 		if !ok {
@@ -107,6 +116,9 @@ func enumerateListeners(ctx context.Context, procRoot string) ([]listener, map[i
 	// ancestor of every candidate is read before attribution walks.
 	parents := map[int]int{}
 	for _, l := range listeners {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		walkAncestors(procRoot, l.PID, stats, parents)
 	}
 	return listeners, parents, nil
@@ -174,14 +186,18 @@ func parseHexAddr(cell string) (netip.Addr, int, bool) {
 }
 
 // socketOwners walks /proc/<pid>/fd once, looking only for the inodes the
-// socket tables named.
-func socketOwners(procRoot string, inodes map[uint64]socket) map[uint64]int {
+// socket tables named. It aborts with ctx.Err() on cancellation so a canceled
+// scan never returns partial ownership facts.
+func socketOwners(ctx context.Context, procRoot string, inodes map[uint64]socket) (map[uint64]int, error) {
 	owners := make(map[uint64]int, len(inodes))
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return owners
+		return owners, nil
 	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid <= 0 {
 			continue
@@ -192,6 +208,9 @@ func socketOwners(procRoot string, inodes map[uint64]socket) map[uint64]int {
 			continue
 		}
 		for _, fd := range fds {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			target, err := os.Readlink(filepath.Join(procRoot, entry.Name(), "fd", fd.Name()))
 			if err != nil {
 				continue
@@ -211,7 +230,7 @@ func socketOwners(procRoot string, inodes map[uint64]socket) map[uint64]int {
 			break
 		}
 	}
-	return owners
+	return owners, nil
 }
 
 // socketInode reads the inode out of a `socket:[12345]` fd link target.
