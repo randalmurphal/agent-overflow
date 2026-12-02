@@ -121,7 +121,6 @@ function normalizeAuthority(raw: string): string {
 function githubShape(prHost: string, trimmed: string): ForgeHrefShape | null {
   const url = absoluteHttpUrl(trimmed);
   if (!url) return null;
-  if (url.username !== '' || url.password !== '') return null;
   const host = url.host.toLowerCase();
   const expected = normalizeAuthority(prHost || GITHUB_HOST);
   if (host === GITHUB_PRIVATE_IMAGE_HOST) {

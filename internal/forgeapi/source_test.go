@@ -311,3 +311,81 @@ func TestCLITokenSourceReportsAGhWithoutAuthToken(t *testing.T) {
 		t.Fatal("a token that was never read sent nothing, so a write it stopped was not applied")
 	}
 }
+
+func TestCLITokenSourceScopesEnvironmentTokensToSelectedHost(t *testing.T) {
+	t.Run("gh scrubs enterprise token vars unless GH_HOST matches target", func(t *testing.T) {
+		t.Setenv("GH_HOST", "")
+		runner := &fakeRunner{answers: map[string]fakeAnswer{
+			"gh auth token --hostname acme.ghe.com": ok("tok-ghe\n"),
+			"gh auth token --hostname ghes.corp":    ok("tok-ghes\n"),
+		}}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitHub, "acme.ghe.com"); err != nil {
+			t.Fatalf("acme.ghe.com: %v", err)
+		}
+		if len(runner.calls) != 1 || !slices.Contains(runner.calls[0].Env, "GH_ENTERPRISE_TOKEN=") || !slices.Contains(runner.calls[0].Env, "GITHUB_ENTERPRISE_TOKEN=") {
+			t.Fatalf("unset GH_HOST env = %v, want enterprise token vars scrubbed", runner.calls[0].Env)
+		}
+
+		t.Setenv("GH_HOST", "https://GHES.CORP/")
+		runner = &fakeRunner{answers: map[string]fakeAnswer{
+			"gh auth token --hostname acme.ghe.com": ok("tok-ghe\n"),
+			"gh auth token --hostname ghes.corp":    ok("tok-ghes\n"),
+		}}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitHub, "ghes.corp"); err != nil {
+			t.Fatalf("ghes.corp: %v", err)
+		}
+		if slices.Contains(runner.calls[0].Env, "GH_ENTERPRISE_TOKEN=") || slices.Contains(runner.calls[0].Env, "GITHUB_ENTERPRISE_TOKEN=") {
+			t.Fatalf("matching GH_HOST env = %v, want enterprise token vars preserved", runner.calls[0].Env)
+		}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitHub, "acme.ghe.com"); err != nil {
+			t.Fatalf("acme.ghe.com with other GH_HOST: %v", err)
+		}
+		if !slices.Contains(runner.calls[1].Env, "GH_ENTERPRISE_TOKEN=") || !slices.Contains(runner.calls[1].Env, "GITHUB_ENTERPRISE_TOKEN=") {
+			t.Fatalf("mismatched GH_HOST env = %v, want enterprise token vars scrubbed", runner.calls[1].Env)
+		}
+	})
+
+	t.Run("glab scrubs environment token vars unless GITLAB_HOST matches target", func(t *testing.T) {
+		gitlabAnswers := func(host string) map[string]fakeAnswer {
+			m := map[string]fakeAnswer{
+				"glab config get token --host " + host: ok("tok\n"),
+			}
+			for _, key := range []string{"is_oauth2", "api_host", "api_protocol", "ca_cert", "client_cert", "client_key", "proxy", "skip_tls_verify"} {
+				m["glab config get "+key+" --host "+host] = ok("\n")
+			}
+			return m
+		}
+
+		t.Setenv("GITLAB_HOST", "")
+		runner := &fakeRunner{answers: gitlabAnswers("gl.example")}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
+			t.Fatalf("gl.example: %v", err)
+		}
+		for _, want := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
+			if !slices.Contains(runner.calls[0].Env, want) {
+				t.Fatalf("gl.example with default GITLAB_HOST env = %v, want %s", runner.calls[0].Env, want)
+			}
+		}
+
+		t.Setenv("GITLAB_HOST", "gl.example")
+		runner = &fakeRunner{answers: gitlabAnswers("gl.example")}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
+			t.Fatalf("matching gl.example: %v", err)
+		}
+		for _, forbidden := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
+			if slices.Contains(runner.calls[0].Env, forbidden) {
+				t.Fatalf("matching GITLAB_HOST env = %v, unexpected %s", runner.calls[0].Env, forbidden)
+			}
+		}
+
+		runner = &fakeRunner{answers: gitlabAnswers("gitlab.com")}
+		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gitlab.com"); err != nil {
+			t.Fatalf("mismatched gitlab.com: %v", err)
+		}
+		for _, want := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
+			if !slices.Contains(runner.calls[0].Env, want) {
+				t.Fatalf("gitlab.com when GITLAB_HOST=gl.example env = %v, want %s", runner.calls[0].Env, want)
+			}
+		}
+	})
+}

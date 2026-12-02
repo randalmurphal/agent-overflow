@@ -44,7 +44,7 @@ func writeTestConfigFile(t *testing.T, path, content string, mode os.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Chmod explicitly so process umask (e.g. 0o022) does not strip group-write bits under test.
@@ -444,10 +444,10 @@ func TestDirectReferenceAdmissionAmbiguityAndLogoutAfterWarmup(t *testing.T) {
 	var httpHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpHits.Add(1)
-		switch {
-		case r.URL.Path == "/github/rest/meta":
+		switch r.URL.Path {
+		case "/github/rest/meta":
 			_, _ = w.Write([]byte(`{"installed_version":"3.23.0"}`))
-		case r.URL.Path == "/github/graphql":
+		case "/github/graphql":
 			_, _ = w.Write([]byte(githubTickJSON(t, githubMergeRepo(nil), githubMergePull(nil))))
 		default:
 			http.NotFound(w, r)

@@ -349,6 +349,8 @@ func (cat *forgeHostCatalog) admittedHostsLocked() map[string]string {
 			}
 		}
 		return out
+	case forgeHostsBuiltInOnly:
+		return nil
 	default:
 		return nil
 	}
@@ -777,7 +779,7 @@ func (c *Core) admitForgeHost(forge, host string) error {
 			Kind:    ForgeErrorRefused,
 			Message: fmt.Sprintf("%s is configured in both gh and glab; remove it from the CLI that does not own it.", h),
 		}
-	default:
+	case forgeHostUnknown:
 		labels := forgeLabels(forge)
 		if forge == forgeapi.ForgeGitHub && hostWithoutPort(h) != h {
 			return &ForgeActionError{
@@ -788,6 +790,11 @@ func (c *Core) admitForgeHost(forge, host string) error {
 		return &ForgeActionError{
 			Kind:    ForgeErrorRefused,
 			Message: fmt.Sprintf("%s is not configured in %s. Run `%s auth login --hostname %s` to use it.", h, labels.binary, labels.binary, h),
+		}
+	default:
+		return &ForgeActionError{
+			Kind:    ForgeErrorRefused,
+			Message: fmt.Sprintf("%s is not configured for %s.", h, forgeLabels(forge).name),
 		}
 	}
 }

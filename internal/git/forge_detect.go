@@ -232,6 +232,8 @@ func (c *Core) originCoordinates(cwd string) (forge, host, project string, err e
 	host = parsed.Host
 	res := c.forgeHosts.lookup(host)
 	switch res.outcome {
+	case forgeHostKnown:
+		forge = res.forge
 	case forgeHostAmbiguous:
 		return "", "", "", &OriginUnknownError{
 			Cwd:    cwd,
@@ -240,7 +242,6 @@ func (c *Core) originCoordinates(cwd string) (forge, host, project string, err e
 	case forgeHostUnknown:
 		return "", "", "", &OriginUnknownError{Cwd: cwd, Reason: "the origin host " + host + " is not a configured forge"}
 	}
-	forge = res.forge
 	project, err = url.PathUnescape(parsed.Path)
 	if err == nil {
 		_, _, err = SplitProjectForForge(forge, project)

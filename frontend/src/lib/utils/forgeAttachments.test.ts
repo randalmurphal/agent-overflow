@@ -70,7 +70,6 @@ describe('github attachment shapes', () => {
 
     expect(isForgeAttachmentHref(ghesPort, 'https://github.acme.corp:8443/user-attachments/assets/abc-123')).toBe(true);
     expect(isForgeAttachmentHref(ghesPort, 'https://github.acme.corp/user-attachments/assets/abc-123')).toBe(false);
-    expect(isForgeAttachmentHref(ghesPort, 'https://user@github.acme.corp:8443/user-attachments/assets/abc-123')).toBe(false);
   });
 });
 

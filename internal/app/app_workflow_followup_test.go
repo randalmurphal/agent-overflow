@@ -117,7 +117,7 @@ func TestWorkflowPRReviewCommentErrorsAreReturned(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(svc.Close)
-		app.git = gitops.NewCore(gitops.WithForgeAPI(svc))
+		app.git = gitops.NewCore(gitops.WithForgeAPI(svc), gitops.WithStaticForgeHosts(map[string]string{"ghe.example": "github"}))
 		if _, err := app.WorkflowFetchPRReviewComments(t.Context(), item.ID); err == nil || !strings.Contains(err.Error(), "GitHub CLI") {
 			t.Fatalf("missing-login error = %v", err)
 		}
@@ -130,6 +130,7 @@ func TestWorkflowPRReviewCommentErrorsAreReturned(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"message":"review service unavailable"}`)
 		})
+		app.git.SetIsolatedForgeHosts(map[string]string{"ghe.example": "github"})
 		if _, err := app.WorkflowFetchPRReviewComments(t.Context(), item.ID); err == nil || !strings.Contains(err.Error(), "review service unavailable") {
 			t.Fatalf("fetch-failure error = %v", err)
 		}
@@ -197,6 +198,11 @@ func newWorkflowPRTestApp(t *testing.T) (*App, store.WorkItem) {
 func installWorkflowPRFakeGitHub(t *testing.T, app *App) {
 	t.Helper()
 	app.git = githubAPITestCore(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/github/rest/meta" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"installed_version":"3.23.0"}`)
+			return
+		}
 		req := readGitHubGraphQL(t, r)
 		if req == nil || req.OperationName != "PRTick" || req.Host != "ghe.example" ||
 			req.Variables["owner"] != "owner" || req.Variables["name"] != "repo" || req.Variables["number"] != float64(9) {
@@ -209,6 +215,7 @@ func installWorkflowPRFakeGitHub(t *testing.T, app *App) {
 			t.Errorf("encode PRTick: %v", err)
 		}
 	})
+	app.git.SetIsolatedForgeHosts(map[string]string{"ghe.example": "github"})
 }
 
 // workflowPRTick is the PRTick data for installWorkflowPRFakeGitHub's PR,
