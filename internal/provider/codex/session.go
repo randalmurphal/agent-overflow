@@ -369,11 +369,12 @@ type Session struct {
 	// reverse direction. controlMu serializes history-sensitive root and child
 	// control requests and is held across their RPC waits; the read loop never
 	// takes it.
-	// The approvals registry's own lock and collabAsyncMu are LEAVES — no
-	// other Session lock may be acquired while either is held
+	// The approvals registry's own lock, collabAsyncMu, and rolloutObserverMu
+	// are LEAVES — no other Session lock may be acquired while any is held
 	// (ApprovalRegistry.Drain returns its entries so drainPendingApprovals
-	// emits with the lock already released; startCollabAsync only starts a
-	// goroutine, which enters the order on its own stack).
+	// emits with the lock already released; startCollabAsync and
+	// startRolloutObserver only start a goroutine, which enters the order on
+	// its own stack).
 	//
 	// Two edges are actually exercised. Close takes childLifecycleMu under mu
 	// to drop childLifecycleRevision. observeAndEmitChildLifecycle and
@@ -458,6 +459,10 @@ type Session struct {
 	// assignment under mu would be a lock-order violation.
 	childLifecycleMu       sync.Mutex
 	childLifecycleRevision map[string]uint64
+	// rolloutObserverMu closes the Add/Wait race on rolloutObserverWG; leaf
+	// lock in the lock order above, matching collabAsyncMu.
+	rolloutObserverMu      sync.Mutex
+	rolloutObserverClosing bool
 	rolloutObserverWG      sync.WaitGroup
 	collabMetadataReads    chan struct{}
 	// Collaboration metadata enrichment and reopen-history traversal run in
@@ -1081,6 +1086,9 @@ func (s *Session) Close() error {
 	s.collabAsyncMu.Lock()
 	s.collabAsyncClosing = true
 	s.collabAsyncMu.Unlock()
+	s.rolloutObserverMu.Lock()
+	s.rolloutObserverClosing = true
+	s.rolloutObserverMu.Unlock()
 	// Wake any reader goroutine backpressured on earlyFrames BEFORE closeShared
 	// sends unsubscribe RPCs that rely on readLoop delivering thread/closed.
 	s.earlyFramesMu.Lock()
@@ -1099,10 +1107,14 @@ func (s *Session) Close() error {
 		if s.readDone != nil {
 			<-s.readDone
 		}
+	default:
+		s.finishReadDone()
 	}
 
-	s.rolloutObserverWG.Wait()
+	// Wait collabAsyncWG before rolloutObserverWG: collab-async workers can
+	// reach armRolloutSubagentNotificationTail via registerChildMailboxTail.
 	s.collabAsyncWG.Wait()
+	s.rolloutObserverWG.Wait()
 	s.settingsSync.wg.Wait()
 	// Drop the session-scoped state so the closed Session doesn't hold onto
 	// per-turn / per-child-thread entries indefinitely. The dispatch

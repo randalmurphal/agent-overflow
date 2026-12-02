@@ -15,7 +15,7 @@ session-scoped state group and settle pending requests.
 Lock order is `controlMu -> mu -> childLifecycleMu -> eventMu`.
 `settingsWireMu` also precedes `mu`, never nests with `controlMu`, and only
 orders settings and turn pipe writes. `settingsSync.mu` is a leaf lock.
-`ApprovalRegistry` and `collabAsyncMu` are leaf locks. Only `eventMu` may
+`ApprovalRegistry`, `collabAsyncMu`, and `rolloutObserverMu` are leaf locks. Only `eventMu` may
 remain held across `onEvent`; `mu` never may. Keep read-loop coordination
 values on their existing atomics.
 

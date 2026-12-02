@@ -29,8 +29,19 @@ func (s *Session) handleDynamicToolCall(rpcID int64, handler DynamicToolHandler,
 		args = make(map[string]any)
 	}
 
+	if s.closing.Load() {
+		return
+	}
+
+	// DynamicToolHandler takes no context and may block on caller-owned state
+	// or locks held across Close(), so this goroutine is intentionally not
+	// joined in Close(). Skip writing a response if teardown started before
+	// the handler returned.
 	go func() {
 		content, success, err := handler(toolName, args)
+		if s.closing.Load() {
+			return
+		}
 		if err != nil {
 			content = fmt.Sprintf("Error: %v", err)
 			success = false
@@ -42,7 +53,7 @@ func (s *Session) handleDynamicToolCall(rpcID int64, handler DynamicToolHandler,
 			}},
 			"success": success,
 		}
-		if writeErr := s.writeResponse(rpcID, result); writeErr != nil {
+		if writeErr := s.writeResponse(rpcID, result); writeErr != nil && !s.closing.Load() {
 			log.Printf("codex: failed to send dynamic tool result for %q: %v", toolName, writeErr)
 		}
 	}()
