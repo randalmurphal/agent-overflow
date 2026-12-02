@@ -178,12 +178,23 @@ type workflowTakeoverElement struct {
 // RegisterTakeover marks a thread as human-steered and, for Claude, restarts its
 // session without the phase schema so the human's turns are not held to it.
 //
-// ctx bounds that restart's start half — the join on somebody else's in-flight
-// start — which is why it is threaded from the send that triggered the takeover
-// rather than invented here. The bound methods that also reach this have no
-// context of their own to give and pass `context.Background()`, which is what
-// they mean: a user action with no deadline behind it.
+// ctx bounds that restart's lock wait and start join — which is why it is
+// threaded from the send that triggered the takeover rather than invented here.
+// The bound methods that also reach this have no context of their own to give
+// and pass `context.Background()`, which is what they mean: a user action with
+// no deadline behind it. Callers that already hold the thread's action lock use
+// RegisterTakeoverLocked instead.
 func (r *Runner) RegisterTakeover(ctx context.Context, itemID, threadID string) error {
+	return r.registerTakeover(ctx, itemID, threadID, false)
+}
+
+// RegisterTakeoverLocked is RegisterTakeover for a caller that already holds
+// the thread's action lock.
+func (r *Runner) RegisterTakeoverLocked(ctx context.Context, itemID, threadID string) error {
+	return r.registerTakeover(ctx, itemID, threadID, true)
+}
+
+func (r *Runner) registerTakeover(ctx context.Context, itemID, threadID string, lockHeld bool) error {
 	r.mu.Lock()
 	if existing, ok := r.takeovers[threadID]; ok && existing.itemID == itemID {
 		if existing.transitioning {
@@ -222,10 +233,13 @@ func (r *Runner) RegisterTakeover(ctx context.Context, itemID, threadID string) 
 	delete(r.schemas, threadID)
 	r.mu.Unlock()
 	if element.provider == string(provider.Claude) && sessionAlive {
-		if err := r.host.StopSession(threadID); err != nil {
-			return fmt.Errorf("workflow runner: stop schema-attached takeover session: %w", err)
+		var err error
+		if lockHeld {
+			err = r.host.RestartSessionLocked(ctx, threadID)
+		} else {
+			err = r.host.RestartSessionTakingLock(ctx, threadID)
 		}
-		if err := r.host.StartSession(ctx, threadID); err != nil {
+		if err != nil {
 			return fmt.Errorf("workflow runner: restart takeover session without schema: %w", err)
 		}
 	}
@@ -313,8 +327,11 @@ func findWorkflowPhase(workflow def.Workflow, phaseID string) (def.Phase, bool) 
 	return def.Phase{}, false
 }
 
+// BeginTakeoverTransition marks a thread's takeover as completing or resuming.
+// Callers hold the thread's action lock so no steering send can race the active
+// turn check and transition mark.
 func (r *Runner) BeginTakeoverTransition(ctx context.Context, itemID, threadID string) error {
-	if err := r.RegisterTakeover(ctx, itemID, threadID); err != nil {
+	if err := r.registerTakeover(ctx, itemID, threadID, true); err != nil {
 		return err
 	}
 	r.mu.Lock()

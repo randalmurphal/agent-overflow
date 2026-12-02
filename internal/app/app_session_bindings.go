@@ -23,6 +23,8 @@ const markThreadReadTimeout = 5 * time.Second
 //
 //ao:scope threads:operate
 func (a *App) StopSession(threadID string) error {
+	unlock := a.threadLocks().Lock(threadID)
+	defer unlock()
 	sess, _ := a.sessionManager().take(threadID)
 	// teardownAndCloseSession tolerates the zero-value session — when
 	// no entry was registered, closeProviderSession returns nil and
@@ -349,11 +351,22 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 	})
 }
 
+// stopSession tears down the thread's provider session for an internal caller
+// that does not hold the per-thread action lock, honoring stopSessionFn.
 func (a *App) stopSession(threadID string) error {
+	unlock := a.threadLocks().Lock(threadID)
+	defer unlock()
+	return a.stopSessionLocked(threadID)
+}
+
+// stopSessionLocked tears down the thread's provider session for a caller that
+// already holds the per-thread action lock, honoring stopSessionFn.
+func (a *App) stopSessionLocked(threadID string) error {
 	if a.stopSessionFn != nil {
 		return a.stopSessionFn(threadID)
 	}
-	return a.StopSession(threadID)
+	sess, _ := a.sessionManager().take(threadID)
+	return a.teardownAndCloseSession(threadID, sess)
 }
 
 // stopSessionForRestart is the stop half of a reconnect. Nobody asked for

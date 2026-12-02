@@ -171,7 +171,7 @@ func (a *App) DeleteEmptyDraftThread(threadID string) (bool, error) {
 	}
 
 	var errs []error
-	if err := a.stopSession(threadID); err != nil {
+	if err := a.stopSessionLocked(threadID); err != nil {
 		errs = append(errs, fmt.Errorf("stop session: %w", err))
 	}
 	if a.terminals != nil {

@@ -283,7 +283,7 @@ func (a *App) threadDeletePorts(unstopped *deleteUnstopped) threadapp.DeletePort
 			return err
 		},
 		CleanProviderBackground: a.cleanThreadProviderBackground,
-		StopSession:             a.stopSession,
+		StopSession:             a.stopSessionLocked,
 		CancelWorktreeSetup:     a.cancelThreadWorktreeSetup,
 		CancelShellCommand:      a.cancelThreadShellCommand,
 		CloseTerminals: func(threadID string) error {

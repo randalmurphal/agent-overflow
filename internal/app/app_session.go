@@ -68,6 +68,37 @@ func (a *App) startRegisteredSessionTakingLock(ctx context.Context, threadID str
 	return a.startRegisteredSession(ctx, threadID)
 }
 
+// restartSessionTakingLock stops any live session for threadID and starts a
+// fresh one under a single per-thread action lock acquisition, so no send or
+// competing start can interleave between the stop and start. ctx bounds the
+// lock wait and the start join; once the stop runs, teardown completes.
+func (a *App) restartSessionTakingLock(ctx context.Context, threadID string) error {
+	if a.shuttingDown.Load() {
+		return ErrShuttingDown
+	}
+	unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+	if err != nil {
+		return fmt.Errorf("restart session for thread %s: %w", threadID, err)
+	}
+	defer unlock()
+	return a.restartSessionLocked(ctx, threadID)
+}
+
+// restartSessionLocked is restartSessionTakingLock for a caller that already
+// holds the per-thread action lock.
+func (a *App) restartSessionLocked(ctx context.Context, threadID string) error {
+	if a.shuttingDown.Load() {
+		return ErrShuttingDown
+	}
+	if err := a.stopSessionLocked(threadID); err != nil {
+		return fmt.Errorf("stop session: %w", err)
+	}
+	if err := a.startSession(ctx, threadID); err != nil {
+		return fmt.Errorf("start session: %w", err)
+	}
+	return nil
+}
+
 // ensureProvenSession leaves the thread with a session whose provider proved
 // it holds the conversation the thread continues, or with none. Under the
 // thread action lock it proves the session registered for the thread, or,

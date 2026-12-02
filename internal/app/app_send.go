@@ -671,7 +671,7 @@ func (a *App) sendMessageLocked(
 		if prepared.takeoverItemID == "" {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: thread entered workflow mode mid-send; retry")
 		}
-		if err := a.workflowApplication().RegisterTakeover(ctx, prepared.takeoverItemID, threadID); err != nil {
+		if err := a.workflowApplication().RegisterTakeoverLocked(ctx, prepared.takeoverItemID, threadID); err != nil {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: %w", err)
 		}
 	}

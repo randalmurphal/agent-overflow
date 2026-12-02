@@ -379,11 +379,7 @@ func (r *Runner) restartClaudeTakeoverWithSchema(ctx context.Context, threadID s
 	if !restart {
 		return false, nil
 	}
-	if err := r.host.StopSession(threadID); err != nil {
-		r.removeTemporarySchema(threadID)
-		return false, fmt.Errorf("workflow runner: stop schema-less takeover session: %w", err)
-	}
-	if err := r.host.StartSessionTakingLock(ctx, threadID); err != nil {
+	if err := r.host.RestartSessionTakingLock(ctx, threadID); err != nil {
 		r.removeTemporarySchema(threadID)
 		return false, fmt.Errorf("workflow runner: restart takeover session with schema: %w", err)
 	}
