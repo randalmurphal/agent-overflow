@@ -447,11 +447,11 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: commit SHA is required", action)
 		}
-		content, err := gitdiff.ShowFileAtCommit(context.Background(), workspace, sha, req.Path)
+		content, err := gitdiff.ShowFileAtCommit(context.Background(), workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
-		return capContent(action, req.Path, content, maxBytes)
+		return content, false, nil
 	case "pr":
 		// The head commit is present locally once OpenPRDiff has run (and
 		// with it every commit the PR carries). A selected per-commit diff
@@ -463,11 +463,11 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: head SHA is required", action)
 		}
-		content, err := a.gitCore().ShowTreeFile(workspace, sha, req.Path)
+		content, err := gitdiff.ShowFileAtCommit(context.Background(), workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
-		return capContent(action, req.Path, content, maxBytes)
+		return content, false, nil
 	case "edits":
 		// An edit diff is historical: only its hunks were persisted as
 		// the patch, and no tree from that moment exists. Resolution is
@@ -543,13 +543,6 @@ func (a *App) editFileSnapshot(threadID string, req DiffContextRequest) (string,
 		return "", false
 	}
 	return content, found
-}
-
-func capContent(action, path, content string, maxBytes int64) (string, bool, error) {
-	if maxBytes > 0 && int64(len(content)) > maxBytes {
-		return "", false, fmt.Errorf("%s: %s exceeds %d bytes", action, path, maxBytes)
-	}
-	return content, false, nil
 }
 
 // readWorkspaceFile reads a workspace-confined file that a coding agent may be

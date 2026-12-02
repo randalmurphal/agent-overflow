@@ -510,6 +510,10 @@ func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
 	if err := os.Symlink("inside.txt", filepath.Join(workspace, "intra-link.txt")); err != nil {
 		t.Fatalf("Symlink(intra) error = %v", err)
 	}
+	// Absolute symlink pointing INSIDE workspace must also work.
+	if err := os.Symlink(filepath.Join(workspace, "inside.txt"), filepath.Join(workspace, "abs-intra-link.txt")); err != nil {
+		t.Fatalf("Symlink(abs-intra) error = %v", err)
+	}
 
 	for _, rel := range []string{"leaf-escape.txt", "dir-escape/nested.txt"} {
 		for _, scope := range []string{"workspace", "branch"} {
@@ -524,17 +528,19 @@ func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
 		}
 	}
 
-	got, err := app.GetDiffContextLines(ref, DiffContextRequest{
-		Scope:     "workspace",
-		Path:      "intra-link.txt",
-		StartLine: 1,
-		EndLine:   5,
-	})
-	if err != nil {
-		t.Fatalf("GetDiffContextLines(intra-link) error = %v", err)
-	}
-	if len(got.Lines) != 1 || got.Lines[0] != "safe line" {
-		t.Fatalf("intra-link lines = %q, want [safe line]", got.Lines)
+	for _, rel := range []string{"intra-link.txt", "abs-intra-link.txt"} {
+		got, err := app.GetDiffContextLines(ref, DiffContextRequest{
+			Scope:     "workspace",
+			Path:      rel,
+			StartLine: 1,
+			EndLine:   5,
+		})
+		if err != nil {
+			t.Fatalf("GetDiffContextLines(%s) error = %v", rel, err)
+		}
+		if len(got.Lines) != 1 || got.Lines[0] != "safe line" {
+			t.Fatalf("%s lines = %q, want [safe line]", rel, got.Lines)
+		}
 	}
 
 	// HighlightPatchWithContext must also refuse symlink escape (degrading to unprimed,

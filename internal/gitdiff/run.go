@@ -19,6 +19,66 @@ import (
 // process git started still holds after git exits.
 var gitPipeWaitDelay = time.Second
 
+// ErrOutputLimitExceeded is returned by runGitLimited when git stdout exceeds
+// the caller's byte cap and the subprocess is cancelled early.
+var ErrOutputLimitExceeded = errors.New("gitdiff: output exceeds byte limit")
+
+type limitedWriter struct {
+	limit    int64
+	buf      bytes.Buffer
+	exceeded bool
+	onExceed func()
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.limit <= 0 {
+		return w.buf.Write(p)
+	}
+	if w.exceeded {
+		return len(p), nil
+	}
+	remaining := w.limit - int64(w.buf.Len())
+	if int64(len(p)) <= remaining {
+		return w.buf.Write(p)
+	}
+	if remaining > 0 {
+		_, _ = w.buf.Write(p[:remaining])
+	}
+	w.exceeded = true
+	if w.onExceed != nil {
+		w.onExceed()
+	}
+	return len(p), nil
+}
+
+// runGitLimited runs `git <args>` while capping buffered stdout at maxBytes.
+// When maxBytes > 0 and stdout exceeds maxBytes, the subprocess context is
+// cancelled immediately so unbounded blobs are never buffered into memory.
+func runGitLimited(
+	ctx context.Context,
+	workspace string,
+	extraEnv []string,
+	maxBytes int64,
+	allowNonZero bool,
+	args ...string,
+) (stdout, stderr string, code int, err error) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "git", args...)
+	cmd.Dir = workspace
+	cmd.Env = gitEnv(extraEnv)
+	out := &limitedWriter{limit: maxBytes, onExceed: cancel}
+	errBuf := &boundedBuffer{limit: maxStreamStderrBytes}
+	runErr := procutil.RunDrained(runCtx, cmd, out, errBuf, gitPipeWaitDelay)
+	if out.exceeded {
+		return "", errBuf.String(), 0, fmt.Errorf("%w (%d bytes)", ErrOutputLimitExceeded, maxBytes)
+	}
+	stdout = out.buf.String()
+	stderr = errBuf.String()
+	code, err = gitResult(ctx, runErr, allowNonZero, args, stderr)
+	return stdout, stderr, code, err
+}
+
 // runGit runs `git <args>` with the given extra env vars. allowNonZero lets
 // the caller handle exit codes without this helper treating them as errors —
 // useful for probes (`rev-parse --verify`) and for `diff --no-index` which

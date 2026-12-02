@@ -247,15 +247,18 @@ func parseCommitLog(stdout string) ([]Commit, error) {
 // selected, where the diff's new side is that commit rather than the
 // worktree. The path is `:`-joined into a single argument, so it
 // cannot be interpreted as a flag.
-func ShowFileAtCommit(ctx context.Context, workspace, sha, path string) (string, error) {
+func ShowFileAtCommit(ctx context.Context, workspace, sha, path string, maxBytes int64) (string, error) {
 	sha = strings.TrimSpace(sha)
 	if !commitSHAPattern.MatchString(sha) {
 		return "", fmt.Errorf("gitdiff: invalid commit sha %q", sha)
 	}
+	if path == "" {
+		return "", errors.New("gitdiff: show file: path is required")
+	}
 	if strings.ContainsRune(path, '\x00') {
 		return "", errors.New("gitdiff: show file: path must not contain NUL")
 	}
-	stdout, stderr, code, err := runGit(ctx, workspace, nil, true, "show", sha+":"+path)
+	stdout, stderr, code, err := runGitLimited(ctx, workspace, nil, maxBytes, true, "show", sha+":"+path)
 	if err != nil {
 		return "", fmt.Errorf("gitdiff: show %s:%s: %w", sha, path, err)
 	}
