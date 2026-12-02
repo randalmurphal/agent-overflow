@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/mockexec"
 )
 
 func writeFile(t *testing.T, repo, name, content string) {
@@ -324,10 +325,8 @@ func TestShowFileAtCommitEnforcesDeadline(t *testing.T) {
 		t.Skip("POSIX shell stub for hanging git")
 	}
 	binDir := t.TempDir()
-	fakeGit := filepath.Join(binDir, "git")
-	if err := os.WriteFile(fakeGit, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatalf("write fake git: %v", err)
-	}
+	fakeGit := mockexec.Write(t, filepath.Join(binDir, "git"), "#!/bin/sh\nexec sleep 30\n")
+	_ = fakeGit
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ws := t.TempDir()
 	const sha = "0123456789abcdef0123456789abcdef01234567"
