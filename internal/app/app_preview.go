@@ -64,18 +64,22 @@ type previewState struct {
 	// App, because the probe memo and the grace deadlines are its state.
 	// A fixture may install its own; see previewScanner.
 	scanner devServerScanner
+	// scanWanted overrides devServerScanWanted in tests that exercise
+	// devServerScanTick without standing up a remote-scoped transport session.
+	scanWanted func() bool
 	// scanScope is an isolated boot's scan roots, set only by
 	// ConfigureIsolation (IsolationConfig.ScanScopePIDs). Nil outside an
 	// isolated boot.
 	scanScope []int
-	// halted is why discovery stopped, once it has. Every error a scan
-	// can return comes from the ENUMERATOR — this platform has no way to
-	// look, or the socket tables cannot be read — and neither answer
-	// changes on a retry. The probe never errors; a port that does not
-	// answer is a false verdict, not a failure. So the loop stops on the
-	// first one and every later read returns the same sentence rather
-	// than an empty list, which would read as "nothing is listening".
+	// halted is set only when discovery is permanently unsupported on this
+	// platform (devscan.ErrUnsupported). Transient scan failures (such as
+	// lsof/ps timeouts under load) back off and retry on subsequent ticks
+	// instead of halting discovery for the process lifetime.
 	halted error
+	// consecutiveFailures and backoffTicks pace retries after transient scan
+	// failures in the periodic scan loop without adding another timer.
+	consecutiveFailures int
+	backoffTicks        int
 	// last is the newest published list, so a caller that arrives between
 	// ticks is answered without a scan of its own.
 	last []devscan.DevServer
@@ -109,30 +113,50 @@ func (a *App) startDevServerPreviews() {
 }
 
 // devServerScanTick runs one pass and reports whether the loop goes on.
-// Idle discovery retains independently opened previews; a failed scan retires
-// its listeners. Keeping this outside the goroutine makes both paths testable.
+// Idle discovery retains independently opened previews; permanent unsupported
+// errors halt the loop and retire listeners, while transient errors back off
+// and retry on later ticks. Keeping this outside the goroutine makes every
+// path testable.
 func (a *App) devServerScanTick(ctx context.Context) bool {
 	if !a.devServerScanWanted() {
 		// The app's connection may disappear after handing a preview to a
 		// browser. Stop scanning, but let that browser retain its own grant.
 		a.preview.mu.Lock()
 		gateway := a.preview.gateway
+		a.preview.consecutiveFailures = 0
+		a.preview.backoffTicks = 0
 		a.preview.mu.Unlock()
 		if gateway != nil {
 			gateway.ReleaseIdlePorts()
 		}
 		return true
 	}
+	a.preview.mu.Lock()
+	skip := a.preview.backoffTicks > 0
+	if skip {
+		a.preview.backoffTicks--
+	}
+	a.preview.mu.Unlock()
+	if skip {
+		return true
+	}
 	if _, err := a.scanDevServers(ctx); err != nil {
-		// Every error a scan can return is the machine saying it cannot
-		// be looked at, and that does not change on a retry. Stopping is
-		// what makes it an answer rather than a log line repeated every
-		// three seconds; the RPC returns the same sentence to whoever
-		// asks. The listeners were handed back where the halt was
-		// recorded, so an on-demand GetDevServers that halts frees them
-		// too.
-		log.Printf("devscan: dev-server discovery stopped: %v", err)
-		return false
+		if errors.Is(err, devscan.ErrUnsupported) {
+			log.Printf("devscan: dev-server discovery stopped: %v", err)
+			return false
+		}
+		// Transient failure (e.g. lsof/ps timeout under load): back off
+		// exponentially (1, 2, 4, 8 skipped ticks) and keep the loop alive so
+		// discovery recovers once the transient error clears.
+		a.preview.mu.Lock()
+		a.preview.consecutiveFailures++
+		skipTicks := 1 << min(a.preview.consecutiveFailures-1, 3)
+		a.preview.backoffTicks = skipTicks
+		failures := a.preview.consecutiveFailures
+		a.preview.mu.Unlock()
+		log.Printf("devscan: transient dev-server scan error (attempt %d, retrying in %s): %v",
+			failures, time.Duration(skipTicks+1)*devServerScanInterval, err)
+		return true
 	}
 	return true
 }
@@ -168,6 +192,9 @@ func (a *App) devServerScanWanted() bool {
 	if a.shuttingDown.Load() {
 		return false
 	}
+	if a.preview.scanWanted != nil {
+		return a.preview.scanWanted()
+	}
 	bus := a.eventBus.Load()
 	if bus == nil {
 		return false
@@ -190,17 +217,19 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 
 	servers, err := a.previewScanner().Scan(scanCtx, a.devServerOwners(), a.currentSettings().Network.PreviewPorts)
 	if err != nil {
-		a.preview.mu.Lock()
-		a.preview.halted = err
-		a.preview.last = nil
-		a.preview.mu.Unlock()
-		// Halting is permanent, so no later pass will ever reconcile the
-		// served set again. Hand the last pass's listeners back here,
-		// where the halt is recorded, rather than in the loop: the
-		// on-demand RPC halts through this same path and would otherwise
-		// leave a backend that can no longer look at itself still
-		// proxying whatever it saw last.
-		a.releasePreviewListeners()
+		if errors.Is(err, devscan.ErrUnsupported) {
+			a.preview.mu.Lock()
+			a.preview.halted = err
+			a.preview.last = nil
+			a.preview.mu.Unlock()
+			// Halting is permanent, so no later pass will ever reconcile the
+			// served set again. Hand the last pass's listeners back here,
+			// where the halt is recorded, rather than in the loop: the
+			// on-demand RPC halts through this same path and would otherwise
+			// leave a backend that can no longer look at itself still
+			// proxying whatever it saw last.
+			a.releasePreviewListeners()
+		}
 		return nil, err
 	}
 
@@ -210,6 +239,8 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 
 	a.preview.mu.Lock()
 	a.preview.last = servers
+	a.preview.consecutiveFailures = 0
+	a.preview.backoffTicks = 0
 	a.preview.mu.Unlock()
 
 	a.emit(devServerListChannel.With(a.devServerList(servers)))

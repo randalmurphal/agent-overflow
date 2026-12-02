@@ -3,6 +3,7 @@
 package devscan
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -48,7 +49,10 @@ type listener struct {
 
 // enumerateListeners returns this machine's loopback/wildcard LISTEN
 // sockets and the pid → ppid map attribution walks.
-func enumerateListeners(procRoot string) ([]listener, map[int]int, error) {
+func enumerateListeners(ctx context.Context, procRoot string) ([]listener, map[int]int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	inodes := map[uint64]socket{}
 	for _, name := range []string{"net/tcp", "net/tcp6"} {
 		raw, err := os.ReadFile(filepath.Join(procRoot, name))

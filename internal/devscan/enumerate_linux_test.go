@@ -131,7 +131,7 @@ func TestEnumerateKeepsLoopbackAndWildcardListenersOnly(t *testing.T) {
 	f.process(t, 4242, 1, 4242, "node", 100, 101, 102, 103, 104, 105)
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestEnumerateSkipsUnreadableProcesses(t *testing.T) {
 	f.unreadableProcess(t, 222)
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestEnumerateRecordsTheWholeParentChain(t *testing.T) {
 	f.process(t, 300, 1, 300, "claude")
 	root := f.write(t)
 
-	_, parents, err := enumerateListeners(root)
+	_, parents, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestEnumerateReadsListenerCWD(t *testing.T) {
 	}
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}

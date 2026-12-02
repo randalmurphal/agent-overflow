@@ -515,3 +515,106 @@ func TestReleasingPreviewListenersNeverBuildsAGateway(t *testing.T) {
 		t.Fatal("releasing listeners built a gateway that had never existed")
 	}
 }
+
+func TestTransientScanErrorDoesNotHaltDiscoveryAndRecovers(t *testing.T) {
+	t.Parallel()
+	scanner := &fakeScanner{servers: []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}}
+	app := newPreviewTestApp(t, scanner)
+	app.preview.scanWanted = func() bool { return true }
+	app.SetTransportServer(startTestTransportServer(t))
+	t.Cleanup(func() { _ = app.closePreviewGateway() })
+
+	// First tick succeeds and populates the preview gateway.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("initial tick halted unexpectedly")
+	}
+	if scanner.calls != 1 {
+		t.Fatalf("calls = %d, want 1", scanner.calls)
+	}
+	gateway := app.previewGateway()
+	if len(gateway.Notes())+len(gateway.Ports()) == 0 {
+		t.Fatal("initial scan did not populate preview gateway")
+	}
+
+	// Transient timeout error must NOT permanently halt discovery or release listeners.
+	scanner.err = context.DeadlineExceeded
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("transient timeout permanently halted the scan loop")
+	}
+	if app.previewHalted() != nil {
+		t.Fatalf("previewHalted = %v, want nil on transient error", app.previewHalted())
+	}
+	if len(gateway.Notes())+len(gateway.Ports()) == 0 {
+		t.Fatal("transient error tore down live preview listeners")
+	}
+	if scanner.calls != 2 {
+		t.Fatalf("calls = %d, want 2", scanner.calls)
+	}
+
+	// Next tick is skipped due to 1-tick backoff after the first transient error.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("backoff tick halted the loop")
+	}
+	if scanner.calls != 2 {
+		t.Fatalf("calls = %d during backoff tick, want 2", scanner.calls)
+	}
+
+	// Transient condition clears: the following tick retries and succeeds.
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("recovery tick halted the loop")
+	}
+	if scanner.calls != 3 {
+		t.Fatalf("calls = %d after recovery tick, want 3", scanner.calls)
+	}
+
+	// Backoff is reset after recovery, so the very next tick scans immediately.
+	if !app.devServerScanTick(context.Background()) {
+		t.Fatal("post-recovery tick halted the loop")
+	}
+	if scanner.calls != 4 {
+		t.Fatalf("calls = %d after post-recovery tick, want 4", scanner.calls)
+	}
+
+	// Permanent ErrUnsupported still halts the loop and releases listeners.
+	scanner.err = devscan.ErrUnsupported
+	if app.devServerScanTick(context.Background()) {
+		t.Fatal("ErrUnsupported did not stop the scan loop")
+	}
+	if !errors.Is(app.previewHalted(), devscan.ErrUnsupported) {
+		t.Fatalf("previewHalted = %v, want ErrUnsupported", app.previewHalted())
+	}
+	if len(gateway.Ports()) != 0 || len(gateway.Notes()) != 0 {
+		t.Fatalf("ports = %v, notes = %v after ErrUnsupported", gateway.Ports(), gateway.Notes())
+	}
+}
+
+func TestGetDevServersRetriesAfterTransientError(t *testing.T) {
+	t.Parallel()
+	scanner := &fakeScanner{err: context.DeadlineExceeded}
+	app := newPreviewTestApp(t, scanner)
+
+	if _, err := app.GetDevServers(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first GetDevServers error = %v, want DeadlineExceeded", err)
+	}
+	if app.previewHalted() != nil {
+		t.Fatalf("previewHalted = %v, want nil after transient error", app.previewHalted())
+	}
+
+	scanner.err = nil
+	scanner.servers = []devscan.DevServer{
+		{Port: 3000, ThreadID: "thread-b", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
+	}
+	list, err := app.GetDevServers(context.Background())
+	if err != nil {
+		t.Fatalf("second GetDevServers: %v", err)
+	}
+	if scanner.calls != 2 || len(list.Servers) != 1 || list.Servers[0].Port != 3000 {
+		t.Fatalf("calls = %d, servers = %+v", scanner.calls, list.Servers)
+	}
+}

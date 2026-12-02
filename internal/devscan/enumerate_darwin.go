@@ -3,7 +3,9 @@
 package devscan
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os/exec"
@@ -55,19 +57,22 @@ type listener struct {
 //
 // procRoot is unused here and named for the interface the Linux half
 // defines: nothing on macOS reads a proc tree.
-func enumerateListeners(_ string) ([]listener, map[int]int, error) {
-	sockets, err := runEnumerator("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pctn")
+func enumerateListeners(ctx context.Context, _ string) ([]listener, map[int]int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	sockets, err := runEnumerator(ctx, true, "lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pctn")
 	if err != nil {
 		return nil, nil, fmt.Errorf("devscan: list listening sockets: %w", err)
 	}
-	table, err := runEnumerator("ps", "-eo", "pid=,ppid=,pgid=,comm=")
+	table, err := runEnumerator(ctx, false, "ps", "-eo", "pid=,ppid=,pgid=,comm=")
 	if err != nil {
 		return nil, nil, fmt.Errorf("devscan: read the process table: %w", err)
 	}
 
 	stats, parents := parsePSTable(table)
 	listeners := parseLSOF(sockets)
-	cwds := readListenerCWDs(listeners)
+	cwds := readListenerCWDs(ctx, listeners)
 	for i := range listeners {
 		if stat, ok := stats[listeners[i].PID]; ok {
 			listeners[i].PPID = stat.ppid
@@ -87,8 +92,8 @@ func enumerateListeners(_ string) ([]listener, map[int]int, error) {
 // listening PID in one bounded lsof call. Failures are non-fatal: single-owner
 // attribution does not need CWD, and multi-owner attribution declines cleanly
 // when CWD is absent.
-func readListenerCWDs(listeners []listener) map[int]string {
-	if len(listeners) == 0 {
+func readListenerCWDs(ctx context.Context, listeners []listener) map[int]string {
+	if len(listeners) == 0 || ctx.Err() != nil {
 		return nil
 	}
 	seen := make(map[int]struct{}, len(listeners))
@@ -106,7 +111,7 @@ func readListenerCWDs(listeners []listener) map[int]string {
 	if len(pids) == 0 {
 		return nil
 	}
-	out, err := runEnumerator("lsof", "-a", "-p", strings.Join(pids, ","), "-d", "cwd", "-Fn")
+	out, err := runEnumerator(ctx, true, "lsof", "-a", "-p", strings.Join(pids, ","), "-d", "cwd", "-Fn")
 	if err != nil {
 		return nil
 	}
@@ -138,17 +143,56 @@ func parseLSOFCWDs(output string) map[int]string {
 	return cwds
 }
 
-// runEnumerator executes one read-only platform tool under a deadline.
-// A non-zero exit from lsof is normal — it answers 1 when it found
-// nothing — so the output is used whenever there is any.
-func runEnumerator(name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), enumerateCommandTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
-	if err != nil && len(out) == 0 {
+// runEnumerator executes one read-only platform tool under ctx and a per-call
+// deadline. When allowEmptyExitOne is set (lsof), exit status 1 with empty
+// stdout and empty stderr means "no matching records" rather than a failure,
+// and partial stdout from a non-timed-out lsof is retained.
+func runEnumerator(ctx context.Context, allowEmptyExitOne bool, name string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return string(out), nil
+	cmdCtx, cancel := context.WithTimeout(ctx, enumerateCommandTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(cmdCtx, name, args...).Output()
+	return interpretEnumeratorResult(cmdCtx.Err(), out, err, allowEmptyExitOne)
+}
+
+func interpretEnumeratorResult(ctxErr error, out []byte, err error, allowEmptyExitOne bool) (string, error) {
+	return interpretEnumeratorResultWith(ctxErr, out, err, allowEmptyExitOne, isEmptyLSOFExit)
+}
+
+func interpretEnumeratorResultWith(
+	ctxErr error,
+	out []byte,
+	err error,
+	allowEmptyExitOne bool,
+	isEmptyExit func(error) bool,
+) (string, error) {
+	if ctxErr != nil {
+		return "", ctxErr
+	}
+	if err == nil {
+		return string(out), nil
+	}
+	if allowEmptyExitOne {
+		if len(out) > 0 {
+			return string(out), nil
+		}
+		if isEmptyExit(err) {
+			return "", nil
+		}
+	}
+	return "", err
+}
+
+// isEmptyLSOFExit reports whether err is lsof's exit status 1 with empty
+// stderr, which lsof uses to report "no matching files or sockets".
+func isEmptyLSOFExit(err error) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	return exitErr.ExitCode() == 1 && len(bytes.TrimSpace(exitErr.Stderr)) == 0
 }
 
 type procStat struct {
