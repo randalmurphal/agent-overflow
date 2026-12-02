@@ -18,38 +18,95 @@ import (
 // longer only parks a goroutine that shutdown then has to join.
 const markThreadReadTimeout = 5 * time.Second
 
-// stopSessionUnblockPoll bounds how long StopSession waits for a contended
-// per-thread action lock before closing the currently registered session's
-// stdin pipe to wake a stuck Send/WriteLine holder.
-const stopSessionUnblockPoll = 50 * time.Millisecond
-
-// lockThreadForStop acquires the per-thread action lock for a session stop.
-// If another caller (such as sendMessageLocked blocked on a full Claude stdin
-// pipe) holds the lock while a session is already registered, closing that
-// session's stdin pipe wakes the blocked WriteLine so the holder can unwind
-// and release the lock, allowing teardown to run serialized under the lock.
-// A concurrent startSessionNow that has not registered a session yet is left
-// undisturbed until it finishes and releases the lock.
-func (a *App) lockThreadForStop(threadID string) func() {
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), stopSessionUnblockPoll)
-		unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+// beginThreadSend derives a send context from a.lifeCtx() and registers it so
+// StopSession can cancel an actively blocked Send/Steer on threadID. If a
+// StopSession is already waiting for threadID's action lock, the returned
+// context is already cancelled so the send fails immediately instead of
+// blocking on a wedged pipe.
+func (a *App) beginThreadSend(threadID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(a.lifeCtx())
+	if a == nil || threadID == "" {
+		return ctx, cancel
+	}
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending[threadID] > 0 {
+		a.activeSends.mu.Unlock()
 		cancel()
-		if err == nil {
-			return unlock
+		return ctx, func() {}
+	}
+	if a.activeSends.cancels == nil {
+		a.activeSends.cancels = make(map[string]activeThreadSend)
+	}
+	a.activeSends.nextID++
+	id := a.activeSends.nextID
+	prev, hadPrev := a.activeSends.cancels[threadID]
+	a.activeSends.cancels[threadID] = activeThreadSend{id: id, cancel: cancel}
+	a.activeSends.mu.Unlock()
+	if hadPrev {
+		prev.cancel()
+	}
+	return ctx, func() {
+		a.activeSends.mu.Lock()
+		if cur, ok := a.activeSends.cancels[threadID]; ok && cur.id == id {
+			delete(a.activeSends.cancels, threadID)
 		}
-		if sess, ok := a.sessionManager().get(threadID); ok {
-			abortBlockedSessionWrite(sess)
-		}
+		a.activeSends.mu.Unlock()
+		cancel()
 	}
 }
 
-func abortBlockedSessionWrite(sess session) {
+func (a *App) hasActiveSend(threadID string) bool {
+	a.activeSends.mu.Lock()
+	defer a.activeSends.mu.Unlock()
+	_, ok := a.activeSends.cancels[threadID]
+	return ok
+}
+
+// lockThreadForStop acquires the per-thread action lock for StopSession.
+// If a provider Send/Steer is actively in flight on threadID, it marks ONLY
+// threadID's session intentionally closing and cancels that thread's active
+// send context so a blocked stdin write (Claude, pooled Codex, or ACP) wakes
+// immediately and releases the lock without triggering an unexpected crash or
+// auto-reconnect on threadID. Unrelated lock holders (e.g. git/config/start)
+// are never disturbed: StopSession waits cleanly for the lock.
+func (a *App) lockThreadForStop(threadID string) func() {
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending == nil {
+		a.activeSends.stopPending = make(map[string]int)
+	}
+	a.activeSends.stopPending[threadID]++
+	active, hasActiveSend := a.activeSends.cancels[threadID]
+	a.activeSends.mu.Unlock()
+
+	if hasActiveSend {
+		if sess, ok := a.sessionManager().get(threadID); ok {
+			markSessionClosing(sess)
+		}
+		active.cancel()
+	}
+
+	unlock := a.threadLocks().Lock(threadID)
+
+	a.activeSends.mu.Lock()
+	if a.activeSends.stopPending[threadID] <= 1 {
+		delete(a.activeSends.stopPending, threadID)
+	} else {
+		a.activeSends.stopPending[threadID]--
+	}
+	a.activeSends.mu.Unlock()
+
+	return unlock
+}
+
+func markSessionClosing(sess session) {
 	if sess.Claude != nil {
-		sess.Claude.CloseStdin()
+		sess.Claude.MarkClosing()
 	}
 	if sess.Codex != nil {
-		sess.Codex.CloseStdin()
+		sess.Codex.MarkClosing()
+	}
+	if sess.ACP != nil {
+		sess.ACP.MarkClosing()
 	}
 }
 

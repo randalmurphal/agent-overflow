@@ -859,7 +859,7 @@ func TestDispatchFlushToProvider_RoutesByProviderType(t *testing.T) {
 
 func (a *App) dispatchFlushToProviderShouldErrorWith(t *testing.T, sess session, want string) {
 	t.Helper()
-	err := a.dispatchFlushToProvider(sess, "x", provider.SendOptions{})
+	err := a.dispatchFlushToProvider("thread-test", sess, "x", provider.SendOptions{})
 	if err == nil {
 		t.Fatalf("dispatchFlushToProvider with empty session: nil err, want %q", want)
 	}

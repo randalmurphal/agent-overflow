@@ -1016,7 +1016,7 @@ func (a *App) sendMessageLocked(
 	}
 
 	sendInteractionMode := provider.NormalizeInteractionMode(thread.Mode)
-	if err := sendToProvider(sess, threadID, providerContent, provider.SendOptions{
+	if err := a.sendToProvider(sess, threadID, providerContent, provider.SendOptions{
 		InteractionMode:         sendInteractionMode,
 		Attachments:             providerAttachments,
 		UserMessageUUID:         sendUUID,
@@ -1803,7 +1803,7 @@ func providerSendIdentity(sess session, rowID, rowMeta, sendUUID string) (client
 // per-turn option cannot reach one send entry point and miss another — the
 // flush dispatcher's dispatchFlushToProvider has the same shape for the same
 // reason.
-func sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
+func (a *App) sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {
 		log.Printf("send message: session for thread %s has no provider", threadID)
@@ -1814,7 +1814,9 @@ func sendToProvider(sess session, threadID string, content string, opts provider
 	// The matching provider events that follow will bump again — the
 	// reaper only cares about the latest stamp.
 	sess.Liveness.BumpActivity(time.Now())
-	return providerSess.Send(context.Background(), content, opts)
+	sendCtx, endSend := a.beginThreadSend(threadID)
+	defer endSend()
+	return providerSess.Send(sendCtx, content, opts)
 }
 
 func (a *App) sendWorkflowMessage(

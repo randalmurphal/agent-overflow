@@ -158,7 +158,7 @@ func (s *Session) SetInteractionMode(ctx context.Context, mode provider.Interact
 // per-success side effects (e.g. setPermissionMode caching the new
 // mode).
 func (s *Session) sendControlRequest(ctx context.Context, opName string, request map[string]any) (*controlResponseResult, error) {
-	requestID, ch, err := s.writeControlRequest(opName, request)
+	requestID, ch, err := s.writeControlRequest(ctx, opName, request)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func (s *Session) sendControlRequest(ctx context.Context, opName string, request
 // writes the request. The read loop delivers the matching control_response
 // on the returned channel, or closes it when the session closes; the caller
 // releases the id if it stops waiting first.
-func (s *Session) writeControlRequest(opName string, request map[string]any) (string, chan *controlResponseResult, error) {
+func (s *Session) writeControlRequest(ctx context.Context, opName string, request map[string]any) (string, chan *controlResponseResult, error) {
 	requestID := s.allocateControlRequestID()
 	ch := make(chan *controlResponseResult, 1)
 	pending := pendingControlRequest{ch: ch, isInterrupt: request["subtype"] == "interrupt"}
@@ -226,7 +226,7 @@ func (s *Session) writeControlRequest(opName string, request map[string]any) (st
 		s.releaseControlRequest(requestID)
 		return "", nil, fmt.Errorf("claude: marshal %s: %w", opName, err)
 	}
-	if err := s.proc.WriteLine(data); err != nil {
+	if err := s.proc.WriteLineCtx(ctx, data); err != nil {
 		s.releaseControlRequest(requestID)
 		return "", nil, fmt.Errorf("claude: write %s: %w", opName, err)
 	}

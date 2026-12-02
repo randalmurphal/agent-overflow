@@ -1453,12 +1453,14 @@ func (a *App) codexResendAfterInterrupt(
 	a.triage.MarkPendingSendAnchoredAtInterrupt(threadID, persisted[0].UserItemID)
 	sess.Liveness.BumpActivity(time.Now())
 
+	sendCtx, endSend := a.beginThreadSend(threadID)
 	var sendErr error
 	if sess.Codex != nil {
-		sendErr = sess.Codex.Send(context.Background(), merged, sendOpts)
+		sendErr = sess.Codex.Send(sendCtx, merged, sendOpts)
 	} else if sess.ACP != nil {
-		sendErr = sess.ACP.Send(context.Background(), merged, sendOpts)
+		sendErr = sess.ACP.Send(sendCtx, merged, sendOpts)
 	}
+	endSend()
 	if sendErr != nil {
 		if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
 			// The turn/start was written; the turn — and its echo — may

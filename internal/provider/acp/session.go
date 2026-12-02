@@ -733,13 +733,13 @@ func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.
 	return s.dispatchPrompt(ctx, blocks, hasOutputSchema, strings.TrimSpace(opts.UserMessageUUID), content, true)
 }
 
-func (s *Session) startPromptRequest(sessionID string, blocks []ContentBlock, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
+func (s *Session) startPromptRequest(ctx context.Context, sessionID string, blocks []ContentBlock, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
 	if sessionID == "" {
 		return nil, errors.New("acp: session not initialized")
 	}
 
 	// No timeout on session/prompt: turns can run for minutes or hours.
-	wait, err := s.conn.startRequestWithOnResponse("session/prompt", SessionPromptParams{
+	wait, err := s.conn.startRequestWithOnResponse(ctx, "session/prompt", SessionPromptParams{
 		SessionID: sessionID,
 		Prompt:    blocks,
 	}, 0, onResponse)
@@ -1178,7 +1178,7 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	s.mu.Unlock()
 
 	settleWire := s.makeWirePromptSettler(confirm)
-	wait, err := s.startPromptRequest(sessionID, blocks, settleWire)
+	wait, err := s.startPromptRequest(ctx, sessionID, blocks, settleWire)
 	if err != nil {
 		settleWire(nil)
 		s.mu.Lock()
@@ -1884,7 +1884,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		}
 		s.mu.Unlock()
 		followUpSettle = s.makeWirePromptSettler(placeholder)
-		followUpWait, err = s.startPromptRequest(sessionID, []ContentBlock{{Type: "text", Text: replyText}}, followUpSettle)
+		followUpWait, err = s.startPromptRequest(s.sessionCtx, sessionID, []ContentBlock{{Type: "text", Text: replyText}}, followUpSettle)
 		if err != nil {
 			followUpSettle(nil)
 			s.mu.Lock()
@@ -2037,6 +2037,15 @@ func (s *Session) Close() error {
 	s.finishReadDone()
 	s.releasePoolRef()
 	return err
+}
+
+// MarkClosing records that an intentional teardown of this session has begun
+// so a concurrent connection disconnect treats this session as intentionally
+// stopped while sibling sessions still observe an unexpected connection loss.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
+	}
 }
 
 func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {

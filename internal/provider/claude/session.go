@@ -359,12 +359,12 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 	return []provider.OwnedProcess{{PID: pid, PGID: pid}}
 }
 
-// CloseStdin closes the subprocess stdin pipe without tearing down the session,
-// unblocking any WriteLine wedged on a full pipe so StopSession can acquire the
-// thread action lock before running full teardown. Idempotent.
-func (s *Session) CloseStdin() {
-	if s != nil && s.proc != nil {
-		s.proc.CloseStdin()
+// MarkClosing records that an intentional teardown of this session has begun
+// so any disconnect observed before Close acquires the thread lock does not
+// surface as an unexpected crash or trigger auto-reconnect. Idempotent.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
 	}
 }
 

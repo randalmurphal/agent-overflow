@@ -1085,12 +1085,13 @@ func (s *Session) releasePoolRef() {
 	}
 }
 
-// CloseStdin closes the underlying app-server stdin pipe when this session
-// exclusively owns its connection, unblocking any WriteLine wedged on a full
-// pipe without disrupting a pooled multi-thread connection.
-func (s *Session) CloseStdin() {
-	if s != nil && s.ownsConn && s.conn != nil {
-		s.conn.CloseStdin()
+// MarkClosing records that an intentional teardown of this session has begun
+// so a concurrent connection disconnect (e.g. from aborting a wedged pooled
+// pipe) treats this session as intentionally stopped while sibling sessions
+// still observe an unexpected connection loss. Idempotent.
+func (s *Session) MarkClosing() {
+	if s != nil {
+		s.closing.Store(true)
 	}
 }
 

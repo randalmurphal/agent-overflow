@@ -74,7 +74,7 @@ func TestDispatchLineResponse(t *testing.T) {
 	fx := newConnFixture(t)
 	s := fx.session(testThread, "codex-thread-1", nil)
 
-	wait, err := s.startRequest("test/method", nil)
+	wait, err := s.startRequest(context.Background(), "test/method", nil)
 	if err != nil {
 		t.Fatalf("startRequest: %v", err)
 	}

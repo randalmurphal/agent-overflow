@@ -225,17 +225,6 @@ func (c *Conn) AppServerVersion() string {
 	return ""
 }
 
-// CloseStdin closes the app-server stdin pipe without tearing down the
-// connection, unblocking a WriteLine wedged on a full pipe. Idempotent.
-func (c *Conn) CloseStdin() {
-	if c == nil || c.proc == nil {
-		return
-	}
-	if closer, ok := c.proc.(interface{ CloseStdin() }); ok {
-		closer.CloseStdin()
-	}
-}
-
 // Close ends the underlying app-server process and waits for readLoop and all
 // session teardown notifications to finish. Idempotent.
 func (c *Conn) Close() error {
@@ -553,18 +542,52 @@ func (c *Conn) requestTimeout() time.Duration {
 }
 
 func (c *Conn) sendRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	wait, err := c.startRequest(method, params)
+	wait, err := c.startRequest(ctx, method, params)
 	if err != nil {
 		return nil, err
 	}
 	return wait(ctx)
 }
 
-func (c *Conn) startRequest(method string, params any) (func(context.Context) (json.RawMessage, error), error) {
-	return c.startRequestWithTimeout(method, params, 0)
+func (c *Conn) startRequest(ctx context.Context, method string, params any) (func(context.Context) (json.RawMessage, error), error) {
+	return c.startRequestWithTimeout(ctx, method, params, 0)
 }
 
-func (c *Conn) startRequestWithTimeout(method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
+func (c *Conn) writeLine(ctx context.Context, data []byte) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var err error
+	if w, ok := c.proc.(interface {
+		WriteLineCtx(context.Context, []byte) error
+	}); ok {
+		err = w.WriteLineCtx(ctx, data)
+	} else {
+		err = c.proc.WriteLine(data)
+	}
+	if errors.Is(err, provider.ErrStdinWriteAborted) {
+		c.abortWedgedProcess()
+	}
+	return err
+}
+
+// abortWedgedProcess kills a subprocess whose stdin pipe wedged and had its
+// write aborted (tainting line framing). Deliberately does NOT set c.closing so
+// readLoop reports an unexpected disconnect to sibling sessions sharing this
+// pooled Conn instead of leaving them hung on a dead process.
+func (c *Conn) abortWedgedProcess() {
+	if c == nil || c.proc == nil {
+		return
+	}
+	if k, ok := c.proc.(interface{ Kill() error }); ok {
+		go func() { _ = k.Kill() }()
+	}
+}
+
+func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if timeout <= 0 {
 		timeout = c.requestTimeout()
 	}
@@ -602,7 +625,16 @@ func (c *Conn) startRequestWithTimeout(method string, params any, timeout time.D
 		abandon()
 		return nil, fmt.Errorf("codex: marshal request: %w", err)
 	}
-	if err := c.proc.WriteLine(data); err != nil {
+	writeCtx := ctx
+	var cancelWrite context.CancelFunc
+	if timeout > 0 {
+		writeCtx, cancelWrite = context.WithTimeout(ctx, timeout)
+	}
+	err = c.writeLine(writeCtx, data)
+	if cancelWrite != nil {
+		cancelWrite()
+	}
+	if err != nil {
 		abandon()
 		return nil, err
 	}

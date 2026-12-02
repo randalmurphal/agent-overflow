@@ -248,7 +248,7 @@ func (s *Session) PushThreadSettings(ctx context.Context, push ThreadSettingsPus
 	s.mu.Unlock()
 
 	s.noteServiceTierAttempt(&tierWrite)
-	wait, err := s.startRequest(threadSettingsUpdateMethod, params)
+	wait, err := s.startRequest(ctx, threadSettingsUpdateMethod, params)
 	unlock()
 	if err == nil {
 		_, err = wait(ctx)

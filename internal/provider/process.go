@@ -46,10 +46,17 @@ var stopLeftovers = procutil.StopConfiguredGroup
 // ReadLine before the error is surfaced so no orphan process remains.
 var ErrLineTooLong = errors.New("provider: stdout line exceeded maximum size")
 
+// ErrStdinWriteAborted is returned by WriteLineCtx when ctx cancellation
+// aborted a blocked stdin pipe write (via SetWriteDeadline). Because the
+// kernel write may have delivered partial bytes before returning, the stdin
+// framing is untrusted and subsequent writes on this Process fail immediately
+// with ErrStdinWriteAborted until the subprocess is torn down.
+var ErrStdinWriteAborted = errors.New("provider: stdin write aborted by context cancellation")
+
 // Process manages a subprocess with stdin/stdout pipes.
 type Process struct {
 	cmd        *exec.Cmd
-	stdin      io.WriteCloser
+	stdinFile  *os.File
 	stdout     *bufio.Reader
 	stdoutFile *os.File
 	done       chan struct{}
@@ -57,7 +64,8 @@ type Process struct {
 	// groupErr is set before done closes when processes the leader left in
 	// its group could not be ended; the group then stays watched.
 	groupErr         error
-	mu               sync.Mutex
+	writeSem         chan struct{}
+	stdinTainted     atomic.Bool
 	eventLogger      *logging.Logger
 	eventLogRedactor EventLogRedactor
 	threadID         string
@@ -69,8 +77,7 @@ type Process struct {
 	// concurrent ReadLine failures (should never happen but defense in
 	// depth) do not double-signal the process group.
 	killOnce sync.Once
-	// stdinCloseOnce makes CloseStdin idempotent so StopSession can unblock a
-	// stuck WriteLine concurrently with Process.Close without double-closing.
+	// stdinCloseOnce makes CloseStdin idempotent across Close and Kill.
 	stdinCloseOnce sync.Once
 	// stdoutCloseOnce closes the parent-side read pipe after ReadLine has
 	// drained it, or when Close/Kill force-closes it after <-p.done to unblock
@@ -158,13 +165,18 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 
 	cmd.Env = BuildEnvironment(cfg.Env)
 
-	stdin, err := cmd.StdinPipe()
+	// Manual os.Pipe for stdin so the parent holds a pollable *os.File that
+	// supports SetWriteDeadline (for context-cancellable WriteLineCtx).
+	stdinRead, stdinWrite, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("provider: stdin pipe: %w", err)
 	}
+	cmd.Stdin = stdinRead
 
 	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
 		return nil, fmt.Errorf("provider: stdout pipe: %w", err)
 	}
 	cmd.Stdout = stdoutWrite
@@ -184,6 +196,8 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	// drain goroutine below consumes the read end independently.
 	stderrRead, stderrWrite, err := os.Pipe()
 	if err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
 		stdoutRead.Close()
 		stdoutWrite.Close()
 		return nil, fmt.Errorf("provider: stderr pipe: %w", err)
@@ -193,6 +207,8 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	stderrDrained := make(chan struct{})
 
 	if err := cmd.Start(); err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
 		stdoutRead.Close()
 		stdoutWrite.Close()
 		stderrRead.Close()
@@ -200,9 +216,13 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		return nil, fmt.Errorf("provider: start %s: %w", cfg.Binary, err)
 	}
 	reaper.Watch(cmd.Process.Pid)
+	// The child inherited stdinRead; closing the parent copy ensures closing
+	// stdinWrite delivers EOF to the child.
+	_ = stdinRead.Close()
 	// The child inherited stdoutWrite. The parent must close its copy so the
 	// reader observes EOF after the child exits and its final bytes drain.
 	if err := stdoutWrite.Close(); err != nil {
+		stdinWrite.Close()
 		stdoutRead.Close()
 		stderrRead.Close()
 		stderrWrite.Close()
@@ -234,8 +254,9 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 
 	p := &Process{
 		cmd:              cmd,
-		stdin:            stdin,
+		stdinFile:        stdinWrite,
 		stdoutFile:       stdoutRead,
+		writeSem:         make(chan struct{}, 1),
 		stderrTail:       stderrTail,
 		stderrDrained:    stderrDrained,
 		done:             make(chan struct{}),
@@ -283,17 +304,77 @@ func (p *Process) settleGroup(reaper procutil.Reaper) error {
 
 // WriteLine writes a line to stdin (appends newline).
 func (p *Process) WriteLine(data []byte) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return p.WriteLineCtx(context.Background(), data)
+}
+
+// WriteLineCtx writes a newline-terminated line to stdin while honoring ctx
+// cancellation for both write-lock acquisition and the pipe write itself (via
+// SetWriteDeadline). If ctx cancels a blocked write, the stdin stream framing
+// may be partial; stdinTainted is latched and ErrStdinWriteAborted is returned.
+func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-p.done:
+		return fmt.Errorf("provider: process already exited")
+	default:
+	}
+	if p.stdinTainted.Load() {
+		return ErrStdinWriteAborted
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	select {
+	case p.writeSem <- struct{}{}:
+	case <-p.done:
+		return fmt.Errorf("provider: process already exited")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-p.writeSem }()
 
 	select {
 	case <-p.done:
 		return fmt.Errorf("provider: process already exited")
 	default:
 	}
+	if p.stdinTainted.Load() {
+		return ErrStdinWriteAborted
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
-	_, err := p.stdin.Write(slices.Concat(data, []byte{'\n'}))
+	payload := slices.Concat(data, []byte{'\n'})
+	var stopAfter func() bool
+	var afterDone chan struct{}
+	if ctx.Done() != nil {
+		afterDone = make(chan struct{})
+		stopAfter = context.AfterFunc(ctx, func() {
+			defer close(afterDone)
+			if p.stdinFile != nil {
+				_ = p.stdinFile.SetWriteDeadline(time.Now())
+			}
+		})
+	}
+	n, err := p.stdinFile.Write(payload)
+	if stopAfter != nil {
+		if !stopAfter() {
+			<-afterDone
+		}
+		_ = p.stdinFile.SetWriteDeadline(time.Time{})
+	}
 	if err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) || (n > 0 && ctx.Err() != nil) {
+			p.stdinTainted.Store(true)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("provider: write to stdin (%d/%d bytes): %w: %w", n, len(payload), ErrStdinWriteAborted, ctxErr)
+			}
+			return fmt.Errorf("provider: write to stdin (%d/%d bytes): %w", n, len(payload), ErrStdinWriteAborted)
+		}
 		return fmt.Errorf("provider: write to stdin: %w", err)
 	}
 	p.logEvent("out", data)
@@ -418,12 +499,12 @@ func (p *Process) releaseStdoutAfterExit() {
 	p.stdoutDeadlineMu.Unlock()
 }
 
-// CloseStdin closes the child's stdin pipe without taking p.mu so an in-flight
-// WriteLine blocked on a full pipe unblocks immediately. Idempotent.
+// CloseStdin closes the child's stdin pipe without taking writeSem so an
+// in-flight WriteLine blocked on a full pipe unblocks immediately. Idempotent.
 func (p *Process) CloseStdin() {
 	p.stdinCloseOnce.Do(func() {
-		if p.stdin != nil {
-			_ = p.stdin.Close()
+		if p.stdinFile != nil {
+			_ = p.stdinFile.Close()
 		}
 	})
 }
@@ -586,6 +667,7 @@ func (p *Process) Close() error {
 // Kill immediately kills the process group. It returns the leader's exit
 // error joined with a failure to end what the leader left in its group.
 func (p *Process) Kill() error {
+	p.CloseStdin()
 	p.signalGroup(syscall.SIGKILL)
 	<-p.done
 	p.releaseStdoutAfterExit()

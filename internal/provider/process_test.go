@@ -1343,3 +1343,49 @@ func waitForScriptReady(t *testing.T, p *Process) {
 		t.Fatal("trap script never reported ready")
 	}
 }
+
+func TestWriteLineCtxUnblocksOnCancelAndTaintsStdin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// Child never reads stdin; a 512 KiB write fills the kernel pipe buffer and blocks.
+	p, err := Spawn(ctx, testLifetime, SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "printf 'ready\\n'; sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	defer func() { _ = p.Kill() }()
+
+	waitForScriptReady(t, p)
+
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	writeErrCh := make(chan error, 1)
+	go func() {
+		writeErrCh <- p.WriteLineCtx(writeCtx, bytes.Repeat([]byte("a"), 512*1024))
+	}()
+
+	// Verify WriteLineCtx is actually blocked on the full pipe before cancelling.
+	select {
+	case err := <-writeErrCh:
+		t.Fatalf("WriteLineCtx returned before cancel: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	cancelWrite()
+	select {
+	case err := <-writeErrCh:
+		if !errors.Is(err, ErrStdinWriteAborted) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("WriteLineCtx error = %v, want ErrStdinWriteAborted + context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteLineCtx did not unblock after context cancellation")
+	}
+
+	// Subsequent writes must immediately fail with ErrStdinWriteAborted instead
+	// of corrupting the partial frame or re-blocking on the wedged pipe.
+	if err := p.WriteLine([]byte("after-abort")); !errors.Is(err, ErrStdinWriteAborted) {
+		t.Fatalf("subsequent WriteLine = %v, want ErrStdinWriteAborted", err)
+	}
+}

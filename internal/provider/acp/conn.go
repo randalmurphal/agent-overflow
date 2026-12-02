@@ -467,7 +467,7 @@ func (c *Conn) NewRawSession(ctx context.Context, params SessionNewParams) (Sess
 	if params.MCPServers == nil {
 		params.MCPServers = []MCPServerConfig{}
 	}
-	wait, err := c.startRequestWithSessionOpen("session/new", params, c.requestTimeout, nil, true)
+	wait, err := c.startRequestWithSessionOpen(ctx, "session/new", params, c.requestTimeout, nil, true)
 	if err != nil {
 		return SessionOpenResult{}, err
 	}
@@ -549,7 +549,7 @@ func (c *Conn) CaptureSessionUpdates(sessionID string, maxUpdates int) func() []
 }
 
 func (c *Conn) sendRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	wait, err := c.startRequestWithTimeout(method, params, c.requestTimeout)
+	wait, err := c.startRequestWithTimeout(ctx, method, params, c.requestTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +561,7 @@ func (c *Conn) sendRequest(ctx context.Context, method string, params any) (json
 // preventing immediate post-open notifications (such as
 // available_commands_update) from being dropped before open() returns.
 func (c *Conn) sendSessionNewRequest(ctx context.Context, params SessionNewParams, sess *Session) (json.RawMessage, error) {
-	wait, err := c.startRequestWithSessionOpen("session/new", params, c.requestTimeout, sess, true)
+	wait, err := c.startRequestWithSessionOpen(ctx, "session/new", params, c.requestTimeout, sess, true)
 	if err != nil {
 		return nil, err
 	}
@@ -571,19 +571,22 @@ func (c *Conn) sendSessionNewRequest(ctx context.Context, params SessionNewParam
 // startRequestWithTimeout writes a JSON-RPC request and returns a wait function.
 // A timeout <= 0 waits indefinitely until ctx cancels, the response arrives, or
 // the connection closes (used for long-running session/prompt RPCs).
-func (c *Conn) startRequestWithTimeout(method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
-	return c.startRequestWithHooks(method, params, timeout, nil, false, nil)
+func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
+	return c.startRequestWithHooks(ctx, method, params, timeout, nil, false, nil)
 }
 
-func (c *Conn) startRequestWithOnResponse(method string, params any, timeout time.Duration, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
-	return c.startRequestWithHooks(method, params, timeout, nil, false, onResponse)
+func (c *Conn) startRequestWithOnResponse(ctx context.Context, method string, params any, timeout time.Duration, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
+	return c.startRequestWithHooks(ctx, method, params, timeout, nil, false, onResponse)
 }
 
-func (c *Conn) startRequestWithSessionOpen(method string, params any, timeout time.Duration, openSess *Session, trackOrphanClose bool) (func(context.Context) (json.RawMessage, error), error) {
-	return c.startRequestWithHooks(method, params, timeout, openSess, trackOrphanClose, nil)
+func (c *Conn) startRequestWithSessionOpen(ctx context.Context, method string, params any, timeout time.Duration, openSess *Session, trackOrphanClose bool) (func(context.Context) (json.RawMessage, error), error) {
+	return c.startRequestWithHooks(ctx, method, params, timeout, openSess, trackOrphanClose, nil)
 }
 
-func (c *Conn) startRequestWithHooks(method string, params any, timeout time.Duration, openSess *Session, trackOrphanClose bool, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
+func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params any, timeout time.Duration, openSess *Session, trackOrphanClose bool, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	id := c.nextID.Add(1)
 	ch := make(chan json.RawMessage, 1)
 
@@ -663,7 +666,21 @@ func (c *Conn) startRequestWithHooks(method string, params any, timeout time.Dur
 		abandon()
 		return nil, fmt.Errorf("acp: marshal %s: %w", method, err)
 	}
-	if err := c.proc.WriteLine(data); err != nil {
+	writeCtx := ctx
+	var cancelWrite context.CancelFunc
+	if timeout > 0 {
+		writeCtx, cancelWrite = context.WithTimeout(ctx, timeout)
+	}
+	err = c.proc.WriteLineCtx(writeCtx, data)
+	if cancelWrite != nil {
+		cancelWrite()
+	}
+	if err != nil {
+		if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
+			// Kill the wedged subprocess without setting c.closing so readLoop
+			// notifies any sibling sessions sharing this pooled Conn.
+			go func() { _ = c.proc.Kill() }()
+		}
 		abandon()
 		return nil, fmt.Errorf("acp: write %s: %w", method, err)
 	}

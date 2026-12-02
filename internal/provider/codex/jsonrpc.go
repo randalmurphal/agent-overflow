@@ -13,7 +13,7 @@ import (
 // waits for its response; the connection owns correlation, the timeout and
 // dropping a response that arrives after the wait ended.
 func (s *Session) sendRequest(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	wait, err := s.startRequest(method, params)
+	wait, err := s.startRequest(ctx, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -22,8 +22,8 @@ func (s *Session) sendRequest(ctx context.Context, method string, params any) (j
 
 // startRequest separates ordered pipe writes from response waits. The caller
 // must invoke the returned function exactly once to settle the pending request.
-func (s *Session) startRequest(method string, params any) (func(context.Context) (json.RawMessage, error), error) {
-	return s.conn.startRequestWithTimeout(method, params, s.requestTimeoutOverride)
+func (s *Session) startRequest(ctx context.Context, method string, params any) (func(context.Context) (json.RawMessage, error), error) {
+	return s.conn.startRequestWithTimeout(ctx, method, params, s.requestTimeoutOverride)
 }
 
 // RPCError is a JSON-RPC error response from the Codex app-server, kept

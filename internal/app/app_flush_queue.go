@@ -1555,7 +1555,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	// Requests the message carries name this session before it can report
 	// anything about them (receiptGate).
 	a.noteRequestsWriting(threadID, sess.Token, usermessage.MemberSendIDs(joinedMeta))
-	dispatchErr := a.dispatchFlushToProvider(sess, joined.providerContent, sendOpts)
+	dispatchErr := a.dispatchFlushToProvider(threadID, sess, joined.providerContent, sendOpts)
 	if dispatchErr != nil {
 		if codex.IsAmbiguousSteerTimeout(dispatchErr) {
 			log.Printf("flush dispatch: thread=%s items=[%s]: codex steer timed out after write; leaving pending confirmation for provider echo", threadID, flushGroupIDs(group))
@@ -1623,12 +1623,14 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.triage.RegisterPendingFlushTurnStartWithExpectation(
 				threadID, leadQueueItemID, userItem, leadEnqueuedAt, refreshExpect)
 			sess.Liveness.BumpActivity(time.Now())
+			sendCtx, endSend := a.beginThreadSend(threadID)
 			var sendErr error
 			if sess.Codex != nil {
-				sendErr = sess.Codex.Send(context.Background(), joined.providerContent, sendOpts)
+				sendErr = sess.Codex.Send(sendCtx, joined.providerContent, sendOpts)
 			} else if sess.ACP != nil {
-				sendErr = sess.ACP.Send(context.Background(), joined.providerContent, sendOpts)
+				sendErr = sess.ACP.Send(sendCtx, joined.providerContent, sendOpts)
 			}
+			endSend()
 			if sendErr != nil {
 				if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
 					// Same ambiguity as the steer timeout above: the
@@ -1732,22 +1734,24 @@ func (a *App) cleanupStaleFlushRows(threadID string, userItemIDs []string) error
 //     package surfaces wire errors as `fmt.Errorf("codex: %s: %s
 //     (code %d)", ...)` rather than a typed wrapper. Upstream's
 //     error string is stable per codex-rs/core/src/session/mod.rs.
-func (a *App) dispatchFlushToProvider(sess session, content string, opts provider.SendOptions) error {
+func (a *App) dispatchFlushToProvider(threadID string, sess session, content string, opts provider.SendOptions) error {
 	// Every branch below writes to provider stdin, so stamp activity
 	// once up front. Matches the pre-Send bump in sendToProvider so the
 	// idle reaper can't reap a session in the middle of a flush dispatch.
 	sess.Liveness.BumpActivity(time.Now())
+	sendCtx, endSend := a.beginThreadSend(threadID)
+	defer endSend()
 	if sess.Codex != nil {
-		return sess.Codex.Steer(context.Background(), content, opts)
+		return sess.Codex.Steer(sendCtx, content, opts)
 	}
 	if sess.ACP != nil {
-		return sess.ACP.Steer(context.Background(), content, opts)
+		return sess.ACP.Steer(sendCtx, content, opts)
 	}
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {
 		return fmt.Errorf("session has no provider")
 	}
-	return providerSess.Send(context.Background(), content, opts)
+	return providerSess.Send(sendCtx, content, opts)
 }
 
 // persistFlushDispatchError persists a system `error` row sibling to

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -329,8 +331,16 @@ exec sleep 60
 	case <-time.After(5 * time.Second):
 		t.Fatal("SendMessageWithOptions never reached placement stage")
 	}
-	// Give sendMessageLocked a moment to enter the blocking stdin write.
-	time.Sleep(100 * time.Millisecond)
+	// Wait until sendToProvider has registered the active send (after SQLite
+	// persistence finishes) and entered the blocking stdin write.
+	sendDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(sendDeadline) && !app.hasActiveSend(thread.ID) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.hasActiveSend(thread.ID) {
+		t.Fatal("SendMessageWithOptions never entered active provider send")
+	}
+	time.Sleep(80 * time.Millisecond)
 
 	stopDone := make(chan error, 1)
 	go func() {
@@ -357,6 +367,277 @@ exec sleep 60
 
 	if _, active := app.sessionManager().get(thread.ID); active {
 		t.Fatal("session still registered after StopSession completed")
+	}
+}
+
+// TestStopSessionWithUnrelatedLockContentionDoesNotCrashOrReconnect proves that
+// when the thread action lock is held by unrelated work (not an active Send) for
+// longer than a short poll interval, StopSession waits cleanly for the lock
+// without closing stdin or disturbing the live resumable Claude session — so
+// Stop closes it intentionally with zero crash events and zero auto-reconnect.
+func TestStopSessionWithUnrelatedLockContentionDoesNotCrashOrReconnect(t *testing.T) {
+	t.Parallel()
+	app, bus := setupE2EApp(t)
+	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
+	if err != nil {
+		t.Fatalf("createTestThread: %v", err)
+	}
+
+	// Mock Claude CLI that emits init (publishing a resume SessionRef) and then
+	// stays alive reading stdin until EOF, exiting cleanly on EOF. If StopSession
+	// prematurely closed stdin while closing==false, Claude would exit early,
+	// readLoop would emit error+disconnected, and auto-reconnect would respawn it.
+	spawnCountFile := filepath.Join(t.TempDir(), "spawns.log")
+	script := `#!/bin/sh
+echo spawn >> "` + spawnCountFile + `"
+printf '{"type":"system","subtype":"init","session_id":"resumable-claude-session"}\n'
+cat >/dev/null
+exit 0
+`
+	binary := filepath.Join(t.TempDir(), "claude")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatalf("Update claudeBinaryPath: %v", err)
+	}
+
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatalf("startSessionTakingLock: %v", err)
+	}
+
+	// Wait until init persisted SessionRef so auto-reconnect WOULD fire on any
+	// unexpected session death.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		stored, getErr := app.store.GetThread(thread.ID)
+		if getErr == nil && stored.SessionRef == "resumable-claude-session" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stored, err := app.store.GetThread(thread.ID)
+	if err != nil || stored.SessionRef != "resumable-claude-session" {
+		t.Fatalf("stored SessionRef = %q (err=%v), want resumable-claude-session", stored.SessionRef, err)
+	}
+
+	// Hold the thread action lock with NO active Send for 180ms while StopSession waits.
+	unlock := app.threadLocks().Lock(thread.ID)
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- app.StopSession(thread.ID)
+	}()
+
+	time.Sleep(180 * time.Millisecond)
+	select {
+	case err := <-stopDone:
+		unlock()
+		t.Fatalf("StopSession returned while unrelated lock was held: %v", err)
+	default:
+	}
+
+	// Session must still be registered and alive while the unrelated lock is held.
+	if _, active := app.sessionManager().get(thread.ID); !active {
+		unlock()
+		t.Fatal("session died during unrelated lock contention before StopSession acquired the lock")
+	}
+
+	unlock()
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatalf("StopSession error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("StopSession did not finish after unrelated lock released")
+	}
+
+	// Give any spurious async auto-reconnect goroutine a chance to run if it had been triggered.
+	time.Sleep(150 * time.Millisecond)
+
+	if _, active := app.sessionManager().get(thread.ID); active {
+		t.Fatal("spurious auto-reconnect respawned session after StopSession")
+	}
+	rawSpawns, err := os.ReadFile(spawnCountFile)
+	if err != nil {
+		t.Fatalf("read spawn count file: %v", err)
+	}
+	if spawns := len(strings.Fields(string(rawSpawns))); spawns != 1 {
+		t.Fatalf("claude binary spawn count = %d, want 1 (no auto-reconnect)", spawns)
+	}
+	for _, ev := range bus.allEvents() {
+		if ev.Name != "provider:session_status" {
+			continue
+		}
+		payload, _ := json.Marshal(ev.Data)
+		if strings.Contains(string(payload), `"error"`) {
+			t.Fatalf("unexpected error session_status event on clean StopSession: %s", payload)
+		}
+	}
+}
+
+// TestStopSessionUnblocksHungPooledCodexStdinSend proves that when two Codex
+// threads share a pooled Conn (ownsConn=false) and the app-server stops reading
+// stdin:
+//  1. Thread A's blocked SendMessageWithOptions (holding threadLocks) unblocks
+//     promptly when StopSession(A) cancels A's active send context.
+//  2. Thread A stops cleanly without spawning an auto-reconnect.
+//  3. The wedged pooled process is killed without marking the Conn intentionally
+//     closing, so sibling Thread B observes the disconnect and cleans up cleanly
+//     instead of hanging on a dead pooled process.
+func TestStopSessionUnblocksHungPooledCodexStdinSend(t *testing.T) {
+	t.Parallel()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+
+	app, bus := setupE2EApp(t)
+	ws := t.TempDir()
+	threadA, err := createTestThread(t, app, string(provider.Codex), ws, "gpt-5.4", "chat")
+	if err != nil {
+		t.Fatalf("createTestThread A: %v", err)
+	}
+	threadB, err := createTestThread(t, app, string(provider.Codex), ws, "gpt-5.4", "chat")
+	if err != nil {
+		t.Fatalf("createTestThread B: %v", err)
+	}
+
+	// Mock Codex app-server: answers initialize and two thread/start RPCs, then
+	// stops reading stdin forever so the next turn/start with a large payload
+	// fills the pipe buffer and blocks inside WriteLineCtx.
+	script := "#!" + python + ` -u
+import json, sys, time
+
+started = 0
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method", "")
+    req_id = msg.get("id")
+    if method == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{"userAgent":"codex/0.150.0"}}) + "\n")
+        sys.stdout.flush()
+    elif method == "thread/start":
+        started += 1
+        tid = f"codex-pooled-{started}"
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{"thread":{"id":tid}}}) + "\n")
+        sys.stdout.flush()
+        if started >= 2:
+            # Both pooled sessions are open; stop reading stdin forever.
+            break
+    elif req_id is not None:
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req_id,"result":{}}) + "\n")
+        sys.stdout.flush()
+
+time.sleep(60)
+`
+	binary := filepath.Join(t.TempDir(), "codex")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
+		t.Fatalf("Update codexBinaryPath: %v", err)
+	}
+
+	if err := app.startSessionTakingLock(context.Background(), threadA.ID); err != nil {
+		t.Fatalf("startSessionTakingLock A: %v", err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), threadB.ID); err != nil {
+		t.Fatalf("startSessionTakingLock B: %v", err)
+	}
+
+	sessA, okA := app.sessionManager().get(threadA.ID)
+	sessB, okB := app.sessionManager().get(threadB.ID)
+	if !okA || !okB || sessA.Codex == nil || sessB.Codex == nil {
+		t.Fatalf("expected both pooled Codex sessions registered: okA=%v okB=%v", okA, okB)
+	}
+	if sessA.Codex.PID() != sessB.Codex.PID() {
+		t.Fatalf("expected pooled Codex sessions to share one process: pidA=%d pidB=%d", sessA.Codex.PID(), sessB.Codex.PID())
+	}
+
+	placed := make(chan struct{}, 1)
+	app.sendStageFn = func(id, stage string) {
+		if id == threadA.ID && stage == "placed" {
+			select {
+			case placed <- struct{}{}:
+			default:
+			}
+		}
+	}
+
+	// 512 KiB exceeds both macOS and Linux kernel pipe buffers so Codex's
+	// WriteLineCtx blocks on stdin while sendMessageLocked holds threadA's lock.
+	largePayload := strings.Repeat("y", 512*1024)
+	sendDone := make(chan error, 1)
+	go func() {
+		_, sendErr := app.SendMessageWithOptions(context.Background(), threadA.ID, largePayload, pageSendOptions(uuid.NewString()))
+		sendDone <- sendErr
+	}()
+
+	select {
+	case <-placed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SendMessageWithOptions on pooled Codex never reached placement stage")
+	}
+	// Wait until sendToProvider has registered the active send (after SQLite
+	// persistence finishes) and entered the blocking stdin write.
+	sendDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(sendDeadline) && !app.hasActiveSend(threadA.ID) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.hasActiveSend(threadA.ID) {
+		t.Fatal("SendMessageWithOptions on pooled Codex never entered active provider send")
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- app.StopSession(threadA.ID)
+	}()
+
+	select {
+	case err := <-sendDone:
+		if err == nil {
+			t.Fatal("SendMessageWithOptions succeeded against wedged pooled Codex stdin")
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("SendMessageWithOptions remained deadlocked on wedged pooled Codex stdin")
+	}
+
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatalf("StopSession(A) error = %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("StopSession(A) deadlocked behind blocked pooled Codex Send")
+	}
+
+	if _, active := app.sessionManager().get(threadA.ID); active {
+		t.Fatal("thread A session still registered after StopSession")
+	}
+
+	// Sibling thread B must observe the wedged pooled process death and unregister cleanly.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, active := app.sessionManager().get(threadB.ID); !active {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, active := app.sessionManager().get(threadB.ID); active {
+		t.Fatal("sibling thread B remained stuck registered after pooled Codex process wedged and was aborted")
+	}
+
+	// Thread A was intentionally stopped (no unexpected error status for A).
+	for _, ev := range bus.allEvents() {
+		if ev.Name != "provider:session_status" {
+			continue
+		}
+		payload, _ := json.Marshal(ev.Data)
+		s := string(payload)
+		if strings.Contains(s, threadA.ID) && strings.Contains(s, `"error"`) {
+			t.Fatalf("stopped thread A emitted unexpected error status: %s", s)
+		}
 	}
 }
 

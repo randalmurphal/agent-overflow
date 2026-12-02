@@ -612,6 +612,10 @@ type App struct {
 	// flushDispatch is the queued-message flush concern
 	// (`app_flush_queue*.go`), including both of its mutexes.
 	flushDispatch appFlushDispatchState
+	// activeSends tracks per-thread in-flight provider Send/Steer cancellations
+	// so StopSession can abort a blocked pipe write without disturbing unrelated
+	// thread-lock holders.
+	activeSends appActiveSendState
 	// sendsPending publishes provider:sends_pending
 	// (`app_sends_pending.go`).
 	sendsPending appSendsPendingState

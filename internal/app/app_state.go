@@ -93,6 +93,22 @@ type appFlushDispatchState struct {
 	handoffMu sync.Mutex
 }
 
+// appActiveSendState tracks active provider Send/Steer calls by thread so
+// StopSession can cancel ONLY an actively blocked send (and mark that
+// thread's session intentionally closing before cancelling) without touching
+// unrelated holders of the per-thread action lock.
+type appActiveSendState struct {
+	mu          sync.Mutex
+	nextID      uint64
+	cancels     map[string]activeThreadSend
+	stopPending map[string]int
+}
+
+type activeThreadSend struct {
+	id     uint64
+	cancel context.CancelFunc
+}
+
 // appPRUpdateState is the PR-scope review-pane polling concern
 // (`app_forge_review.go`).
 type appPRUpdateState struct {

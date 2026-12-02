@@ -96,7 +96,7 @@ func (s *Session) Send(ctx context.Context, content string, opts provider.SendOp
 	}
 	// A start proof reads the write's state (AwaitStart).
 	endInput := s.start.beginInput(opts.InternalCommand)
-	err = s.proc.WriteLine(data)
+	err = s.proc.WriteLineCtx(ctx, data)
 	endInput(err)
 	if err != nil {
 		// The uuid never reached stdin, so no command_lifecycle bracket will

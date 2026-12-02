@@ -119,7 +119,7 @@ func (s *Session) Send(ctx context.Context, content string, opts provider.SendOp
 	s.mu.Lock()
 	s.settings.pendingEcho = nil
 	s.mu.Unlock()
-	wait, err := s.startRequest("turn/start", params)
+	wait, err := s.startRequest(ctx, "turn/start", params)
 	unlockSettings()
 	var resp json.RawMessage
 	if err == nil {
