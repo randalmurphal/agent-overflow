@@ -196,8 +196,17 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 // (discardFlushDispatch), which the restore holds from its check through
 // its writes.
 func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlushItem) {
-	unlock := a.threadLocks().Lock(threadID)
+	if a.shuttingDown.Load() {
+		return
+	}
+	unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+	if err != nil {
+		return
+	}
 	defer unlock()
+	if a.shuttingDown.Load() {
+		return
+	}
 	unlockMutations := a.threadApplication().LockMutations(threadID)
 	if a.triage.FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
 		unlockMutations()
@@ -244,7 +253,7 @@ func (a *App) runFlushDispatchWorker(threadID string) {
 	for {
 		a.flushDispatch.mu.Lock()
 		queue := a.flushDispatch.queues[threadID]
-		if len(queue) == 0 {
+		if len(queue) == 0 || a.shuttingDown.Load() {
 			delete(a.flushDispatch.queues, threadID)
 			delete(a.flushDispatch.running, threadID)
 			a.flushDispatch.mu.Unlock()
@@ -994,7 +1003,19 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 // meets is waited on the same way.
 func (a *App) lockFlushDispatch(threadID string, items []triage.QueuedFlushItem, generation uint64) (func(), bool) {
 	for {
-		unlock := a.threadLocks().Lock(threadID)
+		if a.shuttingDown.Load() {
+			return nil, false
+		}
+		unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+		if err != nil {
+			// Shut down while waiting for the thread action lock: durable
+			// queue rows stay in SQLite for the next boot's composer restore.
+			return nil, false
+		}
+		if a.shuttingDown.Load() {
+			unlock()
+			return nil, false
+		}
 		outcome := a.readyFlushDispatchLocked(threadID, items, generation)
 		if outcome == flushSessionReady {
 			return unlock, true

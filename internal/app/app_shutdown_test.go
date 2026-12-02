@@ -605,11 +605,11 @@ func TestASettlementAfterShutdownIsRefused(t *testing.T) {
 }
 
 // TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose verifies that:
-//  1. A flush worker already running when Shutdown begins is joined before
-//     "close store" runs.
-//  2. A turn-boundary enqueueFlushDispatch triggered during Step 4/4a (after
-//     shutdown starts) or after drainFlushDispatch is refused cleanly without
-//     spawning a worker or leaking a triage claim.
+//  1. A flush worker held open until drainFlushDispatch actually begins is
+//     genuinely waited on and joined before "close store" runs.
+//  2. A real triage flush handoff triggered during Step 4/4a (with a live
+//     queued item and non-zero claim) is refused cleanly without spawning a
+//     worker and releases triage's flush claim (dropping count from 1 to 0).
 func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	app, _ := newFullyWiredTestApp(t)
 	app.configureTriageQueueCallbacks()
@@ -623,8 +623,20 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	// Simulate an in-flight flush worker started before shutdown that finishes
-	// shortly after shutdown enters drainFlushDispatch.
+	// Seed a real queued item in triage so FlushQueuedItems during Step 4a
+	// holds a real non-zero flush claim that enqueueFlushDispatch must release.
+	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+		ID:                 "late-turn-boundary",
+		Message:            "late",
+		DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID),
+	})
+	if count := app.triage.QueuedFlushItemCount(thread.ID); count != 1 {
+		t.Fatalf("pre-shutdown triage queue count = %d, want 1", count)
+	}
+
+	// Start an in-flight flush worker before shutdown and release it ONLY AFTER
+	// drainFlushDispatch has entered (flushDispatch.stopped == true), proving
+	// drainFlushDispatch genuinely blocked to join it before store close.
 	workerStarted := make(chan struct{})
 	releaseWorker := make(chan struct{})
 	var workerFinished atomic.Bool
@@ -637,10 +649,27 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	}
 	<-workerStarted
 
-	// Track whether the in-flight worker finished before store close, and fire
-	// a late turn-boundary flush enqueue during Step 4a (after sessions close,
-	// before drain flush dispatch) to prove it is safely refused.
-	var lateClaimReleased atomic.Bool
+	// Releaser goroutine waits until drainFlushDispatch closes the stop gate,
+	// pauses briefly so drainFlushDispatch is actively parked in wg.Wait(),
+	// then releases the worker.
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			app.flushDispatch.mu.Lock()
+			stopped := app.flushDispatch.stopped
+			app.flushDispatch.mu.Unlock()
+			if stopped {
+				time.Sleep(30 * time.Millisecond)
+				close(releaseWorker)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		close(releaseWorker)
+	}()
+
+	var preHandoffCount int
+	var postRefusalCount int
 	var workerDoneBeforeStoreClose atomic.Bool
 	prevHook := app.shutdownStepFn
 	app.shutdownStepFn = func(step string, err error) {
@@ -648,11 +677,9 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 			prevHook(step, err)
 		}
 		if step == "drain provider events" {
-			app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{
-				{ID: "late-turn-boundary", Message: "late", DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID)},
-			})
-			lateClaimReleased.Store(app.triage.QueuedFlushItemCount(thread.ID) == 0)
-			close(releaseWorker)
+			preHandoffCount = app.triage.QueuedFlushItemCount(thread.ID)
+			app.triage.FlushQueuedItems(thread.ID)
+			postRefusalCount = app.triage.QueuedFlushItemCount(thread.ID)
 		}
 		if step == "close store" {
 			workerDoneBeforeStoreClose.Store(workerFinished.Load())
@@ -665,8 +692,8 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	if !workerDoneBeforeStoreClose.Load() {
 		t.Fatal("in-flight flush dispatch worker was not joined before store close")
 	}
-	if !lateClaimReleased.Load() {
-		t.Fatal("refused shutdown flush handoff left triage claim unreleased")
+	if preHandoffCount != 1 || postRefusalCount != 0 {
+		t.Fatalf("triage queue count across refused shutdown handoff = %d -> %d, want 1 -> 0", preHandoffCount, postRefusalCount)
 	}
 
 	// After Shutdown, flushDispatch.wg and enqueueFlushDispatch both refuse work.
@@ -684,4 +711,75 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	if inflight != 0 || running || postShutdownRan.Load() {
 		t.Fatalf("post-shutdown flush state = (inflight=%d, running=%v, ran=%v), want all zero/false", inflight, running, postShutdownRan.Load())
 	}
+}
+
+// TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock verifies that
+// an admitted restoreUndeliveredSends worker parked on a held thread action
+// lock unblocks via appCtx cancellation during Shutdown and exits cleanly
+// before store close instead of timing out drainFlushDispatch and later writing
+// to a closed SQLite store.
+func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T) {
+	app, _ := newFullyWiredTestApp(t)
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "restore-lock-shutdown-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "restore lock shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	// Hold the thread action lock across the entire Shutdown call.
+	unlock := app.threadLocks().Lock(thread.ID)
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
+	// Admit a restoreUndeliveredSends worker on flushDispatch.wg and confirm it
+	// is genuinely parked waiting on the held thread action lock.
+	restoreReturned := make(chan struct{})
+	if !app.flushDispatch.wg.Go(func() {
+		defer close(restoreReturned)
+		app.restoreUndeliveredSends(thread.ID)
+	}) {
+		t.Fatal("flushDispatch.wg refused pre-shutdown restoreUndeliveredSends")
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.threadLocks().Refs(thread.ID) == 2
+	})
+
+	var restoreDoneAtStoreClose atomic.Bool
+	prevHook := app.shutdownStepFn
+	app.shutdownStepFn = func(step string, err error) {
+		if prevHook != nil {
+			prevHook(step, err)
+		}
+		if step == "close store" {
+			select {
+			case <-restoreReturned:
+				restoreDoneAtStoreClose.Store(true)
+			default:
+			}
+		}
+	}
+
+	start := time.Now()
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= reactorDrainTimeout {
+		t.Fatalf("Shutdown took %v (>= %v), restoreUndeliveredSends did not cancel promptly", elapsed, reactorDrainTimeout)
+	}
+	if !restoreDoneAtStoreClose.Load() {
+		t.Fatal("restoreUndeliveredSends was still running when store closed")
+	}
+
+	// Releasing the lock after Shutdown must not trigger any post-close store access.
+	unlock()
+	unlock = nil
+	app.flushDispatch.wg.Wait()
 }

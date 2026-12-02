@@ -97,8 +97,17 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 // to the composer in one batch, oldest first. A row one already has in the
 // timeline is removed exactly as an unconsumed quiet row is.
 func (a *App) restoreUndeliveredSends(threadID string) {
-	unlock := a.threadLocks().Lock(threadID)
+	if a.shuttingDown.Load() {
+		return
+	}
+	unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+	if err != nil {
+		return
+	}
 	defer unlock()
+	if a.shuttingDown.Load() {
+		return
+	}
 	a.restoreUndeliveredSendsLocked(threadID)
 }
 
