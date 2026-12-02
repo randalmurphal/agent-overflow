@@ -1614,7 +1614,11 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 // unconfirmed messages go back to the composer, as they do when a session
 // dies. The caller holds the thread action lock and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
-	return a.teardownSession(threadID, sess, false, restoreQueue)
+	return a.teardownSessionCtx(context.Background(), threadID, sess, false, restoreQueue)
+}
+
+func (a *App) teardownAndCloseSessionRestoringQueueCtx(ctx context.Context, threadID string, sess session) error {
+	return a.teardownSessionCtx(ctx, threadID, sess, false, restoreQueue)
 }
 
 // teardownQueue is what a session teardown does with the messages queued
@@ -1636,6 +1640,13 @@ const (
 var errBackgroundNotRetired = errors.New("background calls still marked running")
 
 func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
+	return a.teardownSessionCtx(context.Background(), threadID, sess, mutationsHeld, queue)
+}
+
+func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	a.workflowApplication().ReleaseUsageAttentionForThread(threadID)
 	// Events the provider emitted before the stop were read and must be
 	// persisted; CleanupThread below marks the thread stopped, after which
@@ -1644,8 +1655,25 @@ func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool,
 	var held []ownedMessage
 	var requests teardownRequests
 	var restore flushRestore
+	var settleAborted bool
 	if a.triage != nil {
-		held, requests, restore = a.settleQueueForTeardown(threadID, mutationsHeld, queue)
+		held, requests, restore, settleAborted = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
+	}
+	if settleAborted {
+		// Cancellation stopped the mutation-lock wait before any store write.
+		// Close any provider process if present, then bail out without touching
+		// SQLite so no post-close store access can occur.
+		if sess.ProviderSession() != nil {
+			if a.closeProviderSessionFn != nil {
+				_ = a.closeProviderSessionFn(threadID)
+			} else {
+				_ = a.closeProviderSession(threadID, sess)
+			}
+		}
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() == nil {
+			return ErrShuttingDown
+		}
+		return ctx.Err()
 	}
 	// The answers and remote completions the drop held go back to their
 	// requests and watches once the session is closed, so a completion the
@@ -1728,8 +1756,27 @@ func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool,
 // caller to settle once the lock is released (finishFlushRestore): settling
 // requeues other threads' requests, which is a queue write.
 func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore) {
+	held, requests, restore, _ := a.settleQueueForTeardownCtx(context.Background(), threadID, mutationsHeld, queue)
+	return held, requests, restore
+}
+
+func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore, bool) {
 	if !mutationsHeld {
-		defer a.threadApplication().LockMutations(threadID)()
+		if ctx.Done() != nil {
+			if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() != nil {
+				return nil, teardownRequests{}, flushRestore{}, true
+			}
+			unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
+			if err != nil {
+				return nil, teardownRequests{}, flushRestore{}, true
+			}
+			defer unlock()
+			if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() != nil {
+				return nil, teardownRequests{}, flushRestore{}, true
+			}
+		} else {
+			defer a.threadApplication().LockMutations(threadID)()
+		}
 	}
 	var held []ownedMessage
 	var requests teardownRequests
@@ -1759,7 +1806,7 @@ func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue 
 		restore.requeued, failures = a.requeueUnconfirmedFlushItemsLocked(threadID, restore.requeued, queueRestoredReasonSessionDied)
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
-	return held, requests, restore
+	return held, requests, restore, false
 }
 
 // unconfirmedOwnedMessages names the answers, reminders and completions

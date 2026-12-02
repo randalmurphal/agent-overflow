@@ -1198,3 +1198,167 @@ func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
 	unlock = nil
 	app.flushDispatch.wg.Wait()
 }
+
+// TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists verifies that
+// a cancelled direct send from Turn 1 followed by Turn 2 (while threadLocks is
+// held across Shutdown) is marked confirmedUnrun=true before store.Close() and
+// unconditionally restored to the composer draft on next boot while Turn 2
+// stays intact in the timeline.
+func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-turn1-before-turn2-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "turn1 before turn2", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const turn1Text = "turn 1 cancelled direct send"
+	cmdUUID := uuid.NewString()
+	turn1Item := store.Item{
+		ID: "user-turn1-unrun", ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: turn1Text,
+		CreatedAt: 10, UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(turn1Item); err != nil {
+		t.Fatalf("InsertItem turn 1: %v", err)
+	}
+	// Turn 2 already exists in SQLite (which would exclude ordinary pendingFlush!).
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-2-id", ThreadID: thread.ID, TurnIndex: 2, StartedAt: 20,
+	}); err != nil {
+		t.Fatalf("InsertTurn turn 2: %v", err)
+	}
+	turn2Item := store.Item{
+		ID: "user-turn2-kept", ThreadID: thread.ID, TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "turn 2 stays",
+		CreatedAt: 20, UpdatedAt: 20,
+	}
+	if err := app.store.InsertItem(turn2Item); err != nil {
+		t.Fatalf("InsertItem turn 2: %v", err)
+	}
+
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	// Hold threadLocks across Shutdown so live restore times out past 250ms grace.
+	unlock := app.threadLocks().Lock(thread.ID)
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "drain provider events" {
+			app.triage.Handle(provider.ProviderEvent{
+				Kind:     provider.EventCommandLifecycle,
+				ThreadID: thread.ID,
+				ItemID:   cmdUUID,
+				Meta:     lifecycleMeta,
+			})
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	unlock()
+	unlock = nil
+
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn1Item.ID); err != nil {
+		t.Fatalf("GetThreadItem(turn1): %v", err)
+	} else if found {
+		t.Fatalf("Turn 1 cancelled direct send row %q survived boot restore", turn1Item.ID)
+	}
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, turn2Item.ID); err != nil || !found {
+		t.Fatalf("Turn 2 item missing after boot restore: found=%v err=%v", found, err)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, turn1Text) {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, turn1Text)
+	}
+}
+
+// TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock proves that
+// reconnectDeadSession -> stopSessionForRestartCtx -> settleQueueForTeardownCtx
+// honors dispatchCtx on LockMutationsCtx and exits cleanly before store.Close()
+// when the thread's mutation lock is held across Shutdown.
+func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) {
+	app, _ := newTestAppWithStorePath(t)
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-reconnect-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "reconnect mutlock shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	// Hold the thread's mutation lock across the entire Shutdown call.
+	unlockMut := app.threadApplication().LockMutations(thread.ID)
+	defer func() {
+		if unlockMut != nil {
+			unlockMut()
+		}
+	}()
+
+	// Start reconnectDeadSession on flushDispatch.wg (mirroring sessionEventHandler).
+	// threadLocks is free so it enters stopSessionForRestartCtx -> settleQueueForTeardownCtx
+	// and parks on LockMutationsCtx.
+	reconnectDone := make(chan error, 1)
+	if !app.flushDispatch.wg.Go(func() {
+		reconnectDone <- app.reconnectDeadSession(thread.ID)
+	}) {
+		t.Fatal("flushDispatch.wg refused pre-shutdown reconnectDeadSession")
+	}
+
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.threadApplication().MutationRefs(thread.ID) == 2
+	})
+
+	var doneAtStoreClose atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" {
+			select {
+			case <-reconnectDone:
+				doneAtStoreClose.Store(true)
+			default:
+			}
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if !doneAtStoreClose.Load() {
+		t.Fatal("reconnectDeadSession was still blocked on mutation lock when store closed")
+	}
+
+	unlockMut()
+	unlockMut = nil
+	app.flushDispatch.wg.Wait()
+}

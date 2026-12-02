@@ -366,9 +366,11 @@ func (a *App) reconnectSessionLocked(ctx context.Context, threadID string) error
 		return nil
 	}
 	defer a.releaseReconnect(threadID)
-	// The stop half stays uncancellable on purpose: it is provider IO, and it
-	// has already run by the time the start half's join could be abandoned.
-	if err := a.stopSessionForRestart(threadID); err != nil {
+	// Bound the stop half by ctx when a shutdown-aware caller (such as
+	// reconnectDeadSession) passes a cancellable ctx, so a contended mutation
+	// lock unblocks before SQLite closes. Manual ReconnectSession passes
+	// context.Background(), keeping its stop uncancellable as before.
+	if err := a.stopSessionForRestartCtx(ctx, threadID); err != nil {
 		return err
 	}
 	return a.startSession(ctx, threadID)
@@ -469,9 +471,13 @@ func (a *App) stopSessionLocked(threadID string) error {
 // a session dies (teardownAndCloseSessionRestoringQueue). Caller holds the
 // thread action lock.
 func (a *App) stopSessionForRestart(threadID string) error {
+	return a.stopSessionForRestartCtx(context.Background(), threadID)
+}
+
+func (a *App) stopSessionForRestartCtx(ctx context.Context, threadID string) error {
 	if a.stopSessionFn != nil {
 		return a.stopSessionFn(threadID)
 	}
 	sess, _ := a.sessionManager().take(threadID)
-	return a.teardownAndCloseSessionRestoringQueue(threadID, sess)
+	return a.teardownAndCloseSessionRestoringQueueCtx(ctx, threadID, sess)
 }

@@ -776,6 +776,12 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 		remaining = 200 * time.Millisecond
 	}
 	waitErr := a.waitFlushDispatch(ctx, remaining)
+	if waitErr != nil && ctx.Err() != nil {
+		// Caller ctx already expired; give workers woken by restoreCancel a
+		// short bounded unwind window so any aborted restoreUndeliveredSends
+		// returns its drained items to triage before we mark them below.
+		_ = a.waitFlushDispatch(context.Background(), 200*time.Millisecond)
+	}
 	markErr := a.markUndeliveredDirectSendsForBootRestore()
 	return errors.Join(waitErr, markErr)
 }
@@ -783,9 +789,10 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 // markUndeliveredDirectSendsForBootRestore marks any remaining unrun direct
 // sends (a cancelled send whose restore timed out behind a held thread lock, or
 // a clean-exit discarded send that never fired sendUndelivered) with
-// pendingFlush=true on their user_text rows before SQLite closes. Next boot's
-// restoreDurableFlushQueueAtBoot (store.ListUnconfirmedUserRows) then deletes
-// the unrun rows and restores their text into the composer draft.
+// confirmedUnrun=true on their user_text rows before SQLite closes. Next boot's
+// restoreDurableFlushQueueAtBoot (store.ListUnconfirmedUserRows) unconditionally
+// deletes the unrun rows and restores their text into the composer draft even
+// if a later turn already exists.
 func (a *App) markUndeliveredDirectSendsForBootRestore() error {
 	if a == nil || a.triage == nil || a.store == nil {
 		return nil
@@ -802,7 +809,7 @@ func (a *App) markUndeliveredDirectSendsForBootRestore() error {
 				continue
 			}
 			_, _, err := a.store.UpdateItemMetaMerge(threadID, item.QuietItem.ID, func(raw string) (string, error) {
-				return itemmeta.SetPendingFlush(raw, true)
+				return itemmeta.SetConfirmedUnrun(raw, true)
 			}, now)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				errs = append(errs, fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, item.QuietItem.ID, err))

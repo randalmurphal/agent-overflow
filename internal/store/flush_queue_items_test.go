@@ -512,3 +512,73 @@ func TestListUnconfirmedUserRows(t *testing.T) {
 		t.Fatalf("the unconfirmed-row scan does not use the user-row index:\n%s", strings.Join(steps, "\n"))
 	}
 }
+
+// TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn verifies
+// that confirmedUnrun=true rows are recovered unconditionally even when a later
+// turn exists, while ordinary pendingFlush rows followed by a later turn remain
+// protected as history, and RetireUndeliveredUserRow retires confirmedUnrun rows.
+func TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	mustCreateThread(t, s, "confirmed-unrun-t")
+
+	// Turn 1: confirmedUnrun direct send (followed by Turn 2).
+	if err := s.InsertItem(Item{
+		ID: "user:1:unrun", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "unrun turn 1",
+		Meta: `{"confirmedUnrun":true}`, CreatedAt: now + 1, UpdatedAt: now + 1,
+	}); err != nil {
+		t.Fatalf("insert turn 1 unrun: %v", err)
+	}
+	// Turn 1: row carrying both pendingFlush and confirmedUnrun (followed by Turn 2).
+	if err := s.InsertItem(Item{
+		ID: "user:1:both", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 1,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "unrun turn 1 both",
+		Meta: `{"pendingFlush":true,"confirmedUnrun":true}`, CreatedAt: now + 2, UpdatedAt: now + 2,
+	}); err != nil {
+		t.Fatalf("insert turn 1 both: %v", err)
+	}
+	// Turn 1: ordinary pendingFlush row (also followed by Turn 2 -> must stay history).
+	if err := s.InsertItem(Item{
+		ID: "user:1:history", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 2,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "old pendingFlush",
+		Meta: `{"pendingFlush":true}`, CreatedAt: now + 3, UpdatedAt: now + 3,
+	}); err != nil {
+		t.Fatalf("insert turn 1 history: %v", err)
+	}
+	// Turn 2: later turn already exists.
+	if err := s.InsertTurn(Turn{
+		TurnID: "turn-2", ThreadID: "confirmed-unrun-t", TurnIndex: 2,
+		StartedAt: now + 4,
+	}); err != nil {
+		t.Fatalf("insert turn 2: %v", err)
+	}
+	if err := s.InsertItem(Item{
+		ID: "user:2:live", ThreadID: "confirmed-unrun-t", TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "turn 2 message",
+		CreatedAt: now + 4, UpdatedAt: now + 4,
+	}); err != nil {
+		t.Fatalf("insert turn 2 user: %v", err)
+	}
+
+	rows, err := s.ListUnconfirmedUserRows()
+	if err != nil {
+		t.Fatalf("ListUnconfirmedUserRows: %v", err)
+	}
+	want := []UnconfirmedUserRow{
+		{ThreadID: "confirmed-unrun-t", ItemID: "user:1:unrun"},
+		{ThreadID: "confirmed-unrun-t", ItemID: "user:1:both"},
+	}
+	if len(rows) != len(want) || rows[0] != want[0] || rows[1] != want[1] {
+		t.Fatalf("ListUnconfirmedUserRows = %+v, want %+v", rows, want)
+	}
+	for _, id := range []string{"user:1:unrun", "user:1:both"} {
+		if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", id); err != nil {
+			t.Fatalf("RetireUndeliveredUserRow(%s): %v", id, err)
+		}
+	}
+	if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", "user:1:history"); err == nil {
+		t.Fatal("RetireUndeliveredUserRow(ordinary pendingFlush history) = nil, want history error")
+	}
+}

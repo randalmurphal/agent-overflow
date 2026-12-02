@@ -398,21 +398,38 @@ const unconfirmedUserRowResidueSQL = `u.created_at >= (SELECT t.created_at FROM 
     AND NOT EXISTS (SELECT 1 FROM items later
                      WHERE later.thread_id = u.thread_id AND later.turn_index > u.turn_index AND later.parent_id = '')`
 
+// pendingFlushMetaSQL is true when u.meta carries pendingFlush=true.
+const pendingFlushMetaSQL = `instr(u.meta, '"pendingFlush"') > 0 AND json_valid(u.meta)
+    AND json_extract(u.meta, '$.pendingFlush') = 1`
+
+// confirmedUnrunMetaSQL is true when u.meta carries confirmedUnrun=true: the
+// provider explicitly reported the send cancelled/discarded without running,
+// so boot recovery restores it unconditionally even if a later turn exists.
+const confirmedUnrunMetaSQL = `instr(u.meta, '"confirmedUnrun"') > 0 AND json_valid(u.meta)
+    AND json_extract(u.meta, '$.confirmedUnrun') = 1`
+
 // markedUserRowSQL is true when u is a main-timeline user row still marked
 // pendingFlush. It starts with idx_items_user_text's predicate.
 const markedUserRowSQL = `u.kind = 'user_text' AND u.parent_id = ''
-    AND instr(u.meta, '"pendingFlush"') > 0 AND json_valid(u.meta)
-    AND json_extract(u.meta, '$.pendingFlush') = 1`
+    AND ` + pendingFlushMetaSQL
 
+// listUnconfirmedUserRowsSQL starts with idx_items_user_text's predicate so
+// the scan stays on the partial user-row index. Ordinary pendingFlush rows are
+// filtered by unconfirmedUserRowResidueSQL; confirmedUnrun rows are recovered
+// unconditionally.
 const listUnconfirmedUserRowsSQL = `SELECT u.thread_id, u.id FROM items u
-  WHERE ` + markedUserRowSQL + `
-    AND ` + unconfirmedUserRowResidueSQL + `
+  WHERE u.kind = 'user_text' AND u.parent_id = ''
+    AND (
+      (` + pendingFlushMetaSQL + ` AND ` + unconfirmedUserRowResidueSQL + `)
+      OR (` + confirmedUnrunMetaSQL + `)
+    )
   ORDER BY u.thread_id, u.turn_index, u.item_index`
 
 // markedHistoryRowSQL finds the row (thread, id) when it is marked
-// pendingFlush and the residue rule calls it history.
+// pendingFlush (not confirmedUnrun) and the residue rule calls it history.
 const markedHistoryRowSQL = `SELECT EXISTS (SELECT 1 FROM items u
   WHERE u.thread_id = ? AND u.id = ? AND ` + markedUserRowSQL + `
+    AND NOT (` + confirmedUnrunMetaSQL + `)
     AND NOT (` + unconfirmedUserRowResidueSQL + `))`
 
 // UnconfirmedUserRow names a user row the app reserved for a queued message

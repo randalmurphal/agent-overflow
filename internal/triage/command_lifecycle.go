@@ -275,7 +275,7 @@ func (r *Router) RestoreUndeliveredSends(threadID string, items []UnconfirmedFlu
 // DrainAllUndeliveredSends takes every remaining undelivered send across all
 // threads, used by shutdown after provider sessions and flush workers have
 // stopped so any unrun direct sends (contended cancelled sends or clean-exit
-// discarded sends) can be marked pendingFlush before SQLite closes.
+// discarded sends) can be marked confirmedUnrun before SQLite closes.
 func (r *Router) DrainAllUndeliveredSends() map[string][]UnconfirmedFlushItem {
 	r.mu.Lock()
 	defer r.mu.Unlock()
