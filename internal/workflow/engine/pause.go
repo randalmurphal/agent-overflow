@@ -272,7 +272,7 @@ func (e *Engine) resumeItem(itemID string) error {
 		return e.resumeCallPhase(item)
 	}
 	if Reason(item.item.Reason) == ReasonInterrupted && current.Status == "running" {
-		if err := e.finishDeferredCrashSweep(item, phase, current, "parked"); err != nil {
+		if err := e.finishDeferredCrashSweep(item, phase, current, "parked", true); err != nil {
 			return fmt.Errorf("resume item %q: %w", itemID, err)
 		}
 	}

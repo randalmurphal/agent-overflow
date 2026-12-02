@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -364,7 +365,7 @@ func (e *Engine) cancelParked(itemID string) error {
 	}
 	parkedAs := item.item.Reason
 	var errs []error
-	if err := e.sweepUnsweptRunningAttempt(item, item.workflow, "cancelled"); err != nil {
+	if err := e.sweepUnsweptRunningAttempt(item, "cancelled", false); err != nil {
 		errs = append(errs, err)
 	}
 	if err := e.cancelCallChildren(item); err != nil {
@@ -462,23 +463,30 @@ func (e *Engine) resume(itemID, targetPhase string, refreshDefinition bool) erro
 // through — so this is where that fact is recorded, once, for all of them.
 func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshDefinition bool) error {
 	itemID := item.item.ID
-	priorWorkflow := item.workflow
 	// A deliberate start-over does not inherit the parked attempt's control note
 	// (for example, "continue from where the previous turn stopped"). Callers
 	// with real fresh-entry feedback enter through enterPhase directly; the only
 	// feedback authored here is the definition-refresh note below.
 	item.feedback = nil
 	e.noteResume(item, freshEntryNote(targetPhase, refreshDefinition))
+	var (
+		pendingSnapshot Snapshot
+		pendingEncoded  json.RawMessage
+		pendingStamp    int64
+		pendingEntry    string
+		targetWorkflow  = item.workflow
+	)
 	switch {
 	case len(item.workflow.Phases) == 0:
 		snapshot, encoded, err := e.resolveDefinition(item, "", "resume setup-failed item")
 		if err != nil {
 			return err
 		}
-		if err := e.freezeSnapshot(item, snapshot, encoded, e.timestamp()); err != nil {
-			return err
+		pendingSnapshot, pendingEncoded, pendingStamp = snapshot, encoded, e.timestamp()
+		targetWorkflow = snapshot.Workflow
+		if targetPhase == "" {
+			targetPhase = targetWorkflow.Phases[0].ID
 		}
-		item.phaseID = item.workflow.Phases[0].ID
 	case refreshDefinition:
 		entry := targetPhase
 		if entry == "" {
@@ -490,19 +498,30 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 		}
 		// The run start is NOT re-stamped: a wall-clock budget is measured against
 		// it, and re-reading a definition is not the run beginning again.
-		if err := e.freezeSnapshot(item, snapshot, encoded, item.item.StartedAt); err != nil {
-			return err
-		}
-		e.noteDefinitionRefresh(item, entry)
+		pendingSnapshot, pendingEncoded, pendingStamp, pendingEntry = snapshot, encoded, item.item.StartedAt, entry
+		targetWorkflow = snapshot.Workflow
 	}
 	if targetPhase == "" {
 		targetPhase = item.phaseID
 	}
-	if _, ok := findPhase(item.workflow, targetPhase); !ok {
+	if _, ok := findPhase(targetWorkflow, targetPhase); !ok {
 		return fmt.Errorf("resume item %q: phase %q is not in the frozen workflow", itemID, targetPhase)
 	}
-	if err := e.sweepUnsweptRunningAttempt(item, priorWorkflow, "parked"); err != nil {
+	// Sweep any unswept running attempt (and retire its live call children)
+	// using the ORIGINAL frozen definition BEFORE persisting a refreshed
+	// definition, so a transient sweep failure leaves the durable original
+	// definition intact for retry even when the refreshed definition renames
+	// the old phase.
+	if err := e.sweepUnsweptRunningAttempt(item, "parked", false); err != nil {
 		return fmt.Errorf("resume item %q: %w", itemID, err)
+	}
+	if len(pendingEncoded) > 0 {
+		if err := e.freezeSnapshot(item, pendingSnapshot, pendingEncoded, pendingStamp); err != nil {
+			return err
+		}
+		if pendingEntry != "" {
+			e.noteDefinitionRefresh(item, pendingEntry)
+		}
 	}
 	if err := e.transition(item, StateRunning, ""); err != nil {
 		return err

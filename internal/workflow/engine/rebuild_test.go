@@ -893,3 +893,219 @@ func TestListWorkItemPhasesFailureBareResumeReusesDurableTerminalDecision(t *tes
 		})
 	}
 }
+
+// TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild pins Must-Fix #2:
+// named Resume (enterPhaseFresh) abandoning an unswept running fan-out attempt
+// must retire both its running call units and its live child runs so children
+// are never orphaned.
+func TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild(t *testing.T) {
+	childWf := childWorkflow("child-wf")
+	parentWf := def.Workflow{
+		ID: "parent-call-fanout",
+		Phases: []def.Phase{
+			callUnitFanOutPhase("wave", "child-wf", 1, []def.Route{{To: "review"}}),
+			agentPhase("review", nil, []def.Route{{To: "done"}}),
+		},
+	}
+	parentSnap, err := json.Marshal(Snapshot{Workflow: parentWf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childSnap, err := json.Marshal(Snapshot{Workflow: childWf})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := &failListPhasesOnce{targetID: "bad-parent"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows: map[string]def.Workflow{
+			"parent-call-fanout": parentWf,
+			"child-wf":           childWf,
+		},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			parent := testItem("bad-parent", "project", "parent-call-fanout", 0)
+			if err := database.CreateWorkItem(parent); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(parent.ID, parentSnap, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(parent.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: parent.ID, PhaseID: "wave", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemUnits([]store.WorkItemUnit{
+				{
+					ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-unit-0",
+					UnitIndex: 0, Kind: store.WorkItemUnitKindUnit,
+					Status: store.WorkItemUnitRunning, UnitAttempt: 1, StartedAt: 22,
+				},
+				{
+					ItemID: parent.ID, PhaseID: "wave", Attempt: 1, UnitID: "wave-join",
+					UnitIndex: 1, Kind: store.WorkItemUnitKindJoin, Provider: testProvider,
+					Status: store.WorkItemUnitPending, UnitAttempt: 1,
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Live child run owned by wave/1/wave-unit-0.
+			child := testItem("live-call-child", "project", "child-wf", 1)
+			child.ParentItemID = parent.ID
+			child.ParentPhaseID = "wave"
+			child.ParentAttempt = 1
+			child.ParentUnitID = "wave-unit-0"
+			child.CallDepth = 1
+			if err := database.CreateWorkItem(child); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(child.ID, childSnap, "", "", "", 22); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(child.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: child.ID, PhaseID: "work", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 23,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+	requireItemState(t, h.store, "bad-parent", StateNeedsHuman, ReasonInterrupted)
+	requireItemState(t, h.store, "live-call-child", StateNeedsHuman, ReasonInterrupted)
+
+	// Named Resume onto "review" must retire wave/1, fail wave-unit-0, and cancel live-call-child.
+	if err := h.engine.Resume("bad-parent", "review", false); err != nil {
+		t.Fatalf("named Resume(review): %v", err)
+	}
+	requireItemState(t, h.store, "bad-parent", StateRunning, "")
+	requireItemState(t, h.store, "live-call-child", StateCancelled, ReasonInterrupted)
+	h.requireUnitStatuses(t, "bad-parent", "wave", 1, map[string]string{
+		"wave-unit-0": store.WorkItemUnitFailed,
+		"wave-join":   store.WorkItemUnitPending,
+	})
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.ItemID != "bad-parent" || starts[0].Key.PhaseID != "review" {
+		t.Fatalf("starts after named Resume = %+v, want [bad-parent/review/1]", starts)
+	}
+}
+
+type failRebuildAndFirstCompletePhase struct {
+	persistence
+	targetID           string
+	failedList         atomic.Bool
+	failedCompleteOnce atomic.Bool
+}
+
+func (f *failRebuildAndFirstCompletePhase) ListWorkItemPhases(itemID string) ([]store.WorkItemPhase, error) {
+	if itemID == f.targetID && f.failedList.CompareAndSwap(false, true) {
+		return nil, errors.New("injected startup list phases error")
+	}
+	return f.persistence.ListWorkItemPhases(itemID)
+}
+
+func (f *failRebuildAndFirstCompletePhase) CompleteWorkItemPhase(
+	itemID, phaseID string, attempt int, output, gateTrace json.RawMessage,
+	status, parkCause string, providerUsageScopeID store.WorkflowProviderUsageScopeID, endedAt int64,
+) error {
+	if itemID == f.targetID && f.failedCompleteOnce.CompareAndSwap(false, true) {
+		return errors.New("injected transient sweep complete error")
+	}
+	return f.persistence.CompleteWorkItemPhase(itemID, phaseID, attempt, output, gateTrace, status, parkCause, providerUsageScopeID, endedAt)
+}
+
+// TestListWorkItemPhasesFailureRefreshResumePreservesOriginalSnapshotOnSweepError
+// pins Must-Fix #3: enterPhaseFresh validates the refreshed definition, sweeps
+// the unswept attempt using the original frozen definition, and only THEN
+// persists the refreshed snapshot, so a transient sweep error after a phase
+// rename does not overwrite the durable original snapshot and retry succeeds.
+func TestListWorkItemPhasesFailureRefreshResumePreservesOriginalSnapshotOnSweepError(t *testing.T) {
+	originalWf := def.Workflow{
+		ID:     "rename-wf",
+		Phases: []def.Phase{agentPhase("old-build", nil, []def.Route{{To: "done"}})},
+	}
+	refreshedWf := def.Workflow{
+		ID:     "rename-wf",
+		Phases: []def.Phase{agentPhase("new-build", nil, []def.Route{{To: "done"}})},
+	}
+	originalSnap, err := json.Marshal(Snapshot{Workflow: originalWf})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := &failRebuildAndFirstCompletePhase{targetID: "bad-refresh"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows:  map[string]def.Workflow{"rename-wf": refreshedWf},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			item := testItem("bad-refresh", "project", "rename-wf", 0)
+			if err := database.CreateWorkItem(item); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(item.ID, originalSnap, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(item.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: item.ID, PhaseID: "old-build", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+	requireItemState(t, h.store, "bad-refresh", StateNeedsHuman, ReasonInterrupted)
+
+	// First refreshed named Resume fails transiently during sweep; original
+	// snapshot MUST remain intact on disk so retry still finds "old-build".
+	if err := h.engine.Resume("bad-refresh", "new-build", true); err == nil || !strings.Contains(err.Error(), "injected transient sweep complete error") {
+		t.Fatalf("first Resume(new-build, refresh=true) err = %v, want transient sweep error", err)
+	}
+	stored, err := h.store.GetWorkItem("bad-refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapAfterFail, err := decodeSnapshot(stored.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findPhase(snapAfterFail.Workflow, "old-build"); !ok {
+		t.Fatalf("original snapshot was overwritten before sweep succeeded: phases=%+v", snapAfterFail.Workflow.Phases)
+	}
+
+	// Retry once the transient sweep error clears -> sweeps old-build/1,
+	// persists refreshed definition, and starts new-build/1.
+	if err := h.engine.Resume("bad-refresh", "new-build", true); err != nil {
+		t.Fatalf("retry Resume(new-build, refresh=true) failed: %v", err)
+	}
+	requireItemState(t, h.store, "bad-refresh", StateRunning, "")
+	phases, err := h.store.ListWorkItemPhases("bad-refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldRow, ok := phaseAttempt(phases, "old-build", 1); !ok || oldRow.Status != "parked" {
+		t.Fatalf("old-build/1 row after retry = %+v (ok=%v), want status=parked", oldRow, ok)
+	}
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.PhaseID != "new-build" || starts[0].Key.Attempt != 1 {
+		t.Fatalf("starts after refreshed Resume retry = %+v, want [new-build/1]", starts)
+	}
+}

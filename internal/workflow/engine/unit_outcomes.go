@@ -180,17 +180,28 @@ func (e *Engine) sweepPersistedUnits(item *runtimeItem, phaseStatus string, reta
 // item: dead running units are marked failed and the still-running phase
 // attempt is settled to phaseStatus ("parked" or "cancelled") so bare Resume,
 // named Resume, Cancel, and unit recovery never leave or select a stale
-// running attempt.
-func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, attempt store.WorkItemPhase, phaseStatus string) error {
+// running attempt. When retainCallChildren is false (named Resume abandoning
+// the attempt or Cancel), live call units and their child runs are also
+// retired so they are not orphaned.
+func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, attempt store.WorkItemPhase, phaseStatus string, retainCallChildren bool) error {
 	e.observePhaseTimestamps(attempt)
+	var errs []error
+	if !retainCallChildren {
+		if err := e.cancelCallChildren(item); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if phase.EffectiveShape() == def.ShapeFanOut {
-		if phaseStatus == "cancelled" {
+		if !retainCallChildren {
 			if err := e.sweepPersistedUnits(item, phaseStatus, false); err != nil {
-				return err
+				errs = append(errs, err)
 			}
 		} else if err := e.failInterruptedUnitRows(item, phase, attempt); err != nil {
-			return err
+			errs = append(errs, err)
 		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 	endedAt := e.timestamp()
 	if err := e.store.CompleteWorkItemPhase(
@@ -211,7 +222,7 @@ func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, at
 // when startup rebuild parked an item as interrupted because
 // ListWorkItemPhases failed transiently. Normal parked items already settled
 // their attempt and are unaffected.
-func (e *Engine) sweepUnsweptRunningAttempt(item *runtimeItem, workflow def.Workflow, phaseStatus string) error {
+func (e *Engine) sweepUnsweptRunningAttempt(item *runtimeItem, phaseStatus string, retainCallChildren bool) error {
 	if Reason(item.item.Reason) != ReasonInterrupted || item.phaseID == "" || item.attempt < 1 {
 		return nil
 	}
@@ -223,11 +234,11 @@ func (e *Engine) sweepUnsweptRunningAttempt(item *runtimeItem, workflow def.Work
 	if !found || current.Status != "running" {
 		return nil
 	}
-	phase, ok := findPhase(workflow, current.PhaseID)
+	phase, ok := findPhase(item.workflow, current.PhaseID)
 	if !ok {
 		return fmt.Errorf("sweep unswept attempt %s/%s: phase is absent from workflow", item.item.ID, current.PhaseID)
 	}
-	return e.finishDeferredCrashSweep(item, phase, current, phaseStatus)
+	return e.finishDeferredCrashSweep(item, phase, current, phaseStatus, retainCallChildren)
 }
 
 // recoverDeferredTerminal replays startup rebuild's terminal-phase recovery
@@ -284,7 +295,7 @@ func (e *Engine) restoreFanOut(item *runtimeItem) error {
 	// running units were never swept. Finish that crash sweep now that the
 	// phase data is readable again so bare Resume and unit actions can recover.
 	if State(item.item.State) == StateNeedsHuman && Reason(item.item.Reason) == ReasonInterrupted && attempt.Status == "running" {
-		if err := e.finishDeferredCrashSweep(item, phase, attempt, "parked"); err != nil {
+		if err := e.finishDeferredCrashSweep(item, phase, attempt, "parked", true); err != nil {
 			return fmt.Errorf("restore fan-out %s/%s/%d: %w", item.item.ID, item.phaseID, item.attempt, err)
 		}
 	}
