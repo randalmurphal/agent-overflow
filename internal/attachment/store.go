@@ -159,10 +159,26 @@ func NewStore(cfg Config, meta *store.Store) (*Store, error) {
 	return &Store{root: cfg.RootDir, maxSize: cfg.MaxSize, maxFileSize: cfg.MaxFileSize, meta: meta, syncCopy: syncCopiedAttachment}, nil
 }
 
-// Root is the directory every attachment lives under. Exposed because the
-// Claude spawn passes it as `--add-dir`, so the agent can Read an attachment
-// without a permission prompt; the app must not re-derive the path.
+// Root is the directory every attachment lives under.
 func (s *Store) Root() string { return s.root }
+
+// EnsureThreadDir returns the private on-disk directory for threadID's
+// attachments, creating it (0700) when needed so callers that pass it to
+// Claude's `--add-dir` always hand the CLI an existing directory scoped
+// strictly to that thread.
+func (s *Store) EnsureThreadDir(threadID string) (string, error) {
+	if strings.TrimSpace(threadID) == "" {
+		return "", errors.New("attachment: thread id is required")
+	}
+	dir, err := s.resolveAbsolute(sanitizeThreadID(threadID))
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, privateDirPerm); err != nil {
+		return "", fmt.Errorf("attachment: create thread dir: %w", err)
+	}
+	return dir, nil
+}
 
 // MaxSizeFor is the per-kind payload cap: images are re-encoded into a
 // model's context, a file is only ever referenced by path. Exported so a

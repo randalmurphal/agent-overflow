@@ -283,11 +283,10 @@ func usermessageMetaFromItem(item store.Item) (userMessageMeta, error) {
 	return meta, err
 }
 
-// Claude gets `--add-dir <attachmentsRoot>` on every spawn so a Read of an
-// attached file never raises a permission prompt for a path outside the
-// workspace. This asserts the whole chain — attachment store root → App
-// stamp → claude.Config → buildArgs → argv — by recording the real argv
-// the spawned binary was given.
+// Claude gets `--add-dir <attachmentsRoot>/<threadID>` on every spawn so a
+// Read of a file attached to that thread never raises a permission prompt,
+// while two distinct threads receive distinct per-thread directories rather
+// than the shared attachments root.
 func TestStartSession_ClaudeGetsAddDirForTheAttachmentsRoot(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
@@ -300,22 +299,51 @@ func TestStartSession_ClaudeGetsAddDirForTheAttachmentsRoot(t *testing.T) {
 	app.attachments = attStore
 
 	workspace := t.TempDir()
-	thread, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
+	threadA, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
 	if err != nil {
-		t.Fatalf("CreateThread: %v", err)
+		t.Fatalf("CreateThread(A): %v", err)
+	}
+	threadB, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
+	if err != nil {
+		t.Fatalf("CreateThread(B): %v", err)
 	}
 
-	argvPath := filepath.Join(t.TempDir(), "argv.txt")
-	binary := writeArgvRecordingClaude(t, argvPath)
-	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
-		t.Fatalf("set binary: %v", err)
-	}
-	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
-		t.Fatalf("StartSession: %v", err)
+	spawnAndReadArgv := func(threadID string) []string {
+		t.Helper()
+		argvPath := filepath.Join(t.TempDir(), "argv.txt")
+		binary := writeArgvRecordingClaude(t, argvPath)
+		if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+			t.Fatalf("set binary: %v", err)
+		}
+		if err := app.startSessionTakingLock(context.Background(), threadID); err != nil {
+			t.Fatalf("StartSession(%s): %v", threadID, err)
+		}
+		t.Cleanup(func() { stopSessionChecked(t, app, threadID) })
+		return spawnedClaudeArgv(t, argvPath)
 	}
 
-	argv := spawnedClaudeArgv(t, argvPath)
-	if !hasArgPair(argv, "--add-dir", root) {
-		t.Fatalf("argv has no `--add-dir %s`: %v", root, argv)
+	argvA := spawnAndReadArgv(threadA.ID)
+	argvB := spawnAndReadArgv(threadB.ID)
+
+	dirA := filepath.Join(root, threadA.ID)
+	dirB := filepath.Join(root, threadB.ID)
+
+	if !hasArgPair(argvA, "--add-dir", dirA) {
+		t.Fatalf("thread A argv has no `--add-dir %s`: %v", dirA, argvA)
+	}
+	if hasArgPair(argvA, "--add-dir", root) || hasArgPair(argvA, "--add-dir", dirB) {
+		t.Fatalf("thread A argv exposes shared root or thread B dir: %v", argvA)
+	}
+	if !hasArgPair(argvB, "--add-dir", dirB) {
+		t.Fatalf("thread B argv has no `--add-dir %s`: %v", dirB, argvB)
+	}
+	if hasArgPair(argvB, "--add-dir", root) || hasArgPair(argvB, "--add-dir", dirA) {
+		t.Fatalf("thread B argv exposes shared root or thread A dir: %v", argvB)
+	}
+	for _, dir := range []string{dirA, dirB} {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("per-thread attachment dir %s missing: %v", dir, err)
+		}
 	}
 }

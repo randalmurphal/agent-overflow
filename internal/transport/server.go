@@ -325,7 +325,7 @@ type Config struct {
 	AttachedBackends AttachedBackends
 
 	// ReadLimit caps the byte size of a single inbound WS message.
-	// Zero defaults to DefaultReadLimit (75 MiB).
+	// Zero defaults to DefaultInboundReadLimit (16 MiB).
 	ReadLimit int64
 
 	// MaxConcurrentRPCs caps how many in-flight RPC handlers a single
