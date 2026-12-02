@@ -209,7 +209,10 @@ func decodeClaudeReadRule(t *testing.T, rule string) string {
 }
 
 // compileIgnore7Pattern faithfully mirrors ignore@7.0.5's REPLACERS pipeline
-// (index.js lines 76-290) for leading-`/` root-anchored patterns.
+// (index.js lines 76-290) for leading-`/` root-anchored patterns, including
+// `ignore()`'s default case-insensitive matching (`(?i)`). Legacy flat
+// attachment filenames are generated lowercase UUIDs (`<uuid>.<ext>`), so
+// case-only sibling collisions do not occur in `<root>/<ancestor>/`.
 func compileIgnore7Pattern(t *testing.T, pattern string) *regexp.Regexp {
 	t.Helper()
 	s := pattern
@@ -251,7 +254,7 @@ func compileIgnore7Pattern(t *testing.T, pattern string) *regexp.Regexp {
 	})
 	// Trailing wildcard (`REGEX_REPLACE_TRAILING_WILDCARD`) in ignore@7.0.5.
 	s = regexp.MustCompile(`(^|/)\\\*$`).ReplaceAllString(s, `${1}[^/]*`)
-	re, err := regexp.Compile("^(?:" + s + ")(?:$|/$)")
+	re, err := regexp.Compile("(?i)^(?:" + s + ")(?:$|/$)")
 	if err != nil {
 		t.Fatalf("compileIgnore7Pattern(%q) -> %q failed: %v", pattern, s, err)
 	}

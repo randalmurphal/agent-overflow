@@ -696,7 +696,8 @@ func isASCIIAlpha(b byte) bool {
 }
 
 // escapeGitignoreLiteral encodes path characters so Claude Code's `ignore@7.0.5`
-// matcher (filesystem.ts `ignore().add()`) matches ONLY this literal path:
+// matcher (filesystem.ts `ignore().add()`) matches this literal path without
+// glob expansion:
 //   - `?` -> `\x3f`: `ignore@7.0.5`'s `/(?!\\)\?/g` replacer uses a negative
 //     lookahead instead of a lookbehind, so both `\?` and `[?]` fail to match
 //     a literal `?`. `\x3f` survives Step 4+13 as regex `\x3f`, matching only
@@ -707,6 +708,11 @@ func isASCIIAlpha(b byte) bool {
 //   - `\`, `[`, `]` -> `\\`, `\[`, `\]`: prevents escape/range interpretation
 //     (e.g., `[1]` matching neighbor `1`).
 //   - trailing space -> `\ `: prevents gitignore's trailing-space strip.
+//
+// Note: Claude Code invokes `ignore()` with its default case-insensitive
+// matching (`ignorecase: true`, i.e., `(?i)`). For AO's legacy flat attachment
+// paths (`<root>/<ancestor>/<uuid>.<ext>`), every filename is a generated
+// lowercase UUID, so case-only sibling collisions cannot occur in that folder.
 func escapeGitignoreLiteral(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 8)
