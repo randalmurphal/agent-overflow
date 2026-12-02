@@ -1228,13 +1228,15 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	if expectTurnIndex != anyOpenTurn {
 		a.cancelParkedTurnCalls(threadID)
 	}
+	opCtx, endOp := a.beginThreadSend(threadID)
 	var interruptErr error
 	interruptSent := true
 	if sess.Codex != nil && sess.Codex == fencedCodex {
-		interruptSent, interruptErr = sess.Codex.InterruptIfCurrent(context.Background(), interruptFence)
+		interruptSent, interruptErr = sess.Codex.InterruptIfCurrent(opCtx, interruptFence)
 	} else {
-		interruptErr = providerSess.Interrupt(context.Background())
+		interruptErr = providerSess.Interrupt(opCtx)
 	}
+	endOp()
 	if interruptErr != nil {
 		a.dropTurnStop(threadID, cutTurn)
 		if a.triage != nil {

@@ -102,6 +102,9 @@ func markSessionClosing(sess session) {
 	if sess.Claude != nil {
 		sess.Claude.MarkClosing()
 	}
+	if sess.ClaudeTUI != nil {
+		sess.ClaudeTUI.MarkClosing()
+	}
 	if sess.Codex != nil {
 		sess.Codex.MarkClosing()
 	}

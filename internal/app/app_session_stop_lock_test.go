@@ -464,12 +464,9 @@ exit 0
 		t.Fatalf("claude binary spawn count = %d, want 1 (no auto-reconnect)", spawns)
 	}
 	for _, ev := range bus.allEvents() {
-		if ev.Name != "provider:session_status" {
-			continue
-		}
-		payload, _ := json.Marshal(ev.Data)
-		if strings.Contains(string(payload), `"error"`) {
-			t.Fatalf("unexpected error session_status event on clean StopSession: %s", payload)
+		if ev.Name == "provider:session_died" {
+			payload, _ := json.Marshal(ev.Data)
+			t.Fatalf("unexpected provider:session_died event on clean StopSession: %s", payload)
 		}
 	}
 }
@@ -628,15 +625,95 @@ time.sleep(60)
 		t.Fatal("sibling thread B remained stuck registered after pooled Codex process wedged and was aborted")
 	}
 
-	// Thread A was intentionally stopped (no unexpected error status for A).
+	// Thread A was intentionally stopped (no provider:session_died for A),
+	// while sibling Thread B DID observe provider:session_died on the wedged Conn.
+	siblingDied := false
 	for _, ev := range bus.allEvents() {
-		if ev.Name != "provider:session_status" {
+		if ev.Name != "provider:session_died" {
 			continue
 		}
 		payload, _ := json.Marshal(ev.Data)
 		s := string(payload)
-		if strings.Contains(s, threadA.ID) && strings.Contains(s, `"error"`) {
-			t.Fatalf("stopped thread A emitted unexpected error status: %s", s)
+		if strings.Contains(s, threadA.ID) {
+			t.Fatalf("stopped thread A emitted unexpected provider:session_died: %s", s)
+		}
+		if strings.Contains(s, threadB.ID) {
+			siblingDied = true
+		}
+	}
+	if !siblingDied {
+		t.Fatal("expected sibling thread B to receive provider:session_died after wedged pooled Conn was aborted")
+	}
+}
+
+// TestStopSessionUnblocksHungClaudeInterrupt proves that an InterruptTurn
+// blocked inside Claude's control_request wait (holding threadLocks) unblocks
+// promptly when StopSession cancels the thread's active provider op context,
+// and closes intentionally with zero provider:session_died events.
+func TestStopSessionUnblocksHungClaudeInterrupt(t *testing.T) {
+	t.Parallel()
+	app, bus := setupE2EApp(t)
+	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
+	if err != nil {
+		t.Fatalf("createTestThread: %v", err)
+	}
+
+	// Mock Claude CLI: emits init, then ignores control_request forever (never
+	// sends control_response so Interrupt blocks waiting for ack).
+	script := `#!/bin/sh
+printf '{"type":"system","subtype":"init","session_id":"hung-interrupt-session"}\n'
+exec sleep 60
+`
+	binary := filepath.Join(t.TempDir(), "claude")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatalf("Update claudeBinaryPath: %v", err)
+	}
+	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatalf("startSessionTakingLock: %v", err)
+	}
+
+	interruptDone := make(chan error, 1)
+	go func() {
+		interruptDone <- app.InterruptTurn(thread.ID, nil)
+	}()
+
+	// Wait until InterruptTurn entered the tracked provider op (holding threadLocks).
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !app.hasActiveSend(thread.ID) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.hasActiveSend(thread.ID) {
+		t.Fatal("InterruptTurn never entered tracked provider op")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- app.StopSession(thread.ID)
+	}()
+
+	select {
+	case err := <-interruptDone:
+		if err == nil {
+			t.Fatal("InterruptTurn unexpectedly succeeded without control_response")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("InterruptTurn remained blocked after StopSession cancelled active op")
+	}
+
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatalf("StopSession error = %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("StopSession deadlocked behind blocked InterruptTurn")
+	}
+
+	for _, ev := range bus.allEvents() {
+		if ev.Name == "provider:session_died" {
+			payload, _ := json.Marshal(ev.Data)
+			t.Fatalf("unexpected provider:session_died on StopSession during Interrupt: %s", payload)
 		}
 	}
 }

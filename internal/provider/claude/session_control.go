@@ -158,17 +158,22 @@ func (s *Session) SetInteractionMode(ctx context.Context, mode provider.Interact
 // per-success side effects (e.g. setPermissionMode caching the new
 // mode).
 func (s *Session) sendControlRequest(ctx context.Context, opName string, request map[string]any) (*controlResponseResult, error) {
-	requestID, ch, err := s.writeControlRequest(ctx, opName, request)
-	if err != nil {
-		return nil, err
-	}
-
 	subtype, _ := request["subtype"].(string)
 	timeout := s.controlRequestTimeoutFor(subtype)
 	ceiling := s.controlRequestCeiling
 	if ceiling <= 0 {
 		ceiling = DefaultControlRequestCeiling
 	}
+	// Bound the stdin pipe write by the control request's budget before waiting
+	// for control_response so a wedged CLI stdin pipe cannot hang Interrupt or
+	// set_permission_mode indefinitely even when ctx has no deadline.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, min(timeout, ceiling))
+	requestID, ch, err := s.writeControlRequest(writeCtx, opName, request)
+	cancelWrite()
+	if err != nil {
+		return nil, err
+	}
+
 	written := time.Now()
 	timer := time.NewTimer(min(timeout, ceiling))
 	defer timer.Stop()

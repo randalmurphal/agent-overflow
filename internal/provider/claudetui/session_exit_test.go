@@ -873,3 +873,57 @@ func TestTheContextWatcherClosesTheSession(t *testing.T) {
 		t.Fatalf("statuses = %v, want [disconnected]", got)
 	}
 }
+
+// Regression: when StopSession marks a claudetui session closing and cancels
+// an active Send/Interrupt context while writePTYCtx is stalled on a child
+// that stopped reading the PTY, closing the PTY wakes the blocked Write,
+// Close() still completes cleanly (does not deadlock on closing vs closeStarted),
+// and the teardown status is "disconnected" alone (no "error"/auto-reconnect).
+func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T) {
+	rec := newExitRecorder()
+	promptDir := t.TempDir()
+	// Child switches the PTY to non-canonical raw mode and sleeps without
+	// reading so a large write stalls on the master fd (as a wedged Ink TUI does).
+	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo 2>/dev/null || true\nexec sleep 60\n", promptDir)
+	s := newTestSession(t, context.Background(), cfg, rec)
+	time.Sleep(80 * time.Millisecond)
+
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	writeErrCh := make(chan error, 1)
+	go func() {
+		// 512 KiB exceeds kernel PTY buffer so Write blocks until PTY closes.
+		writeErrCh <- s.writePTYCtx(writeCtx, []byte(strings.Repeat("x", 512*1024)))
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	s.MarkClosing()
+	cancelWrite()
+
+	select {
+	case err := <-writeErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("writePTYCtx err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("writePTYCtx remained stalled after MarkClosing + cancel")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- s.Close()
+	}()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close() after MarkClosing = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() deadlocked after MarkClosing")
+	}
+
+	rec.waitDisconnected(t)
+	assertReleased(t, s, promptDir)
+	if got := statusEvents(rec.snapshot()); !slices.Equal(got, []string{"disconnected"}) {
+		t.Fatalf("statuses = %v, want [disconnected] (no error/auto-reconnect)", got)
+	}
+}
