@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -810,75 +811,131 @@ func TestCleanupThreadDrainAllPersistsHealthyRowBehindFailingRow(t *testing.T) {
 	}
 }
 
-// TestLaterNotificationAndToolStartRespectRetainedRetryBacklog pins Must-Fix #3:
-// once a stream closes and row A is retained in the same-scope retry backlog,
-// neither a new same-scope notification nor a later same-scope EventToolStart
-// may overtake A while A's transient failure is active; once the failure clears,
-// A persists with a lower item_index than the later row, and a permanently
-// failing A eventually drops after maxInterruptQueuePersistAttempts without
-// wedging later rows.
-func TestLaterNotificationAndToolStartRespectRetainedRetryBacklog(t *testing.T) {
-	t.Run("later_tool_start", func(t *testing.T) {
-		router, st, raw, _, _ := newUnsavedRowRouter(t)
-		now := time.UnixMilli(1_700_000_000_000)
+type gatingUnsavedObserver struct {
+	*unsavedRowRecorder
+	targetID string
+	once     sync.Once
+	entered  chan struct{}
+	release  chan struct{}
+}
 
+func (g *gatingUnsavedObserver) RowRefused(row UnsavedRow, err error) {
+	g.unsavedRowRecorder.RowRefused(row, err)
+	if row.ItemID == g.targetID {
+		g.once.Do(func() {
+			close(g.entered)
+			<-g.release
+		})
+	}
+}
+
+// TestDeferOrPersistSerializesWithInProgressDrainAndRespectsBacklog pins
+// Must-Fix #3: a same-scope notification arriving via deferOrPersist while
+// drainQueueLocked has popped its batch and is writing/requeueing waits on
+// drainLock instead of bypassing onto the direct write path, and notifications
+// arriving after a stream closes behind a retained retry backlog stay in FIFO
+// order while permanent failures drop at maxInterruptQueuePersistAttempts.
+func TestDeferOrPersistSerializesWithInProgressDrainAndRespectsBacklog(t *testing.T) {
+	t.Run("interleaved_with_in_progress_drain", func(t *testing.T) {
+		router, st, raw, recorder, _ := newUnsavedRowRouter(t)
+		gate := &gatingUnsavedObserver{
+			unsavedRowRecorder: recorder,
+			targetID:           "gate-row-a",
+			entered:            make(chan struct{}),
+			release:            make(chan struct{}),
+		}
+		router.SetUnsavedRowObserver(gate)
+
+		now := time.UnixMilli(1_700_000_000_000)
 		if err := router.Handle(provider.ProviderEvent{
 			Kind: provider.EventTextDelta, ThreadID: "t1", Content: "streaming", Timestamp: now,
 		}); err != nil {
 			t.Fatalf("delta: %v", err)
 		}
 		rowA := store.Item{
-			ID:        "backlog-a-tool",
+			ID:        "gate-row-a",
 			ThreadID:  "t1",
 			TurnIndex: 1,
 			Kind:      itemKindNotification,
 			Role:      "system",
 			Status:    statusCompleted,
-			Summary:   "Earlier notice A",
+			Summary:   "Earlier gated notice A",
 			CreatedAt: now.UnixMilli(),
 			UpdatedAt: now.UnixMilli(),
 		}
 		if err := router.maybeDeferOrPersist("t1", rowA, nil); err != nil {
 			t.Fatalf("queue rowA: %v", err)
 		}
-		if _, err := raw.Exec(`CREATE TRIGGER fail_backlog_a_tool BEFORE INSERT ON items WHEN NEW.id = 'backlog-a-tool' BEGIN SELECT RAISE(ABORT, 'temporary busy'); END`); err != nil {
+		if _, err := raw.Exec(`CREATE TRIGGER fail_gate_row_a BEFORE INSERT ON items WHEN NEW.id = 'gate-row-a' BEGIN SELECT RAISE(ABORT, 'temporary busy'); END`); err != nil {
 			t.Fatalf("create trigger: %v", err)
 		}
-		defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_backlog_a_tool`) }()
+		defer func() { _, _ = raw.Exec(`DROP TRIGGER IF EXISTS fail_gate_row_a`) }()
 
-		// Close stream -> drain attempt 1 fails transiently -> rowA retained with stream count 0.
-		if err := router.Handle(provider.ProviderEvent{
-			Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
-		}); err != nil {
+		// Close the stream in the background; drainQueueLocked pops rowA (leaving
+		// st.interruptQueue temporarily empty), hits the trigger, and pauses at gate.
+		stopDone := make(chan error, 1)
+		go func() {
+			err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: now.Add(time.Second),
+			})
+			router.WaitForPendingSettles()
+			stopDone <- err
+		}()
+
+		select {
+		case <-gate.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("drain did not reach RowRefused gate for gate-row-a")
+		}
+
+		// While drainQueueLocked is mid-flight with st.interruptQueue empty and
+		// rowA not yet re-prepended, send same-scope rowB via maybeDeferOrPersist.
+		rowB := store.Item{
+			ID:        "gate-row-b",
+			ThreadID:  "t1",
+			TurnIndex: 1,
+			Kind:      itemKindNotification,
+			Role:      "system",
+			Status:    statusCompleted,
+			Summary:   "Later notice B",
+			CreatedAt: now.Add(2 * time.Second).UnixMilli(),
+			UpdatedAt: now.Add(2 * time.Second).UnixMilli(),
+		}
+		deferDone := make(chan error, 1)
+		go func() {
+			deferDone <- router.maybeDeferOrPersist("t1", rowB, nil)
+		}()
+
+		// rowB must block behind drainLock rather than bypassing onto the direct path.
+		select {
+		case err := <-deferDone:
+			t.Fatalf("maybeDeferOrPersist(rowB) returned early during active drain (err=%v); must serialize with drainLock", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if _, found, err := st.GetThreadItem("t1", rowB.ID); err != nil || found {
+			t.Fatalf("rowB bypassed active drain into SQLite: found=%v err=%v", found, err)
+		}
+
+		// Release the drain -> rowA is re-queued (attempt 1), then rowB acquires
+		// drainLock, sees rowA in st.interruptQueue, appends behind rowA, and
+		// runs idle drain (attempt 2, keeping [rowA, rowB] in FIFO order).
+		close(gate.release)
+		if err := <-stopDone; err != nil {
 			t.Fatalf("block stop: %v", err)
 		}
-		router.WaitForPendingSettles()
-		if !router.rowQueued("t1", rowA.ID) {
-			t.Fatalf("prerequisite: expected %s retained in retry backlog", rowA.ID)
+		if err := <-deferDone; err != nil {
+			t.Fatalf("maybeDeferOrPersist(rowB): %v", err)
 		}
 
-		// Later top-level EventToolStart arrives while rowA's failure is STILL active.
-		// handleToolStart tries drain (attempt 2, still retained), then queues tool-later behind rowA.
-		toolMeta, _ := json.Marshal(map[string]any{
-			"toolName": "Read",
-			"input":    map[string]any{"file_path": "/tmp/later.go"},
-		})
-		if err := router.Handle(provider.ProviderEvent{
-			Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "tool-later",
-			ItemType: "Read", Meta: toolMeta, Timestamp: now.Add(2 * time.Second),
-		}); err != nil {
-			t.Fatalf("later tool start: %v", err)
+		if _, found, err := st.GetThreadItem("t1", rowB.ID); err != nil || found {
+			t.Fatalf("rowB persisted ahead of failed rowA: found=%v err=%v", found, err)
+		}
+		if !router.rowQueued("t1", rowA.ID) || !router.rowQueued("t1", rowB.ID) {
+			t.Fatalf("expected both %s and %s queued in FIFO order", rowA.ID, rowB.ID)
 		}
 
-		if _, found, err := st.GetThreadItem("t1", "tool-later"); err != nil || found {
-			t.Fatalf("tool-later overtook retained backlog row A: found=%v err=%v", found, err)
-		}
-		if !router.rowQueued("t1", "tool-later") {
-			t.Fatalf("expected tool-later to be queued behind retained row A")
-		}
-
-		// Clear transient failure and drain -> A precedes tool-later in item_index order.
-		if _, err := raw.Exec(`DROP TRIGGER fail_backlog_a_tool`); err != nil {
+		// Drop trigger and drain -> rowA persists strictly before rowB.
+		if _, err := raw.Exec(`DROP TRIGGER fail_gate_row_a`); err != nil {
 			t.Fatalf("drop trigger: %v", err)
 		}
 		router.drainInterruptQueueIfIdle("t1")
@@ -887,12 +944,12 @@ func TestLaterNotificationAndToolStartRespectRetainedRetryBacklog(t *testing.T) 
 		if err != nil || !foundA {
 			t.Fatalf("lookup rowA after drain: found=%v err=%v", foundA, err)
 		}
-		gotTool, foundTool, err := st.GetThreadItem("t1", "tool-later")
-		if err != nil || !foundTool {
-			t.Fatalf("lookup tool-later after drain: found=%v err=%v", foundTool, err)
+		gotB, foundB, err := st.GetThreadItem("t1", rowB.ID)
+		if err != nil || !foundB {
+			t.Fatalf("lookup rowB after drain: found=%v err=%v", foundB, err)
 		}
-		if gotA.ItemIndex >= gotTool.ItemIndex {
-			t.Fatalf("wire order inverted: rowA.ItemIndex=%d >= tool-later.ItemIndex=%d", gotA.ItemIndex, gotTool.ItemIndex)
+		if gotA.ItemIndex >= gotB.ItemIndex {
+			t.Fatalf("FIFO order inverted across concurrent drain/defer: rowA.ItemIndex=%d >= rowB.ItemIndex=%d", gotA.ItemIndex, gotB.ItemIndex)
 		}
 	})
 

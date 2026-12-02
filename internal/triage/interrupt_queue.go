@@ -24,9 +24,8 @@ import (
 // so it never takes the lock again.
 
 type queuedPersistence struct {
-	item         store.Item
-	payload      *store.Payload
-	inputPayload *store.Payload
+	item    store.Item
+	payload *store.Payload
 	// end is set on an agent's completion sibling: persisting it ends the
 	// agent.
 	end *agentEnd
@@ -66,9 +65,6 @@ func replaceOrAppendQueued(st *threadState, queued queuedPersistence) {
 	if queued.payload != nil && queued.item.PayloadID == "" {
 		queued.item.PayloadID = queued.payload.ID
 	}
-	if queued.inputPayload != nil && queued.item.InputPayloadID == "" {
-		queued.item.InputPayloadID = queued.inputPayload.ID
-	}
 	for i := len(st.interruptQueue) - 1; i >= 0; i-- {
 		if st.interruptQueue[i].item.ID == queued.item.ID {
 			if isImmutableSettledQueuedItem(st.interruptQueue[i].item) {
@@ -76,9 +72,6 @@ func replaceOrAppendQueued(st *threadState, queued queuedPersistence) {
 			}
 			if queued.payload == nil && st.interruptQueue[i].payload != nil && queued.item.PayloadID == st.interruptQueue[i].payload.ID {
 				queued.payload = st.interruptQueue[i].payload
-			}
-			if queued.inputPayload == nil && st.interruptQueue[i].inputPayload != nil && queued.item.InputPayloadID == st.interruptQueue[i].inputPayload.ID {
-				queued.inputPayload = st.interruptQueue[i].inputPayload
 			}
 			if queued.end == nil && st.interruptQueue[i].end != nil {
 				queued.end = st.interruptQueue[i].end
@@ -119,11 +112,16 @@ func (r *Router) maybeDeferOrPersist(threadID string, item store.Item, payload *
 }
 
 // deferOrPersist queues queued behind its scope's open stream or any
-// same-scope retry backlog, or persists it now. When the scope has no open
+// same-scope retry backlog, or persists it now. Holding drainLock across the
+// queue-vs-direct check and write serializes with drainQueueLocked so a row
+// arriving while a drain has popped its batch and is writing/requeueing never
+// overtakes that batch onto the direct write path. When the scope has no open
 // stream but already holds a retry backlog, queueing behind it and kicking an
 // idle drain preserves FIFO order without stranding rows once the transient
 // error clears.
 func (r *Router) deferOrPersist(threadID string, queued queuedPersistence) error {
+	lock := r.drainLock(threadID)
+	lock.Lock()
 	r.mu.Lock()
 	if st := r.threadStateIfPresent(threadID); st != nil {
 		streamOpen := st.streamingScopeCounts[queued.item.ParentID] > 0
@@ -132,49 +130,27 @@ func (r *Router) deferOrPersist(threadID string, queued queuedPersistence) error
 			replaceOrAppendQueued(st, queued)
 			r.mu.Unlock()
 			if !streamOpen {
-				r.drainInterruptQueueIfIdle(threadID)
+				err := r.drainQueueLocked(threadID, false, idleScopeRow)
+				lock.Unlock()
+				if err != nil {
+					r.providerWriteFailed(threadID, "drain interrupt queue for thread "+threadID, err)
+				}
+				return nil
 			}
+			lock.Unlock()
 			return nil
 		}
 		removeQueuedByID(st, queued.item.ID)
 	}
 	r.mu.Unlock()
 	if queued.end == nil {
-		_, err := r.persistItemWithEmit(queued.item, queued.payload, queued.inputPayload, true)
+		err := r.persistItem(queued.item, queued.payload)
+		lock.Unlock()
 		return err
 	}
-	lock := r.drainLock(threadID)
-	lock.Lock()
 	defer lock.Unlock()
 	_, err := r.persistAgentEndLocked(queued.item, queued.payload, *queued.end)
 	return err
-}
-
-// queueBehindIdleScopeBacklog appends queued behind a same-scope retry backlog
-// when the scope has no open stream (or updates an already-queued row in place)
-// so a later tool launch does not overtake a retained retryable row. Reports
-// whether queued was placed in the interrupt queue.
-func (r *Router) queueBehindIdleScopeBacklog(threadID string, queued queuedPersistence, alreadyQueued bool) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	st := r.threadStateIfPresent(threadID)
-	if st == nil {
-		return false
-	}
-	if alreadyQueued {
-		for i := len(st.interruptQueue) - 1; i >= 0; i-- {
-			if st.interruptQueue[i].item.ID == queued.item.ID {
-				replaceOrAppendQueued(st, queued)
-				return true
-			}
-		}
-		return false
-	}
-	if st.streamingScopeCounts[queued.item.ParentID] == 0 && hasQueuedForScopeLocked(st, queued.item.ParentID) {
-		replaceOrAppendQueued(st, queued)
-		return true
-	}
-	return false
 }
 
 // writtenOrQueuedItemForWrite returns row id of threadID where its latest
@@ -500,7 +476,7 @@ func (r *Router) drainQueueLocked(threadID string, finalCleanup bool, decide fun
 			if next.queued.end != nil {
 				committed, err = r.persistAgentEndLocked(item, next.queued.payload, *next.queued.end)
 			} else {
-				_, err = r.persistItemWithEmit(item, next.queued.payload, next.queued.inputPayload, true)
+				err = r.persistItem(item, next.queued.payload)
 			}
 			if err != nil {
 				log.Printf("triage: drain persist failed for item %s on thread %s: %v", item.ID, threadID, err)
