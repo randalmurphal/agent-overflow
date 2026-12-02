@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	neturl "net/url"
 	"strings"
 	"testing"
@@ -204,5 +205,43 @@ func TestPageURLDecoratorAppliesToBothShapes(t *testing.T) {
 	}
 	if !strings.Contains(answer.URL, "cid=boot-1") {
 		t.Fatalf("webview page url lost the boot's parameters: %q", answer.URL)
+	}
+}
+
+// TestPageURLRefusesOffHostPeer verifies /pageurl enforces loopback peer
+// locality: an off-host peer (even carrying a valid launch credential) gets
+// 404 for both plain and webview shapes and cannot mint tickets or evict the
+// ticket book.
+func TestPageURLRefusesOffHostPeer(t *testing.T) {
+	f := newServerFixture(t)
+
+	// Mint one legitimate ticket first and confirm off-host /pageurl traffic
+	// can neither mint new tickets nor evict this one from the bounded book.
+	keepTicket, err := f.srv.MintPageTicket()
+	if err != nil {
+		t.Fatalf("MintPageTicket: %v", err)
+	}
+	before := f.srv.cred.tickets.outstanding()
+
+	for _, query := range []string{"", "?" + pagehost.Param + "=" + pagehost.Webview} {
+		for range maxOutstandingTickets + 4 {
+			req := httptest.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+PageURLPath+query, nil)
+			req.RemoteAddr = "198.51.100.7:43210"
+			req.Header.Set("Authorization", "Bearer test-token")
+			rec := httptest.NewRecorder()
+			f.srv.handlePageURL(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("off-host GET %s%s status = %d, want 404", PageURLPath, query, rec.Code)
+			}
+		}
+	}
+
+	if after := f.srv.cred.tickets.outstanding(); after != before {
+		t.Fatalf("off-host /pageurl changed ticket book count %d -> %d", before, after)
+	}
+	resp := bootstrapWithTicket(t, f.srv.Addr(), keepTicket)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pre-existing ticket was evicted by off-host /pageurl: status = %d, want 200", resp.StatusCode)
 	}
 }

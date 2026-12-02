@@ -1857,6 +1857,10 @@ func (s *Server) handlePageURL(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !loopback.PeerAddress(r.RemoteAddr) {
+		http.NotFound(w, r)
+		return
+	}
 	if !OriginAllowed(r, s.currentOriginPatterns()) || !s.cred.Authenticate(r) {
 		http.NotFound(w, r)
 		return

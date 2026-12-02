@@ -730,8 +730,9 @@ var Routes = []Route{
 			"— the Windows launcher's reload, ao-harness, the e2e rig. " +
 			"Two shapes: plain text with the ticket on the URL for a " +
 			"browser, JSON with the two halves apart for a host that " +
-			"owns its window and injects the ticket instead. Minting a " +
-			"credential requires presenting one.",
+			"owns its window and injects the ticket instead. Loopback-only: " +
+			"off-host peers are rejected with 404 before authentication or " +
+			"ticket minting. Minting a credential requires presenting one.",
 	},
 	{
 		Pattern:    "/healthz",
