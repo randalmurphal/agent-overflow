@@ -545,3 +545,113 @@ func TestListWorkItemPhasesFailureDuringRebuildParksItemAndLeavesItResumable(t *
 	}
 	requireItemState(t, h.store, "bad-phases", StateRunning, "")
 }
+
+// TestFanOutListWorkItemPhasesFailureDuringRebuildRecoversOnBareResume pins
+// Must-Fix #1: when ListWorkItemPhases fails transiently during rebuild on a
+// fan-out run with a running agent unit, rebuild parks the item cleanly
+// without disrupting sibling recovery, and bare Resume sweeps the dead
+// running unit + unswept attempt and relaunches it once reads succeed.
+func TestFanOutListWorkItemPhasesFailureDuringRebuildRecoversOnBareResume(t *testing.T) {
+	workflow := fanOutWorkflow("fanout-phase-read-fail", 2)
+	snapshot, err := json.Marshal(Snapshot{Workflow: workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingWorkflow := onePhaseWorkflow("fanout-sibling", nil, []def.Route{{To: "done"}})
+	siblingSnapshot, err := json.Marshal(Snapshot{Workflow: siblingWorkflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := &failListPhasesOnce{targetID: "bad-fanout"}
+	h := newHarnessWith(t, harnessOptions{
+		workflows: map[string]def.Workflow{
+			"fanout-phase-read-fail": workflow,
+			"fanout-sibling":         siblingWorkflow,
+		},
+		projectIDs: []string{"project"},
+		beforeStart: func(database *store.Store) {
+			fanItem := testItem("bad-fanout", "project", "fanout-phase-read-fail", 0)
+			if err := database.CreateWorkItem(fanItem); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(fanItem.ID, snapshot, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(fanItem.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: fanItem.ID, PhaseID: "work", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemUnits([]store.WorkItemUnit{
+				{
+					ItemID: fanItem.ID, PhaseID: "work", Attempt: 1, UnitID: "work-unit-0",
+					UnitIndex: 0, Kind: store.WorkItemUnitKindUnit, Provider: testProvider,
+					Status: store.WorkItemUnitDone, UnitAttempt: 1,
+					Envelope: doneEnvelope(true), StartedAt: 22, EndedAt: 23,
+				},
+				{
+					ItemID: fanItem.ID, PhaseID: "work", Attempt: 1, UnitID: "work-unit-1",
+					UnitIndex: 1, Kind: store.WorkItemUnitKindUnit, Provider: testProvider,
+					Status: store.WorkItemUnitRunning, UnitAttempt: 1, StartedAt: 22,
+				},
+				{
+					ItemID: fanItem.ID, PhaseID: "work", Attempt: 1, UnitID: "work-join",
+					UnitIndex: 2, Kind: store.WorkItemUnitKindJoin, Provider: testProvider,
+					Status: store.WorkItemUnitPending, UnitAttempt: 1,
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Sibling running item must still crash-sweep cleanly despite bad-fanout's read error.
+			sib := testItem("sibling-ok", "project", "fanout-sibling", 1)
+			if err := database.CreateWorkItem(sib); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemRunStart(sib.ID, siblingSnapshot, "", "", "", 20); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateWorkItemState(sib.ID, string(StateRunning), "", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CreateWorkItemPhase(store.WorkItemPhase{
+				ItemID: sib.ID, PhaseID: "work", Attempt: 1,
+				InputEnvelope: json.RawMessage(`{"vars":{}}`), Status: "running", StartedAt: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		wrapStore: func(handle persistence) persistence {
+			wrapper.persistence = handle
+			return wrapper
+		},
+	})
+
+	errs := h.emitter.errorEvents("bad-fanout")
+	if len(errs) == 0 || errs[0].detail == nil || !strings.Contains(errs[0].detail.Error(), "list phases") {
+		t.Fatalf("expected list phases error emitted for bad-fanout, got %+v", errs)
+	}
+	requireItemState(t, h.store, "sibling-ok", StateNeedsHuman, ReasonInterrupted)
+	requireItemState(t, h.store, "bad-fanout", StateNeedsHuman, ReasonInterrupted)
+
+	// Bare Resume must finish the deferred crash sweep on work-unit-1, preserve
+	// done work-unit-0, reopen the fan-out attempt, and relaunch work-unit-1.
+	if err := h.engine.Resume("bad-fanout", "", false); err != nil {
+		t.Fatalf("bare Resume(bad-fanout) failed: %v", err)
+	}
+	requireItemState(t, h.store, "bad-fanout", StateRunning, "")
+	starts := h.runner.started()
+	if len(starts) != 1 || starts[0].Key.ItemID != "bad-fanout" || starts[0].Key.UnitID != "work-unit-1" {
+		t.Fatalf("resumed fan-out starts = %+v, want only [bad-fanout/work-unit-1]", starts)
+	}
+	h.requireUnitStatuses(t, "bad-fanout", "work", 1, map[string]string{
+		"work-unit-0": store.WorkItemUnitDone,
+		"work-unit-1": store.WorkItemUnitRunning,
+		"work-join":   store.WorkItemUnitPending,
+	})
+}

@@ -175,6 +175,32 @@ func (e *Engine) sweepPersistedUnits(item *runtimeItem, phaseStatus string, reta
 	return nil
 }
 
+// finishDeferredCrashSweep completes the crash sweep that startup rebuild
+// could not run when ListWorkItemPhases failed transiently while parking the
+// item: dead non-call running units are marked failed and the still-running
+// phase attempt is marked parked so Resume and unit recovery can reopen it.
+func (e *Engine) finishDeferredCrashSweep(item *runtimeItem, phase def.Phase, attempt store.WorkItemPhase) error {
+	e.observePhaseTimestamps(attempt)
+	if phase.EffectiveShape() == def.ShapeFanOut {
+		if err := e.failInterruptedUnitRows(item, phase, attempt); err != nil {
+			return err
+		}
+	}
+	endedAt := e.timestamp()
+	if err := e.store.CompleteWorkItemPhase(
+		item.item.ID, attempt.PhaseID, attempt.Attempt,
+		attempt.OutputEnvelope, attempt.GateTrace,
+		"parked", attempt.ParkCause, 0, endedAt,
+	); err != nil {
+		return fmt.Errorf("finish deferred crash sweep %s/%s/%d: %w", item.item.ID, attempt.PhaseID, attempt.Attempt, err)
+	}
+	e.emitPhaseState(PhaseEvent{
+		ItemID: item.item.ID, PhaseID: attempt.PhaseID,
+		Attempt: attempt.Attempt, Status: "parked", OccurredAt: endedAt,
+	})
+	return nil
+}
+
 // restoreFanOut rebuilds a parked attempt's fan-out state from persistence. The
 // expansion is re-derived from the attempt's frozen input variables, so ids and
 // element bindings come out identical to the ones the rows were written with; a
@@ -200,6 +226,15 @@ func (e *Engine) restoreFanOut(item *runtimeItem) error {
 	// have run. Seed the engine clock from the attempt first, so a restarted
 	// process cannot record a unit as starting before the attempt it belongs to.
 	e.observePhaseTimestamps(attempt)
+	// If startup rebuild parked this item as interrupted because
+	// ListWorkItemPhases failed transiently, the attempt and its non-call
+	// running units were never swept. Finish that crash sweep now that the
+	// phase data is readable again so bare Resume and unit actions can recover.
+	if State(item.item.State) == StateNeedsHuman && Reason(item.item.Reason) == ReasonInterrupted && attempt.Status == "running" {
+		if err := e.finishDeferredCrashSweep(item, phase, attempt); err != nil {
+			return fmt.Errorf("restore fan-out %s/%s/%d: %w", item.item.ID, item.phaseID, item.attempt, err)
+		}
+	}
 	var input PhaseInput
 	if len(attempt.InputEnvelope) > 0 {
 		if err := decodeJSON(attempt.InputEnvelope, &input); err != nil {

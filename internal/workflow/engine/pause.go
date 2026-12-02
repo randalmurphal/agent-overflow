@@ -268,6 +268,11 @@ func (e *Engine) resumeItem(itemID string) error {
 	if !found {
 		return fmt.Errorf("resume item %q: attempt %s/%d has no row", itemID, item.phaseID, item.attempt)
 	}
+	if Reason(item.item.Reason) == ReasonInterrupted && current.Status == "running" {
+		if err := e.finishDeferredCrashSweep(item, phase, current); err != nil {
+			return fmt.Errorf("resume item %q: %w", itemID, err)
+		}
+	}
 	threadID, err := e.resumableThread(item, current.ThreadID, resumeAction)
 	if err != nil {
 		return err
