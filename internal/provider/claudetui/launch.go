@@ -218,7 +218,7 @@ func hookSettingsJSON(cfg Config) (string, error) {
 		block["autoMemoryEnabled"] = false
 		block["env"] = claude.NativeMemoryOffEnv(true)
 	}
-	if permissions := claude.AccessPermissions(cfg.AccessDirs); permissions != nil {
+	if permissions := claude.AccessPermissions(cfg.AccessDirs, cfg.ReadFiles, cfg.DisallowedTools); permissions != nil {
 		block["permissions"] = permissions
 	}
 

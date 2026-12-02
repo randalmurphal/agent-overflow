@@ -631,7 +631,7 @@ func (a *App) spawnProviderSession(
 		cfg.EventLogger = a.logger
 		cfg.Reaper = a.groupReaper("claude session")
 		cfg.MCPServers = mcpServers
-		cfg.AdditionalDirs, err = a.claudeAdditionalDirs(threadID)
+		cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
 		if err != nil {
 			return session{}, err
 		}
@@ -928,7 +928,7 @@ func (a *App) claudeTUISessionConfig(
 		opts.ClaudeMaxCommandTimeoutHours,
 	)
 	var err error
-	cfg.AdditionalDirs, err = a.claudeAdditionalDirs(threadID)
+	cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
 	if err != nil {
 		return claudetui.Config{}, err
 	}

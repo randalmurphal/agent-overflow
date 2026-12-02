@@ -224,11 +224,15 @@ func TestReadableDirsForThreadNeverGrantsAncestorTopLevelDirForLegacyFlatImage(t
 	if err := meta.CreatePointerFork(fork, "source", store.ForkCut{}, func(summary string) string { return summary }, 2); err != nil {
 		t.Fatal(err)
 	}
-	dirs, err := s.ReadableDirsForThread("fork")
+	dirs, files, err := s.ReadableAccessForThread("fork")
 	if err != nil {
-		t.Fatalf("ReadableDirsForThread(fork): %v", err)
+		t.Fatalf("ReadableAccessForThread(fork): %v", err)
 	}
 	if slices.Contains(dirs, sourceDir) || slices.Contains(dirs, s.Root()) {
-		t.Fatalf("ReadableDirsForThread(fork) = %v, must not grant ancestor thread dir %s or root", dirs, sourceDir)
+		t.Fatalf("ReadableAccessForThread(fork) dirs = %v, must not grant ancestor thread dir %s or root", dirs, sourceDir)
+	}
+	wantLegacyPath := filepath.Join(s.Root(), legacyRel)
+	if !slices.Equal(files, []string{wantLegacyPath}) {
+		t.Fatalf("ReadableAccessForThread(fork) files = %v, want [%s]", files, wantLegacyPath)
 	}
 }

@@ -180,24 +180,28 @@ func (s *Store) EnsureThreadDir(threadID string) (string, error) {
 	return dir, nil
 }
 
-// ReadableDirsForThread returns the sorted, deduplicated directories holding
-// attachments threadID may read: its own private thread directory (created if
-// absent) plus the existing per-attachment directories of any owned or
-// pointer-fork-inherited attachments stored outside that directory. It never
-// returns the shared attachments root or another thread's top-level directory
-// (e.g., for a legacy flat image row), so a fork can never inherit access to
-// post-cut sibling files or images in an ancestor thread.
-func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
+// ReadableAccessForThread returns the directories (`dirs`) and exact file paths
+// (`files`) holding attachments threadID may read:
+//   - `dirs` always starts with threadID's own private directory (created if
+//     absent) followed by the existing per-attachment directories
+//     (`<root>/<ancestor>/<id>`) of any inherited attachments. It never
+//     includes `s.root` or an ancestor's top-level thread directory.
+//   - `files` lists the exact paths of any inherited legacy flat attachments
+//     (`<root>/<ancestor>/<id>.<ext>`) whose parent is an ancestor's top-level
+//     thread directory, so launchers can grant exact-file Read access without
+//     exposing post-cut sibling files in the ancestor directory.
+func (s *Store) ReadableAccessForThread(threadID string) (dirs, files []string, err error) {
 	threadDir, err := s.EnsureThreadDir(threadID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	relPaths, err := s.meta.ReadableAttachmentRelativePaths(threadID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	dirs := []string{threadDir}
-	seen := map[string]bool{threadDir: true}
+	dirs = []string{threadDir}
+	seenDirs := map[string]bool{threadDir: true}
+	seenFiles := map[string]bool{}
 	threadPrefix := threadDir + string(os.PathSeparator)
 	cleanRoot := filepath.Clean(s.root)
 	for _, rel := range relPaths {
@@ -206,20 +210,42 @@ func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
 			continue
 		}
 		dir := filepath.Clean(filepath.Dir(abs))
-		// Never grant the shared root or a top-level ancestor thread dir
-		// (`<root>/<otherThread>`), only a per-attachment subdirectory
-		// (`<root>/<otherThread>/<attachmentID>`).
-		if dir == cleanRoot || filepath.Dir(dir) == cleanRoot || dir == threadDir || strings.HasPrefix(dir, threadPrefix) || seen[dir] {
+		if dir == cleanRoot || dir == threadDir || strings.HasPrefix(dir, threadPrefix) {
+			continue
+		}
+		// Legacy flat attachment directly inside an ancestor thread directory
+		// (`<root>/<ancestor>/<id>.<ext>`): grant only the exact file, never
+		// `<root>/<ancestor>`.
+		if filepath.Dir(dir) == cleanRoot {
+			cleanAbs := filepath.Clean(abs)
+			if seenFiles[cleanAbs] {
+				continue
+			}
+			info, err := os.Stat(cleanAbs)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			seenFiles[cleanAbs] = true
+			files = append(files, cleanAbs)
+			continue
+		}
+		if seenDirs[dir] {
 			continue
 		}
 		info, err := os.Stat(dir)
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		seen[dir] = true
+		seenDirs[dir] = true
 		dirs = append(dirs, dir)
 	}
-	return dirs, nil
+	return dirs, files, nil
+}
+
+// ReadableDirsForThread returns the directory portion of ReadableAccessForThread.
+func (s *Store) ReadableDirsForThread(threadID string) ([]string, error) {
+	dirs, _, err := s.ReadableAccessForThread(threadID)
+	return dirs, err
 }
 
 // MaxSizeFor is the per-kind payload cap: images are re-encoded into a
@@ -682,16 +708,24 @@ func (s *Store) Delete(threadID, attachmentID string) error {
 		return err
 	}
 	return s.meta.ReleaseAttachment(threadID, attachmentID, func() error {
+		// Every attachment created under the current layout owns `<thread>/<id>`.
+		// Remove that directory atomically via os.RemoveAll so stray OS files
+		// (e.g., `.DS_Store`) inside `<thread>/<id>` never leave a rolled-back
+		// DB row pointing at already-unlinked bytes. Only fall back to
+		// single-path os.Remove when the payload path is not under a dedicated
+		// `<id>` directory (legacy flat image rows) or when a directory was
+		// unexpectedly planted at `absolutePath`.
+		dir := filepath.Dir(absolutePath)
+		if filepath.Base(dir) == record.ID {
+			if info, err := os.Lstat(absolutePath); err != nil || !info.IsDir() {
+				if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("attachment: remove attachment dir: %w", err)
+				}
+				return nil
+			}
+		}
 		if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("attachment: remove file: %w", err)
-		}
-		// Every attachment created under the current layout owns `<thread>/<id>`.
-		// The base check is the tripwire: legacy flat image rows (`<thread>/<id>.<ext>`)
-		// skip removing the parent thread directory.
-		if dir := filepath.Dir(absolutePath); filepath.Base(dir) == record.ID {
-			if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("attachment: remove attachment dir: %w", err)
-			}
 		}
 		return nil
 	})

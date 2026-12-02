@@ -485,6 +485,71 @@ func TestStartSession_ClaudePointerForkAndGrandchildKeepInheritedAttachmentAddDi
 					t.Fatalf("unrelated thread argv leaked forbidden --add-dir %s: %v", forbidden, foreignArgv)
 				}
 			}
+
+			// Legacy flat image (`<source>/<id>.png`) stored directly under the
+			// ancestor's thread dir: forks must receive an exact-file Read allow
+			// rule in `--settings` for ONLY that legacy image without granting
+			// `--add-dir` on `<source>` or exposing a post-cut flat sibling.
+			legacyRel := filepath.ToSlash(filepath.Join(source.ID, "legacy-precut.png"))
+			legacyAbs := filepath.Join(root, filepath.FromSlash(legacyRel))
+			if err := os.WriteFile(legacyAbs, pngBytes, 0o600); err != nil {
+				t.Fatalf("write legacy flat image: %v", err)
+			}
+			postCutFlatAbs := filepath.Join(root, source.ID, "post-cut-flat.png")
+			if err := os.WriteFile(postCutFlatAbs, pngBytes, 0o600); err != nil {
+				t.Fatalf("write post-cut flat sibling: %v", err)
+			}
+			if err := app.store.InsertAttachment(store.Attachment{
+				ID:           "legacy-precut",
+				ThreadID:     source.ID,
+				Filename:     "legacy.png",
+				MimeType:     "image/png",
+				Size:         int64(len(pngBytes)),
+				RelativePath: legacyRel,
+				CreatedAt:    1,
+				Kind:         store.AttachmentKindImage,
+			}); err != nil {
+				t.Fatalf("InsertAttachment(legacy): %v", err)
+			}
+			if err := app.store.InsertItem(store.Item{
+				ThreadID:  source.ID,
+				ID:        "prompt-legacy-" + uuid.NewString(),
+				TurnIndex: 1,
+				Kind:      "user_text",
+				Role:      "user",
+				Status:    "completed",
+				Summary:   "legacy flat image",
+				Meta:      fmt.Sprintf(`{"attachments":[{"id":"legacy-precut","threadId":%q,"filename":"legacy.png","mimeType":"image/png","size":%d}]}`, source.ID, len(pngBytes)),
+				CreatedAt: 1,
+				UpdatedAt: 1,
+			}); err != nil {
+				t.Fatalf("InsertItem(legacy): %v", err)
+			}
+			legacyFork := source
+			legacyFork.ID = "legacy-fork-" + uuid.NewString()
+			legacyFork.ForkedFromThreadID = source.ID
+			if err := app.store.CreatePointerFork(legacyFork, source.ID, store.ForkCut{}, func(s string) string { return s }, 4); err != nil {
+				t.Fatalf("CreatePointerFork(legacyFork): %v", err)
+			}
+
+			legacyArgv := spawnArgv(legacyFork.ID)
+			if hasArgPair(legacyArgv, "--add-dir", sourceThreadDir) || hasArgPair(legacyArgv, "--add-dir", root) {
+				t.Fatalf("legacy fork argv leaked ancestor thread dir or root: %v", legacyArgv)
+			}
+			var settingsJSON string
+			for i := 0; i+1 < len(legacyArgv); i++ {
+				if legacyArgv[i] == "--settings" {
+					settingsJSON = legacyArgv[i+1]
+					break
+				}
+			}
+			wantRule := "Read(//" + strings.TrimPrefix(filepath.ToSlash(filepath.Clean(legacyAbs)), "/") + ")"
+			if !strings.Contains(settingsJSON, wantRule) {
+				t.Fatalf("legacy fork --settings = %q, want exact Read rule %q", settingsJSON, wantRule)
+			}
+			if strings.Contains(settingsJSON, "post-cut-flat.png") {
+				t.Fatalf("legacy fork --settings leaked post-cut flat sibling: %q", settingsJSON)
+			}
 		})
 	}
 }

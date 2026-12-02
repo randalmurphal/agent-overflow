@@ -556,4 +556,14 @@ func TestHookSettingsCarryTheAccessDirs(t *testing.T) {
 	if rendered, _ := hookSettingsJSON(Config{}); strings.Contains(rendered, "permissions") {
 		t.Fatalf("permissions sent without AccessDirs: %s", rendered)
 	}
+	rendered, err = hookSettingsJSON(Config{ReadFiles: []string{"/Users/demo/Application Support/attachments/src/legacy.png"}})
+	if err != nil {
+		t.Fatalf("hookSettingsJSON(ReadFiles): %v", err)
+	}
+	if !strings.Contains(rendered, `"permissions":{"allow":["Read(//Users/demo/Application Support/attachments/src/legacy.png)"]}`) {
+		t.Fatalf("settings block missing exact Read allow rule: %s", rendered)
+	}
+	if rendered, _ := hookSettingsJSON(Config{ReadFiles: []string{"/a/b.png"}, DisallowedTools: []string{"Read"}}); strings.Contains(rendered, "permissions") {
+		t.Fatalf("Read allow rule emitted when Read is disallowed: %s", rendered)
+	}
 }

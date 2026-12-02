@@ -34,7 +34,14 @@ type Config struct {
 	// plugin settings from them, so a session writing one cannot add to
 	// what later sessions load (docs/specs/memory.md, "Writable folders").
 	// Stamped at spawn like AdditionalDirs.
-	AccessDirs  []string
+	AccessDirs []string
+	// ReadFiles are exact absolute file paths outside the workspace that the
+	// session may Read without prompting, granted via `permissions.allow`
+	// `Read(//<path>)` rules in the inline `--settings`. Used for legacy flat
+	// inherited attachments stored directly under an ancestor thread directory
+	// so the fork gains access to that file alone and never its siblings.
+	// Omitted when `Read` is disallowed. Stamped at spawn like AdditionalDirs.
+	ReadFiles   []string
 	Resume      string // session ID to resume, empty for new
 	ResumeAt    string // transcript UUID to resume at inside Resume
 	ForkSession bool

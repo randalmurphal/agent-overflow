@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -616,18 +617,62 @@ type cliInlineSettings struct {
 
 // InlinePermissions is the permissions block of an inline `--settings`
 // payload. The flagSettings layer's additionalDirectories join the user's
-// own as working directories of the session.
+// own as working directories of the session, and allow carries exact-file
+// `Read(//...)` rules for legacy flat inherited attachments.
 type InlinePermissions struct {
-	AdditionalDirectories []string `json:"additionalDirectories"`
+	Allow                 []string `json:"allow,omitempty"`
+	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 }
 
-// AccessPermissions is the permissions block that grants dirs, nil for
-// none.
-func AccessPermissions(dirs []string) *InlinePermissions {
-	if len(dirs) == 0 {
+// AccessPermissions is the permissions block that grants dirs and exact-file
+// Read rules, nil for none. Read rules are omitted when `Read` appears in
+// disallowedTools so an explicit Read restriction is never contradicted.
+func AccessPermissions(dirs, readFiles, disallowedTools []string) *InlinePermissions {
+	var allow []string
+	if len(readFiles) > 0 && !slices.Contains(disallowedTools, "Read") {
+		seen := make(map[string]struct{}, len(readFiles))
+		for _, path := range readFiles {
+			rule, ok := exactReadRule(path)
+			if !ok {
+				continue
+			}
+			if _, dup := seen[rule]; dup {
+				continue
+			}
+			seen[rule] = struct{}{}
+			allow = append(allow, rule)
+		}
+	}
+	if len(dirs) == 0 && len(allow) == 0 {
 		return nil
 	}
-	return &InlinePermissions{AdditionalDirectories: slices.Clone(dirs)}
+	p := &InlinePermissions{}
+	if len(allow) > 0 {
+		p.Allow = allow
+	}
+	if len(dirs) > 0 {
+		p.AdditionalDirectories = slices.Clone(dirs)
+	}
+	return p
+}
+
+// exactReadRule formats an absolute filesystem path as a Claude Code
+// `permissions.allow` rule (`Read(//<slash-path>)`). Claude Code treats a
+// double leading slash as filesystem-root anchored, whereas a single slash
+// anchors relative to the settings file.
+func exactReadRule(path string) (string, bool) {
+	if path == "" || strings.ContainsAny(path, ")\r\n\x00") {
+		return "", false
+	}
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) {
+		return "", false
+	}
+	slashed := strings.TrimPrefix(filepath.ToSlash(clean), "/")
+	if slashed == "" {
+		return "", false
+	}
+	return "Read(//" + slashed + ")", true
 }
 
 // inlineSettingsForCLI builds the JSON payload for the `--settings` CLI
@@ -642,7 +687,7 @@ func inlineSettingsForCLI(cfg Config) (string, bool) {
 		OutputStyle:         strings.TrimSpace(cfg.OutputStyle),
 		Env:                 inlineSettingsEnvForCLI(cfg),
 		Hooks:               inlineSettingsHooksForCLI(cfg),
-		Permissions:         AccessPermissions(cfg.AccessDirs),
+		Permissions:         AccessPermissions(cfg.AccessDirs, cfg.ReadFiles, cfg.DisallowedTools),
 	}
 	if cfg.NativeMemoryOff {
 		off := false

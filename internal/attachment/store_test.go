@@ -867,6 +867,44 @@ func TestDeleteFailurePreservesOwnershipForRetry(t *testing.T) {
 	}
 }
 
+func TestDeletePerAttachmentDirWithStraySiblingFile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		mime string
+		data []byte
+	}{
+		{"image", "shot.png", "image/png", pngData(t)},
+		{"file", "notes.txt", "text/plain", textData(t, "hello")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attachments, metadata := newTestStores(t)
+			seedThread(t, metadata, "t1")
+			record, err := uploadBytes(attachments, "t1", tc.file, tc.mime, tc.data, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, path, err := attachments.PathForThread("t1", record.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attDir := filepath.Dir(path)
+			if err := os.WriteFile(filepath.Join(attDir, ".DS_Store"), []byte("finder"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := attachments.Delete("t1", record.ID); err != nil {
+				t.Fatalf("Delete with .DS_Store sibling: %v", err)
+			}
+			if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || owned {
+				t.Fatalf("OwnsAttachment after Delete = (%v, %v), want (false, nil)", owned, err)
+			}
+			if _, err := os.Stat(attDir); !os.IsNotExist(err) {
+				t.Fatalf("per-attachment dir %s still exists after Delete: %v", attDir, err)
+			}
+		})
+	}
+}
+
 func TestCopySyncFailureKeepsSourceAndRemovesDestination(t *testing.T) {
 	for _, kind := range []string{"image", "file"} {
 		t.Run(kind, func(t *testing.T) {

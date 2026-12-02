@@ -56,4 +56,19 @@ func TestAccessDirsRideTheInlinePermissions(t *testing.T) {
 	if _, ok := settingsArg(t, buildArgs(cfg, "", ""))["permissions"]; ok {
 		t.Fatal("permissions sent without AccessDirs")
 	}
+
+	// ReadFiles emit exact-file Read(//...) allow rules (including paths with
+	// spaces) and are omitted when Read is disallowed.
+	cfg.ReadFiles = []string{"/Users/demo/Application Support/attachments/src/legacy.png"}
+	permissions, ok = settingsArg(t, buildArgs(cfg, "", ""))["permissions"].(map[string]any)
+	if !ok {
+		t.Fatal("missing permissions for ReadFiles")
+	}
+	if got, _ := permissions["allow"].([]any); len(got) != 1 || got[0] != "Read(//Users/demo/Application Support/attachments/src/legacy.png)" {
+		t.Fatalf("permissions.allow = %v", permissions["allow"])
+	}
+	cfg.DisallowedTools = []string{"Read"}
+	if _, ok := settingsArg(t, buildArgs(cfg, "", ""))["permissions"]; ok {
+		t.Fatal("Read allow rule emitted even though Read is disallowed")
+	}
 }
