@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -782,4 +783,189 @@ func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T)
 	unlock()
 	unlock = nil
 	app.flushDispatch.wg.Wait()
+}
+
+// TestShutdownRestoresCancelledDirectSendToComposerDraft verifies that a
+// cancelled direct send (which has no durable flush-queue row and lives only in
+// triage's undeliveredSends plus its unconfirmed user_text row) emitted during
+// Shutdown Steps 4..4a — after shuttingDown=true and appCtx is already
+// cancelled — is NOT dropped: restoreUndeliveredSends acquires the uncontended
+// thread lock, deletes the unrun user_text row, and persists the text to the
+// composer draft before Step 9 closes SQLite.
+func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-direct-cancel-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "direct cancel shutdown", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const directText = "my unsent direct message"
+	cmdUUID := uuid.NewString()
+	userItem := store.Item{
+		ID:        "user-direct-1",
+		ThreadID:  thread.ID,
+		TurnIndex: 1,
+		ItemIndex: 0,
+		Kind:      "user_text",
+		Role:      "user",
+		Status:    "completed",
+		Summary:   directText,
+		CreatedAt: 10,
+		UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(userItem); err != nil {
+		t.Fatalf("InsertItem: %v", err)
+	}
+	// Register as a direct pending send (no durable flush-queue row, no pendingFlush mark).
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+
+	// Simulate Claude's command_lifecycle `cancelled` frame arriving during
+	// Step 4/4a (after Step 1 set shuttingDown and Step 1b cancelled appCtx,
+	// before Step 4a2 drains flush dispatch and Step 9 closes SQLite).
+	var lifeCtxWasCancelled atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "drain provider events" {
+			lifeCtxWasCancelled.Store(app.lifeCtx().Err() != nil)
+			app.triage.Handle(provider.ProviderEvent{
+				Kind:     provider.EventCommandLifecycle,
+				ThreadID: thread.ID,
+				ItemID:   cmdUUID,
+				Meta:     lifecycleMeta,
+			})
+		}
+	}
+
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if !lifeCtxWasCancelled.Load() {
+		t.Fatal("expected app.lifeCtx() to already be cancelled before Step 4a")
+	}
+
+	// Reopen the SQLite file like a fresh boot and confirm the cancelled direct
+	// send was restored to the composer draft and its unrun user row removed.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, userItem.ID); err != nil {
+		t.Fatalf("GetThreadItem after reopen: %v", err)
+	} else if found {
+		t.Fatalf("unrun direct send user_text row %q survived shutdown instead of being restored", userItem.ID)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft after reopen: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, directText) {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, directText)
+	}
+}
+
+// TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock proves that
+// an admitted restoreStaleFlushHandoff worker that already passed its shutdown
+// check and acquired threadLocks before blocking on the thread's mutation lock
+// unblocks via LockMutationsCtx during Shutdown and exits before store.Close(),
+// leaving the durable queue row intact and causing zero post-close store writes.
+func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "stale-handoff-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "stale handoff mutlock", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	const queueItemID = "durable-stale-queue-item"
+	if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{
+		ID:         queueItemID,
+		ThreadID:   thread.ID,
+		Message:    "preserve for next boot",
+		EnqueuedAt: 10,
+	}); err != nil {
+		t.Fatalf("InsertFlushQueueItem: %v", err)
+	}
+
+	// Hold the thread's mutation lock across the entire Shutdown call.
+	unlockMut := app.threadApplication().LockMutations(thread.ID)
+	defer func() {
+		if unlockMut != nil {
+			unlockMut()
+		}
+	}()
+
+	// Admit restoreStaleFlushHandoff while threadLocks is free so it passes the
+	// initial shuttingDown check, acquires threadLocks, and parks on LockMutationsCtx.
+	workerDone := make(chan struct{})
+	if !app.flushDispatch.wg.Go(func() {
+		defer close(workerDone)
+		app.restoreStaleFlushHandoff(thread.ID, []triage.QueuedFlushItem{{
+			ID:                 queueItemID,
+			Message:            "preserve for next boot",
+			EnqueuedAt:         10,
+			DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID),
+		}})
+	}) {
+		t.Fatal("flushDispatch.wg refused pre-shutdown restoreStaleFlushHandoff")
+	}
+
+	waitUntil(t, 3*time.Second, func() bool {
+		return app.threadApplication().MutationRefs(thread.ID) == 2
+	})
+
+	var workerDoneAtStoreClose atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" {
+			select {
+			case <-workerDone:
+				workerDoneAtStoreClose.Store(true)
+			default:
+			}
+		}
+	}
+
+	start := time.Now()
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= reactorDrainTimeout {
+		t.Fatalf("Shutdown took %v (>= %v), restoreStaleFlushHandoff did not cancel on mutation lock", elapsed, reactorDrainTimeout)
+	}
+	if !workerDoneAtStoreClose.Load() {
+		t.Fatal("restoreStaleFlushHandoff was still running when store closed")
+	}
+
+	// Release the mutation lock AFTER store.Close(); no post-close store access may occur.
+	unlockMut()
+	unlockMut = nil
+	app.flushDispatch.wg.Wait()
+
+	// Reopen the store and verify the durable flush queue row stayed intact.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	items, err := reopened.store.ListFlushQueueItems(thread.ID)
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after reopen: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != queueItemID {
+		t.Fatalf("reopened flush queue items = %+v, want 1 durable row %q", items, queueItemID)
+	}
 }

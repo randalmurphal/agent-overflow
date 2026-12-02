@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,25 +97,38 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 // (command_lifecycle `cancelled` with no `started`, triage retireUnrunSend)
 // to the composer in one batch, oldest first. A row one already has in the
 // timeline is removed exactly as an unconsumed quiet row is.
+//
+// Deliberately uses flushRestoreContext() rather than a.lifeCtx() or
+// a.shuttingDown: during App.Shutdown Steps 4..4a2, a.lifeCtx() is already
+// cancelled while closing sessions can still emit a final command_lifecycle
+// `cancelled` for a direct send (which has no durable queue row). Uncontended
+// restores therefore complete and persist the composer draft before SQLite
+// closes, while restores parked behind a held thread or mutation lock wake and
+// exit when drainFlushDispatch cancels restoreCtx.
 func (a *App) restoreUndeliveredSends(threadID string) {
-	if a.shuttingDown.Load() {
+	if a.flushDispatch.restoreAborted.Load() {
 		return
 	}
-	unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+	restoreCtx := a.flushRestoreContext()
+	unlock, err := a.threadLocks().LockCtx(restoreCtx, threadID)
 	if err != nil {
 		return
 	}
 	defer unlock()
-	if a.shuttingDown.Load() {
+	if a.flushDispatch.restoreAborted.Load() {
 		return
 	}
-	a.restoreUndeliveredSendsLocked(threadID)
+	a.restoreUndeliveredSendsLockedCtx(restoreCtx, threadID)
 }
 
 // restoreUndeliveredSendsLocked is restoreUndeliveredSends for a caller that
 // holds the thread action lock.
 func (a *App) restoreUndeliveredSendsLocked(threadID string) {
-	if a.triage == nil {
+	a.restoreUndeliveredSendsLockedCtx(context.Background(), threadID)
+}
+
+func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID string) {
+	if a.triage == nil || a.flushDispatch.restoreAborted.Load() {
 		return
 	}
 	drained := a.triage.DrainUndeliveredSends(threadID)
@@ -122,7 +136,7 @@ func (a *App) restoreUndeliveredSendsLocked(threadID string) {
 		return
 	}
 	sortByEnqueuedAt(drained)
-	a.restoreFlushItemsToDraftLocked(threadID, drained, queueRestoredReasonNotDelivered)
+	a.restoreFlushItemsToDraftLockedCtx(ctx, threadID, drained, queueRestoredReasonNotDelivered)
 }
 
 // sortByEnqueuedAt orders restored messages oldest first; an item with no
@@ -155,7 +169,18 @@ func sortByEnqueuedAt(items []triage.UnconfirmedFlushItem) {
 // under the thread's mutation lock, which a withdrawal takes, so a message is
 // withdrawn before the read or finds its row retired with the restore.
 func (a *App) restoreFlushItemsToDraftLocked(threadID string, drained []triage.UnconfirmedFlushItem, reason string) []triage.UnconfirmedFlushItem {
-	unlock := a.lockForQueuedRows(threadID, drained)
+	return a.restoreFlushItemsToDraftLockedCtx(context.Background(), threadID, drained, reason)
+}
+
+func (a *App) restoreFlushItemsToDraftLockedCtx(ctx context.Context, threadID string, drained []triage.UnconfirmedFlushItem, reason string) []triage.UnconfirmedFlushItem {
+	unlock, err := a.lockForQueuedRowsCtx(ctx, threadID, drained)
+	if err != nil {
+		return nil
+	}
+	if a.flushDispatch.restoreAborted.Load() {
+		unlock()
+		return nil
+	}
 	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, reason)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
@@ -295,6 +320,13 @@ func (a *App) lockForQueuedRows(threadID string, drained []triage.UnconfirmedFlu
 		return func() {}
 	}
 	return a.threadApplication().LockMutations(threadID)
+}
+
+func (a *App) lockForQueuedRowsCtx(ctx context.Context, threadID string, drained []triage.UnconfirmedFlushItem) (func(), error) {
+	if !slices.ContainsFunc(drained, hasQueueRow) {
+		return func() {}, nil
+	}
+	return a.threadApplication().LockMutationsCtx(ctx, threadID)
 }
 
 // hasQueueRow reports whether one of the queued messages item carries has a

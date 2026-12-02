@@ -162,6 +162,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		if a.appCancel != nil {
 			a.appCancel()
 		}
+		a.cancelFlushDispatch()
 		return nil
 	}())
 	// The boot's unattended loops end with the app context. Joined before

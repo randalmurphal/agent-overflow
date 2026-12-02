@@ -69,6 +69,19 @@ type appFlushDispatchState struct {
 	// enqueueFlushDispatch refuses new dispatches and releases triage claims
 	// so no worker can start after shutdown drains flush dispatch.
 	stopped bool
+	// dispatchCtx/dispatchCancel bound flush dispatch and stale-handoff workers
+	// on thread/mutation lock waits. Cancelled at Shutdown Step 1b (and by
+	// drainFlushDispatch) even when appCancel is nil (e.g. unit tests).
+	dispatchCtx    context.Context
+	dispatchCancel context.CancelFunc
+	// restoreCtx/restoreCancel stay alive through Shutdown Steps 4..4a2's
+	// restore grace so uncontended restoreUndeliveredSends triggered by closing
+	// sessions can persist cancelled direct sends to the composer draft before
+	// SQLite closes. Cancelled once the grace expires (with restoreAborted set)
+	// so workers parked behind contended locks wake and exit before store.Close().
+	restoreCtx     context.Context
+	restoreCancel  context.CancelFunc
+	restoreAborted atomic.Bool
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.
 	// publishSendsPending emits that frame for a listed thread even when

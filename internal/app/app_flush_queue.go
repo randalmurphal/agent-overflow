@@ -195,19 +195,68 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 // restore or while it waited: the drops mark it under the mutation lock
 // (discardFlushDispatch), which the restore holds from its check through
 // its writes.
-func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlushItem) {
-	if a.shuttingDown.Load() {
+func (a *App) flushDispatchCancelContext() context.Context {
+	a.flushDispatch.mu.Lock()
+	defer a.flushDispatch.mu.Unlock()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(a.lifeCtx())
+		if a.flushDispatch.stopped || a.shuttingDown.Load() {
+			a.flushDispatch.dispatchCancel()
+		}
+	}
+	return a.flushDispatch.dispatchCtx
+}
+
+func (a *App) flushRestoreContext() context.Context {
+	a.flushDispatch.mu.Lock()
+	defer a.flushDispatch.mu.Unlock()
+	if a.flushDispatch.restoreCtx == nil {
+		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
+		if a.flushDispatch.restoreAborted.Load() {
+			a.flushDispatch.restoreCancel()
+		}
+	}
+	return a.flushDispatch.restoreCtx
+}
+
+// cancelFlushDispatch cancels lock waits for flush dispatch and stale-handoff
+// workers at Shutdown Step 1b (even when appCancel is nil in tests), without
+// aborting uncontended restoreUndeliveredSends that still need to save
+// cancelled direct sends before SQLite closes.
+func (a *App) cancelFlushDispatch() {
+	if a == nil {
 		return
 	}
-	unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
+	}
+	cancel := a.flushDispatch.dispatchCancel
+	a.flushDispatch.mu.Unlock()
+	cancel()
+}
+
+func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlushItem) {
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return
+	}
+	dispatchCtx := a.flushDispatchCancelContext()
+	unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
 	if err != nil {
 		return
 	}
 	defer unlock()
-	if a.shuttingDown.Load() {
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 		return
 	}
-	unlockMutations := a.threadApplication().LockMutations(threadID)
+	unlockMutations, err := a.threadApplication().LockMutationsCtx(dispatchCtx, threadID)
+	if err != nil {
+		return
+	}
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		unlockMutations()
+		return
+	}
 	if a.triage.FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
 		unlockMutations()
 		return
@@ -484,7 +533,18 @@ func (a *App) retireWithdrawnCopies(threadID string, copies []triage.QueuedFlush
 // first wins. The timeline row a dropped message still had goes with it
 // (retireWithdrawnCopies). The caller holds the thread's action lock.
 func (a *App) commitFlushGroup(threadID string, generation uint64, group []triage.QueuedFlushItem) ([]triage.QueuedFlushItem, error) {
-	unlock := a.threadApplication().LockMutations(threadID)
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		return nil, ErrShuttingDown
+	}
+	dispatchCtx := a.flushDispatchCancelContext()
+	unlock, err := a.threadApplication().LockMutationsCtx(dispatchCtx, threadID)
+	if err != nil {
+		return nil, ErrShuttingDown
+	}
+	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+		unlock()
+		return nil, ErrShuttingDown
+	}
 	present, err := a.store.FlushQueueItemsPresent(threadID, rowIDs(group))
 	if err != nil {
 		unlock()
@@ -658,6 +718,11 @@ func (a *App) isFlushDispatchGenerationCurrent(threadID string, generation uint6
 	return a.currentFlushDispatchGeneration(threadID) == generation
 }
 
+// shutdownRestoreGrace bounds how long drainFlushDispatch keeps restoreCtx
+// alive so uncontended restoreUndeliveredSends triggered by closing sessions
+// can save cancelled direct sends before aborting any lock-contended restores.
+const shutdownRestoreGrace = 250 * time.Millisecond
+
 // drainFlushDispatch closes the flush-dispatch stop gate so no further flush
 // workers or undelivered-send restores can start, and waits up to timeout for
 // every running member to finish. Shutdown runs this after provider sessions
@@ -669,9 +734,36 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 	a.flushDispatch.mu.Lock()
 	a.flushDispatch.stopped = true
 	a.flushDispatch.wg.Stop()
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
+	}
+	dispatchCancel := a.flushDispatch.dispatchCancel
+	if a.flushDispatch.restoreCtx == nil {
+		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
+	}
+	restoreCancel := a.flushDispatch.restoreCancel
 	a.flushDispatch.mu.Unlock()
 
-	return a.waitFlushDispatch(ctx, timeout)
+	dispatchCancel()
+
+	grace := min(timeout, shutdownRestoreGrace)
+	if err := a.waitFlushDispatch(ctx, grace); err == nil {
+		a.flushDispatch.restoreAborted.Store(true)
+		restoreCancel()
+		return nil
+	}
+
+	// Any uncontended undelivered-send restore has had grace to acquire locks
+	// and persist its draft. Abort remaining lock waits now so workers parked
+	// behind held thread or mutation locks exit before SQLite closes.
+	a.flushDispatch.restoreAborted.Store(true)
+	restoreCancel()
+
+	remaining := timeout - grace
+	if remaining <= 0 {
+		remaining = 200 * time.Millisecond
+	}
+	return a.waitFlushDispatch(ctx, remaining)
 }
 
 // waitFlushDispatch waits up to timeout for in-flight flush dispatch workers
@@ -887,6 +979,13 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 		}
 		committed, err := a.commitFlushGroup(threadID, generation, group)
 		if err != nil {
+			if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+				for _, unattempted := range groups[i:] {
+					a.noteFlushDispatchGroupSettled(threadID, unattempted)
+					a.finishFlushGroup(threadID, generation, unattempted)
+				}
+				return
+			}
 			// Nothing of this group or the rest was sent, and without the
 			// rows read none is known withdrawn: all of it goes back.
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
@@ -936,6 +1035,13 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			back := slices.Clone(requeue)
 			for _, unattempted := range groups[i+1:] {
 				back = append(back, unattempted...)
+			}
+			if errors.Is(err, ErrShuttingDown) || a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+				// Preserve durable queue rows for next boot without blocking on
+				// mutation locks or emitting a spurious error row during shutdown.
+				a.finishFlushGroup(threadID, generation, back)
+				a.noteFlushDispatchGroupSettled(threadID, back)
+				return
 			}
 			if _, hasSession := a.sessionManager().get(threadID); !hasSession {
 				if errors.Is(err, ErrShuttingDown) || a.lifeCtx().Err() != nil ||
@@ -1002,17 +1108,18 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 // started for the batch (ensureSessionForFlushLocked), and a claim that start
 // meets is waited on the same way.
 func (a *App) lockFlushDispatch(threadID string, items []triage.QueuedFlushItem, generation uint64) (func(), bool) {
+	dispatchCtx := a.flushDispatchCancelContext()
 	for {
-		if a.shuttingDown.Load() {
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 			return nil, false
 		}
-		unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+		unlock, err := a.threadLocks().LockCtx(dispatchCtx, threadID)
 		if err != nil {
 			// Shut down while waiting for the thread action lock: durable
 			// queue rows stay in SQLite for the next boot's composer restore.
 			return nil, false
 		}
-		if a.shuttingDown.Load() {
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 			unlock()
 			return nil, false
 		}
@@ -1024,7 +1131,7 @@ func (a *App) lockFlushDispatch(threadID string, items []triage.QueuedFlushItem,
 		if outcome != flushSessionClaimed {
 			return nil, false
 		}
-		if !a.waitDeleteDecision(a.lifeCtx(), threadID) {
+		if !a.waitDeleteDecision(dispatchCtx, threadID) {
 			// Shut down, or a claim no delete decides: the rows are the next boot's.
 			return nil, false
 		}
