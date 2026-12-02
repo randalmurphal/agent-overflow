@@ -714,7 +714,16 @@ func TestRestartQuittingDiscardsAbandonedStagingAndPreservesHandoff(t *testing.T
 		movedTarget := filepath.Join(t.TempDir(), "staged-update")
 		d.trial.takesTrial = true
 		d.trial.onHandOff = func(path, _ string) error {
-			return os.Rename(path, movedTarget)
+			// Copy and remove instead of os.Rename because Wails stages next to
+			// the test binary while t.TempDir() can live on a different mount.
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(movedTarget, raw, 0o600); err != nil {
+				return err
+			}
+			return os.Remove(path)
 		}
 		if err := d.RestartToUpdate(nil); err != nil {
 			t.Fatalf("RestartToUpdate: %v", err)
@@ -1038,8 +1047,8 @@ func TestDesktopDeferredReadyCannotHideNextDownloadError(t *testing.T) {
 	staleReady := svc.desktopDownloaded(attempt1Gen, &updater.Release{Version: "0.8.1"})
 
 	// Start attempt 2; while attempt 2 is actively in flight, run attempt 1's
-	// deferred Ready. It must be ignored rather than setting phaseRank=terminal
-	// and hiding attempt 2's framework Error.
+	// deferred Ready. It must be ignored rather than flipping status to "ready"
+	// or emitting a stale updater:ready during attempt 2.
 	from := rec.mark()
 	if err := svc.DownloadUpdate("v0.8.2"); err != nil {
 		t.Fatalf("DownloadUpdate(v0.8.2): %v", err)
@@ -1050,6 +1059,14 @@ func TestDesktopDeferredReadyCannotHideNextDownloadError(t *testing.T) {
 		t.Fatal("timed out waiting for attempt 2 to fetch checksums")
 	}
 	staleReady()
+	if got := svc.Status().Phase; got != "downloading" {
+		t.Fatalf("Status().Phase after staleReady during attempt 2 = %q, want \"downloading\"", got)
+	}
+	for _, ch := range rec.channels()[from:] {
+		if ch == "updater:ready" {
+			t.Fatalf("stale updater:ready emitted during attempt 2: %v", rec.channels()[from:])
+		}
+	}
 	close(releaseAttempt2)
 
 	raw := rec.awaitAfter(t, "updater:error", from, 10*time.Second)

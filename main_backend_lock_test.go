@@ -97,7 +97,7 @@ func TestCompetingBootRefusedBeforeWSLUpdaterMarkerReconciliation(t *testing.T) 
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	payload := []byte("verified-wsl-update-bytes")
-	if err := os.WriteFile(stagedPath, payload, 0o755); err != nil {
+	if err := os.WriteFile(stagedPath, payload, 0o600); err != nil {
 		t.Fatalf("WriteFile staged: %v", err)
 	}
 

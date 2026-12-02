@@ -260,9 +260,8 @@ func (a *Service) applyStatusTransition(evt eventchan.Event, fromFramework bool,
 		a.updater.status.ErrorStage = ""
 		a.updater.status.ErrorMessage = ""
 	case eventchan.UpdaterError:
-		if fromFramework && a.updater.phaseRank >= phaseRankTerminal {
-			return false
-		}
+		// Errors can arrive after Ready (for example, a restart-stage failure),
+		// so never suppress a framework error behind phaseRankTerminal.
 		if info, ok := evt.Data().(updater.ErrorInfo); ok {
 			a.updater.phaseRank = phaseRankTerminal
 			a.updater.status.Phase = "error"
