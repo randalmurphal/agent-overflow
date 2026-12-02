@@ -119,10 +119,13 @@ func runServe(flags cliFlags) {
 	appservice.UseHeadlessBrowserEngine(appService.App)
 	configureServeSupervision(appService, supervisor)
 	// Same reason runHeadless does it here: the updater RPC handlers must
-	// see a fully wired App before the transport can dispatch to them.
-	// Runtime-gated on the Windows launcher having spawned us, so on a
-	// serve host it is a no-op.
-	appservice.InitWSLUpdater(appService.App, bootSettingsDir(), appupdate.LauncherFailure{})
+	// see a fully wired App before the transport can dispatch to them, and
+	// marker reconciliation must not run until this process (or its supervisor)
+	// owns the data-root lock. Runtime-gated on the Windows launcher having
+	// spawned us, so on a serve host it is a no-op.
+	if err := initWSLUpdaterForBoot(appService, bootSettingsDir(), appupdate.LauncherFailure{}, supervisor != nil && supervisor.ownsDataRoot); err != nil {
+		fatalf("backend: %v", err)
+	}
 	// The boot that follows a settled update, the previous version's after
 	// a rollback, ends that update's phase on every exit. A trial's boot is
 	// the supervisor's trial.boot.

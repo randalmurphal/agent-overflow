@@ -22,7 +22,7 @@ import { asProviderID } from '../types/providers';
 import { CreateThread } from './bindings';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { projectBackend } from '../transport/entityIndex';
-import { getThreadById, prependThread, removeThread } from './threads.svelte';
+import { getThreadById, prependThread, removeDeletedThread } from './threads.svelte';
 import { threadReplyRow, threadRowFrameMark } from './threadRowFrames';
 import {
   clearWorktreeIntent,
@@ -284,7 +284,7 @@ export function createThreadDraftPlaceholder(
       workspacePath: current.workspacePath,
       worktreePath: current.worktreePath,
     }, current.groupId));
-    removeThread(current.id);
+    removeDeletedThread(current.id);
     options.bumpSwitchGeneration();
     return true;
   }

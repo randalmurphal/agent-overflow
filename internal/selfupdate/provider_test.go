@@ -143,10 +143,10 @@ func (noopUpdaterHost) Quit()                                                 {}
 // the framework's staging kept inside the test's temp dir.
 func newStagedUpdater(t *testing.T, p *StagedFileProvider) *updater.Updater {
 	t.Helper()
-	// The Updater stages downloads under os.MkdirTemp(""); pin TMPDIR so the
-	// artifacts it writes land in (and die with) the test's temp dir.
+	// Pin TMPDIR for fallback staging and clean up beside-exe staging on exit.
 	t.Setenv("TMPDIR", t.TempDir())
 	up := updater.New(noopUpdaterHost{})
+	t.Cleanup(func() { _ = up.DiscardStaging() })
 	if err := up.Init(updater.Config{
 		CurrentVersion: "0.0.10",
 		Providers:      []updater.Provider{p},

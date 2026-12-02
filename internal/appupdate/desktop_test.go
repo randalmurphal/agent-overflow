@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +49,7 @@ type fakeDesktopTrial struct {
 	takesTrial   bool
 	checkErr     error
 	handOffErr   error
+	onHandOff    func(path, version string) error
 	checks       []string
 	handoffs     []string
 	restartingTo string
@@ -60,12 +66,19 @@ func (f *fakeDesktopTrial) Check(_ context.Context, path, version string) (bool,
 
 func (f *fakeDesktopTrial) HandOff(_ context.Context, path, version string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.handoffs = append(f.handoffs, path+"|"+version)
-	if f.handOffErr == nil {
-		f.restartingTo = version
+	hook := f.onHandOff
+	err := f.handOffErr
+	f.mu.Unlock()
+	if hook != nil {
+		err = hook(path, version)
 	}
-	return f.handOffErr
+	if err == nil {
+		f.mu.Lock()
+		f.restartingTo = version
+		f.mu.Unlock()
+	}
+	return err
 }
 
 func (f *fakeDesktopTrial) RestartingTo() string {
@@ -117,7 +130,9 @@ func newDesktopTestAppWith(t *testing.T, releases []relSpec) *desktopTestApp {
 	})
 	d.rec = newEventRecorder(d.Service)
 	d.host = &desktopTestHost{service: d.Service}
-	if err := d.Configure(updater.New(d.host), Config{
+	up := updater.New(d.host)
+	t.Cleanup(func() { _ = up.DiscardStaging() })
+	if err := d.Configure(up, Config{
 		CurrentVersion: "0.8.0", Platform: headlessPlatform, Arch: headlessArch,
 		Repository: testRepo, ChecksumAsset: "SHASUMS256", BaseURL: srv.URL, HTTPClient: srv.Client(),
 	}); err != nil {
@@ -559,5 +574,583 @@ func TestConfigureDesktopTrialNeedsAConfiguredDesktopUpdater(t *testing.T) {
 	d := newDesktopTestApp(t)
 	if err := d.ConfigureDesktopTrial(nil, func() {}); err == nil {
 		t.Fatal("a trial without a handoff was accepted")
+	}
+}
+
+// configureDesktopTestService wires a desktop test updater against srv and
+// registers staging cleanup on t. When withTrial is true it also installs a
+// taking fakeDesktopTrial.
+func configureDesktopTestService(t *testing.T, svc *Service, host updater.Host, srv *httptest.Server, withTrial bool) *updater.Updater {
+	t.Helper()
+	up := updater.New(host)
+	t.Cleanup(func() { _ = up.DiscardStaging() })
+	if err := svc.Configure(up, Config{
+		CurrentVersion: "0.8.0", Platform: headlessPlatform, Arch: headlessArch,
+		Repository: testRepo, ChecksumAsset: "SHASUMS256", BaseURL: srv.URL, HTTPClient: srv.Client(),
+	}); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	if withTrial {
+		trial := &fakeDesktopTrial{takesTrial: true}
+		if err := svc.ConfigureDesktopTrial(trial, func() {}); err != nil {
+			t.Fatalf("ConfigureDesktopTrial: %v", err)
+		}
+	}
+	return up
+}
+
+func listFrameworkStagingDirs() map[string]struct{} {
+	out := make(map[string]struct{})
+	var roots []string
+	if exe, err := os.Executable(); err == nil {
+		roots = append(roots, filepath.Dir(exe))
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		roots = append(roots, tmp)
+	}
+	for _, root := range roots {
+		matches, _ := filepath.Glob(filepath.Join(root, "wails-update-*"))
+		for _, m := range matches {
+			out[m] = struct{}{}
+		}
+	}
+	return out
+}
+
+func TestRestartQuittingDiscardsAbandonedStagingAndPreservesHandoff(t *testing.T) {
+	t.Run("ordinary quit removes abandoned staging and fences new downloads", func(t *testing.T) {
+		d := newDesktopTestApp(t)
+		d.download(t)
+		stagedPath := d.updater.handle.DownloadedPath()
+		if stagedPath == "" {
+			t.Fatal("DownloadedPath is empty after download")
+		}
+		if _, err := os.Stat(stagedPath); err != nil {
+			t.Fatalf("staged payload missing before quit: %v", err)
+		}
+
+		d.RestartQuitting()
+
+		if _, err := os.Stat(stagedPath); !os.IsNotExist(err) {
+			t.Fatalf("staged payload still exists after ordinary quit: err=%v", err)
+		}
+		if err := d.RestartReady(); !errors.Is(err, ErrUpdateNotReady) {
+			t.Fatalf("RestartReady after ordinary quit = %v, want ErrUpdateNotReady", err)
+		}
+		if err := d.DownloadUpdate("v0.8.1"); !errors.Is(err, ErrShuttingDown) {
+			t.Fatalf("DownloadUpdate after Shutdown = %v, want ErrShuttingDown", err)
+		}
+	})
+
+	t.Run("ordinary quit cancels in-flight download and leaves no staging directory", func(t *testing.T) {
+		t.Setenv("TMPDIR", t.TempDir())
+		beforeDirs := listFrameworkStagingDirs()
+
+		downloadStarted := make(chan struct{}, 1)
+		downloadAborted := make(chan struct{}, 1)
+		inner := newMockGitHub(t, []relSpec{
+			{tag: "v0.8.1", name: "Next", withHeadless: true, withChecksum: true},
+		}, sumsForHeadless)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/assets/headless/v0.8.1" {
+				w.Header().Set("Content-Length", "100000")
+				_, _ = w.Write(headlessAssetBytes[:1])
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				select {
+				case downloadStarted <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case downloadAborted <- struct{}{}:
+				default:
+				}
+				return
+			}
+			inner.Config.Handler.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		svc := New("0.8.0", Deps{})
+		host := &desktopTestHost{service: svc}
+		up := configureDesktopTestService(t, svc, host, srv, false)
+		if _, err := svc.CheckForUpdate(); err != nil {
+			t.Fatalf("CheckForUpdate: %v", err)
+		}
+		if err := svc.DownloadUpdate(""); err != nil {
+			t.Fatalf("DownloadUpdate: %v", err)
+		}
+		select {
+		case <-downloadStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for download request to start")
+		}
+
+		// Shutdown must cancel the in-flight download, join its goroutine, and
+		// leave zero staging directories behind.
+		svc.Shutdown()
+		select {
+		case <-downloadAborted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("in-flight HTTP download was not cancelled by Shutdown")
+		}
+		if got := up.DownloadedPath(); got != "" {
+			t.Fatalf("DownloadedPath after cancelled shutdown = %q, want empty", got)
+		}
+		for dir := range listFrameworkStagingDirs() {
+			if _, existed := beforeDirs[dir]; !existed {
+				t.Fatalf("staging dir %s leaked after quit during in-flight download", dir)
+			}
+		}
+	})
+
+	t.Run("desktop trial handoff moves payload and discards empty framework staging dir", func(t *testing.T) {
+		d := newDesktopTestApp(t)
+		d.download(t)
+		stagedPath := d.updater.handle.DownloadedPath()
+		stagingDir := filepath.Dir(stagedPath)
+		movedTarget := filepath.Join(t.TempDir(), "staged-update")
+		d.trial.takesTrial = true
+		d.trial.onHandOff = func(path, _ string) error {
+			return os.Rename(path, movedTarget)
+		}
+		if err := d.RestartToUpdate(nil); err != nil {
+			t.Fatalf("RestartToUpdate: %v", err)
+		}
+		if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+			t.Fatalf("empty framework staging dir %s still exists after handoff: err=%v", stagingDir, err)
+		}
+
+		d.RestartQuitting()
+
+		if _, err := os.Stat(movedTarget); err != nil {
+			t.Fatalf("RestartQuitting removed handed-off payload: %v", err)
+		}
+	})
+
+	t.Run("framework swap keeps staging intact across RestartQuitting", func(t *testing.T) {
+		d := newDesktopTestApp(t)
+		d.download(t)
+		stagedPath := d.updater.handle.DownloadedPath()
+		d.trial.takesTrial = false
+		frameworkRestart = func(*updater.Updater, context.Context) error { return nil }
+		if err := d.RestartToUpdate(nil); err != nil {
+			t.Fatalf("RestartToUpdate: %v", err)
+		}
+
+		d.RestartQuitting()
+
+		if _, err := os.Stat(stagedPath); err != nil {
+			t.Fatalf("RestartQuitting removed payload owned by framework swap: %v", err)
+		}
+	})
+}
+
+func TestDesktopHandOffLostPayloadInvalidatesReadiness(t *testing.T) {
+	d := newDesktopTestApp(t)
+	d.download(t)
+	stagedPath := d.updater.handle.DownloadedPath()
+	stagingDir := filepath.Dir(stagedPath)
+	d.trial.takesTrial = true
+	d.trial.onHandOff = func(path, _ string) error {
+		// Simulate HandOff moving the payload out and then failing to restore it.
+		_ = os.Remove(path)
+		return errors.New("start failed (restore downloaded update: permission denied)")
+	}
+
+	err := d.RestartToUpdate(nil)
+	if err == nil || !strings.Contains(err.Error(), "restore downloaded update") {
+		t.Fatalf("RestartToUpdate = %v, want wrapped restore error", err)
+	}
+	if err := d.RestartReady(); !errors.Is(err, ErrUpdateNotReady) {
+		t.Fatalf("RestartReady after lost payload = %v, want ErrUpdateNotReady", err)
+	}
+	if got := d.updater.handle.DownloadedPath(); got != "" {
+		t.Fatalf("DownloadedPath after lost payload = %q, want empty", got)
+	}
+	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %s still exists after unrecoverable handoff failure: err=%v", stagingDir, err)
+	}
+}
+
+func TestDownloadEmitsTerminalErrorWhenDiscardStagingFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory chmod 0500 read-only guard requires non-root Unix")
+	}
+	d := newDesktopTestApp(t)
+	d.download(t)
+	stagedPath := d.updater.handle.DownloadedPath()
+	stagingDir := filepath.Dir(stagedPath)
+	// Make the staging directory read-only so Wails' pre-download discardStaging
+	// fails to remove the file inside it and returns an error without EventError.
+	if err := os.Chmod(stagingDir, 0o500); err != nil {
+		t.Fatalf("chmod stagingDir 0500: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(stagingDir, 0o700)
+		_ = d.updater.handle.DiscardStaging()
+	})
+
+	from := d.rec.mark()
+	if err := d.DownloadUpdate("v0.8.1"); err != nil {
+		t.Fatalf("DownloadUpdate: %v", err)
+	}
+	raw := d.rec.awaitAfter(t, "updater:error", from, 5*time.Second)
+	info, ok := raw.(updater.ErrorInfo)
+	if !ok || info.Message == "" {
+		t.Fatalf("updater:error payload = %#v, want non-empty ErrorInfo", raw)
+	}
+	if status := d.Status(); status.Phase != "error" {
+		t.Fatalf("Status().Phase = %q, want \"error\"", status.Phase)
+	}
+	if d.busySnapshot() {
+		t.Fatal("busy fence stayed set after failed discardStaging")
+	}
+}
+
+// asyncInstallingTestHost models Wails' per-event-name async mailboxes by
+// delaying EventInstalling behind a caller-controlled gate while letting all
+// other events through immediately.
+type asyncInstallingTestHost struct {
+	desktopTestHost
+	installingEntered chan struct{}
+	releaseInstalling chan struct{}
+	installingDone    chan struct{}
+}
+
+func (h *asyncInstallingTestHost) Emit(name string, data ...any) bool {
+	var payload any
+	if len(data) > 0 {
+		payload = data[0]
+	}
+	if name == updater.EventInstalling {
+		go func() {
+			defer close(h.installingDone)
+			select {
+			case h.installingEntered <- struct{}{}:
+			default:
+			}
+			<-h.releaseInstalling
+			h.service.ForwardFrameworkEvent(name, payload)
+		}()
+		return true
+	}
+	h.service.ForwardFrameworkEvent(name, payload)
+	return true
+}
+
+func TestDesktopLateInstallingCannotOverwriteReady(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		withTrial bool
+	}{
+		{"desktop trial", true},
+		{"frontend-only desktop", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			srv := newMockGitHub(t, []relSpec{
+				{tag: "v0.8.1", name: "Next", withHeadless: true, withChecksum: true},
+			}, sumsForHeadless)
+			svc := New("0.8.0", Deps{})
+			rec := newEventRecorder(svc)
+			host := &asyncInstallingTestHost{
+				desktopTestHost:   desktopTestHost{service: svc},
+				installingEntered: make(chan struct{}, 1),
+				releaseInstalling: make(chan struct{}),
+				installingDone:    make(chan struct{}),
+			}
+			configureDesktopTestService(t, svc, host, srv, tc.withTrial)
+			if _, err := svc.CheckForUpdate(); err != nil {
+				t.Fatalf("CheckForUpdate: %v", err)
+			}
+			from := rec.mark()
+			if err := svc.DownloadUpdate(""); err != nil {
+				t.Fatalf("DownloadUpdate: %v", err)
+			}
+
+			// Wait until Installing is held in its async goroutine AND Ready has
+			// already landed on the transport bus.
+			select {
+			case <-host.installingEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for EventInstalling to be intercepted")
+			}
+			rec.awaitAfter(t, "updater:ready", from, 10*time.Second)
+
+			// Release the older Installing callback after completion.
+			close(host.releaseInstalling)
+			select {
+			case <-host.installingDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for delayed EventInstalling goroutine to finish")
+			}
+
+			if got := svc.Status().Phase; got != "ready" {
+				t.Fatalf("Status().Phase after late Installing = %q, want \"ready\"", got)
+			}
+			if err := svc.RestartReady(); err != nil {
+				t.Fatalf("RestartReady after late Installing = %v, want nil", err)
+			}
+			channels := rec.channels()
+			readyIdx := -1
+			for i, ch := range channels {
+				if ch == "updater:ready" {
+					readyIdx = i
+				} else if readyIdx >= 0 && ch == "updater:installing" {
+					t.Fatalf("stale updater:installing emitted after updater:ready in %v", channels)
+				}
+			}
+			if readyIdx < 0 {
+				t.Fatalf("missing updater:ready in %v", channels)
+			}
+		})
+	}
+}
+
+func TestRestartQuittingAbortsBlockedReleaseCheckPromptly(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T, svc *Service) (done <-chan struct{})
+	}{
+		{
+			name: "passive CheckForUpdate blocked on release feed",
+			start: func(_ *testing.T, svc *Service) <-chan struct{} {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = svc.CheckForUpdate()
+				}()
+				return done
+			},
+		},
+		{
+			name: "by-tag DownloadUpdate blocked on release feed",
+			start: func(t *testing.T, svc *Service) <-chan struct{} {
+				done := make(chan struct{})
+				if err := svc.DownloadUpdate("v0.8.1"); err != nil {
+					t.Fatalf("DownloadUpdate: %v", err)
+				}
+				close(done)
+				return done
+			},
+		},
+		{
+			name: "ListReleases blocked on release feed",
+			start: func(_ *testing.T, svc *Service) <-chan struct{} {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = svc.ListReleases()
+				}()
+				return done
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reqStarted := make(chan struct{}, 1)
+			reqAborted := make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case reqStarted <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case reqAborted <- struct{}{}:
+				default:
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			svc := New("0.8.0", Deps{})
+			configureDesktopTestService(t, svc, &desktopTestHost{service: svc}, srv, false)
+
+			opDone := tc.start(t, svc)
+			select {
+			case <-reqStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for metadata request to reach server")
+			}
+
+			quitDone := make(chan struct{})
+			go func() {
+				svc.RestartQuitting()
+				close(quitDone)
+			}()
+
+			select {
+			case <-quitDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("RestartQuitting stalled waiting on blocked release metadata check")
+			}
+			select {
+			case <-reqAborted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("blocked metadata HTTP request was not aborted by RestartQuitting")
+			}
+			select {
+			case <-opDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("background check did not unwind after RestartQuitting")
+			}
+		})
+	}
+}
+
+func TestDesktopDeferredReadyCannotHideNextDownloadError(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	// Release v0.8.1 downloads cleanly; v0.8.2 fails verification with a wrong
+	// SHA-256 so DownloadAndInstall transitions to StateError and emits
+	// EventError.
+	attempt2Verifying := make(chan struct{}, 1)
+	releaseAttempt2 := make(chan struct{})
+	srv := newMockGitHub(t, []relSpec{
+		{tag: "v0.8.1", name: "Good", withHeadless: true, withChecksum: true},
+		{tag: "v0.8.2", name: "Corrupt", withHeadless: true, withChecksum: true},
+	}, func(tag string) string {
+		if tag == "v0.8.2" {
+			select {
+			case attempt2Verifying <- struct{}{}:
+			default:
+			}
+			<-releaseAttempt2
+			return strings.Repeat("0", 64) + "  " + headlessAssetName + "\n"
+		}
+		return sumsForHeadless(tag)
+	})
+
+	svc := New("0.8.0", Deps{})
+	rec := newEventRecorder(svc)
+	configureDesktopTestService(t, svc, &desktopTestHost{service: svc}, srv, true)
+
+	// Capture attempt 1's deferred Ready emitter, simulating the window right
+	// after attempt 1 dropped busy and before its deferred terminal() ran.
+	if err := svc.DownloadUpdate("v0.8.1"); err != nil {
+		t.Fatalf("DownloadUpdate(v0.8.1): %v", err)
+	}
+	rec.await(t, "updater:ready", 10*time.Second)
+	svc.updater.statusMu.Lock()
+	attempt1Gen := svc.updater.attemptGen
+	svc.updater.statusMu.Unlock()
+	staleReady := svc.desktopDownloaded(attempt1Gen, &updater.Release{Version: "0.8.1"})
+
+	// Start attempt 2; while attempt 2 is actively in flight, run attempt 1's
+	// deferred Ready. It must be ignored rather than setting phaseRank=terminal
+	// and hiding attempt 2's framework Error.
+	from := rec.mark()
+	if err := svc.DownloadUpdate("v0.8.2"); err != nil {
+		t.Fatalf("DownloadUpdate(v0.8.2): %v", err)
+	}
+	select {
+	case <-attempt2Verifying:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for attempt 2 to fetch checksums")
+	}
+	staleReady()
+	close(releaseAttempt2)
+
+	raw := rec.awaitAfter(t, "updater:error", from, 10*time.Second)
+	info, ok := raw.(updater.ErrorInfo)
+	if !ok || info.Message == "" {
+		t.Fatalf("updater:error payload = %#v, want non-empty ErrorInfo", raw)
+	}
+	if got := svc.Status().Phase; got != "error" {
+		t.Fatalf("Status().Phase = %q, want \"error\"", got)
+	}
+}
+
+func TestDownloadUpdateWaitsForInFlightReadyPublication(t *testing.T) {
+	// Gate attempt 1's updater:ready inside deps.Emit before forwarding to the
+	// recorder, then start attempt 2 against a blocked metadata feed. Attempt 2
+	// must not return until attempt 1's Ready has finished publishing so clients
+	// never receive attempt 1's Ready after DownloadUpdate(v0.8.2) succeeds.
+	inner := newMockGitHub(t, []relSpec{
+		{tag: "v0.8.1", name: "Good", withHeadless: true, withChecksum: true},
+		{tag: "v0.8.2", name: "Next", withHeadless: true, withChecksum: true},
+	}, sumsForHeadless)
+
+	blockMeta := make(chan struct{})
+	t.Cleanup(func() { close(blockMeta) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/"+testRepo+"/releases/tags/v0.8.2" {
+			select {
+			case <-blockMeta:
+			case <-r.Context().Done():
+			}
+			http.Error(w, "blocked", http.StatusGatewayTimeout)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	readyEntered := make(chan struct{}, 1)
+	releaseReady := make(chan struct{})
+	var (
+		tlMu     sync.Mutex
+		timeline []string
+	)
+	recordStep := func(step string) {
+		tlMu.Lock()
+		timeline = append(timeline, step)
+		tlMu.Unlock()
+	}
+
+	svc := New("0.8.0", Deps{
+		Emit: func(evt eventchan.Event) {
+			if evt.Name() == eventchan.UpdaterReady {
+				select {
+				case readyEntered <- struct{}{}:
+				default:
+				}
+				<-releaseReady
+				recordStep("ready")
+			}
+		},
+	})
+	configureDesktopTestService(t, svc, &desktopTestHost{service: svc}, srv, true)
+	t.Cleanup(svc.Shutdown)
+
+	if err := svc.DownloadUpdate("v0.8.1"); err != nil {
+		t.Fatalf("DownloadUpdate(v0.8.1): %v", err)
+	}
+	select {
+	case <-readyEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for attempt 1 Ready to enter Emit")
+	}
+
+	admitted2 := make(chan error, 1)
+	go func() {
+		err := svc.DownloadUpdate("v0.8.2")
+		recordStep("admitted2")
+		admitted2 <- err
+	}()
+
+	// Attempt 2 must wait while attempt 1's Ready is mid-publication.
+	select {
+	case err := <-admitted2:
+		t.Fatalf("DownloadUpdate(v0.8.2) returned (%v) before attempt 1 Ready finished publishing", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(releaseReady)
+	select {
+	case err := <-admitted2:
+		if err != nil {
+			t.Fatalf("DownloadUpdate(v0.8.2): %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("DownloadUpdate(v0.8.2) did not return after Ready finished publishing")
+	}
+
+	tlMu.Lock()
+	got := append([]string(nil), timeline...)
+	tlMu.Unlock()
+	if len(got) != 2 || got[0] != "ready" || got[1] != "admitted2" {
+		t.Fatalf("timeline = %v, want [ready admitted2]", got)
 	}
 }

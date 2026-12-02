@@ -5,7 +5,7 @@ import type { Draft, DraftSnapshot } from '../types/draft';
 import type { ThreadPane } from './thread.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { mountThreadInPane } from './panes.svelte';
-import { prependThreadReply, removeThread } from './threads.svelte';
+import { prependThreadReply, removeDeletedThread } from './threads.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import { noteThread, projectBackend, resolveThreadBackend } from '../transport/entityIndex';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
@@ -99,13 +99,13 @@ export async function moveDraftProject(
       setPaneBackend(pane.paneId, destinationBackend);
       await mountThreadInPane(destination, pane);
     }
-    if (!hasStagedWorktreeIntent(source) && !hasRememberedDraftSnapshot(id) && await DeleteEmptyDraftThread(id)) removeThread(id);
+    if (!hasStagedWorktreeIntent(source) && !hasRememberedDraftSnapshot(id) && await DeleteEmptyDraftThread(id)) removeDeletedThread(id);
     return shouldMount;
   } finally {
     release?.();
     if (destination && !published) {
       try {
-        if (await DeleteEmptyDraftThread(destination.id)) removeThread(destination.id);
+        if (await DeleteEmptyDraftThread(destination.id)) removeDeletedThread(destination.id);
       } catch (error) {
         addErrorToast(`Could not clean up an empty destination draft: ${userFacingError(error)}`, error);
       }

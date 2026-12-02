@@ -108,14 +108,22 @@ export const createDocumentContextCache = (): DocumentContextCache => ({
 });
 
 const FORGE_GATE = /\]:|\[\^|#|\[toc\]|\[\[_toc_\]\]|\n[ \t>]*[=-]/i;
+// A CommonMark link reference definition starts a line (optionally after
+// blockquote `>` or list markers) with `[`. Requiring both `]:` and a
+// line-opening `[` rejects inline TypeScript/Rust/Python code such as
+// `fn(x: [string]): void` or `arr[i]:` without missing multiline labels.
+const REF_DEF_LINE_RE = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[/m;
+const mayHoldChatRefDef = (source: string): boolean =>
+	source.includes(']:') && REF_DEF_LINE_RE.test(source);
+
 // Chat needs reference definitions only, and every one holds `]:`.
 const mayHoldFacts = (source: string, forge: DocumentForge): boolean =>
-	forge ? FORGE_GATE.test(source) : source.includes(']:');
+	forge ? FORGE_GATE.test(source) : mayHoldChatRefDef(source);
 
 /** Whether `source` can hold a fact a `DocumentContext` folds: a cheap
  * over-approximation that lets a document without one skip the block parse. */
 export const mayNeedDocumentContext = (source: string, forge: DocumentForge): boolean =>
-	forge ? FORGE_GATE.test(source) || source.includes('](#') || /href=["']?#/i.test(source) : source.includes(']:');
+	forge ? FORGE_GATE.test(source) || source.includes('](#') || /href=["']?#/i.test(source) : mayHoldChatRefDef(source);
 
 type TextToken = Token & { text?: string; tokens?: TextToken[] };
 

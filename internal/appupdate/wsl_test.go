@@ -1,11 +1,11 @@
 package appupdate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -136,9 +136,27 @@ var noDeadlines = wslTestDeadlines{ack: time.Hour, backstop: time.Hour}
 // platform "wsl", arch "amd64", WindowNone, and the WSL host.
 func newWSLTestApp(t *testing.T, srv *httptest.Server, current string, deadlines wslTestDeadlines) (*Service, *eventRecorder, *wslUpdateMode) {
 	t.Helper()
+	return newWSLTestAppInRoot(t, srv, current, t.TempDir(), t.TempDir(), deadlines)
+}
+
+func newWSLTestAppInRoot(t *testing.T, srv *httptest.Server, current, stagingRoot, markerDir string, deadlines wslTestDeadlines) (*Service, *eventRecorder, *wslUpdateMode) {
+	t.Helper()
+	return newWSLTestAppWithHost(t, srv, current, stagingRoot, markerDir, deadlines, nil)
+}
+
+func newWSLTestAppWithHost(
+	t *testing.T,
+	srv *httptest.Server,
+	current, stagingRoot, markerDir string,
+	deadlines wslTestDeadlines,
+	wrapHost func(wslUpdaterHost) updater.Host,
+) (*Service, *eventRecorder, *wslUpdateMode) {
+	t.Helper()
+	scope := selfupdate.StagingScopeDir(os.Getenv("WSL_DISTRO_NAME"), markerDir)
 	mode := &wslUpdateMode{
-		stagingDir:      filepath.Join(t.TempDir(), selfupdate.StagingDirName),
-		markerDir:       t.TempDir(),
+		stagingDir:      filepath.Join(stagingRoot, selfupdate.StagingDirName, scope),
+		stagingScope:    scope,
+		markerDir:       markerDir,
 		ackTimeout:      deadlines.ack,
 		backstopTimeout: deadlines.backstop,
 	}
@@ -156,7 +174,12 @@ func newWSLTestApp(t *testing.T, srv *httptest.Server, current string, deadlines
 	}
 	req := updater.CheckRequest{CurrentVersion: current, Platform: wslUpdaterPlatform(), Arch: "amd64"}
 	tp := newTargetableProvider(gh, newGitHubFeed(testRepo, srv.URL, srv.Client()), githubAssetURLKey, "SHASUMS256", req)
-	u := updater.New(wslUpdaterHost{service: a})
+	var host updater.Host = wslUpdaterHost{service: a}
+	if wrapHost != nil {
+		host = wrapHost(wslUpdaterHost{service: a})
+	}
+	u := updater.New(host)
+	t.Cleanup(func() { _ = u.DiscardStaging() })
 	if err := u.Init(updater.Config{
 		CurrentVersion: req.CurrentVersion,
 		Platform:       req.Platform,
@@ -222,9 +245,11 @@ func TestConfigureWSLTargetsLauncherArtifact(t *testing.T) {
 	if a.updater.handle.CurrentVersion() != "0.0.10" {
 		t.Fatalf("updater version = %q, want 0.0.10", a.updater.handle.CurrentVersion())
 	}
-	wantStaging := filepath.Join(stagingRoot, selfupdate.StagingDirName)
-	if a.updater.wsl.stagingDir != wantStaging {
-		t.Fatalf("stagingDir = %q, want %q", a.updater.wsl.stagingDir, wantStaging)
+	wantScope := selfupdate.StagingScopeDir(os.Getenv("WSL_DISTRO_NAME"), markerDir)
+	wantStaging := filepath.Join(stagingRoot, selfupdate.StagingDirName, wantScope)
+	if a.updater.wsl.stagingDir != wantStaging || a.updater.wsl.stagingScope != wantScope {
+		t.Fatalf("staging = (%q, scope=%q), want (%q, scope=%q)",
+			a.updater.wsl.stagingDir, a.updater.wsl.stagingScope, wantStaging, wantScope)
 	}
 	if a.updater.wsl.markerDir != markerDir {
 		t.Fatalf("markerDir = %q, want %q", a.updater.wsl.markerDir, markerDir)
@@ -261,6 +286,7 @@ func TestWSLUpdateFlowStagesAndHandsOff(t *testing.T) {
 		t.Fatalf("availability = %+v, want available 0.0.8", avail)
 	}
 
+	beforeStaging := listFrameworkStagingDirs()
 	if err := a.DownloadUpdate(""); err != nil {
 		t.Fatalf("DownloadUpdate: %v", err)
 	}
@@ -292,10 +318,13 @@ func TestWSLUpdateFlowStagesAndHandsOff(t *testing.T) {
 	// The framework's download is not needed once staged: the launcher
 	// ends this backend without the framework's Restart, which would
 	// remove it.
-	if folder, ok := selfupdate.FrameworkDownloadFolder(a.updater.handle.DownloadedPath(), os.TempDir()); !ok {
-		t.Fatalf("download %s is not in a framework download folder", a.updater.handle.DownloadedPath())
-	} else if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("framework download folder %s outlived the staging: %v", folder, err)
+	if got := a.updater.handle.DownloadedPath(); got != "" {
+		t.Fatalf("framework DownloadedPath = %q after WSL staging, want empty", got)
+	}
+	for dir := range listFrameworkStagingDirs() {
+		if _, existed := beforeStaging[dir]; !existed {
+			t.Fatalf("framework download folder %s outlived the staging", dir)
+		}
 	}
 
 	// Hand off.
@@ -829,7 +858,7 @@ func TestWSLInstallUnwindDropsTheMarkerBeforeTheFenceLifts(t *testing.T) {
 	handOffForTest(t, a, rec)
 
 	a.updater.mu.Lock()
-	_, acted := a.abandonWSLInstallLocked(a.updater.installGen)
+	_, _, acted := a.abandonWSLInstallLocked(a.updater.installGen)
 	marker, err := selfupdate.LoadMarker(mode.markerDir)
 	a.updater.mu.Unlock()
 	if !acted {
@@ -1087,7 +1116,7 @@ func TestStageWSLUpdateDigestMismatchEmitsError(t *testing.T) {
 	}
 	// stageWSLUpdate hands its terminal event back rather than emitting it, so
 	// the download goroutine can drop the busy fence first; drive that here.
-	a.stageWSLUpdate(&updater.Release{
+	a.stageWSLUpdate(context.Background(), a.updater.attemptGen, &updater.Release{
 		Version:      "0.0.8",
 		Artifact:     updater.Artifact{Filename: wslAssetName},
 		Verification: &updater.Verification{DigestAlgo: "sha256", Digest: wrong},
@@ -1119,7 +1148,7 @@ func TestStageWSLUpdateWithoutIdentityFailsClosed(t *testing.T) {
 	// the digest is the only integrity gate on the /mnt/c hop.
 	srv := newMockGitHub(t, wslReleases(), sumsForWSL)
 	a, rec, mode := newWSLTestApp(t, srv, "0.0.1", noDeadlines)
-	a.stageWSLUpdate(nil)()
+	a.stageWSLUpdate(context.Background(), a.updater.attemptGen, nil)()
 
 	info := rec.await(t, "updater:error", 5*time.Second).(updater.ErrorInfo)
 	if info.Stage != updater.StageInstall {
@@ -1508,4 +1537,280 @@ func wslTestProvider(t *testing.T) Config {
 	}
 	setGitLabProject(t, testGitLabProject)
 	return Config{GitLab: newFakeGitLab(t).gitlab}
+}
+
+func TestWSLStageUpdateCancelledRemovesUnpublishedArtifactAndPreservesHandedOff(t *testing.T) {
+	srv := newMockGitHub(t, wslReleases(), sumsForWSL)
+
+	t.Run("cancelled staging leaves staging dir empty and does not publish ready", func(t *testing.T) {
+		a, _, mode := newWSLTestApp(t, srv, "0.0.7", noDeadlines)
+
+		if _, err := a.CheckForUpdate(); err != nil {
+			t.Fatalf("CheckForUpdate: %v", err)
+		}
+		if err := a.updater.handle.DownloadAndInstall(context.Background()); err != nil {
+			t.Fatalf("DownloadAndInstall: %v", err)
+		}
+		rel := a.updater.pending
+
+		// Pre-cancelled context aborts before staging and discards framework temp dir.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if term := a.stageWSLUpdate(ctx, a.updater.attemptGen, rel); term != nil {
+			t.Fatal("stageWSLUpdate with cancelled ctx returned a terminal emitter, want nil")
+		}
+		if entries, err := os.ReadDir(mode.stagingDir); err == nil && len(entries) != 0 {
+			t.Fatalf("staging dir not empty after cancelled stageWSLUpdate: %v", entries)
+		}
+		if err := a.RestartReady(); !errors.Is(err, ErrUpdateNotReady) {
+			t.Fatalf("RestartReady after cancelled stage = %v, want ErrUpdateNotReady", err)
+		}
+	})
+
+	t.Run("shutdown after staging without launcher handoff sweeps Windows artifact", func(t *testing.T) {
+		a, rec, mode := newWSLTestApp(t, srv, "0.0.7", noDeadlines)
+		stageForTest(t, a, rec)
+
+		stagedPath := filepath.Join(mode.stagingDir, wslAssetName)
+		if _, err := os.Stat(stagedPath); err != nil {
+			t.Fatalf("expected staged artifact before shutdown: %v", err)
+		}
+
+		// Quitting without handing off to the Windows launcher must sweep this
+		// backend's scoped staging directory so no orphaned executable remains.
+		a.Shutdown()
+		if entries, err := os.ReadDir(mode.stagingDir); err == nil && len(entries) != 0 {
+			t.Fatalf("staging dir after unhanded Shutdown = %v, want empty or removed", entries)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ReadDir(%s) after unhanded Shutdown = %v", mode.stagingDir, err)
+		}
+		if err := a.RestartReady(); !errors.Is(err, ErrUpdateNotReady) {
+			t.Fatalf("RestartReady after unhanded Shutdown = %v, want ErrUpdateNotReady", err)
+		}
+	})
+
+	t.Run("shutdown preserves staged artifact already handed off to launcher", func(t *testing.T) {
+		a, rec, mode := newWSLTestApp(t, srv, "0.0.7", noDeadlines)
+		stageForTest(t, a, rec)
+
+		if err := a.RestartToUpdate(nil); err != nil {
+			t.Fatalf("RestartToUpdate: %v", err)
+		}
+		a.Shutdown()
+
+		stagedPath := filepath.Join(mode.stagingDir, wslAssetName)
+		if _, err := os.Stat(stagedPath); err != nil {
+			t.Fatalf("Shutdown removed WSL artifact already handed to launcher: %v", err)
+		}
+	})
+
+	t.Run("sibling backends stage distinct releases, hand off independently, and reconcile/shutdown without interfering", func(t *testing.T) {
+		payloadForTag := func(tag string) []byte {
+			return []byte("distinct-wsl-launcher-payload-for-" + tag)
+		}
+		checksumForTag := func(tag string) string {
+			sum := sha256.Sum256(payloadForTag(tag))
+			return hex.EncodeToString(sum[:]) + "  " + wslAssetName + "\n"
+		}
+		distinctSrv := newMockGitHubWithWSLBytes(t, []relSpec{
+			{tag: "v0.0.9", name: "Nine", withWSL: true, withChecksum: true},
+			{tag: "v0.0.8", name: "Eight", withWSL: true, withChecksum: true},
+		}, checksumForTag, payloadForTag)
+
+		stagingRoot := t.TempDir()
+		markerA := t.TempDir()
+		markerB := t.TempDir()
+		markerIdle := t.TempDir()
+
+		a, recA, _ := newWSLTestAppInRoot(t, distinctSrv, "0.0.7", stagingRoot, markerA, noDeadlines)
+		b, recB, modeB := newWSLTestAppInRoot(t, distinctSrv, "0.0.7", stagingRoot, markerB, noDeadlines)
+		idle, _, _ := newWSLTestAppInRoot(t, distinctSrv, "0.0.7-dev", stagingRoot, markerIdle, noDeadlines)
+
+		if err := a.DownloadUpdate("v0.0.8"); err != nil {
+			t.Fatalf("a.DownloadUpdate(v0.0.8): %v", err)
+		}
+		recA.await(t, "updater:ready", 10*time.Second)
+
+		if err := b.DownloadUpdate("v0.0.9"); err != nil {
+			t.Fatalf("b.DownloadUpdate(v0.0.9): %v", err)
+		}
+		recB.await(t, "updater:ready", 10*time.Second)
+
+		// Idle sibling shutdown must not disturb either staged release.
+		idle.Shutdown()
+
+		verifyDirectiveFile := func(label string, d selfupdate.InstallDirective, wantVersion string) string {
+			t.Helper()
+			if d.Version != wantVersion {
+				t.Fatalf("%s directive version = %q, want %q", label, d.Version, wantVersion)
+			}
+			p, err := selfupdate.ResolveStagedPath(stagingRoot, d)
+			if err != nil {
+				t.Fatalf("%s ResolveStagedPath(%+v): %v", label, d, err)
+			}
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("%s read staged file %s: %v", label, p, err)
+			}
+			sum := sha256.Sum256(raw)
+			if got := hex.EncodeToString(sum[:]); got != d.SHA256 {
+				t.Fatalf("%s staged file %s digest = %s, want %s", label, p, got, d.SHA256)
+			}
+			return p
+		}
+
+		// Both backends must still pass RestartReady and emit directives pointing
+		// to their own distinct verified artifacts.
+		if err := a.RestartReady(); err != nil {
+			t.Fatalf("a.RestartReady after b staged: %v", err)
+		}
+		if err := b.RestartReady(); err != nil {
+			t.Fatalf("b.RestartReady: %v", err)
+		}
+		if err := a.RestartToUpdate(nil); err != nil {
+			t.Fatalf("a.RestartToUpdate: %v", err)
+		}
+		dirA := recA.await(t, selfupdate.ChannelInstall, 5*time.Second).(selfupdate.InstallDirective)
+		if err := b.RestartToUpdate(nil); err != nil {
+			t.Fatalf("b.RestartToUpdate: %v", err)
+		}
+		dirB := recB.await(t, selfupdate.ChannelInstall, 5*time.Second).(selfupdate.InstallDirective)
+		if dirA.Scope == "" || dirB.Scope == "" || dirA.Scope == dirB.Scope {
+			t.Fatalf("directive scopes = (%q, %q), want distinct non-empty scopes", dirA.Scope, dirB.Scope)
+		}
+		if dirA.SHA256 == dirB.SHA256 {
+			t.Fatalf("test fixture did not produce distinct digests: both %s", dirA.SHA256)
+		}
+		pathA := verifyDirectiveFile("backend A", dirA, "0.0.8")
+		pathB := verifyDirectiveFile("backend B", dirB, "0.0.9")
+
+		// Reconciling backend B's boot marker sweeps B's staging directory while
+		// preserving backend A's staged file intact.
+		reconcileWSLUpdateMarker(New("0.0.9", Deps{}), "0.0.9", modeB)
+		if _, err := os.Stat(pathB); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backend B file %s after marker reconciliation: err=%v, want ErrNotExist", pathB, err)
+		}
+		verifyDirectiveFile("backend A after B marker reconciliation", dirA, "0.0.8")
+
+		// Another backend C staging and shutting down without handoff cleans
+		// only C's scope dir while keeping A's staged file intact.
+		c, recC, modeC := newWSLTestAppInRoot(t, distinctSrv, "0.0.7", stagingRoot, t.TempDir(), noDeadlines)
+		if err := c.DownloadUpdate("v0.0.9"); err != nil {
+			t.Fatalf("c.DownloadUpdate(v0.0.9): %v", err)
+		}
+		recC.await(t, "updater:ready", 10*time.Second)
+		c.Shutdown()
+		if _, err := os.Stat(modeC.stagingDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backend C staging dir %s after unhanded Shutdown: err=%v, want ErrNotExist", modeC.stagingDir, err)
+		}
+		if _, err := os.Stat(pathA); err != nil {
+			t.Fatalf("backend A file %s missing after C shutdown: %v", pathA, err)
+		}
+	})
+
+	t.Run("download budget deadline expiry during WSL staging surfaces staged-file updater:error", func(t *testing.T) {
+		var (
+			mu          sync.Mutex
+			expireClock func()
+		)
+		prevCtx := newDownloadContext
+		newDownloadContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+			ctrl := newControllableDeadlineContext(parent)
+			mu.Lock()
+			expireClock = ctrl.expire
+			mu.Unlock()
+			return ctrl, ctrl.cancel
+		}
+		t.Cleanup(func() { newDownloadContext = prevCtx })
+
+		a, rec, mode := newWSLTestAppWithHost(t, srv, "0.0.7", t.TempDir(), t.TempDir(), noDeadlines, func(base wslUpdaterHost) updater.Host {
+			return wslReadyHookHost{
+				wslUpdaterHost: base,
+				onFrameworkReady: func() {
+					// Fires at EventUpdateReady, AFTER Wails' final ctx.Err() check,
+					// so DownloadAndInstall returns nil and DownloadUpdate enters
+					// stageWSLUpdate(ctx, ...) with ctx.Err()==DeadlineExceeded while
+					// dlCtx stays live.
+					mu.Lock()
+					fn := expireClock
+					mu.Unlock()
+					if fn != nil {
+						fn()
+					}
+				},
+			}
+		})
+		t.Cleanup(a.Shutdown)
+
+		if _, err := a.CheckForUpdate(); err != nil {
+			t.Fatalf("CheckForUpdate: %v", err)
+		}
+		if err := a.DownloadUpdate(""); err != nil {
+			t.Fatalf("DownloadUpdate: %v", err)
+		}
+		raw := rec.await(t, "updater:error", 10*time.Second)
+		info, ok := raw.(updater.ErrorInfo)
+		if !ok || info.Stage != updater.StageInstall || info.Provider != selfupdate.ProviderName || !strings.Contains(info.Message, context.DeadlineExceeded.Error()) {
+			t.Fatalf("updater:error = %#v, want StageInstall Provider=%q DeadlineExceeded", raw, selfupdate.ProviderName)
+		}
+		if got := a.Status().Phase; got != "error" {
+			t.Fatalf("Status().Phase = %q, want \"error\"", got)
+		}
+		if entries, err := os.ReadDir(mode.stagingDir); err == nil && len(entries) != 0 {
+			t.Fatalf("staging dir after deadline expiry = %v, want empty", entries)
+		}
+	})
+}
+
+type controllableDeadlineContext struct {
+	parent context.Context
+	done   chan struct{}
+	once   sync.Once
+	mu     sync.Mutex
+	err    error
+}
+
+func newControllableDeadlineContext(parent context.Context) *controllableDeadlineContext {
+	c := &controllableDeadlineContext{parent: parent, done: make(chan struct{})}
+	go func() {
+		select {
+		case <-parent.Done():
+			c.finish(parent.Err())
+		case <-c.done:
+		}
+	}()
+	return c
+}
+
+func (c *controllableDeadlineContext) finish(err error) {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = err
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+func (c *controllableDeadlineContext) expire() { c.finish(context.DeadlineExceeded) }
+func (c *controllableDeadlineContext) cancel() { c.finish(context.Canceled) }
+
+func (c *controllableDeadlineContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *controllableDeadlineContext) Done() <-chan struct{}       { return c.done }
+func (c *controllableDeadlineContext) Value(key any) any           { return c.parent.Value(key) }
+func (c *controllableDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+type wslReadyHookHost struct {
+	wslUpdaterHost
+	onFrameworkReady func()
+}
+
+func (h wslReadyHookHost) Emit(name string, data ...any) bool {
+	if name == updater.EventUpdateReady && h.onFrameworkReady != nil {
+		h.onFrameworkReady()
+	}
+	return h.wslUpdaterHost.Emit(name, data...)
 }

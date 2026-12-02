@@ -11,6 +11,10 @@ import java.util.function.Consumer;
 final class SocketMessages {
     static final int MAX_MESSAGES = 64;
     static final int MAX_CHARS = 256 * 1024;
+    // Cap each single bridge delivery so recovering from a WebView stall never
+    // dumps 64 frames / 256 KiB synchronously into one UI frame.
+    static final int MAX_DELIVERY_MESSAGES = 16;
+    static final int MAX_DELIVERY_CHARS = 64 * 1024;
     private final boolean batchMessages;
     private final int maxMessages;
     private final int maxChars;
@@ -77,11 +81,18 @@ final class SocketMessages {
     }
 
     // The first message is immediate. While it is in JS, the reader fills the
-    // queue; its ACK drains that queue with no coalescing timer or extra thread.
+    // queue; its ACK drains a bounded slice so JS never stalls a full frame.
     private Batch takeBatch() {
         if (inFlightCount != 0 || queued.isEmpty()) return null;
-        List<String> messages = new ArrayList<>(queued.size());
+        int deliveryMaxMessages = Math.min(maxMessages, MAX_DELIVERY_MESSAGES);
+        int deliveryMaxChars = Math.min(maxChars, MAX_DELIVERY_CHARS);
+        List<String> messages = new ArrayList<>(Math.min(queued.size(), deliveryMaxMessages));
         while (!queued.isEmpty()) {
+            String next = queued.peek();
+            if (!messages.isEmpty() && (messages.size() >= deliveryMaxMessages
+                    || next.length() > deliveryMaxChars - inFlightChars)) {
+                break;
+            }
             String text = queued.remove();
             messages.add(text);
             inFlightChars += text.length();

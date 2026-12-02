@@ -7,6 +7,7 @@ import {
   takeWarmTerminal,
 } from './terminalWarmPool';
 import { removePaneLayoutItem, setPaneLayoutItems } from '../../stores/paneLayout.svelte';
+import { trimColdCaches } from '../../utils/idleCacheTrim';
 import { getThreadTerminalState, releaseThreadTerminalState } from './terminalStore.svelte';
 
 function fakeBuilt(initialWebgl = true): {
@@ -109,5 +110,22 @@ describe('terminalWarmPool', () => {
     expect(handle.isReleased()).toBe(false);
     releaseThreadTerminalState('thread-del');
     expect(handle.isReleased()).toBe(true);
+  });
+
+  it('preserves parked terminals inside their retention window across idle/hide trim', () => {
+    const handle = {};
+    const entry = fakeBuilt(true);
+    parkWarmTerminal({
+      terminalID: 'term-keep',
+      handle,
+      paneId: 'main',
+      backend: 'home',
+      built: entry.built,
+    });
+
+    trimColdCaches();
+
+    expect(entry.dispose).not.toHaveBeenCalled();
+    expect(takeWarmTerminal(handle, 'term-keep')).toBe(entry.built);
   });
 });

@@ -45,6 +45,7 @@
   import {
     readItemProjectionSource,
     requestItemProjectionSource,
+    retainItemProjectionSource,
     retryItemProjectionSource,
   } from '../../utils/itemProjectionSource.svelte';
   import { ingestPersistedPatchSpans } from '../../utils/persistedSpans';
@@ -101,6 +102,15 @@
   $effect(() => {
     const spans = recovered.source?.payloadPreviewSpans;
     if (spans) ingestPersistedPatchSpans(item.threadId, spans);
+  });
+
+  // Stable retainer per (threadId, itemId, updatedAt) handed down to elided
+  // DiffFileBlock children so retention tracks only currently-expanded files.
+  let elidedSourceRetainer = $derived.by(() => {
+    const tid = item.threadId;
+    const iid = item.id;
+    const ver = item.updatedAt;
+    return () => retainItemProjectionSource(tid, iid, ver);
   });
 
   // Stored preview patches, positionally aligned with `meta.inlineDiff.
@@ -196,6 +206,9 @@
         // marker: once recovered it renders like any other file, and
         // the affordance goes with it.
         elidedPreview: metaFile.previewElided === true && !patch ? elidedPreview : undefined,
+        // Retain the recovered source only while this elided file block is
+        // actually expanded; collapsing every file releases the cache entry.
+        retainProjectionSource: metaFile.previewElided === true ? elidedSourceRetainer : undefined,
       };
     });
   });
@@ -289,12 +302,13 @@
   }
 </script>
 
-{#each renderableFiles as { file, hasMoreDiffContent, elidedPreview: elided }, fileIndex (renderableFileKeys[fileIndex] ?? fileIndex)}
+{#each renderableFiles as { file, hasMoreDiffContent, elidedPreview: elided, retainProjectionSource }, fileIndex (renderableFileKeys[fileIndex] ?? fileIndex)}
   <DiffFileBlock
     {pane}
     {file}
     {payloadId}
     elidedPreview={elided}
+    {retainProjectionSource}
     threadId={item.threadId}
     itemId={item.id}
     workspacePath={paneWorkspacePath(pane)}

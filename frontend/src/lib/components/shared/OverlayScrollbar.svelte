@@ -108,6 +108,21 @@
   let thumb = $derived(thumbMetrics(metrics, trackPx));
 
   let idleHandle: ReturnType<typeof setTimeout> | undefined;
+  let idleDeadline = 0;
+
+  function scheduleIdleHide(): void {
+    if (idleHandle !== undefined) return;
+    const remaining = Math.max(0, idleDeadline - Date.now());
+    idleHandle = setTimeout(() => {
+      idleHandle = undefined;
+      const left = idleDeadline - Date.now();
+      if (left > 1) {
+        scheduleIdleHide();
+        return;
+      }
+      recentlyActive = false;
+    }, remaining);
+  }
 
   function markActive(): void {
     // Reveal transition: geometry went stale while the bar was hidden
@@ -115,11 +130,8 @@
     // be repositioned before this frame shows it.
     if (!recentlyActive && !dragging) sample();
     recentlyActive = true;
-    if (idleHandle !== undefined) clearTimeout(idleHandle);
-    idleHandle = setTimeout(() => {
-      recentlyActive = false;
-      idleHandle = undefined;
-    }, IDLE_HIDE_MS);
+    idleDeadline = Date.now() + IDLE_HIDE_MS;
+    scheduleIdleHide();
   }
 
   function applyMetrics(next: ScrollMetrics): void {
@@ -488,7 +500,7 @@
      pointerdown cannot suppress that — only `touch-action` can. -->
 <div
   bind:this={trackEl}
-  class={`absolute ${placement} touch-none transition-opacity duration-150`}
+  class={`absolute ${placement} touch-none transition-opacity duration-150 [contain:layout_paint_style]`}
   class:pointer-events-none={!thumb.visible}
   class:opacity-0={!thumb.visible || (!recentlyActive && !dragging)}
   class:opacity-100={thumb.visible && (recentlyActive || dragging)}
@@ -515,8 +527,8 @@
     <!-- Presentational: the widget is the track, and a second focusable
          element inside a `scrollbar` role would be a second widget. -->
     <div
-      class="absolute left-0 w-full rounded-full bg-border/80"
-      style:top="{thumb.topPx}px"
+      class="absolute left-0 top-0 w-full rounded-full bg-border/80"
+      style:transform="translateY({thumb.topPx}px)"
       style:height="{thumb.heightPx}px"
       aria-hidden="true"
       data-testid="overlay-scrollbar-thumb"

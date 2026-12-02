@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/selfupdate"
 	"agent-overflow/internal/supervise"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -38,13 +39,22 @@ type Service struct {
 // appUpdaterState travels as one unit with Service: the Wails updater handle,
 // provider, and all resolve/download/WSL-install state guarded by mu.
 type appUpdaterState struct {
-	handle   *updater.Updater
-	provider *targetableProvider
-	mu       sync.Mutex
-	busy     bool
-	pending  *updater.Release
-	staged   *updater.Release
-	install  *updater.Release
+	handle       *updater.Updater
+	provider     *targetableProvider
+	mu           sync.Mutex
+	busy         bool
+	shuttingDown bool
+	dlDone       chan struct{}
+	// cancelMu is a leaf mutex tracking cancel funcs for all active network
+	// and staging operations (passive checks, by-tag checks, downloads, WSL
+	// copies) so RestartQuitting/Shutdown can abort them before acquiring mu.
+	cancelMu         sync.Mutex
+	shutdownSignaled bool
+	opCancels        map[uint64]context.CancelFunc
+	nextOpCancelID   uint64
+	pending          *updater.Release
+	staged           *updater.Release
+	install          *updater.Release
 	// installAbandoned is the callback RestartToUpdate was given for the
 	// install in flight.
 	installAbandoned func()
@@ -60,11 +70,18 @@ type appUpdaterState struct {
 	// (ConfigureDesktopTrial).
 	desktop *desktopTrialMode
 
+	// emitMu serializes download-lifecycle emissions so status snapshots and
+	// transport frames always observe the same monotonic event order.
+	// Lock order: emitMu -> mu -> statusMu (never acquire emitMu while holding
+	// mu or statusMu; cancelMu is a leaf lock).
+	emitMu sync.Mutex
 	// statusMu guards the last emitted updater lifecycle snapshot so gap
 	// recovery (GetUpdaterStatus) can read authoritative state without
 	// colliding with a.updater.mu or probing the network.
-	statusMu sync.Mutex
-	status   UpdaterStatus
+	statusMu   sync.Mutex
+	status     UpdaterStatus
+	phaseRank  int
+	attemptGen uint64
 }
 
 // UpdaterStatus is the process's current in-app updater lifecycle snapshot,
@@ -98,21 +115,120 @@ func (a *Service) isShuttingDown() bool {
 	return a.deps.IsShuttingDown != nil && a.deps.IsShuttingDown()
 }
 
+const (
+	phaseRankDownloading = 1
+	phaseRankVerifying   = 2
+	phaseRankInstalling  = 3
+	phaseRankTerminal    = 4
+)
+
+func (a *Service) beginOpContext(parent context.Context, timeout time.Duration) (context.Context, func()) {
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(parent, timeout)
+	} else {
+		ctx, cancel = context.WithCancel(parent)
+	}
+	a.updater.cancelMu.Lock()
+	if a.updater.shutdownSignaled {
+		a.updater.cancelMu.Unlock()
+		cancel()
+		return ctx, cancel
+	}
+	if a.updater.opCancels == nil {
+		a.updater.opCancels = make(map[uint64]context.CancelFunc)
+	}
+	a.updater.nextOpCancelID++
+	id := a.updater.nextOpCancelID
+	a.updater.opCancels[id] = cancel
+	a.updater.cancelMu.Unlock()
+	return ctx, func() {
+		a.updater.cancelMu.Lock()
+		delete(a.updater.opCancels, id)
+		a.updater.cancelMu.Unlock()
+		cancel()
+	}
+}
+
+func (a *Service) cancelAllOps() {
+	a.updater.cancelMu.Lock()
+	a.updater.shutdownSignaled = true
+	cancels := a.updater.opCancels
+	a.updater.opCancels = nil
+	a.updater.cancelMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// CancelActiveOps aborts any in-flight release check, release-list fetch,
+// download, or WSL staging copy without acquiring a.updater.mu. Call before
+// draining transport RPCs on shutdown so stalled release-feed requests unwind
+// promptly.
+func (a *Service) CancelActiveOps() {
+	if a == nil {
+		return
+	}
+	a.cancelAllOps()
+}
+
 func (a *Service) emit(evt eventchan.Event) {
-	a.recordEmittedStatus(evt)
 	if a.deps.Emit != nil {
 		a.deps.Emit(evt)
 	}
 }
 
-func (a *Service) recordEmittedStatus(evt eventchan.Event) {
+func (a *Service) emitTransition(evt eventchan.Event, fromFramework bool, attemptGen uint64, checkAttempt bool) {
+	a.updater.emitMu.Lock()
+	defer a.updater.emitMu.Unlock()
+	if !a.applyStatusTransition(evt, fromFramework, attemptGen, checkAttempt) {
+		return
+	}
+	a.emit(evt)
+}
+
+// emitForAttempt emits a deferred terminal lifecycle event (Ready or Error)
+// only if no newer download attempt has superseded attemptGen since the worker
+// dropped the busy fence.
+func (a *Service) emitForAttempt(attemptGen uint64, evt eventchan.Event) {
+	a.emitTransition(evt, false, attemptGen, true)
+}
+
+func (a *Service) emitFrameworkEvent(evt eventchan.Event) {
+	a.emitTransition(evt, true, 0, false)
+}
+
+// applyStatusTransition updates the mirrored UpdaterStatus. When fromFramework
+// is true, out-of-order or stale events from an asynchronous framework bridge
+// are rejected so an older progress/installing event cannot overwrite a later
+// phase or terminal Ready/Error state. When checkAttempt is true, events from a
+// superseded download/handoff generation are dropped so a deferred Ready/Error
+// from attempt N cannot corrupt attempt N+1.
+func (a *Service) applyStatusTransition(evt eventchan.Event, fromFramework bool, attemptGen uint64, checkAttempt bool) bool {
 	a.updater.statusMu.Lock()
 	defer a.updater.statusMu.Unlock()
+	if checkAttempt && attemptGen != a.updater.attemptGen {
+		return false
+	}
 	switch evt.Name() {
 	case eventchan.UpdaterDownloadStarted:
+		if fromFramework && (a.updater.phaseRank > phaseRankDownloading || a.updater.status.Written > 0) {
+			return false
+		}
+		a.updater.phaseRank = phaseRankDownloading
 		a.updater.status = UpdaterStatus{Phase: "downloading"}
 	case eventchan.UpdaterProgress:
+		if fromFramework && a.updater.phaseRank > phaseRankDownloading {
+			return false
+		}
 		if p, ok := evt.Data().(updater.Progress); ok {
+			if fromFramework && p.Written < a.updater.status.Written {
+				return false
+			}
+			a.updater.phaseRank = phaseRankDownloading
 			a.updater.status.Phase = "downloading"
 			a.updater.status.Written = p.Written
 			a.updater.status.Total = p.Total
@@ -120,24 +236,41 @@ func (a *Service) recordEmittedStatus(evt eventchan.Event) {
 			a.updater.status.ErrorMessage = ""
 		}
 	case eventchan.UpdaterVerifying:
+		if fromFramework && a.updater.phaseRank >= phaseRankVerifying {
+			return false
+		}
+		a.updater.phaseRank = phaseRankVerifying
 		a.updater.status.Phase = "verifying"
 		a.updater.status.ErrorStage = ""
 		a.updater.status.ErrorMessage = ""
 	case eventchan.UpdaterInstalling:
+		if fromFramework && a.updater.phaseRank >= phaseRankInstalling {
+			return false
+		}
+		a.updater.phaseRank = phaseRankInstalling
 		a.updater.status.Phase = "installing"
 		a.updater.status.ErrorStage = ""
 		a.updater.status.ErrorMessage = ""
 	case eventchan.UpdaterReady:
+		if fromFramework && a.updater.phaseRank >= phaseRankTerminal {
+			return false
+		}
+		a.updater.phaseRank = phaseRankTerminal
 		a.updater.status.Phase = "ready"
 		a.updater.status.ErrorStage = ""
 		a.updater.status.ErrorMessage = ""
 	case eventchan.UpdaterError:
+		if fromFramework && a.updater.phaseRank >= phaseRankTerminal {
+			return false
+		}
 		if info, ok := evt.Data().(updater.ErrorInfo); ok {
+			a.updater.phaseRank = phaseRankTerminal
 			a.updater.status.Phase = "error"
 			a.updater.status.ErrorStage = string(info.Stage)
 			a.updater.status.ErrorMessage = info.Message
 		}
 	}
+	return true
 }
 
 // Status returns the last emitted in-app updater phase for gap recovery.
@@ -179,6 +312,13 @@ const (
 	updaterDownloadTimeout = 15 * time.Minute
 )
 
+// newDownloadContext bounds one download+verify+stage flow by
+// updaterDownloadTimeout. Overridable in tests to trigger deadline expiry
+// deterministically at a specific lifecycle edge.
+var newDownloadContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, updaterDownloadTimeout)
+}
+
 // updaterRepository is the GitHub "owner/repo" the updater polls for releases.
 // Releases are matched by asset filename (agent-overflow-<platform>-<arch>[.ext],
 // where platform is the running GOOS on desktop and "wsl" on the WSL backend)
@@ -199,7 +339,7 @@ func (a *Service) ForwardFrameworkEvent(name string, data any) {
 		return
 	}
 	if evt, ok := bridgedEvent(name, data); ok {
-		a.emit(evt)
+		a.emitFrameworkEvent(evt)
 	}
 }
 
@@ -220,6 +360,9 @@ var (
 	// ErrUpdateBusy is returned by DownloadUpdate when another download/install
 	// is already in flight (the updater handles one at a time).
 	ErrUpdateBusy = errors.New("app: an update is already being installed")
+	// ErrShuttingDown is returned by DownloadUpdate once shutdown has fenced
+	// the updater against starting new downloads.
+	ErrShuttingDown = errors.New("app: updater is shutting down")
 
 	// The next three are the WSL install-handoff refusals, returned to the
 	// Windows launcher by ReportUpdateInstallStatus. Each leaves the in-flight
@@ -296,7 +439,7 @@ func (a *Service) CheckForUpdate() (UpdateAvailability, error) {
 	// is about to use, so report the current state, RestartingTo included,
 	// without probing the network. The busy client's next check, after the
 	// install settles, returns the authoritative answer.
-	if a.updater.busy {
+	if a.updater.busy || a.updater.shuttingDown {
 		return a.availabilityLocked(), nil
 	}
 
@@ -307,7 +450,7 @@ func (a *Service) CheckForUpdate() (UpdateAvailability, error) {
 		a.updater.provider.SetTarget("")
 	}
 
-	ctx, cancel := context.WithTimeout(a.context(), UpdaterCheckTimeout)
+	ctx, cancel := a.beginOpContext(a.context(), UpdaterCheckTimeout)
 	defer cancel()
 
 	rel, err := a.updater.handle.Check(ctx)
@@ -415,13 +558,20 @@ func (a *Service) DownloadUpdate(tag string) error {
 		return fmt.Errorf("%w: %q", ErrInvalidReleaseTag, tag)
 	}
 
-	// Claim the updater under a.updater.mu so this whole resolve+install is
-	// serialized against CheckForUpdate (and a second DownloadUpdate). The
-	// empty-tag precondition is re-checked here, holding the lock, so a
-	// concurrent check can't flip the state between the guard and the claim.
+	// Serialize attempt admission with terminal publication (emitMu -> mu ->
+	// statusMu) so a deferred Ready/Error from attempt N either finishes
+	// publishing before attempt N+1 is accepted, or observes the bumped
+	// attemptGen and is dropped.
+	a.updater.emitMu.Lock()
 	a.updater.mu.Lock()
+	if a.updater.shuttingDown || a.isShuttingDown() {
+		a.updater.mu.Unlock()
+		a.updater.emitMu.Unlock()
+		return ErrShuttingDown
+	}
 	if a.updater.busy {
 		a.updater.mu.Unlock()
+		a.updater.emitMu.Unlock()
 		return ErrUpdateBusy
 	}
 	if tag == "" {
@@ -430,12 +580,19 @@ func (a *Service) DownloadUpdate(tag string) error {
 		// its own pending release below, so it has no such precondition.
 		if st := a.updater.handle.State(); st != updater.StateAvailable {
 			a.updater.mu.Unlock()
+			a.updater.emitMu.Unlock()
 			return fmt.Errorf("%w (state=%s)", ErrNoUpdateToDownload, st)
 		}
 	}
+	dlCtx, dlCancel := a.beginOpContext(a.context(), 0)
+	dlDone := make(chan struct{})
 	a.updater.busy = true
+	a.updater.dlDone = dlDone
 	a.updater.statusMu.Lock()
+	a.updater.attemptGen++
+	myGen := a.updater.attemptGen
 	a.updater.status = UpdaterStatus{Phase: "downloading"}
+	a.updater.phaseRank = phaseRankDownloading
 	a.updater.statusMu.Unlock()
 	// Copy the resolved identity out under the busy fence. From here on the
 	// goroutine works from this local, so a CheckForUpdate that lands after the
@@ -444,6 +601,7 @@ func (a *Service) DownloadUpdate(tag string) error {
 	// by-tag path below overwrites it with its own resolve.
 	pending := a.updater.pending
 	a.updater.mu.Unlock()
+	a.updater.emitMu.Unlock()
 
 	go func() {
 		// terminal, when set, is the event that ends this flow for the
@@ -454,9 +612,17 @@ func (a *Service) DownloadUpdate(tag string) error {
 		// installing by the goroutine that just finished installing it.
 		var terminal func()
 		defer func() {
+			dlCancel()
 			a.updater.mu.Lock()
 			a.updater.busy = false
+			if a.updater.dlDone == dlDone {
+				a.updater.dlDone = nil
+			}
+			if a.updater.shuttingDown {
+				terminal = nil
+			}
 			a.updater.mu.Unlock()
+			close(dlDone)
 			if terminal != nil {
 				terminal()
 			}
@@ -470,7 +636,7 @@ func (a *Service) DownloadUpdate(tag string) error {
 			// the resolve by the short check timeout — not the download timeout
 			// — so the lock (which a concurrent check may wait on) is held only
 			// for the metadata round trip, never the multi-minute download.
-			rctx, rcancel := context.WithTimeout(a.context(), UpdaterCheckTimeout)
+			rctx, rcancel := context.WithTimeout(dlCtx, UpdaterCheckTimeout)
 			a.updater.mu.Lock()
 			if a.updater.provider != nil {
 				a.updater.provider.SetTarget(tag)
@@ -491,24 +657,36 @@ func (a *Service) DownloadUpdate(tag string) error {
 			// installable on this platform (no matching asset).
 			if err != nil {
 				log.Printf("updater: resolve %s failed: %v", tag, err)
-				terminal = a.updaterErrorEmitter(updater.ErrorInfo{Stage: updater.StageCheck, Message: err.Error(), Provider: a.providerName()})
+				terminal = a.updaterErrorEmitter(myGen, updater.ErrorInfo{Stage: updater.StageCheck, Message: err.Error(), Provider: a.providerName()})
 				return
 			}
 			if rel == nil {
 				log.Printf("updater: resolve %s returned no installable release", tag)
-				terminal = a.updaterErrorEmitter(updater.ErrorInfo{Stage: updater.StageCheck, Message: fmt.Sprintf("release %s is not installable on this platform", tag), Provider: a.providerName()})
+				terminal = a.updaterErrorEmitter(myGen, updater.ErrorInfo{Stage: updater.StageCheck, Message: fmt.Sprintf("release %s is not installable on this platform", tag), Provider: a.providerName()})
 				return
 			}
 		}
 
-		ctx, cancel := context.WithTimeout(a.context(), updaterDownloadTimeout)
+		ctx, cancel := newDownloadContext(dlCtx)
 		defer cancel()
 		// DownloadAndInstall emits EventVerifying / EventInstalling /
-		// EventUpdateReady on success and EventError on failure; the bridge
-		// forwards all of them to the frontend, so the only thing left to do
-		// with the returned error is log it for the server-side record.
+		// EventUpdateReady on success and transitions to StateError + emits
+		// EventError on in-flow failure. Pre-flow failures (such as a failed
+		// stale-staging removal before download starts) return an error without
+		// moving to StateError or emitting EventError, so synthesize one
+		// terminal updater:error whenever the framework did not enter StateError.
 		if err := a.updater.handle.DownloadAndInstall(ctx); err != nil {
 			log.Printf("updater: download/install failed: %v", err)
+			if a.updater.handle.State() != updater.StateError {
+				terminal = a.updaterErrorEmitter(myGen, updater.ErrorInfo{
+					Stage:    updater.StageInstall,
+					Message:  err.Error(),
+					Provider: a.providerName(),
+				})
+			}
+			return
+		}
+		if dlCtx.Err() != nil {
 			return
 		}
 		// WSL mode: the verified artifact is still inside the distro, where the
@@ -520,9 +698,9 @@ func (a *Service) DownloadUpdate(tag string) error {
 		// and keeps the bridged event.
 		switch {
 		case a.updater.wsl != nil:
-			terminal = a.stageWSLUpdate(pending)
+			terminal = a.stageWSLUpdate(ctx, myGen, pending)
 		case a.desktopTrialConfigured():
-			terminal = a.desktopDownloaded(pending)
+			terminal = a.desktopDownloaded(myGen, pending)
 		}
 	}()
 	return nil
@@ -537,12 +715,12 @@ func (a *Service) providerName() string {
 	return a.updater.provider.Name()
 }
 
-// updaterErrorEmitter defers one updater:error emission. Used for the terminal
-// events DownloadUpdate's goroutine raises itself (the ones the framework does
-// not emit for us), so they land on the same after-the-fence edge as the
-// success event.
-func (a *Service) updaterErrorEmitter(info updater.ErrorInfo) func() {
-	return func() { a.emit(ErrorChannel.With(info)) }
+// updaterErrorEmitter defers one updater:error emission scoped to attemptGen.
+// Used for the terminal events DownloadUpdate's goroutine raises itself (the
+// ones the framework does not emit for us), so they land on the same
+// after-the-fence edge as the success event without overwriting a newer attempt.
+func (a *Service) updaterErrorEmitter(attemptGen uint64, info updater.ErrorInfo) func() {
+	return func() { a.emitForAttempt(attemptGen, ErrorChannel.With(info)) }
 }
 
 // defaultRestartExitWatchdogDelay preserves a safe fallback for standalone
@@ -594,18 +772,86 @@ func (a *Service) pendingVersion() string {
 	return a.updater.pending.Version
 }
 
+// Shutdown fences the updater against new downloads, cancels and joins any
+// in-flight download, and removes any abandoned framework staging directory
+// unless a framework swap or desktop trial handoff owns it. Safe to call
+// repeatedly from both desktop OnShutdown hooks and App.Shutdown (including
+// WSL backends).
+func (a *Service) Shutdown() {
+	if a == nil {
+		return
+	}
+	// Cancel all active checks, downloads, and staging copies before locking mu
+	// so blocked network calls abort immediately instead of stalling shutdown.
+	a.cancelAllOps()
+	a.updater.mu.Lock()
+	a.updater.shuttingDown = true
+	done := a.updater.dlDone
+	a.updater.mu.Unlock()
+
+	if done != nil {
+		<-done
+	}
+
+	a.updater.mu.Lock()
+	swap := a.updater.swap
+	handedOff := a.updater.desktop != nil && a.updater.desktop.handedOff
+	wslMode := a.updater.wsl
+	wslHandedOff := a.updater.install != nil
+	if wslMode != nil && !wslHandedOff {
+		a.updater.staged = nil
+	}
+	handle := a.updater.handle
+	a.updater.mu.Unlock()
+
+	if swap == nil && !handedOff && handle != nil {
+		discardFrameworkStaging(handle, "on shutdown")
+	}
+	if wslMode != nil && !wslHandedOff {
+		// Each WSL backend owns its own scoped staging subdirectory under
+		// <configDir>/update/<scope>, so sweeping here only removes artifacts
+		// staged by this backend and never affects sibling distros or dev runs.
+		sweepAndRemoveStagingDir(wslMode.stagingDir, "on shutdown")
+	}
+}
+
+// discardFrameworkStaging removes Wails' staging directory unless a framework
+// restart already owns it, logging any other error.
+func discardFrameworkStaging(handle *updater.Updater, where string) {
+	if handle == nil {
+		return
+	}
+	if err := handle.DiscardStaging(); err != nil && !errors.Is(err, updater.ErrRestartPending) {
+		log.Printf("updater: discard staging dir %s: %v", where, err)
+	}
+}
+
+// sweepAndRemoveStagingDir sweeps files inside a backend's scoped staging
+// directory and removes the directory once empty.
+func sweepAndRemoveStagingDir(dir, where string) {
+	if err := selfupdate.SweepStagingDir(dir); err != nil {
+		log.Printf("updater: sweep staging dir %s: %v", where, err)
+	} else if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("updater: remove empty staging dir %s: %v", where, err)
+	}
+}
+
 // RestartQuitting begins the shutdown of a restart to update that took the
-// framework's swap (supervise.SwapTiming), ending the swap. The host calls
-// it from its shutdown callback, which the framework's Restart reaches
-// before it returns. Without such a restart it does nothing.
+// framework's swap (supervise.SwapTiming), ending the swap, and runs Shutdown
+// to cancel any in-flight check or download and remove abandoned staging on
+// ordinary quits.
 func (a *Service) RestartQuitting() {
 	if a == nil {
 		return
 	}
+	// Abort active checks/downloads before acquiring mu so a stalled release
+	// feed check cannot stall the Wails OnShutdown hook on the UI thread.
+	a.cancelAllOps()
 	a.updater.mu.Lock()
 	swap := a.updater.swap
 	a.updater.mu.Unlock()
 	swap.Quitting()
+	a.Shutdown()
 }
 
 // EndRestart ends the timing of a restart to update that took the

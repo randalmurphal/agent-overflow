@@ -116,6 +116,7 @@
     appendCodeSourceIdentity,
     createCodeSourceIdentity,
     getCachedBlockSpansByIdentity,
+    releaseBlockSpanOwner,
     requestBlockSpansByIdentity,
     type CodeSourceIdentity,
   } from './codeSpanCache';
@@ -127,7 +128,11 @@
     publishCompletedCodeBlockRenderer,
     renderStaticCodeBlockHtml,
   } from './staticCodeBlock';
-  import { isCodeBlockUnwrappedByKey, setCodeBlockUnwrappedByKey } from './codeWrapState';
+  import {
+    CODE_WRAP_TOGGLE_EVENT,
+    isCodeBlockUnwrappedByKey,
+    setCodeBlockUnwrappedByKey,
+  } from './codeWrapState';
   import {
     coverColorsWhole,
     coverLiveCode,
@@ -201,6 +206,7 @@
   function toggleWrap(): void {
     unwrapped = !unwrapped;
     setCodeBlockUnwrappedByKey(highlightLang, sourceIdentity.contentKey, unwrapped);
+    codeRoot?.dispatchEvent(new CustomEvent(CODE_WRAP_TOGGLE_EVENT, { bubbles: true }));
   }
   const completedRendererOwner = {};
   // While the block streams, each of its span results replaces the previous
@@ -209,6 +215,11 @@
   function spanCacheOwner(): object | undefined {
     return streamdown.parseIncompleteMarkdown === false ? undefined : streamingCacheOwner;
   }
+  $effect(() => {
+    if (streamdown.parseIncompleteMarkdown === false) {
+      releaseBlockSpanOwner(streamingCacheOwner);
+    }
+  });
   let documentInteraction: DocumentInteraction | undefined;
   let pendingAdoption: {
     lang: string;
@@ -582,6 +593,7 @@
   onDestroy(() => {
     destroyed = true;
     pendingAdoption = undefined;
+    releaseBlockSpanOwner(streamingCacheOwner);
     clearCompletedCodeBlockRenderer(completedRendererOwner);
     const root = codeRoot as (HTMLElement & { __aoCodeDiagnostics?: unknown }) | undefined;
     if (root && root.__aoCodeDiagnostics === codeDiagnostics) {

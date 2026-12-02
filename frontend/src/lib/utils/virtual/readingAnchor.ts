@@ -44,6 +44,10 @@ export interface ReadingAnchor {
   anchorEl: HTMLElement;
   /** `anchorEl` top minus `rowEl` top, in px, at sample time. */
   intraRowOffset: number;
+  /** Distance from `anchorEl`'s top to the sampled reading point, in px. */
+  offsetWithinAnchor: number;
+  /** `anchorEl` height in px at sample time. */
+  anchorHeight: number;
 }
 
 export interface ReadingAnchorDeps {
@@ -86,11 +90,27 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   // and can never change, so it would only ever report a zero shift.
   if (!row || hit === row.el) return null;
 
+  const hitRect = hit.getBoundingClientRect();
   return {
     rowEl: row.el,
     anchorEl: hit,
-    intraRowOffset: hit.getBoundingClientRect().top - row.el.getBoundingClientRect().top,
+    intraRowOffset: hitRect.top - row.el.getBoundingClientRect().top,
+    offsetWithinAnchor: y - hitRect.top,
+    anchorHeight: hitRect.height,
   };
+}
+
+/**
+ * Report whether an undelivered scroll offset change `travelFromSample`
+ * relative to the position where `anchor` was sampled still lands inside
+ * `anchor.anchorEl`'s vertical span.
+ */
+export function readingAnchorContainsOffset(
+  anchor: Pick<ReadingAnchor, 'offsetWithinAnchor' | 'anchorHeight'>,
+  travelFromSample: number,
+): boolean {
+  const next = anchor.offsetWithinAnchor + travelFromSample;
+  return next >= 0 && next < anchor.anchorHeight;
 }
 
 /**
@@ -101,7 +121,9 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
  * DOM — a keyed re-render, a Streamdown block remount, the row scrolling
  * out of the mount window).
  */
-export function measureReadingAnchorShift(anchor: ReadingAnchor): number | null {
+export function measureReadingAnchorShift(
+  anchor: Pick<ReadingAnchor, 'rowEl' | 'anchorEl' | 'intraRowOffset'>,
+): number | null {
   if (!anchor.anchorEl.isConnected || !anchor.rowEl.isConnected) return null;
   const next =
     anchor.anchorEl.getBoundingClientRect().top - anchor.rowEl.getBoundingClientRect().top;

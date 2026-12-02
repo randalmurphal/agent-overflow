@@ -868,7 +868,7 @@
   // back-button / thread-switch returns to the same place.
 
   function handleTimelineScroll(offset: number): void {
-    restore.saveScrollSnapshot();
+    restore.saveScrollSnapshot({ skipPriors: true });
     // Both are O(1)-ish on this 60Hz path: noteScroll is a subtraction,
     // and the rail sync is rAF-coalesced binary-search math.
     jump.noteScroll(offset);

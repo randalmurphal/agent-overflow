@@ -9,12 +9,17 @@
 // until a reader expands it.
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { render, waitFor } from '@testing-library/svelte';
+import { render, waitFor, within } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeItem } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetSettingsForTest } from '../../stores/settings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
+import {
+  clearItemProjectionSourcesForThread,
+  readItemProjectionSource,
+  trimItemProjectionSources,
+} from '../../utils/itemProjectionSource.svelte';
 import type { Item, ToolResultMeta } from '../../types/models';
 import DiffFileStack from './DiffFileStack.svelte';
 
@@ -232,5 +237,126 @@ describe('a diff file whose preview the wire projection removed', () => {
       expect(getAllByTestId('diff-file-body')[0].textContent).toContain('const b = 2;');
     });
     expect(payload).not.toHaveBeenCalled();
+  });
+
+  it('keeps two large (>1 MiB each) expanded diffs resident without eviction loops and preserves them across sibling pane close', async () => {
+    // Carry the >1 MiB byte weight on `meta` so both entries exceed the 2 MiB
+    // cache budget while keeping the rendered diff patch small and fast to parse.
+    const heavyMetaPad = 'x'.repeat(1_250_000);
+    const makeBigStoredMeta = (label: string): ToolResultMeta => ({
+      itemType: 'file_change',
+      title: `Edited ${label}`,
+      inlineDiff: {
+        availability: 'exact_patch',
+        files: [
+          {
+            path: `src/${label}.ts`,
+            kind: 'modified',
+            insertions: 1,
+            deletions: 0,
+            previewPatch: [
+              `diff --git a/src/${label}.ts b/src/${label}.ts`,
+              `--- a/src/${label}.ts`,
+              `+++ b/src/${label}.ts`,
+              '@@ -1,0 +1,1 @@',
+              `+${label} marker`,
+            ].join('\n'),
+          },
+        ],
+        totalFiles: 1,
+        insertions: 1,
+        deletions: 0,
+      },
+    });
+    const makeBigProjectedMeta = (label: string): ToolResultMeta => {
+      const m = makeBigStoredMeta(label);
+      delete m.inlineDiff!.files[0].previewPatch;
+      m.inlineDiff!.files[0].previewElided = true;
+      return m;
+    };
+
+    const counts: Record<string, number> = { 'big-a': 0, 'big-b': 0 };
+    const storedByItem: Record<string, string> = {
+      'big-a': JSON.stringify(makeBigStoredMeta('big-a')),
+      'big-b': JSON.stringify(makeBigStoredMeta('big-b')),
+    };
+    setBindingMock('GetThreadItemProjectionSource', async (_threadId: string, itemId: string) => {
+      counts[itemId] = (counts[itemId] ?? 0) + 1;
+      return {
+        itemId,
+        meta: heavyMetaPad,
+        payloadMeta: storedByItem[itemId],
+        payloadPreviewSpans: '',
+      };
+    });
+
+    const itemA = makeItem({
+      id: 'big-a',
+      threadId: 'thread-shared',
+      kind: 'tool_completion',
+      payloadId: 'payload-a',
+      payloadKind: 'diff',
+      updatedAt: 1,
+    });
+    const itemB = makeItem({
+      id: 'big-b',
+      threadId: 'thread-shared',
+      kind: 'tool_completion',
+      payloadId: 'payload-b',
+      payloadKind: 'diff',
+      updatedAt: 1,
+    });
+
+    const viewA = render(DiffFileStack, {
+      props: { item: itemA, meta: makeBigProjectedMeta('big-a'), payloadId: 'payload-a' },
+    });
+    const viewB = render(DiffFileStack, {
+      props: { item: itemB, meta: makeBigProjectedMeta('big-b'), payloadId: 'payload-b' },
+    });
+
+    const scopeA = within(viewA.container);
+    const scopeB = within(viewB.container);
+    scopeA.getAllByTestId('diff-file-toggle')[0].click();
+    scopeB.getAllByTestId('diff-file-toggle')[0].click();
+
+    await waitFor(() => {
+      expect(scopeA.getByTestId('diff-file-body').textContent).toContain('big-a marker');
+      expect(scopeB.getByTestId('diff-file-body').textContent).toContain('big-b marker');
+    });
+    expect(counts['big-a']).toBe(1);
+    expect(counts['big-b']).toBe(1);
+
+    // Sibling pane closing clears unretained entries for thread-shared, but
+    // the still-mounted expanded rows retain their sources.
+    clearItemProjectionSourcesForThread('thread-shared');
+    expect(readItemProjectionSource('thread-shared', 'big-a', 1).source).not.toBeNull();
+    expect(readItemProjectionSource('thread-shared', 'big-b', 1).source).not.toBeNull();
+    expect(counts['big-a']).toBe(1);
+    expect(counts['big-b']).toBe(1);
+
+    // Collapsing BOTH diffs while leaving their headers mounted must release
+    // retention so deferred eviction and idle trim reclaim the recovered data.
+    scopeA.getAllByTestId('diff-file-toggle')[0].click();
+    scopeB.getAllByTestId('diff-file-toggle')[0].click();
+    await waitFor(() => {
+      expect(readItemProjectionSource('thread-shared', 'big-a', 1).source).toBeNull();
+      expect(readItemProjectionSource('thread-shared', 'big-b', 1).source).toBeNull();
+    });
+
+    // Re-expand one diff to warm the cache, collapse it while mounted, and
+    // verify idle trim reclaims it without requiring unmount.
+    scopeA.getAllByTestId('diff-file-toggle')[0].click();
+    await waitFor(() => {
+      expect(scopeA.getByTestId('diff-file-body').textContent).toContain('big-a marker');
+    });
+    scopeA.getAllByTestId('diff-file-toggle')[0].click();
+    await waitFor(() => {
+      expect(scopeA.queryByTestId('diff-file-body')).toBeNull();
+    });
+    trimItemProjectionSources(0, 0);
+    expect(readItemProjectionSource('thread-shared', 'big-a', 1).source).toBeNull();
+
+    viewA.unmount();
+    viewB.unmount();
   });
 });

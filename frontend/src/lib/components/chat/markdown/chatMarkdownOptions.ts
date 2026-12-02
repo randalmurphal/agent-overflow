@@ -158,6 +158,33 @@ export function chatMarkdownTrackerOptions(embeddedHtml: boolean): ChatMarkdownF
   };
 }
 
+interface ExtensionTrieNode {
+  array?: Extension[];
+  next: WeakMap<Extension, ExtensionTrieNode>;
+}
+
+const EMPTY_EXTENSIONS: Extension[] = Object.freeze([]) as unknown as Extension[];
+const extensionListTrieRoot: ExtensionTrieNode = { next: new WeakMap() };
+
+/** Intern an Extension[] by element identity so identical extension lists
+ *  across virtualized ChatMarkdown mounts share one reference and hit
+ *  lexer.ts's WeakMap<Extension[], LexerOptions> cache. */
+function internExtensionList(list: Extension[]): Extension[] {
+  if (list.length === 0) return EMPTY_EXTENSIONS;
+  let node = extensionListTrieRoot;
+  for (let i = 0; i < list.length; i++) {
+    const ext = list[i];
+    let child = node.next.get(ext);
+    if (!child) {
+      child = { next: new WeakMap() };
+      node.next.set(ext, child);
+    }
+    node = child;
+  }
+  if (!node.array) node.array = Object.freeze(list) as unknown as Extension[];
+  return node.array;
+}
+
 /** ChatMarkdown's parser extensions in order, which is the order their
  * destination hooks claim in: forge attachments, then the repository's
  * images, then the forge's relative links, then preview, then path links. The forge's `<video>` tokenizer
@@ -174,7 +201,7 @@ export function chatMarkdownExtensions(parts: {
   if (parts.preview) list.push(parts.preview);
   if (parts.pathLink) list.push(parts.pathLink);
   if (parts.forge.htmlExtensions) list.push(...parts.forge.htmlExtensions);
-  return list;
+  return internExtensionList(list);
 }
 
 /** Changes when a lazily loaded part of these options arrives (the forge

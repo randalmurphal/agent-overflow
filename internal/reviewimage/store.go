@@ -85,7 +85,9 @@ type Store struct {
 	gen uint64
 	// room is closed, and replaced, whenever bytes are released or an
 	// entry becomes evictable.
-	room chan struct{}
+	room       chan struct{}
+	sweepTimer *time.Timer
+	sweepGen   uint64
 }
 
 // New returns a store holding at most budget bytes, each entry servable for
@@ -210,6 +212,7 @@ func (s *Store) LoadWithin(ctx context.Context, key string, limit int64, fill fu
 				s.byID[id] = held
 				s.byKey[key] = held
 				pending.entry = held.public()
+				s.armSweepLocked()
 			}
 		}
 		settled = true
@@ -294,6 +297,49 @@ func (s *Store) Clear() {
 		s.unlistLocked(element.Value.(*entry))
 		element = next
 	}
+	s.stopSweepLocked()
+}
+
+func (s *Store) stopSweepLocked() {
+	s.sweepGen++
+	if s.sweepTimer != nil {
+		s.sweepTimer.Stop()
+		s.sweepTimer = nil
+	}
+}
+
+func (s *Store) armSweepLocked() {
+	if s.lru.Len() == 0 {
+		s.stopSweepLocked()
+		return
+	}
+	if s.sweepTimer != nil {
+		return
+	}
+	now := s.now()
+	var earliest time.Time
+	for element := s.lru.Back(); element != nil; element = element.Prev() {
+		t := element.Value.(*entry).storedAt
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	delay := s.ttl - now.Sub(earliest)
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	s.sweepGen++
+	gen := s.sweepGen
+	s.sweepTimer = time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.sweepGen != gen {
+			return
+		}
+		s.sweepTimer = nil
+		s.dropExpiredLocked()
+		s.armSweepLocked()
+	})
 }
 
 // Held reports the bytes the store owns: entries, readers' entries and
@@ -380,6 +426,9 @@ func (s *Store) unlistLocked(held *entry) {
 	held.listed = false
 	if held.readers == 0 {
 		s.dropLocked(held)
+	}
+	if s.lru.Len() == 0 {
+		s.stopSweepLocked()
 	}
 }
 

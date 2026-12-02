@@ -1,6 +1,7 @@
 <script lang="ts" module>
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
+	import { registerIdleCacheTrimmer } from '../../../utils/idleCacheTrim';
 
 	// Module-level SVG cache and loaded Mermaid singleton. `mermaid.render` is
 	// expensive (hundreds of ms for non-trivial diagrams) and its output is
@@ -10,10 +11,26 @@
 	type CachedMermaidSvg = {
 		svg: string;
 		baseId: string;
+		chars: number;
 	};
 	const _mermaidSvgCache: Map<string, CachedMermaidSvg> = new Map();
 	const _MERMAID_CACHE_MAX = 100;
+	const _MERMAID_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+	const _MERMAID_IDLE_KEEP = 16;
+	let _mermaidCacheChars = 0;
 	let loadedMermaid: any = null;
+
+	function evictMermaidCache(maxEntries: number, maxChars: number): void {
+		while (_mermaidSvgCache.size > maxEntries || _mermaidCacheChars > maxChars) {
+			const firstKey = _mermaidSvgCache.keys().next().value;
+			if (firstKey === undefined) break;
+			const first = _mermaidSvgCache.get(firstKey);
+			_mermaidSvgCache.delete(firstKey);
+			if (first) _mermaidCacheChars -= first.chars;
+		}
+	}
+
+	registerIdleCacheTrimmer(() => evictMermaidCache(_MERMAID_IDLE_KEEP, 1024 * 1024));
 
 	function loadMermaid(): Promise<any> {
 		if (loadedMermaid) return Promise.resolve(loadedMermaid);
@@ -150,6 +167,7 @@
 	});
 
 	const renderMermaid = async (code: string, element: HTMLElement) => {
+		let uniqueId = '';
 		try {
 			// Sanitize the code first
 			const sanitizedCode = sanitizeMermaidCode(code);
@@ -159,7 +177,7 @@
 				chartHash = ((chartHash << 5) - chartHash + code.charCodeAt(i)) | 0;
 			}
 
-			const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+			uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
 			// `streamdown.mermaidConfig` is a context GETTER; read it once.
 			const mermaidConfig = streamdown.mermaidConfig;
@@ -198,11 +216,16 @@
 
 				const result = await mermaid.render(uniqueId, sanitizedCode);
 				svgString = result.svg;
-				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId });
-				while (_mermaidSvgCache.size > _MERMAID_CACHE_MAX) {
-					const firstKey = _mermaidSvgCache.keys().next().value;
-					if (firstKey === undefined) break;
-					_mermaidSvgCache.delete(firstKey);
+				const entryChars = cacheKey.length + svgString.length;
+				if (entryChars <= _MERMAID_CACHE_MAX_CHARS) {
+					const prior = _mermaidSvgCache.get(cacheKey);
+					if (prior) {
+						_mermaidSvgCache.delete(cacheKey);
+						_mermaidCacheChars -= prior.chars;
+					}
+					_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId, chars: entryChars });
+					_mermaidCacheChars += entryChars;
+					evictMermaidCache(_MERMAID_CACHE_MAX, _MERMAID_CACHE_MAX_CHARS);
 				}
 			}
 
@@ -211,6 +234,12 @@
 		} catch (err) {
 			console.warn('Mermaid rendering error:', err);
 			rejected = code;
+		} finally {
+			// Mermaid can leave a detached-from-flow error container `#d<uniqueId>`
+			// appended to document.body after a failed render; remove it explicitly.
+			if (uniqueId && typeof document !== 'undefined') {
+				document.getElementById(`d${uniqueId}`)?.remove();
+			}
 		}
 	};
 </script>

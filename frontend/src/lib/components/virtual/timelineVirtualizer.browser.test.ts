@@ -610,6 +610,7 @@ describe('exact leading header', () => {
       () => scrollEl!.querySelector('[data-virtual-header]') !== null,
       'header to enter the mounted window',
     );
+    await waitForStableGeometry(scrollEl, 'header head settle');
 
     const handle = ctx.harness.handle()!;
     const header = scrollEl.querySelector('[data-virtual-header]') as HTMLElement;
@@ -798,6 +799,62 @@ describe('head-splice hold and authored writes', () => {
 
     expect(compensations.slice(afterGlide).filter((c) => c.kind === 'head-splice')).toEqual([]);
     expect(viewportTop('row-3')).toBeCloseTo(glidedTop, 0);
+  });
+
+  it('preserves an unobserved user scroll when a head splice lands before its scroll event', async () => {
+    const { scrollEl, prepend, viewportTop } = await mountReadingAtHead();
+    const readingTop = viewportTop('row-1');
+    const USER_SCROLL_PX = 20;
+
+    // Move the scroller without forwarding noteScrollTopWritten or awaiting
+    // the scroll event, modeling a wheel tick arriving right before a prepend.
+    scrollEl.scrollTop += USER_SCROLL_PX;
+    prepend();
+    await waitForStableGeometry(scrollEl, 'unobserved scroll plus prepended estimates');
+
+    // Settled reading position must reflect the +20px user scroll rather than
+    // pulling row-1 back to its pre-scroll viewport offset.
+    expect(viewportTop('row-1')).toBeCloseTo(readingTop - USER_SCROLL_PX, 0);
+  });
+
+  it('classifies a mid-list insertion against live scrollTop after undelivered scroll up or down', async () => {
+    const { harness, scrollEl, viewportTop } = await mountReadingAtHead();
+    const handle = harness.handle()!;
+
+    // Direction 1: last reported scrollTop is 300 (row-2 at offset 260..360);
+    // user scrolls UP to 80 (row-0 at offset 60..160) without a scroll event,
+    // and a row is inserted at index 2 (below live 80, above stale 300).
+    scrollEl.scrollTop = 300;
+    await waitFor(() => handle.getScrollOffset() === 300, 'scroll settle at 300');
+    await waitForStableGeometry(scrollEl, 'settle at 300');
+
+    scrollEl.scrollTop = 80;
+    const rowsBeforeUp = harness.getRows();
+    harness.setRows([
+      ...rowsBeforeUp.slice(0, 2),
+      { id: 'mid-insert-below', heightPx: ROW_PX, label: 'Mid Below' },
+      ...rowsBeforeUp.slice(2),
+    ]);
+    await waitForStableGeometry(scrollEl, 'mid-list insert after undelivered scroll up');
+    expect(scrollEl.scrollTop).toBeCloseTo(80, 0);
+
+    // Direction 2: last reported scrollTop is 80; user scrolls DOWN to 360
+    // (row-2) without a scroll event, and a row is inserted at index 2 (above
+    // live 360, below stale 80). Row-2 must stay stationary in the viewport.
+    scrollEl.scrollTop = 80;
+    await waitFor(() => handle.getScrollOffset() === 80, 'scroll settle at 80');
+    await waitForStableGeometry(scrollEl, 'settle at 80');
+
+    scrollEl.scrollTop = 360;
+    const row2TopBefore = viewportTop('row-2');
+    const rowsBeforeDown = harness.getRows();
+    harness.setRows([
+      ...rowsBeforeDown.slice(0, 2),
+      { id: 'mid-insert-above', heightPx: ROW_PX, label: 'Mid Above' },
+      ...rowsBeforeDown.slice(2),
+    ]);
+    await waitForStableGeometry(scrollEl, 'mid-list insert after undelivered scroll down');
+    expect(viewportTop('row-2')).toBeCloseTo(row2TopBefore, 0);
   });
 });
 
@@ -1056,6 +1113,106 @@ describe('straddling-row attribution (reading anchor)', () => {
     // The anchor is re-sampled post-flush, so nothing accumulated across
     // passes and the adapter still never wrote.
     expect(scrollEl.scrollTop).toBe(scrollTopBefore);
+  });
+
+  it('compensates head growth immediately after scrolling inside a tall row', async () => {
+    const { harness, scrollEl, compensations } = await mountStraddled();
+
+    // Move inside the same tall row and trigger head growth on the very next
+    // frame without waiting out any artificial cooldown.
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP + 24;
+    await raf();
+    compensations.length = 0;
+
+    harness.growRowHead('tall', 55);
+    await waitFor(() => compensations.length > 0, 'immediate post-scroll head growth compensation');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(55);
+  });
+
+  it('preserves reading-anchor compensation across a same-frame undelivered 1px scroll inside the same element', async () => {
+    // Same-element 1px undelivered scroll + head growth in one rAF callback:
+    // reading point stays inside the 800px body element, so head growth (+55px)
+    // must still be compensated rather than dropped to 0.
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop = STRADDLE_SCROLL_TOP + 1;
+        harness.growRowHead('tall', 55);
+        resolve();
+      });
+    });
+    await waitFor(() => compensations.length > 0, 'same-frame 1px scroll head growth compensation');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(55);
+  });
+
+  it('clears reading-anchor compensation across a same-frame undelivered scroll that crosses elements', async () => {
+    // Cross-element undelivered scroll + head growth in one rAF callback:
+    // scrolling up 250px moves the reading point from body [1400,2200) into
+    // head [1000,1400), so head growth below the new top must NOT compensate.
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop = STRADDLE_SCROLL_TOP - 250;
+        harness.growRowHead('tall', 55);
+        resolve();
+      });
+    });
+    await waitForStableGeometry(scrollEl, 'cross-element undelivered scroll settle');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
+  });
+
+  it('resamples the reading anchor across two successive undelivered scroll-and-resize passes', async () => {
+    // Pass 1 moves from 1500 to 1420 (still inside the body starting at 1400)
+    // while the tail grows 40px (0 compensation). The post-flush refresh must
+    // resample the anchor at 1420 so Pass 2's move from 1420 to 1380 (into
+    // the head) recognizes it crossed out of the body and compensates 0px
+    // rather than applying a stale +55px body shift.
+    const { harness, scrollEl, compensations } = await mountStraddled();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop = STRADDLE_SCROLL_TOP - 80; // 1420
+        harness.resizeRow('tall', TALL_PX + 40);
+        resolve();
+      });
+    });
+    await waitForStableGeometry(scrollEl, 'two-pass first scroll and tail growth');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
+
+    compensations.length = 0;
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        scrollEl.scrollTop = STRADDLE_SCROLL_TOP - 120; // 1380 (inside head)
+        harness.growRowHead('tall', 55);
+        resolve();
+      });
+    });
+    await waitForStableGeometry(scrollEl, 'two-pass second scroll into head and head growth');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
+  });
+
+  it('re-arms the reading anchor after an inner clip scroll followed by tail growth', async () => {
+    const { harness, scrollEl, compensations } = await mountStraddled(undefined, 2000);
+    const clip = rowEl(scrollEl, 'tall')!.querySelector<HTMLElement>('[data-row-clip]')!;
+    clip.scrollTop = 300;
+    await raf();
+    await raf();
+    scrollEl.scrollTop = STRADDLE_SCROLL_TOP + 1;
+    await waitForStableGeometry(scrollEl, 'sample over clip');
+
+    // Inner clip scroll clears the anchor; subsequent tail growth must re-arm
+    // it so later head growth above the reader is still compensated.
+    clip.scrollTop = 180;
+    await raf();
+    await raf();
+    compensations.length = 0;
+    harness.resizeRow('tall', TALL_PX + 40);
+    await waitForStableGeometry(scrollEl, 'tail growth after clip scroll');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(0);
+
+    compensations.length = 0;
+    harness.growRowHead('tall', 60);
+    await waitFor(() => compensations.length > 0, 'head growth after inner clip scroll re-arm');
+    expect(compensations.reduce((sum, c) => sum + c.delta, 0)).toBe(60);
   });
 });
 

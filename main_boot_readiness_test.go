@@ -46,11 +46,15 @@ func TestHeadlessBootReportsTheUpdateItFinishes(t *testing.T) {
 	for _, want := range []string{
 		"runHeadless(flags.listenAddr, flags.printURLFD, flags.updatingTo, flags.updateFailure, flags.refusePendingMigrations)",
 		"bootTransport(appService, listenAddr, bootTransportOptions{UpdatingTo: updatingTo})",
-		"appservice.InitWSLUpdater(appService.App, bootSettingsDir(), updateFailure)",
+		"initWSLUpdaterForBoot(appService, bootSettingsDir(), updateFailure, false)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("main.go lacks %q", want)
 		}
+	}
+	serveText := readRootSource(t, "main_serve.go")
+	if !strings.Contains(serveText, "initWSLUpdaterForBoot(appService, bootSettingsDir(), appupdate.LauncherFailure{}, supervisor != nil && supervisor.ownsDataRoot)") {
+		t.Fatal("main_serve.go must initialize the WSL updater through initWSLUpdaterForBoot")
 	}
 }
 

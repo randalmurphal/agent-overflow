@@ -16,6 +16,13 @@ import { threadItemCache } from '../stores/threadItemCache';
 import { proposedPlanCacheStats } from '../stores/proposedPlans.svelte';
 import { listPanes } from '../stores/panes.svelte';
 import { codeSpanCacheStats } from '../components/chat/markdown/codeSpanCache';
+import { liveCodeRowCount } from '../components/chat/markdown/liveCodeSpans.svelte';
+import { htmlFragmentCacheStats } from '../markdown/render/htmlFragmentCache';
+import { mediaBlobCacheStats } from './mediaBlobCache';
+import { payloadCacheStats } from './payloadDataCache';
+import { parseJsonObjectCacheStats } from './parseJsonObject';
+import { parsePatchCacheStats } from './patchFiles';
+import { diffSpanCacheStats } from './diffSpanCache.svelte';
 import { sizePriorsStats } from './virtual/priors';
 
 export interface MemoryReport {
@@ -29,9 +36,16 @@ export interface MemoryReport {
   panes: Array<{ paneId: string; threadId: string | null; items: number }>;
   caches: {
     threadItems: { threads: number; items: number; chars: number };
-    codeSpans: { entries: number; approxKeyChars: number };
+    codeSpans: { entries: number; approxKeyChars: number; bytes: number };
     sizePriors: { threads: number; buckets: number; rows: number };
     proposedPlans: ReturnType<typeof proposedPlanCacheStats>;
+    htmlFragments: { entries: number; chars: number };
+    mediaBlobs: ReturnType<typeof mediaBlobCacheStats>;
+    payloads: { entries: number; bytes: number };
+    parseJson: { entries: number; chars: number };
+    patchFiles: { entries: number; chars: number };
+    diffSpans: { entries: number; bytes: number };
+    liveCodeRows: number;
   };
 }
 
@@ -90,6 +104,13 @@ export async function collectMemoryReport(): Promise<MemoryReport> {
       codeSpans: codeSpanCacheStats(),
       sizePriors: sizePriorsStats(),
       proposedPlans: proposedPlanCacheStats(),
+      htmlFragments: htmlFragmentCacheStats(document),
+      mediaBlobs: mediaBlobCacheStats(),
+      payloads: payloadCacheStats(),
+      parseJson: parseJsonObjectCacheStats(),
+      patchFiles: parsePatchCacheStats(),
+      diffSpans: diffSpanCacheStats(),
+      liveCodeRows: liveCodeRowCount(),
     },
   };
 }

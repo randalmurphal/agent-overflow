@@ -29,8 +29,13 @@
 
 const mathRenderedHeightCache = new Map<string, number>();
 const MATH_RENDERED_HEIGHT_CACHE_MAX = 200;
+const MATH_RENDERED_HEIGHT_MAX_KEY_CHARS = 512 * 1024;
+let mathKeyChars = 0;
+
 const mermaidRenderedHeightCache = new Map<string, number>();
 const MERMAID_RENDERED_HEIGHT_CACHE_MAX = 100;
+const MERMAID_RENDERED_HEIGHT_MAX_KEY_CHARS = 2 * 1024 * 1024;
+let mermaidKeyChars = 0;
 
 // LRU bump-on-write: delete-then-set moves the entry to the most-
 // recent position so the eviction loop drops stale entries first.
@@ -40,14 +45,24 @@ function bumpAndSet(
   key: string,
   value: number,
   cap: number,
-): void {
-  cache.delete(key);
+  maxChars: number,
+  currentChars: number,
+): number {
+  let chars = currentChars;
+  if (cache.has(key)) {
+    cache.delete(key);
+    chars -= key.length;
+  }
+  if (key.length > maxChars) return chars;
   cache.set(key, value);
-  while (cache.size > cap) {
+  chars += key.length;
+  while (cache.size > cap || chars > maxChars) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
+    chars -= oldest.length;
   }
+  return chars;
 }
 
 export function readMathRenderedHeight(key: string): number | undefined {
@@ -55,7 +70,14 @@ export function readMathRenderedHeight(key: string): number | undefined {
 }
 
 export function writeMathRenderedHeight(key: string, height: number): void {
-  bumpAndSet(mathRenderedHeightCache, key, height, MATH_RENDERED_HEIGHT_CACHE_MAX);
+  mathKeyChars = bumpAndSet(
+    mathRenderedHeightCache,
+    key,
+    height,
+    MATH_RENDERED_HEIGHT_CACHE_MAX,
+    MATH_RENDERED_HEIGHT_MAX_KEY_CHARS,
+    mathKeyChars,
+  );
 }
 
 export function readMermaidRenderedHeight(key: string): number | undefined {
@@ -63,18 +85,22 @@ export function readMermaidRenderedHeight(key: string): number | undefined {
 }
 
 export function writeMermaidRenderedHeight(key: string, height: number): void {
-  bumpAndSet(
+  mermaidKeyChars = bumpAndSet(
     mermaidRenderedHeightCache,
     key,
     height,
     MERMAID_RENDERED_HEIGHT_CACHE_MAX,
+    MERMAID_RENDERED_HEIGHT_MAX_KEY_CHARS,
+    mermaidKeyChars,
   );
 }
 
 /** Test-only reset. */
 export function __resetRenderedHeightCachesForTest(): void {
   mathRenderedHeightCache.clear();
+  mathKeyChars = 0;
   mermaidRenderedHeightCache.clear();
+  mermaidKeyChars = 0;
 }
 
 /** Test-only inspection. */

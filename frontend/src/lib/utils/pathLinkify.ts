@@ -115,6 +115,13 @@ export function getPathRefsFromMeta(meta: string | undefined | null): PathRef[] 
   return canonical.refs;
 }
 
+/** Drop cached meta->pathRefs memos on idle/hide so multi-100KB item.meta
+ *  strings are not pinned past their timeline window. */
+export function clearPathRefsMemo(): void {
+  pathRefsMemo.clear();
+  pathRefsByContent.clear();
+}
+
 /**
  * The workspace a row's prose was written in. Triage records it on rows
  * whose prose holds a markdown image (`pathlinks.WorkspaceMetaKey`), and a

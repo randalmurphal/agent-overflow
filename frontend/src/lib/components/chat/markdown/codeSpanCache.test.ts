@@ -9,10 +9,12 @@ import {
   createCodeSourceIdentity,
   getCachedBlockSpans,
   getCachedBlockSpansByIdentity,
+  releaseBlockSpanOwner,
   requestBlockSpans,
   requestBlockSpansByIdentity,
   seedFinalBlockSpans,
-  __codeSpanCacheStatsForTest,
+  trimCodeSpanCache,
+  codeSpanCacheStats,
 } from './codeSpanCache';
 
 function result(runs: number[]) {
@@ -142,7 +144,7 @@ describe('codeSpanCache', () => {
     expect(getCachedBlockSpans('go', source)).toBeNull();
     seedFinalBlockSpans('', contentKey(source), [{}]);
     seedFinalBlockSpans('python', '', [{}]);
-    expect(__codeSpanCacheStatsForTest().entries).toBe(1);
+    expect(codeSpanCacheStats().entries).toBe(1);
   });
 
   it('evicts least-recently-used entries past the cap', async () => {
@@ -150,7 +152,7 @@ describe('codeSpanCache', () => {
     for (let i = 0; i < CODE_SPAN_CACHE_MAX_ENTRIES + 1; i += 1) {
       await requestBlockSpans('python', `source-${i}`);
     }
-    expect(__codeSpanCacheStatsForTest().entries).toBe(CODE_SPAN_CACHE_MAX_ENTRIES);
+    expect(codeSpanCacheStats().entries).toBe(CODE_SPAN_CACHE_MAX_ENTRIES);
     // source-0 was the oldest untouched entry.
     expect(getCachedBlockSpans('python', 'source-0')).toBeNull();
     expect(getCachedBlockSpans('python', 'source-1')).not.toBeNull();
@@ -179,7 +181,7 @@ describe('codeSpanCache', () => {
         expect(getCachedBlockSpansByIdentity('python', identity, otherPane)).not.toBeNull();
       }
 
-      expect(__codeSpanCacheStatsForTest().entries).toBe(1);
+      expect(codeSpanCacheStats().entries).toBe(1);
       expect(getCachedBlockSpansByIdentity('python', all[39])).not.toBeNull();
     });
 
@@ -192,7 +194,7 @@ describe('codeSpanCache', () => {
 
       await requestBlockSpansByIdentity('python', second, owner);
       expect(getCachedBlockSpans('python', first.source)).not.toBeNull();
-      expect(__codeSpanCacheStatsForTest().entries).toBe(2);
+      expect(codeSpanCacheStats().entries).toBe(2);
     });
 
     it('keeps a result a complete block also requested', async () => {
@@ -230,6 +232,38 @@ describe('codeSpanCache', () => {
       setBindingMock('HighlightCode', async () => result([3, 1]));
       await requestBlockSpansByIdentity('python', second, owner);
       expect(getCachedBlockSpans('python', first.source)).not.toBeNull();
+    });
+
+    it('drops streaming ownership on cached and in-flight entries when released', async () => {
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+      let call = 0;
+      setBindingMock('HighlightCode', async () => {
+        call += 1;
+        if (call === 2) await firstGate;
+        return result([3, 1]);
+      });
+
+      const ownerA = {};
+      const ownerB = {};
+      const [first, second] = prefixes(2);
+
+      // Cached streaming entry becomes trimmable after its owner releases.
+      await requestBlockSpansByIdentity('python', first, ownerA);
+      trimCodeSpanCache(0, 0);
+      expect(getCachedBlockSpansByIdentity('python', first)).not.toBeNull();
+      releaseBlockSpanOwner(ownerA);
+      trimCodeSpanCache(0, 0);
+      expect(getCachedBlockSpansByIdentity('python', first)).toBeNull();
+
+      // In-flight streaming request disowns before resolution so trim reclaims it.
+      const pending = requestBlockSpansByIdentity('python', second, ownerB);
+      releaseBlockSpanOwner(ownerB);
+      releaseFirst();
+      await pending;
+      expect(getCachedBlockSpansByIdentity('python', second)).not.toBeNull();
+      trimCodeSpanCache(0, 0);
+      expect(getCachedBlockSpansByIdentity('python', second)).toBeNull();
     });
   });
 });

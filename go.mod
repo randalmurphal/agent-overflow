@@ -47,7 +47,7 @@ require (
 	github.com/tree-sitter/tree-sitter-rust v0.24.2
 	github.com/tree-sitter/tree-sitter-typescript v0.23.2
 	github.com/vektah/gqlparser/v2 v2.5.64
-	github.com/wailsapp/wails/v3 v3.0.0-beta.4
+	github.com/wailsapp/wails/v3 v3.1.0
 	github.com/yuin/goldmark v1.8.7
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.47.0
@@ -89,14 +89,13 @@ require (
 	github.com/Masterminds/sprig/v3 v3.3.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
-	github.com/adrg/xdg v0.5.3 // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/alecthomas/chroma/v2 v2.27.0 // indirect
 	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
 	github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
-	github.com/atterpac/refresh v1.0.0 // indirect
+	github.com/atterpac/refresh v1.1.4 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.46.0 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.3 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.3 // indirect
@@ -176,8 +175,10 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
+	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/nftables v0.3.0 // indirect
 	github.com/google/rpmpack v0.7.1 // indirect
+	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
 	github.com/gookit/color v1.6.0 // indirect
 	github.com/goreleaser/chglog v0.7.4 // indirect
 	github.com/goreleaser/fileglob v1.4.0 // indirect
@@ -189,9 +190,6 @@ require (
 	github.com/huin/goupnp v1.3.0 // indirect
 	github.com/illarion/gonotify/v3 v3.0.2 // indirect
 	github.com/insomniacslk/dhcp v0.0.0-20260901064844-234b97448fae // indirect
-	github.com/jackmordaunt/icns/v2 v2.2.7 // indirect
-	github.com/jaypipes/ghw v0.21.3 // indirect
-	github.com/jaypipes/pcidb v1.1.1 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/jchv/go-winloader v0.0.0-20250406163304-c1995be93bd1 // indirect
 	github.com/jellydator/ttlcache/v3 v3.4.1 // indirect
@@ -200,13 +198,10 @@ require (
 	github.com/kevinburke/ssh_config v1.4.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/klauspost/pgzip v1.2.6 // indirect
-	github.com/konoui/go-qsort v0.1.0 // indirect
-	github.com/konoui/lipo v0.10.0 // indirect
 	github.com/kortschak/wol v0.0.0-20200729010619-da482cc4850a // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/leaanthony/clir v1.7.0 // indirect
 	github.com/leaanthony/dmg v0.0.0-20260731074841-5c28840cf819 // indirect
-	github.com/leaanthony/winicon v1.0.0 // indirect
 	github.com/lithammer/fuzzysearch v1.1.8 // indirect
 	github.com/lmittmann/tint v1.1.3 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
@@ -226,6 +221,7 @@ require (
 	github.com/mitchellh/go-ps v1.0.0 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
+	github.com/modelcontextprotocol/go-sdk v1.6.1 // indirect
 	github.com/muesli/ansi v0.0.0-20230316100256-276c6243b2f6 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/muesli/reflow v0.3.0 // indirect
@@ -236,7 +232,6 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.26 // indirect
 	github.com/pires/go-proxyproto v0.15.0 // indirect
 	github.com/pjbgf/sha1cd v0.6.0 // indirect
-	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pkg/sftp v1.13.11 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect
 	github.com/pterm/pterm v0.12.82 // indirect
@@ -245,6 +240,8 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/safchain/ethtool v0.7.0 // indirect
 	github.com/sajari/fuzzy v1.0.0 // indirect
+	github.com/segmentio/asm v1.1.3 // indirect
+	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.4.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/skeema/knownhosts v1.3.2 // indirect
@@ -272,6 +269,7 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
+	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	github.com/zalando/go-keyring v0.2.6 // indirect
@@ -305,84 +303,56 @@ require (
 
 tool github.com/wailsapp/wails/v3/cmd/wails3
 
-// Fork pin: branch fix/ao-window-event-forwarding (based on
-// ao-beta-memory-trim), ten patch groups on top of the
-// upstream v3.0.0-beta.4 tag. Only ONE replace is needed now: upstream
-// folded the separate wails/webview2 module into v3/internal/webview2
-// (#5711, alpha2.114), so the second pin that used to carry the suspend
-// API's COM bindings is gone.
+// Fork pin: branch ao-v3.1.0, 16 commits on top of upstream v3.1.0
+// (4b454e443) through fb68bef6a. Rebased from v3.0.0-beta.4; retired upstreamed
+// patches: Linux notification dismiss-vs-click (#6367), w32.GetStockObject
+// (#5875), base WebView2 ProcessFailed recovery + async rebuild + DComp target
+// release (#6002), and COM runtime error survival (#6302).
 //
-// What remains in the fork, and what retires each patch:
+// What remains in the fork:
 //
-//  1. WebView2 ProcessFailed recovery (rebuild the controller on browser
-//     process exit; re-navigate on renderer exit) and 4. hung-renderer
-//     recovery: an unresponsive-renderer signal opens a recovery episode
-//     (re-navigate, then a 5s deadline into that same rebuild), and a
-//     liveness watchdog (ExecuteScript ping; 3 misses + 15s silence)
-//     detects a wedged main thread with NO user input — Chromium's hang
-//     monitor is input-driven, so ProcessFailed alone can fire zero times
-//     during a real freeze (incidents 2026-08-03/07). Both are blocked on
-//     wails #5733, which is still OPEN — upstream already exposes
-//     edge.Chromium.ProcessFailedCallback but nothing in pkg/application
-//     consumes it. Upstream-PR candidate.
+//  1. macOS outer-frame + DIP screen cache (6bb89b22a, both cgo and purego):
+//     creation treats width/height as NSWindow outer frame, and GetScreen
+//     resolves Retina NSScreen values through the laid-out screen cache.
 //
-//  2. WebviewWindow.SuspendWebview/ResumeWebview (minimised-window memory
-//     trim, consumed by cmd/agent-overflow-windows/webviewtrim.go).
-//     Unresolved before this can be dropped or upstreamed: beta.4's #5742
-//     already hides the WebView2 controller on minimise, so the marginal
-//     saving of a real TrySuspend is unmeasured; and as new public API it
-//     needs a WEP, not a plain PR. Measure on real hardware first.
+//  2. DisableWindowEventForwarding (e201c15d2): shell windows keep native Go
+//     callbacks without injecting unused window-event JavaScript that clears
+//     WebKit transient activation.
 //
-//  3. Linux notification dismiss-vs-click (dismissal no longer synthesizes
-//     DefaultActionIdentifier). Still present verbatim in beta.4. Ready to
-//     upstream as-is from branch fix/linux-notification-dismiss-vs-click;
-//     PR pending user approval.
+//  3. Updater launch arguments (5f65b107e): preserve argv through update and
+//     rollback with Config.RelaunchArgs and clear helper env before relaunch.
 //
-//  5. WebView2 error policy (d3839b395): edge.Chromium.errorCallback no
-//     longer os.Exit(1)s; the host classifies (teardown -> ignore, failed
-//     rebuild -> one retry, else fatal behind a native MessageBox) and a
-//     GDI "rebuilding the view" indicator paints during recovery. Fixes
-//     the 2026-08-18 silent vanish (user close mid-rebuild -> E_ABORT ->
-//     exit). Upstream-PR candidate alongside 1/4.
+//  4. WebView2 TrySuspend/Resume + ICoreWebView2_19 MemoryUsageTargetLevel
+//     (6ea4e5660): exposes minimised suspend/resume and unfocused LOW/NORMAL
+//     memory target level for cmd/agent-overflow-windows/webviewtrim.go.
 //
-//  6. Render-hang forensics (ee8cff7be): at watchdog-fire, minidump the
-//     wedged renderer (ICoreWebView2Environment8.GetProcessInfos + dbghelp)
-//     plus breadcrumb JSONL, before recovery reaps the tree. Opt-in via
-//     WindowsOptions.RenderForensicsDir; cmd/agent-overflow-windows sets
-//     it always-on (renderForensicsDir). Depends on 1/4's episode model.
+//  5. WebviewWindow.CallDevToolsProtocol (85867a073): exposes root-target CDP
+//     calls over v3.1.0's combridge refcounted completion handler.
 //
-//  7. Browser-exit recovery actually works (812dfe073 + 810e078de,
-//     2026-08-19 hardware round): w32.GetStockObject called
-//     procGetDeviceCaps (beta.4 bug, fixed on upstream master), so 5's
-//     indicator paint panicked and ANY browser-process exit crashed the
-//     app; and 1's rebuild ran inline inside the ProcessFailed COM
-//     handler (InvokeAsync inlines on the main thread), where controller
-//     creation never completes — now genuinely posted. Unpatched 0/2
-//     (panic), patched 8/8 recovered ~3s on the wails-pr6002-matrix rig.
+//  6. Renderer liveness watchdog, forensics, GDI rebuilding indicator, and
+//     non-fatal error policy (efefaf566): layers over v3.1.0's rebuildWebView
+//     with constant-"1" ExecuteScript pings (via combridge), minidump
+//     capture (WindowsOptions.RenderForensicsDir), and GDI recovery text.
 //
-//  8. WebviewWindow.CallDevToolsProtocolMethod (2d9e02219): exposes the
-//     embedded WebView2 page's protocol session through the application
-//     layer for AO's browser integration.
+//  7. Windows WebView2 hot-path, COM, and CDP fixes (960ceb4ef): removes
+//     unconditional PostWebMessageAsString echo, caches GetAdditionalObjects
+//     capability, fixes GetUserAgent out-pointer and missing COM Releases,
+//     removes 1ns WM_SIZE sleep, dispatches visibilityTimeout Show onto the
+//     UI thread, sets Wails User-Agent once via ICoreWebView2Settings2 and
+//     scopes WebResourceRequested to http://wails.localhost*, adds
+//     WindowsWindow.DisableRequestCancellation + zero-buffer Network.enable,
+//     and skips dead-letter windowEvents sends when forwarding is disabled.
 //
-//  9. macOS outer-frame + DIP geometry (dae7e8f74): creation treats Wails
-//     width/height as the NSWindow's outer frame instead of content size,
-//     and GetScreen resolves raw Retina NSScreen values through the laid-out
-//     screen cache. This prevents title-bar growth on every restore and 2x
-//     display records that break maximize placement.
+//  8. macOS host fixes (ec7734758, both cgo and purego): honors hasListeners
+//     (silencing applicationWillUpdate/applicationDidUpdate runloop ticks and
+//     unused window events when forwarding is disabled), restores setOpaque:YES
+//     for normal solid windows, fixes setHTML C.CString leak, and removes
+//     leftover fflush(stdout) in startURLSchemeTask.
 //
-// 10. DisableWindowEventForwarding (0c73296a4): app-shell windows retain
-//     native Go callbacks but skip unused window-event JavaScript. On
-//     macOS, evaluateJavaScript between mousedown and click clears WebKit
-//     transient activation and makes clipboard writes fail. All shell
-//     creation goes through internal/uiwindow.New. Upstream-PR candidate.
-//
-// 11. Updater launch arguments (90881ddb0): preserve argv through update
-//     and rollback; allow consumed invitations to be normalized with
-//     Config.RelaunchArgs; clear helper metadata before every relaunch.
-//     https://github.com/randalmurphal/wails/pull/1
-//
-// Dropped at the beta.4 rebase — both landed upstream: the mixed-DPI
-// monitor-scale-detection re-enable (#5732 -> PR #5734) and the host
-// rasterization-scale stand-down (PR #5761, which generalised it to
-// visual hosting). Do not re-add them.
-replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20260906003838-90881ddb0feb
+//  9. Staging ownership, visibility intent, GTK4 deferral, and ProcessFailed
+//     hardening (fb68bef6a): Updater.DiscardStaging and failWithCleanup
+//     staging ownership, thread-safe window visibility intent
+//     (showIfNotHiddenOnUIThread across Windows and macOS cgo/purego), GTK4
+//     main-thread pre-activation window deferral, and Windows WebView2
+//     ProcessFailed rebuild-upgrade and budget-exhaustion recovery.
+replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261202161859-fb68bef6a102

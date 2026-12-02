@@ -46,7 +46,13 @@
   // `block`; full text flows to full height).
   import { tick, untrack } from 'svelte';
   import { motionReduced } from '../../utils/reducedMotion';
-  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
+  import {
+    createAnimationFrameBatcher,
+    getCurrentFrameStepMs,
+  } from '../../utils/animationFrameBatcher';
+  import {
+    getObservedDisplayFramePeriodMs,
+  } from '../../utils/scroll/cadence';
   import { slideDecision, stepSlide, type SlideObservation } from './tailSlide';
   import {
     TAIL_CLAMP_LINES,
@@ -129,7 +135,7 @@
   let slideMemory: SlideObservation | null = null;
   let slideOffset = 0;
   let slideFrame = 0;
-  let slideLastTs = 0;
+  let slideLastTs: number | null = null;
   // An update whose rendered start advanced (the window's own cut, or the
   // source window's start moving past it) removes height from above the
   // box in the frame of the text that landed, so the observer sees the
@@ -156,12 +162,13 @@
     if (inner === lastSlideEl && quantized === lastSlidePx) return;
     lastSlideEl = inner;
     lastSlidePx = quantized;
-    inner.style.transform = slideOffset > 0 ? `translateY(${slideOffset}px)` : '';
+    inner.style.transform = quantized > 0 ? `translateY(${quantized}px)` : '';
   }
 
   function clearSlide(): void {
     if (slideFrame !== 0) slideFrames.cancel(slideFrame);
     slideFrame = 0;
+    slideLastTs = null;
     slideOffset = 0;
     if (innerEl) applySlide(innerEl);
   }
@@ -170,20 +177,39 @@
     slideFrame = 0;
     const inner = innerEl;
     if (!inner || !inner.isConnected) {
+      slideLastTs = null;
       slideOffset = 0;
       return;
     }
-    slideOffset = stepSlide(slideOffset, ts - slideLastTs);
+    // Seed frame 1 from the shared display period; before any cadence has been
+    // observed in the session, anchor `slideLastTs` on frame 1 so a cold
+    // 165Hz/240Hz slide never leaps a 16.67ms 60Hz step. Subsequent frames use
+    // the coordinator's foreign-clock-aware step so repeated timestamps from
+    // another monitor still advance smoothly at the delivered panel rate.
+    let dtMs: number;
+    if (slideLastTs === null) {
+      const knownPeriod = getObservedDisplayFramePeriodMs();
+      if (knownPeriod === null) {
+        slideLastTs = ts;
+        slideFrame = slideFrames.request(onSlideFrame);
+        return;
+      }
+      dtMs = knownPeriod;
+    } else {
+      dtMs = getCurrentFrameStepMs() ?? Math.max(0, ts - slideLastTs);
+    }
     slideLastTs = ts;
+    slideOffset = stepSlide(slideOffset, dtMs);
     applySlide(inner);
     if (slideOffset > 0) slideFrame = slideFrames.request(onSlideFrame);
+    else slideLastTs = null;
   }
 
   function startSlide(inner: HTMLElement, offsetPx: number): void {
     slideOffset = offsetPx;
     applySlide(inner);
     if (slideFrame === 0) {
-      slideLastTs = performance.now();
+      slideLastTs = null;
       slideFrame = slideFrames.request(onSlideFrame);
     }
   }
@@ -214,10 +240,18 @@
     observeSlide(innerEl, { innerH: inner.height, innerW: inner.width, outerH: outer.height }, Math.max(0, removed));
   }
 
+  const isExpanded = $derived(Boolean(expanded));
+
   $effect(() => {
     const inner = innerEl;
     const outer = el;
-    if (!inner || !outer || typeof ResizeObserver === 'undefined') return;
+    // Expanded blocks render full height without the 3-line clamp, so there is
+    // no line-slide to animate and no reason to keep a ResizeObserver mounted.
+    if (isExpanded || !inner || !outer || typeof ResizeObserver === 'undefined') {
+      slideMemory = null;
+      clearSlide();
+      return;
+    }
     // Geometry comes from the RO entries themselves: border-box,
     // fractional, transform-independent — exactly SlideObservation's
     // contract (the 19.5px line height and sub-pixel width oscillations
@@ -246,6 +280,7 @@
     ro.observe(outer);
     return () => {
       ro.disconnect();
+      slideMemory = null;
       clearSlide();
     };
   });

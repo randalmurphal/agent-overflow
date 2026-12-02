@@ -132,9 +132,35 @@ function framesSeen(key: BackendKey): number {
   return framesApplied.get(key) ?? 0;
 }
 
+function sameDevServerList(a: DevServerList | null, b: DevServerList): boolean {
+  if (!a) return false;
+  if ((a.previewHost ?? '') !== (b.previewHost ?? '')) return false;
+  const left = a.servers ?? [];
+  const right = b.servers ?? [];
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const x = left[i];
+    const y = right[i];
+    if (
+      x.port !== y.port
+      || x.pid !== y.pid
+      || x.process !== y.process
+      || x.threadId !== y.threadId
+      || x.allowed !== y.allowed
+      || x.source !== y.source
+      || x.listening !== y.listening
+      || x.scheme !== y.scheme
+      || x.note !== y.note
+    ) return false;
+  }
+  return true;
+}
+
 /** Apply a pushed `devserver:list` frame. */
 function applyFrame(key: BackendKey, list: DevServerList): void {
   framesApplied.set(key, framesSeen(key) + 1);
+  const current = untrack(() => machines.get(key));
+  if (current.loadError === '' && sameDevServerList(current.list, list)) return;
   patch(key, listChanges(list));
 }
 

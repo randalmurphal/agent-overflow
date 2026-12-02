@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"agent-overflow/internal/selfupdate"
-
 	"golang.org/x/mod/semver"
 )
 
@@ -46,17 +44,9 @@ type DesktopHandoff struct {
 	// Start starts the helper detached, its output going to logPath
 	// (StartDesktopHelper with the environment the caller gives helpers).
 	Start func(executable string, args []string, logPath string) error
-	// TempDir is the directory the framework downloads under, os.TempDir()
-	// when empty (removeFrameworkDownload).
-	TempDir string
-	Now     func() time.Time
-	Logf    func(string, ...any)
+	Now   func() time.Time
+	Logf  func(string, ...any)
 }
-
-// frameworkDownloadPrefix names the folder the Wails updater downloads a
-// release into. The framework removes it in its own Restart, which a
-// handoff replaces.
-const frameworkDownloadPrefix = selfupdate.FrameworkDownloadPrefix
 
 // Check reports whether the downloaded release at downloaded, of version,
 // takes the trial, or why it cannot be installed now. The same version,
@@ -81,13 +71,14 @@ func (h DesktopHandoff) Check(ctx context.Context, downloaded, version string) (
 }
 
 // HandOff stages the downloaded target beside the install path, records the
-// update pending, removes the framework's download folder and starts the
-// target's helper, which waits for this app to exit. Nothing is recorded
-// unless the staged target answers as version and the snapshot fits; a
-// helper that cannot start settles the update failed, and its error is the
-// caller's to show. This app holds the data root's backend lock throughout,
-// which a write of the record needs (SettleDesktopUpdate). The handoff is
-// the update's first timed phase; this app's shutdown follows it.
+// update pending, and starts the target's helper, which waits for this app to
+// exit. The caller owns discarding the framework's download folder after
+// HandOff succeeds. Nothing is recorded unless the staged target answers as
+// version and the snapshot fits; a helper that cannot start settles the update
+// failed, and its error is the caller's to show. This app holds the data
+// root's backend lock throughout, which a write of the record needs
+// (SettleDesktopUpdate). The handoff is the update's first timed phase; this
+// app's shutdown follows it.
 func (h DesktopHandoff) HandOff(ctx context.Context, downloaded, version string) (err error) {
 	install, err := DesktopInstallPath(h.Executable, h.GOOS)
 	if err != nil {
@@ -128,18 +119,27 @@ func (h DesktopHandoff) HandOff(ctx context.Context, downloaded, version string)
 	if err := movePath(downloaded, staged, os.Rename); err != nil {
 		return fmt.Errorf("stage the update beside %s: %w", install, err)
 	}
-	discard := func() {
-		if err := os.RemoveAll(staged); err != nil {
-			h.logf("updater: remove the staged update %s: %v", staged, err)
+	restoreOrDiscard := func() error {
+		// Move the staged payload back to downloaded so a retry via
+		// RestartToUpdate still finds the verified artifact on disk.
+		restoreErr := movePath(staged, downloaded, os.Rename)
+		if restoreErr == nil {
+			return nil
 		}
+		h.logf("updater: restore the staged update %s to %s: %v", staged, downloaded, restoreErr)
+		if rmErr := os.RemoveAll(staged); rmErr != nil {
+			h.logf("updater: remove the staged update %s: %v", staged, rmErr)
+		}
+		return restoreErr
 	}
 	executable := DesktopExecutable(staged)
 	record, err := h.record(ctx, layout, install, staged, executable, version, id)
 	if err != nil {
-		discard()
+		if restoreErr := restoreOrDiscard(); restoreErr != nil {
+			return fmt.Errorf("%w (restore downloaded update: %v)", err, restoreErr)
+		}
 		return err
 	}
-	h.removeFrameworkDownload(downloaded)
 	self, err := CurrentProcessRef()
 	if err == nil {
 		args := DesktopHelperArgs([]string{"--id", id}, self, h.DataDirFlag, h.RelaunchArgs)
@@ -152,7 +152,9 @@ func (h DesktopHandoff) HandOff(ctx context.Context, downloaded, version string)
 			"the update could not be started: "+err.Error(), true, h.now()); settleErr != nil {
 			h.logf("updater: settle update %s: %v", id, settleErr)
 		}
-		discard()
+		if restoreErr := restoreOrDiscard(); restoreErr != nil {
+			return fmt.Errorf("start the update: %w (restore downloaded update: %v)", err, restoreErr)
+		}
 		return fmt.Errorf("start the update: %w", err)
 	}
 	h.logf("updater: update %s to %s handed to %s", id, record.Update.To, executable)
@@ -188,25 +190,6 @@ func (h DesktopHandoff) record(ctx context.Context, layout Layout, install, stag
 		return DesktopRecord{}, fmt.Errorf("record the update: %w", err)
 	}
 	return record, nil
-}
-
-// removeFrameworkDownload removes the folder the framework downloaded the
-// staged target into, once the record names the staged copy: the ancestor
-// of downloaded directly under the temp directory, with the framework's
-// prefix. Any other location is left as it is.
-func (h DesktopHandoff) removeFrameworkDownload(downloaded string) {
-	tempDir := h.TempDir
-	if tempDir == "" {
-		tempDir = os.TempDir()
-	}
-	folder, ok := selfupdate.FrameworkDownloadFolder(downloaded, tempDir)
-	if !ok {
-		h.logf("updater: %s is not in a download folder of the updater under %s; its folder is left as it is", downloaded, tempDir)
-		return
-	}
-	if err := os.RemoveAll(folder); err != nil {
-		h.logf("updater: remove the download folder %s: %v", folder, err)
-	}
 }
 
 // RestartingTo is the version this app handed its update to: the target

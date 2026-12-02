@@ -151,6 +151,13 @@ func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, st
 		return fmt.Errorf("start the new launcher: %w", err)
 	}
 	log.Printf("updater: update %s to %s handed to %s", id, directive.Version, launcherPath)
+	// The verified copy is now durably owned by the applier in runtime/;
+	// retire the backend's staged source so a downgrade to a pre-scope build
+	// leaves no orphaned executable or empty scope directory behind. Failures
+	// earlier in this function return before here, preserving retry.
+	if retireErr := selfupdate.RetireStagedFile(dir, directive); retireErr != nil {
+		log.Printf("updater: retire staged source %s: %v", staged, retireErr)
+	}
 	armUpdateExitWatchdog(updateRestartExitWatchdogDelay, nil)
 	a.wails.Quit()
 	return nil

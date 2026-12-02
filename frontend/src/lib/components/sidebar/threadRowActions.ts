@@ -28,6 +28,7 @@ import {
   markThreadsRead,
   markThreadUnread,
   prependThreadReply,
+  removeDeletedThread,
   removeThread,
   updateThreadPinState,
   updateThreadTitle,
@@ -300,7 +301,7 @@ export async function deleteThreadAction(ctx: ThreadActionCtx): Promise<void> {
   try {
     if (isEmptyDraftCleanupPending(ctx.thread.id) && await settleEmptyDraftCleanup(ctx.thread.id)) return;
     const { backend, result } = await deleteThread(ctx.thread);
-    removeThread(ctx.thread.id);
+    removeDeletedThread(ctx.thread.id);
     closePanesShowingThread(ctx.thread.id);
     reportDeleteLeftovers(backend, ctx.thread.title, result, [ctx.thread.id]);
   } catch (err) {
@@ -337,7 +338,7 @@ export async function deleteThreadsAction(
     try {
       const result = await withBackendTarget(backend, () => DeleteThreads(ids));
       for (const id of ids) {
-        removeThread(id);
+        removeDeletedThread(id);
         closePanesShowingThread(id);
       }
       const title = group.length === 1 ? group[0].title : `${group.length} threads`;
@@ -351,7 +352,7 @@ export async function deleteThreadsAction(
       }
       // A computer without DeleteThreads deleted them one at a time.
       for (const id of err.deleted) {
-        removeThread(id);
+        removeDeletedThread(id);
         closePanesShowingThread(id);
       }
       for (const { threadId, error } of err.failures) {

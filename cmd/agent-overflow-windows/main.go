@@ -575,6 +575,9 @@ type launcherApp struct {
 	// backstop to the WindowClosing flush; both under mu. nil until that
 	// handler runs.
 	flushGeometry func()
+	// stopWebviewTrim permanently disarms lifecycle memory trim timers on
+	// shutdown as a backstop to WindowClosing; under mu.
+	stopWebviewTrim func()
 
 	// updateInstalling serializes install directives: one swap in flight at a
 	// time, and a directive that arrives while one is running is dropped (see
@@ -1477,6 +1480,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 			// in-memory latest, so it's safe after the window is gone.
 			a.mu.Lock()
 			flush := a.flushGeometry
+			stopTrim := a.stopWebviewTrim
 			l := a.launcher
 			bs := a.backendBootstrap
 			cancelNotifications := a.notificationCancel
@@ -1485,6 +1489,9 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 			// An install's framework swap quits through here before its
 			// Restart returns; its shutdown phase begins now.
 			swap.Quitting()
+			if stopTrim != nil {
+				stopTrim()
+			}
 			if flush != nil {
 				flush()
 			}
@@ -1560,7 +1567,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 	// Windows-side in window.json, not the WSL settings.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		w, flush := uiwindow.RestoreAndTrack(app, opts, loadWindowGeometry(), windowPlacementSink(applier))
-		trimWebviewMemoryOnMinimise(w)
+		stopTrim := attachWebviewTrimController(w)
 		// Every SPA document this window loads is handed its one-time
 		// page ticket here, so the URL the launcher navigates to (and
 		// logs, and reports in a window diagnostic) carries no
@@ -1575,6 +1582,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		a.mu.Lock()
 		a.window = w
 		a.flushGeometry = flush
+		a.stopWebviewTrim = stopTrim
 		a.mu.Unlock()
 
 		// The launch path takes 5-15s on cold boot, so run it off the event

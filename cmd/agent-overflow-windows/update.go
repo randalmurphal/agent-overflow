@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -100,10 +99,14 @@ func (a *launcherApp) installStagedUpdate(directive selfupdate.InstallDirective)
 	if !ok {
 		return errors.New(`resolve %APPDATA%\agent-overflow`)
 	}
-	// InstallDirective.Validate already guarantees a bare file name, but the
-	// join is what makes that structural: the wire names a file inside our
-	// staging directory, never a path.
-	staged := filepath.Join(dir, selfupdate.StagingDirName, directive.Filename)
+	// InstallDirective.Validate already guarantees bare filename and optional
+	// scope components; ResolveStagedPath keeps the path structurally inside
+	// our staging root (supporting both per-backend scoped dirs and legacy flat
+	// directives from older backends).
+	staged, err := selfupdate.ResolveStagedPath(dir, directive)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(staged)
 	if err != nil {
 		return fmt.Errorf("stat staged update: %w", err)
@@ -156,7 +159,26 @@ func (a *launcherApp) installStagedUpdate(directive selfupdate.InstallDirective)
 	// application's app.Updater singleton cannot serve them. Each attempt gets
 	// an immutable provider built around its own directive.
 	verifying := swap.Phases().Begin("verify")
-	u := updater.New(&launcherUpdaterHost{app: a})
+	u := updater.New(&launcherUpdaterHost{
+		app: a,
+		beforeQuit: func() {
+			// Wails invokes Quit only after the swap helper acknowledges
+			// readiness. Retire the exclusively owned scoped source right
+			// before posting wails.Quit so process exit cannot outrun cleanup,
+			// while helper spawn/readiness failures leave the source for retry.
+			if retireErr := selfupdate.RetireStagedFile(dir, directive); retireErr != nil {
+				log.Printf("updater: retire staged source %s: %v", staged, retireErr)
+			}
+		},
+	})
+	// Remove any staging directory written beside the launcher if verification
+	// or helper spawn fails; once Restart hands the directory to its helper,
+	// DiscardStaging returns ErrRestartPending and leaves the payload intact.
+	defer func() {
+		if discardErr := u.DiscardStaging(); discardErr != nil && !errors.Is(discardErr, updater.ErrRestartPending) {
+			log.Printf("updater: discard staging dir: %v", discardErr)
+		}
+	}()
 	if err := u.Init(updater.Config{
 		CurrentVersion: payloadVersion,
 		// StagedFileProvider ignores the CheckRequest's version gating — the
@@ -246,7 +268,8 @@ func armUpdateExitWatchdog(delay time.Duration, swap *supervise.SwapTiming) (dis
 // the backend's own updater panel and clicked "Restart to update", so this side
 // is headless by design (updater.WindowNone).
 type launcherUpdaterHost struct {
-	app *launcherApp
+	app        *launcherApp
+	beforeQuit func()
 }
 
 // Emit records the Updater's lifecycle and progress events in launcher.log.
@@ -286,6 +309,9 @@ func (h *launcherUpdaterHost) OpenWindow(opts updater.WindowOptions) updater.Win
 // WSL child, then run() returns and the process exits — which is what the swap
 // helper is blocked waiting for.
 func (h *launcherUpdaterHost) Quit() {
+	if h.beforeQuit != nil {
+		h.beforeQuit()
+	}
 	h.app.wails.Quit()
 }
 

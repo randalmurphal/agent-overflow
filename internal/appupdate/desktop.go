@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 
 	"agent-overflow/internal/supervise"
 
@@ -74,17 +75,17 @@ func (a *Service) desktopTrialConfigured() bool {
 // (ForwardFrameworkEvent): it fires inside DownloadAndInstall, before the
 // release is recorded and the download fence drops, and a client that
 // restarts the instant it lands would be refused.
-func (a *Service) desktopDownloaded(rel *updater.Release) (terminal func()) {
+func (a *Service) desktopDownloaded(attemptGen uint64, rel *updater.Release) (terminal func()) {
 	if rel == nil {
 		log.Printf("updater: the download reported success but names no release")
-		return a.updaterErrorEmitter(updater.ErrorInfo{
+		return a.updaterErrorEmitter(attemptGen, updater.ErrorInfo{
 			Stage: updater.StageInstall, Message: "the download names no release", Provider: a.providerName(),
 		})
 	}
 	a.updater.mu.Lock()
 	a.updater.desktop.downloaded = rel
 	a.updater.mu.Unlock()
-	return func() { a.emit(ReadyChannel.With(rel)) }
+	return func() { a.emitForAttempt(attemptGen, ReadyChannel.With(rel)) }
 }
 
 // desktopRestartTargetLocked is the downloaded release a restart would
@@ -139,12 +140,27 @@ func (a *Service) restartToUpdateDesktop() error {
 		return nil
 	}
 	if err := mode.trial.HandOff(ctx, path, rel.Version); err != nil {
+		// If HandOff moved the verified artifact out of Wails' staging dir and
+		// could not restore it, drop desktop readiness and discard the staging
+		// dir so RestartReady fails cleanly and a fresh download can proceed.
+		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+			a.updater.mu.Lock()
+			if mode.downloaded == rel {
+				mode.downloaded = nil
+			}
+			a.updater.mu.Unlock()
+			discardFrameworkStaging(a.updater.handle, "after unrecoverable handoff failure")
+		}
 		release()
 		return fmt.Errorf("restart to update: %w", err)
 	}
 	a.updater.mu.Lock()
 	mode.handedOff = true
 	a.updater.mu.Unlock()
+	// HandOff moved the verified target beside the install path and started its
+	// helper; remove the now-empty framework download directory using the
+	// updater's exact staging ownership.
+	discardFrameworkStaging(a.updater.handle, "after desktop handoff")
 	// The helper waits for this process to exit; a wedged shutdown must not
 	// outlast its wait.
 	a.armRestartExitWatchdog(a.restartWatchdogDelay(), nil)

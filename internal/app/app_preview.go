@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -78,7 +79,9 @@ type previewState struct {
 	halted error
 	// last is the newest published list, so a caller that arrives between
 	// ticks is answered without a scan of its own.
-	last []devscan.DevServer
+	last      []devscan.DevServer
+	lastHost  string
+	published bool
 	// gateway holds this machine's preview listeners. Built on first use
 	// from the running transport server, and nil in every fixture that
 	// never called Start, which is what makes discovery work on its own
@@ -193,6 +196,8 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 		a.preview.mu.Lock()
 		a.preview.halted = err
 		a.preview.last = nil
+		a.preview.lastHost = ""
+		a.preview.published = false
 		a.preview.mu.Unlock()
 		// Halting is permanent, so no later pass will ever reconcile the
 		// served set again. Hand the last pass's listeners back here,
@@ -207,12 +212,22 @@ func (a *App) scanDevServers(ctx context.Context) ([]devscan.DevServer, error) {
 	// Reconcile BEFORE publishing, so the notes the list carries describe
 	// the listeners it is describing rather than the previous pass's.
 	servers = a.reconcilePreviewListeners(servers)
+	list := a.devServerList(servers)
 
 	a.preview.mu.Lock()
-	a.preview.last = servers
+	changed := !a.preview.published ||
+		a.preview.lastHost != list.PreviewHost ||
+		!slices.Equal(a.preview.last, servers)
+	if changed {
+		a.preview.last = slices.Clone(servers)
+		a.preview.lastHost = list.PreviewHost
+		a.preview.published = true
+	}
 	a.preview.mu.Unlock()
 
-	a.emit(devServerListChannel.With(a.devServerList(servers)))
+	if changed {
+		a.emit(devServerListChannel.With(list))
+	}
 	return servers, nil
 }
 

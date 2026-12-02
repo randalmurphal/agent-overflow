@@ -85,6 +85,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.backends != nil {
 		a.backends.BeginClose()
 	}
+	// Cancel any in-flight release check, release-list lookup, download, or WSL
+	// staging copy before draining the transport server so a stalled release
+	// feed cannot hold transport.Server.Shutdown open for the full check timeout.
+	if a.updater != nil {
+		a.updater.CancelActiveOps()
+	}
 	// Step 0 (pre-shutdown): drain the transport server while every
 	// subsystem is still alive. Without this, a webview WS client that
 	// fires an RPC during the window between the App's subsystem-close
@@ -168,6 +174,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// the worktree watcher closes, because the watch's first read feeds it,
 	// and before the stores close, because each loop reads settings or rows.
 	a.unattendedLoops.Close()
+	// Cancel and join any in-flight app-update download and discard abandoned
+	// staging on both desktop and WSL backends.
+	if a.updater != nil {
+		a.updater.Shutdown()
+	}
 	a.codexThreadService().Close()
 	// The auto-switch worker switches accounts, reads usage and queues
 	// continues into threads; appCtx is cancelled, so it is returning or

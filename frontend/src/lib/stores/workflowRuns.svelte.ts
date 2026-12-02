@@ -43,6 +43,7 @@ import { attachedBackends, backendById, onBackendDetached, onBackendsChanged, re
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { noteProject, noteThread, noteWorkflowItem, projectBackend, workflowItemBackend } from '../transport/entityIndex';
 import { getAttachedBackends } from './attachedBackends.svelte';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 
 const REFRESH_DEBOUNCE_MS = 200;
 const DETAIL_REFRESH_DEBOUNCE_MS = 150;
@@ -54,13 +55,13 @@ export interface WorkflowLivePhase {
   unitId: string;
 }
 
-let runs = $state<WorkItem[]>([]);
-let costs = $state<Record<string, number>>({});
-let catalogs = $state(new Map<string, WorkflowDefinitionCatalog>());
-let details = $state(new Map<string, WorkflowItemDetail>());
-let livePhases = $state(new Map<string, WorkflowLivePhase>());
-let receipts = $state(new Map<string, WorkflowResolvedReceipt>());
-let paused = $state(new Map<BackendKey, boolean>());
+let runs = $state.raw<WorkItem[]>([]);
+let costs = $state.raw<Record<string, number>>({});
+let catalogs = $state.raw(new Map<string, WorkflowDefinitionCatalog>());
+let details = $state.raw(new Map<string, WorkflowItemDetail>());
+let livePhases = $state.raw(new Map<string, WorkflowLivePhase>());
+let receipts = $state.raw(new Map<string, WorkflowResolvedReceipt>());
+let paused = $state.raw(new Map<BackendKey, boolean>());
 let overlayLoaded = $state(false);
 let loading = $state(false);
 let loadError = $state<string | null>(null);
@@ -475,3 +476,18 @@ export function resetWorkflowRunsForTest(): void {
   loading = false;
   loadError = null;
 }
+
+// Release cached workflow catalogs, details, and costs once the overlay is
+// closed and idle; unresolved runs remain in `runs` for the footer badge, and
+// reopening the overlay rehydrates full project data on demand.
+registerIdleCacheTrimmer(() => {
+  if (overlayMountedCount > 0 || inFlight !== null) return;
+  projectRevision++;
+  for (const timer of detailRefreshTimers.values()) clearTimeout(timer);
+  detailRefreshTimers.clear();
+  detailLoads.clear();
+  if (catalogs.size > 0) catalogs = new Map();
+  if (details.size > 0) details = new Map();
+  if (Object.keys(costs).length > 0) costs = {};
+  overlayLoaded = false;
+});

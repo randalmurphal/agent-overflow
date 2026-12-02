@@ -6,6 +6,7 @@ import type { TimelineCursorLike } from './threadItems';
 import type { SettledTurn } from './threadTurnProjection';
 import type { ThreadHistoryStamp } from './threadHistoryStamps';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 
 /**
  * Snapshot of a thread's hydrated timeline state captured at the moment
@@ -97,6 +98,7 @@ export interface ThreadItemCache {
   set(threadId: string, snapshot: ThreadItemSnapshot): void;
   evict(threadId: string): void;
   clear(): void;
+  trimTo(maxEntries: number): void;
   evictMatching(matches: (threadId: string) => boolean): void;
   /**
    * Transport-gap recovery (docs/architecture/thread-replica-sync.md §3.4):
@@ -128,6 +130,18 @@ export function createThreadItemCache(cap: number = THREAD_ITEM_CACHE_CAP): Thre
   if (cap < 1) cap = 1;
   const byThread = new Map<string, StoredThreadItemSnapshot>();
   let cachedChars = 0;
+
+  function evictToLimits(maxEntries: number, maxChars: number): void {
+    const entryLimit = Math.max(0, maxEntries);
+    const charLimit = Math.max(0, maxChars);
+    while (byThread.size > entryLimit || cachedChars > charLimit) {
+      const oldestKey = byThread.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = byThread.get(oldestKey);
+      byThread.delete(oldestKey);
+      if (oldest) cachedChars -= oldest.chars;
+    }
+  }
 
   return {
     evictMatching(matches) {
@@ -181,13 +195,7 @@ export function createThreadItemCache(cap: number = THREAD_ITEM_CACHE_CAP): Thre
       byThread.delete(threadId);
       byThread.set(threadId, { snapshot: stored, chars });
       cachedChars += chars;
-      while (byThread.size > cap || cachedChars > THREAD_ITEM_CACHE_MAX_CHARS) {
-        const oldest = byThread.keys().next().value;
-        if (!oldest) break;
-        const evicted = byThread.get(oldest);
-        byThread.delete(oldest);
-        if (evicted) cachedChars -= evicted.chars;
-      }
+      evictToLimits(cap, THREAD_ITEM_CACHE_MAX_CHARS);
     },
 
     evict(threadId) {
@@ -199,6 +207,10 @@ export function createThreadItemCache(cap: number = THREAD_ITEM_CACHE_CAP): Thre
     clear() {
       byThread.clear();
       cachedChars = 0;
+    },
+
+    trimTo(maxEntries) {
+      evictToLimits(maxEntries, Number.POSITIVE_INFINITY);
     },
 
     dropUnattestedStamps(threads) {
@@ -257,6 +269,11 @@ export const threadItemCache: ThreadItemCache = createThreadItemCache();
 // the durable replica: drop, never migrate. L1 is not exempt just
 // because it is in memory.
 onThreadHistoryInvalidated((owns) => threadItemCache.evictMatching(owns));
+
+// Keep only the most recently left closed thread on idle/hide; older closed
+// windows rehydrate from the IndexedDB replica on revisit without pinning
+// multi-megabyte item/meta strings in V8 heap.
+registerIdleCacheTrimmer(() => threadItemCache.trimTo(1));
 
 /** Test helper: drop every cached snapshot. Real code should use
  *  `evict(threadId)` for the targeted-eviction path. */

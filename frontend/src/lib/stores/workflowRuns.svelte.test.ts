@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkItem, WorkflowItemDetail } from '../types/workflow';
 import {
+  applyWorkflowDefinitionsChanged,
   applyWorkflowEngineState,
   applyWorkflowItemState,
   applyWorkflowPhaseState,
@@ -24,6 +25,7 @@ import {
 } from './workflowRuns.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { trimColdCaches } from '../utils/idleCacheTrim';
 
 function item(id: string, over: Partial<WorkItem> = {}): WorkItem {
   return { id, projectId: 'p1', state: 'needs-human', reason: 'gate', createdAt: 1, ...over } as WorkItem;
@@ -225,5 +227,57 @@ describe('workflowRuns store', () => {
     expect(getWorkflowReceipt('run-1')).toMatchObject({ kind: 'approved' });
     clearWorkflowReceipts();
     expect(getWorkflowReceipt('run-1')).toBeUndefined();
+  });
+
+  it('trims workflow overlay catalogs, details, and costs on idle trim when overlay is unmounted while keeping runs for the badge', async () => {
+    overlayBindings([item('run-1')]);
+    setBindingMock('WorkflowGetItem', async (itemId: string) => detail(itemId));
+    await loadWorkflowsOverlayData(['p1']);
+    await loadWorkflowDetail('run-1');
+
+    expect(isWorkflowOverlayLoaded()).toBe(true);
+    expect(getWorkflowCatalog('p1')).toBeDefined();
+    expect(getWorkflowDetail('run-1')).toBeDefined();
+    expect(getWorkflowCosts()).toEqual({ 'run-1': 2.5 });
+
+    trimColdCaches();
+
+    expect(isWorkflowOverlayLoaded()).toBe(false);
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+    expect(getWorkflowDetail('run-1')).toBeUndefined();
+    expect(getWorkflowCosts()).toEqual({});
+    expect(getWorkflowRun('run-1')).toBeDefined();
+    expect(getWorkflowAttentionCount()).toBe(1);
+  });
+
+  it('invalidates in-flight workflow definition reloads when idle trim retires the overlay cache', async () => {
+    overlayBindings([item('run-1')]);
+    await loadWorkflowsOverlayData(['p1']);
+    expect(getWorkflowCatalog('p1')).toBeDefined();
+
+    let resolveDefs!: (catalog: unknown) => void;
+    let resolveCosts!: (costs: Record<string, number>) => void;
+    setBindingMock('WorkflowListDefinitions', () => new Promise((resolve) => {
+      resolveDefs = resolve;
+    }));
+    setBindingMock('WorkflowListItemCosts', () => new Promise<Record<string, number>>((resolve) => {
+      resolveCosts = resolve;
+    }));
+
+    applyWorkflowDefinitionsChanged();
+    trimColdCaches();
+
+    expect(isWorkflowOverlayLoaded()).toBe(false);
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+    expect(getWorkflowCosts()).toEqual({});
+
+    // Settling the pre-trim reload must not repopulate retired catalogs or costs.
+    resolveDefs({ workflows: [{ id: 'w1', name: 'Workflow 1' }] });
+    resolveCosts({ 'run-1': 9.99 });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+    expect(getWorkflowCosts()).toEqual({});
   });
 });

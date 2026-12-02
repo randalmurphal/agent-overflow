@@ -127,6 +127,11 @@ func TestNotificationClientDropsUnusableInstallDirective(t *testing.T) {
 			wantLog: "ignore invalid install directive",
 		},
 		{
+			name:    "parent directory scope",
+			payload: `{"filename":"agent-overflow-wsl-amd64.exe","scope":"../evil","sha256":"` + strings.Repeat("ab", 32) + `","version":"0.0.11"}`,
+			wantLog: "ignore invalid install directive",
+		},
+		{
 			name:    "non-hex digest",
 			payload: `{"filename":"agent-overflow-wsl-amd64.exe","sha256":"` + strings.Repeat("zz", 32) + `","version":"0.0.11"}`,
 			wantLog: "ignore invalid install directive",

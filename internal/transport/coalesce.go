@@ -4,7 +4,7 @@ import "time"
 
 const (
 	DefaultCoalesceMaxEvents = 50
-	DefaultCoalesceWindow    = 16 * time.Millisecond
+	DefaultCoalesceWindow    = 8 * time.Millisecond
 )
 
 // coalesceBuffer accumulates events for batched delivery over the

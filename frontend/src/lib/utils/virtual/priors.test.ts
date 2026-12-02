@@ -12,6 +12,7 @@ import {
   sizePriorsAtGeometry,
   sizePriorsGeometryKey,
   sizePriorsStats,
+  trimSizePriors,
   MAX_ROWS_PER_BUCKET,
   type SizePriorsBucket,
   type SizePriorsEntry,
@@ -373,5 +374,24 @@ describe('createRowEstimate', () => {
     expect(estimate.at(5)).toBe(56);
     expect(rowSeen).toEqual([2, 5]);
     expect(kindSeen).toEqual([5]); // rowPrior hit at 2 short-circuits kindOf
+  });
+
+  it('trimSizePriors drops oldest threads from memory without touching persisted storage', () => {
+    clearAllThreadSizePriorsForTest();
+    const adapter = fakeAdapter();
+    setSizePriorsStorageAdapter(adapter);
+    for (let i = 0; i < 12; i += 1) {
+      setThreadSizePriors(`t-${i}`, geom(800), bucket());
+    }
+    expect(sizePriorsStats().threads).toBe(12);
+
+    trimSizePriors(4);
+
+    expect(sizePriorsStats().threads).toBe(4);
+    expect(peekThreadSizePriorsForTest('t-0')).toBeUndefined();
+    expect(peekThreadSizePriorsForTest('t-11')).toBeDefined();
+    // Persisted storage stays intact so evicted threads still rehydrate on open.
+    expect(adapter.removeCalls).toEqual([]);
+    expect(getThreadSizePriors('t-0')).toBeDefined();
   });
 });

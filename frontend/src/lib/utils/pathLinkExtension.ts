@@ -102,6 +102,13 @@ interface PathLinkInputs {
   mode: PathLinkMode;
 }
 const builtInputs = new WeakMap<object, PathLinkInputs>();
+const MAX_EXTENSION_CACHE = 128;
+const extensionCache = new Map<string, PathLinkExtension>();
+
+/** Drop cached PathLinkExtension instances (for idle memory trim and tests). */
+export function clearPathLinkExtensionCache(): void {
+  extensionCache.clear();
+}
 
 /** Paths in exactly one of the two allowlists. */
 function changedPaths(left: ReadonlySet<string>, right: ReadonlySet<string>): string[] {
@@ -213,13 +220,24 @@ export function buildPathLinkExtension(
   }
 
   // Longest-first ordering ensures `src/lib/foo.ts` matches before the
-  // nested `foo.ts` when both happen to be in the allowlist.
-  const paths = Array.from(allowed).sort((a, b) => b.length - a.length);
+  // nested `foo.ts` when both happen to be in the allowlist. Tie-break
+  // lexicographically so equivalent allowlists share one cache key.
+  const paths = Array.from(allowed).sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
 
   if (paths.length === 0 && workspacePath === '') {
     // No prose allowlist and no workspace to anchor href or image
     // rewriting: the extension would match nothing. Hand marked nothing.
     return undefined;
+  }
+
+  const effectiveImageWorkspace = imageWorkspacePath || workspacePath;
+  const cacheKey = `${mode}\0${workspacePath}\0${effectiveImageWorkspace}\0${paths.join('\0')}`;
+  const cached = extensionCache.get(cacheKey);
+  if (cached) {
+    // Refresh LRU order on hit.
+    extensionCache.delete(cacheKey);
+    extensionCache.set(cacheKey, cached);
+    return cached;
   }
 
   // Two anchored regexes used by the tokenizer:
@@ -305,7 +323,6 @@ export function buildPathLinkExtension(
     return null;
   };
 
-  const effectiveImageWorkspace = imageWorkspacePath || workspacePath;
   // Keyed weakly, so an extension never keeps its predecessors alive.
   const changesSince = new WeakMap<object, string[] | null>();
 
@@ -406,6 +423,11 @@ export function buildPathLinkExtension(
     imageWorkspacePath: effectiveImageWorkspace,
     mode,
   });
+  extensionCache.set(cacheKey, extension);
+  if (extensionCache.size > MAX_EXTENSION_CACHE) {
+    const oldestKey = extensionCache.keys().next().value;
+    if (oldestKey !== undefined) extensionCache.delete(oldestKey);
+  }
   return extension;
 }
 

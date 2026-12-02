@@ -466,13 +466,27 @@ export function parsePatchFilesCached(patch: string): PatchFile[] {
   const parsed = parsePatchFiles(patch);
   parsePatchCache.set(patch, parsed);
   parsePatchCacheTotalChars += patch.length;
-  while (parsePatchCacheTotalChars > PATCH_PARSE_CACHE_MAX_TOTAL_CHARS) {
+  evictParsePatchCacheTo(PATCH_PARSE_CACHE_MAX_TOTAL_CHARS);
+  return parsed;
+}
+
+function evictParsePatchCacheTo(maxChars: number): void {
+  const limit = Math.max(0, maxChars);
+  while (parsePatchCacheTotalChars > limit) {
     const oldest = parsePatchCache.keys().next().value;
     if (oldest === undefined) break;
     parsePatchCache.delete(oldest);
     parsePatchCacheTotalChars -= oldest.length;
   }
-  return parsed;
+}
+
+/** Trim oldest parsed patches down to `maxChars` during idle/background trim. */
+export function trimParsePatchCache(maxChars = 512 * 1024): void {
+  evictParsePatchCacheTo(maxChars);
+}
+
+export function parsePatchCacheStats(): { entries: number; chars: number } {
+  return { entries: parsePatchCache.size, chars: parsePatchCacheTotalChars };
 }
 
 /** Test-only reset. The cache is module-global process state; without
@@ -481,11 +495,6 @@ export function parsePatchFilesCached(patch: string): PatchFile[] {
 export function __resetParsePatchCacheForTest(): void {
   parsePatchCache.clear();
   parsePatchCacheTotalChars = 0;
-}
-
-/** Test-only inspection. */
-export function __parsePatchCacheStatsForTest(): { entries: number; chars: number } {
-  return { entries: parsePatchCache.size, chars: parsePatchCacheTotalChars };
 }
 
 export function buildSplitDisplayRows(rows: PatchDisplayRow[]): SplitDisplayRow[] {

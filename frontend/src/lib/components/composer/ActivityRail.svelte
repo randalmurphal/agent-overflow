@@ -250,6 +250,7 @@
         title="Todos"
         data-testid="activity-rail-todos-toggle"
         data-activity-rail-shrinker
+        data-activity-rail-has-preview={inProgressPreview ? '' : undefined}
       >
         <Icon
           icon={ListTodo}
@@ -335,7 +336,7 @@
 <style>
   /* Full desktop rows reserve readable preview space. Other rungs keep
      the toggle's intrinsic icon and count width visible to measurement. */
-  :global([data-activity-rail-row][data-density='full']:not([data-compact]) [data-activity-rail-shrinker]:has([data-activity-rail-preview])) {
+  :global([data-activity-rail-row][data-density='full']:not([data-compact]) [data-activity-rail-shrinker][data-activity-rail-has-preview]) {
     min-width: 11rem;
   }
   :global([data-activity-rail-row][data-compact] [data-activity-rail-preview]),

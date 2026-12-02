@@ -225,6 +225,7 @@ func TestCacheIsConcurrentlyUsable(t *testing.T) {
 		TTL:      time.Minute,
 		Size:     func(v []byte) int64 { return int64(len(v)) },
 	})
+	t.Cleanup(cache.Clear)
 	var wg sync.WaitGroup
 	for worker := range 8 {
 		wg.Add(1)
@@ -265,4 +266,105 @@ func TestNewRefusesAnUnboundedCache(t *testing.T) {
 			New(cfg)
 		})
 	}
+}
+
+func TestCacheBackgroundSweepReclaimsExpiredEntries(t *testing.T) {
+	cache := New(Config[[]byte]{
+		MaxBytes: 1 << 20,
+		TTL:      30 * time.Millisecond,
+		Size:     func(v []byte) int64 { return int64(len(v)) },
+	})
+	defer cache.Clear()
+	put(t, cache, "big", 64<<10)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cache.mu.Lock()
+		held := cache.bytes
+		timerNil := cache.sweepTimer == nil
+		cache.mu.Unlock()
+		if held == 0 && timerNil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	t.Fatalf("background sweep did not reclaim expired entry: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
+}
+
+func TestCacheBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) {
+	t.Parallel()
+	var (
+		clockMu sync.Mutex
+		now     = time.Unix(1000, 0)
+	)
+	setNow := func(next time.Time) {
+		clockMu.Lock()
+		now = next
+		clockMu.Unlock()
+	}
+
+	// Leave Config.Now nil so useWallClock stays true, then steer cache.now
+	// deterministically so wall-clock jitter on the first timer callback cannot
+	// accidentally expire B and C during the first sweep.
+	cache := New(Config[[]byte]{
+		MaxBytes: 2048,
+		TTL:      20 * time.Millisecond,
+		Size:     func(v []byte) int64 { return int64(len(v)) },
+	})
+	cache.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	t.Cleanup(cache.Clear)
+
+	put(t, cache, "a", 1024)
+	setNow(now.Add(10 * time.Millisecond))
+	put(t, cache, "b", 1024)
+	put(t, cache, "c", 1024)
+	if got := cache.Bytes(); got != 2048 {
+		t.Fatalf("Bytes after evicting a = %d, want 2048", got)
+	}
+
+	// Freeze fake clock at A's expiry (20ms): B and C were stored at 10ms so
+	// they are not expired yet. The first timer fires, drops nothing, and must
+	// rearm a new sweep timer (sweepGen advances from 1 to 2).
+	setNow(time.Unix(1000, 0).Add(20 * time.Millisecond))
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		cache.mu.Lock()
+		gen := cache.sweepGen
+		armed := cache.sweepTimer != nil
+		cache.mu.Unlock()
+		if gen >= 2 && armed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first sweep did not rearm while entries remained (sweepGen=%d, armed=%v)", gen, armed)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := cache.Bytes(); got != 2048 {
+		t.Fatalf("Bytes before B/C expiry = %d, want 2048", got)
+	}
+
+	// Advance fake clock past B and C's expiry (35ms > 10ms + 20ms); the
+	// rearmed sweep must reclaim both entries and disarm its timer.
+	setNow(time.Unix(1000, 0).Add(35 * time.Millisecond))
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cache.mu.Lock()
+		held := cache.bytes
+		timerNil := cache.sweepTimer == nil
+		cache.mu.Unlock()
+		if held == 0 && timerNil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	t.Fatalf("rearmed background sweep did not reclaim B and C: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
 }

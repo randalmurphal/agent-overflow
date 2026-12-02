@@ -22,6 +22,7 @@
   import { splitAtBoundary } from '../../markdown/boundary/split';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
+  import { CODE_WRAP_TOGGLE_EVENT } from './markdown/codeWrapState';
   import {
     AllowlistedPathCompletionGuard,
     createStreamingAssistantLiteralOwner,
@@ -348,6 +349,140 @@
       );
     }
   });
+  // Hold a bounded anti-jitter min-height floor while this assistant message is
+  // actively streaming at constant width. Closing inline markdown delimiters
+  // (**bold**, `code`, links) or code-host swaps can transiently unwrap the
+  // tail by 1-2 lines (~20-44px) for a few frames before the next chunk
+  // re-wraps it, triggering Blink backward scrollTop clamps and spring
+  // reversals. Observe the inner `.markdown-body` child so we always read true
+  // natural content height: hold small transient dips (<=48px) for up to 350ms,
+  // and immediately release larger permanent contractions (e.g. a multi-line
+  // link reference definition disappearing or a tall Mermaid fallback resolving
+  // into a short SVG) on the next frame so streaming never leaves a large blank
+  // gap below live text.
+  const STREAMING_FLOOR_MAX_HOLD_PX = 48;
+  const STREAMING_FLOOR_HOLD_MS = 350;
+  $effect(() => {
+    const el = bodyRoot;
+    const active = streaming;
+    void revealItemId;
+    if (!el || !active || typeof ResizeObserver !== 'function') {
+      if (el && el.style.minHeight) el.style.minHeight = '';
+      return;
+    }
+    const contentEl = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+    let highWaterPx = 0;
+    let floorWidthPx = 0;
+    let resetRafId = 0;
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelDeferredReset = (): void => {
+      if (resetRafId !== 0) {
+        cancelAnimationFrame(resetRafId);
+        resetRafId = 0;
+      }
+    };
+    const cancelHoldTimer = (): void => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+    const resetFloor = (): void => {
+      cancelDeferredReset();
+      cancelHoldTimer();
+      highWaterPx = 0;
+      floorWidthPx = 0;
+      if (el.style.minHeight) el.style.minHeight = '';
+    };
+    const applyNaturalFloor = (): void => {
+      const rect = contentEl.getBoundingClientRect();
+      const naturalPx = Math.floor(rect.height * 100) / 100;
+      if (Number.isFinite(naturalPx) && naturalPx > 0) {
+        highWaterPx = naturalPx;
+        if (rect.width > 0) floorWidthPx = rect.width;
+        el.style.minHeight = `${naturalPx}px`;
+      } else {
+        highWaterPx = 0;
+        floorWidthPx = 0;
+        if (el.style.minHeight) el.style.minHeight = '';
+      }
+    };
+    // Defer floor updates out of ResizeObserver delivery so shrinking
+    // min-height never triggers a synchronous same-frame ResizeObserver loop.
+    // Re-adopting natural height on width reflow keeps the floor armed even
+    // when a small width change leaves line count unchanged.
+    const scheduleNaturalFloor = (): void => {
+      if (resetRafId !== 0) return;
+      resetRafId = requestAnimationFrame(() => {
+        resetRafId = 0;
+        cancelHoldTimer();
+        applyNaturalFloor();
+      });
+    };
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const box = entry.borderBoxSize?.[0];
+      const width = box ? box.inlineSize : entry.contentRect.width;
+      const height = box ? box.blockSize : entry.contentRect.height;
+      if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+      const floorPx = Math.floor(height * 100) / 100;
+      // Compare against the width where the current floor was established
+      // (never sliding the baseline on sub-1px steps) so slow 1px pane drags
+      // accumulate past 1px and adopt the reflowed natural height cleanly.
+      if (floorWidthPx > 0 && Math.abs(width - floorWidthPx) > 1) {
+        cancelHoldTimer();
+        if (height > highWaterPx + 0.5) {
+          cancelDeferredReset();
+          floorWidthPx = width;
+          highWaterPx = floorPx;
+          el.style.minHeight = `${floorPx}px`;
+        } else {
+          scheduleNaturalFloor();
+        }
+        return;
+      }
+      if (floorWidthPx === 0 && width > 0) floorWidthPx = width;
+      if (floorPx >= highWaterPx - 0.5) {
+        cancelDeferredReset();
+        cancelHoldTimer();
+        if (floorPx > highWaterPx) {
+          if (width > 0) floorWidthPx = width;
+          highWaterPx = floorPx;
+          el.style.minHeight = `${floorPx}px`;
+        }
+        return;
+      }
+      const shrinkPx = highWaterPx - floorPx;
+      if (shrinkPx > STREAMING_FLOOR_MAX_HOLD_PX) {
+        // Large contraction (e.g. reference definition vanishing or Mermaid
+        // source collapsing into a short SVG): release promptly on next frame.
+        cancelHoldTimer();
+        scheduleNaturalFloor();
+        return;
+      }
+      // Small transient dip (<= 2 lines): hold briefly in case the next chunk
+      // re-wraps back, then release to natural height if it persists.
+      if (holdTimer === null) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          applyNaturalFloor();
+        }, STREAMING_FLOOR_HOLD_MS);
+      }
+    });
+    ro.observe(contentEl);
+    el.addEventListener('toggle', resetFloor, true);
+    el.addEventListener(CODE_WRAP_TOGGLE_EVENT, resetFloor, true);
+    return () => {
+      cancelDeferredReset();
+      cancelHoldTimer();
+      ro.disconnect();
+      el.removeEventListener('toggle', resetFloor, true);
+      el.removeEventListener(CODE_WRAP_TOGGLE_EVENT, resetFloor, true);
+      if (el.style.minHeight) el.style.minHeight = '';
+    };
+  });
+
   onDestroy(() => {
     const release = unregisterRevealSink;
     unregisterRevealSink = undefined;

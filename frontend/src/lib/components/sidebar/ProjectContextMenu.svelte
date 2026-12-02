@@ -34,7 +34,7 @@
   import { openInEditor } from '../../stores/openInEditor';
   import { deleteProjectLocal, removeProjectLocal } from '../../stores/projects.svelte';
   import { closePanesShowingThreads } from '../../stores/panes.svelte';
-  import { removeThread } from '../../stores/threads.svelte';
+  import { removeDeletedThread } from '../../stores/threads.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { retainedNotice } from '../../utils/projectCleanup';
   import { userFacingError } from '../../utils/userFacingError';
@@ -153,7 +153,7 @@
     if (run.preview === null) run.end();
     try {
       const result = await DeleteProject(project.id);
-      for (const id of result.threadIds) removeThread(id);
+      for (const id of result.threadIds) removeDeletedThread(id);
       deleteProjectLocal(project.id);
       closePanesShowingThreads(result.threadIds);
       addToast('info', `Deleted project "${project.label}".`);

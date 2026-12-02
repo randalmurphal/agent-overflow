@@ -749,7 +749,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // the browser clamps ahead of us is seen here as overshoot and
     // resolved by the same overshoot-snap the real read produced; the
     // chokepoint's own fresh-read clamp still guards the actual write.
-    const cachedGeometry = viewportStable && !widthChanged
+    const cachedGeometry = viewportStable && !widthChanged && delta > 0
       ? deps.contentGeometryForSample(nextHeight, nextViewportHeight)
       : null;
     let target: number;

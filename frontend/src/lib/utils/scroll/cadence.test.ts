@@ -53,6 +53,20 @@ it('follows a refresh-rate change without evidence of a foreign clock', () => {
   for (let i = 0; i < 40; i++) expect(step(8.33, 8.33)).toBe(8.33);
 });
 
+it('does not trigger half-speed foreign-clock fallback on 165Hz-to-60Hz transition after a late callback', () => {
+  const clock = createFrameStep();
+  for (let i = 0; i < 20; i++) clock.step(6.06, 6.06);
+  // A late callback desyncs unit vs delivered sample counts and inserts an outlier.
+  clock.step(26.06, 6.06);
+  clock.step(0.2, 6.06);
+  for (let i = 0; i < 8; i++) clock.step(6.06, 6.06);
+  // Display switches cleanly to 60Hz (e.g. ProMotion/LTPO or moving to a 60Hz monitor).
+  for (let i = 0; i < 40; i++) {
+    expect(clock.step(16.67, 16.67)).toBe(16.67);
+    expect(clock.fallbackActive()).toBe(false);
+  }
+});
+
 it('holds whole delivered frames under a foreign timestamp clock and releases after an isolated glitch', () => {
   // 144Hz timestamps delivered at 165Hz: a repeat every eighth frame.
   const { step: slower } = createFrameStep();
@@ -82,4 +96,19 @@ it('falls back to elapsed time before the clocks are known', () => {
   expect(step(7, 0)).toBe(7);
   expect(step(7, 6)).toBe(6);
   expect(() => step(Number.NaN, 1)).toThrow(RangeError);
+});
+
+it('does not double-count cold frames 2-8 under 240Hz delivery with 60Hz timestamps', () => {
+  const { step } = createFrameStep();
+  const dt240 = 1000 / 240;
+  const dt60 = 1000 / 60;
+  let total = 0;
+  // Frames 2..8: timestamps repeat 3 times then jump 16.67ms on frames 4 and 8.
+  const presented = [0, 0, dt60, 0, 0, 0, dt60];
+  for (const p of presented) {
+    const s = step(dt240, p);
+    expect(s).toBeCloseTo(dt240, 4);
+    total += s;
+  }
+  expect(total).toBeCloseTo(7 * dt240, 4);
 });

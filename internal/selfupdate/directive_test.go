@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"encoding/hex"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,31 +19,39 @@ func TestInstallDirectiveValidate(t *testing.T) {
 		ok   bool
 	}{
 		{"canonical release asset", base, true},
-		{"uppercase hex digest", InstallDirective{base.Filename, strings.ToUpper(validDigestHex), base.Version}, true},
-		{"prerelease version", InstallDirective{base.Filename, base.SHA256, "0.0.11-rc.1+build_5"}, true},
+		{"scoped release asset", InstallDirective{Filename: base.Filename, Scope: "0123456789abcdef", SHA256: base.SHA256, Version: base.Version}, true},
+		{"uppercase hex digest", InstallDirective{Filename: base.Filename, SHA256: strings.ToUpper(validDigestHex), Version: base.Version}, true},
+		{"prerelease version", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: "0.0.11-rc.1+build_5"}, true},
 
-		{"empty filename", InstallDirective{"", base.SHA256, base.Version}, false},
-		{"windows traversal", InstallDirective{`..\evil.exe`, base.SHA256, base.Version}, false},
-		{"unix traversal", InstallDirective{"../evil.exe", base.SHA256, base.Version}, false},
-		{"nested path", InstallDirective{"a/b.exe", base.SHA256, base.Version}, false},
-		{"parent dir", InstallDirective{"..", base.SHA256, base.Version}, false},
-		{"absolute windows path", InstallDirective{`C:\Windows\system32\cmd.exe`, base.SHA256, base.Version}, false},
-		{"not an exe", InstallDirective{"agent-overflow-wsl-amd64", base.SHA256, base.Version}, false},
-		{"wrong extension", InstallDirective{"payload.dll", base.SHA256, base.Version}, false},
-		{"leading dot", InstallDirective{".hidden.exe", base.SHA256, base.Version}, false},
-		{"embedded space", InstallDirective{"agent overflow.exe", base.SHA256, base.Version}, false},
-		{"over-length filename", InstallDirective{strings.Repeat("a", maxFilenameLen) + ".exe", base.SHA256, base.Version}, false},
+		{"empty filename", InstallDirective{Filename: "", SHA256: base.SHA256, Version: base.Version}, false},
+		{"windows traversal", InstallDirective{Filename: `..\evil.exe`, SHA256: base.SHA256, Version: base.Version}, false},
+		{"unix traversal", InstallDirective{Filename: "../evil.exe", SHA256: base.SHA256, Version: base.Version}, false},
+		{"nested path", InstallDirective{Filename: "a/b.exe", SHA256: base.SHA256, Version: base.Version}, false},
+		{"parent dir", InstallDirective{Filename: "..", SHA256: base.SHA256, Version: base.Version}, false},
+		{"absolute windows path", InstallDirective{Filename: `C:\Windows\system32\cmd.exe`, SHA256: base.SHA256, Version: base.Version}, false},
+		{"not an exe", InstallDirective{Filename: "agent-overflow-wsl-amd64", SHA256: base.SHA256, Version: base.Version}, false},
+		{"wrong extension", InstallDirective{Filename: "payload.dll", SHA256: base.SHA256, Version: base.Version}, false},
+		{"leading dot", InstallDirective{Filename: ".hidden.exe", SHA256: base.SHA256, Version: base.Version}, false},
+		{"embedded space", InstallDirective{Filename: "agent overflow.exe", SHA256: base.SHA256, Version: base.Version}, false},
+		{"over-length filename", InstallDirective{Filename: strings.Repeat("a", maxFilenameLen) + ".exe", SHA256: base.SHA256, Version: base.Version}, false},
 
-		{"empty digest", InstallDirective{base.Filename, "", base.Version}, false},
-		{"short digest", InstallDirective{base.Filename, validDigestHex[:32], base.Version}, false},
-		{"long digest", InstallDirective{base.Filename, validDigestHex + "ab", base.Version}, false},
-		{"non-hex digest", InstallDirective{base.Filename, strings.Repeat("z", 64), base.Version}, false},
+		{"scope windows traversal", InstallDirective{Filename: base.Filename, Scope: `..\evil`, SHA256: base.SHA256, Version: base.Version}, false},
+		{"scope unix traversal", InstallDirective{Filename: base.Filename, Scope: "../evil", SHA256: base.SHA256, Version: base.Version}, false},
+		{"scope nested path", InstallDirective{Filename: base.Filename, Scope: "a/b", SHA256: base.SHA256, Version: base.Version}, false},
+		{"scope leading dot", InstallDirective{Filename: base.Filename, Scope: ".hidden", SHA256: base.SHA256, Version: base.Version}, false},
+		{"scope embedded space", InstallDirective{Filename: base.Filename, Scope: "bad scope", SHA256: base.SHA256, Version: base.Version}, false},
+		{"scope over-length", InstallDirective{Filename: base.Filename, Scope: strings.Repeat("a", maxFilenameLen+1), SHA256: base.SHA256, Version: base.Version}, false},
 
-		{"empty version", InstallDirective{base.Filename, base.SHA256, ""}, false},
-		{"version with separator", InstallDirective{base.Filename, base.SHA256, "0.0.11/../x"}, false},
-		{"version with space", InstallDirective{base.Filename, base.SHA256, "0.0.11 beta"}, false},
-		{"version with leading dot", InstallDirective{base.Filename, base.SHA256, ".0.0.11"}, false},
-		{"over-length version", InstallDirective{base.Filename, base.SHA256, strings.Repeat("1", maxVersionLen+1)}, false},
+		{"empty digest", InstallDirective{Filename: base.Filename, SHA256: "", Version: base.Version}, false},
+		{"short digest", InstallDirective{Filename: base.Filename, SHA256: validDigestHex[:32], Version: base.Version}, false},
+		{"long digest", InstallDirective{Filename: base.Filename, SHA256: validDigestHex + "ab", Version: base.Version}, false},
+		{"non-hex digest", InstallDirective{Filename: base.Filename, SHA256: strings.Repeat("z", 64), Version: base.Version}, false},
+
+		{"empty version", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: ""}, false},
+		{"version with separator", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: "0.0.11/../x"}, false},
+		{"version with space", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: "0.0.11 beta"}, false},
+		{"version with leading dot", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: ".0.0.11"}, false},
+		{"over-length version", InstallDirective{Filename: base.Filename, SHA256: base.SHA256, Version: strings.Repeat("1", maxVersionLen+1)}, false},
 	}
 
 	for _, tc := range tests {
@@ -73,5 +82,58 @@ func TestInstallDirectiveDigest(t *testing.T) {
 
 	if _, err := (InstallDirective{SHA256: validDigestHex[:32]}).Digest(); err == nil {
 		t.Fatal("Digest of a short hex string = nil error, want an error")
+	}
+}
+
+func TestStagingScopeDirAndResolveStagedPath(t *testing.T) {
+	a := StagingScopeDir("Ubuntu", "/home/user/.local/share/agent-overflow")
+	aCase := StagingScopeDir("ubuntu", "/home/user/.local/share/agent-overflow/")
+	bDistro := StagingScopeDir("Ubuntu-24.04", "/home/user/.local/share/agent-overflow")
+	bData := StagingScopeDir("Ubuntu", "/home/user/.local/share/agent-overflow-dev")
+
+	if a != aCase {
+		t.Fatalf("StagingScopeDir differed on case/trailing slash: %q vs %q", a, aCase)
+	}
+	if a == bDistro {
+		t.Fatalf("distinct distros produced same scope %q", a)
+	}
+	if a == bData {
+		t.Fatalf("distinct markerDirs produced same scope %q", a)
+	}
+	if err := validateStagingScope(a); err != nil {
+		t.Fatalf("StagingScopeDir(%q) failed validation: %v", a, err)
+	}
+
+	root := t.TempDir()
+	scoped, err := ResolveStagedPath(root, InstallDirective{
+		Filename: "agent-overflow-wsl-amd64.exe",
+		Scope:    a,
+		SHA256:   validDigestHex,
+		Version:  "0.0.11",
+	})
+	if err != nil {
+		t.Fatalf("ResolveStagedPath(scoped): %v", err)
+	}
+	if want := filepath.Join(root, StagingDirName, a, "agent-overflow-wsl-amd64.exe"); scoped != want {
+		t.Fatalf("ResolveStagedPath(scoped) = %q, want %q", scoped, want)
+	}
+
+	legacy, err := ResolveStagedPath(root, InstallDirective{
+		Filename: "agent-overflow-wsl-amd64.exe",
+		SHA256:   validDigestHex,
+		Version:  "0.0.11",
+	})
+	if err != nil {
+		t.Fatalf("ResolveStagedPath(legacy): %v", err)
+	}
+	if want := filepath.Join(root, StagingDirName, "agent-overflow-wsl-amd64.exe"); legacy != want {
+		t.Fatalf("ResolveStagedPath(legacy) = %q, want %q", legacy, want)
+	}
+
+	if _, err := ResolveStagedPath("", InstallDirective{Filename: "agent-overflow-wsl-amd64.exe", SHA256: validDigestHex, Version: "0.0.11"}); err == nil {
+		t.Fatal("ResolveStagedPath with empty configDir = nil error, want error")
+	}
+	if _, err := ResolveStagedPath(root, InstallDirective{Filename: "agent-overflow-wsl-amd64.exe", Scope: "../escape", SHA256: validDigestHex, Version: "0.0.11"}); err == nil {
+		t.Fatal("ResolveStagedPath with traversal scope = nil error, want error")
 	}
 }

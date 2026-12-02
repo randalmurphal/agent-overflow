@@ -742,6 +742,22 @@ func routeStdoutToStderr() *os.File {
 	return realStdout
 }
 
+// initWSLUpdaterForBoot acquires the data-root lock (unless already held by a
+// supervisor) before InitWSLUpdater reconciles any pending update marker and
+// sweeps staged artifacts. Without holding the lock first, a competing backend
+// targeting the same data root would clear the active backend's live marker
+// and delete its staged executable before bootTransport refuses the second
+// process.
+func initWSLUpdaterForBoot(appService *App, root string, failure appupdate.LauncherFailure, lockHeldBySupervisor bool) error {
+	if !lockHeldBySupervisor {
+		if err := holdBackendLock(root); err != nil {
+			return err
+		}
+	}
+	appservice.InitWSLUpdater(appService.App, root, failure)
+	return nil
+}
+
 // runHeadless is the Phase D entry point used by the Windows-side
 // launcher. It boots the transport server inside the WSL distro,
 // writes a bootstrap line back to the launcher, and runs until SIGTERM.
@@ -773,9 +789,12 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 		appservice.RefusePendingMigrations(appService.App)
 	}
 	// Before the transport server starts, so the updater RPC handlers see a
-	// fully wired App.updater.handle / App.updater.wsl without a race. Gated at runtime
-	// on the Windows launcher having spawned us; a no-op otherwise.
-	appservice.InitWSLUpdater(appService.App, bootSettingsDir(), updateFailure)
+	// fully wired App.updater.handle / App.updater.wsl without a race, and under
+	// the data-root lock so a competing boot cannot sweep an active backend's
+	// marker or staged update before being refused.
+	if err := initWSLUpdaterForBoot(appService, bootSettingsDir(), updateFailure, false); err != nil {
+		fatalf("backend: %v", err)
+	}
 	// This boot ends the phase of the update it follows on every exit.
 	markerTo, markerApplied := appservice.UpdateBootFollows(appService.App)
 	followedTo, committed := followedUpdate(updatingTo, updateFailure, markerTo, markerApplied)

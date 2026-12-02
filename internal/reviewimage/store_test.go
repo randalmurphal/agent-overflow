@@ -19,8 +19,10 @@ type meteredStore struct {
 	live, max int64
 }
 
-func newMetered(budget int64, wait time.Duration) *meteredStore {
+func newMetered(t *testing.T, budget int64, wait time.Duration) *meteredStore {
+	t.Helper()
 	m := &meteredStore{Store: New(budget, time.Hour, wait)}
+	t.Cleanup(m.Clear)
 	m.alloc = func(n int64) []byte {
 		m.mu.Lock()
 		m.live += n
@@ -50,7 +52,7 @@ func fillWith(b byte) func([]byte) (string, error) {
 func TestConcurrentLoadsAndReadersStayInsideTheBudget(t *testing.T) {
 	t.Parallel()
 	const budget = 100
-	store := newMetered(budget, 10*time.Second)
+	store := newMetered(t, budget, 10*time.Second)
 	var wg sync.WaitGroup
 	errs := make(chan error, 16)
 	for i := range 16 {
@@ -89,7 +91,7 @@ func TestConcurrentLoadsAndReadersStayInsideTheBudget(t *testing.T) {
 
 func TestConcurrentMissesShareOneLoad(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	var fills atomic.Int32
 	release := make(chan struct{})
 	var wg sync.WaitGroup
@@ -131,7 +133,7 @@ func TestConcurrentMissesShareOneLoad(t *testing.T) {
 // before that reader closes.
 func TestAnEntryBeingReadIsNotFreed(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, 50*time.Millisecond)
+	store := newMetered(t, 100, 50*time.Millisecond)
 	a, err := store.Load(context.Background(), "a", 70, fillWith(1))
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +166,7 @@ func TestAnEntryBeingReadIsNotFreed(t *testing.T) {
 
 func TestALoadWaitsForAReaderToClose(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, 5*time.Second)
+	store := newMetered(t, 100, 5*time.Second)
 	a, err := store.Load(context.Background(), "a", 70, fillWith(1))
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +196,7 @@ func TestALoadWaitsForAReaderToClose(t *testing.T) {
 
 func TestAFailedFillHoldsNothing(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	if _, err := store.Load(context.Background(), "a", 50, func([]byte) (string, error) { return "", errors.New("changed") }); err == nil {
 		t.Fatal("a failed fill answered an entry")
 	}
@@ -209,7 +211,7 @@ func TestAFailedFillHoldsNothing(t *testing.T) {
 
 func TestClearForgetsEntriesAndFreesReadOnesOnClose(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	a, _ := store.Load(context.Background(), "a", 30, fillWith(1))
 	b, _ := store.Load(context.Background(), "b", 30, fillWith(2))
 	content, _ := store.Open(a.ID)
@@ -236,7 +238,7 @@ func TestClearForgetsEntriesAndFreesReadOnesOnClose(t *testing.T) {
 // evicted meanwhile keeps its bytes until fn returns, and is freed then.
 func TestViewHoldsItsEntryWhileItRuns(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, 50*time.Millisecond)
+	store := newMetered(t, 100, 50*time.Millisecond)
 	a, err := store.Load(context.Background(), "a", 70, fillWith(7))
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +267,7 @@ func TestViewHoldsItsEntryWhileItRuns(t *testing.T) {
 func TestEntriesExpire(t *testing.T) {
 	t.Parallel()
 	store := New(100, time.Minute, time.Second)
+	t.Cleanup(store.Clear)
 	clock := time.Unix(1_700_000_000, 0)
 	store.now = func() time.Time { return clock }
 	a, _ := store.Load(context.Background(), "a", 10, fillWith(1))
@@ -277,6 +280,7 @@ func TestEntriesExpire(t *testing.T) {
 func TestLoadRefusesWhatCannotFit(t *testing.T) {
 	t.Parallel()
 	store := New(100, time.Minute, time.Second)
+	t.Cleanup(store.Clear)
 	if _, err := store.Load(context.Background(), "a", 101, fillWith(1)); err == nil {
 		t.Fatal("a load over the budget was accepted")
 	}
@@ -286,7 +290,7 @@ func TestLoadRefusesWhatCannotFit(t *testing.T) {
 // not ErrNoRoom after the wait, and holds nothing.
 func TestCancelingAWaitingLoad(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Minute)
+	store := newMetered(t, 100, time.Minute)
 	a, _ := store.Load(context.Background(), "a", 70, fillWith(1))
 	content, _ := store.Open(a.ID)
 	defer func() { _ = content.Close() }()
@@ -315,7 +319,7 @@ func TestCancelingAWaitingLoad(t *testing.T) {
 // before the panic goes on, so the next load of the key fills afresh.
 func TestAPanickingFillReleasesEverything(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -337,7 +341,7 @@ func TestAPanickingFillReleasesEverything(t *testing.T) {
 // it returns, and a load of the key after Clear fills afresh.
 func TestALoadFinishingAfterClearPublishesNothing(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	started, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
@@ -377,7 +381,7 @@ func TestALoadFinishingAfterClearPublishesNothing(t *testing.T) {
 // LoadWithin reserves its limit first, then only what the fill takes.
 func TestLoadWithinShrinksItsReservation(t *testing.T) {
 	t.Parallel()
-	store := newMetered(100, time.Second)
+	store := newMetered(t, 100, time.Second)
 	var during int64
 	entry, err := store.LoadWithin(context.Background(), "a", 90, func(take func(int64) ([]byte, error)) (string, error) {
 		during = store.Held()
@@ -406,4 +410,93 @@ func TestLoadWithinShrinksItsReservation(t *testing.T) {
 	if store.Held() != 10 {
 		t.Fatalf("held %d after a fill that took nothing", store.Held())
 	}
+}
+
+func TestBackgroundSweepReclaimsExpiredEntries(t *testing.T) {
+	t.Parallel()
+	store := New(1<<20, 30*time.Millisecond, time.Second)
+	defer store.Clear()
+	if _, err := store.Load(context.Background(), "img", 4096, fillWith(7)); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if store.Held() == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("background sweep did not reclaim expired entry: held=%d", store.Held())
+}
+
+func TestBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) {
+	t.Parallel()
+	// Budget fits two 1024-byte entries. Drive expiration from a controlled
+	// fake clock so wall-clock jitter on the first timer callback can never
+	// accidentally expire B and C during the first sweep.
+	var (
+		clockMu sync.Mutex
+		now     = time.Unix(1000, 0)
+	)
+	setNow := func(next time.Time) {
+		clockMu.Lock()
+		now = next
+		clockMu.Unlock()
+	}
+
+	store := New(2048, 20*time.Millisecond, time.Second)
+	store.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	defer store.Clear()
+
+	if _, err := store.Load(context.Background(), "a", 1024, fillWith(1)); err != nil {
+		t.Fatalf("Load a: %v", err)
+	}
+	setNow(now.Add(10 * time.Millisecond))
+	if _, err := store.Load(context.Background(), "b", 1024, fillWith(2)); err != nil {
+		t.Fatalf("Load b: %v", err)
+	}
+	if _, err := store.Load(context.Background(), "c", 1024, fillWith(3)); err != nil {
+		t.Fatalf("Load c: %v", err)
+	}
+	if got := store.Held(); got != 2048 {
+		t.Fatalf("held after evicting a = %d, want 2048", got)
+	}
+
+	// Freeze fake clock at A's expiry (20ms): B and C were stored at 10ms so
+	// they are NOT expired yet. The first timer fires, drops nothing, and must
+	// rearm a new sweep timer (sweepGen advances from 1 to 2).
+	setNow(time.Unix(1000, 0).Add(20 * time.Millisecond))
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		store.mu.Lock()
+		gen := store.sweepGen
+		armed := store.sweepTimer != nil
+		store.mu.Unlock()
+		if gen >= 2 && armed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first sweep did not rearm while entries remained (sweepGen=%d, armed=%v)", gen, armed)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := store.Held(); got != 2048 {
+		t.Fatalf("held before B/C expiry = %d, want 2048", got)
+	}
+
+	// Advance fake clock past B and C's expiry (35ms > 10ms + 20ms); the
+	// rearmed sweep must reclaim both entries automatically.
+	setNow(time.Unix(1000, 0).Add(35 * time.Millisecond))
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if store.Held() == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("rearmed background sweep did not reclaim B and C: held=%d", store.Held())
 }

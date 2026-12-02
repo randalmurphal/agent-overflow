@@ -5,7 +5,7 @@
 // nothing from that registry, so the two do not form a cycle.
 
 import { DeleteThread } from './bindings';
-import { removeThread } from './threads.svelte';
+import { removeDeletedThread } from './threads.svelte';
 import { addErrorToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { reportThreadCleanupError } from './threadCleanupReport';
@@ -21,7 +21,7 @@ export async function deleteSideChatThread(threadId: string): Promise<void> {
   if (!threadId) return;
   try {
     const result = await DeleteThread(threadId);
-    removeThread(threadId);
+    removeDeletedThread(threadId);
     reportThreadCleanupError(result);
   } catch (err) {
     console.error('Failed to delete the side chat thread:', err);

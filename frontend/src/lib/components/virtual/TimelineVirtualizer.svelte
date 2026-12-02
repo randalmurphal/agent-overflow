@@ -15,6 +15,7 @@
   import { UNMEASURED } from '../../utils/virtual/sizes';
   import {
     measureReadingAnchorShift,
+    readingAnchorContainsOffset,
     sampleReadingAnchor,
     type ReadingAnchor,
   } from '../../utils/virtual/readingAnchor';
@@ -279,10 +280,66 @@
   // owner taking the viewport over (see noteScrollTopWritten).
   let deliveringCompensationTarget: number | null = null;
 
+  // Synchronize the engine's scrollOffset and `actualScrollOffset` to the live
+  // scroller position before anchoring a splice/reorder or classifying row
+  // measurements. Fast compositor scrolling whose scroll event has not arrived
+  // yet would otherwise cause `applyKeyedReorder` or `applyMeasurements` to
+  // anchor or classify rows against the stale pre-scroll position.
+  function syncLiveScrollBeforeMutation(checkBottomClamp: boolean): void {
+    const scroller = observedScroller;
+    if (!scroller) return;
+    const liveTop = scroller.scrollTop;
+    const travel = liveTop - actualScrollOffset;
+    if (Math.abs(travel) <= 0.01) return;
+    if (checkBottomClamp && liveTop < actualScrollOffset) {
+      // A shrinking row above the viewport can cause the browser to clamp
+      // scrollTop down to the new maxScroll before ResizeObserver fires. Do
+      // not mistake that clamp for upward user scroll.
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (liveTop >= maxScroll - 1) return;
+    }
+    if (headSpliceAnchor) {
+      headSpliceAnchor.relativeTop -= travel;
+    }
+    if (readingAnchor && Math.abs(liveTop - anchorScrollTop) > 0.01) {
+      if (!readingAnchorContainsOffset(readingAnchor, liveTop - anchorScrollTop)) {
+        readingAnchor = null;
+      }
+    }
+    actualScrollOffset = liveTop;
+    engine.noteScrollOffset(engineOffsetFor(liveTop));
+    const liveAnchor = headAnchorAt(liveTop);
+    if (liveAnchor) latestViewportAnchor = liveAnchor;
+  }
+
+  // Rebase a compensation onto live `scrollTop` if scrolling occurred between
+  // queueing a compensation and delivering it post-flush.
+  function rebaseCompensationToLiveScroll(compensation: EngineCompensation): EngineCompensation {
+    const scroller = observedScroller;
+    if (!scroller) return compensation;
+    const liveTop = scroller.scrollTop;
+    const travel = liveTop - actualScrollOffset;
+    if (Math.abs(travel) <= 0.01) return compensation;
+    if (compensation.delta < 0) {
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (liveTop >= maxScroll - 1 && actualScrollOffset > maxScroll) {
+        return compensation;
+      }
+    }
+    if (headSpliceAnchor) {
+      headSpliceAnchor.relativeTop -= travel;
+    }
+    return {
+      ...compensation,
+      target: Math.max(0, liveTop + compensation.delta),
+    };
+  }
+
   function deliverCompensation(compensation: EngineCompensation): void {
-    deliveringCompensationTarget = compensation.target;
+    const effective = rebaseCompensationToLiveScroll(compensation);
+    deliveringCompensationTarget = effective.target;
     try {
-      onCompensation?.(compensation);
+      onCompensation?.(effective);
     } finally {
       deliveringCompensationTarget = null;
     }
@@ -299,6 +356,7 @@
     if (next === prior) return;
     priorHeaderSize = next;
     geometryVersion++;
+    syncLiveScrollBeforeMutation(false);
     if (actualScrollOffset >= prior) {
       const delta = next - prior;
       queueCompensation({
@@ -523,6 +581,7 @@
       globalRows,
       planeState,
       newDataSnapshot && (current.mutation.kind === 'head' || current.mutation.kind === 'keyed'),
+      engine.getTotalSize(),
     );
     planeState = plane;
     // An unchanged row keeps its previous OBJECT, not just its values. Check
@@ -661,6 +720,7 @@
       case 'unchanged':
         break;
       case 'head':
+        syncLiveScrollBeforeMutation(false);
         armHeadSpliceAnchor();
         queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
@@ -668,6 +728,7 @@
         queueUpdate(engine.applyLength(nextKeys.length, mutation.headSplice));
         break;
       case 'keyed':
+        syncLiveScrollBeforeMutation(false);
         queueUpdate(engine.applyKeyedReorder(keyedReorderPermutation(prev, nextKeys)));
     }
     const next = { items, keys: nextKeys, mutation };
@@ -769,34 +830,24 @@
     return trackReadingAnchor?.(offset) ?? true;
   }
 
-  // Exact-height rows (e.g. non-wrapped diff blocks & file headers) never
-  // resize via ResizeObserver, so sub-row straddle shifts cannot occur on
-  // them. Skipping sampleReadingAnchor avoids a forced getBoundingClientRect
-  // + document.elementFromPoint hit-test on every scroll event and flush.
-  function isTopRowExact(offset: number): boolean {
-    const isExact = estimate?.isExact;
-    if (!isExact) return false;
+  // Pure engine geometry check: a row can only straddle the viewport top if
+  // it is measured, non-exact, and strictly crosses `engineOffset`. Exact-height
+  // rows (non-wrapped diff blocks & file headers) never resize via RO, and
+  // unmeasured rows render `visibility: hidden`, so neither can yield a usable
+  // sub-row reading anchor.
+  function canStraddleViewportTop(offset: number): boolean {
     const count = engine.getItemCount();
     if (count <= 0) return false;
-    const idx = engine.findItemIndex(engineOffsetFor(offset));
-    return idx >= 0 && idx < count && isExact(idx);
+    const engineOffset = engineOffsetFor(offset);
+    const idx = engine.findItemIndex(engineOffset);
+    if (idx < 0 || idx >= count) return false;
+    if (estimate?.isExact?.(idx)) return false;
+    if (!engine.isMeasuredAt(idx)) return false;
+    const top = engine.getItemOffset(idx);
+    const size = engine.sizeAt(idx);
+    return top < engineOffset && top + size > engineOffset;
   }
 
-  // No DOM reads except the sub-row sample itself. This runs from the
-  // post-flush effect with the whole document freshly dirtied by the
-  // template flush, where ANY forced read (even a bare scrollTop) pays a
-  // whole-document style recalc — measured at 1,091 elements per call
-  // during two-pane streaming (perf trace 2026-08-25). The caller passes
-  // the scrollTop it already knows; both anchors below are answered from
-  // engine geometry.
-  //
-  // `forceSample` re-samples the sub-row anchor unconditionally (a scroll
-  // moved the viewport, a compensation moved the content, the previous
-  // baseline was consumed, or rows re-keyed). Without it a still-valid
-  // baseline is KEPT: growth strictly below the viewport moves neither
-  // the straddling row nor the anchor element inside it, so re-sampling
-  // per streaming beat would buy nothing and cost a whole-document hit
-  // test each time the reader sits in scrollback over a streaming tail.
   function refreshReadingAnchor(offset: number, forceSample: boolean): void {
     const scroller = observedScroller;
     if (!scroller) {
@@ -805,10 +856,11 @@
       latestViewportAnchor = null;
       return;
     }
-    if (!readingAnchorWanted(offset) || isTopRowExact(offset)) {
+    if (!readingAnchorWanted(offset) || !canStraddleViewportTop(offset)) {
       readingAnchor = null;
     } else if (
       forceSample ||
+      offset !== anchorScrollTop ||
       !readingAnchor ||
       !readingAnchor.anchorEl.isConnected ||
       !readingAnchor.rowEl.isConnected
@@ -1033,7 +1085,10 @@
       }
     }
     if (viewportHeight !== undefined) applyUpdate(engine.applyViewportResize(viewportHeight));
-    if (resizes.length) applyUpdate(engine.applyMeasurements(resizes, measureStraddleShift));
+    if (resizes.length) {
+      syncLiveScrollBeforeMutation(true);
+      applyUpdate(engine.applyMeasurements(resizes, measureStraddleShift));
+    }
     if (intrinsicViewportLimitCss !== undefined) applyIntrinsicViewportSize();
     const [windowStartAfter, windowEndAfter] = engine.getWindow();
     if (
@@ -1698,7 +1753,7 @@
   <div
     bind:this={renderPlane}
     data-virtual-row-plane
-    style="position: absolute; left: 0px; width: 100%;"
+    style="contain: style; position: absolute; left: 0px; width: 100%;"
     style:top="{plane.origin + renderHeaderSize}px"
     style:height="{plane.size}px"
   >

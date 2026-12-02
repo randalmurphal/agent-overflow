@@ -14,6 +14,9 @@ func TestShellOptionsDisableUnusedWindowEventJavaScript(t *testing.T) {
 	if !configured.DisableWindowEventForwarding {
 		t.Fatal("shell window events must not inject JavaScript that clears WebKit user activation")
 	}
+	if !configured.Windows.DisableRequestCancellation {
+		t.Fatal("shell windows must disable WebView2 request cancellation to avoid attaching a permanent CDP session")
+	}
 	if configured.Title != options.Title || configured.URL != options.URL || configured.Width != options.Width || configured.Height != options.Height {
 		t.Fatal("shell configuration changed caller-owned window options")
 	}

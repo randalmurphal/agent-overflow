@@ -25,6 +25,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { forgetProject, projectBackend, noteProject } from '../transport/entityIndex';
 import { onBackendDetached } from '../transport/backends';
 import { hasMultipleBackends } from './attachedBackends.svelte';
+import { clearBranchSelections } from './branchMru';
 
 let projects: ProjectWithCounts[] = $state.raw([]);
 let loaded = $state(false);
@@ -497,6 +498,7 @@ export function addProjectDeletedObserver(observer: (key: string) => void): () =
 export function deleteProjectLocal(id: string): void {
   const key = untrack(() => projectEntryKey(id));
   removeProjectLocal(id);
+  clearBranchSelections(id);
   for (const observer of projectDeletedObservers) observer(key);
   forgetProject(id);
 }

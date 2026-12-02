@@ -29,11 +29,30 @@ const UNDERSCORE = 0x5f;
 const LOWER_M = 0x6d;
 
 const ANSI_CLASS_CACHE_MAX = 256;
+const ANSI_CLASS_CACHE_MAX_KEY_LEN = 48;
 const ansiClassCache = new Map<string, string>();
 
+// Copy short ASCII SGR slices into a fresh flat string so V8 never retains a
+// multi-megabyte CI/terminal log buffer through a SlicedString Map key.
+function detachKey(text: string): string {
+  const len = text.length;
+  if (len === 0) return '';
+  const codes: number[] = [];
+  for (let i = 0; i < len; i += 1) codes.push(text.charCodeAt(i));
+  return String.fromCharCode(...codes);
+}
+
+/** Drop cached SGR class mappings on idle/hide. */
+export function clearAnsiClassCache(): void {
+  ansiClassCache.clear();
+}
+
 function ansiClass(codeText: string): string {
-  const cached = ansiClassCache.get(codeText);
-  if (cached !== undefined) return cached;
+  const cacheable = codeText.length <= ANSI_CLASS_CACHE_MAX_KEY_LEN;
+  if (cacheable) {
+    const cached = ansiClassCache.get(codeText);
+    if (cached !== undefined) return cached;
+  }
   let bold = false;
   let italic = false;
   let underline = false;
@@ -77,8 +96,10 @@ function ansiClass(codeText: string): string {
     if (underline) out = out ? `${out} ansi-underline` : 'ansi-underline';
     if (fg !== 0) out = out ? `${out} ansi-fg-${fg}` : `ansi-fg-${fg}`;
   }
-  if (ansiClassCache.size >= ANSI_CLASS_CACHE_MAX) ansiClassCache.clear();
-  ansiClassCache.set(codeText, out);
+  if (cacheable) {
+    if (ansiClassCache.size >= ANSI_CLASS_CACHE_MAX) ansiClassCache.clear();
+    ansiClassCache.set(detachKey(codeText), out);
+  }
   return out;
 }
 

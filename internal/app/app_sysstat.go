@@ -53,6 +53,12 @@ var (
 // window value (essentially noise rounding to 0). The frontend shows
 // a waiting row until the first real sample arrives rather than a 2s
 // "0%" followed by the real number.
+//
+// The 2s heartbeat is always emitted rather than suppressed on steady
+// readings so cold connections, reconnects (which clear the sidebar
+// display), and overflowed event-bus subscribers recover within one tick;
+// frontend/src/lib/stores/systemStats.svelte.ts deduplicates unchanged
+// display values before triggering reactive updates.
 func (a *App) startSystemStatsSampler() {
 	ctx := a.lifeCtx()
 	go func() {

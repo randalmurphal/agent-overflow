@@ -117,7 +117,8 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 			Name:               platformAssetName,
 			ContentType:        "application/zip",
 			Size:               1024,
-			BrowserDownloadURL: srvURL + "/dl/bin/" + s.tag,
+			URL:                srvURL + "/api/assets/bin/" + s.tag,
+			BrowserDownloadURL: srvURL + "/browser/bin/" + s.tag,
 		})
 	}
 	if s.withWSL {
@@ -125,7 +126,8 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 			Name:               wslAssetName,
 			ContentType:        "application/octet-stream",
 			Size:               2048,
-			BrowserDownloadURL: srvURL + "/dl/wsl/" + s.tag,
+			URL:                srvURL + "/api/assets/wsl/" + s.tag,
+			BrowserDownloadURL: srvURL + "/browser/wsl/" + s.tag,
 		})
 	}
 	if s.withHeadless {
@@ -138,13 +140,15 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 				Name:               plainLinuxAssetName,
 				ContentType:        "application/octet-stream",
 				Size:               4096,
-				BrowserDownloadURL: srvURL + "/dl/linux/" + s.tag,
+				URL:                srvURL + "/api/assets/linux/" + s.tag,
+				BrowserDownloadURL: srvURL + "/browser/linux/" + s.tag,
 			},
 			apiAsset{
 				Name:               headlessAssetName,
 				ContentType:        "application/octet-stream",
 				Size:               3072,
-				BrowserDownloadURL: srvURL + "/dl/headless/" + s.tag,
+				URL:                srvURL + "/api/assets/headless/" + s.tag,
+				BrowserDownloadURL: srvURL + "/browser/headless/" + s.tag,
 			})
 	}
 	if s.withBogus {
@@ -152,7 +156,8 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 			Name:               "release-notes.txt",
 			ContentType:        "text/plain",
 			Size:               10,
-			BrowserDownloadURL: srvURL + "/dl/notes/" + s.tag,
+			URL:                srvURL + "/api/assets/notes/" + s.tag,
+			BrowserDownloadURL: srvURL + "/browser/notes/" + s.tag,
 		})
 	}
 	if s.withChecksum {
@@ -160,7 +165,8 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 			Name:               "SHASUMS256",
 			ContentType:        "text/plain",
 			Size:               128,
-			BrowserDownloadURL: srvURL + "/dl/sums/" + s.tag,
+			URL:                srvURL + "/api/assets/sums/" + s.tag,
+			BrowserDownloadURL: srvURL + "/browser/sums/" + s.tag,
 		})
 	}
 	return r
@@ -170,6 +176,11 @@ func buildRelease(srvURL string, s relSpec) apiRelease {
 // releases API the provider uses: list, by-tag, latest, and the SHASUMS256
 // download. checksumBody yields the sidecar text for a given tag.
 func newMockGitHub(t *testing.T, specs []relSpec, checksumBody func(tag string) string) *httptest.Server {
+	t.Helper()
+	return newMockGitHubWithWSLBytes(t, specs, checksumBody, func(string) []byte { return wslAssetBytes })
+}
+
+func newMockGitHubWithWSLBytes(t *testing.T, specs []relSpec, checksumBody func(tag string) string, wslBytesForTag func(tag string) []byte) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	mux := http.NewServeMux()
@@ -184,12 +195,22 @@ func newMockGitHub(t *testing.T, specs []relSpec, checksumBody func(tag string) 
 		}
 	}
 
+	requestBaseURL := func(r *http.Request) string {
+		if r != nil && r.Host != "" {
+			if r.TLS != nil {
+				return "https://" + r.Host
+			}
+			return "http://" + r.Host
+		}
+		return srv.URL
+	}
+
 	mux.HandleFunc(latestPath, func(w http.ResponseWriter, r *http.Request) {
 		for _, s := range specs {
 			if s.draft || s.prerelease {
 				continue
 			}
-			writeJSON(w, buildRelease(srv.URL, s))
+			writeJSON(w, buildRelease(requestBaseURL(r), s))
 			return
 		}
 		http.NotFound(w, r)
@@ -198,40 +219,51 @@ func newMockGitHub(t *testing.T, specs []relSpec, checksumBody func(tag string) 
 		tag := strings.TrimPrefix(r.URL.Path, tagsPrefix)
 		for _, s := range specs {
 			if s.tag == tag {
-				writeJSON(w, buildRelease(srv.URL, s))
+				writeJSON(w, buildRelease(requestBaseURL(r), s))
 				return
 			}
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc(listPath, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(listPath, func(w http.ResponseWriter, r *http.Request) {
+		base := requestBaseURL(r)
 		out := make([]apiRelease, 0, len(specs))
 		for _, s := range specs {
-			out = append(out, buildRelease(srv.URL, s))
+			out = append(out, buildRelease(base, s))
 		}
 		writeJSON(w, out)
 	})
-	mux.HandleFunc("/dl/sums/", func(w http.ResponseWriter, r *http.Request) {
-		tag := strings.TrimPrefix(r.URL.Path, "/dl/sums/")
-		if _, err := io.WriteString(w, checksumBody(tag)); err != nil {
-			t.Errorf("write checksum body: %v", err)
-		}
-	})
-	// Asset bytes. Only the download-through tests reach these; the resolve /
-	// listing tests stop at metadata, which is why most of them can get away
-	// with the fixed (bogus) digest in sumsForPlatform.
-	serveAsset := func(body []byte) http.HandlerFunc {
-		return func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/octet-stream")
-			if _, err := w.Write(body); err != nil {
-				t.Errorf("write asset body: %v", err)
+	// GitHub's API asset endpoint returns raw bytes only when Accept asks for
+	// application/octet-stream; keep /browser/ unserved so selecting
+	// BrowserDownloadURL instead of the API URL fails tests immediately.
+	// Only the download-through tests reach the binary asset routes; the
+	// resolve / listing tests stop at metadata, which is why most of them can
+	// get away with the fixed (bogus) digest in sumsForPlatform.
+	serveAsset := func(prefix, contentType string, bodyForTag func(tag string) []byte) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				http.Error(w, "missing octet-stream accept header", http.StatusNotAcceptable)
+				return
+			}
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
+			tag := strings.TrimPrefix(r.URL.Path, prefix)
+			if _, err := w.Write(bodyForTag(tag)); err != nil {
+				t.Errorf("write %s body: %v", prefix, err)
 			}
 		}
 	}
-	mux.HandleFunc("/dl/wsl/", serveAsset(wslAssetBytes))
-	mux.HandleFunc("/dl/bin/", serveAsset(platformAssetBytes))
-	mux.HandleFunc("/dl/headless/", serveAsset(headlessAssetBytes))
-	mux.HandleFunc("/dl/linux/", serveAsset(plainLinuxAssetBytes))
+	staticAsset := func(body []byte) func(string) []byte {
+		return func(string) []byte { return body }
+	}
+	mux.HandleFunc("/api/assets/sums/", serveAsset("/api/assets/sums/", "", func(tag string) []byte {
+		return []byte(checksumBody(tag))
+	}))
+	mux.HandleFunc("/api/assets/wsl/", serveAsset("/api/assets/wsl/", "application/octet-stream", wslBytesForTag))
+	mux.HandleFunc("/api/assets/bin/", serveAsset("/api/assets/bin/", "application/octet-stream", staticAsset(platformAssetBytes)))
+	mux.HandleFunc("/api/assets/headless/", serveAsset("/api/assets/headless/", "application/octet-stream", staticAsset(headlessAssetBytes)))
+	mux.HandleFunc("/api/assets/linux/", serveAsset("/api/assets/linux/", "application/octet-stream", staticAsset(plainLinuxAssetBytes)))
 
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -375,8 +407,8 @@ func TestTargetableProviderResolveTagAllowsDowngrade(t *testing.T) {
 	if rel.Version != "0.0.5" {
 		t.Fatalf("Version = %q, want 0.0.5", rel.Version)
 	}
-	if got := rel.Metadata["github.asset.url"]; got != srv.URL+"/dl/bin/v0.0.5" {
-		t.Fatalf("asset url = %v, want %s/dl/bin/v0.0.5", got, srv.URL)
+	if got := rel.Metadata["github.asset.url"]; got != srv.URL+"/api/assets/bin/v0.0.5" {
+		t.Fatalf("asset url = %v, want %s/api/assets/bin/v0.0.5", got, srv.URL)
 	}
 	if rel.Verification == nil || hex.EncodeToString(rel.Verification.Digest) != testValidDigestHex {
 		t.Fatalf("verification = %+v, want digest %s", rel.Verification, testValidDigestHex)
@@ -497,8 +529,8 @@ func TestTargetableProviderTargetsConfiguredPlatform(t *testing.T) {
 	if rel.Artifact.Filename != wslAssetName {
 		t.Fatalf("Artifact.Filename = %q, want %q", rel.Artifact.Filename, wslAssetName)
 	}
-	if got := rel.Metadata["github.asset.url"]; got != srv.URL+"/dl/wsl/v0.0.8" {
-		t.Fatalf("asset url = %v, want %s/dl/wsl/v0.0.8", got, srv.URL)
+	if got := rel.Metadata["github.asset.url"]; got != srv.URL+"/api/assets/wsl/v0.0.8" {
+		t.Fatalf("asset url = %v, want %s/api/assets/wsl/v0.0.8", got, srv.URL)
 	}
 	if rel.Artifact.Platform != wslUpdaterPlatform() || rel.Artifact.Arch != "amd64" {
 		t.Fatalf("artifact platform/arch = %s/%s, want %s/amd64", rel.Artifact.Platform, rel.Artifact.Arch, wslUpdaterPlatform())
@@ -647,6 +679,7 @@ func newUpdaterAppWithHost(
 	tp := newTargetableProvider(gh, newGitHubFeed(testRepo, srv.URL, srv.Client()), githubAssetURLKey, "SHASUMS256", req)
 	a := &Service{}
 	up := updater.New(host(a))
+	t.Cleanup(func() { _ = up.DiscardStaging() })
 	if err := up.Init(updater.Config{
 		CurrentVersion: req.CurrentVersion,
 		Platform:       req.Platform,

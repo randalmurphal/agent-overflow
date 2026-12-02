@@ -5,6 +5,10 @@ import { computerCatalog, retainUnavailableComputerRows, type CatalogPart, type 
 import { currentThreadRow, noteThread, onThreadOwnershipChanged, threadBackend, threadGroupBackend } from '../transport/entityIndex';
 import type { Thread } from '../types/models';
 import { clearPayloadCacheForThread } from '../utils/payloadDataCache';
+import { clearPersistedScope } from './reviewPaneScope';
+import { forgetThreadRowFrames } from './threadRowFrames';
+import { clearProposedPlansForThread } from './proposedPlans.svelte';
+import { clearActiveDiffReviewSourceForThread } from './diffReviewComments.svelte';
 import { owesRead } from '../utils/threadStatusPill';
 import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
@@ -260,7 +264,7 @@ export function addThreadRemovedObserver(observer: (id: string) => void): () => 
   };
 }
 
-export function removeThread(id: string): void {
+function removeThreadInternal(id: string, permanent: boolean): void {
   dropThreadRow(id);
   liveActivityAt.drop(id);
   // Drop any live-status entry so the sidebar doesn't keep painting a
@@ -285,9 +289,34 @@ export function removeThread(id: string): void {
   evictDiffSpansForThread(id);
   clearItemProjectionSourcesForThread(id);
   clearPayloadCacheForThread(id);
+  if (permanent) {
+    // Durable review scope/base-branch preferences and whole-row frame tracking
+    // must survive archive/unarchive and are cleared only on permanent deletion.
+    clearPersistedScope(id);
+    forgetThreadRowFrames(id);
+  }
+  clearProposedPlansForThread(id);
+  clearActiveDiffReviewSourceForThread(id);
   forgetLiveUsageSnapshot(id);
   releaseThreadTerminalState(id);
   for (const observer of threadRemovedObservers) observer(id);
+}
+
+/**
+ * Remove an archived or unlisted thread from the active catalog while keeping
+ * durable per-thread preferences (review scope, base branch, row frame stamps)
+ * intact for unarchive.
+ */
+export function removeThread(id: string): void {
+  removeThreadInternal(id, false);
+}
+
+/**
+ * Remove a permanently deleted thread from the active catalog and discard all
+ * durable per-thread preferences and frame bookkeeping.
+ */
+export function removeDeletedThread(id: string): void {
+  removeThreadInternal(id, true);
 }
 
 export function updateThreadTitle(id: string, title: string): void {

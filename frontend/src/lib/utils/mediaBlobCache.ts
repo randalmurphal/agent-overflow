@@ -225,6 +225,19 @@ export function discardMediaBlobs(prefix: string): void {
   }
 }
 
+/** Drops every settled entry not currently retained by a mounted host,
+ *  revoking its object URL. Mounted images/videos and in-flight loads are
+ *  never touched. Returns the number of entries dropped. */
+export function trimUnretainedMediaBlobs(): number {
+  let dropped = 0;
+  for (const [key, entry] of entries) {
+    if (entry.retained > 0 || entry.settled === undefined) continue;
+    drop(key, entry);
+    dropped += 1;
+  }
+  return dropped;
+}
+
 /** What the cache holds now: entries, the bytes they count against the
  * budget, the holders retaining them, entries still loading, and the
  * object URLs it owns. */

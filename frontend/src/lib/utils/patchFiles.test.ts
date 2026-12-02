@@ -8,7 +8,7 @@ import {
   HUNK_REMOVED,
   HunkBody,
   PATCH_PARSE_CACHE_MAX_ENTRY_CHARS,
-  __parsePatchCacheStatsForTest,
+  parsePatchCacheStats,
   buildSplitDisplayRows,
   mergePatchFilesByPath,
   parsePatchFiles,
@@ -343,14 +343,14 @@ describe('parsePatchFilesCached', () => {
     expect(atCap.length).toBe(PATCH_PARSE_CACHE_MAX_ENTRY_CHARS);
     const first = parsePatchFilesCached(atCap);
     expect(parsePatchFilesCached(atCap)).toBe(first);
-    expect(__parsePatchCacheStatsForTest().entries).toBe(1);
+    expect(parsePatchCacheStats().entries).toBe(1);
   });
 
   it('caches the empty string without error', () => {
     const first = parsePatchFilesCached('');
     expect(first).toEqual(parsePatchFiles(''));
     expect(parsePatchFilesCached('')).toBe(first);
-    expect(__parsePatchCacheStatsForTest().entries).toBe(1);
+    expect(parsePatchCacheStats().entries).toBe(1);
   });
 
   it('returns the same parsed instance for repeated same-content calls', () => {

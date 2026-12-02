@@ -1,30 +1,31 @@
 //go:build windows
 
-// webviewtrim.go frees the WebView2's memory on the two signals Blink
-// never generates for itself in an always-visible desktop app.
+// webviewtrim.go frees WebView2 memory on three lifecycle signals that Blink
+// does not generate for itself in an always-open desktop window.
 //
-// Minimise: suspend the whole webview after 30s parked. A parked window
-// holds the full rendering stack live — measured ~500MB working set
-// across the renderer + GPU processes for a 4-pane session — none of it
-// observable while minimised: the SPA fires no OS notifications, never
-// mutates the taskbar title, and the transport's replay ring + seq-gap
-// refetch reconstruct anything missed once the page thaws. Suspension is
-// therefore invisible except for a brief catch-up repaint on restore.
+// Minimise: suspend the whole webview after 30s parked. A parked window holds
+// the full rendering stack live (~500MB working set across the renderer and
+// GPU processes for a 4-pane session) while nothing is observable: the SPA
+// fires no OS notifications, never mutates the taskbar title, and the
+// transport replay ring + seq-gap refetch reconstruct missed events on thaw.
 //
-// Input idle: force one memory-reducing GC in the renderer while the
-// window stays VISIBLE. Blink pools freed Oilpan pages and only
-// decommits them on a memory-reducing GC, which it triggers on page-hide
-// or OS memory pressure. Neither fires here, so the renderer stays at its
-// high-water mark for hours while far less of it is live. The WSL
-// backend emits webview:trim once the frontend reports input idle and no
-// provider turn is open; trimRendererMemory answers it with CDP
+// Unfocused while visible: after 30s inactive, request ICoreWebView2_19's LOW
+// memory usage target level so Chromium trims caches and decommits idle pages
+// while scripts and WebSockets keep running on secondary monitors.
+//
+// Input idle: force one memory-reducing GC in the renderer while the window
+// stays visible. Blink pools freed Oilpan pages and only decommits them on a
+// memory-reducing GC, which it triggers on page-hide or OS memory pressure.
+// The WSL backend emits webview:trim once the frontend reports input idle and
+// no provider turn is open; trimRendererMemory answers it with CDP
 // HeapProfiler.collectGarbage over WebView2's DevTools bridge.
 package main
 
 import (
 	"log"
-	"sync"
 	"time"
+
+	"agent-overflow/internal/uiwindow"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -36,47 +37,64 @@ import (
 // its memory promptly.
 const suspendAfterMinimiseDelay = 30 * time.Second
 
-// trimWebviewMemoryOnMinimise arms a suspension timer on minimise and
-// resumes on un-minimise. The stop/fire race is settled on the main
-// thread: SuspendWebview's Windows implementation re-checks the
-// minimised state before hiding anything, so a timer that fires after
-// an un-minimise cannot blank a visible window, and ResumeWebview is a
-// no-op when nothing was suspended.
-func trimWebviewMemoryOnMinimise(w *application.WebviewWindow) {
-	var mu sync.Mutex
-	var pending *time.Timer
+// lowMemoryAfterInactiveDelay is how long a visible window must stay
+// unfocused before requesting ICoreWebView2_19's LOW memory usage target
+// level. Scripts and WebSockets keep running so a window on a secondary
+// monitor stays live while Chromium trims caches and decommits idle pages.
+const lowMemoryAfterInactiveDelay = 30 * time.Second
 
-	w.OnWindowEvent(events.Windows.WindowMinimise, func(*application.WindowEvent) {
-		mu.Lock()
-		defer mu.Unlock()
-		if pending != nil {
-			pending.Stop()
-		}
-		pending = time.AfterFunc(suspendAfterMinimiseDelay, func() {
-			w.SuspendWebview()
-		})
-	})
+type wailsWebviewTrimActions struct {
+	w *application.WebviewWindow
+}
+
+func (a wailsWebviewTrimActions) SuspendWebview() { a.w.SuspendWebview() }
+func (a wailsWebviewTrimActions) ResumeWebview()  { a.w.ResumeWebview() }
+func (a wailsWebviewTrimActions) SetMemoryUsageTargetLevel(low bool) error {
+	return a.w.SetMemoryUsageTargetLevel(low)
+}
+func (a wailsWebviewTrimActions) IsFocused() bool   { return a.w.IsFocused() }
+func (a wailsWebviewTrimActions) IsMinimised() bool { return a.w.IsMinimised() }
+
+// attachWebviewTrimController arms WebView2 lifecycle memory trimming on the
+// window: TrySuspend after 30s minimised, and ICoreWebView2_19 LOW memory
+// target level after 30s unfocused while visible. Uses top-level activation
+// events (WindowInactive / WindowActive / WindowClickActive) rather than
+// WindowKillFocus, which fires whenever focus moves into the child WebView2.
+// Returns a terminal stop function wired into OnShutdown as a backstop to
+// WindowClosing.
+func attachWebviewTrimController(w *application.WebviewWindow) func() {
+	controller := uiwindow.NewTrimController(
+		wailsWebviewTrimActions{w: w},
+		suspendAfterMinimiseDelay,
+		lowMemoryAfterInactiveDelay,
+		log.Printf,
+	)
 
 	// WindowUnMinimise fires exactly once per un-minimise on both exit
 	// paths (restore-to-normal and restore-to-maximised). WindowRestore
 	// is deliberately not used: it re-fires on every WM_SIZE during a
 	// live drag-resize.
-	w.OnWindowEvent(events.Windows.WindowUnMinimise, func(*application.WindowEvent) {
-		mu.Lock()
-		if pending != nil {
-			pending.Stop()
-			pending = nil
-		}
-		mu.Unlock()
-		w.ResumeWebview()
+	reconcile := func(*application.WindowEvent) { controller.Reconcile() }
+	for _, ev := range []events.WindowEventType{
+		events.Windows.WindowMinimise,
+		events.Windows.WindowUnMinimise,
+		events.Windows.WindowInactive,
+		events.Windows.WindowActive,
+		events.Windows.WindowClickActive,
+	} {
+		w.OnWindowEvent(ev, reconcile)
+	}
+	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		controller.Stop()
 	})
+	return controller.Stop
 }
 
-// trimRendererMemory answers one webview:trim directive: a
+// trimRendererMemory answers one webview:trim directive with a
 // HeapProfiler.collectGarbage CDP call, which runs V8's low-memory GC and
-// Blink's memory-reducing Oilpan GC — the only decommit trigger a visible
-// page can get. The pause is tens of milliseconds; the backend only emits
-// while user input is idle and no provider turn streams, so nobody sees it.
+// Blink's memory-reducing Oilpan GC, the only decommit trigger a visible page
+// can get. The pause is tens of milliseconds; the backend only emits while
+// user input is idle and no provider turn streams, so nobody sees it.
 //
 // Fire-and-forget by design: every failure mode (window gone, webview
 // suspended, CDP error) costs one skipped trim and a log line, and the
@@ -87,30 +105,39 @@ func trimRendererMemory(w *application.WebviewWindow, reason string) {
 		log.Printf("webview trim: no window yet; dropping %q directive", reason)
 		return
 	}
-	// enable → collectGarbage → disable, chained through the completions
+	// enable -> collectGarbage -> disable, chained through the completions
 	// (which land on the main thread; CallDevToolsProtocol is safe to call
-	// from one — dispatchOnMainThread runs inline there). The enable/disable
-	// bracket mirrors the sequence the collectGarbage behaviour was verified
+	// from one because dispatchOnMainThread runs inline there). The
+	// enable/disable bracket mirrors the sequence collectGarbage was verified
 	// under; the domain holds no tracking state between them.
 	started := time.Now()
-	step := func(method string, next func()) {
+	callCDP := func(method string, onDone func(ok bool)) {
 		err := w.CallDevToolsProtocol(method, "", func(errorCode uintptr, _ string) {
 			if errorCode != 0 {
 				log.Printf("webview trim: %s completed with HRESULT %#x (reason %q)", method, errorCode, reason)
-				return
 			}
-			if next != nil {
-				next()
+			if onDone != nil {
+				onDone(errorCode == 0)
 			}
 		})
 		if err != nil {
 			log.Printf("webview trim: dispatch %s: %v (reason %q)", method, err, reason)
+			if onDone != nil {
+				onDone(false)
+			}
 		}
 	}
-	step("HeapProfiler.enable", func() {
-		step("HeapProfiler.collectGarbage", func() {
-			log.Printf("webview trim: renderer GC done in %s (reason %q)", time.Since(started).Round(time.Millisecond), reason)
-			step("HeapProfiler.disable", nil)
+	callCDP("HeapProfiler.enable", func(ok bool) {
+		if !ok {
+			return
+		}
+		callCDP("HeapProfiler.collectGarbage", func(gcOK bool) {
+			if gcOK {
+				log.Printf("webview trim: renderer GC done in %s (reason %q)", time.Since(started).Round(time.Millisecond), reason)
+			}
+			// Always disable HeapProfiler after enable succeeded so a failed
+			// collectGarbage cannot leave DevTools heap tracking active.
+			callCDP("HeapProfiler.disable", nil)
 		})
 	})
 }

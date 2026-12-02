@@ -22,8 +22,9 @@ import {
   resetThreadWakesForTest,
 } from './threadWakes.svelte';
 import * as replicaSession from '../replica/session';
-import { applyThreadUpdated } from './eventsThreadRows';
-import { threadRowFrameMark } from './threadRowFrames';
+import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
+import { persistScope, readPersistedScope } from './reviewPaneScope';
+import { threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 
 function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
   return {
@@ -353,5 +354,23 @@ describe('standing agent state on removal', () => {
     dropThreadsForDetachedBackend(['agent']);
     expect(getThreads().some((t) => t.id === 'agent')).toBe(false);
     expect(getAgentWakeRows('agent').length).toBe(1);
+  });
+
+  it('preserves review scope and row-frame tracking on archive (unlisted) and clears both on delete', () => {
+    const thread = makeThread('t-archive-vs-delete');
+    prependThread(thread);
+    persistScope(thread.id, 'branch', 'main');
+    const mark = threadRowFrameMark();
+
+    applyThreadUpdated({ action: 'unlisted', id: thread.id, thread: { ...thread, archived: true } });
+
+    expect(getThreads().some((t) => t.id === thread.id)).toBe(false);
+    expect(readPersistedScope(thread.id)).toEqual({ scope: 'branch', baseBranch: 'main' });
+    expect(threadRowFramedSince(thread.id, mark)).toBe(true);
+
+    applyThreadDeleted(thread.id);
+
+    expect(readPersistedScope(thread.id)).toBeNull();
+    expect(threadRowFramedSince(thread.id, mark)).toBe(false);
   });
 });

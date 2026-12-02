@@ -9,7 +9,7 @@
 //
 // appStorage stores opaque strings; this module owns the JSON shape.
 
-import { appStorageGet, appStorageSet } from './appStorage';
+import { appStorageDelete, appStorageGet, appStorageSet } from './appStorage';
 
 const KEY_PREFIX = 'branch-mru:';
 export const BRANCH_MRU_MAX_ENTRIES = 15;
@@ -44,4 +44,9 @@ export function recordBranchSelection(projectId: string, branch: string): void {
     ...recentBranchSelections(projectId).filter((existing) => existing !== name),
   ].slice(0, BRANCH_MRU_MAX_ENTRIES);
   appStorageSet(keyFor(projectId), JSON.stringify(next));
+}
+
+export function clearBranchSelections(projectId: string): void {
+  if (!projectId) return;
+  appStorageDelete(keyFor(projectId));
 }

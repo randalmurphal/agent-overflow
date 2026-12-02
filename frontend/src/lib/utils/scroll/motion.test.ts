@@ -142,3 +142,29 @@ it.each([60, 144, 165, 240, 480])('mirrors the same acceleration history for upw
     expect(upPosition + downPosition).toBeCloseTo(4000, 6);
   }
 });
+
+it('shiftReadback preserves acceleration and velocity across coordinate-frame compensation', () => {
+  const unshifted = new SpringMotion();
+  const shifted = new SpringMotion();
+  const precise = { ...grid, quantum: 1e-8 };
+  let posA = 0;
+  let posB = 0;
+  let targetA = 600;
+  let targetB = 600;
+
+  for (let i = 0; i < 8; i++) {
+    posA = unshifted.step(posA, targetA, 1, precise, accept);
+    posB = shifted.step(posB, targetB, 1, precise, accept);
+  }
+  // Above-viewport row grows by 40px: scrollTop and target both shift +40px.
+  posB += 40;
+  targetB += 40;
+  shifted.shiftReadback(posB);
+
+  for (let i = 0; i < 10; i++) {
+    posA = unshifted.step(posA, targetA, 1, precise, accept);
+    posB = shifted.step(posB, targetB, 1, precise, accept);
+    expect(shifted.velocity).toBeCloseTo(unshifted.velocity, 8);
+    expect(posB - 40).toBeCloseTo(posA, 8);
+  }
+});

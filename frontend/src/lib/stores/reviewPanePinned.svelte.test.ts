@@ -32,6 +32,7 @@ import { commitList } from '../../test/helpers/commitList';
 import { grantBackendScopes, pairViewOnly, resetToLocalPage, revokeBackendScopes } from '../../test/helpers/scopes';
 import { stageBackend } from '../../test/helpers/backends';
 import { displayRowCount, FILE_START, materializeRows } from '../utils/patchRows';
+import { trimColdCaches } from '../utils/idleCacheTrim';
 
 const OWNER = 'tools-1';
 const PROJECT = 'project-1';
@@ -750,5 +751,26 @@ describe('pinned comments and actions', () => {
       { Forge: 'github', Host: 'github.com', Namespace: 'owner', Repo: 'repo', Number: 5 },
       { method: 'merge', headSHA: 'sha-5', deleteBranch: false, autoMerge: false },
     );
+  });
+
+  it('preserves off-screen pinned PR state and unsaved line-comment drafts across idle/hide trim', async () => {
+    installPRMocks();
+    const first = pinned(1);
+    await waitLoaded(first);
+    const editorId = first.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 1, selectedText: 'line 1' });
+    expect(editorId).not.toBeNull();
+    first.setDraftBody(editorId!, 'Unfinished review comment on PR 1');
+
+    const second = pinned(2);
+    await waitLoaded(second);
+    expect(__pinnedReviewStatesForTest(OWNER).length).toBe(2);
+
+    trimColdCaches();
+
+    expect(__pinnedReviewStatesForTest(OWNER).length).toBe(2);
+    expect(currentPinnedReviewState(OWNER)).toBe(second);
+    const returned = pinned(1);
+    expect(returned).toBe(first);
+    expect(returned.draftBodyFor(editorId!)).toBe('Unfinished review comment on PR 1');
   });
 });

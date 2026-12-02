@@ -33,9 +33,13 @@ import { isPassiveConnectionFailure } from '../../../transport/passiveReadFailur
  * comfortably covers every visible message's blocks plus the settle
  * remount window. LRU by Map insertion order. */
 export const CODE_SPAN_CACHE_MAX_ENTRIES = 300;
+/** Estimated byte budget across cached span runs so 300 large code files
+ *  cannot pin tens of megabytes in V8 heap. */
+export const CODE_SPAN_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface CacheEntry {
   readonly spans: EncodedLine[];
+  readonly bytes: number;
   /** The streaming block whose latest result this is, if no complete block
    * has used it. */
   owner: object | undefined;
@@ -45,9 +49,12 @@ interface PendingRequest {
   readonly spans: Promise<EncodedLine[] | null>;
   /** Caches the result as complete instead of for its streaming owner. */
   readonly disown: () => void;
+  /** True while this request is still attributed to `owner`. */
+  readonly isOwnedBy: (owner: object) => boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
+let totalBytes = 0;
 const inFlight = new Map<string, PendingRequest>();
 // Key of each streaming block's latest cached result.
 const ownedKeys = new WeakMap<object, string>();
@@ -112,26 +119,44 @@ function keyOf(lang: string, source: string): string {
   return keyFor(lang, contentKey(source));
 }
 
+function estimateSpansBytes(key: string, spans: EncodedLine[]): number {
+  let bytes = 64 + key.length * 2;
+  for (let i = 0; i < spans.length; i++) {
+    bytes += 40 + (spans[i].r?.length ?? 0) * 8;
+  }
+  return bytes;
+}
+
 function touch(key: string, entry: CacheEntry): void {
   cache.delete(key);
   cache.set(key, entry);
 }
 
+function deleteKey(key: string): void {
+  const existing = cache.get(key);
+  if (!existing) return;
+  cache.delete(key);
+  totalBytes -= existing.bytes;
+}
+
 function insert(key: string, spans: EncodedLine[], owner: object | undefined): void {
   const existing = cache.get(key);
   if (existing && !existing.owner) owner = undefined;
-  touch(key, { spans, owner });
+  const bytes = estimateSpansBytes(key, spans);
+  if (existing) totalBytes -= existing.bytes;
+  touch(key, { spans, bytes, owner });
+  totalBytes += bytes;
   if (owner) {
     const previous = ownedKeys.get(owner);
     ownedKeys.set(owner, key);
     if (previous !== undefined && previous !== key && cache.get(previous)?.owner === owner) {
-      cache.delete(previous);
+      deleteKey(previous);
     }
   }
-  while (cache.size > CODE_SPAN_CACHE_MAX_ENTRIES) {
+  while (cache.size > CODE_SPAN_CACHE_MAX_ENTRIES || (totalBytes > CODE_SPAN_CACHE_MAX_BYTES && cache.size > 1)) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
-    cache.delete(oldest);
+    deleteKey(oldest);
   }
 }
 
@@ -258,26 +283,53 @@ function requestBlockSpansByKey(
     disown: () => {
       resultOwner = undefined;
     },
+    isOwnedBy: (candidate: object) => resultOwner === candidate,
   });
   return request;
 }
 
+/**
+ * Release streaming ownership for a code host that unmounted or finished
+ * streaming so its cached spans and any in-flight reply become eligible for
+ * idle cache trimming.
+ */
+export function releaseBlockSpanOwner(owner: object): void {
+  const ownedKey = ownedKeys.get(owner);
+  if (ownedKey !== undefined) {
+    ownedKeys.delete(owner);
+    const entry = cache.get(ownedKey);
+    if (entry && entry.owner === owner) {
+      entry.owner = undefined;
+    }
+  }
+  for (const pending of inFlight.values()) {
+    if (pending.isOwnedBy(owner)) {
+      pending.disown();
+    }
+  }
+}
+
+/** Trim non-streaming entries down to bounded hot limits during idle/background trim. */
+export function trimCodeSpanCache(maxEntries = 64, maxBytes = 2 * 1024 * 1024): void {
+  const entryLimit = Math.max(0, maxEntries);
+  const byteLimit = Math.max(0, maxBytes);
+  for (const [key, entry] of cache) {
+    if (cache.size <= entryLimit && totalBytes <= byteLimit) break;
+    if (entry.owner !== undefined) continue;
+    deleteKey(key);
+  }
+}
+
 export function resetCodeSpanCacheForTest(): void {
   cache.clear();
+  totalBytes = 0;
   inFlight.clear();
   warnedLanguages.clear();
 }
 
-/** Test-only inspection. */
-export function __codeSpanCacheStatsForTest(): { entries: number } {
-  return { entries: cache.size };
-}
-
-/** Diagnostic accounting (memoryReport). `approxKeyChars` is only the compact
- * content-address key storage. Source and encoded-span payloads are not
- * retained here in a form this synchronous report can size cheaply. */
-export function codeSpanCacheStats(): { entries: number; approxKeyChars: number } {
+/** Diagnostic accounting (memoryReport). */
+export function codeSpanCacheStats(): { entries: number; approxKeyChars: number; bytes: number } {
   let approxKeyChars = 0;
   for (const key of cache.keys()) approxKeyChars += key.length;
-  return { entries: cache.size, approxKeyChars };
+  return { entries: cache.size, approxKeyChars, bytes: totalBytes };
 }

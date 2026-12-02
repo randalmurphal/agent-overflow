@@ -42,6 +42,7 @@ import { isMethodUnavailableError } from '../stores/transportStatus.svelte';
 import { runMode } from '../transport/runMode';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { revealDrainStats } from './revealDrainProbe';
+import { trimColdCaches } from './idleCacheTrim';
 
 /** Input silence before a trim request. A pause this long means reading,
  * not typing; a 58ms GC stall under a still hand is invisible. */
@@ -49,9 +50,15 @@ export const IDLE_TRIM_THRESHOLD_MS = 10_000;
 
 /** Floor between two requests while idleness persists. The backend keeps
  * its own floor (webviewTrimMinInterval) below this, so pacing here is a
- * courtesy, not the guard. Kept moderate because a request during an
- * active turn is answered "skipped" and must retry once the turn ends. */
+ * courtesy, not the guard. Only stamped on accepted/no-activity/recent
+ * replies; an active-turn skip uses the shorter retry below so the trim
+ * still lands promptly once the turn finishes. */
 export const IDLE_TRIM_REATTEMPT_MS = 5 * 60_000;
+
+/** Retry delay after the backend skips a trim because a provider turn is
+ * still active. Short enough that the trim lands shortly after the turn
+ * completes instead of locking out for the full 5-minute floor. */
+export const IDLE_TRIM_ACTIVE_TURN_RETRY_MS = 10_000;
 
 /** How often idleness is re-evaluated. Must stay below the threshold or
  * short quiet windows are missed entirely. */
@@ -97,6 +104,9 @@ export function startIdleMemoryTrim(): () => void {
 function installIdleMemoryTrim(): () => void {
   let lastInputAt = Date.now();
   let lastAttemptAt = 0;
+  let lastLocalTrimAt = 0;
+  let retryAfterAt = 0;
+  let inFlight = false;
   // When the backend last ACCEPTED a trim from this page. The input fact
   // sent with each request — "did input land after that" — is this side's
   // half of the backend's activity gate: with no input here and no provider
@@ -114,9 +124,10 @@ function installIdleMemoryTrim(): () => void {
   }
 
   const check = async () => {
-    if (disarmed || document.hidden) return;
+    if (disarmed || document.hidden || inFlight) return;
     let now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
+    if (now < retryAfterAt) return;
     if (now - lastAttemptAt < IDLE_TRIM_REATTEMPT_MS) return;
     // A pane mid-reveal means the reader is watching motion; a GC stall
     // there is a visible stutter, not an invisible pause. Skip WITHOUT
@@ -124,24 +135,54 @@ function installIdleMemoryTrim(): () => void {
     // on the first quiet check after the drain, not a floor later.
     const drain = await revealDrainStats().catch(() => null);
     if (drain !== null && drain.draining > 0) return;
-    if (disarmed) return;
+    if (disarmed || document.hidden || inFlight) return;
     // Re-read the clocks: input may have landed during the await, and
     // the stamp must be the send time, not the pre-await time.
     now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
-    lastAttemptAt = now;
+    if (now < retryAfterAt || now - lastAttemptAt < IDLE_TRIM_REATTEMPT_MS) return;
+    inFlight = true;
+    const inputSinceLastTrim = lastInputAt >= lastTrimAcceptedAt;
+    const inputSinceLastLocalTrim = lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt;
+    // Release cold unretained frontend caches BEFORE sending the trim RPC so
+    // the objects are already unreachable when the backend emits webview:trim
+    // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
+    // cache trimmers after input resumes or stop() disarms the controller).
+    // Gate on input since the last LOCAL trim (not backend acceptance) so long
+    // active turns returning skipped-active-turn and overnight idle never
+    // repeat cache trimmers without new user input.
+    if (inputSinceLastLocalTrim && now - lastLocalTrimAt >= IDLE_TRIM_REATTEMPT_MS) {
+      trimColdCaches();
+      lastLocalTrimAt = now;
+    }
     // Captured before the round trip so input landing DURING it stays
     // "since the last trim" for the next request. `>=` because the idle
     // threshold guarantees the accepted request's own input was seconds
     // older than the marker — a same-millisecond timestamp can only be
     // input that landed after the accept.
     const requestedAt = now;
-    RequestWebviewMemoryTrim(lastInputAt >= lastTrimAcceptedAt).then(
+    RequestWebviewMemoryTrim(inputSinceLastTrim).then(
       (outcome) => {
-        if (outcome === 'requested') lastTrimAcceptedAt = requestedAt;
-        if (outcome === 'unsupported') stop();
+        inFlight = false;
+        if (disarmed) return;
+        if (outcome === 'requested') {
+          lastTrimAcceptedAt = requestedAt;
+          lastAttemptAt = requestedAt;
+          retryAfterAt = 0;
+        } else if (outcome === 'skipped-active-turn') {
+          // Do not stamp the 5-minute floor when a turn blocked the trim;
+          // retry promptly once the turn finishes.
+          retryAfterAt = Date.now() + IDLE_TRIM_ACTIVE_TURN_RETRY_MS;
+        } else if (outcome === 'unsupported') {
+          stop();
+        } else {
+          // 'skipped-no-activity' / 'skipped-recent': honor the normal floor.
+          lastAttemptAt = requestedAt;
+        }
       },
       (err: unknown) => {
+        inFlight = false;
+        if (disarmed) return;
         if (isMethodUnavailableError(err)) {
           // Not the desktop webview after all (or an old backend). Final.
           stop();
@@ -149,6 +190,7 @@ function installIdleMemoryTrim(): () => void {
         }
         // Transient (reconnect window, timeout): stay armed, the next
         // check past the reattempt floor retries.
+        lastAttemptAt = requestedAt;
       },
     );
   };
