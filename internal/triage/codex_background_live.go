@@ -110,7 +110,7 @@ type CodexCommandStopTarget struct {
 	AgentThreadID string
 	ProcessID     string
 	// AgentThreadLaunchIDs are the commands tracked on the agent thread as
-	// the target is resolved, the named one among them, sorted. A Stop Codex
+	// the target is resolved, the named one among them. A Stop Codex
 	// then refuses because the thread is gone ended exactly these: a command
 	// the thread starts after a later resume is not among them.
 	AgentThreadLaunchIDs []string
@@ -136,7 +136,6 @@ func (r *Router) LiveCodexCommandStopTarget(threadID, launchID string) (target C
 				target.AgentThreadLaunchIDs = append(target.AgentThreadLaunchIDs, other.launchID)
 			}
 		}
-		sort.Strings(target.AgentThreadLaunchIDs)
 	}
 	return target, true
 }

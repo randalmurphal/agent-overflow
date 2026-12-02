@@ -1655,8 +1655,10 @@ time.
 - **Codex subagent rows**: per-row Stop interrupts the subagent's turn
   (`StopCodexSubagent`); Stop-all interrupts each named subagent.
 
-A not-yet-yielded Codex command is tray-visible but not stoppable: it is
-not a background terminal yet, so neither primitive can reach it.
+A not-yet-yielded top-level Codex command is tray-visible but not
+stoppable: it belongs to the root's running turn. A running agent's row
+stands for the agent's own; once the agent stops, its command is a
+background row with a Stop, polled or not.
 
 An agent row has two doors, both at every width. Its header toggles the
 agent's digest under the row (`BackgroundTaskTrayDigest.svelte`): the

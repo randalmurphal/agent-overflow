@@ -206,9 +206,9 @@
           return;
         }
         // The boolean is the wire's own answer: false means the kill
-        // matched no process or was not confirmed. No item/completed
-        // follows, so the row would sit at "running" with no explanation;
-        // say so instead of letting the click look ignored.
+        // matched no process or was not confirmed. The row may never
+        // change on its own, so say so instead of letting the click look
+        // ignored.
         const terminated = await TerminateCodexBackgroundTerminal(threadId, stopTarget);
         if (!terminated) {
           addToast('info', 'Codex could not confirm that the terminal stopped.');

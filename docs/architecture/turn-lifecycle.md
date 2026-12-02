@@ -136,7 +136,8 @@ root is running. A top-level command row is persisted only while a Codex wire
 round is active, matching Codex TUI timing. A completion for a command AO no
 longer tracks takes the generic tool-completion path instead; clearing a
 thread's background terminals (`ClearLiveCodexBackgroundTasks`) drops every
-tracker, its agents' included. Which tracked commands are live work, listed
+top-level tracker and keeps an agent's, ended, so the completion of the
+kill still saves the command's row. Which tracked commands are live work, listed
 in the tray and counted by every gate on ending the session, is one rule
 (`codexCommandLiveLocked`): a top-level command, and an agent's command once
 the agent yielded it to the background or stopped running after starting

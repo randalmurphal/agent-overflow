@@ -23,7 +23,8 @@ import (
 
 // seedCodexAgentCommand leaves threadID with a command the agent thread
 // agentThreadID runs under spawnID, as the provider reports one. polled
-// adds the agent's typed empty poll of it.
+// adds the agent's typed empty poll of it. It reports a failure with Errorf
+// so a fake session's goroutine can call it.
 func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThreadID, itemID, processID string, polled bool) {
 	t.Helper()
 	startMeta, err := json.Marshal(map[string]any{
@@ -31,7 +32,8 @@ func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThrea
 		"toolName": "command_execution", "input": map[string]any{"command": "pnpm run dev"},
 	})
 	if err != nil {
-		t.Fatalf("marshal the command's start: %v", err)
+		t.Errorf("marshal the command's start: %v", err)
+		return
 	}
 	events := []provider.ProviderEvent{{
 		Kind: provider.EventToolStart, ItemID: itemID, ItemType: "commandExecution", TurnID: "child-turn",
@@ -46,7 +48,8 @@ func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThrea
 	for _, evt := range events {
 		evt.ThreadID, evt.Timestamp = threadID, time.Now()
 		if err := app.triage.Handle(evt); err != nil {
-			t.Fatalf("%s for %s: %v", evt.Kind, itemID, err)
+			t.Errorf("%s for %s: %v", evt.Kind, itemID, err)
+			return
 		}
 	}
 }

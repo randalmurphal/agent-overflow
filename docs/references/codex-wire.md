@@ -1664,8 +1664,10 @@ Available since codex 0.140.0; verified on 0.146.0 and 0.159.1.
   `meta.process_id`. Omitting it from `terminate` returns
   `-32600 "Invalid request: missing field processId"`.
 - `osPid`, `cpuPercent`, `rssKb` are nullable, and absent is not zero.
-- `terminated: false` means no running process matched (already exited,
-  or belongs to another thread). It is a state answer, not an error.
+- `terminated: false` means no process matched (already exited, or held
+  by another thread) or the kill could not be confirmed
+  ([one process table per thread](#one-process-table-per-thread)). It is
+  not an error, and it does not say the command ended.
 - `list` paginates: pass a non-null `nextCursor` back as `cursor`.
 
 ### What a kill writes (verified 0.159.1)

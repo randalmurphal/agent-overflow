@@ -50,10 +50,9 @@ type CodexAccountUsageBucket struct {
 // names one command (stopCodexBackgroundTasks).
 //
 // After a clean succeeds, Codex emits one `item/completed` notification
-// per terminated PTY. Those update triage's transient tray state; the
-// command output becomes transcript history only if the model explicitly
-// waits/polls the terminal with write_stdin. No follow-up work is needed
-// here. Every thread is attempted, and the failures are joined.
+// per terminated PTY, which settles triage's transient tray state
+// (observeCodexUnifiedExecComplete). No follow-up work is needed here.
+// Every thread is attempted, and the failures are joined.
 //
 // Returns typed errors for:
 //
@@ -89,11 +88,11 @@ func (a *App) cleanCodexBackgroundTerminals(threadID string) error {
 // branches on provider rather than sharing one binding.
 //
 // The bool is the wire's own answer, not a success flag: `false, nil`
-// means the RPC succeeded and matched no running process (the shell had
-// already exited, or the id belongs to another thread). Callers must
-// surface that as state — a stop that killed nothing emits no follow-up
-// `item/completed`, so silently discarding it would leave the user
-// staring at a row that never changes.
+// means the RPC succeeded and either matched no process (the shell had
+// already exited, or the id belongs to another thread) or could not
+// confirm the kill. Callers must surface that as state: a stop that
+// killed nothing emits no follow-up `item/completed`, so silently
+// discarding it could leave the user staring at a row that never changes.
 //
 // On a real termination Codex emits `item/completed` for that PTY, which
 // flows through the existing triage path and clears the tray row. No

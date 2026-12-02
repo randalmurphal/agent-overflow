@@ -263,7 +263,7 @@ func TestCodexQueuedMessageIsSentWhenTheLastAgentCommandEnds(t *testing.T) {
 
 			childStatus(t, router, "spawn-1", "child-1", "notLoaded")
 
-			calls := rec.waitForAtLeastCalls(t, 1)
+			calls := rec.snapshot()
 			if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
 				t.Fatalf("dispatches after the command ended = %+v, want queue:0 once", calls)
 			}

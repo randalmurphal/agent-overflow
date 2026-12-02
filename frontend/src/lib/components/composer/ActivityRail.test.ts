@@ -796,13 +796,14 @@ describe('<ActivityRail>', () => {
       toasts: [{ type: 'error', message: expect.stringContaining('thread not found') }],
     },
   ])('$name', async ({ terminate, toasts }) => {
-    setBindingMock('TerminateCodexBackgroundTerminal', terminate);
+    const terminateCall = setBindingMock('TerminateCodexBackgroundTerminal', terminate);
 
     const { findByTestId } = await openCodexBackgroundTray(codexBackgroundLaunch());
     const before = getToasts().length;
     await fireEvent.click(await findByTestId('background-task-tray-row-stop'));
     await tick();
 
+    expect(terminateCall).toHaveBeenCalledTimes(1);
     expect(getToasts().slice(before)).toEqual(toasts.map((t) => expect.objectContaining(t)));
   });
 
