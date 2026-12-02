@@ -128,7 +128,12 @@ import type {
   Thread,
 } from '../types/models';
 import { randomId } from '../utils/randomId';
-import { PaintedSpans, evictPrimedDiffSpansForOwner, type PatchScopeContext } from '../utils/diffSpanCache.svelte';
+import {
+  HIGHLIGHT_MAX_PATCH_CHARS,
+  PaintedSpans,
+  evictPrimedDiffSpansForOwner,
+  type PatchScopeContext,
+} from '../utils/diffSpanCache.svelte';
 import { conflictPatchFile } from '../utils/conflictFile';
 import { hunkExcerptForComment } from '../utils/prHunkExcerpt';
 import {
@@ -188,6 +193,12 @@ import { buildPRLineIndex, type PRLineIndex } from '../utils/prLineIndex';
 import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, rangeShownDrafts, type LineCommentTarget } from './reviewRangeComments';
 
 export type ReviewScope = DiffReviewScope;
+
+const verifyUtf8Encoder = new TextEncoder();
+
+function verifyUtf8ByteLength(value: string): number {
+  return verifyUtf8Encoder.encode(value).byteLength;
+}
 
 /** One row of the Conversation section's chronological feed: a review
  * thread's card, a verdict one-liner, a forge event one-liner (an
@@ -2247,9 +2258,12 @@ export function createReviewPaneState(
   // Interval between publishes of a diff still arriving.
   const PROGRESS_PUBLISH_MS = 100;
   // One VerifyEditDiffs call: the files the backend verifies per call,
-  // and patch bytes that stay far under a transport frame.
+  // and total JSON-encoded UTF-8 request bytes (including envelope
+  // overhead) that stay well under the server's 16 MiB inbound WS cap.
   const VERIFY_BATCH_FILES = 200;
   const VERIFY_BATCH_BYTES = 8 * 1024 * 1024;
+  // Margin for the JSON-RPC call wrapper around VerifyEditDiffs args.
+  const VERIFY_RPC_ENVELOPE_MARGIN_BYTES = 512;
 
   /** One load's files on their way to the screen. */
   interface Arrival {
@@ -2446,11 +2460,12 @@ export function createReviewPaneState(
 
   // The historical patch text of one edits-scope file, for the
   // backend's has-the-file-drifted verification. Empty for unknown
-  // paths (the backend then refuses, which is the safe direction).
+  // paths or patches over the backend's per-file verification cap (the
+  // backend then refuses, which is the safe direction).
   async function editVerifyPatch(path: string): Promise<string> {
     if (scope !== 'edits') return '';
     const file = files.find((candidate) => candidate.path === path);
-    if (!file) return '';
+    if (!file || file.body.textSize > HIGHLIGHT_MAX_PATCH_CHARS) return '';
     return file.body.whenResident(() => filePatchText(file));
   }
 
@@ -2484,32 +2499,29 @@ export function createReviewPaneState(
   async function verifyEditExpandability(seq: number): Promise<void> {
     if (scope !== 'edits' || threadId === null) return;
     // Added and deleted files are whole: no gaps to gate, so no reason to
-    // resolve them.
+    // resolve them. Patches above the backend's per-file verification cap
+    // (`highlight.MaxRequestBytes`) are always refused and never sent.
     const candidates = loadedFiles.filter(
-      (file) => !file.suppressGaps && file.kind !== 'added' && file.kind !== 'deleted' && !file.path.startsWith('/'),
+      (file) => !file.suppressGaps
+        && file.kind !== 'added'
+        && file.kind !== 'deleted'
+        && !file.path.startsWith('/')
+        && file.body.textSize <= HIGHLIGHT_MAX_PATCH_CHARS,
     );
     const context = patchScopeContext();
-    // Batches in turn, so one request's patches stay far under a frame
-    // and within the files the backend verifies per call.
-    for (let start = 0; start < candidates.length;) {
-      let end = start + 1;
-      let bytes = candidates[start].body.textSize;
-      while (end < candidates.length && end - start < VERIFY_BATCH_FILES
-        && bytes + candidates[end].body.textSize <= VERIFY_BATCH_BYTES) {
-        bytes += candidates[end].body.textSize;
-        end += 1;
-      }
-      const batch = candidates.slice(start, end);
-      start = end;
+    const editPayloadId = context.editPayloadId ?? '';
+    const editTurnIndex = context.editTurnIndex ?? -1;
+    const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify([
+      threadId,
+      { editPayloadId, editTurnIndex, files: [] },
+    ])) + VERIFY_RPC_ENVELOPE_MARGIN_BYTES;
+
+    const sendBatch = async (files: { path: string; verifyPatch: string }[]): Promise<void> => {
+      if (files.length === 0) return;
       try {
-        const files = await whenResident(
-          batch.flatMap((file) => file.body.segments),
-          () => batch.map((file) => ({ path: file.path, verifyPatch: filePatchText(file) })),
-        );
-        if (seq !== loadSeq || disposed) return;
         const result = await VerifyEditDiffs(threadId, {
-          editPayloadId: context.editPayloadId ?? '',
-          editTurnIndex: context.editTurnIndex ?? -1,
+          editPayloadId,
+          editTurnIndex,
           files,
         });
         if (seq !== loadSeq || disposed) return;
@@ -2520,6 +2532,53 @@ export function createReviewPaneState(
         if (seq !== loadSeq || disposed) return;
         // Unverified stays unexpandable — the honest degrade.
       }
+    };
+
+    // Load segments in bounded residency windows, then pack outgoing RPC
+    // requests by actual JSON-encoded UTF-8 byte length so escaping
+    // expansion cannot exceed the inbound WebSocket frame limit.
+    for (let start = 0; start < candidates.length;) {
+      let end = start + 1;
+      let rawBytes = candidates[start].body.textSize;
+      while (end < candidates.length && end - start < VERIFY_BATCH_FILES
+        && rawBytes + candidates[end].body.textSize <= VERIFY_BATCH_BYTES) {
+        rawBytes += candidates[end].body.textSize;
+        end += 1;
+      }
+      const chunk = candidates.slice(start, end);
+      start = end;
+      let materialized: { path: string; verifyPatch: string }[];
+      try {
+        materialized = await whenResident(
+          chunk.flatMap((file) => file.body.segments),
+          () => chunk.map((file) => ({ path: file.path, verifyPatch: filePatchText(file) })),
+        );
+      } catch {
+        if (seq !== loadSeq || disposed) return;
+        // Unverified stays unexpandable — the honest degrade.
+        continue;
+      }
+      if (seq !== loadSeq || disposed) return;
+
+      let outgoing: { path: string; verifyPatch: string }[] = [];
+      let outgoingBytes = baseEnvelopeBytes;
+      for (const entry of materialized) {
+        if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
+        const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
+        if (baseEnvelopeBytes + entryBytes > VERIFY_BATCH_BYTES) continue;
+        const separatorBytes = outgoing.length > 0 ? 1 : 0;
+        if (outgoing.length >= VERIFY_BATCH_FILES
+          || outgoingBytes + separatorBytes + entryBytes > VERIFY_BATCH_BYTES) {
+          await sendBatch(outgoing);
+          if (seq !== loadSeq || disposed) return;
+          outgoing = [];
+          outgoingBytes = baseEnvelopeBytes;
+        }
+        outgoingBytes += (outgoing.length > 0 ? 1 : 0) + entryBytes;
+        outgoing.push(entry);
+      }
+      await sendBatch(outgoing);
+      if (seq !== loadSeq || disposed) return;
     }
   }
 

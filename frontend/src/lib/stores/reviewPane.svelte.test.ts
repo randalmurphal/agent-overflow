@@ -3486,8 +3486,13 @@ describe('reviewPane store — edits scope', () => {
       '+new',
     ].join('\n');
     const sections = Array.from({ length: 450 }, (_, index) => modified(`src/f${String(index).padStart(3, '0')}.go`));
-    // Two files large enough that each fills a batch on its own.
-    sections.push(modified('src/big1.go', 5 * 1024 * 1024), modified('src/big2.go', 5 * 1024 * 1024));
+    // Three files under the 4 MiB per-file verification cap whose combined
+    // JSON-encoded bytes exceed the 8 MiB batch limit and split across batches.
+    sections.push(
+      modified('src/big1.go', 3 * 1024 * 1024),
+      modified('src/big2.go', 3 * 1024 * 1024),
+      modified('src/big3.go', 3 * 1024 * 1024),
+    );
     setReviewDiffMock('OpenTurnEditsDiff', async () => sections.join('\n'));
     const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => ({
       expandablePaths: (req as { files: { path: string }[] }).files.map((file) => file.path),
@@ -3499,13 +3504,72 @@ describe('reviewPane store — edits scope', () => {
     await vi.waitFor(() => {
       expect(state.files.every((file) => file.suppressGaps === undefined)).toBe(true);
     });
+    const encoder = new TextEncoder();
     const batches = verify.mock.calls.map((call) => (call[1] as { files: { path: string; verifyPatch: string }[] }).files);
     expect(batches.flat().map((file) => file.path).sort()).toEqual(state.files.map((file) => file.path).sort());
-    for (const batch of batches) {
-      expect(batch.length).toBeLessThanOrEqual(200);
-      expect(batch.reduce((chars, file) => chars + file.verifyPatch.length, 0)).toBeLessThanOrEqual(8 * 1024 * 1024);
+    for (const call of verify.mock.calls) {
+      const req = call[1] as { files: { path: string; verifyPatch: string }[] };
+      expect(req.files.length).toBeLessThanOrEqual(200);
+      expect(encoder.encode(JSON.stringify(call)).byteLength).toBeLessThanOrEqual(8 * 1024 * 1024);
     }
     expect(batches.length).toBe(4);
+  });
+
+  it('skips oversized edit patches and bounds JSON-escaped verification batches under the transport limit', async () => {
+    installEditMocks();
+    const modified = (path: string, line: string) => [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      '@@ -5,2 +5,2 @@',
+      ` ${line}`,
+      '-old',
+      '+new',
+    ].join('\n');
+    const sections = [
+      // Over the 4 MiB backend per-file cap (and huge enough to risk the
+      // 16 MiB inbound WS frame cap if sent): must be skipped.
+      modified('src/over-cap.go', 'a'.repeat(5 * 1024 * 1024)),
+      // Under 4 MiB raw, but `\x01` expands 6x to `\u0001` in JSON (~12 MiB),
+      // exceeding the 8 MiB batch limit on its own: must be skipped.
+      modified('src/escaped-over-batch.go', '\x01'.repeat(2 * 1024 * 1024)),
+      // Three 1.8 MiB raw quote-heavy files: raw sum is 5.4 MiB (< 8 MiB),
+      // but JSON escaping (`\"`) doubles each to ~3.6 MiB so all three (~10.8 MiB)
+      // cannot fit in one 8 MiB batch and must split across two RPCs.
+      modified('src/escaped-1.go', '"'.repeat(1800 * 1024)),
+      modified('src/escaped-2.go', '"'.repeat(1800 * 1024)),
+      modified('src/escaped-3.go', '"'.repeat(1800 * 1024)),
+      // Normal small sibling still verifies cleanly.
+      modified('src/small.go', 'ok'),
+    ];
+    setReviewDiffMock('OpenTurnEditsDiff', async () => sections.join('\n'));
+    const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => ({
+      expandablePaths: (req as { files: { path: string }[] }).files.map((file) => file.path),
+    }));
+    const state = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(state);
+    await state.setScope('edits');
+
+    const expectedVerified = ['src/escaped-1.go', 'src/escaped-2.go', 'src/escaped-3.go', 'src/small.go'];
+    await vi.waitFor(() => {
+      for (const path of expectedVerified) {
+        expect(state.files.find((file) => file.path === path)?.suppressGaps).toBeUndefined();
+      }
+    });
+
+    const encoder = new TextEncoder();
+    const sentPaths = verify.mock.calls.flatMap(
+      (call) => (call[1] as { files: { path: string }[] }).files.map((file) => file.path),
+    );
+    expect(sentPaths.sort()).toEqual(expectedVerified);
+    expect(sentPaths).not.toContain('src/over-cap.go');
+    expect(sentPaths).not.toContain('src/escaped-over-batch.go');
+    expect(state.files.find((file) => file.path === 'src/over-cap.go')?.suppressGaps).toBe(true);
+    expect(state.files.find((file) => file.path === 'src/escaped-over-batch.go')?.suppressGaps).toBe(true);
+    expect(verify.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of verify.mock.calls) {
+      expect(encoder.encode(JSON.stringify(call)).byteLength).toBeLessThanOrEqual(8 * 1024 * 1024);
+    }
   });
 
   it('gates gap arrows on load-time verification', async () => {
