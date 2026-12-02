@@ -98,7 +98,7 @@ func (s *Session) Send(ctx context.Context, content string, opts provider.SendOp
 	// then a short beat before the submit CR. buildSendSteps owns the ordering and
 	// the per-gap durations; Send just writes and waits.
 	for _, step := range buildSendSteps(content, imagePaths) {
-		if err := s.writePTY(step.data); err != nil {
+		if err := s.writePTYCtx(ctx, step.data); err != nil {
 			return err
 		}
 		if err := s.settle(ctx, step.settle); err != nil {

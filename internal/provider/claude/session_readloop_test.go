@@ -1,9 +1,13 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -222,5 +226,87 @@ func TestReadLoopEmitsErrorStatusOnUnexpectedExit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReadLoopCleansUpMCPConfigFileOnUnexpectedExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh exit script")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	dir := t.TempDir()
+	mcpConfig, err := WriteMCPConfigFile(dir, map[string]any{
+		"ao-test": map[string]any{"url": "http://127.0.0.1:1/mcp/token"},
+	})
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile: %v", err)
+	}
+
+	proc, err := provider.Spawn(ctx, providertest.Lifetime(), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "exit 1"},
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	s := &Session{
+		proc:          proc,
+		threadID:      testThread,
+		onEvent:       func(provider.ProviderEvent) {},
+		cancel:        cancel,
+		readDone:      make(chan struct{}),
+		mcpConfigPath: mcpConfig,
+	}
+	go s.readLoop()
+
+	select {
+	case <-s.readDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for readLoop to finish after unexpected exit")
+	}
+	if _, err := os.Stat(mcpConfig); !os.IsNotExist(err) {
+		t.Fatalf("expected MCP config file %s to be removed on unexpected exit, stat err = %v", mcpConfig, err)
+	}
+}
+
+func TestWriteLineCtxKillsProcessOnPartialWriteAbort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX pipe buffer semantics")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Process that never reads stdin so a multi-megabyte write blocks after
+	// partial bytes and aborts on context deadline with ErrStdinWriteAborted.
+	proc, err := provider.Spawn(ctx, providertest.Lifetime(), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	s := &Session{
+		proc:     proc,
+		threadID: testThread,
+		onEvent:  func(provider.ProviderEvent) {},
+		cancel:   cancel,
+		readDone: make(chan struct{}),
+	}
+	go s.readLoop()
+	t.Cleanup(func() { _ = s.Close() })
+
+	writeCtx, writeCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer writeCancel()
+	bigLine := bytes.Repeat([]byte("a"), 4<<20)
+	err = s.writeLineCtx(writeCtx, bigLine)
+	if !errors.Is(err, provider.ErrStdinWriteAborted) {
+		t.Fatalf("writeLineCtx err = %v, want ErrStdinWriteAborted", err)
+	}
+	select {
+	case <-s.readDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wedged process was not killed after ErrStdinWriteAborted")
 	}
 }

@@ -151,8 +151,8 @@ func (a *App) identityState() *identityState {
 //     proceed, naming none (bindingAdmitsPeer, below).
 //   - a credential it admits → proceed, naming the session.
 func SessionForRequest(a *App, r *http.Request) (string, bool) {
-	credential := transport.SessionCredential(r)
-	if credential == "" {
+	credentials := transport.SessionCredentials(r)
+	if len(credentials) == 0 {
 		return "", true
 	}
 	state := a.identityState()
@@ -161,21 +161,30 @@ func SessionForRequest(a *App, r *http.Request) (string, bool) {
 		// would name a session this process cannot revoke.
 		return "", false
 	}
-	session, reason := state.sessions.Verify(credential)
-	if reason.Refused() {
-		return "", false
+	proof := deviceProofFrom(r)
+	bindingRejected := false
+	for _, credential := range credentials {
+		session, reason := state.sessions.Verify(credential)
+		if reason.Refused() {
+			continue
+		}
+		if refused := state.sessions.CheckDeviceProof(session, proof); refused.Refused() {
+			// On a forwarded header there is only one candidate so this
+			// refuses immediately. On cookie-only requests, keep trying later
+			// same-named cookies so a shadowed cookie for another device
+			// cannot block an admissible session cookie behind it.
+			continue
+		}
+		if !bindingAdmitsPeer(session, r.RemoteAddr) {
+			bindingRejected = true
+			continue
+		}
+		return session.ID, true
 	}
-	if refused := state.sessions.CheckDeviceProof(session, deviceProofFrom(r)); refused.Refused() {
-		// The device-key requirement lives HERE rather than on each route,
-		// so a session whose device enrolled a key presents it on every
-		// request that names that session — including the ticket route,
-		// which would otherwise be a way around it.
-		return "", false
-	}
-	if !bindingAdmitsPeer(session, r.RemoteAddr) {
+	if bindingRejected {
 		return "", true
 	}
-	return session.ID, true
+	return "", false
 }
 
 // deviceProofFrom reads a request's proof of possession.

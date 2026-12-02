@@ -29,7 +29,7 @@ func hasArgPair(args []string, flag, value string) bool {
 // is LIVE-confirmed against 2.1.170 in the CLI capture spike thinking_title.
 func TestBuildLaunchOptionsEnablesThinkingDisplay(t *testing.T) {
 	cfg := Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestBuildLaunchOptionsEnablesThinkingDisplay(t *testing.T) {
 // reported bug. Same global flag headless passes (provider/claude/session.go).
 func TestBuildLaunchOptionsPassesEffort(t *testing.T) {
 	cfg := Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe", ReasoningEffort: "high"}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestBuildLaunchOptionsPassesEffort(t *testing.T) {
 // an empty value.
 func TestBuildLaunchOptionsOmitsEffortWhenUnset(t *testing.T) {
 	cfg := Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestBuildLaunchOptionsPassesTheSystemPromptFile(t *testing.T) {
 	t.Cleanup(func() { claude.RemoveSystemPromptFile(path) })
 
 	cfg := Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe", SystemPrompt: prompt}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), path, "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), path, "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestBuildLaunchOptionsPassesTheSystemPromptFile(t *testing.T) {
 // own prompt rather than being handed an empty file path.
 func TestBuildLaunchOptionsOmitsTheSystemPromptFlagWithoutAnOverride(t *testing.T) {
 	cfg := Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestBuildLaunchOptionsPassesOneDisallowedToolsFlagPerName(t *testing.T) {
 		HookCmd:         "/tmp/ao-exe",
 		DisallowedTools: []string{"Workflow", "WebSearch"},
 	}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -150,16 +150,32 @@ func TestBuildLaunchOptionsPassesMCPServersAndAllowedTools(t *testing.T) {
 		Binary:       "claude",
 		WorkDir:      t.TempDir(),
 		HookCmd:      "/tmp/ao-exe",
-		MCPServers:   map[string]any{"ao-workflow-tools": map[string]any{"url": "http://127.0.0.1:9/mcp/x"}},
+		MCPServers:   map[string]any{"ao-workflow-tools": map[string]any{"url": "http://127.0.0.1:9/mcp/11111111-2222-3333-4444-555555555555"}},
 		AllowedTools: []string{"mcp__ao-workflow-tools__*", "-bad"},
 	}
-	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	mcpPath, err := claude.WriteMCPConfigFile(t.TempDir(), cfg.MCPServers)
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile: %v", err)
+	}
+	t.Cleanup(func() { claude.RemoveMCPConfigFile(mcpPath) })
+
+	opts, err := buildLaunchOptions(withTestRetention(cfg), "", "", mcpPath, "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
-	want := `{"mcpServers":{"ao-workflow-tools":{"type":"http","url":"http://127.0.0.1:9/mcp/x"}}}`
-	if !hasArgPair(opts.Args, "--mcp-config", want) {
-		t.Fatalf("launch args missing --mcp-config %s; got %v", want, opts.Args)
+	if !hasArgPair(opts.Args, "--mcp-config", mcpPath) {
+		t.Fatalf("launch args missing --mcp-config %s; got %v", mcpPath, opts.Args)
+	}
+	if strings.Contains(strings.Join(opts.Args, " "), "/mcp/11111111-2222-3333-4444-555555555555") {
+		t.Fatalf("launch args leaked MCP capability URL in argv: %v", opts.Args)
+	}
+	written, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", mcpPath, err)
+	}
+	want := `{"mcpServers":{"ao-workflow-tools":{"type":"http","url":"http://127.0.0.1:9/mcp/11111111-2222-3333-4444-555555555555"}}}`
+	if string(written) != want {
+		t.Fatalf("mcp config file = %s, want %s", written, want)
 	}
 	if !hasArgPair(opts.Args, "--allowedTools", "mcp__ao-workflow-tools__*") {
 		t.Fatalf("launch args missing the workflow tools allowlist entry; got %v", opts.Args)
@@ -171,7 +187,7 @@ func TestBuildLaunchOptionsPassesMCPServersAndAllowedTools(t *testing.T) {
 	}
 
 	bare := Config{Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"}
-	opts, err = buildLaunchOptions(withTestRetention(bare), "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+	opts, err = buildLaunchOptions(withTestRetention(bare), "", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -384,7 +400,7 @@ func TestLaunchSettingsCarryCleanupPeriodDays(t *testing.T) {
 	block := func(retention claude.Retention) string {
 		t.Helper()
 		opts, err := buildLaunchOptions(Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe", Retention: retention},
-			"", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
+			"", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok")
 		if err != nil {
 			t.Fatalf("buildLaunchOptions: %v", err)
 		}
@@ -413,7 +429,7 @@ func TestLaunchSettingsCarryCleanupPeriodDays(t *testing.T) {
 // A launch with no retention answer is refused.
 func TestBuildLaunchOptionsRefusesAnUnansweredRetention(t *testing.T) {
 	if _, err := buildLaunchOptions(Config{Reaper: procutiltest.Reaper(), Binary: "claude", WorkDir: t.TempDir(), HookCmd: "/tmp/ao-exe"},
-		"", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok"); err == nil {
+		"", "", "", "http://127.0.0.1:1", "http://127.0.0.1:2/hook", "tok"); err == nil {
 		t.Fatal("buildLaunchOptions accepted a Config with no Retention")
 	}
 }
@@ -490,7 +506,7 @@ func TestBuildLaunchOptionsEmitsAddDir(t *testing.T) {
 		Binary:         "claude",
 		WorkDir:        "/tmp/work",
 		AdditionalDirs: []string{"/var/attachments", "/var/other"},
-	}, "", "", "http://127.0.0.1:1/", "http://127.0.0.1:2/hook", "tok")
+	}, "", "", "", "http://127.0.0.1:1/", "http://127.0.0.1:2/hook", "tok")
 	if err != nil {
 		t.Fatalf("buildLaunchOptions: %v", err)
 	}
@@ -539,5 +555,15 @@ func TestHookSettingsCarryTheAccessDirs(t *testing.T) {
 	}
 	if rendered, _ := hookSettingsJSON(Config{}); strings.Contains(rendered, "permissions") {
 		t.Fatalf("permissions sent without AccessDirs: %s", rendered)
+	}
+	rendered, err = hookSettingsJSON(Config{ReadFiles: []string{"/Users/demo/Application Support/attachments/src/legacy.png"}})
+	if err != nil {
+		t.Fatalf("hookSettingsJSON(ReadFiles): %v", err)
+	}
+	if !strings.Contains(rendered, `"permissions":{"allow":["Read(//Users/demo/Application Support/attachments/src/legacy.png)"]}`) {
+		t.Fatalf("settings block missing exact Read allow rule: %s", rendered)
+	}
+	if rendered, _ := hookSettingsJSON(Config{ReadFiles: []string{"/a/b.png"}, DisallowedTools: []string{"Read"}}); strings.Contains(rendered, "permissions") {
+		t.Fatalf("Read allow rule emitted when Read is disallowed: %s", rendered)
 	}
 }

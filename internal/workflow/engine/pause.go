@@ -257,9 +257,6 @@ func (e *Engine) resumeItem(itemID string) error {
 	if !ok {
 		return fmt.Errorf("resume item %q: phase %q is not in the frozen workflow", itemID, item.phaseID)
 	}
-	if phase.IsCall() {
-		return e.resumeCallPhase(item)
-	}
 	phases, err := e.store.ListWorkItemPhases(itemID)
 	if err != nil {
 		return fmt.Errorf("resume item %q phases: %w", itemID, err)
@@ -267,6 +264,17 @@ func (e *Engine) resumeItem(itemID string) error {
 	current, found := phaseAttempt(phases, item.phaseID, item.attempt)
 	if !found {
 		return fmt.Errorf("resume item %q: attempt %s/%d has no row", itemID, item.phaseID, item.attempt)
+	}
+	if Reason(item.item.Reason) == ReasonInterrupted && terminalEnvelope(current.OutputEnvelope) {
+		return e.recoverDeferredTerminal(item, current)
+	}
+	if phase.IsCall() {
+		return e.resumeCallPhase(item)
+	}
+	if Reason(item.item.Reason) == ReasonInterrupted && current.Status == "running" {
+		if err := e.finishDeferredCrashSweep(item, phase, current, "parked", true); err != nil {
+			return fmt.Errorf("resume item %q: %w", itemID, err)
+		}
 	}
 	threadID, err := e.resumableThread(item, current.ThreadID, resumeAction)
 	if err != nil {

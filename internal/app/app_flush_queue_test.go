@@ -859,7 +859,7 @@ func TestDispatchFlushToProvider_RoutesByProviderType(t *testing.T) {
 
 func (a *App) dispatchFlushToProviderShouldErrorWith(t *testing.T, sess session, want string) {
 	t.Helper()
-	err := a.dispatchFlushToProvider(sess, "x", provider.SendOptions{})
+	err := a.dispatchFlushToProvider("thread-test", sess, "x", provider.SendOptions{})
 	if err == nil {
 		t.Fatalf("dispatchFlushToProvider with empty session: nil err, want %q", want)
 	}
@@ -1734,9 +1734,9 @@ func TestStopDropsTheBatchADispatchIsWaitingToSend(t *testing.T) {
 	}
 	app.triage.FlushQueuedItems(thread.ID)
 	waitUntil(t, 10*time.Second, func() bool { return app.threadLocks().Refs(thread.ID) == 2 })
-	if err := app.StopSession(thread.ID); err != nil {
+	if err := app.stopSessionLocked(thread.ID); err != nil {
 		unlock()
-		t.Fatalf("StopSession: %v", err)
+		t.Fatalf("stopSessionLocked: %v", err)
 	}
 	unlock()
 	app.flushDispatch.wg.Wait()
@@ -2257,19 +2257,22 @@ func TestDispatchFlush_PostPersistFailureRequeuesWithFreshRowMarker(t *testing.T
 	} else if found {
 		t.Error("stale flush row survived a dispatch that reached the persist")
 	}
-	fresh, found, err := app.store.GetThreadItem(thread.ID, "user:3:flush:1")
-	if err != nil || !found {
-		t.Fatalf("fresh quiet row user:3:flush:1: found=%v err=%v", found, err)
-	}
-	if fresh.Summary != "retry me" {
-		t.Fatalf("fresh row summary = %q, want the message", fresh.Summary)
-	}
 	requeued := app.triage.QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("requeued items: got %d, want 1", len(requeued))
 	}
-	if requeued[0].StaleUserItemID != "user:3:flush:1" {
-		t.Fatalf("requeued StaleUserItemID = %q, want the fresh row id user:3:flush:1", requeued[0].StaleUserItemID)
+	if requeued[0].StaleUserItemID == "" || requeued[0].StaleUserItemID == "user:0:flush:1" {
+		t.Fatalf("requeued StaleUserItemID = %q, want a fresh row id distinct from user:0:flush:1", requeued[0].StaleUserItemID)
+	}
+	fresh, found, err := app.store.GetThreadItem(thread.ID, requeued[0].StaleUserItemID)
+	if err != nil || !found {
+		t.Fatalf("fresh quiet row %s: found=%v err=%v", requeued[0].StaleUserItemID, found, err)
+	}
+	if fresh.TurnIndex != 3 {
+		t.Fatalf("fresh row turn = %d, want 3", fresh.TurnIndex)
+	}
+	if fresh.Summary != "retry me" {
+		t.Fatalf("fresh row summary = %q, want the message", fresh.Summary)
 	}
 }
 

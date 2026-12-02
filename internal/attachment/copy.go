@@ -31,7 +31,7 @@ func (s *Store) CopyToThread(sourceThreadID, targetThreadID, attachmentID string
 	// image), so re-deriving it here would be a second answer to a question
 	// the original write settled.
 	sourceName := filepath.Base(filepath.FromSlash(source.RelativePath))
-	relativePath := filepath.Join(sanitizeThreadID(targetThreadID), id+filepath.Ext(sourceName))
+	relativePath := filepath.Join(sanitizeThreadID(targetThreadID), id, id+filepath.Ext(sourceName))
 	if source.Kind == store.AttachmentKindFile {
 		relativePath = filepath.Join(sanitizeThreadID(targetThreadID), id, sourceName)
 	}
@@ -44,7 +44,7 @@ func (s *Store) CopyToThread(sourceThreadID, targetThreadID, attachmentID string
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackStagedWrite(source.Kind, tmpPath, absolutePath)
+			s.rollbackStagedWrite(id, tmpPath, absolutePath)
 		}
 	}()
 

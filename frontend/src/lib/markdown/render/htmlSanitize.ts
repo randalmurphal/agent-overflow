@@ -550,8 +550,8 @@ export const sanitizeEmbeddedHtmlToken = (
  */
 export type HtmlRegionSource = Tokens.HTML & { islands: string };
 
-/** `renderHtml` as the context holds it, when it is set. */
-export type RenderRegionHtml = true | ((token: Tokens.HTML | Tokens.Tag, reading?: DocumentReading | null) => string);
+/** `renderHtml` callback as the context holds it, when enabled. */
+export type RenderRegionHtml = (token: Tokens.HTML | Tokens.Tag, reading?: DocumentReading | null) => string;
 
 export interface ParsedHtmlRegion {
 	/** A `<div>` holding the region's rendered HTML. */
@@ -584,14 +584,14 @@ export const parseHtmlRegion = (
 		html += typeof part === 'string' ? part : `<div ${ISLAND_ATTR}="${id}:${count++}"></div>`;
 	}
 	const source: HtmlRegionSource = { type: 'html', block: true, pre: false, raw: html, text: html, islands: id };
-	const doc = new DOMParser().parseFromString(renderHtml === true ? html : renderHtml(source, reading), 'text/html');
+	const doc = new DOMParser().parseFromString(renderHtml(source, reading), 'text/html');
 	const root = doc.createElement('div');
 	// One node per call: a spread turns the child count into an argument count.
 	while (doc.body.firstChild) root.append(doc.body.firstChild);
 	const islands = new Map<Element, number>();
 	const seen = new Set<number>();
 	for (const element of root.querySelectorAll(`div[${ISLAND_ATTR}]`)) {
-		// Checked again: `renderHtml === true` keeps authored attributes.
+		// Checked again: a custom `renderHtml` callback might leave authored attributes intact.
 		const [owner, at] = element.getAttribute(ISLAND_ATTR)!.split(':');
 		const index = Number(at);
 		if (owner !== id || !Number.isInteger(index) || index < 0 || index >= count || seen.has(index)) continue;
@@ -620,8 +620,8 @@ const serialize = (node: Node): string =>
 
 /**
  * `linkPrefixes` are the renderer's: an anchor holding an island keeps an
- * href they admit, as the sanitizer wrote it (`renderHtml === true` keeps
- * authored ones, so this check stands alone there).
+ * href they admit, as the sanitizer wrote it (defense in depth if a custom
+ * `renderHtml` callback keeps authored hrefs).
  */
 export const htmlRegionNodes = ({ root, islands }: ParsedHtmlRegion, linkPrefixes: string[]): HtmlRegionNode[] => {
 	const spine = new Set<Node>();
@@ -652,8 +652,8 @@ export const htmlRegionNodes = ({ root, islands }: ParsedHtmlRegion, linkPrefixe
 			// The most any policy keeps: this element is already sanitized.
 			const rule = ANY_FORGE_HTML_POLICY.elements.get(tag);
 			const allowed = rule === 'remove' ? undefined : rule;
-			// Only `renderHtml === true` keeps an unlisted element; its
-			// children render in its place.
+			// Defense in depth if a custom `renderHtml` callback keeps an unlisted
+			// element; its children render in its place.
 			if (allowed === undefined) {
 				out.push(...nodesOf(element));
 				continue;

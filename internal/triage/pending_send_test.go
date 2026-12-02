@@ -613,3 +613,52 @@ func TestClearCancelledACPDirectSendsKeepsDeferredFlushes(t *testing.T) {
 		t.Fatalf("deferred flush send = ok:%v %+v, want user:1:flush:1", ok, got)
 	}
 }
+
+func TestPeekAndRemoveUndeliveredSendsPreservesUncommittedItems(t *testing.T) {
+	router, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	item1 := store.Item{
+		ID: "user-1", ThreadID: "t1", TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "first",
+	}
+	item2 := store.Item{
+		ID: "user-2", ThreadID: "t1", TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "second",
+	}
+	for _, it := range []store.Item{item1, item2} {
+		if err := st.InsertItem(it); err != nil {
+			t.Fatalf("InsertItem(%s): %v", it.ID, err)
+		}
+	}
+	router.RegisterPendingSendWithExpectation("t1", item1.ID, 1, PendingSendExpectation{ProviderItemID: "cmd-1"})
+	router.RegisterPendingSendWithExpectation("t1", item2.ID, 2, PendingSendExpectation{ProviderItemID: "cmd-2"})
+
+	for _, cmd := range []string{"cmd-1", "cmd-2"} {
+		meta, _ := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: cmd, State: provider.CommandCancelled})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind:     provider.EventCommandLifecycle,
+			ThreadID: "t1",
+			ItemID:   cmd,
+			Meta:     meta,
+		}); err != nil {
+			t.Fatalf("Handle(%s): %v", cmd, err)
+		}
+	}
+
+	peeked := router.PeekUndeliveredSends("t1")
+	if len(peeked) != 2 {
+		t.Fatalf("PeekUndeliveredSends len = %d, want 2", len(peeked))
+	}
+	// Peeking must leave both entries intact for boot-restore fallback.
+	if again := router.PeekUndeliveredSends("t1"); len(again) != 2 {
+		t.Fatalf("second PeekUndeliveredSends len = %d, want 2", len(again))
+	}
+
+	// Removing only the first committed item keeps the second visible.
+	router.RemoveUndeliveredSends("t1", peeked[:1])
+	remaining := router.DrainAllUndeliveredSends()
+	if len(remaining["t1"]) != 1 || remaining["t1"][0].QuietItem == nil || remaining["t1"][0].QuietItem.ID != item2.ID {
+		t.Fatalf("DrainAllUndeliveredSends = %+v, want only %s", remaining, item2.ID)
+	}
+}

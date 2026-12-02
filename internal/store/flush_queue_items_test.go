@@ -512,3 +512,167 @@ func TestListUnconfirmedUserRows(t *testing.T) {
 		t.Fatalf("the unconfirmed-row scan does not use the user-row index:\n%s", strings.Join(steps, "\n"))
 	}
 }
+
+// TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn verifies
+// that confirmedUnrun=true rows are recovered unconditionally even when a later
+// turn exists, while ordinary pendingFlush rows followed by a later turn remain
+// protected as history, and RetireUndeliveredUserRow retires confirmedUnrun rows.
+func TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	mustCreateThread(t, s, "confirmed-unrun-t")
+
+	// Turn 1: confirmedUnrun direct send (followed by Turn 2).
+	if err := s.InsertItem(Item{
+		ID: "user:1:unrun", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "unrun turn 1",
+		Meta: `{"confirmedUnrun":true}`, CreatedAt: now + 1, UpdatedAt: now + 1,
+	}); err != nil {
+		t.Fatalf("insert turn 1 unrun: %v", err)
+	}
+	// Turn 1: row carrying both pendingFlush and confirmedUnrun (followed by Turn 2).
+	if err := s.InsertItem(Item{
+		ID: "user:1:both", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 1,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "unrun turn 1 both",
+		Meta: `{"pendingFlush":true,"confirmedUnrun":true}`, CreatedAt: now + 2, UpdatedAt: now + 2,
+	}); err != nil {
+		t.Fatalf("insert turn 1 both: %v", err)
+	}
+	// Turn 1: ordinary pendingFlush row (also followed by Turn 2 -> must stay history).
+	if err := s.InsertItem(Item{
+		ID: "user:1:history", ThreadID: "confirmed-unrun-t", TurnIndex: 1, ItemIndex: 2,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "old pendingFlush",
+		Meta: `{"pendingFlush":true}`, CreatedAt: now + 3, UpdatedAt: now + 3,
+	}); err != nil {
+		t.Fatalf("insert turn 1 history: %v", err)
+	}
+	// Turn 2: later turn already exists.
+	if err := s.InsertTurn(Turn{
+		TurnID: "turn-2", ThreadID: "confirmed-unrun-t", TurnIndex: 2,
+		StartedAt: now + 4,
+	}); err != nil {
+		t.Fatalf("insert turn 2: %v", err)
+	}
+	if err := s.InsertItem(Item{
+		ID: "user:2:live", ThreadID: "confirmed-unrun-t", TurnIndex: 2, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "turn 2 message",
+		CreatedAt: now + 4, UpdatedAt: now + 4,
+	}); err != nil {
+		t.Fatalf("insert turn 2 user: %v", err)
+	}
+
+	rows, err := s.ListUnconfirmedUserRows()
+	if err != nil {
+		t.Fatalf("ListUnconfirmedUserRows: %v", err)
+	}
+	want := []UnconfirmedUserRow{
+		{ThreadID: "confirmed-unrun-t", ItemID: "user:1:unrun"},
+		{ThreadID: "confirmed-unrun-t", ItemID: "user:1:both"},
+	}
+	if len(rows) != len(want) || rows[0] != want[0] || rows[1] != want[1] {
+		t.Fatalf("ListUnconfirmedUserRows = %+v, want %+v", rows, want)
+	}
+	for _, id := range []string{"user:1:unrun", "user:1:both"} {
+		if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", id); err != nil {
+			t.Fatalf("RetireUndeliveredUserRow(%s): %v", id, err)
+		}
+	}
+	if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", "user:1:history"); err == nil {
+		t.Fatal("RetireUndeliveredUserRow(ordinary pendingFlush history) = nil, want history error")
+	}
+}
+
+func TestPromoteStaleUserRowToFlushQueueItemAndUpdatePayload(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	now := time.Now().UnixMilli()
+	mustCreateThread(t, s, "promote-t")
+
+	// Seed a confirmedUnrun Turn 1 row followed by Turn 2, plus an ordinary
+	// pendingFlush history row (which must refuse retirement and roll back the
+	// queue insert atomically).
+	if err := s.InsertItem(Item{
+		ID: "user:1:unrun", ThreadID: "promote-t", TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "promote me",
+		Meta: `{"confirmedUnrun":true}`, CreatedAt: now + 1, UpdatedAt: now + 1,
+	}); err != nil {
+		t.Fatalf("insert unrun: %v", err)
+	}
+	if err := s.InsertItem(Item{
+		ID: "user:1:history", ThreadID: "promote-t", TurnIndex: 1, ItemIndex: 1,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: "history",
+		Meta: `{"pendingFlush":true}`, CreatedAt: now + 2, UpdatedAt: now + 2,
+	}); err != nil {
+		t.Fatalf("insert history: %v", err)
+	}
+	if err := s.InsertTurn(Turn{
+		TurnID: "turn-2", ThreadID: "promote-t", TurnIndex: 2, StartedAt: now + 3,
+	}); err != nil {
+		t.Fatalf("insert turn 2: %v", err)
+	}
+
+	// Atomicity: refusing the history row must NOT insert a flush_queue_items row.
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-rollback", ThreadID: "promote-t", Message: "history", EnqueuedAt: now + 4,
+	}, "user:1:history"); err == nil {
+		t.Fatal("PromoteStaleUserRowToFlushQueueItem(history) = nil, want error")
+	}
+	rows, err := s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after rollback: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("flush_queue_items after rolled-back promote = %+v, want empty", rows)
+	}
+
+	// Atomicity (second step fails): force flush_queue_items INSERT to fail on
+	// an ELIGIBLE confirmedUnrun row and prove the transaction rolls back the
+	// user-row delete so user:1:unrun survives intact and the queue stays empty.
+	if _, err := s.db.Exec(`CREATE TRIGGER fail_promote_queue_insert BEFORE INSERT ON flush_queue_items BEGIN SELECT RAISE(ABORT, 'injected queue insert failure'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-insert-fail", ThreadID: "promote-t", Message: "promote me", EnqueuedAt: now + 4,
+	}, "user:1:unrun"); err == nil {
+		t.Fatal("PromoteStaleUserRowToFlushQueueItem with failing queue insert = nil, want error")
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER fail_promote_queue_insert`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	if gotItem, found, err := s.GetThreadItem("promote-t", "user:1:unrun"); err != nil || !found {
+		t.Fatalf("user:1:unrun after failed queue insert: found=%v err=%v, want intact", found, err)
+	} else if gotItem.Meta != `{"confirmedUnrun":true}` {
+		t.Fatalf("user:1:unrun meta = %q, want {\"confirmedUnrun\":true}", gotItem.Meta)
+	}
+	rows, err = s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after failed queue insert: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("flush_queue_items after failed queue insert = %+v, want empty", rows)
+	}
+
+	// Success: retires user:1:unrun and inserts q-promoted in one transaction.
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{
+		ID: "q-promoted", ThreadID: "promote-t", Message: "promote me",
+		Payload: json.RawMessage(`{"v":1}`), EnqueuedAt: now + 5,
+	}, "user:1:unrun"); err != nil {
+		t.Fatalf("PromoteStaleUserRowToFlushQueueItem: %v", err)
+	}
+	if _, found, err := s.GetThreadItem("promote-t", "user:1:unrun"); err != nil || found {
+		t.Fatalf("user:1:unrun after promote: found=%v err=%v, want deleted", found, err)
+	}
+
+	// In-place payload update replaces payload without deleting the row.
+	if err := s.UpdateFlushQueueItemPayload("promote-t", "q-promoted", json.RawMessage(`{"v":2}`)); err != nil {
+		t.Fatalf("UpdateFlushQueueItemPayload: %v", err)
+	}
+	rows, err = s.ListFlushQueueItems("promote-t")
+	if err != nil {
+		t.Fatalf("ListFlushQueueItems after update: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "q-promoted" || string(rows[0].Payload) != `{"v":2}` {
+		t.Fatalf("ListFlushQueueItems = %+v, want q-promoted with payload {\"v\":2}", rows)
+	}
+}

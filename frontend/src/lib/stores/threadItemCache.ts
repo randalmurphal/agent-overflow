@@ -115,7 +115,7 @@ export interface ThreadItemCache {
    * warm paint the gap did not endanger. A gap that names the threads it
    * lost frames for passes them, and only their snapshots lose stamps.
    */
-  dropUnattestedStamps(threads?: ReadonlySet<string>): void;
+  dropUnattestedStamps(filter?: ReadonlySet<string> | ((threadId: string) => boolean)): void;
   /** Test/diagnostic only — exposes current entry count without
    *  unfreezing the LRU contract. */
   readonly size: number;
@@ -201,12 +201,15 @@ export function createThreadItemCache(cap: number = THREAD_ITEM_CACHE_CAP): Thre
       cachedChars = 0;
     },
 
-    dropUnattestedStamps(threads) {
+    dropUnattestedStamps(filter) {
       // Safe to mutate in place: `set` stores a private clone of the
       // stamp, and `get` hands out the stored snapshot only for the
       // pane to read.
       for (const [threadId, entry] of byThread) {
-        if (threads && !threads.has(threadId)) continue;
+        if (filter) {
+          const matches = typeof filter === 'function' ? filter(threadId) : filter.has(threadId);
+          if (!matches) continue;
+        }
         if (entry.snapshot.historyStamp && !entry.snapshot.historyStamp.attested) {
           entry.snapshot.historyStamp = null;
         }

@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,5 +219,372 @@ func TestGracefulCancelEndsAChildThatIgnoresTerm(t *testing.T) {
 	requireGone(t, child)
 	if _, released := reaper.Calls(); !slices.Equal(released, []int{p.PID()}) {
 		t.Fatalf("released %v, want [%d]", released, p.PID())
+	}
+}
+
+// A descendant that escaped the leader's process group (setsid) and kept stdout
+// open cannot be killed by group signals. Once Close or Kill sees <-p.done,
+// force-closing stdoutFile must unblock ReadLine with io.EOF promptly so
+// Session.Close never hangs.
+func TestCloseAndKillUnblockReadLineWhenEscapedGrandchildHoldsStdout(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not installed")
+	}
+	for _, tc := range []struct {
+		name string
+		stop func(*Process) error
+	}{
+		{"Close", func(p *Process) error { return p.Close() }},
+		{"Kill", func(p *Process) error { return p.Kill() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+
+			script := `import subprocess, sys
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True, close_fds=False)
+print(g.pid, flush=True)
+sys.stdin.read()
+`
+			p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+				Binary: python,
+				Args:   []string{"-c", script},
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+
+			pidLine, err := p.ReadLine()
+			if err != nil {
+				_ = p.Kill()
+				t.Fatalf("read grandchild pid: %v", err)
+			}
+			grandchildPID, err := strconv.Atoi(string(pidLine))
+			if err != nil {
+				_ = p.Kill()
+				t.Fatalf("parse grandchild pid %q: %v", pidLine, err)
+			}
+			t.Cleanup(func() {
+				_ = syscall.Kill(grandchildPID, syscall.SIGKILL)
+			})
+
+			readErrCh := make(chan error, 1)
+			go func() {
+				_, readErr := p.ReadLine()
+				readErrCh <- readErr
+			}()
+
+			// Verify ReadLine is genuinely blocked while the leader and escaped
+			// grandchild hold stdout open.
+			select {
+			case err := <-readErrCh:
+				t.Fatalf("ReadLine returned before %s: %v", tc.name, err)
+			case <-time.After(60 * time.Millisecond):
+			}
+
+			stopDone := make(chan error, 1)
+			go func() {
+				stopDone <- tc.stop(p)
+			}()
+
+			select {
+			case err := <-stopDone:
+				if tc.name == "Close" && err != nil {
+					t.Fatalf("Close() error = %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s hung waiting on escaped grandchild", tc.name)
+			}
+
+			select {
+			case err := <-readErrCh:
+				if err != io.EOF {
+					t.Fatalf("ReadLine after %s = %v, want io.EOF", tc.name, err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("ReadLine stayed blocked after %s returned", tc.name)
+			}
+		})
+	}
+}
+
+// A fast process that writes several lines and exits before ReadLine is called
+// must still yield every buffered line before io.EOF: normal exit never closes
+// stdoutFile out from under unread pipe bytes.
+func TestFastExitPreservesBufferedStdoutLines(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "printf 'one\\ntwo\\nthree\\nfour\\nfive\\n'"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = p.Close() }()
+
+	// Wait for the process to exit completely BEFORE reading any line.
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast process did not exit")
+	}
+
+	want := []string{"one", "two", "three", "four", "five"}
+	var got []string
+	for {
+		line, err := p.ReadLine()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("ReadLine: %v", err)
+		}
+		got = append(got, string(line))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("lines after fast exit = %v, want %v", got, want)
+	}
+}
+
+// When a child writes two frames and exits cleanly (e.g. Claude emitting a
+// final session_writes_lost frame on stdin EOF), Close() must never close
+// stdoutFile out from under unread kernel-buffered bytes — neither when the
+// reader is paused after frame 1, nor when the reader has not called ReadLine yet.
+func TestClosePreservesBufferedFramesWhenReaderPausedOrUnstarted(t *testing.T) {
+	t.Run("paused after frame 1", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		// Write frame-1 immediately, then write frame-2 on stdin EOF and exit.
+		p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+			Binary: "sh",
+			Args:   []string{"-c", "printf 'frame-1\\n'; cat >/dev/null; printf 'frame-2\\n'"},
+		})
+		if err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+
+		first, err := p.ReadLine()
+		if err != nil || string(first) != "frame-1" {
+			_ = p.Kill()
+			t.Fatalf("first ReadLine = (%q, %v), want (frame-1, nil)", first, err)
+		}
+
+		// Close while the reader is paused after frame 1; the child writes
+		// frame-2 on stdin EOF and exits. Pause briefly before reading frame-2
+		// to prove Close did not discard it.
+		if err := p.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		time.Sleep(150 * time.Millisecond)
+
+		second, err := p.ReadLine()
+		if err != nil || string(second) != "frame-2" {
+			t.Fatalf("second ReadLine after Close = (%q, %v), want (frame-2, nil)", second, err)
+		}
+		if _, err := p.ReadLine(); err != io.EOF {
+			t.Fatalf("final ReadLine = %v, want io.EOF", err)
+		}
+	})
+
+	t.Run("reader unstarted before Close", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+			Binary: "sh",
+			Args:   []string{"-c", "cat >/dev/null; printf 'frame-1\\nframe-2\\n'"},
+		})
+		if err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+
+		// Close before ReadLine has ever been called (readStarted == false).
+		if err := p.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		var got []string
+		for {
+			line, err := p.ReadLine()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("ReadLine: %v", err)
+			}
+			got = append(got, string(line))
+		}
+		want := []string{"frame-1", "frame-2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("lines read after unstarted Close = %v, want %v", got, want)
+		}
+	})
+}
+
+// Even when an escaped setsid grandchild still holds stdout open after the
+// leader exits, Close() called before ReadLine() must NOT discard unread frames
+// already buffered by the leader: ReadLine delivers the buffered leader frame
+// and then promptly returns io.EOF while the grandchild is still alive.
+func TestClosePreservesLeaderFrameWithEscapedGrandchild(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// Spawn a detached setsid grandchild holding stdout open, write the
+	// grandchild pid and a leader frame to stdout, then exit immediately.
+	script := `
+import os, subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(60)"],
+    stdin=subprocess.DEVNULL,
+    stdout=sys.stdout,
+    stderr=subprocess.DEVNULL,
+    start_new_session=True,
+    close_fds=False,
+)
+sys.stdout.write(f"{child.pid}\nleader-frame\n")
+sys.stdout.flush()
+`
+	p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+		Binary: python,
+		Args:   []string{"-c", script},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+
+	// Wait for the leader to exit completely, then call Close() BEFORE ReadLine().
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		_ = p.Kill()
+		t.Fatal("leader did not exit")
+	}
+
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	pidLine, err := p.ReadLine()
+	if err != nil {
+		t.Fatalf("ReadLine(pid) after Close = %v, want grandchild pid line", err)
+	}
+	grandchildPID, err := strconv.Atoi(string(pidLine))
+	if err != nil {
+		t.Fatalf("parse grandchild pid %q: %v", pidLine, err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(grandchildPID, syscall.SIGKILL)
+	})
+
+	// Confirm the escaped grandchild is still alive holding stdout open.
+	if err := syscall.Kill(grandchildPID, 0); err != nil {
+		t.Fatalf("expected escaped grandchild %d to still be alive: %v", grandchildPID, err)
+	}
+
+	frameLine, err := p.ReadLine()
+	if err != nil || string(frameLine) != "leader-frame" {
+		t.Fatalf("ReadLine(frame) after Close = (%q, %v), want (leader-frame, nil)", frameLine, err)
+	}
+
+	// Next ReadLine must return io.EOF promptly even though grandchild holds stdout open.
+	eofCh := make(chan error, 1)
+	go func() {
+		_, readErr := p.ReadLine()
+		eofCh <- readErr
+	}()
+	select {
+	case err := <-eofCh:
+		if err != io.EOF {
+			t.Fatalf("final ReadLine = %v, want io.EOF", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ReadLine hung on escaped grandchild after draining leader frame")
+	}
+}
+
+// When a leader spawns an escaped setsid grandchild holding stdout open, writes
+// its final frame, and exits naturally WITHOUT Close() or Kill() ever being
+// called, the Wait goroutine arms escaped-writer draining so ReadLine delivers
+// the leader's last frame and then promptly returns io.EOF while the grandchild
+// is still alive.
+func TestNaturalLeaderExitDeliversLastFrameAndEOFWithEscapedGrandchild(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	script := `
+import subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(60)"],
+    stdin=subprocess.DEVNULL,
+    stdout=sys.stdout,
+    stderr=subprocess.DEVNULL,
+    start_new_session=True,
+    close_fds=False,
+)
+sys.stdout.write(f"{child.pid}\nleader-last-frame\n")
+sys.stdout.flush()
+`
+	p, err := Spawn(ctx, Watched(procutiltest.Reaper()), SpawnConfig{
+		Binary: python,
+		Args:   []string{"-c", script},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+
+	// Wait for the leader to exit naturally — deliberately do NOT call Close or Kill.
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		_ = p.Kill()
+		t.Fatal("leader did not exit")
+	}
+
+	pidLine, err := p.ReadLine()
+	if err != nil {
+		t.Fatalf("ReadLine(pid) = %v, want grandchild pid", err)
+	}
+	grandchildPID, err := strconv.Atoi(string(pidLine))
+	if err != nil {
+		t.Fatalf("parse grandchild pid %q: %v", pidLine, err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(grandchildPID, syscall.SIGKILL)
+	})
+	if err := syscall.Kill(grandchildPID, 0); err != nil {
+		t.Fatalf("expected escaped grandchild %d to still be alive: %v", grandchildPID, err)
+	}
+
+	frameLine, err := p.ReadLine()
+	if err != nil || string(frameLine) != "leader-last-frame" {
+		t.Fatalf("ReadLine(frame) = (%q, %v), want (leader-last-frame, nil)", frameLine, err)
+	}
+
+	eofCh := make(chan error, 1)
+	go func() {
+		_, readErr := p.ReadLine()
+		eofCh <- readErr
+	}()
+	select {
+	case err := <-eofCh:
+		if err != io.EOF {
+			t.Fatalf("final ReadLine after natural exit = %v, want io.EOF", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ReadLine hung on escaped grandchild after natural leader exit")
 	}
 }

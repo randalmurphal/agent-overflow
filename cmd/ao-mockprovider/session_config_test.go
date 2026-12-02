@@ -14,7 +14,16 @@ func TestClaudeSessionConfigReportsSortedMCPServerNames(t *testing.T) {
 		"--mcp-config", `{"mcpServers":{"zeta":{"url":"http://127.0.0.1/secret"},"alpha":{"command":"tool"}}}`,
 	})
 	if want := []string{"alpha", "zeta"}; !reflect.DeepEqual(config.MCPServers, want) {
-		t.Fatalf("MCP servers = %v, want %v", config.MCPServers, want)
+		t.Fatalf("MCP servers (inline) = %v, want %v", config.MCPServers, want)
+	}
+
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"zeta":{"url":"http://127.0.0.1/secret"},"alpha":{"command":"tool"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fromFile := claudeSessionConfig([]string{"--mcp-config", path})
+	if want := []string{"alpha", "zeta"}; !reflect.DeepEqual(fromFile.MCPServers, want) {
+		t.Fatalf("MCP servers (file) = %v, want %v", fromFile.MCPServers, want)
 	}
 }
 

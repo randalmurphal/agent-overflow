@@ -61,6 +61,10 @@ type threadState struct {
 	// interruptQueue holds persistence work deferred behind an active
 	// stream (invariant 11), drained once the thread stops streaming.
 	interruptQueue []queuedPersistence
+	// drainingInterruptCount tracks in-flight drainQueueLocked batches
+	// whose rows have been popped from interruptQueue and are being
+	// persisted under drainLock, so boundary callers wait for them to land.
+	drainingInterruptCount int
 
 	// streamingItemCount is the thread-wide count of streaming rows that
 	// have not finished settling; it gates the interrupt-queue DRAIN.

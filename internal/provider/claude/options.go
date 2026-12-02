@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -616,18 +617,133 @@ type cliInlineSettings struct {
 
 // InlinePermissions is the permissions block of an inline `--settings`
 // payload. The flagSettings layer's additionalDirectories join the user's
-// own as working directories of the session.
+// own as working directories of the session, and allow carries exact-file
+// `Read(//...)` rules for legacy flat inherited attachments.
 type InlinePermissions struct {
-	AdditionalDirectories []string `json:"additionalDirectories"`
+	Allow                 []string `json:"allow,omitempty"`
+	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 }
 
-// AccessPermissions is the permissions block that grants dirs, nil for
-// none.
-func AccessPermissions(dirs []string) *InlinePermissions {
-	if len(dirs) == 0 {
+// AccessPermissions is the permissions block that grants dirs and exact-file
+// Read rules, nil for none. Read rules are omitted when `Read` appears in
+// disallowedTools so an explicit Read restriction is never contradicted.
+func AccessPermissions(dirs, readFiles, disallowedTools []string) *InlinePermissions {
+	var allow []string
+	if len(readFiles) > 0 && !slices.Contains(disallowedTools, "Read") {
+		seen := make(map[string]struct{}, len(readFiles))
+		for _, path := range readFiles {
+			rule, ok := exactReadRule(path)
+			if !ok {
+				continue
+			}
+			if _, dup := seen[rule]; dup {
+				continue
+			}
+			seen[rule] = struct{}{}
+			allow = append(allow, rule)
+		}
+	}
+	if len(dirs) == 0 && len(allow) == 0 {
 		return nil
 	}
-	return &InlinePermissions{AdditionalDirectories: slices.Clone(dirs)}
+	p := &InlinePermissions{}
+	if len(allow) > 0 {
+		p.Allow = allow
+	}
+	if len(dirs) > 0 {
+		p.AdditionalDirectories = slices.Clone(dirs)
+	}
+	return p
+}
+
+// exactReadRule formats an absolute filesystem path as a Claude Code
+// `permissions.allow` rule (`Read(//<escaped-path>)`) matching that file
+// without glob expansion.
+//
+// Claude Code decodes permission rules in two stages:
+//  1. permissionRuleValueFromString strips outer parens and unescapes `\(`,
+//     `\)`, and `\\` (permissionRuleParser.ts).
+//  2. filesystem.ts feeds the resulting `//`-anchored pattern into gitignore
+//     (`ignore().add()`), where `\`, `*`, `?`, `[`, `]`, and trailing spaces
+//     are special, and Windows drive paths use POSIX `//c/...` form.
+//
+// Encoding therefore escapes gitignore metacharacters first, then applies
+// Claude's rule-content escaping (`\` -> `\\`, `(` -> `\(`, `)` -> `\)`).
+func exactReadRule(path string) (string, bool) {
+	if path == "" || strings.ContainsAny(path, "\r\n\x00") {
+		return "", false
+	}
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) {
+		return "", false
+	}
+	slashed := filepath.ToSlash(clean)
+	// Convert Windows drive paths (`C:/Users/...`) into Claude Code's
+	// POSIX-style drive anchor (`//c/Users/...`) expected by patternWithRoot.
+	if len(slashed) >= 3 && isASCIIAlpha(slashed[0]) && slashed[1] == ':' && slashed[2] == '/' {
+		slashed = "/" + strings.ToLower(slashed[:1]) + slashed[2:]
+	}
+	trimmed := strings.TrimPrefix(slashed, "/")
+	if trimmed == "" {
+		return "", false
+	}
+	gitignorePattern := "//" + escapeGitignoreLiteral(trimmed)
+	return "Read(" + escapeClaudeRuleContent(gitignorePattern) + ")", true
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// escapeGitignoreLiteral encodes path characters so Claude Code's `ignore@7.0.5`
+// matcher (filesystem.ts `ignore().add()`) matches this literal path without
+// glob expansion:
+//   - `?` -> `\x3f`: `ignore@7.0.5`'s `/(?!\\)\?/g` replacer uses a negative
+//     lookahead instead of a lookbehind, so both `\?` and `[?]` fail to match
+//     a literal `?`. `\x3f` survives Step 4+13 as regex `\x3f`, matching only
+//     literal `?` (ASCII 0x3f) and rejecting any other character.
+//   - `*` -> `\x2a`: avoids both intermediate glob expansion and `ignore@7.0.5`'s
+//     unconditional trailing-wildcard replacer (`REGEX_REPLACE_TRAILING_WILDCARD`)
+//     as well as filesystem.ts's trailing `/**` strip.
+//   - `\`, `[`, `]` -> `\\`, `\[`, `\]`: prevents escape/range interpretation
+//     (e.g., `[1]` matching neighbor `1`).
+//   - trailing space -> `\ `: prevents gitignore's trailing-space strip.
+//
+// Note: Claude Code invokes `ignore()` with its default case-insensitive
+// matching (`ignorecase: true`, i.e., `(?i)`). For AO's legacy flat attachment
+// paths (`<root>/<ancestor>/<uuid>.<ext>`), every filename is a generated
+// lowercase UUID, so case-only sibling collisions cannot occur in that folder.
+func escapeGitignoreLiteral(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '?':
+			b.WriteString(`\x3f`)
+		case '*':
+			b.WriteString(`\x2a`)
+		case '\\', '[', ']':
+			b.WriteByte('\\')
+			b.WriteByte(s[i])
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	out := b.String()
+	// Gitignore strips unescaped trailing spaces.
+	if strings.HasSuffix(out, " ") {
+		out = out[:len(out)-1] + `\ `
+	}
+	return out
+}
+
+// escapeClaudeRuleContent mirrors Claude Code's escapeRuleContent
+// (permissionRuleParser.ts): backslashes first, then parentheses.
+func escapeClaudeRuleContent(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `(`, `\(`)
+	s = strings.ReplaceAll(s, `)`, `\)`)
+	return s
 }
 
 // inlineSettingsForCLI builds the JSON payload for the `--settings` CLI
@@ -642,7 +758,7 @@ func inlineSettingsForCLI(cfg Config) (string, bool) {
 		OutputStyle:         strings.TrimSpace(cfg.OutputStyle),
 		Env:                 inlineSettingsEnvForCLI(cfg),
 		Hooks:               inlineSettingsHooksForCLI(cfg),
-		Permissions:         AccessPermissions(cfg.AccessDirs),
+		Permissions:         AccessPermissions(cfg.AccessDirs, cfg.ReadFiles, cfg.DisallowedTools),
 	}
 	if cfg.NativeMemoryOff {
 		off := false

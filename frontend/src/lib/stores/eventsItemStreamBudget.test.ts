@@ -73,7 +73,7 @@ it('continues the untouched queue tail after a failed batch', async () => {
     const item = makeItem({ id, summary: 'x'.repeat(140_000) });
     applyItemStreamEvent({ action: 'upsert', threadId: item.threadId, item });
   }
-  expect(() => flushItemEventQueue()).toThrow('failed row commit');
+  expect(() => flushItemEventQueue()).not.toThrow();
   await vi.advanceTimersByTimeAsync(60);
   expect(pane.items.map(item => item.id)).toEqual(['second']);
 });

@@ -205,11 +205,11 @@ func TestTurnStopRecordLifecycle(t *testing.T) {
 		t.Fatal("a stop with no open turn was kept")
 	}
 	app.recordTurnStop("thread", stoppedTurn{index: 3}, stop)
-	want := threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: `"Lead" (lead-id, on Studio)`}
+	want := threadtools.Cause{Code: threadtools.CauseThreadCancel, Arg: `"Lead" (lead-id, on "Studio")`}
 	if got := app.turnStopCause("thread", 3); got != want {
 		t.Fatalf("cause = %+v, want %+v", got, want)
 	}
-	if words := want.Answer(""); words != `"Lead" (lead-id, on Studio) stopped its turn with thread_cancel before it answered.` {
+	if words := want.Answer(""); words != `"Lead" (lead-id, on "Studio") stopped its turn with thread_cancel before it answered.` {
 		t.Fatalf("the cause reads %q", words)
 	}
 	if got := app.turnStopCause("thread", 4); got != turnStoppedUnknown {

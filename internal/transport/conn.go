@@ -17,16 +17,23 @@ import (
 	"agent-overflow/internal/logging"
 )
 
-// DefaultReadLimit caps a single inbound message size. A long thread's
+// DefaultReadLimit caps a single server-to-client message size. A long thread's
 // ListThreadSliceAround response is the worst-case shape — items.meta
 // + payload metadata across a whole window can run into tens of
 // MiB. 75 MiB is the headroom budget: large enough that real threads
 // load without surprise, small enough to prevent a peer from exhausting
 // host memory with a single oversized frame. The frontend
-// MAX_FRAME_BYTES tracks this value 1:1 so the symmetric cap holds —
-// see frontend/src/lib/transport/wsClient.ts. Anything larger than
-// this still belongs on a separate paged endpoint, not over WS.
+// MAX_FRAME_BYTES and Go RPC clients track this value 1:1. Anything larger
+// than this still belongs on a separate paged endpoint, not over WS.
 const DefaultReadLimit = 75 * 1024 * 1024
+
+// DefaultInboundReadLimit caps a single client-to-server WS message size on
+// the server socket. Legitimate client RPC payloads (such as VerifyEditDiffs
+// batches up to 8 MiB raw or HighlightPatch up to 4 MiB raw, plus JSON
+// escaping overhead) stay well within 16 MiB; attachments travel over HTTP
+// upload routes rather than WS. Decoupling this from DefaultReadLimit prevents
+// an authenticated client from forcing 75 MiB inbound allocations per frame.
+const DefaultInboundReadLimit = 16 * 1024 * 1024
 
 // DefaultMaxConcurrentRPCs caps how many RPC dispatches a single WS
 // connection can have in flight at once. The bound prevents unbounded
@@ -74,6 +81,11 @@ const (
 	// connection cannot outlive several rotations of the credential that
 	// opened it. Config.MaxRemoteConnLifetime overrides.
 	defaultRemoteConnLifetime = 12 * time.Hour
+	// defaultReplayBurst and defaultReplayRefill bound non-empty replay
+	// requests per connection. A normal reconnect sends one replay frame;
+	// this stops tight cursor=0 replay storms without affecting recovery.
+	defaultReplayBurst  = 8
+	defaultReplayRefill = time.Second
 )
 
 // Why a connection was torn down from this side. Recorded so the
@@ -268,6 +280,11 @@ type connHandler struct {
 	// Second guard for the same race: a reader that re-entered Read
 	// moments ago may not have had time to surface a pong yet.
 	lastReadAt atomic.Int64
+	// Per-connection replay token bucket, touched only on readLoop.
+	replayBurst  int
+	replayRefill time.Duration
+	replayTokens float64
+	replayLastAt time.Time
 }
 
 // runConnHandler runs the per-connection lifecycle until the client
@@ -279,7 +296,7 @@ type connHandler struct {
 // the scope gate judges step-up on.
 func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus *EventBus, settings connSettings, profile connProfile) {
 	if settings.readLimit <= 0 {
-		settings.readLimit = DefaultReadLimit
+		settings.readLimit = DefaultInboundReadLimit
 	}
 	if settings.maxConcurrentRPCs <= 0 {
 		settings.maxConcurrentRPCs = DefaultMaxConcurrentRPCs
@@ -331,6 +348,10 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 		eventScopes:       eventScopes,
 		leaseWake:         make(chan struct{}, 1),
 		lifetime:          ctx,
+		replayBurst:       defaultReplayBurst,
+		replayRefill:      defaultReplayRefill,
+		replayTokens:      defaultReplayBurst,
+		replayLastAt:      time.Now(),
 	}
 	h.lastReadAt.Store(time.Now().UnixNano())
 
@@ -971,6 +992,22 @@ func (h *connHandler) callerProof(frame ClientFrame) CallerProof {
 //
 // The map size is capped so an oversized replay request can't force
 // the bus to allocate proportionally large response slices.
+func (h *connHandler) allowReplay(now time.Time) bool {
+	if h.replayBurst <= 0 || h.replayRefill <= 0 {
+		return true
+	}
+	if !h.replayLastAt.IsZero() && now.After(h.replayLastAt) {
+		added := float64(now.Sub(h.replayLastAt)) / float64(h.replayRefill)
+		h.replayTokens = min(float64(h.replayBurst), h.replayTokens+added)
+	}
+	h.replayLastAt = now
+	if h.replayTokens < 1 {
+		return false
+	}
+	h.replayTokens -= 1
+	return true
+}
+
 func (h *connHandler) handleReplay(ctx context.Context, frame ClientFrame) {
 	if len(frame.LastSeqByChannel) > MaxReplayChannels {
 		h.writeError(ctx, "", &FrameError{
@@ -979,7 +1016,27 @@ func (h *connHandler) handleReplay(ctx context.Context, frame ClientFrame) {
 		})
 		return
 	}
-	missed := h.bus.Replay(frame.LastSeqByChannel)
+	// Pre-filter requested channels against visibility and subscription
+	// BEFORE calling EventBus.Replay so unscoped or unsubscribed channels
+	// are never copied under the bus read lock.
+	var eligible map[string]uint64
+	for ch, seq := range frame.LastSeqByChannel {
+		if !h.eventVisible(ch) || !h.sub.accepts(ch) {
+			continue
+		}
+		if eligible == nil {
+			eligible = make(map[string]uint64, len(frame.LastSeqByChannel))
+		}
+		eligible[ch] = seq
+	}
+	if len(eligible) > 0 && !h.allowReplay(time.Now()) {
+		h.writeError(ctx, frame.ID, &FrameError{
+			Code:    ErrCodeClientOverloaded,
+			Message: "replay rate limit exceeded",
+		})
+		return
+	}
+	missed := h.bus.Replay(eligible)
 	// One reusable chunk: writeBatchFrame serialises into fresh bytes
 	// before returning, so nothing retains the Event slice afterwards.
 	chunk := make([]Event, 0, min(len(missed), DefaultCoalesceMaxEvents))

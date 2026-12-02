@@ -776,9 +776,9 @@ func stoppedWithAQueuedRemoteCompletion(t *testing.T, a *App, thread store.Threa
 		unlock()
 		t.Fatalf("queueAgentNotice: %v", err)
 	}
-	if err := a.StopSession(thread.ID); err != nil {
+	if err := a.stopSessionLocked(thread.ID); err != nil {
 		unlock()
-		t.Fatalf("StopSession: %v", err)
+		t.Fatalf("stopSessionLocked: %v", err)
 	}
 	unlock()
 	a.flushDispatch.wg.Wait()

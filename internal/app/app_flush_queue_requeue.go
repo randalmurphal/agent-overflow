@@ -74,6 +74,7 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 	}
 	requeued := make([]triage.UnconfirmedFlushItem, 0, len(items))
 	var persistFailed, retireFailed []error
+	var untransferred []triage.UnconfirmedFlushItem
 	var whole []triage.UnconfirmedFlushItem
 	for _, item := range items {
 		parts, withdrawnRow, unsplit := requeueParts(threadID, item, rows, read)
@@ -94,6 +95,18 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 				} else {
 					rowless = false
 				}
+			} else if rowless && queued.StaleUserItemID != "" && item.QueueItemID == "" && item.QuietItem != nil {
+				// A cancelled direct send has no durable flush-queue row and no
+				// pendingFlush flag on its timeline user row. Mark its timeline
+				// row confirmedUnrun=true before transferring ownership to the
+				// in-memory flush queue; if marking also fails, skip
+				// RegisterQueueItem so the item stays owned solely by
+				// undeliveredSends (never two owners) for retry or shutdown.
+				if err := a.markUserRowConfirmedUnrun(threadID, queued.StaleUserItemID); err != nil {
+					persistFailed = append(persistFailed, err)
+					untransferred = append(untransferred, item)
+					continue
+				}
 			}
 			queued.NoRow = rowless
 			a.triage.RegisterQueueItem(threadID, queued)
@@ -101,6 +114,7 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 		}
 	}
 	outcome.persist, outcome.retire = errors.Join(persistFailed...), errors.Join(retireFailed...)
+	outcome.untransferred = untransferred
 	if len(whole) > 0 {
 		restore, err := a.writeFlushDraft(threadID, whole, nil, reason)
 		if err != nil {
@@ -251,13 +265,15 @@ func (a *App) persistRequeuedFlushItem(threadID string, queued triage.QueuedFlus
 type requeueOutcome struct {
 	persist, retire error
 	composer        []flushRestore
+	untransferred   []triage.UnconfirmedFlushItem
 }
 
 func (f requeueOutcome) join(other requeueOutcome) requeueOutcome {
 	return requeueOutcome{
-		persist:  errors.Join(f.persist, other.persist),
-		retire:   errors.Join(f.retire, other.retire),
-		composer: append(slices.Clone(f.composer), other.composer...),
+		persist:       errors.Join(f.persist, other.persist),
+		retire:        errors.Join(f.retire, other.retire),
+		composer:      append(slices.Clone(f.composer), other.composer...),
+		untransferred: append(slices.Clone(f.untransferred), other.untransferred...),
 	}
 }
 

@@ -85,7 +85,7 @@ func (s *Session) interruptSubagentIfCurrent(
 		}
 		stoppedAny = true
 		if s.finishChildInterrupt(target) {
-			s.drainPendingApprovalsForScope(target.threadID, "cancel", true)
+			s.drainPendingApprovalsForScopeCtx(ctx, target.threadID, "cancel", true)
 			if event := s.childStatusEvent(target.threadID, launchID, "interrupted"); event != nil {
 				s.observeAndEmitChildLifecycle(target.threadID, []provider.ProviderEvent{*event})
 			}

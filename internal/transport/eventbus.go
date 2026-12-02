@@ -133,6 +133,9 @@ type EventBus struct {
 	// stopSweep ends the sweeper; sweepDone closes when it has returned.
 	stopSweep chan struct{}
 	sweepDone chan struct{}
+	// onReplay, if non-nil (tests only), observes the channel map handed to
+	// Replay before taking b.mu.RLock.
+	onReplay func(map[string]uint64)
 }
 
 // ring is a bounded circular buffer keyed by per-channel seq.
@@ -896,6 +899,9 @@ func (b *EventBus) DropRetained() {
 }
 
 func (b *EventBus) Replay(lastSeqByChannel map[string]uint64) []Event {
+	if b.onReplay != nil {
+		b.onReplay(lastSeqByChannel)
+	}
 	if len(lastSeqByChannel) == 0 {
 		return nil
 	}

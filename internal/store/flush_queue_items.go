@@ -44,6 +44,53 @@ func (s *Store) EnsureFlushQueueItem(item FlushQueueItem) error {
 	return writeFlushQueueItem(s.db, item, ` ON CONFLICT(id) DO NOTHING`)
 }
 
+// PromoteStaleUserRowToFlushQueueItem atomically retires staleUserItemID (its
+// timeline user row and any diff-review claims) and inserts item into
+// flush_queue_items in one SQLite transaction. Used before a deferred
+// (!eagerPersist) redispatch of a rowless retry so no crash window leaves
+// either zero durable copies or two durable copies.
+func (s *Store) PromoteStaleUserRowToFlushQueueItem(item FlushQueueItem, staleUserItemID string) ([]DiffReviewReturnedComments, error) {
+	if strings.TrimSpace(item.ID) == "" {
+		return nil, fmt.Errorf("store: promote stale user row: flush queue item id is required")
+	}
+	if strings.TrimSpace(item.ThreadID) == "" || strings.TrimSpace(staleUserItemID) == "" {
+		return nil, fmt.Errorf("store: promote stale user row: thread and stale user item id are required")
+	}
+	var returned []DiffReviewReturnedComments
+	err := s.writeItems(item.ThreadID, nil, "promote stale user row "+item.ThreadID+"/"+staleUserItemID+" to "+item.ID, func(tx *sql.Tx, w *cardWrite) error {
+		var err error
+		returned, err = retireUndeliveredUserRowTx(tx, w, item.ThreadID, staleUserItemID)
+		if err != nil {
+			return err
+		}
+		return writeFlushQueueItem(tx, item, ` ON CONFLICT(id) DO NOTHING`)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return returned, nil
+}
+
+// UpdateFlushQueueItemPayload replaces the opaque payload column of an
+// existing flush_queue_items row in place so refreshing returned review
+// comments never deletes the row first.
+func (s *Store) UpdateFlushQueueItemPayload(threadID, id string, payload json.RawMessage) error {
+	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(id) == "" {
+		return fmt.Errorf("store: update flush queue item payload: thread and id are required")
+	}
+	var raw any
+	if len(payload) > 0 {
+		raw = []byte(payload)
+	}
+	if _, err := s.db.Exec(
+		`UPDATE flush_queue_items SET payload = ? WHERE thread_id = ? AND id = ?`,
+		raw, threadID, id,
+	); err != nil {
+		return fmt.Errorf("store: update flush queue item payload %s/%s: %w", threadID, id, err)
+	}
+	return nil
+}
+
 func insertFlushQueueItem(db interface {
 	Exec(string, ...any) (sql.Result, error)
 }, item FlushQueueItem) error {
@@ -398,21 +445,38 @@ const unconfirmedUserRowResidueSQL = `u.created_at >= (SELECT t.created_at FROM 
     AND NOT EXISTS (SELECT 1 FROM items later
                      WHERE later.thread_id = u.thread_id AND later.turn_index > u.turn_index AND later.parent_id = '')`
 
+// pendingFlushMetaSQL is true when u.meta carries pendingFlush=true.
+const pendingFlushMetaSQL = `instr(u.meta, '"pendingFlush"') > 0 AND json_valid(u.meta)
+    AND json_extract(u.meta, '$.pendingFlush') = 1`
+
+// confirmedUnrunMetaSQL is true when u.meta carries confirmedUnrun=true: the
+// provider explicitly reported the send cancelled/discarded without running,
+// so boot recovery restores it unconditionally even if a later turn exists.
+const confirmedUnrunMetaSQL = `instr(u.meta, '"confirmedUnrun"') > 0 AND json_valid(u.meta)
+    AND json_extract(u.meta, '$.confirmedUnrun') = 1`
+
 // markedUserRowSQL is true when u is a main-timeline user row still marked
 // pendingFlush. It starts with idx_items_user_text's predicate.
 const markedUserRowSQL = `u.kind = 'user_text' AND u.parent_id = ''
-    AND instr(u.meta, '"pendingFlush"') > 0 AND json_valid(u.meta)
-    AND json_extract(u.meta, '$.pendingFlush') = 1`
+    AND ` + pendingFlushMetaSQL
 
+// listUnconfirmedUserRowsSQL starts with idx_items_user_text's predicate so
+// the scan stays on the partial user-row index. Ordinary pendingFlush rows are
+// filtered by unconfirmedUserRowResidueSQL; confirmedUnrun rows are recovered
+// unconditionally.
 const listUnconfirmedUserRowsSQL = `SELECT u.thread_id, u.id FROM items u
-  WHERE ` + markedUserRowSQL + `
-    AND ` + unconfirmedUserRowResidueSQL + `
+  WHERE u.kind = 'user_text' AND u.parent_id = ''
+    AND (
+      (` + pendingFlushMetaSQL + ` AND ` + unconfirmedUserRowResidueSQL + `)
+      OR (` + confirmedUnrunMetaSQL + `)
+    )
   ORDER BY u.thread_id, u.turn_index, u.item_index`
 
 // markedHistoryRowSQL finds the row (thread, id) when it is marked
-// pendingFlush and the residue rule calls it history.
+// pendingFlush (not confirmedUnrun) and the residue rule calls it history.
 const markedHistoryRowSQL = `SELECT EXISTS (SELECT 1 FROM items u
   WHERE u.thread_id = ? AND u.id = ? AND ` + markedUserRowSQL + `
+    AND NOT (` + confirmedUnrunMetaSQL + `)
     AND NOT (` + unconfirmedUserRowResidueSQL + `))`
 
 // UnconfirmedUserRow names a user row the app reserved for a queued message

@@ -315,6 +315,12 @@ export const MAX_PENDING_RPCS = 10_000;
 // a whole window), where spending the memory once per thread switch
 // is the right tradeoff vs. forcing pagination on every load.
 export const MAX_FRAME_BYTES = 75 * 1024 * 1024;
+// Matches the server's DefaultInboundReadLimit (internal/transport/conn.go):
+// any outbound client frame above this would trigger WebSocket close 1009
+// (StatusMessageTooBig) and disconnect every surface sharing this socket.
+// Rejecting locally before ws.send fails only the oversized RPC and keeps the
+// shared connection alive for subsequent calls.
+export const MAX_OUTBOUND_FRAME_BYTES = 16 * 1024 * 1024;
 
 // DisconnectedErrorInit carries the preserved cause of a transport
 // failure onto the error the caller sees. Every field is optional: the
@@ -951,6 +957,10 @@ interface WSClientOptions {
   // value (~4 KiB) so the oversized-frame regression case can be
   // exercised without allocating tens of MiB per run.
   maxFrameBytes?: number;
+  // For tests: override MAX_OUTBOUND_FRAME_BYTES. Production code MUST NOT pass
+  // this — symmetry with the server's DefaultInboundReadLimit keeps oversized
+  // client RPCs from closing the shared WebSocket.
+  maxOutboundFrameBytes?: number;
   // For tests: override the retry-on-transient-close allowlist. The
   // production list holds exactly two send methods
   // (RETRY_ON_TRANSIENT_CLOSE), so a test of the retry path itself
@@ -1014,6 +1024,7 @@ export class WSClient {
   private readonly fetchBootstrap: BootstrapFetcher;
   private readonly createSocket: (url: string) => WSLike;
   private readonly maxFrameBytes: number;
+  private readonly maxOutboundFrameBytes: number;
   private readonly probeLoopbackOrigin: () => boolean;
   private readonly retryAllowlist: readonly RetryOnTransientCloseEntry[];
   private readonly backend: BackendKey;
@@ -1281,6 +1292,7 @@ export class WSClient {
       ? (url) => new opts.WebSocketCtor!(url)
       : (url) => createNetworkSocket(url, this.backend);
     this.maxFrameBytes = opts.maxFrameBytes ?? MAX_FRAME_BYTES;
+    this.maxOutboundFrameBytes = opts.maxOutboundFrameBytes ?? MAX_OUTBOUND_FRAME_BYTES;
     this.probeLoopbackOrigin = opts.loopbackOrigin ?? pageServedOverLoopback;
     this.retryAllowlist = opts.retryOnTransientClose ?? RETRY_ON_TRANSIENT_CLOSE;
     this.detachLifecycleListeners = this.attachLifecycleListeners();
@@ -3076,15 +3088,55 @@ export class WSClient {
   }
 
   // sendFrame is the only path that writes to the socket. Marshals to
-  // JSON and writes; a synchronous send failure (rare — usually only on
-  // a socket that's already closing) immediately fails the matching
-  // pending RPC so the caller doesn't block on the RPC timeout.
+  // JSON, refuses frames whose serialized UTF-8 size exceeds the server's
+  // inbound read limit (failing only that RPC so the shared socket stays
+  // open), and writes; a synchronous send failure immediately fails the
+  // matching pending RPC so the caller doesn't block on the RPC timeout.
   private sendFrame(frame: ClientFrame): void {
     if (!this.ws || this.ws.readyState !== WS_OPEN) {
       return;
     }
+    let payload: string;
     try {
-      this.ws.send(JSON.stringify(frame));
+      payload = JSON.stringify(frame);
+    } catch (err) {
+      console.warn('wsClient: serialize failed', err);
+      if (frame.type === 'rpc' && frame.id) {
+        const pending = this.pending.get(frame.id);
+        if (pending) {
+          this.pending.delete(frame.id);
+          clearTimeout(pending.timer);
+          pending.reject(new TransportError('bad_params', 'failed to serialize RPC frame'));
+        }
+      }
+      return;
+    }
+    // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes (surrogate pairs
+    // use 2 code units for 4 bytes), so only run TextEncoder when the fast
+    // upper bound can cross maxOutboundFrameBytes.
+    const byteLength = payload.length * 3 <= this.maxOutboundFrameBytes
+      ? payload.length
+      : utf8.encode(payload).byteLength;
+    if (byteLength > this.maxOutboundFrameBytes) {
+      if (frame.type === 'rpc' && frame.id) {
+        const pending = this.pending.get(frame.id);
+        if (pending) {
+          this.pending.delete(frame.id);
+          clearTimeout(pending.timer);
+          pending.reject(
+            new TransportError(
+              'frame_too_large',
+              `outbound frame ${byteLength} bytes exceeds cap ${this.maxOutboundFrameBytes} (rpc=${frame.id})`,
+            ),
+          );
+        }
+      } else {
+        console.warn(`wsClient: dropping oversized outbound ${frame.type} frame (${byteLength} bytes > ${this.maxOutboundFrameBytes})`);
+      }
+      return;
+    }
+    try {
+      this.ws.send(payload);
     } catch (err) {
       console.warn('wsClient: send failed', err);
       // Recovery path: a thrown send means the socket already closed

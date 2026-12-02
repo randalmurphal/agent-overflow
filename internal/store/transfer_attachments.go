@@ -64,7 +64,7 @@ func TransferredAttachment(source Attachment, targetID string) (Attachment, erro
 	source.ID = transferContentID(targetID, "attachment", source.ID)
 	source.ThreadID = targetID
 	name := path.Base(source.RelativePath)
-	source.RelativePath = path.Join(targetID, source.ID+path.Ext(name))
+	source.RelativePath = path.Join(targetID, source.ID, source.ID+path.Ext(name))
 	if source.Kind == AttachmentKindFile {
 		source.RelativePath = path.Join(targetID, source.ID, name)
 	}

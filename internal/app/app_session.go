@@ -68,6 +68,35 @@ func (a *App) startRegisteredSessionTakingLock(ctx context.Context, threadID str
 	return a.startRegisteredSession(ctx, threadID)
 }
 
+// runWithThreadLock acquires threadID's action lock (bounded by ctx) and runs
+// fn under it, refusing new acquisitions once shutdown has begun.
+func (a *App) runWithThreadLock(ctx context.Context, threadID string, fn func() error) error {
+	if a.shuttingDown.Load() {
+		return ErrShuttingDown
+	}
+	unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+	if err != nil {
+		return fmt.Errorf("lock thread %s: %w", threadID, err)
+	}
+	defer unlock()
+	return fn()
+}
+
+// restartSessionLocked stops any live session for threadID and starts a fresh
+// one for a caller that already holds the per-thread action lock.
+func (a *App) restartSessionLocked(ctx context.Context, threadID string) error {
+	if a.shuttingDown.Load() {
+		return ErrShuttingDown
+	}
+	if err := a.stopSessionLocked(threadID); err != nil {
+		return fmt.Errorf("stop session: %w", err)
+	}
+	if err := a.startSession(ctx, threadID); err != nil {
+		return fmt.Errorf("start session: %w", err)
+	}
+	return nil
+}
+
 // ensureProvenSession leaves the thread with a session whose provider proved
 // it holds the conversation the thread continues, or with none. Under the
 // thread action lock it proves the session registered for the thread, or,
@@ -631,7 +660,10 @@ func (a *App) spawnProviderSession(
 		cfg.EventLogger = a.logger
 		cfg.Reaper = a.groupReaper("claude session")
 		cfg.MCPServers = mcpServers
-		cfg.AdditionalDirs = a.claudeAdditionalDirs()
+		cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
+		if err != nil {
+			return session{}, err
+		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
 		cfg.Retention = a.claudeRetention(cfg.WorkDir)
@@ -924,14 +956,17 @@ func (a *App) claudeTUISessionConfig(
 		a.sessionProcessEnv(string(provider.ClaudeTUI)),
 		opts.ClaudeMaxCommandTimeoutHours,
 	)
-	cfg.AdditionalDirs = a.claudeAdditionalDirs()
+	var err error
+	cfg.AdditionalDirs, cfg.ReadFiles, err = a.claudeAttachmentAccess(threadID)
+	if err != nil {
+		return claudetui.Config{}, err
+	}
 	cfg.AccessDirs = mem.Dirs
 	cfg.MCPServers, cfg.AllowedTools = claudeTUIMCPServers(mcpServers)
 	cfg.Retention = a.claudeRetention(cfg.WorkDir)
 	cfg.Upstream = a.claudetuiUpstream()
 	cfg.EventLogger = a.logger
 	cfg.Reaper = a.groupReaper("claude terminal session")
-	var err error
 	cfg.SystemPromptDir, err = a.claudePromptFileDir()
 	if err != nil {
 		return claudetui.Config{}, err
@@ -1199,13 +1234,15 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	if expectTurnIndex != anyOpenTurn {
 		a.cancelParkedTurnCalls(threadID)
 	}
+	opCtx, endOp := a.beginThreadSend(threadID)
 	var interruptErr error
 	interruptSent := true
 	if sess.Codex != nil && sess.Codex == fencedCodex {
-		interruptSent, interruptErr = sess.Codex.InterruptIfCurrent(context.Background(), interruptFence)
+		interruptSent, interruptErr = sess.Codex.InterruptIfCurrent(opCtx, interruptFence)
 	} else {
-		interruptErr = providerSess.Interrupt(context.Background())
+		interruptErr = providerSess.Interrupt(opCtx)
 	}
+	endOp()
 	if interruptErr != nil {
 		a.dropTurnStop(threadID, cutTurn)
 		if a.triage != nil {
@@ -1424,14 +1461,16 @@ func (a *App) codexResendAfterInterrupt(
 	a.triage.MarkPendingSendAnchoredAtInterrupt(threadID, persisted[0].UserItemID)
 	sess.Liveness.BumpActivity(time.Now())
 
+	sendCtx, endSend := a.beginThreadSend(threadID)
 	var sendErr error
 	if sess.Codex != nil {
-		sendErr = sess.Codex.Send(context.Background(), merged, sendOpts)
+		sendErr = sess.Codex.Send(sendCtx, merged, sendOpts)
 	} else if sess.ACP != nil {
-		sendErr = sess.ACP.Send(context.Background(), merged, sendOpts)
+		sendErr = sess.ACP.Send(sendCtx, merged, sendOpts)
 	}
+	endSend()
 	if sendErr != nil {
-		if sess.Codex != nil && codex.IsAmbiguousTurnStartTimeout(sendErr) {
+		if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
 			// The turn/start was written; the turn — and its echo — may
 			// already be running. Requeueing would re-send content Codex
 			// may have consumed (round-14, D14-2). Keep the pending entry:
@@ -1508,9 +1547,9 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 		// Restore before cleanup: the sweep drops the thread's triage
 		// state, queued items included, and they only exist in router memory —
 		// without the restore the user's queued text would vanish.
-		var requeued []triage.UnconfirmedFlushItem
+		var requeued, untransferred []triage.UnconfirmedFlushItem
 		if a.triage.ThreadEpoch(threadID) == epoch {
-			requeued = a.restoreUnconfirmedQueueLocked(threadID)
+			requeued, untransferred = a.restoreUnconfirmedQueueLocked(threadID)
 		}
 		if !a.triage.CleanupThreadIfEpoch(threadID, epoch) {
 			log.Printf("app: skipped triage cleanup for thread %s — a replacement session reactivated it mid-teardown", threadID)
@@ -1519,6 +1558,11 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 			// failed restores requeued the same still-pending settlement below.
 			// Releasing all usage claims here would detach those survivors from
 			// their durable storm-suppression record.
+			if len(untransferred) > 0 {
+				// Cleanup wiped undeliveredSends; re-add doubly-failed direct
+				// sends so they stay owned solely by undeliveredSends.
+				a.triage.ReaddUndeliveredSends(threadID, untransferred)
+			}
 			if len(requeued) > 0 {
 				// The restore REQUEUED these (failed stale-row cleanup or
 				// failed draft restore) and the cleanup just wiped the queue
@@ -1581,7 +1625,11 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 // unconfirmed messages go back to the composer, as they do when a session
 // dies. The caller holds the thread action lock and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
-	return a.teardownSession(threadID, sess, false, restoreQueue)
+	return a.teardownSessionCtx(context.Background(), threadID, sess, false, restoreQueue)
+}
+
+func (a *App) teardownAndCloseSessionRestoringQueueCtx(ctx context.Context, threadID string, sess session) error {
+	return a.teardownSessionCtx(ctx, threadID, sess, false, restoreQueue)
 }
 
 // teardownQueue is what a session teardown does with the messages queued
@@ -1603,6 +1651,13 @@ const (
 var errBackgroundNotRetired = errors.New("background calls still marked running")
 
 func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
+	return a.teardownSessionCtx(context.Background(), threadID, sess, mutationsHeld, queue)
+}
+
+func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	a.workflowApplication().ReleaseUsageAttentionForThread(threadID)
 	// Events the provider emitted before the stop were read and must be
 	// persisted; CleanupThread below marks the thread stopped, after which
@@ -1611,8 +1666,29 @@ func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool,
 	var held []ownedMessage
 	var requests teardownRequests
 	var restore flushRestore
+	var settleAborted bool
+	var doneStore func()
 	if a.triage != nil {
-		held, requests, restore = a.settleQueueForTeardown(threadID, mutationsHeld, queue)
+		held, requests, restore, settleAborted, doneStore = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
+	}
+	if doneStore != nil {
+		defer doneStore()
+	}
+	if settleAborted {
+		// Cancellation stopped the mutation-lock wait before any store write.
+		// Close any provider process if present, then bail out without touching
+		// SQLite so no post-close store access can occur.
+		if sess.ProviderSession() != nil {
+			if a.closeProviderSessionFn != nil {
+				_ = a.closeProviderSessionFn(threadID)
+			} else {
+				_ = a.closeProviderSession(threadID, sess)
+			}
+		}
+		if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() == nil {
+			return ErrShuttingDown
+		}
+		return ctx.Err()
 	}
 	// The answers and remote completions the drop held go back to their
 	// requests and watches once the session is closed, so a completion the
@@ -1695,8 +1771,35 @@ func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool,
 // caller to settle once the lock is released (finishFlushRestore): settling
 // requeues other threads' requests, which is a queue write.
 func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore) {
+	held, requests, restore, _, doneStore := a.settleQueueForTeardownCtx(context.Background(), threadID, mutationsHeld, queue)
+	if doneStore != nil {
+		doneStore()
+	}
+	return held, requests, restore
+}
+
+func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore, bool, func()) {
 	if !mutationsHeld {
-		defer a.threadApplication().LockMutations(threadID)()
+		if ctx.Done() != nil {
+			if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() != nil {
+				return nil, teardownRequests{}, flushRestore{}, true, nil
+			}
+			unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
+			if err != nil {
+				return nil, teardownRequests{}, flushRestore{}, true, nil
+			}
+			defer unlock()
+		} else {
+			defer a.threadApplication().LockMutations(threadID)()
+		}
+	}
+	var doneStore func()
+	if ctx.Done() != nil {
+		var ok bool
+		doneStore, ok = a.beginActiveStoreRestore(ctx, true)
+		if !ok {
+			return nil, teardownRequests{}, flushRestore{}, true, nil
+		}
 	}
 	var held []ownedMessage
 	var requests teardownRequests
@@ -1718,15 +1821,23 @@ func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue 
 		a.dropUnconfirmedSends(threadID, dispatched, requests)
 	}
 	a.triage.CleanupThread(threadID)
+	if len(restore.requeueFailed.untransferred) > 0 {
+		// Cleanup wiped undeliveredSends; re-add doubly-failed direct sends so
+		// they remain owned solely by undeliveredSends for retry or shutdown.
+		a.triage.ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
+	}
 	if len(restore.requeued) > 0 {
 		// The cleanup wiped the queue these re-entered: they are queued
 		// again under the same hold of the mutation lock as the restore
 		// read their rows, and finishFlushRestore announces the queue.
 		var failures requeueOutcome
 		restore.requeued, failures = a.requeueUnconfirmedFlushItemsLocked(threadID, restore.requeued, queueRestoredReasonSessionDied)
+		if len(failures.untransferred) > 0 {
+			a.triage.ReaddUndeliveredSends(threadID, failures.untransferred)
+		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
-	return held, requests, restore
+	return held, requests, restore, false, doneStore
 }
 
 // unconfirmedOwnedMessages names the answers, reminders and completions

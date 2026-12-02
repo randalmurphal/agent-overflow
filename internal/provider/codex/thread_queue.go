@@ -422,6 +422,9 @@ func (s *Session) reconcileThreadQueueChange(events []provider.ProviderEvent) []
 // the dirty flag and the same goroutine walks once more, so the last
 // notification is never the dropped one.
 func (s *Session) startQueueReconcile() {
+	if s.closing.Load() {
+		return
+	}
 	s.mu.Lock()
 	if s.queueListInflight {
 		s.queueListDirty = true
@@ -431,19 +434,32 @@ func (s *Session) startQueueReconcile() {
 	s.queueListInflight = true
 	s.mu.Unlock()
 
-	go func() {
+	if !s.startCollabAsync(func() {
 		for {
+			if s.closing.Load() {
+				s.mu.Lock()
+				s.queueListInflight = false
+				s.queueListDirty = false
+				s.mu.Unlock()
+				return
+			}
 			s.listQueueForForeignSubmissions()
 			s.mu.Lock()
-			if !s.queueListDirty {
+			if !s.queueListDirty || s.closing.Load() {
 				s.queueListInflight = false
+				s.queueListDirty = false
 				s.mu.Unlock()
 				return
 			}
 			s.queueListDirty = false
 			s.mu.Unlock()
 		}
-	}()
+	}) {
+		s.mu.Lock()
+		s.queueListInflight = false
+		s.queueListDirty = false
+		s.mu.Unlock()
+	}
 }
 
 // listQueueForForeignSubmissions raises one external-queue notice per foreign
@@ -455,11 +471,28 @@ func (s *Session) startQueueReconcile() {
 // external_turns.go, which is the marking that actually protects the
 // transcript. A notice AO cannot substantiate is worse than a missing one.
 func (s *Session) listQueueForForeignSubmissions() {
-	// Derived from the SESSION's context, not Background: this runs off the
-	// read loop on a goroutine nobody joins, and a teardown mid-walk must
-	// cancel it rather than hold the process for the request timeout.
-	ctx, cancel := context.WithTimeout(s.ctx, defaultRequestTimeout)
+	// Derived from the session's context and cancelled when readDone closes:
+	// Close joins this worker via collabAsyncWG, and on a shared Conn s.ctx
+	// outlives the individual session, so watching readDone ensures teardown
+	// cancels an in-flight QueueList immediately rather than waiting out
+	// defaultRequestTimeout.
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, defaultRequestTimeout)
 	defer cancel()
+	if s.readDone != nil {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-s.readDone:
+				cancel()
+			case <-done:
+			}
+		}()
+	}
 	submissions, err := s.QueueList(ctx)
 	if err != nil {
 		if !s.closing.Load() {
@@ -474,13 +507,19 @@ func (s *Session) listQueueForForeignSubmissions() {
 		}
 	}
 	for _, submission := range submissions {
+		if s.closing.Load() || s.teardownEmitted.Load() {
+			return
+		}
 		if s.ownsQueuedClientID(submission.ClientUserMessageID) {
 			continue
+		}
+		if s.closing.Load() || s.teardownEmitted.Load() {
+			return
 		}
 		if !s.markForeignSubmissionReported(submission.ID) {
 			continue
 		}
-		s.emitEvent(provider.ProviderEvent{
+		s.emitEventIfOpen(provider.ProviderEvent{
 			Kind:     provider.EventNotification,
 			ThreadID: s.threadID,
 			Content:  externalQueueNoticeText,

@@ -23,7 +23,7 @@ type SessionStatus struct {
 
 func (s *Server) resolveSession(r *http.Request) (string, bool) {
 	if s.cfg.Sessions == nil {
-		return "", SessionCredential(r) == ""
+		return "", len(SessionCredentials(r)) == 0
 	}
 	return s.cfg.Sessions.Resolve(r)
 }

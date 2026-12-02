@@ -108,6 +108,15 @@ describe('proposed-plan cache sync upsert', () => {
 
     expect(getThreadCurrentProposedPlan('thread-1')).toBeNull();
   });
+
+  it('ignores subagent-scoped proposed_plan items', () => {
+    upsertProposedPlanForTests(planItem({
+      id: 'subagent-plan',
+      parentId: 'parent-tool-1',
+    }));
+
+    expect(getThreadCurrentProposedPlan('thread-1')).toBeNull();
+  });
 });
 
 describe('proposed-plan refresh / sync upsert race', () => {

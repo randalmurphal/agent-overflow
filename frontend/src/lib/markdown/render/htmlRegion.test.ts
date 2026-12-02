@@ -78,7 +78,7 @@ describe('parseHtmlRegion', () => {
 		const nonce = [...earlier.islands.keys()][0].getAttribute('data-markdown-island')!.split(':')[0];
 		for (const forged of ['0', 'x:0', `${nonce}:0`]) {
 			const authored = regionOf(`<div>\n<div data-markdown-island="${forged}">forged</div>\n\n**real**\n\n</div>`);
-			for (const renderHtml of [sanitized(), true] as const) {
+			for (const renderHtml of [sanitized(), (token: { raw: string }) => token.raw] as const) {
 				const parsed = parseHtmlRegion(authored.parts, renderHtml);
 				expect([...parsed.islands.values()], forged).toEqual([0]);
 				const [placeholder] = parsed.islands.keys();
@@ -117,9 +117,9 @@ describe('parseHtmlRegion', () => {
 		expect([...parsed.islands.values()]).toEqual([1]);
 	});
 
-	it('keeps only allowlisted spine elements and attributes under renderHtml true', () => {
+	it('keeps only allowlisted spine elements and attributes under a passthrough renderHtml', () => {
 		const region = regionOf('<div onclick="alert(1)" align="right">\n<center>\n\n**x**\n\n</center></div>');
-		expect(outline(htmlRegionNodes(parseHtmlRegion(region.parts, true), ['*']))).toEqual([
+		expect(outline(htmlRegionNodes(parseHtmlRegion(region.parts, (token) => token.raw), ['*']))).toEqual([
 			{ div: { align: 'right' }, children: ['\n', '\n\n', '[0]'] }
 		]);
 	});

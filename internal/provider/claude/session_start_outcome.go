@@ -390,7 +390,7 @@ func (s *Session) awaitLoad(ctx context.Context) error {
 	// The read loop resolves the outcome from the answer (startOutcome.
 	// answered). A probe that could not be written leaves it to the read
 	// loop too: the process is closing or gone, and its exit resolves it.
-	if requestID, _, err := s.writeControlRequest("mcp_status", map[string]any{"subtype": "mcp_status"}); err == nil {
+	if requestID, _, err := s.writeControlRequest(ctx, "mcp_status", map[string]any{"subtype": "mcp_status"}); err == nil {
 		defer s.releaseControlRequest(requestID)
 	}
 	select {
@@ -407,7 +407,7 @@ func (s *Session) awaitLoad(ctx context.Context) error {
 // no budget of its own: ctx bounds it. AwaitStart decides by an input
 // written while the request was out instead.
 func (s *Session) resumedContent(ctx context.Context) error {
-	requestID, answer, err := s.writeControlRequest("get_context_usage", map[string]any{"subtype": "get_context_usage"})
+	requestID, answer, err := s.writeControlRequest(ctx, "get_context_usage", map[string]any{"subtype": "get_context_usage"})
 	if err != nil {
 		return fmt.Errorf("claude: read the resumed conversation's content: %w", err)
 	}

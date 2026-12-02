@@ -447,13 +447,13 @@ export function renderStaticTokenHtml(
 					// independently: a surface may set either without the other,
 					// and the snippet check must not depend on `renderHtml`
 					// happening to be truthy at the same time.
-					if (streamdown.snippets.html || streamdown.renderHtml) return false;
+					if (streamdown.snippets.html || typeof streamdown.renderHtml === 'function') return false;
 					break;
 
 				// Mirrors Element.svelte: with `renderHtml`, a component island
 				// (HtmlRegion.svelte); without, only its Markdown islands.
 				case 'htmlRegion':
-					if (streamdown.renderHtml) return false;
+					if (typeof streamdown.renderHtml === 'function') return false;
 					if (!render(children)) return false;
 					break;
 

@@ -77,7 +77,7 @@ func TestAnInterruptionsCauseCrossesComputersAsData(t *testing.T) {
 		if row.Cause != threadtools.CauseMoved || row.CauseArg != "Desk" || len(row.Answer) != 0 {
 			t.Fatalf("collected cause %q arg %q answer %q, want the move to Desk and no text", row.Cause, row.CauseArg, row.Answer)
 		}
-		const words = "The thread was moved to Desk before it answered."
+		const words = `The thread was moved to "Desk" before it answered.`
 		if got := statusWords(row); got != words {
 			t.Errorf("thread_status reads %q, want %q", got, words)
 		}

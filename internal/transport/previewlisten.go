@@ -205,6 +205,34 @@ func (g *PreviewGateway) SetPorts(want []PreviewTarget) {
 	}
 }
 
+// RetirePorts closes and removes the named ports from the gateway's active
+// listeners, notes, and upstream address map without opening or re-binding
+// any other port.
+func (g *PreviewGateway) RetirePorts(ports []int) {
+	if len(ports) == 0 {
+		return
+	}
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return
+	}
+	var retire []*previewListener
+	for _, port := range ports {
+		if listener, ok := g.ports[port]; ok {
+			retire = append(retire, listener)
+			delete(g.ports, port)
+		}
+		delete(g.notes, port)
+		delete(g.addrs, port)
+	}
+	g.mu.Unlock()
+
+	for _, listener := range retire {
+		closePreviewListener(listener)
+	}
+}
+
 // bind opens one port through the first source that answers.
 func (g *PreviewGateway) bind(target PreviewTarget) {
 	port := target.Port

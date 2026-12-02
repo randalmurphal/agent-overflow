@@ -259,6 +259,108 @@ func (r *Router) DrainUndeliveredSends(threadID string) []UnconfirmedFlushItem {
 	return drained
 }
 
+// PeekUndeliveredSends returns a snapshot of the sends the provider retired
+// without running, leaving them registered in triage until the caller commits
+// their restore to SQLite and calls RemoveUndeliveredSends.
+func (r *Router) PeekUndeliveredSends(threadID string) []UnconfirmedFlushItem {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || len(st.undeliveredSends) == 0 {
+		return nil
+	}
+	out := make([]UnconfirmedFlushItem, len(st.undeliveredSends))
+	copy(out, st.undeliveredSends)
+	return out
+}
+
+// RemoveUndeliveredSends deletes items previously peeked via
+// PeekUndeliveredSends once their restore has committed. Each item in items
+// removes at most one matching entry from threadID's undelivered list.
+func (r *Router) RemoveUndeliveredSends(threadID string, items []UnconfirmedFlushItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil || len(st.undeliveredSends) == 0 {
+		return
+	}
+	matched := make([]bool, len(items))
+	kept := st.undeliveredSends[:0]
+	for _, cur := range st.undeliveredSends {
+		removed := false
+		for i, target := range items {
+			if !matched[i] && sameUndeliveredSend(cur, target) {
+				matched[i] = true
+				removed = true
+				break
+			}
+		}
+		if !removed {
+			kept = append(kept, cur)
+		}
+	}
+	if len(kept) == 0 {
+		st.undeliveredSends = nil
+	} else {
+		st.undeliveredSends = kept
+	}
+}
+
+func sameUndeliveredSend(a, b UnconfirmedFlushItem) bool {
+	if a.QuietItem != nil || b.QuietItem != nil {
+		if a.QuietItem == nil || b.QuietItem == nil {
+			return false
+		}
+		if a.QuietItem.ID != "" || b.QuietItem.ID != "" {
+			return a.QuietItem.ID == b.QuietItem.ID
+		}
+	}
+	if a.QueueItemID != "" || b.QueueItemID != "" {
+		return a.QueueItemID == b.QueueItemID
+	}
+	if a.UserItemID != "" || b.UserItemID != "" {
+		return a.UserItemID == b.UserItemID
+	}
+	return a.Message == b.Message && a.EnqueuedAt == b.EnqueuedAt
+}
+
+// ReaddUndeliveredSends returns items that a destructive drain (session death)
+// could neither restore to the composer draft nor mark for durable requeue back
+// to threadID's undelivered list so they remain owned solely by undeliveredSends.
+func (r *Router) ReaddUndeliveredSends(threadID string, items []UnconfirmedFlushItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.state(threadID)
+	st.undeliveredSends = append(append([]UnconfirmedFlushItem(nil), items...), st.undeliveredSends...)
+}
+
+// DrainAllUndeliveredSends takes every remaining undelivered send across all
+// threads, used by shutdown after provider sessions and flush workers have
+// stopped so any unrun direct sends (contended cancelled sends or clean-exit
+// discarded sends) can be marked confirmedUnrun before SQLite closes.
+func (r *Router) DrainAllUndeliveredSends() map[string][]UnconfirmedFlushItem {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out map[string][]UnconfirmedFlushItem
+	for threadID, st := range r.threads {
+		if len(st.undeliveredSends) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][]UnconfirmedFlushItem)
+		}
+		out[threadID] = st.undeliveredSends
+		st.undeliveredSends = nil
+	}
+	return out
+}
+
 // classifyCommandDelivery compares the round open when the message was
 // queued against the round open when it reached the model.
 //

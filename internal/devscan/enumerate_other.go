@@ -2,7 +2,10 @@
 
 package devscan
 
-import "net/netip"
+import (
+	"context"
+	"net/netip"
+)
 
 // Every platform with no enumerator. In practice that is a NATIVE
 // Windows or BSD build and nothing that ships: the Windows deployment is
@@ -30,6 +33,6 @@ type listener struct {
 	CWD  string
 }
 
-func enumerateListeners(_ string) ([]listener, map[int]int, error) {
+func enumerateListeners(_ context.Context, _ string) ([]listener, map[int]int, error) {
 	return nil, nil, ErrUnsupported
 }

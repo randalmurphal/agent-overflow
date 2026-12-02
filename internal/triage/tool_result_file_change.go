@@ -54,6 +54,12 @@ func (r *Router) persistFileChangeToolResult(evt provider.ProviderEvent, row sto
 	if evt.ItemID == "" || len(evt.Meta) == 0 {
 		return row, found, nil
 	}
+	// A tool call already settled must not have a replayed start event
+	// overwrite its completed diff payload, summary, or timestamp.
+	if evt.Kind == provider.EventToolStart && found && row.Kind == itemKindToolCall &&
+		row.Status != "" && row.Status != statusRunning {
+		return row, found, nil
+	}
 	// A tool call already settled as declined, errored, or killed (for example,
 	// user declined approval before the provider emitted a late completion)
 	// must not have a file-change diff payload attached to it.

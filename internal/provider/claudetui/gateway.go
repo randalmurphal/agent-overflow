@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -93,7 +92,7 @@ func newGateway(upstream string, drive agentTurnDriver, onError func(error), onC
 	if upstream == "" {
 		upstream = defaultUpstream
 	}
-	ln, err := net.Listen("tcp6", loopback.EphemeralIPv6)
+	ln, err := loopback.ListenEphemeral()
 	if err != nil {
 		return nil, fmt.Errorf("claudetui gateway: bind loopback: %w", err)
 	}

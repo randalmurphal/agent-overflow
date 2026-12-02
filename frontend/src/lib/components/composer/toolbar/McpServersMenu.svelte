@@ -35,9 +35,10 @@
     triggerMcpAuth,
   } from '../../../stores/mcpServers.svelte';
   import type { ThreadMCPServer } from '../../../stores/bindings';
-  import { OpenExternalURL } from '../../../stores/bindings';
   import { addErrorToast, addToast } from '../../../stores/toast.svelte';
+  import { HOME_BACKEND } from '../../../transport/backendKey';
   import { errString } from '../../../utils/errors';
+  import { canUseHostOpenExternalURL, handleExternalURL, safeExternalURL } from '../../../utils/externalLinks';
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
 
   interface Props {
@@ -137,11 +138,34 @@
       addToast('info', `Enable ${row.name} first, then sign in.`);
       return;
     }
-    if (!target) return;
+    const initiatingTarget = target;
+    if (!initiatingTarget) return;
+    // Capture the initiating backend before awaiting: switching panes while
+    // triggerMcpAuth is pending must not evaluate loopback reachability against
+    // the newly focused pane's backend (or a cleared target).
+    const canReachProviderLoopback =
+      initiatingTarget.backend === HOME_BACKEND && canUseHostOpenExternalURL();
     try {
-      const res = await triggerMcpAuth(target, row.name);
+      const res = await triggerMcpAuth(initiatingTarget, row.name);
       if (res?.authUrl) {
-        await OpenExternalURL(res.authUrl);
+        // Provider MCP OAuth binds a loopback callback listener on the computer
+        // running the provider CLI (internal/provider/claude/mcp.go and
+        // internal/app/app_mcp_bindings.go). Cached-grant completions return
+        // without an authUrl and succeed from any device; an interactive authUrl
+        // requires a browser on the same machine as the provider CLI.
+        if (!canReachProviderLoopback) {
+          addToast(
+            'info',
+            `Sign in to ${row.name} from the computer running this workspace (MCP OAuth redirects to its localhost).`,
+          );
+          return;
+        }
+        const safeUrl = safeExternalURL(res.authUrl);
+        if (!safeUrl) {
+          addToast('error', `Sign-in failed for ${row.name}: unsupported auth URL`);
+          return;
+        }
+        await handleExternalURL(safeUrl);
       } else {
         addToast('info', `Sign-in already complete for ${row.name}.`);
       }

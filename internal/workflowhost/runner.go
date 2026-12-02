@@ -369,25 +369,26 @@ func (r *Runner) start(ctx context.Context, request engine.RunRequest, complete 
 // that teardown has to complete — so a stop that hangs is the grace fallback's
 // case rather than the deadline's.
 func (r *Runner) restartClaudeTakeoverWithSchema(ctx context.Context, threadID string, schema json.RawMessage) (bool, error) {
-	r.mu.Lock()
-	takeover, registered := r.takeovers[threadID]
-	restart := registered && !takeover.schemaAttached
-	if restart {
-		r.schemas[threadID] = append(json.RawMessage(nil), schema...)
-	}
-	r.mu.Unlock()
-	if !restart {
-		return false, nil
-	}
-	if err := r.host.StopSession(threadID); err != nil {
-		r.removeTemporarySchema(threadID)
-		return false, fmt.Errorf("workflow runner: stop schema-less takeover session: %w", err)
-	}
-	if err := r.host.StartSessionTakingLock(ctx, threadID); err != nil {
-		r.removeTemporarySchema(threadID)
-		return false, fmt.Errorf("workflow runner: restart takeover session with schema: %w", err)
-	}
-	return true, nil
+	restarted := false
+	err := r.host.RunWithThreadLock(ctx, threadID, func() error {
+		r.mu.Lock()
+		takeover, registered := r.takeovers[threadID]
+		restart := registered && !takeover.schemaAttached
+		if restart {
+			r.schemas[threadID] = append(json.RawMessage(nil), schema...)
+		}
+		r.mu.Unlock()
+		if !restart {
+			return nil
+		}
+		if err := r.host.RestartSessionLocked(ctx, threadID); err != nil {
+			r.removeTemporarySchema(threadID)
+			return fmt.Errorf("workflow runner: restart takeover session with schema: %w", err)
+		}
+		restarted = true
+		return nil
+	})
+	return restarted, err
 }
 
 // installAttempt registers a fully provisioned attempt and sends its opening

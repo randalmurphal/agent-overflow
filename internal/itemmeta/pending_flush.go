@@ -1,6 +1,9 @@
 package itemmeta
 
-const pendingFlushKey = "pendingFlush"
+const (
+	pendingFlushKey   = "pendingFlush"
+	confirmedUnrunKey = "confirmedUnrun"
+)
 
 // SetPendingFlush marks a reserved user row that has not entered the visible
 // timeline. Echo confirmation and interrupt promotion clear it in the same
@@ -23,4 +26,16 @@ func SetPendingFlush(raw string, pending bool) (string, error) {
 		return removeKeys(raw, pendingFlushKey)
 	}
 	return mergeKey(raw, pendingFlushKey, pending)
+}
+
+// SetConfirmedUnrun marks a user row the provider explicitly reported as
+// cancelled or discarded without running (command_lifecycle cancelled/discarded),
+// persisted during shutdown when live restore could not run before store close.
+// Unlike pendingFlush, a confirmed-unrun row is unconditionally recovered to
+// the composer draft on next boot even if a later turn already exists.
+func SetConfirmedUnrun(raw string, unrun bool) (string, error) {
+	if !unrun {
+		return removeKeys(raw, confirmedUnrunKey)
+	}
+	return mergeKey(raw, confirmedUnrunKey, unrun)
 }

@@ -352,9 +352,9 @@ func TestAClearedQueueTellsTheThreadItsSendWasNotDelivered(t *testing.T) {
 	want := "A message sent with agent-overflow thread send was not delivered: the thread's queue was cleared before the agent took it in."
 	unlock := a.threadLocks().Lock(thread.ID)
 	for range 2 {
-		if err := a.StopSession(thread.ID); err != nil {
+		if err := a.stopSessionLocked(thread.ID); err != nil {
 			unlock()
-			t.Fatalf("StopSession: %v", err)
+			t.Fatalf("stopSessionLocked: %v", err)
 		}
 	}
 	if rows := durableQueueRows(t, a, thread.ID); len(rows) != 2 || !strings.HasPrefix(rows[0].SendID, agentSendIDRoot) || rows[0].SendID != sendID {

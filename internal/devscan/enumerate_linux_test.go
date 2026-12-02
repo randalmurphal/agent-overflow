@@ -3,6 +3,8 @@
 package devscan
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -131,7 +133,7 @@ func TestEnumerateKeepsLoopbackAndWildcardListenersOnly(t *testing.T) {
 	f.process(t, 4242, 1, 4242, "node", 100, 101, 102, 103, 104, 105)
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -174,7 +176,7 @@ func TestEnumerateSkipsUnreadableProcesses(t *testing.T) {
 	f.unreadableProcess(t, 222)
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -205,7 +207,7 @@ func TestEnumerateRecordsTheWholeParentChain(t *testing.T) {
 	f.process(t, 300, 1, 300, "claude")
 	root := f.write(t)
 
-	_, parents, err := enumerateListeners(root)
+	_, parents, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -225,12 +227,30 @@ func TestEnumerateReadsListenerCWD(t *testing.T) {
 	}
 	root := f.write(t)
 
-	listeners, _, err := enumerateListeners(root)
+	listeners, _, err := enumerateListeners(t.Context(), root)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
 	if len(listeners) != 1 || listeners[0].CWD != "/work/repo/frontend" {
 		t.Fatalf("listeners = %+v, want CWD /work/repo/frontend", listeners)
+	}
+}
+
+func TestEnumerateAndSocketOwnersAbortOnCanceledContext(t *testing.T) {
+	f := newProcFixture(t)
+	f.listenRow(false, hexLoopbackV4, portDev, 400)
+	f.process(t, 500, 300, 300, "vite", 400)
+	root := f.write(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, _, err := enumerateListeners(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("enumerateListeners(canceled) = %v, want context.Canceled", err)
+	}
+	inodes := map[uint64]socket{400: {port: portDev, addr: netip.MustParseAddr("127.0.0.1")}}
+	if owners, err := socketOwners(ctx, root, inodes); !errors.Is(err, context.Canceled) || owners != nil {
+		t.Fatalf("socketOwners(canceled) = (%v, %v), want (nil, context.Canceled)", owners, err)
 	}
 }
 

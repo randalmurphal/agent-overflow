@@ -714,12 +714,12 @@ func TestUploadFilenameFuzz(t *testing.T) {
 				if !strings.HasPrefix(absFile, absRoot+string(os.PathSeparator)) {
 					t.Fatalf("accepted filename %q produced path escaping root: %q", filename, absFile)
 				}
-				// The stored path must be exactly the layout for its kind:
+				// Every attachment lives under its own `<thread>/<id>/` directory:
 				// containment alone would still pass for a name that walked
 				// into a SIBLING thread's directory.
-				want := "t1/" + record.ID + filepath.Ext(record.RelativePath)
-				if record.Kind == store.AttachmentKindFile {
-					want = "t1/" + record.ID + "/" + filepath.Base(record.RelativePath)
+				want := "t1/" + record.ID + "/" + filepath.Base(record.RelativePath)
+				if record.Kind == store.AttachmentKindImage {
+					want = "t1/" + record.ID + "/" + record.ID + filepath.Ext(record.RelativePath)
 				}
 				if record.RelativePath != want {
 					t.Fatalf("RelativePath %q is not the %s layout (%q)", record.RelativePath, record.Kind, want)
@@ -864,6 +864,209 @@ func TestDeleteFailurePreservesOwnershipForRetry(t *testing.T) {
 	}
 	if owned, err := metadata.OwnsAttachment("draft", record.ID); err != nil || owned {
 		t.Fatalf("cleanup did not finish: %v %v", owned, err)
+	}
+}
+
+func TestDeletePerAttachmentDirWithStraySiblingFile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		mime string
+		data []byte
+	}{
+		{"image", "shot.png", "image/png", pngData(t)},
+		{"file", "notes.txt", "text/plain", textData(t, "hello")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attachments, metadata := newTestStores(t)
+			seedThread(t, metadata, "t1")
+			record, err := uploadBytes(attachments, "t1", tc.file, tc.mime, tc.data, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, path, err := attachments.PathForThread("t1", record.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attDir := filepath.Dir(path)
+			if err := os.WriteFile(filepath.Join(attDir, ".DS_Store"), []byte("finder"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := attachments.Delete("t1", record.ID); err != nil {
+				t.Fatalf("Delete with .DS_Store sibling: %v", err)
+			}
+			if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || owned {
+				t.Fatalf("OwnsAttachment after Delete = (%v, %v), want (false, nil)", owned, err)
+			}
+			if _, err := os.Stat(attDir); !os.IsNotExist(err) {
+				t.Fatalf("per-attachment dir %s still exists after Delete: %v", attDir, err)
+			}
+		})
+	}
+}
+
+func TestDeleteSiblingRemovalFailurePreservesPayloadBytes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod-protected sibling directory test requires non-root Unix semantics")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+	want := pngData(t)
+	record, err := uploadBytes(attachments, "t1", "shot.png", "image/png", want, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := attachments.PathForThread("t1", record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir := filepath.Dir(path)
+	lockedDir := filepath.Join(attDir, "locked-sidecar")
+	if err := os.Mkdir(lockedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockedDir, "blocker"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lockedDir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0700) })
+
+	if err := attachments.Delete("t1", record.ID); err == nil {
+		t.Fatal("expected Delete to fail when a sibling dir cannot be removed")
+	}
+	// Ownership rolled back AND the payload bytes must still be intact and readable.
+	if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || !owned {
+		t.Fatalf("OwnsAttachment after failed Delete = (%v, %v), want (true, nil)", owned, err)
+	}
+	_, got, err := attachments.ReadThreadBytes("t1", record.ID)
+	if err != nil {
+		t.Fatalf("ReadThreadBytes after failed Delete: %v (payload was unlinked before sibling failure)", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("payload bytes changed after failed Delete")
+	}
+
+	// Once the blocker is cleared, retry succeeds cleanly.
+	if err := os.Chmod(lockedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", record.ID); err != nil {
+		t.Fatalf("retry Delete after unlocking sibling: %v", err)
+	}
+	if owned, err := metadata.OwnsAttachment("t1", record.ID); err != nil || owned {
+		t.Fatalf("OwnsAttachment after retry Delete = (%v, %v), want (false, nil)", owned, err)
+	}
+}
+
+func TestDeleteDoesNotFollowSymlinkedAttachmentDirOrSibling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink deletion boundary test requires Unix symlink permissions")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+
+	// Case 1: `<thread>/<id>` itself replaced with a symlink to an external dir.
+	rec1, err := uploadBytes(attachments, "t1", "shot.png", "image/png", pngData(t), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path1, err := attachments.PathForThread("t1", rec1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir1 := filepath.Dir(path1)
+	externalDir1 := t.TempDir()
+	sentinel1 := filepath.Join(externalDir1, "keep-me.txt")
+	if err := os.WriteFile(sentinel1, []byte("precious-1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(attDir1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(externalDir1, attDir1); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", rec1.ID); err != nil {
+		t.Fatalf("Delete on symlinked attachment dir: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel1); err != nil || string(data) != "precious-1" {
+		t.Fatalf("external sentinel1 damaged after Delete: data=%q err=%v", string(data), err)
+	}
+	if _, err := os.Lstat(attDir1); !os.IsNotExist(err) {
+		t.Fatalf("symlink %s still exists after Delete: %v", attDir1, err)
+	}
+
+	// Case 2: real `<thread>/<id>` containing a symlinked sibling pointing to an external dir.
+	rec2, err := uploadBytes(attachments, "t1", "doc.txt", "text/plain", textData(t, "hello"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path2, err := attachments.PathForThread("t1", rec2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attDir2 := filepath.Dir(path2)
+	externalDir2 := t.TempDir()
+	sentinel2 := filepath.Join(externalDir2, "keep-me.txt")
+	if err := os.WriteFile(sentinel2, []byte("precious-2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(externalDir2, filepath.Join(attDir2, "sidecar-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := attachments.Delete("t1", rec2.ID); err != nil {
+		t.Fatalf("Delete with symlinked sibling: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel2); err != nil || string(data) != "precious-2" {
+		t.Fatalf("external sentinel2 damaged after Delete: data=%q err=%v", string(data), err)
+	}
+}
+
+func TestDeleteRejectsSymlinkSwapBetweenLstatAndOpenRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink swap test requires Unix symlink permissions")
+	}
+	attachments, metadata := newTestStores(t)
+	seedThread(t, metadata, "t1")
+
+	victim, err := uploadBytes(attachments, "t1", "victim.txt", "text/plain", textData(t, "victim-bytes"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := uploadBytes(attachments, "t1", "target.txt", "text/plain", textData(t, "target-bytes"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, victimPath, err := attachments.PathForThread("t1", victim.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, targetPath, err := attachments.PathForThread("t1", target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Dir(targetPath)
+
+	// Deterministically swap targetDir for a relative symlink pointing at
+	// victim's per-attachment directory between root.Lstat and root.OpenRoot.
+	attachments.afterAttachmentDirLstat = func() {
+		if err := os.RemoveAll(targetDir); err != nil {
+			t.Errorf("remove targetDir in hook: %v", err)
+			return
+		}
+		if err := os.Symlink(victim.ID, targetDir); err != nil {
+			t.Errorf("symlink swap in hook: %v", err)
+		}
+	}
+
+	if err := attachments.Delete("t1", target.ID); err == nil {
+		t.Fatal("Delete succeeded across symlink swap between Lstat and OpenRoot, want error")
+	}
+	got, err := os.ReadFile(victimPath)
+	if err != nil || string(got) != "victim-bytes" {
+		t.Fatalf("victim attachment damaged after swapped Delete: data=%q err=%v", string(got), err)
 	}
 }
 

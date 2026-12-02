@@ -15,6 +15,9 @@ import (
 // are set here. Parts are the person's text only: what the app wrote never
 // enters the composer (agentPartsNotTakenIn).
 func (a *App) restoreQueuedDraft(threadID string, parts []composerdraft.Part, restore store.QueueDraftRestore) error {
+	if hook := a.flushDispatch.testBeforeRestoreDraftRead; hook != nil {
+		hook(threadID)
+	}
 	current, _, err := a.store.GetThreadDraft(threadID)
 	if err != nil {
 		return err

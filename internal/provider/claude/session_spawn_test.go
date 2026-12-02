@@ -203,6 +203,44 @@ func TestWriteSystemPromptFile(t *testing.T) {
 	RemoveSystemPromptFile(path)
 }
 
+func TestWriteMCPConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	path, err := WriteMCPConfigFile(dir, nil)
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile(nil) error = %v", err)
+	}
+	if path != "" {
+		RemoveMCPConfigFile(path)
+		t.Fatalf("WriteMCPConfigFile(nil) = %q, want empty", path)
+	}
+	servers := map[string]any{
+		"ao-thread-tools": map[string]any{"url": "http://127.0.0.1:4321/mcp/11111111-2222-3333-4444-555555555555"},
+	}
+	if path, err := WriteMCPConfigFile("", servers); err == nil {
+		RemoveMCPConfigFile(path)
+		t.Fatalf("WriteMCPConfigFile with no dir = %q, want error", path)
+	}
+	path, err = WriteMCPConfigFile(dir, servers)
+	if err != nil {
+		t.Fatalf("WriteMCPConfigFile() error = %v", err)
+	}
+	if filepath.Dir(path) != dir {
+		t.Errorf("mcp config file = %s, want it in %s", path, dir)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat mcp config file: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("mcp config file mode = %o, want 0600", perm)
+	}
+	RemoveMCPConfigFile(path)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("mcp config file still present after removal: %v", err)
+	}
+	RemoveMCPConfigFile(path)
+}
+
 // TestBuildArgsDangerousSkipPermissions confirms the full-access flow emits
 // the bypass permission mode plus the bare dangerous-skip allow flag.
 func TestBuildArgsDangerousSkipPermissions(t *testing.T) {
