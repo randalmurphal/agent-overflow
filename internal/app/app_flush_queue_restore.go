@@ -113,7 +113,11 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 	if len(drained) == 0 {
 		return flushRestore{}
 	}
-	return a.restoreFlushItemsToDraftOwing(threadID, drained, queueRestoredReasonSessionDied)
+	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, queueRestoredReasonSessionDied)
+	if len(restore.requeueFailed.untransferred) > 0 {
+		a.triage.ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
+	}
+	return restore
 }
 
 // restoreUndeliveredSends returns the sends Claude cancelled without running
@@ -160,10 +164,55 @@ func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID str
 	}
 	sortByEnqueuedAt(pending)
 	a.restoreFlushItemsToDraftLockedCtxWithCommit(ctx, threadID, pending, queueRestoredReasonNotDelivered, func(restore flushRestore) {
-		if restore.failed == nil || (len(restore.requeued) > 0 && restore.requeueFailed.persist == nil) {
+		if restore.failed == nil {
 			a.triage.RemoveUndeliveredSends(threadID, pending)
+			return
+		}
+		transferred := excludeUndeliveredItems(pending, restore.requeueFailed.untransferred)
+		if len(transferred) > 0 {
+			a.triage.RemoveUndeliveredSends(threadID, transferred)
 		}
 	})
+}
+
+func excludeUndeliveredItems(all, excluded []triage.UnconfirmedFlushItem) []triage.UnconfirmedFlushItem {
+	if len(excluded) == 0 {
+		return all
+	}
+	used := make([]bool, len(excluded))
+	kept := make([]triage.UnconfirmedFlushItem, 0, len(all))
+	for _, item := range all {
+		skip := false
+		for i, ex := range excluded {
+			if !used[i] && sameUnconfirmedItem(item, ex) {
+				used[i] = true
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+func sameUnconfirmedItem(a, b triage.UnconfirmedFlushItem) bool {
+	if a.QuietItem != nil || b.QuietItem != nil {
+		if a.QuietItem == nil || b.QuietItem == nil {
+			return false
+		}
+		if a.QuietItem.ID != "" || b.QuietItem.ID != "" {
+			return a.QuietItem.ID == b.QuietItem.ID
+		}
+	}
+	if a.QueueItemID != "" || b.QueueItemID != "" {
+		return a.QueueItemID == b.QueueItemID
+	}
+	if a.UserItemID != "" || b.UserItemID != "" {
+		return a.UserItemID == b.UserItemID
+	}
+	return a.Message == b.Message && a.EnqueuedAt == b.EnqueuedAt
 }
 
 // sortByEnqueuedAt orders restored messages oldest first; an item with no

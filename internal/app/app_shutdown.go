@@ -561,10 +561,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// row goroutines can stop and release their parse trees.
 	a.highlightService().Close()
 
-	// Step 9: close SQLite last. Triage, replay, provider sessions,
-	// and the logger have all flushed by this point; anyone calling
-	// into the store after this will see a closed-db error rather
-	// than corrupting a half-shut database.
+	// Step 9: close SQLite last. Close the store-restore/settlement gate and
+	// join any admitted post-send settlement or restore before closing SQLite
+	// so accepted sends always retire their durable queue rows before close.
+	a.closeStoreRestoreGate(ctx)
 	if a.store != nil {
 		record("close store", a.store.Close())
 	}

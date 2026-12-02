@@ -327,6 +327,19 @@ func sameUndeliveredSend(a, b UnconfirmedFlushItem) bool {
 	return a.Message == b.Message && a.EnqueuedAt == b.EnqueuedAt
 }
 
+// ReaddUndeliveredSends returns items that a destructive drain (session death)
+// could neither restore to the composer draft nor mark for durable requeue back
+// to threadID's undelivered list so they remain owned solely by undeliveredSends.
+func (r *Router) ReaddUndeliveredSends(threadID string, items []UnconfirmedFlushItem) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.state(threadID)
+	st.undeliveredSends = append(append([]UnconfirmedFlushItem(nil), items...), st.undeliveredSends...)
+}
+
 // DrainAllUndeliveredSends takes every remaining undelivered send across all
 // threads, used by shutdown after provider sessions and flush workers have
 // stopped so any unrun direct sends (contended cancelled sends or clean-exit
