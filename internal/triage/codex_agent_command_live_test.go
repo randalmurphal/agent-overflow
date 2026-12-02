@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -100,8 +101,9 @@ func TestCodexAgentCommandIsLiveWorkOnceItsAgentYieldsIt(t *testing.T) {
 		t.Fatalf("count = %d, want the agent and its yielded command", got)
 	}
 	target, ok := router.LiveCodexCommandStopTarget("t1", "cmd-1")
-	if !ok || target != (CodexCommandStopTarget{AgentThreadID: "child-1", ProcessID: "1000"}) {
-		t.Fatalf("stop target = %+v ok=%v, want process 1000 on child-1", target, ok)
+	want := CodexCommandStopTarget{AgentThreadID: "child-1", ProcessID: "1000", AgentThreadLaunchIDs: []string{"cmd-1"}}
+	if !ok || !reflect.DeepEqual(target, want) {
+		t.Fatalf("stop target = %+v ok=%v, want %+v", target, ok, want)
 	}
 
 	// The agent's turn ends and its command keeps running: the command
@@ -178,7 +180,7 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 		// The thread closed with no signal, and Codex refused a Stop of
 		// the command because it no longer holds the thread.
 		"Codex refused a Stop of it": func(_ *testing.T, r *Router) {
-			r.EndCodexCommand("t1", "cmd-1")
+			r.EndCodexCommands("t1", "cmd-1")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -195,6 +197,9 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 			}
 			if got := router.CountLiveCodexBackgroundTasks("t1"); got != 2 {
 				t.Fatalf("count before the close = %d, want both commands", got)
+			}
+			if target, _ := router.LiveCodexCommandStopTarget("t1", "cmd-1"); !slices.Equal(target.AgentThreadLaunchIDs, []string{"cmd-1"}) {
+				t.Fatalf("commands on child-1 = %v, want cmd-1 only", target.AgentThreadLaunchIDs)
 			}
 
 			closeThread(t, router)
@@ -249,6 +254,14 @@ func TestCodexQueuedMessageIsSentWhenTheLastAgentCommandEnds(t *testing.T) {
 			calls := rec.waitForAtLeastCalls(t, 1)
 			if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
 				t.Fatalf("dispatches after the command ended = %+v, want queue:0 once", calls)
+			}
+
+			// A repeat of the unload ends no command, so it is no boundary:
+			// a message queued since stays queued.
+			router.RegisterQueueItem("t1", makeQueueItem("queue:1", "later"))
+			childStatus(t, router, "spawn-1", "child-1", "notLoaded")
+			if !router.HasQueuedFlushItems("t1") {
+				t.Fatal("a repeated unload sent a queued message")
 			}
 		})
 	}
@@ -324,8 +337,9 @@ func TestCodexRetiredSessionUnloadEndsNoCommand(t *testing.T) {
 	start.SessionToken = "session-b"
 	handle(t, router, start)
 
-	router.endCodexAgentCommands("t1", "session-a", "child-1")
-
+	if router.endCodexAgentCommands("t1", "session-a", "child-1") {
+		t.Fatal("a retired session's unload ended a command")
+	}
 	if got := router.CountLiveCodexBackgroundTasks("t1"); got != 1 {
 		t.Fatalf("count after a retired session's unload = %d, want the command still live", got)
 	}

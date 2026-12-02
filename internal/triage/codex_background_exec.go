@@ -3,7 +3,6 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ type unifiedExecTracker struct {
 	released bool
 	// ended marks an agent's command Codex no longer runs though it
 	// reported no completion: its thread closed (endCodexAgentCommands,
-	// EndCodexCommand) or a revert's clean killed it
+	// EndCodexCommands) or a revert's clean killed it
 	// (ClearLiveCodexBackgroundTasks). It is no longer live work; the
 	// tracker stays only so a completion Codex still writes saves the
 	// command's row.
@@ -374,21 +373,21 @@ func removeCodexUnifiedExecTrackerLocked(state *codexBackgroundState, tracker *u
 	delete(state.unifiedExec, tracker.launchID)
 }
 
-// endCodexAgentCommands ends the commands the agent threads in agentThreadIDs
-// run: those threads closed. A Codex thread's shutdown terminates every
+// endCodexAgentCommands ends the commands the agent thread agentThreadID
+// runs: the thread closed. A Codex thread's shutdown terminates every
 // process it holds (codex-rs shutdown_session_runtime calls
 // terminate_all_processes) and promises no completion for them, so the
 // close is the last evidence the command's end can have. Without it the
-// command would stay counted until the session ended. The caller runs the
-// queue boundary check once its own state is settled.
-func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThreadIDs ...string) {
+// command would stay counted until the session ended. It reports whether it
+// ended any; the caller then runs the queue boundary check once its own
+// state is settled.
+func (r *Router) endCodexAgentCommands(threadID, sessionToken, agentThreadID string) bool {
 	ended := false
 	r.mu.Lock()
 	state := r.codexBackgroundIfPresent(threadID)
-	if state != nil && !r.frameRetiredLocked(threadID, sessionToken) {
+	if state != nil && agentThreadID != "" && !r.frameRetiredLocked(threadID, sessionToken) {
 		for _, tracker := range state.unifiedExec {
-			if tracker != nil && tracker.agentThreadID != "" && slices.Contains(agentThreadIDs, tracker.agentThreadID) &&
-				endCodexCommandLocked(state, tracker) {
+			if tracker != nil && tracker.agentThreadID == agentThreadID && endCodexCommandLocked(state, tracker) {
 				ended = true
 			}
 		}
@@ -397,16 +396,23 @@ func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThrea
 	if ended {
 		r.emitCodexBackgroundChanged(threadID)
 	}
+	return ended
 }
 
-// EndCodexCommand ends one command whose Stop the live session's Codex
-// refused because it no longer holds the command's thread. Only the command
-// the Stop named: the thread can have been resumed since, with new commands.
-// A queued message that waited on it is released.
-func (r *Router) EndCodexCommand(threadID, launchID string) {
+// EndCodexCommands ends the named commands: the live session's Codex refused
+// a Stop of one because it no longer holds the thread that ran them
+// (CodexCommandStopTarget.AgentThreadLaunchIDs). A queued message that
+// waited on them is released.
+func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
+	ended := false
 	r.mu.Lock()
-	state := r.codexBackgroundIfPresent(threadID)
-	ended := state != nil && endCodexCommandLocked(state, state.unifiedExec[launchID])
+	if state := r.codexBackgroundIfPresent(threadID); state != nil {
+		for _, launchID := range launchIDs {
+			if endCodexCommandLocked(state, state.unifiedExec[launchID]) {
+				ended = true
+			}
+		}
+	}
 	r.mu.Unlock()
 	if ended {
 		r.emitCodexBackgroundChanged(threadID)

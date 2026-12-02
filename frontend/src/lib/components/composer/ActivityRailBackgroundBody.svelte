@@ -211,7 +211,7 @@
         // say so instead of letting the click look ignored.
         const terminated = await TerminateCodexBackgroundTerminal(threadId, stopTarget);
         if (!terminated) {
-          addToast('info', 'Codex did not stop that terminal. It may have already exited.');
+          addToast('info', 'Codex could not confirm that the terminal stopped.');
         }
       }
     } catch (err) {

@@ -1415,13 +1415,19 @@ func (r *Router) handleSubagentNotification(evt provider.ProviderEvent) error {
 	return r.observeCodexSubagentNotification(evt)
 }
 
-// An agent's status can end its commands (its thread unloaded) and the
-// agent's own run, either of which a queued message may have waited on.
+// A thread Codex unloaded ended its commands. A queued message that waited
+// on the last of them is rechecked once the agent's own status is settled;
+// a status that ended no command is no boundary.
 func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
+	signal := decodeCodexSubagentSignalMeta(evt.Meta)
+	endedCommands := strings.TrimSpace(signal.Status) == "notLoaded" &&
+		r.endCodexAgentCommands(evt.ThreadID, evt.SessionToken, strings.TrimSpace(signal.AgentPath))
 	if err := r.observeCodexSubagentStatus(evt); err != nil {
 		return err
 	}
-	r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+	if endedCommands {
+		r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+	}
 	return nil
 }
 

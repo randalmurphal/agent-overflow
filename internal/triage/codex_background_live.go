@@ -109,6 +109,11 @@ func (r *Router) ListLiveCodexBackgroundTasks(threadID string, _ int64, _ int64)
 type CodexCommandStopTarget struct {
 	AgentThreadID string
 	ProcessID     string
+	// AgentThreadLaunchIDs are the commands tracked on the agent thread as
+	// the target is resolved, the named one among them, sorted. A Stop Codex
+	// then refuses because the thread is gone ended exactly these: a command
+	// the thread starts after a later resume is not among them.
+	AgentThreadLaunchIDs []string
 }
 
 // LiveCodexCommandStopTarget resolves launchID to its stop target. ok is
@@ -124,7 +129,16 @@ func (r *Router) LiveCodexCommandStopTarget(threadID, launchID string) (target C
 	if !codexCommandStoppableLocked(state, tracker) {
 		return CodexCommandStopTarget{}, false
 	}
-	return CodexCommandStopTarget{AgentThreadID: tracker.agentThreadID, ProcessID: strings.TrimSpace(tracker.processID)}, true
+	target = CodexCommandStopTarget{AgentThreadID: tracker.agentThreadID, ProcessID: strings.TrimSpace(tracker.processID)}
+	if target.AgentThreadID != "" {
+		for _, other := range state.unifiedExec {
+			if other != nil && other.agentThreadID == target.AgentThreadID {
+				target.AgentThreadLaunchIDs = append(target.AgentThreadLaunchIDs, other.launchID)
+			}
+		}
+		sort.Strings(target.AgentThreadLaunchIDs)
+	}
+	return target, true
 }
 
 // CodexAgentThreadsRunningCommands returns the agent threads of threadID

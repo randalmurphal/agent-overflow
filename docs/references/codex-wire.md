@@ -1758,7 +1758,7 @@ the command its `itemId` names.
 
 An agent's command stops being live work when its thread is reported
 `notLoaded` (`endCodexAgentCommands`) or when Codex refuses a Stop of it
-with `thread not found` (`EndCodexCommand`). A completion Codex still writes
+with `thread not found` (`EndCodexCommands`). A completion Codex still writes
 for it saves its row, and so does the completion of a command a revert's
 clean killed. `false` from a terminate ends nothing: the Stop fails and the
 row stays. A clean of a thread Codex refuses as not found has nothing left

@@ -58,11 +58,12 @@ type terminalCall struct{ AgentThreadID, ProcessID string }
 
 // terminalAnswers is what a fake Codex session answers: every terminate
 // with terminated and terminateErr, and a clean of a thread with that
-// thread's cleanErr.
+// thread's cleanErr. duringTerminate runs while a terminate is in flight.
 type terminalAnswers struct {
-	terminated   bool
-	terminateErr error
-	cleanErr     map[string]error
+	terminated      bool
+	terminateErr    error
+	cleanErr        map[string]error
+	duringTerminate func()
 }
 
 // agentTerminalSession installs a Codex session on threadID that owns the
@@ -76,6 +77,9 @@ func agentTerminalSession(t *testing.T, app *App, threadID string, answers termi
 		func(ctx context.Context, agentThreadID, processID string) (bool, error) {
 			if _, ok := ctx.Deadline(); !ok {
 				t.Error("terminate has no deadline")
+			}
+			if answers.duringTerminate != nil {
+				answers.duringTerminate()
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -229,7 +233,7 @@ func TestStopBackgroundTasksKeepsACodexCommandCodexDidNotStop(t *testing.T) {
 	t.Parallel()
 	app, thread := codexThreadWithAgentCommands(t)
 	terminates, _ := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: false})
-	want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopFailed, Error: "the command was not stopped by Codex"}}
+	want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopFailed, Error: "the stop was not confirmed by Codex"}}
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-agent"})
@@ -245,20 +249,26 @@ func TestStopBackgroundTasksKeepsACodexCommandCodexDidNotStop(t *testing.T) {
 	}
 }
 
-// A thread Codex no longer holds was shut down, which ended the command a
-// Stop named there. The Stop ends that command only: the thread can have
-// been resumed since, with commands of its own.
+// A thread Codex no longer holds was shut down, which ended every command
+// it ran when the Stop was sent: the one the Stop named and the thread's
+// others. A command the thread starts after a resume, while the Stop is in
+// flight, is not one of them.
 func TestStopBackgroundTasksEndsTheCommandsOfAnAgentThreadCodexClosed(t *testing.T) {
 	t.Parallel()
 	app, thread := codexThreadWithAgentCommands(t)
-	agentTerminalSession(t, app, thread.ID, terminalAnswers{terminateErr: codex.ErrAgentThreadClosed})
+	agentTerminalSession(t, app, thread.ID, terminalAnswers{
+		terminateErr: codex.ErrAgentThreadClosed,
+		duringTerminate: func() {
+			seedCodexAgentCommand(t, app, thread.ID, "spawn-1", "child-1", "cmd-after-resume", "5000", true)
+		},
+	})
 
 	results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-agent"})
 
 	if want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopEnded}}; err != nil || !reflect.DeepEqual(results, want) {
 		t.Fatalf("results = %+v, %v; want %+v", results, err, want)
 	}
-	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-root", "cmd-unpolled"}; !slices.Equal(got, want) {
+	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-after-resume", "cmd-root"}; !slices.Equal(got, want) {
 		t.Fatalf("live commands = %v, want %v", got, want)
 	}
 }

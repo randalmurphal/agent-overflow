@@ -262,17 +262,13 @@ func stoppedOwner(row store.Item, byID map[string]store.Item, stoppedRoots map[s
 // terminal, so an agent's terminal is stopped only when it is named. A
 // launch that is neither had already ended.
 func (a *App) stopCodexBackgroundTasks(threadID string, named []string) []BackgroundTaskStop {
-	agents := make(map[string]bool)
-	for _, agent := range a.triage.ListLiveCodexAgentTasks(threadID) {
-		agents[agent.ID] = true
-	}
 	results := make([]BackgroundTaskStop, len(named))
 	runBounded(len(named), backgroundStopsInFlight, func(i int) {
 		var (
 			stopped bool
 			err     error
 		)
-		if agents[named[i]] {
+		if a.triage.CodexAgentIsLive(threadID, named[i]) {
 			stopped, err = a.codexAppService().StopSubagent(threadID, named[i])
 		} else {
 			stopped, err = a.terminateCodexBackgroundCommand(threadID, named[i])
@@ -303,13 +299,14 @@ func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, 
 	terminated, err := a.codexAppService().TerminateBackgroundTerminal(threadID, target.AgentThreadID, target.ProcessID)
 	switch {
 	case errors.Is(err, codex.ErrAgentThreadClosed):
-		// The thread's shutdown ended the command, with no signal here.
-		a.triage.EndCodexCommand(threadID, launchID)
+		// The thread's shutdown ended every command it ran when the Stop
+		// was sent, with no signal here.
+		a.triage.EndCodexCommands(threadID, target.AgentThreadLaunchIDs...)
 		return false, nil
 	case err == nil && !terminated:
 		// Codex found no such process or could not confirm the kill. Its
 		// answer does not say which, so the command stays listed.
-		return false, errors.New("the command was not stopped by Codex")
+		return false, errors.New("the stop was not confirmed by Codex")
 	}
 	return terminated, err
 }

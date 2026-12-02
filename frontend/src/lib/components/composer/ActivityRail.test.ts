@@ -781,7 +781,7 @@ describe('<ActivityRail>', () => {
     {
       name: 'surfaces terminated:false as state instead of swallowing it',
       terminate: async () => false,
-      toasts: [{ type: 'info', message: 'Codex did not stop that terminal. It may have already exited.' }],
+      toasts: [{ type: 'info', message: 'Codex could not confirm that the terminal stopped.' }],
     },
     {
       name: 'stays quiet when the terminate actually killed something',
