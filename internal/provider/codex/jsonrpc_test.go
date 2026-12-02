@@ -198,11 +198,11 @@ func TestCodexSendRequestContextCancel(t *testing.T) {
 	cancel() // cancel immediately
 
 	_, err := s.sendRequest(ctx, "test/method", nil)
-	if err == nil {
-		t.Fatal("expected context canceled error")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("sendRequest(pre-canceled) err = %v, want context.Canceled", err)
 	}
-	// The request reached the wire; its cancelled waiter answers nothing.
-	fx.claimRequest()
+	// Pre-canceled ctx must fail before writing anything to the wire
+	// (connFixture's cleanup fails the test if any unclaimed request was written).
 }
 
 func TestCodexSendRequestReturnsErrorWhenSessionStops(t *testing.T) {

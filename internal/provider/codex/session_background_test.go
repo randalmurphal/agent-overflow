@@ -141,7 +141,6 @@ func TestSession_CleanBackgroundTerminals_ContextCanceled(t *testing.T) {
 	start := time.Now()
 	err := s.CleanBackgroundTerminals(ctx)
 	elapsed := time.Since(start)
-	fx.claimRequest()
 
 	if err == nil {
 		t.Fatal("CleanBackgroundTerminals: expected context-canceled error, got nil")
