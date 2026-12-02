@@ -47,7 +47,7 @@ func (a *App) openExternalURL(ctx context.Context, rawURL string) error {
 // detection, EntryLimit truncation) lives in internal/dirbrowse. This reads
 // the selected computer; it opens no native picker and works for paired clients.
 //
-//ao:scope files:read
+//ao:scope threads:operate
 //ao:route selected
 func (a *App) BrowseDirectory(path string) (dirbrowse.Listing, error) {
 	return dirbrowse.Browse(path)

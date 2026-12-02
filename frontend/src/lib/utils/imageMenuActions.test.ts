@@ -482,6 +482,7 @@ describe('local images', () => {
     nativeShell.value = false;
     webviewHosted.value = false;
     scopes.host = false;
+    scopes.write = true;
     scopes.files = true;
     toasts.length = 0;
     toastErrors.length = 0;
@@ -708,14 +709,14 @@ describe('local images', () => {
       expect(toastErrors).toEqual([expect.any(Error), expect.any(Error)]);
     });
 
-    it('needs files:read only where the owning computer writes the file', () => {
-      scopes.files = false;
+    it('needs attachments:write only where the owning computer writes the file', () => {
+      scopes.write = false;
       // Connected browser: a download reads through the route the timeline does.
       expect(saveMenuImageGrant(LOCAL)).toBe('granted');
-      // On the owning computer: SaveLocalImage, which is files:read.
+      // On the owning computer: SaveLocalImage, which is attachments:write.
       scopes.host = true;
       expect(saveMenuImageGrant(LOCAL)).toBe('refused');
-      scopes.files = true;
+      scopes.write = true;
       expect(saveMenuImageGrant(LOCAL)).toBe('granted');
     });
 
@@ -768,6 +769,7 @@ describe('repository images', () => {
     nativeShell.value = false;
     webviewHosted.value = false;
     scopes.host = false;
+    scopes.write = true;
     scopes.files = true;
     toasts.length = 0;
     toastErrors.length = 0;
@@ -917,15 +919,15 @@ describe('repository images', () => {
       expect(toastErrors).toHaveLength(3);
     });
 
-    it('needs files:read only where the owning computer writes the file', () => {
-      scopes.files = false;
+    it('needs attachments:write only where the owning computer writes the file', () => {
+      scopes.write = false;
       expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');
       scopes.host = true;
       expect(saveMenuImageGrant(REPOSITORY)).toBe('refused');
-      scopes.files = true;
+      scopes.write = true;
       expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');
       // Opening the forge page needs no grant.
-      scopes.files = false;
+      scopes.write = false;
       scopes.host = false;
       nativeShell.value = true;
       expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');

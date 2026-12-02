@@ -57,7 +57,7 @@ ticketed `GET /attachments/image/{contentID}`), so a paired browser sees
 them too. A local image has the image menu with Copy Path and Copy
 Markdown, which copy the reference as the agent wrote it; Copy Image and
 a browser download read the original (`maxWidth` 0), and Save elsewhere
-is `SaveLocalImage` on the thread's computer (`files:read`). A forge
+is `SaveLocalImage` on the thread's computer (`attachments:write`). A forge
 attachment referenced by PR/MR
 content (a GitLab `/uploads/<hex>/` path, a GitHub user-attachment URL,
 an `<img>` or `<video>` src, including one inside an HTML wrapper the

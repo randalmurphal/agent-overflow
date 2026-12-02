@@ -76,7 +76,7 @@ func (a *App) GetLocalImage(path, workspacePath string, maxWidth int) (LocalImag
 // there, and returns the path it wrote. The same gate and image checks as
 // GetLocalImage apply, so it copies nothing a chat could not display.
 //
-//ao:scope files:read
+//ao:scope attachments:write
 //ao:route selected
 func (a *App) SaveLocalImage(path, workspacePath string) (string, error) {
 	original, err := localimage.ReadOriginal(path, workspacePath)

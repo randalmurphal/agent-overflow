@@ -97,7 +97,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "BeginThreadTransfer", ID: 3037746585, Scope: "threads:operate", Route: "thread", Remote: true},                                   // main.App.BeginThreadTransfer
 	{Name: "BindThreadTransferDestination", ID: 3259519667, Scope: "threads:operate", Route: "thread", Remote: true},                         // main.App.BindThreadTransferDestination
 	{Name: "BookmarkUIRenderTrace", ID: 1374242488, Scope: "host", Route: "home"},                                                            // main.App.BookmarkUIRenderTrace
-	{Name: "BrowseDirectory", ID: 320967638, Scope: "files:read", Route: "selected"},                                                         // main.App.BrowseDirectory
+	{Name: "BrowseDirectory", ID: 320967638, Scope: "threads:operate", Route: "selected"},                                                    // main.App.BrowseDirectory
 	{Name: "BrowserCompanionDo", ID: 197228034, Scope: "host", Route: "home"},                                                                // main.App.BrowserCompanionDo
 	{Name: "BrowserCompanionFind", ID: 1528700844, Scope: "host", Route: "home"},                                                             // main.App.BrowserCompanionFind
 	{Name: "BrowserCompanionPaneAttach", ID: 205254296, Scope: "host", Route: "home"},                                                        // main.App.BrowserCompanionPaneAttach
@@ -514,8 +514,8 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SaveCIArtifacts", ID: 1986917811, Scope: "git:operate", Route: "selected", Budget: 30 * time.Minute},                             // main.App.SaveCIArtifacts
 	{Name: "SaveDraft", ID: 3025273299, Scope: "threads:operate", Route: "thread"},                                                           // main.App.SaveDraft
 	{Name: "SaveForgeAttachment", ID: 2960563266, Scope: "git:operate", Route: "selected", Budget: 11 * time.Minute},                         // main.App.SaveForgeAttachment
-	{Name: "SaveGitBlobImage", ID: 3614441608, Scope: "files:read", Route: "workspace"},                                                      // main.App.SaveGitBlobImage
-	{Name: "SaveLocalImage", ID: 1040176720, Scope: "files:read", Route: "selected"},                                                         // main.App.SaveLocalImage
+	{Name: "SaveGitBlobImage", ID: 3614441608, Scope: "attachments:write", Route: "workspace"},                                               // main.App.SaveGitBlobImage
+	{Name: "SaveLocalImage", ID: 1040176720, Scope: "attachments:write", Route: "selected"},                                                  // main.App.SaveLocalImage
 	{Name: "SavePRCIJobLog", ID: 1537914193, Scope: "git:operate", Route: "selected", Budget: 15 * time.Minute},                              // main.App.SavePRCIJobLog
 	{Name: "SavePRCIJobLogSection", ID: 1281545488, Scope: "git:operate", Route: "selected"},                                                 // main.App.SavePRCIJobLogSection
 	{Name: "SaveTrackerAttachment", ID: 1443136041, Scope: "tracker:operate", Route: "home", Budget: 30 * time.Minute},                       // main.App.SaveTrackerAttachment
