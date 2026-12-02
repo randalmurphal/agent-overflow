@@ -73,23 +73,26 @@ func (s *Store) RestoreFrom(srcPath string) (Identity, error) {
 	// post-commit callbacks acquire other store mutexes (such as
 	// forgetMirrorReads -> mirrorReads.mu, which BeginMirrorRead holds while
 	// waiting for the writer connection).
-	identity, changedSpawns, err := s.restoreFromScratch(context.Background(), scratch)
+	identity, changedSpawns, committed, err := s.restoreFromScratch(context.Background(), scratch)
+	if committed {
+		// The mirror's roots went with its rows (restoreEmptiesTable), and so
+		// do their read clocks. Run post-commit notifications even if cleanup
+		// (DETACH / PRAGMA / conn.Close) reported an error after Commit.
+		s.forgetMirrorReads()
+		for _, token := range changedSpawns {
+			s.noteThreadRequestChanged(ThreadRequestChange{Token: token})
+		}
+	}
 	if err != nil {
 		return Identity{}, err
-	}
-	// The mirror's roots went with its rows (restoreEmptiesTable), and so
-	// do their read clocks.
-	s.forgetMirrorReads()
-	for _, token := range changedSpawns {
-		s.noteThreadRequestChanged(ThreadRequestChange{Token: token})
 	}
 	return identity, nil
 }
 
-func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identity Identity, changedSpawns []string, retErr error) {
+func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identity Identity, changedSpawns []string, committed bool, retErr error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return Identity{}, nil, fmt.Errorf("store: acquire restore connection: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: acquire restore connection: %w", err)
 	}
 	defer func() {
 		if err := conn.Close(); err != nil && retErr == nil {
@@ -99,7 +102,7 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 
 	tables, err := userTablesConn(ctx, conn)
 	if err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 
 	// Read the LIVE backend id before anything touches store_meta.
@@ -113,11 +116,11 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// back.
 	liveBackendID, err := backendIDForRestoreQ(&connQueryer{ctx: ctx, conn: conn})
 	if err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 
 	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS restore_src", scratch); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: attach snapshot: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: attach snapshot: %w", err)
 	}
 	defer func() {
 		if _, err := conn.ExecContext(ctx, "DETACH DATABASE restore_src"); err != nil && retErr == nil {
@@ -127,17 +130,17 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 
 	srcTables, err := attachedTablesConn(ctx, conn)
 	if err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 
 	// Run refusal and snapshot-compatibility checks BEFORE disabling
 	// foreign keys so a refused restore never toggles foreign_keys=OFF.
 	if err := checkRestorePreconditions(ctx, conn, tables, srcTables); err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: disable foreign keys: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: disable foreign keys: %w", err)
 	}
 	defer func() {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
@@ -160,10 +163,10 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return Identity{}, nil, fmt.Errorf("store: begin restore: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: begin restore: %w", err)
 	}
 	defer func() {
-		if retErr != nil {
+		if retErr != nil && !committed {
 			if rbErr := tx.Rollback(); rbErr != nil {
 				retErr = fmt.Errorf("%w (rollback: %v)", retErr, rbErr)
 			}
@@ -180,7 +183,7 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// `threads` in userTables' ORDER BY — a correctness argument resting
 	// on a collation accident. Dropping them makes it structural.
 	if _, err := tx.Exec(dropHistoryRevTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: drop history triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: drop history triggers: %w", err)
 	}
 	// The background-launch settlement triggers come off for the same
 	// reason, plus one of their own: the copy replays `items` in table
@@ -189,38 +192,38 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// flag the snapshot already carries settled. Dropping them makes the
 	// restored flag the snapshot's by construction.
 	if _, err := tx.Exec(dropBackgroundSettleTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: drop background settle triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: drop background settle triggers: %w", err)
 	}
 
 	// The pointer-fork triggers guard live writes: deleting a source that
 	// forks still read, or an item below a fork's cut. The clear and the
 	// copy replace every row with the snapshot's, lineage included.
 	if _, err := tx.Exec(dropForkTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend fork triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend fork triggers: %w", err)
 	}
 
 	if _, err := tx.Exec(dropAttachmentOwnerTriggersSQL + dropSharedChunkAdmissionTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend attachment and chunk admission triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend attachment and chunk admission triggers: %w", err)
 	}
 	// The thread rows carry the snapshot's turn-error pairs; the triggers
 	// would recompute them against half-copied tables.
 	if _, err := tx.Exec(dropThreadTurnErrorTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend turn-error triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend turn-error triggers: %w", err)
 	}
 	// The copied subagent stamps describe the copied items; stamping
 	// those items again would overwrite the snapshot's revisions.
 	if _, err := tx.Exec(dropSubagentAggregateTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend subagent stamp triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend subagent stamp triggers: %w", err)
 	}
 	// The copied rows carry the snapshot's find text, or none for v150's
 	// backfill to fill, which the snapshot's watermark runs again.
 	if _, err := tx.Exec(dropFindTextTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend find text triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend find text triggers: %w", err)
 	}
 	// The copied tallies are the snapshot's; counting the copied items and
 	// ledger rows into them again would double them.
 	if _, err := tx.Exec(dropThreadTallyTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: suspend thread tally triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: suspend thread tally triggers: %w", err)
 	}
 	// Replacing history can change the facts an owner already read under an older revision.
 	changedSpawns, err = queryStringsTx(tx, `INSERT OR REPLACE INTO main.spawn_revisions(owner_device_id, token, target, end)
@@ -234,13 +237,13 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 		        OR live.archived IS NOT saved.archived OR live.deleting IS NOT saved.deleting)
 		 RETURNING token`)
 	if err != nil {
-		return Identity{}, nil, fmt.Errorf("store: revise restored spawn links: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: revise restored spawn links: %w", err)
 	}
 	var copied []string
 	for _, table := range tables {
 		if restoreEmptiesTable(table) {
 			if _, err := tx.Exec(`DELETE FROM main."` + table + `"`); err != nil {
-				return Identity{}, nil, fmt.Errorf("store: restore: empty %s: %w", table, err)
+				return Identity{}, nil, false, fmt.Errorf("store: restore: empty %s: %w", table, err)
 			}
 			continue
 		}
@@ -249,64 +252,64 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 		}
 		copied = append(copied, table)
 		if _, err := tx.Exec(`DELETE FROM main."` + table + `"`); err != nil {
-			return Identity{}, nil, fmt.Errorf("store: restore: clear %s: %w", table, err)
+			return Identity{}, nil, false, fmt.Errorf("store: restore: clear %s: %w", table, err)
 		}
 	}
 	for _, table := range copied {
 		if !srcTables[table] {
 			// The migrated snapshot is on the same schema version, so a
 			// missing table means real corruption, not drift.
-			return Identity{}, nil, fmt.Errorf("store: restore: snapshot missing table %s", table)
+			return Identity{}, nil, false, fmt.Errorf("store: restore: snapshot missing table %s", table)
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO main.%q SELECT * FROM restore_src.%q`, table, table)); err != nil {
-			return Identity{}, nil, fmt.Errorf("store: restore: copy %s: %w", table, err)
+			return Identity{}, nil, false, fmt.Errorf("store: restore: copy %s: %w", table, err)
 		}
 	}
 	if _, err := tx.Exec(deleteOrphanTimeEntriesSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: delete the time entries of connections the snapshot lacks: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: delete the time entries of connections the snapshot lacks: %w", err)
 	}
 	// A counter follows the table it numbers, including revisions already acknowledged.
 	names, err := json.Marshal(copied)
 	if err != nil {
-		return Identity{}, nil, fmt.Errorf("store: encode restored tables: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: encode restored tables: %w", err)
 	}
 	const copiedSequences = ` WHERE name IN (SELECT value FROM json_each(?))`
 	if _, err := tx.Exec(`DELETE FROM main.sqlite_sequence`+copiedSequences, string(names)); err != nil && !isNoSuchTable(err) {
-		return Identity{}, nil, fmt.Errorf("store: restore: clear sqlite_sequence: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: clear sqlite_sequence: %w", err)
 	}
 	if srcTables["sqlite_sequence"] {
 		if _, err := tx.Exec(`INSERT INTO main.sqlite_sequence SELECT * FROM restore_src.sqlite_sequence`+copiedSequences, string(names)); err != nil && !isNoSuchTable(err) {
-			return Identity{}, nil, fmt.Errorf("store: restore: copy sqlite_sequence: %w", err)
+			return Identity{}, nil, false, fmt.Errorf("store: restore: copy sqlite_sequence: %w", err)
 		}
 	}
 	// Re-install what the copy ran without, from the same var the latest
 	// trigger migration installs, so the two can never describe different
 	// contracts.
 	if _, err := tx.Exec(historyRevTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: recreate history triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: recreate history triggers: %w", err)
 	}
 	if _, err := tx.Exec(backgroundSettleTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: recreate background settle triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: recreate background settle triggers: %w", err)
 	}
 
 	if _, err := tx.Exec(forkTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall fork triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall fork triggers: %w", err)
 	}
 
 	if _, err := tx.Exec(attachmentOwnerTriggersSQL + sharedChunkAdmissionTriggersV116SQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall attachment and chunk admission triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall attachment and chunk admission triggers: %w", err)
 	}
 	if _, err := tx.Exec(threadTurnErrorTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall turn-error triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall turn-error triggers: %w", err)
 	}
 	if _, err := tx.Exec(subagentAggregateTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall subagent stamp triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall subagent stamp triggers: %w", err)
 	}
 	if _, err := tx.Exec(findTextTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall find text triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall find text triggers: %w", err)
 	}
 	if _, err := tx.Exec(threadTallyTriggersSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reinstall thread tally triggers: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reinstall thread tally triggers: %w", err)
 	}
 
 	// The search index describes the history that was just replaced, and an
@@ -314,7 +317,7 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// and recreating it, progress row included, leaves the background build to
 	// re-derive the index from the restored corpus.
 	if _, err := tx.Exec(threadSearchResetSQL); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: reset search index: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: reset search index: %w", err)
 	}
 
 	// A restore rewinds every thread's history_rev / history_epoch to the
@@ -329,11 +332,11 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// the store, not its continuity, and the snapshot's copy of it belongs
 	// to whichever store minted the snapshot.
 	if err := remintStoreIdentityTx(tx, liveBackendID, "store: restore: re-mint replica generation"); err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 	identity, err = identityFrom(tx)
 	if err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 
 	// The deferred migration watermark describes the rows, so it comes from
@@ -341,21 +344,21 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 	// finished still needs that phase.
 	var watermark int
 	if err := tx.QueryRow(`PRAGMA restore_src.user_version`).Scan(&watermark); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: restore: read snapshot deferred migration watermark: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: restore: read snapshot deferred migration watermark: %w", err)
 	}
 	if err := writeDeferredWatermark(tx, watermark); err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 	if err := checkRestoreForeignKeysTx(ctx, tx); err != nil {
-		return Identity{}, nil, err
+		return Identity{}, nil, false, err
 	}
 	// The subagent card accumulators describe the rows being replaced.
 	s.cards.resetAll()
 
 	if err := tx.Commit(); err != nil {
-		return Identity{}, nil, fmt.Errorf("store: commit restore: %w", err)
+		return Identity{}, nil, false, fmt.Errorf("store: commit restore: %w", err)
 	}
-	return identity, changedSpawns, nil
+	return identity, changedSpawns, true, nil
 }
 
 // restoreSkipsTable reports whether the whole-database row copy leaves one

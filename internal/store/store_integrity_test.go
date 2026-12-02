@@ -674,6 +674,19 @@ func TestRollbackImportedThreadDrainsChunkBackedPostCutHistory(t *testing.T) {
 	cutTurn := 0
 	mustPointerFork(t, s, "chunk-src", "chunk-fork", ForkCut{ThroughTurn: &cutTurn})
 
+	// Localize the single-row post-cut unshared chunk (chunk 2) via UpdateItemFields
+	// before rollback so every row in chunk 2 is already in thread_import_item_overrides.
+	// RollbackImportedThread must STILL detach and GC chunk 2 (not leave its chunk ref
+	// and original payload pinned on the holder).
+	localizedSummary := "localized post-cut summary"
+	if _, err := s.UpdateItemFields("chunk-src", "c-item-2", ItemPartialUpdate{Summary: &localizedSummary}); err != nil {
+		t.Fatalf("UpdateItemFields(c-item-2): %v", err)
+	}
+	var chunk2StillAttached int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM thread_import_chunks WHERE thread_id = 'chunk-src' AND chunk_id = ?`, chunk2ID).Scan(&chunk2StillAttached); err != nil || chunk2StillAttached != 1 {
+		t.Fatalf("prerequisite: localized chunk 2 ref count = %d err=%v, want 1", chunk2StillAttached, err)
+	}
+
 	if err := s.RollbackImportedThread("chunk-src"); err != nil {
 		t.Fatalf("RollbackImportedThread(chunk-src): %v", err)
 	}
@@ -687,13 +700,18 @@ func TestRollbackImportedThreadDrainsChunkBackedPostCutHistory(t *testing.T) {
 		t.Fatalf("chunk-src remaining chunk refs = %d, want 1 (only chunk 1 with mid-chunk override)", srcChunks)
 	}
 
-	// Wholly post-cut unshared chunk 2 must be detached AND garbage-collected.
+	// Wholly post-cut unshared chunk 2 (even though localized) must be detached
+	// AND garbage-collected, and its localized item/payload must be removed.
 	var chunk2Alive int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM import_history_chunks WHERE id = ?`, chunk2ID).Scan(&chunk2Alive); err != nil {
 		t.Fatalf("check chunk 2 GC: %v", err)
 	}
 	if chunk2Alive != 0 {
-		t.Fatalf("unshared post-cut chunk 2 still exists in import_history_chunks")
+		t.Fatalf("unshared localized post-cut chunk 2 still exists in import_history_chunks")
+	}
+	var localItem2 int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE thread_id = 'chunk-src' AND id = 'c-item-2'`).Scan(&localItem2); err != nil || localItem2 != 0 {
+		t.Fatalf("localized post-cut item c-item-2 still in items: count=%d err=%v", localItem2, err)
 	}
 
 	// Shared post-cut chunk 3 must be detached from chunk-src, while STILL
