@@ -397,7 +397,7 @@ func (s *Session) InterruptIfCurrent(ctx context.Context, fence InterruptFence) 
 		"turnId":   turnID,
 	})
 
-	s.drainPendingApprovalsForScope(s.rootThreadID(), "cancel", true)
+	s.drainPendingApprovalsForScopeCtx(ctx, s.rootThreadID(), "cancel", true)
 	return true, err
 }
 

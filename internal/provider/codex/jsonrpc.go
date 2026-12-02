@@ -343,6 +343,10 @@ func (s *Session) writeErrorResponseWithData(id int64, code int, message string,
 	return s.conn.writeErrorResponseWithData(id, code, message, data)
 }
 
+func (s *Session) writeErrorResponseWithDataCtx(ctx context.Context, id int64, code int, message string, data any) error {
+	return s.conn.writeErrorResponseWithDataCtx(ctx, id, code, message, data)
+}
+
 // codexTurnTransitionReason is the magic string Codex's app-server
 // uses to recognize a JSON-RPC error as "the turn already ended,
 // drop this request silently". See

@@ -467,3 +467,115 @@ func TestCodexCancelAfterFullWriteReturnsAmbiguousOutcome(t *testing.T) {
 	}
 	fx.respond(steerReqID, `{}`)
 }
+
+// TestCodexBufferedRejectionWinsOverCanceledWaitCtx proves that when a server
+// RPC rejection is already buffered on ch at the same time ctx is cancelled,
+// wait(ctx) deterministically returns the definitive *RPCError instead of
+// letting Go's random select drop it as an ambiguous RequestWaitCanceledError.
+func TestCodexBufferedRejectionWinsOverCanceledWaitCtx(t *testing.T) {
+	t.Parallel()
+	const providerThreadID = "codex-thread-buffered-reject"
+	fx := newConnFixture(t)
+	s := fx.session(testThread, providerThreadID, func(provider.ProviderEvent) {})
+
+	for i := 0; i < 25; i++ {
+		wait, err := s.startRequest(context.Background(), "turn/start", map[string]any{"threadId": providerThreadID})
+		if err != nil {
+			t.Fatalf("iter %d startRequest: %v", i, err)
+		}
+		reqID := fx.claimRequest()
+		fx.feed(mustJSONLine(t, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"error": map[string]any{
+				"code":    -32600,
+				"message": "rejected by server",
+			},
+		}))
+		// Give readLoop a moment to buffer the response into ch before wait(canceledCtx).
+		time.Sleep(5 * time.Millisecond)
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err = wait(canceledCtx)
+		var rpcErr *RPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != -32600 {
+			t.Fatalf("iter %d wait(canceledCtx) = %v, want *RPCError(-32600), not ambiguous cancel", i, err)
+		}
+		if IsAmbiguousTurnStart(err) {
+			t.Fatalf("iter %d definitive rejection misclassified as IsAmbiguousTurnStart: %v", i, err)
+		}
+	}
+}
+
+// TestCodexDrainPendingApprovalsHonorsContextOnFullPipe proves that draining
+// pending approval responses during Interrupt or Close uses WriteLineCtx and
+// unblocks promptly when stdin is full instead of hanging forever.
+func TestCodexDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// Subprocess never reads stdin so filling the pipe blocks subsequent writes.
+	proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = proc.Kill() }()
+
+	conn := &Conn{
+		proc:    proc,
+		pending: make(map[int64]chan json.RawMessage),
+		done:    make(chan struct{}),
+		loaded:  make(map[string]struct{}),
+	}
+	rootID := "codex-approval-full-pipe"
+	s := conn.newSession(ctx, "ao-codex-approval-full-pipe", Config{ResumeThreadID: rootID}, func(provider.ProviderEvent) {}, false, nil, nil)
+	s.codexThreadID.Store(&rootID)
+
+	// Fill the stdin pipe to 0 free bytes with exact 4096-byte frames.
+	filler := bytes.Repeat([]byte("a"), 4095)
+	for i := 0; i < 256; i++ {
+		fillCtx, fillCancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		err := proc.WriteLineCtx(fillCtx, filler)
+		fillCancel()
+		if err != nil {
+			break
+		}
+	}
+
+	// Track a pending approval and drain with a cancellable ctx (Interrupt path).
+	s.trackPendingApprovalScoped(77, provider.EventApprovalResolved, s.rootThreadID())
+	drainCtx, cancelDrain := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.drainPendingApprovalsForScopeCtx(drainCtx, s.rootThreadID(), "cancel", true)
+	}()
+	time.Sleep(40 * time.Millisecond)
+	cancelDrain()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Codex drainPendingApprovalsForScopeCtx hung on full stdin pipe after ctx cancel")
+	}
+
+	// Also verify the Close-path bounded timeout unblocks on a full pipe.
+	s.trackPendingApprovalScoped(78, provider.EventApprovalResolved, s.rootThreadID())
+	boundedCtx, cancelBounded := context.WithTimeout(ctx, 80*time.Millisecond)
+	defer cancelBounded()
+	doneClose := make(chan struct{})
+	go func() {
+		defer close(doneClose)
+		s.drainPendingApprovalsCtx(boundedCtx, "cancel", true, true)
+	}()
+	select {
+	case <-doneClose:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Codex Close-path drainPendingApprovalsCtx hung on full stdin pipe")
+	}
+}

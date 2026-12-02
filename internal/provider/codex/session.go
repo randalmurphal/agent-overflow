@@ -1192,8 +1192,11 @@ func (s *Session) closeShared() error {
 	s.mu.Unlock()
 
 	// Settle any pending approvals with turnTransition so the server drops
-	// them cleanly before we unsubscribe.
-	s.drainPendingApprovals("cancel", true, true)
+	// them cleanly before we unsubscribe, bounded so a full stdin pipe cannot
+	// hang Close indefinitely.
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+	s.drainPendingApprovalsCtx(drainCtx, "cancel", true, true)
+	cancelDrain()
 	s.endSessionStartDeliveryAtTeardown()
 
 	var closeErrs []error

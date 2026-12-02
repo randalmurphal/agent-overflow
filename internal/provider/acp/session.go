@@ -217,13 +217,14 @@ type Session struct {
 	subagentWG               sync.WaitGroup
 	bgCmdWG                  sync.WaitGroup
 
-	sessionCtx      context.Context
-	sessionCancel   context.CancelFunc
-	closed          bool
-	closing         atomic.Bool
-	teardownEmitted atomic.Bool
-	readDone        chan struct{}
-	readDoneOnce    sync.Once
+	sessionCtx         context.Context
+	sessionCancel      context.CancelFunc
+	closed             bool
+	needsCancelOnClose bool
+	closing            atomic.Bool
+	teardownEmitted    atomic.Bool
+	readDone           chan struct{}
+	readDoneOnce       sync.Once
 }
 
 var _ provider.Session = (*Session)(nil)
@@ -692,6 +693,11 @@ func (s *Session) Steer(ctx context.Context, content string, opts provider.SendO
 func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.SendOptions, requireActiveTurn bool) error {
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 
 	s.questionActionMu.Lock()
@@ -1609,6 +1615,14 @@ func buildModelUsage(model string, total *provider.TokenUsage) []provider.ModelT
 // and waits briefly for in-flight prompts to settle so a subsequent resend
 // after Stop does not race into the cancelling turn.
 func (s *Session) Interrupt(ctx context.Context) error {
+	if s.closing.Load() {
+		return errors.New("acp: session is closed")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	s.questionActionMu.Lock()
 	if s.closing.Load() {
 		s.questionActionMu.Unlock()
@@ -1666,7 +1680,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		if heldForQuestion {
 			s.resolvePendingToolQuestions("declined", nil)
 		}
-		s.drainPendingApprovals("lost", false)
+		s.drainPendingApprovalsCtx(ctx, "lost", false, true)
 		writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 			SessionID: sessionID,
 		})
@@ -1687,7 +1701,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		})
 		return writeErr
 	}
-	s.drainPendingApprovals("lost", false)
+	s.drainPendingApprovalsCtx(ctx, "lost", false, true)
 	writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 		SessionID: sessionID,
 	})
@@ -2015,14 +2029,17 @@ func (s *Session) Close() error {
 	s.closed = true
 	s.closing.Store(true)
 	sessionID := s.sessionID
-	inFlight := s.inFlightPrompts > 0
+	inFlight := s.inFlightPrompts > 0 || s.needsCancelOnClose
+	s.needsCancelOnClose = false
 	s.mu.Unlock()
 
 	if s.sessionCancel != nil {
 		s.sessionCancel()
 	}
 	s.stopChunkTimer()
-	s.drainPendingApprovals("lost", true)
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), defaultCloseTimeout)
+	s.drainPendingApprovalsCtx(drainCtx, "lost", true, true)
+	cancelDrain()
 
 	var err error
 
@@ -2062,13 +2079,21 @@ func (s *Session) Close() error {
 // MarkClosing records that an intentional teardown of this session has begun
 // so a concurrent connection disconnect treats this session as intentionally
 // stopped while sibling sessions still observe an unexpected connection loss.
-// Also cancels sessionCtx so any RespondToUserInput follow-up prompt holding
-// questionActionMu unwinds immediately and releases questionActionMu.
+// Latches needsCancelOnClose if any prompt is currently in flight BEFORE
+// cancelling sessionCtx so Close still sends session/cancel even if local
+// finishers decrement inFlightPrompts to 0 first. Also cancels sessionCtx so
+// any RespondToUserInput follow-up prompt holding questionActionMu unwinds
+// immediately and releases questionActionMu.
 func (s *Session) MarkClosing() {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	if s.inFlightPrompts > 0 {
+		s.needsCancelOnClose = true
+	}
 	s.closing.Store(true)
+	s.mu.Unlock()
 	if s.sessionCancel != nil {
 		s.sessionCancel()
 	}
@@ -2084,7 +2109,7 @@ func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
 	s.signalInFlightZeroLocked()
 	s.mu.Unlock()
 	s.stopChunkTimer()
-	s.drainPendingApprovals("lost", true)
+	s.drainPendingApprovalsCtx(context.Background(), "lost", true, false)
 	s.emitTeardownOnce(exitMeta, connClosing || wasClosing)
 	s.finishReadDone()
 }
@@ -2108,7 +2133,7 @@ func (s *Session) emitTeardownOnce(exitMeta json.RawMessage, intentional bool) {
 	provider.EmitTeardownStatusWithMeta(s.emitEvent, s.threadID, exitMeta, intentional)
 }
 
-func (s *Session) drainPendingApprovals(decision string, closeRegistry bool) {
+func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decision string, closeRegistry bool, writeWire bool) {
 	released := s.approvals.Drain(closeRegistry)
 	s.mu.Lock()
 	perms := s.pendingPerms
@@ -2117,10 +2142,12 @@ func (s *Session) drainPendingApprovals(decision string, closeRegistry bool) {
 	s.mu.Unlock()
 
 	for _, r := range released {
-		if p, ok := perms[r.RequestID]; ok {
-			_ = s.conn.writeResponse(p.rpcID, RequestPermissionResult{
-				Outcome: PermissionOutcome{Outcome: "cancelled"},
-			})
+		if writeWire {
+			if p, ok := perms[r.RequestID]; ok {
+				_ = s.conn.writeResponseCtx(ctx, p.rpcID, RequestPermissionResult{
+					Outcome: PermissionOutcome{Outcome: "cancelled"},
+				})
+			}
 		}
 		s.emitEvent(provider.ProviderEvent{
 			Kind:      r.ResolveKind,

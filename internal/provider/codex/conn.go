@@ -645,41 +645,62 @@ func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, param
 		return nil, err
 	}
 
+	decodeResp := func(resp json.RawMessage, ok bool) (json.RawMessage, error) {
+		c.pendingMu.Lock()
+		delete(c.pending, id)
+		c.pendingMu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
+		}
+		var rpcResp struct {
+			Error *struct {
+				Code    int             `json:"code"`
+				Message string          `json:"message"`
+				Data    json.RawMessage `json:"data,omitempty"`
+			} `json:"error,omitempty"`
+			Result json.RawMessage `json:"result,omitempty"`
+		}
+		if err := json.Unmarshal(resp, &rpcResp); err == nil {
+			if rpcResp.Error != nil {
+				return nil, &RPCError{
+					Method:  method,
+					Code:    rpcResp.Error.Code,
+					Message: rpcResp.Error.Message,
+					Data:    rpcResp.Error.Data,
+				}
+			}
+			if len(rpcResp.Result) > 0 {
+				return rpcResp.Result, nil
+			}
+		}
+		return resp, nil
+	}
+
 	return func(ctx context.Context) (json.RawMessage, error) {
+		// Prefer an already-buffered server response (especially a definitive
+		// rejection) over returning RequestWaitCanceledError when ctx is also done.
+		select {
+		case resp, ok := <-ch:
+			return decodeResp(resp, ok)
+		default:
+		}
 		select {
 		case <-ctx.Done():
+			select {
+			case resp, ok := <-ch:
+				return decodeResp(resp, ok)
+			default:
+			}
 			abandon()
 			return nil, &RequestWaitCanceledError{Method: method, Err: ctx.Err()}
 		case resp, ok := <-ch:
-			c.pendingMu.Lock()
-			delete(c.pending, id)
-			c.pendingMu.Unlock()
-			if !ok {
-				return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
-			}
-			var rpcResp struct {
-				Error *struct {
-					Code    int             `json:"code"`
-					Message string          `json:"message"`
-					Data    json.RawMessage `json:"data,omitempty"`
-				} `json:"error,omitempty"`
-				Result json.RawMessage `json:"result,omitempty"`
-			}
-			if err := json.Unmarshal(resp, &rpcResp); err == nil {
-				if rpcResp.Error != nil {
-					return nil, &RPCError{
-						Method:  method,
-						Code:    rpcResp.Error.Code,
-						Message: rpcResp.Error.Message,
-						Data:    rpcResp.Error.Data,
-					}
-				}
-				if len(rpcResp.Result) > 0 {
-					return rpcResp.Result, nil
-				}
-			}
-			return resp, nil
+			return decodeResp(resp, ok)
 		case <-time.After(timeout):
+			select {
+			case resp, ok := <-ch:
+				return decodeResp(resp, ok)
+			default:
+			}
 			abandon()
 			return nil, &RequestTimeoutError{Method: method}
 		}
@@ -715,6 +736,10 @@ func (c *Conn) writeResponse(id int64, result any) error {
 }
 
 func (c *Conn) writeErrorResponseWithData(id int64, code int, message string, data any) error {
+	return c.writeErrorResponseWithDataCtx(context.Background(), id, code, message, data)
+}
+
+func (c *Conn) writeErrorResponseWithDataCtx(ctx context.Context, id int64, code int, message string, data any) error {
 	errFields := map[string]any{
 		"code":    code,
 		"message": message,
@@ -731,7 +756,7 @@ func (c *Conn) writeErrorResponseWithData(id int64, code int, message string, da
 	if err != nil {
 		return fmt.Errorf("codex: marshal error response: %w", err)
 	}
-	return c.proc.WriteLine(encoded)
+	return c.writeLine(ctx, encoded)
 }
 
 func (c *Conn) isThreadLoaded(providerThreadID string) bool {

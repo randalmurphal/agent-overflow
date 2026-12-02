@@ -123,6 +123,10 @@ type Session struct {
 	// Close() does not prevent Close() from running teardown.
 	closing      bool
 	closeStarted bool
+	// ptyAbortErr records an error from aborting a stalled PTY write via
+	// term.Close during StopSession so teardown surfaces it instead of
+	// silently discarding cleanup failures.
+	ptyAbortErr error
 	// awaited means a Close caller is waiting for the teardown's result. Set
 	// only by Close, before it releases. A teardown error is posted on the
 	// thread exactly when nobody awaits it once the teardown has run.
@@ -660,9 +664,13 @@ func (s *Session) teardown() error {
 	terminalID := s.terminalID
 	systemPromptPath := s.systemPromptPath
 	appendSystemPromptPath := s.appendSystemPromptPath
+	ptyAbortErr := s.ptyAbortErr
 	s.mu.Unlock()
 
 	var errs []error
+	if ptyAbortErr != nil {
+		errs = append(errs, ptyAbortErr)
+	}
 	if s.term != nil && terminalID != "" {
 		if err := s.term.Close(terminalID); err != nil {
 			errs = append(errs, err)
@@ -803,7 +811,15 @@ func (s *Session) writePTYCtx(ctx context.Context, data []byte) error {
 			term, terminalID := s.term, s.terminalID
 			s.mu.Unlock()
 			if closing && term != nil && terminalID != "" {
-				go func() { _ = term.Close(terminalID) }()
+				go func() {
+					if closeErr := term.Close(terminalID); closeErr != nil {
+						s.mu.Lock()
+						if s.ptyAbortErr == nil {
+							s.ptyAbortErr = closeErr
+						}
+						s.mu.Unlock()
+					}
+				}()
 			}
 		})
 	}

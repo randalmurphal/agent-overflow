@@ -767,6 +767,13 @@ func (c *Conn) writeNotificationCtx(ctx context.Context, method string, params a
 }
 
 func (c *Conn) writeResponse(id json.RawMessage, result any) error {
+	return c.writeResponseCtx(context.Background(), id, result)
+}
+
+func (c *Conn) writeResponseCtx(ctx context.Context, id json.RawMessage, result any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	msg := struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
@@ -780,7 +787,11 @@ func (c *Conn) writeResponse(id json.RawMessage, result any) error {
 	if err != nil {
 		return fmt.Errorf("acp: marshal response: %w", err)
 	}
-	return c.proc.WriteLine(data)
+	err = c.proc.WriteLineCtx(ctx, data)
+	if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
+		go func() { _ = c.proc.Kill() }()
+	}
+	return err
 }
 
 func (c *Conn) writeErrorResponse(id json.RawMessage, code int, message string) error {
