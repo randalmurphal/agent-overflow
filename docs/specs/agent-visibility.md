@@ -150,8 +150,8 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   agent's open button descends the pane into it. Its Stop All stops only
   the listed rows (`agent-pane-tray.spec.ts`).
 - A Codex agent's command is a tray row under its spawn once the agent
-  yielded it to the background or the execution that started it ended;
-  until then the agent's row stands for it. Its Stop names the launch, and
+  yielded it to the background or stopped running after starting it; until
+  then the agent's row stands for it. Its Stop names the launch, and
   the backend terminates the process in the agent's own Codex thread
   (`agent-visibility-codex.spec.ts`).
 - The initial prompt is a plain user-side message row nested under the

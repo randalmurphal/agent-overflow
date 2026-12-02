@@ -739,6 +739,37 @@ func (s *Session) closeChild(providerThreadID string) {
 	s.mu.Unlock()
 }
 
+// confirmChildClosed asks Codex whether it still holds a child a close_agent
+// item named, and reports the child notLoaded when it does not. The item
+// completes the same way whether the close happened or failed, and the
+// child's own notLoaded can arrive after the item, when its route is gone
+// (codex-wire.md, "One process table per thread"). A successful close has
+// removed the thread before the item is written, so the answer is settled.
+// A child Codex still holds, or one resumed meanwhile, reports nothing.
+func (s *Session) confirmChildClosed(providerThreadID string) {
+	if providerThreadID == "" || !s.hasTransport() {
+		return
+	}
+	s.startCollabAsync(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+		defer cancel()
+		_, err := s.sendRequest(ctx, "thread/backgroundTerminals/list", map[string]any{"threadId": providerThreadID})
+		if !isThreadNotLoaded(err) || s.closing.Load() {
+			return
+		}
+		s.mu.Lock()
+		_, resumed := s.collab.childRuntimeByThread[providerThreadID]
+		parentToolUseID := s.collab.childParentByThread[providerThreadID]
+		s.mu.Unlock()
+		if resumed {
+			return
+		}
+		if event := s.childStatusEvent(providerThreadID, parentToolUseID, "notLoaded"); event != nil {
+			s.emitEvent(*event)
+		}
+	})
+}
+
 // resumeClosedChild restores delivery for a child that close_agent closed,
 // under the spawn card it already has. It registers nothing for a child this
 // session never owned or one that is still live. The caller drains the child's
@@ -947,6 +978,7 @@ func (s *Session) maybeRememberCollabReceiverThreads(method string, params json.
 	case "close_agent":
 		for _, receiverThreadID := range receiverThreadIDs {
 			s.closeChild(receiverThreadID)
+			s.confirmChildClosed(receiverThreadID)
 		}
 	case "resume_agent":
 		// Codex reports "failed" for a receiver it could not resume; such a

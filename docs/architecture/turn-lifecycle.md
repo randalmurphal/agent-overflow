@@ -139,8 +139,8 @@ thread's background terminals (`ClearLiveCodexBackgroundTasks`) drops every
 tracker, its agents' included. Which tracked commands are live work, listed
 in the tray and counted by every gate on ending the session, is one rule
 (`codexCommandLiveLocked`): a top-level command, and an agent's command once
-the agent yielded it to the background or the execution that started it
-ended. An agent's command whose thread closed stays tracked for a late
+the agent yielded it to the background or stopped running after starting
+it. An agent's command whose thread closed stays tracked for a late
 completion but is no longer live work, and a queued message that waited on
 it is sent then
 ([one process table per thread](../references/codex-wire.md#one-process-table-per-thread)).

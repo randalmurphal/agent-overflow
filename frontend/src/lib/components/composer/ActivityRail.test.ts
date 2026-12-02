@@ -774,14 +774,14 @@ describe('<ActivityRail>', () => {
     expect(terminateCalls).toBe(0);
   });
 
-  // `terminated:false` means the RPC matched no running process, so no
-  // item/completed follows and the row will not change on its own. A
-  // silent no-op would read as a broken button.
+  // `terminated:false` means the kill matched no process or was not
+  // confirmed, so no item/completed follows and the row will not change on
+  // its own. A silent no-op would read as a broken button.
   it.each([
     {
       name: 'surfaces terminated:false as state instead of swallowing it',
       terminate: async () => false,
-      toasts: [{ type: 'info', message: expect.stringMatching(/already exited/i) }],
+      toasts: [{ type: 'info', message: 'Codex did not stop that terminal. It may have already exited.' }],
     },
     {
       name: 'stays quiet when the terminate actually killed something',

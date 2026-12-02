@@ -96,7 +96,8 @@ describe('Stop All in the background tray', () => {
     expect(toasts()).toEqual([]);
   });
 
-  // An agent pane's tray lists the rows under its agent, and its Stop All
+  // An agent pane's tray is this body over the rows under its agent
+  // (scopedTrayTasks, as AgentPaneComposerShell derives them). Its Stop All
   // names only those: the backend stops each named Codex terminal by itself,
   // so the root's terminal beside the agent keeps running.
   it('stops only an agent pane’s own Codex terminals', async () => {

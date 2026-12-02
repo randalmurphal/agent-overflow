@@ -180,7 +180,7 @@ func TestTerminalInteraction_DoubledResultPreservesInteractedSeq(t *testing.T) {
 		Kind:      provider.EventTerminalInteraction,
 		ThreadID:  "t1",
 		TurnID:    "turn-0",
-		ItemID:    "cmd-2",
+		ItemID:    "cmd-1",
 		Content:   "q",
 		Meta:      terminalInteractionMetaBlob(t, "pid-42", "q"),
 		Timestamp: time.Now(),

@@ -623,7 +623,7 @@ test('a command a Codex child left running is listed, counted, and stopped on th
       turns: [{ steps: [{ emit: { lines: [
         ...spawnTurnLines,
         rpc('turn/completed', { threadId: CHILD_THREAD, turn: { id: 'child-turn', status: 'completed' } }),
-      ], delayBetweenMs: 5 } }] }],
+      ] } }] }],
       afterTurns: 'silent',
     },
   });

@@ -113,8 +113,8 @@ func TestCodexAgentCommandIsLiveWorkOnceItsAgentYieldsIt(t *testing.T) {
 	if ids := router.ThreadIDsWithLiveCodexBackgroundTasks(); !slices.Equal(ids, []string{"t1"}) {
 		t.Fatalf("threads with live work = %v, want t1", ids)
 	}
-	if threads := router.CodexAgentThreadsWithCommands("t1"); !slices.Equal(threads, []string{"child-1"}) {
-		t.Fatalf("agent threads to clean = %v, want child-1", threads)
+	if threads := router.CodexAgentThreadsRunningCommands("t1"); !slices.Equal(threads, []string{"child-1"}) {
+		t.Fatalf("agent threads running commands = %v, want child-1", threads)
 	}
 
 	handle(t, router, agentCommandEvent(provider.EventToolComplete, "spawn-1", "child-1", "cmd-1", buildUnifiedExecCompleteMeta(t, "completed", "1000", "sleep 60", 0)))
@@ -163,33 +163,22 @@ func TestCodexParentedCommandWithNoAgentThreadIsNotLiveWork(t *testing.T) {
 	if _, ok := router.LiveCodexCommandStopTarget("t1", "cmd-review"); ok {
 		t.Fatal("a review's command has a stop target")
 	}
-	if threads := router.CodexAgentThreadsWithCommands("t1"); len(threads) != 0 {
-		t.Fatalf("agent threads to clean = %v, want none", threads)
+	if threads := router.CodexAgentThreadsRunningCommands("t1"); len(threads) != 0 {
+		t.Fatalf("agent threads running commands = %v, want none", threads)
 	}
 }
 
 func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
-	closeAgent, err := json.Marshal(map[string]any{
-		"toolName": "close_agent",
-		"input":    map[string]any{"tool": "close_agent", "receiverThreadIds": []string{"child-1"}},
-	})
-	if err != nil {
-		t.Fatalf("marshal close_agent: %v", err)
-	}
 	for name, closeThread := range map[string]func(t *testing.T, r *Router){
-		"the thread unloads": func(t *testing.T, r *Router) {
+		// Codex's own report, or the provider's once it confirmed a
+		// close_agent closed the thread.
+		"the thread is reported not loaded": func(t *testing.T, r *Router) {
 			childStatus(t, r, "spawn-1", "child-1", "notLoaded")
 		},
-		"a close_agent item completes": func(t *testing.T, r *Router) {
-			handle(t, r, provider.ProviderEvent{
-				Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "close-1", ItemType: "close_agent",
-				TurnID: "turn-0", Meta: closeAgent, Timestamp: time.Now(),
-			})
-		},
-		// The thread closed with no signal, and Codex refused a request
-		// that named it.
-		"Codex no longer holds the thread": func(_ *testing.T, r *Router) {
-			r.EndCodexAgentCommands("t1", "child-1")
+		// The thread closed with no signal, and Codex refused a Stop of
+		// the command because it no longer holds the thread.
+		"Codex refused a Stop of it": func(_ *testing.T, r *Router) {
+			r.EndCodexCommand("t1", "cmd-1")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -219,11 +208,8 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 			if _, ok := router.LiveCodexCommandStopTarget("t1", "cmd-1"); ok {
 				t.Fatal("the closed thread's command still has a stop target")
 			}
-			// A close_agent item does not say the close happened, so a
-			// clean still names the closed thread while its command has
-			// no completion.
-			if threads := router.CodexAgentThreadsWithCommands("t1"); !slices.Equal(threads, []string{"child-1", "child-2"}) {
-				t.Fatalf("agent threads to clean = %v, want both", threads)
+			if threads := router.CodexAgentThreadsRunningCommands("t1"); !slices.Equal(threads, []string{"child-2"}) {
+				t.Fatalf("agent threads running commands = %v, want child-2", threads)
 			}
 
 			// A completion Codex still writes for the ended command saves
@@ -236,47 +222,66 @@ func TestCodexAgentCommandEndsWhenItsAgentThreadCloses(t *testing.T) {
 			if codexTrackerPresent(router, "t1", "cmd-1") {
 				t.Fatal("the completed command's tracker stayed")
 			}
-			if threads := router.CodexAgentThreadsWithCommands("t1"); !slices.Equal(threads, []string{"child-2"}) {
-				t.Fatalf("agent threads to clean after the completion = %v, want child-2", threads)
-			}
 		})
 	}
 }
 
 // A queued message waits for a running command. When the command's agent
-// thread closes, the message is sent then, not at some later boundary.
+// thread closes, the message is sent then, not at some later boundary,
+// whether the agent had finished or the close ended its run too.
 func TestCodexQueuedMessageIsSentWhenTheLastAgentCommandEnds(t *testing.T) {
-	router, _ := newAgentCommandRouter(t)
-	rec := &recordingDispatcher{}
-	router.SetFlushDispatcher(rec.dispatch)
-	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
-	childStatus(t, router, "spawn-1", "child-1", "completed")
-	router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next"))
-	if router.maybeFlushQueueAtBoundary("t1", "") || !router.HasQueuedFlushItems("t1") {
-		t.Fatal("a running command did not hold the queued message")
-	}
+	for name, agentFinished := range map[string]bool{"the agent had finished": true, "the agent was still running": false} {
+		t.Run(name, func(t *testing.T) {
+			router, _ := newAgentCommandRouter(t)
+			rec := &recordingDispatcher{}
+			router.SetFlushDispatcher(rec.dispatch)
+			handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
+			if agentFinished {
+				childStatus(t, router, "spawn-1", "child-1", "completed")
+			}
+			router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next"))
+			if router.maybeFlushQueueAtBoundary("t1", "") || !router.HasQueuedFlushItems("t1") {
+				t.Fatal("a running command did not hold the queued message")
+			}
 
-	childStatus(t, router, "spawn-1", "child-1", "notLoaded")
+			childStatus(t, router, "spawn-1", "child-1", "notLoaded")
 
-	calls := rec.waitForAtLeastCalls(t, 1)
-	if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
-		t.Fatalf("dispatches after the command ended = %+v, want queue:0 once", calls)
+			calls := rec.waitForAtLeastCalls(t, 1)
+			if len(calls) != 1 || len(calls[0].Items) != 1 || calls[0].Items[0].ID != "queue:0" {
+				t.Fatalf("dispatches after the command ended = %+v, want queue:0 once", calls)
+			}
+		})
 	}
 }
 
-// Two agents can each run a command under one process id. A poll names its
-// command by item id, so it yields that command and not the other agent's.
-func TestCodexPollYieldsTheCommandItNamesAmongSharedProcessIDs(t *testing.T) {
+// Two agents can each run a command under one process id. An interaction
+// names its command by item id: a poll yields that command and no other, one
+// that names a command no longer running yields none, and typed stdin is
+// saved under the command it went to.
+func TestCodexInteractionReachesTheCommandItNamesAmongSharedProcessIDs(t *testing.T) {
 	router, st := newAgentCommandRouter(t)
 	seedCodexSpawnCard(t, router, st, "t1", "spawn-2", "child-2")
 	childStatus(t, router, "spawn-2", "child-2", "running")
-	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
-	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-2", "child-2", "cmd-2", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
+	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "first-cmd")))
+	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-2", "child-2", "cmd-2", buildUnifiedExecStartMeta(t, "1000", "second-cmd")))
+
+	yieldToBackground(t, router, "cmd-finished-earlier", "1000")
+	if ids := liveCommandIDs(router); len(ids) != 0 {
+		t.Fatalf("live commands after a poll of a finished command = %v, want none", ids)
+	}
 
 	yieldToBackground(t, router, "cmd-1", "1000")
-
 	if ids := liveCommandIDs(router); !slices.Equal(ids, []string{"cmd-1"}) {
 		t.Fatalf("live commands after child-1's poll = %v, want cmd-1 only", ids)
+	}
+
+	handle(t, router, provider.ProviderEvent{
+		Kind: provider.EventTerminalInteraction, ThreadID: "t1", TurnID: "child-turn", ItemID: "cmd-1",
+		ParentToolUseID: "spawn-1", Content: "y\n", Meta: terminalInteractionMetaBlob(t, "1000", "y\n"), Timestamp: time.Now(),
+	})
+	rows := rowsOfKind(t, st, "t1", string(provider.ItemTerminalInteraction))
+	if len(rows) != 1 || rows[0].ParentID != "spawn-1" || !strings.Contains(rows[0].Meta, "first-cmd") {
+		t.Fatalf("interaction rows = %+v, want one under spawn-1 naming first-cmd", rows)
 	}
 }
 
@@ -292,10 +297,16 @@ func TestCodexAgentCommandStaysLiveWhenItsAgentRunsAgain(t *testing.T) {
 	}
 	childTurnStatus(t, router, "t1", "spawn-1", "child-1", "child-turn", "completed")
 
-	childTurnStatus(t, router, "t1", "spawn-1", "child-1", "child-turn-2", "running")
-
-	if ids := liveCommandIDs(router); !slices.Equal(ids, []string{"cmd-1"}) {
-		t.Fatalf("live commands in the agent's next execution = %v, want cmd-1", ids)
+	// Codex reports the follow-up active before it names the new turn, so
+	// the first running status still carries the turn that ended.
+	for _, turnID := range []string{"child-turn", "child-turn-2"} {
+		childTurnStatus(t, router, "t1", "spawn-1", "child-1", turnID, "running")
+		if ids := liveCommandIDs(router); !slices.Equal(ids, []string{"cmd-1"}) {
+			t.Fatalf("live commands once the agent runs again (turn %s) = %v, want cmd-1", turnID, ids)
+		}
+	}
+	if _, ok := router.LiveCodexCommandStopTarget("t1", "cmd-1"); !ok {
+		t.Fatal("the earlier command has no stop target while the agent runs again")
 	}
 	if got := router.CountLiveCodexBackgroundTasks("t1"); got != 2 {
 		t.Fatalf("count in the agent's next execution = %d, want the agent and its earlier command", got)
@@ -317,5 +328,53 @@ func TestCodexRetiredSessionUnloadEndsNoCommand(t *testing.T) {
 
 	if got := router.CountLiveCodexBackgroundTasks("t1"); got != 1 {
 		t.Fatalf("count after a retired session's unload = %d, want the command still live", got)
+	}
+}
+
+// A revert kills the thread's commands and clears them from the tray. The
+// kill's completion still saves an agent's command under a spawn the cut
+// kept, and a top-level command's tracker is dropped as before.
+func TestCodexClearedAgentCommandStillSavesItsCompletion(t *testing.T) {
+	router, st := newAgentCommandRouter(t)
+	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
+	handle(t, router, agentCommandEvent(provider.EventToolStart, "", "", "cmd-root", buildUnifiedExecStartMeta(t, "2000", "sleep 60")))
+	childStatus(t, router, "spawn-1", "child-1", "completed")
+
+	router.ClearLiveCodexBackgroundTasks("t1")
+
+	if ids := liveCommandIDs(router); len(ids) != 0 {
+		t.Fatalf("live commands after the clear = %v, want none", ids)
+	}
+	if codexTrackerPresent(router, "t1", "cmd-root") {
+		t.Fatal("the clear kept a top-level command's tracker")
+	}
+	handle(t, router, agentCommandEvent(provider.EventToolComplete, "spawn-1", "child-1", "cmd-1", buildUnifiedExecCompleteMeta(t, "failed", "1000", "sleep 60", -1)))
+	if row, found, err := st.GetThreadItem("t1", "cmd-1"); err != nil || !found || row.ParentID != "spawn-1" {
+		t.Fatalf("the killed command's row = %+v found=%v err=%v, want cmd-1 under spawn-1", row, found, err)
+	}
+}
+
+// A close_agent item completes the same way whether the close happened or
+// failed, so the item ends no command: after a failed close the command
+// still runs. The provider asks Codex and reports the thread not loaded.
+func TestCodexCloseAgentItemAloneEndsNoCommand(t *testing.T) {
+	router, _ := newAgentCommandRouter(t)
+	handle(t, router, agentCommandEvent(provider.EventToolStart, "spawn-1", "child-1", "cmd-1", buildUnifiedExecStartMeta(t, "1000", "sleep 60")))
+	childStatus(t, router, "spawn-1", "child-1", "completed")
+	closeAgent, err := json.Marshal(map[string]any{
+		"toolName": "close_agent",
+		"input":    map[string]any{"tool": "close_agent", "receiverThreadIds": []string{"child-1"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal close_agent: %v", err)
+	}
+
+	handle(t, router, provider.ProviderEvent{
+		Kind: provider.EventToolComplete, ThreadID: "t1", ItemID: "close-1", ItemType: "close_agent",
+		TurnID: "turn-0", Meta: closeAgent, Timestamp: time.Now(),
+	})
+
+	if ids := liveCommandIDs(router); !slices.Equal(ids, []string{"cmd-1"}) {
+		t.Fatalf("live commands after a close_agent item = %v, want cmd-1", ids)
 	}
 }

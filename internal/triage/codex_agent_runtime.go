@@ -40,6 +40,13 @@ func (r *Router) setCodexAgentRuntime(current store.Item, sessionToken string) e
 		return fmt.Errorf("Codex agent runtime limit reached for thread %s", current.ThreadID)
 	}
 	state.agents[current.ID] = current
+	if !codexRuntimeActive(current) {
+		for _, tracker := range state.unifiedExec {
+			if tracker != nil && tracker.parentID == current.ID {
+				tracker.released = true
+			}
+		}
+	}
 	progress := r.state(current.ThreadID).subagentProgress[current.ID]
 	r.mu.Unlock()
 	projected := itemwire.ProjectItems([]store.Item{current}, true)[0]

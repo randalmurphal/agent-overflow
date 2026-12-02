@@ -2,7 +2,9 @@ package codex
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"agent-overflow/internal/provider"
@@ -39,6 +41,7 @@ func TestLateFrameAfterCloseAgent(t *testing.T) {
 	if got := spawnCards(events(), "spawn-a"); got != 1 {
 		t.Fatalf("spawn cards after the spawn = %d, want 1", got)
 	}
+	fx.answerCloseProbes()
 	fx.feed([]byte(`{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root-provider-thread","turnId":"root-turn","item":{"id":"close-a","type":"collabAgentToolCall","tool":"closeAgent","receiverThreadIds":["child-a"],"status":"completed"}}}`))
 	fx.feed(childDelta("child-a", "late", "after close"))
 	fx.feed(childApproval("child-a", 91))
@@ -118,6 +121,7 @@ func TestAResumedChildDeliversUnderItsOriginalSpawnCard(t *testing.T) {
 	v1Spawn(fx, "spawn-a", "child-a")
 	s.collabAsyncWG.Wait()
 	fx.feed(childDelta("child-a", "before-close", "first"))
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "while-closed", "held"))
 	if got := fx.heldFrames("child-a"); got != 1 {
@@ -181,6 +185,7 @@ func TestAFailedResumeLeavesTheChildClosed(t *testing.T) {
 	fx, s, events := v1RootSession(t)
 	deadlines := fx.deadlines()
 	v1Spawn(fx, "spawn-a", "child-a")
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	fx.feed(v1CollabLine("resume-a", "resumeAgent", "failed", "child-a"))
 	fx.feed(childDelta("child-a", "late", "after a failed resume"))
@@ -234,6 +239,7 @@ func TestAReopenedParentRoutesAClosedThenResumedChild(t *testing.T) {
 	}})
 	s.collabAsyncWG.Wait()
 	fx.feed(childDelta("child-a", "after-reopen", "routed"))
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-b", "closeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "while-closed", "held"))
 	if got := fx.heldFrames("child-a"); got != 1 {
@@ -260,6 +266,7 @@ func TestARootTurnEndRetiresAClosedChildsRawCalls(t *testing.T) {
 	fx, s, _ := v1RootSession(t)
 	v1Spawn(fx, "spawn-a", "child-a")
 	v1Spawn(fx, "spawn-b", "child-b")
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-b", "closeAgent", "completed", "child-b"))
 	s.collabAsyncWG.Wait()
 	s.mu.Lock()
@@ -294,6 +301,7 @@ func TestStoppingAClosedChildReportsItTerminal(t *testing.T) {
 	t.Parallel()
 	fx, s, _ := v1RootSession(t)
 	v1Spawn(fx, "spawn-a", "child-a")
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	s.collabAsyncWG.Wait()
 	before := len(fx.written(0))
@@ -304,5 +312,60 @@ func TestStoppingAClosedChildReportsItTerminal(t *testing.T) {
 	}
 	if after := fx.written(0); len(after) != before {
 		t.Fatalf("stopping a closed child wrote %q", after[before:])
+	}
+}
+
+// A close_agent item completes the same way whether the close happened or
+// failed. The session asks Codex for the child's thread: one Codex no longer
+// holds is reported not loaded, under the child's spawn. One it still holds,
+// whose close failed, and one it could not answer for are reported as
+// nothing.
+func TestACloseAgentItemIsConfirmedAgainstCodex(t *testing.T) {
+	t.Parallel()
+	const gone, held, unanswered = "the thread is gone", "the close failed", "Codex could not answer"
+	for _, name := range []string{gone, held, unanswered} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newConnFixture(t)
+			var mu sync.Mutex
+			var statuses []string
+			s := fx.session("ao-thread", "root-provider-thread", func(evt provider.ProviderEvent) {
+				if evt.Kind != provider.EventSubagentStatus {
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				statuses = append(statuses, evt.ItemID+" "+string(evt.Meta))
+			})
+			s.mu.Lock()
+			s.collab.childParentByThread = map[string]string{"child-a": "spawn-a"}
+			s.mu.Unlock()
+
+			fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
+			probe := fx.nextRequest("thread/backgroundTerminals/list")
+			if params, _ := probe["params"].(map[string]any); params["threadId"] != "child-a" {
+				t.Fatalf("probe params = %v, want the child's thread", probe["params"])
+			}
+			id := fx.claimRequest()
+			switch name {
+			case gone:
+				fx.respondError(id, -32600, "thread not found: child-a")
+			case held:
+				fx.respond(id, `{"data":[]}`)
+			case unanswered:
+				fx.respondError(id, -32603, "internal error")
+			}
+			s.collabAsyncWG.Wait()
+
+			mu.Lock()
+			defer mu.Unlock()
+			want := []string(nil)
+			if name == gone {
+				want = []string{`spawn-a {"agent_path":"child-a","status":"notLoaded"}`}
+			}
+			if !slices.Equal(statuses, want) {
+				t.Fatalf("child statuses = %v, want %v", statuses, want)
+			}
+		})
 	}
 }

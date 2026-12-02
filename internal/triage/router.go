@@ -1415,8 +1415,14 @@ func (r *Router) handleSubagentNotification(evt provider.ProviderEvent) error {
 	return r.observeCodexSubagentNotification(evt)
 }
 
+// An agent's status can end its commands (its thread unloaded) and the
+// agent's own run, either of which a queued message may have waited on.
 func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
-	return r.observeCodexSubagentStatus(evt)
+	if err := r.observeCodexSubagentStatus(evt); err != nil {
+		return err
+	}
+	r.maybeFlushQueueAtBoundary(evt.ThreadID, evt.SessionToken)
+	return nil
 }
 
 // ThreadUpdateEvent is the wire shape for thread:updated. Every persisted

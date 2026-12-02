@@ -205,10 +205,12 @@ func TestStopBackgroundTasksTerminatesACodexCommandOnTheThreadThatRunsIt(t *test
 			if err != nil {
 				t.Fatalf("StopBackgroundTasks: %v", err)
 			}
-			for i, result := range results {
-				if result != (BackgroundTaskStop{LaunchItemID: tc.named[i], Outcome: BackgroundStopStopping}) {
-					t.Fatalf("result %d = %+v, want %s stopping", i, result, tc.named[i])
-				}
+			want := make([]BackgroundTaskStop, len(tc.named))
+			for i, id := range tc.named {
+				want[i] = BackgroundTaskStop{LaunchItemID: id, Outcome: BackgroundStopStopping}
+			}
+			if !reflect.DeepEqual(results, want) {
+				t.Fatalf("results = %+v, want %+v", results, want)
 			}
 			if got := terminates(); !slices.Equal(got, tc.wantCalls) {
 				t.Fatalf("terminates = %+v, want %+v", got, tc.wantCalls)
@@ -243,8 +245,9 @@ func TestStopBackgroundTasksKeepsACodexCommandCodexDidNotStop(t *testing.T) {
 	}
 }
 
-// A thread Codex no longer holds was shut down, which ended every command
-// it ran. A Stop that learns it ends that thread's commands and no other's.
+// A thread Codex no longer holds was shut down, which ended the command a
+// Stop named there. The Stop ends that command only: the thread can have
+// been resumed since, with commands of its own.
 func TestStopBackgroundTasksEndsTheCommandsOfAnAgentThreadCodexClosed(t *testing.T) {
 	t.Parallel()
 	app, thread := codexThreadWithAgentCommands(t)
@@ -255,7 +258,7 @@ func TestStopBackgroundTasksEndsTheCommandsOfAnAgentThreadCodexClosed(t *testing
 	if want := []BackgroundTaskStop{{LaunchItemID: "cmd-agent", Outcome: BackgroundStopEnded}}; err != nil || !reflect.DeepEqual(results, want) {
 		t.Fatalf("results = %+v, %v; want %+v", results, err, want)
 	}
-	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-root"}; !slices.Equal(got, want) {
+	if got, want := liveCommandIDs(t, app, thread.ID), []string{"cmd-root", "cmd-unpolled"}; !slices.Equal(got, want) {
 		t.Fatalf("live commands = %v, want %v", got, want)
 	}
 }

@@ -72,10 +72,14 @@ func (a *App) StopBackgroundTasks(threadID string, launchIDs []string) ([]Backgr
 	if err != nil {
 		return nil, fmt.Errorf("stop background tasks: load thread %s: %w", threadID, err)
 	}
-	cutoff := time.Now().UnixMilli() - store.BackgroundTaskRetentionMillis
-	rows, err := a.store.ListLiveBackgroundTasks(threadID, cutoff)
-	if err != nil {
-		return nil, fmt.Errorf("stop background tasks: list live background tasks: %w", err)
+	// Codex resolves each named launch from its live trackers; the stored
+	// tray rows decide a stop only for the other providers.
+	var rows []store.Item
+	if kind != string(provider.Codex) {
+		cutoff := time.Now().UnixMilli() - store.BackgroundTaskRetentionMillis
+		if rows, err = a.store.ListLiveBackgroundTasks(threadID, cutoff); err != nil {
+			return nil, fmt.Errorf("stop background tasks: list live background tasks: %w", err)
+		}
 	}
 	var results []BackgroundTaskStop
 	switch kind {
@@ -300,7 +304,7 @@ func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, 
 	switch {
 	case errors.Is(err, codex.ErrAgentThreadClosed):
 		// The thread's shutdown ended the command, with no signal here.
-		a.triage.EndCodexAgentCommands(threadID, target.AgentThreadID)
+		a.triage.EndCodexCommand(threadID, launchID)
 		return false, nil
 	case err == nil && !terminated:
 		// Codex found no such process or could not confirm the kill. Its

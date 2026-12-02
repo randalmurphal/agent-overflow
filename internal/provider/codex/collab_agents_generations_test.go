@@ -52,6 +52,7 @@ func TestAResumedChildsRepeatedAnswerIsDeliveredAgain(t *testing.T) {
 	v1Spawn(fx, "spawn-a", "child-a")
 	fx.feed(childTurnStarted("child-a", "child-turn-1"))
 	fx.feed(v1CompletionCarrier("carrier-1", "child-a", "Done."))
+	fx.answerCloseProbes()
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	fx.feed(v1CollabLine("resume-a", "resumeAgent", "completed", "child-a"))
 	fx.feed(childTurnStarted("child-a", "child-turn-2"))

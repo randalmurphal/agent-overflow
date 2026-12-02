@@ -205,13 +205,13 @@
           renderStopResults([task], await StopBackgroundTasks(threadId, [task.launch.id]) ?? []);
           return;
         }
-        // The boolean is the wire's own answer: false means the RPC
-        // matched no running process. No item/completed follows, so the
-        // row would sit at "running" with no explanation — say so
-        // instead of letting the click look ignored.
+        // The boolean is the wire's own answer: false means the kill
+        // matched no process or was not confirmed. No item/completed
+        // follows, so the row would sit at "running" with no explanation;
+        // say so instead of letting the click look ignored.
         const terminated = await TerminateCodexBackgroundTerminal(threadId, stopTarget);
         if (!terminated) {
-          addToast('info', 'That background terminal had already exited.');
+          addToast('info', 'Codex did not stop that terminal. It may have already exited.');
         }
       }
     } catch (err) {

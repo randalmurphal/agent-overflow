@@ -274,6 +274,14 @@ func (r *Router) ClearLiveCodexBackgroundTasks(threadID string) {
 		prior := st.codexBackground
 		st.codexBackground = newCodexBackgroundState()
 		st.codexBackground.agents, st.codexBackground.spawnAgent, st.codexBackground.tools = prior.agents, prior.spawnAgent, prior.tools
+		// An agent's command the clean killed stays, ended, so the kill's
+		// completion still saves its row under a spawn the cut kept.
+		for launchID, tracker := range prior.unifiedExec {
+			if tracker != nil && tracker.agentThreadID != "" {
+				endCodexCommandLocked(prior, tracker)
+				st.codexBackground.unifiedExec[launchID] = tracker
+			}
+		}
 	}
 	r.mu.Unlock()
 	r.emitCodexBackgroundChanged(threadID)
@@ -330,12 +338,6 @@ func (r *Router) observeCodexToolComplete(evt provider.ProviderEvent) error {
 		if shouldStamp {
 			return r.stampCodexItemBackgrounded(evt.ThreadID, itemID, evt.SessionToken)
 		}
-	}
-
-	// A V1 close_agent shut its receivers' threads down, and the provider
-	// stopped routing their frames with this item.
-	if evt.ItemType == "close_agent" {
-		r.endCodexAgentCommands(evt.ThreadID, evt.SessionToken, decodeCodexItemMeta(evt.Meta).ReceiverThreadIDs...)
 	}
 
 	// wait_agent completion: the parent just resumed after blocking on

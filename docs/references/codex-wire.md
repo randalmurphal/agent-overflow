@@ -1756,23 +1756,26 @@ not spawn. An agent's tray row carries no `process_id`, so a client cannot
 send it to the root's terminate; its Stop names the launch. A poll yields
 the command its `itemId` names.
 
-An agent's command stops being live work when its thread reports
-`notLoaded`, when a `close_agent` item names its thread, or when Codex
-refuses a Stop of it with `thread not found` (`endCodexAgentCommands`). A
-completion Codex still writes for it saves its row. `false` from a terminate
-ends nothing: the Stop fails and the row stays. A clean of a thread Codex
-refuses as not found has nothing left to clean. The live-work rule is
-`codexCommandLiveLocked` in `internal/triage/codex_background_live.go`.
+An agent's command stops being live work when its thread is reported
+`notLoaded` (`endCodexAgentCommands`) or when Codex refuses a Stop of it
+with `thread not found` (`EndCodexCommand`). A completion Codex still writes
+for it saves its row, and so does the completion of a command a revert's
+clean killed. `false` from a terminate ends nothing: the Stop fails and the
+row stays. A clean of a thread Codex refuses as not found has nothing left
+to clean. The live-work rule is `codexCommandLiveLocked` in
+`internal/triage/codex_background_live.go`.
 
-Two cases the wire cannot settle:
+A `close_agent` item does not say the close happened, and the child's own
+`notLoaded` can arrive after the item, when AO has stopped routing the
+child. So the item ends no command. The session asks Codex for the child's
+thread (`confirmChildClosed`, a `thread/backgroundTerminals/list`): a
+successful close removed the thread before the item was written, so
+`thread not found` is reported as the child's `notLoaded`, and a child
+Codex still holds keeps its commands live.
 
-- A `close_agent` item does not say the close happened. AO treats it as a
-  close, so after a failed close the agent's commands leave the tray and the
-  count while they run. A revert's and a delete's clean still name that
-  thread (`CodexAgentThreadsWithCommands`).
-- A descendant shut down by its ancestor's close is known only by its own
-  `notLoaded`. If that frame does not arrive, its command stays counted
-  until a Stop or a clean learns the thread is gone.
+One case the wire does not settle: a descendant shut down by its ancestor's
+close is known only by its own `notLoaded`. If that frame does not arrive,
+its command stays counted until a Stop learns the thread is gone.
 
 ---
 

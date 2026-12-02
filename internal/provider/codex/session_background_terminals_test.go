@@ -459,18 +459,23 @@ func TestSession_TerminateBackgroundTerminal_NamesAnAgentThreadCodexClosed(t *te
 			s.collab.childParentByThread = map[string]string{"codex-thread-agent": "spawn-1"}
 			s.mu.Unlock()
 
-			done := make(chan error, 1)
+			type answer struct {
+				terminated bool
+				err        error
+			}
+			done := make(chan answer, 1)
 			go func() {
 				terminated, err := s.TerminateBackgroundTerminal(context.Background(), tc.agentThreadID, "42")
-				if terminated {
-					err = errors.New("terminated = true for a refused request")
-				}
-				done <- err
+				done <- answer{terminated, err}
 			}()
 			fx.feed([]byte(fmt.Sprintf(
 				`{"jsonrpc":"2.0","id":%d,"error":{"code":-32600,"message":"thread not found: codex-thread-x"}}`, fx.claimRequest())))
-			if err := <-done; err == nil || errors.Is(err, ErrAgentThreadClosed) != tc.wantClosed {
-				t.Fatalf("TerminateBackgroundTerminal error = %v, want ErrAgentThreadClosed: %v", err, tc.wantClosed)
+			got := <-done
+			if got.terminated || got.err == nil {
+				t.Fatalf("TerminateBackgroundTerminal = %v, %v; want false and an error", got.terminated, got.err)
+			}
+			if errors.Is(got.err, ErrAgentThreadClosed) != tc.wantClosed {
+				t.Fatalf("error = %v, want ErrAgentThreadClosed: %v", got.err, tc.wantClosed)
 			}
 		})
 	}
