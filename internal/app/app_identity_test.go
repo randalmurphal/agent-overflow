@@ -364,6 +364,34 @@ func TestTheSessionCookieCarriesTheLocalCredential(t *testing.T) {
 		if !ok || sid == "" {
 			t.Fatalf("SessionForRequest with shadowed session cookie = (%q, %v), want live session", sid, ok)
 		}
+
+		// A refused X-AO-Session header is authoritative and must NEVER fall
+		// back to a valid ambient cookie on the same request.
+		badHeader := requestWith(t, "revoked-or-invalid-header", "")
+		badHeader.AddCookie(cookie)
+		if sid, ok := SessionForRequest(app, badHeader); ok || sid != "" {
+			t.Fatalf("SessionForRequest with bad X-AO-Session + valid cookie = (%q, %v), want refused", sid, ok)
+		}
+
+		// Cookie-only request where the first cookie is a live session whose
+		// device proof does not match, and the second cookie is admissible:
+		// must authenticate as the second cookie.
+		deviceGrant := pairedDeviceGrant(t, app, "device-thumbprint-A")
+		wrongProofFirst := requestWith(t, "", "")
+		wrongProofFirst.Header.Set("Cookie", cookie.Name+"="+deviceGrant.Credential+"; "+cookie.Name+"="+credential)
+		if sid, ok := SessionForRequest(app, wrongProofFirst); !ok || sid == "" || sid == deviceGrant.SessionID {
+			t.Fatalf("SessionForRequest(wrong-proof cookie first, valid loopback cookie second) = (%q, %v), want loopback session", sid, ok)
+		}
+
+		// Cookie-only off-host request where the first cookie is a live
+		// loopback-only session (incompatible peer binding) and the second
+		// cookie is an off-host-admissible device-bound session with matching
+		// device proof: must authenticate as the second cookie.
+		offHostCookie := requestFrom(t, offHostPeerAddr, "", "device-thumbprint-A")
+		offHostCookie.Header.Set("Cookie", cookie.Name+"="+credential+"; "+cookie.Name+"="+deviceGrant.Credential)
+		if sid, ok := SessionForRequest(app, offHostCookie); !ok || sid != deviceGrant.SessionID {
+			t.Fatalf("SessionForRequest(loopback cookie first, admissible device cookie second) = (%q, %v), want %q", sid, ok, deviceGrant.SessionID)
+		}
 		return
 	}
 	t.Fatal("no cookie carried the local credential")

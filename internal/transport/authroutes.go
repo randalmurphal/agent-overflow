@@ -548,25 +548,25 @@ func writeAuthResult(w http.ResponseWriter, csp ContentSecurityPolicy, grant Tok
 	writeAuthJSON(w, csp, grant)
 }
 
-// SessionCredentials returns all candidate session credentials a request
-// carries, ordered by precedence: the forwarded header first when present,
-// followed by every non-empty cookie matching the port-qualified session
-// cookie name.
+// SessionCredentials returns the candidate session credentials a request
+// carries.
 //
-// Returning every same-named cookie matches Credential.Authenticate: another
-// page on this host can plant a same-named cookie on a narrower path, which
-// the browser then sends ahead of ours. Callers validate candidates in order
-// so a deliberately forwarded header takes precedence while a shadowed cookie
-// cannot block authentication.
+// When the deliberate forwarded header (SessionCredentialHeader) is present,
+// it is authoritative and returned as the sole candidate so a revoked or
+// invalid header can never silently fall back to an ambient browser cookie.
+// Otherwise, every non-empty cookie matching the port-qualified session
+// cookie name is returned (matching Credential.Authenticate), so another
+// page on this host planting a same-named cookie on a narrower path cannot
+// shadow our live session cookie.
 //
 // This package decides where the strings are; internal/identity decides
 // what they mean. Nothing here parses or validates them.
 func SessionCredentials(r *http.Request) []string {
-	var candidates []string
 	if presented := r.Header.Get(SessionCredentialHeader); presented != "" {
-		candidates = append(candidates, presented)
+		return []string{presented}
 	}
 	name := sessionCookieName(r.Host)
+	var candidates []string
 	for _, cookie := range r.Cookies() {
 		if cookie.Name == name && cookie.Value != "" {
 			candidates = append(candidates, cookie.Value)

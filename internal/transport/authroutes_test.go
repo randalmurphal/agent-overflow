@@ -519,9 +519,9 @@ func TestSessionCredentialsPrefersTheForwardedHeaderAndReturnsAllCookies(t *test
 	}
 	req.Header.Set(SessionCredentialHeader, "from-the-header")
 	got = SessionCredentials(req)
-	want = []string{"from-the-header", "garbage", "real"}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
-		t.Fatalf("with both carriers = %q, want %q", got, want)
+	want = []string{"from-the-header"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("with forwarded header present = %q, want %q (header must be authoritative without cookie fallback)", got, want)
 	}
 }
 
