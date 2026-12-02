@@ -760,15 +760,22 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 
 	grace := min(timeout, shutdownRestoreGrace)
 	if err := a.waitFlushDispatch(ctx, grace); err == nil {
+		a.flushDispatch.mu.Lock()
 		a.flushDispatch.restoreAborted.Store(true)
+		a.flushDispatch.mu.Unlock()
 		restoreCancel()
+		a.joinActiveStoreRestores(ctx)
 		return a.markUndeliveredDirectSendsForBootRestore()
 	}
 
 	// Any uncontended undelivered-send restore has had grace to acquire locks
-	// and persist its draft. Abort remaining lock waits now so workers parked
-	// behind held thread or mutation locks exit before SQLite closes.
+	// and persist its draft. Abort remaining lock waits now under flushDispatch.mu
+	// so no new worker can enter SQLite after this point, then join every
+	// already-admitted store-touching restore before marking remaining direct
+	// sends and closing SQLite.
+	a.flushDispatch.mu.Lock()
 	a.flushDispatch.restoreAborted.Store(true)
+	a.flushDispatch.mu.Unlock()
 	restoreCancel()
 
 	remaining := timeout - grace
@@ -776,14 +783,33 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 		remaining = 200 * time.Millisecond
 	}
 	waitErr := a.waitFlushDispatch(ctx, remaining)
-	if waitErr != nil && ctx.Err() != nil {
-		// Caller ctx already expired; give workers woken by restoreCancel a
-		// short bounded unwind window so any aborted restoreUndeliveredSends
-		// returns its drained items to triage before we mark them below.
-		_ = a.waitFlushDispatch(context.Background(), 200*time.Millisecond)
-	}
+	a.joinActiveStoreRestores(ctx)
 	markErr := a.markUndeliveredDirectSendsForBootRestore()
 	return errors.Join(waitErr, markErr)
+}
+
+// joinActiveStoreRestores waits for every restore worker that already passed
+// its lock + abort check and entered SQLite work to finish before shutdown
+// marks remaining unrun direct sends or closes SQLite, mirroring
+// transport.Server.joinHandlers.
+func (a *App) joinActiveStoreRestores(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		a.flushDispatch.activeStoreWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+	log.Printf("app: shutdown: active flush-restore store work is still running past the drain deadline (%v); waiting for it before closing SQLite", context.Cause(ctx))
+	<-done
 }
 
 // markUndeliveredDirectSendsForBootRestore marks any remaining unrun direct

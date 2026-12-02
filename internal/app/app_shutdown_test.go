@@ -22,6 +22,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/engine"
 
@@ -1361,4 +1362,174 @@ func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) 
 	unlockMut()
 	unlockMut = nil
 	app.flushDispatch.wg.Wait()
+}
+
+// TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
+// deterministically gates restoreUndeliveredSends inside restoreQueuedDraft
+// (right before SQLite GetThreadDraft), expires Shutdown's context while the
+// worker is mid-read, verifies SQLite does NOT close underneath the worker,
+// releases the read, and asserts zero closed-store/restore errors and that the
+// unrun send is persisted in the composer draft (with its user row retired) on
+// reopen.
+func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose(t *testing.T) {
+	app, dbPath := newTestAppWithStorePath(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	bus := transport.NewEventBus(0)
+	defer bus.Close()
+	sub := bus.Subscribe()
+	defer sub.Close()
+	app.SetEventBus(bus)
+	var (
+		triageErrMu   sync.Mutex
+		triageErrMsgs []string
+	)
+	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+		if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
+			triageErrMu.Lock()
+			triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
+			triageErrMu.Unlock()
+		}
+	})
+	app.configureTriageQueueCallbacks()
+
+	thread := store.Thread{
+		ID: "shutdown-active-restore-join-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+		Title: "active restore join", Provider: string(provider.Claude), Model: "sonnet",
+		Mode: threadmode.ModeChat, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+
+	const directText = "direct send mid-draft-read during shutdown"
+	cmdUUID := uuid.NewString()
+	userItem := store.Item{
+		ID: "user-direct-mid-read", ThreadID: thread.ID, TurnIndex: 1, ItemIndex: 0,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: directText,
+		CreatedAt: 10, UpdatedAt: 10,
+	}
+	if err := app.store.InsertItem(userItem); err != nil {
+		t.Fatalf("InsertItem: %v", err)
+	}
+	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+		ProviderItemID: cmdUUID,
+	})
+
+	enteredDraftRead := make(chan struct{})
+	releaseDraftRead := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(releaseDraftRead) })
+	app.flushDispatch.testBeforeRestoreDraftRead = func(gotThreadID string) {
+		if gotThreadID != thread.ID {
+			return
+		}
+		close(enteredDraftRead)
+		<-releaseDraftRead
+	}
+
+	// Emit command_lifecycle cancelled before Shutdown so restoreUndeliveredSends
+	// enters restoreQueuedDraft and parks right before GetThreadDraft.
+	lifecycleMeta, err := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: cmdUUID,
+		State:       provider.CommandCancelled,
+	})
+	if err != nil {
+		t.Fatalf("marshal lifecycle meta: %v", err)
+	}
+	if err := app.triage.Handle(provider.ProviderEvent{
+		Kind:     provider.EventCommandLifecycle,
+		ThreadID: thread.ID,
+		ItemID:   cmdUUID,
+		Meta:     lifecycleMeta,
+	}); err != nil {
+		t.Fatalf("Handle(cancelled): %v", err)
+	}
+	select {
+	case <-enteredDraftRead:
+	case <-time.After(3 * time.Second):
+		t.Fatal("restoreUndeliveredSends did not reach restoreQueuedDraft")
+	}
+
+	var storeClosed atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" {
+			storeClosed.Store(true)
+		}
+	}
+
+	// Expire Shutdown's ctx well before we release the draft read.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelShutdown()
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- app.Shutdown(shutdownCtx)
+	}()
+
+	// Wait past shutdownCtx's expiry and assert store.Close() has NOT run while
+	// the active restore worker is still inside restoreQueuedDraft.
+	<-shutdownCtx.Done()
+	time.Sleep(80 * time.Millisecond)
+	if storeClosed.Load() {
+		t.Fatal("store.Close() ran while active restoreUndeliveredSends was still mid-draft-read")
+	}
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("Shutdown returned early (%v) while active restoreUndeliveredSends was mid-draft-read", err)
+	default:
+	}
+
+	// Release the draft read: restore must finish cleanly against the still-open
+	// SQLite store, then Shutdown completes and closes the store.
+	releaseOnce.Do(func() { close(releaseDraftRead) })
+	select {
+	case <-shutdownDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown did not finish after active restoreUndeliveredSends was released")
+	}
+	app.flushDispatch.wg.Wait()
+
+	// Drain emitted events and verify queue_restored committed with zero errors.
+	var sawQueueRestored bool
+	for {
+		select {
+		case evt := <-sub.Events():
+			if evt.Channel == string(eventchan.ProviderQueueRestored) {
+				sawQueueRestored = true
+			}
+			payload := string(evt.Data)
+			if strings.Contains(payload, "Could not restore") || strings.Contains(payload, "database is closed") {
+				t.Fatalf("unexpected restore error event on bus (%s): %s", evt.Channel, payload)
+			}
+		default:
+			goto checkedEvents
+		}
+	}
+checkedEvents:
+	triageErrMu.Lock()
+	gotTriageErrs := append([]string(nil), triageErrMsgs...)
+	triageErrMu.Unlock()
+	if len(gotTriageErrs) > 0 {
+		t.Fatalf("unexpected triage error events during shutdown restore: %v", gotTriageErrs)
+	}
+	if !sawQueueRestored {
+		t.Fatal("expected provider:queue_restored event after releasing gated draft read")
+	}
+
+	// Reopen SQLite and confirm the unrun row was retired and its text reached
+	// the composer draft.
+	reopened := newTestAppAtStorePath(t, dbPath)
+	reopened.restoreDurableFlushQueueAtBoot()
+
+	if _, found, err := reopened.store.GetThreadItem(thread.ID, userItem.ID); err != nil {
+		t.Fatalf("GetThreadItem: %v", err)
+	} else if found {
+		t.Fatalf("unrun user row %q still exists in reopened store", userItem.ID)
+	}
+	draft, found, err := reopened.store.GetThreadDraft(thread.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDraft: %v", err)
+	}
+	if !found || !strings.Contains(draft.Content, directText) {
+		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q", found, draft.Content, directText)
+	}
 }

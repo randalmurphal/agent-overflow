@@ -152,16 +152,16 @@ func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID str
 	if a.triage == nil || a.flushDispatch.restoreAborted.Load() {
 		return
 	}
-	drained := a.triage.DrainUndeliveredSends(threadID)
-	if len(drained) == 0 {
+	pending := a.triage.PeekUndeliveredSends(threadID)
+	if len(pending) == 0 {
 		return
 	}
-	sortByEnqueuedAt(drained)
-	if _, aborted := a.restoreFlushItemsToDraftLockedCtx(ctx, threadID, drained, queueRestoredReasonNotDelivered); aborted {
-		// Put drained items back so markUndeliveredDirectSendsForBootRestore
-		// still marks any unrun direct-send user rows before SQLite closes.
-		a.triage.RestoreUndeliveredSends(threadID, drained)
-	}
+	sortByEnqueuedAt(pending)
+	a.restoreFlushItemsToDraftLockedCtxWithCommit(ctx, threadID, pending, queueRestoredReasonNotDelivered, func(restore flushRestore) {
+		if restore.failed == nil || len(restore.requeued) > 0 {
+			a.triage.RemoveUndeliveredSends(threadID, pending)
+		}
+	})
 }
 
 // sortByEnqueuedAt orders restored messages oldest first; an item with no
@@ -199,15 +199,28 @@ func (a *App) restoreFlushItemsToDraftLocked(threadID string, drained []triage.U
 }
 
 func (a *App) restoreFlushItemsToDraftLockedCtx(ctx context.Context, threadID string, drained []triage.UnconfirmedFlushItem, reason string) ([]triage.UnconfirmedFlushItem, bool) {
+	return a.restoreFlushItemsToDraftLockedCtxWithCommit(ctx, threadID, drained, reason, nil)
+}
+
+func (a *App) restoreFlushItemsToDraftLockedCtxWithCommit(ctx context.Context, threadID string, drained []triage.UnconfirmedFlushItem, reason string, onCommitted func(flushRestore)) ([]triage.UnconfirmedFlushItem, bool) {
 	unlock, err := a.lockForQueuedRowsCtx(ctx, threadID, drained)
 	if err != nil {
 		return nil, true
 	}
+	a.flushDispatch.mu.Lock()
 	if a.flushDispatch.restoreAborted.Load() || (ctx.Done() != nil && ctx.Err() != nil) {
+		a.flushDispatch.mu.Unlock()
 		unlock()
 		return nil, true
 	}
+	a.flushDispatch.activeStoreWG.Add(1)
+	a.flushDispatch.mu.Unlock()
+	defer a.flushDispatch.activeStoreWG.Done()
+
 	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, reason)
+	if onCommitted != nil {
+		onCommitted(restore)
+	}
 	unlock()
 	a.finishFlushRestore(threadID, restore)
 	return restore.requeued, false

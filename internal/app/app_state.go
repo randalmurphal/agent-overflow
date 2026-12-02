@@ -82,6 +82,15 @@ type appFlushDispatchState struct {
 	restoreCtx     context.Context
 	restoreCancel  context.CancelFunc
 	restoreAborted atomic.Bool
+	// activeStoreWG tracks flush-restore workers that have already passed their
+	// lock + abort checks under mu and are executing SQLite read/write work.
+	// drainFlushDispatch joins activeStoreWG before markUndeliveredDirectSends
+	// and before Shutdown Step 9 closes SQLite so an admitted restore never
+	// runs against a closed store even when Shutdown's ctx expires.
+	activeStoreWG sync.WaitGroup
+	// testBeforeRestoreDraftRead is an optional test-only hook invoked right
+	// before restoreQueuedDraft reads the composer draft from SQLite.
+	testBeforeRestoreDraftRead func(threadID string)
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.
 	// publishSendsPending emits that frame for a listed thread even when
