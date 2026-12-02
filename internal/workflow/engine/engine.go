@@ -365,10 +365,7 @@ func (e *Engine) cancelParked(itemID string) error {
 	}
 	parkedAs := item.item.Reason
 	var errs []error
-	if err := e.sweepUnsweptRunningAttempt(item, "cancelled", false); err != nil {
-		errs = append(errs, err)
-	}
-	if err := e.cancelCallChildren(item); err != nil {
+	if err := e.retireAbandonedAttempt(item, "cancelled"); err != nil {
 		errs = append(errs, err)
 	}
 	// The run comes down even if a descendant would not: a human's cancel that a
@@ -512,7 +509,7 @@ func (e *Engine) enterPhaseFresh(item *runtimeItem, targetPhase string, refreshD
 	// the attempt was already marked parked) using the ORIGINAL frozen
 	// definition BEFORE persisting a refreshed definition, so a transient
 	// sweep failure leaves the durable original definition intact for retry.
-	if err := e.retireAbandonedAttempt(item); err != nil {
+	if err := e.retireAbandonedAttempt(item, "parked"); err != nil {
 		return fmt.Errorf("resume item %q: %w", itemID, err)
 	}
 	if len(pendingEncoded) > 0 {

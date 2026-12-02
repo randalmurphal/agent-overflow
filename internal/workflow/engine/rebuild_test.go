@@ -920,9 +920,11 @@ func TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild(t *testing.T) 
 	for _, tc := range []struct {
 		name               string
 		runRetryFailedUnit bool
+		cancelInstead      bool
 	}{
 		{name: "unswept_running_attempt", runRetryFailedUnit: false},
 		{name: "already_parked_by_retry_failed_units", runRetryFailedUnit: true},
+		{name: "cancel_after_retry_failed_units_parks_attempt", runRetryFailedUnit: true, cancelInstead: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wrapper := &failListPhasesOnce{targetID: "bad-parent"}
@@ -1009,6 +1011,29 @@ func TestListWorkItemPhasesFailureNamedResumeRetiresLiveCallChild(t *testing.T) 
 				if waveRow, ok := phaseAttempt(phases, "wave", 1); !ok || waveRow.Status != "parked" {
 					t.Fatalf("prerequisite: wave/1 after RetryFailedUnits = %+v (ok=%v), want status=parked", waveRow, ok)
 				}
+			}
+
+			if tc.cancelInstead {
+				// Cancelling the already-parked fan-out must cancel both parent and
+				// child, preserve wave/1 as "parked", and settle wave-unit-0 so it
+				// is not left permanently "running".
+				if err := h.engine.Cancel("bad-parent"); err != nil {
+					t.Fatalf("Cancel(bad-parent): %v", err)
+				}
+				requireItemState(t, h.store, "bad-parent", StateCancelled, ReasonInterrupted)
+				requireItemState(t, h.store, "live-call-child", StateCancelled, ReasonInterrupted)
+				phases, err := h.store.ListWorkItemPhases("bad-parent")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if waveRow, ok := phaseAttempt(phases, "wave", 1); !ok || waveRow.Status != "parked" {
+					t.Fatalf("wave/1 after Cancel of already-parked attempt = %+v (ok=%v), want status=parked", waveRow, ok)
+				}
+				h.requireUnitStatuses(t, "bad-parent", "wave", 1, map[string]string{
+					"wave-unit-0": store.WorkItemUnitFailed,
+					"wave-join":   store.WorkItemUnitPending,
+				})
+				return
 			}
 
 			// Named Resume onto "review" must retire wave/1, fail wave-unit-0, and cancel live-call-child.
