@@ -68,8 +68,11 @@ import {
 } from './diffReviewComments.svelte';
 import {
   getPlanComments,
+  hasLoadedThreadProposedPlans,
   refreshPlanComments,
+  refreshThreadProposedPlans,
   resetProposedPlanCacheForTests,
+  retainProposedPlanEventListener,
 } from './proposedPlans.svelte';
 import {
   liveUsageSnapshotRevision,
@@ -1487,12 +1490,21 @@ describe('transport gap — targeted surface recovery', () => {
       refresh: remoteSurfaceRefresh,
     });
 
+    const releasePlans = retainProposedPlanEventListener(() => 't-home-broad');
+    setBindingMock('ListThreadProposedPlans', async () => []);
+
     try {
+      await refreshThreadProposedPlans('t-home-broad');
+      await refreshThreadProposedPlans('t-remote-broad');
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(true);
+      expect(hasLoadedThreadProposedPlans('t-remote-broad')).toBe(true);
+      threadItemCache.set('t-home-broad', snapshot('t-home-broad', { epoch: 1, rev: 10, attested: false }));
+      threadItemCache.set('t-remote-broad', snapshot('t-remote-broad', { epoch: 1, rev: 20, attested: false }));
       listThreadsTargets.length = 0;
       listWakesTargets.length = 0;
       listWorkerSummariesTargets.length = 0;
 
-      // Gap on laptop refreshes laptop's pane, surface, and sidebar projections — NOT home's.
+      // Gap on laptop refreshes laptop's pane, surface, stamps, plans, and sidebar projections — NOT home's.
       applyTransportGap(
         { channel: 'thread:updated', seq: 10 },
         { backendId: backendById('laptop')!.backendId },
@@ -1504,12 +1516,16 @@ describe('transport gap — targeted surface recovery', () => {
       expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
       expect(refreshHome).not.toHaveBeenCalled();
       expect(homeSurfaceRefresh).not.toHaveBeenCalled();
+      expect(threadItemCache.get('t-remote-broad')?.historyStamp).toBeNull();
+      expect(threadItemCache.get('t-home-broad')?.historyStamp).toEqual({ epoch: 1, rev: 10, attested: false });
+      expect(hasLoadedThreadProposedPlans('t-remote-broad')).toBe(false);
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(true);
 
       listThreadsTargets.length = 0;
       listWakesTargets.length = 0;
       listWorkerSummariesTargets.length = 0;
 
-      // Gap on home refreshes home's pane, surface, and sidebar projections — NOT laptop's.
+      // Gap on home refreshes home's pane, surface, stamps, plans, and sidebar projections — NOT laptop's.
       applyTransportGap({ channel: 'thread:updated', seq: 11 });
       await vi.waitFor(() => expect(listThreadsTargets).toEqual([HOME_BACKEND]));
       await vi.waitFor(() => expect(listWakesTargets).toEqual([HOME_BACKEND]));
@@ -1518,7 +1534,10 @@ describe('transport gap — targeted surface recovery', () => {
       expect(homeSurfaceRefresh).toHaveBeenCalledOnce();
       expect(refreshRemote).toHaveBeenCalledOnce();
       expect(remoteSurfaceRefresh).toHaveBeenCalledOnce();
+      expect(threadItemCache.get('t-home-broad')?.historyStamp).toBeNull();
+      expect(hasLoadedThreadProposedPlans('t-home-broad')).toBe(false);
     } finally {
+      releasePlans();
       unregHome();
       unregRemote();
     }

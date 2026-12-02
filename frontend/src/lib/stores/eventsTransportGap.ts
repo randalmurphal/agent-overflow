@@ -11,6 +11,7 @@ import { resyncHeldDiffReviewComments } from './diffReviewComments.svelte';
 import type { EventOrigin } from '../transport/handle';
 import { backendKeyForOrigin } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import { threadBackend } from '../transport/entityIndex';
 import type { TransportGap } from '../transport/wsClient';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { isKnownEventChannel } from '../generated/eventContracts';
@@ -112,9 +113,19 @@ function ingestPanes(): Iterable<ThreadPaneIngest> {
   return iterPanes();
 }
 
+/**
+ * Whether a cached thread entry should be invalidated for a gap on `backend`.
+ * Entries with unknown owner (`undefined`) invalidate defensively; entries
+ * known to belong to another computer stay intact.
+ */
+function threadBelongsToBackend(threadId: string, backend: BackendKey): boolean {
+  const owner = threadBackend(threadId);
+  return owner === undefined || owner === backend;
+}
+
 /** Cached windows may retain only stamps that attest their own rows. */
-function dropStampsAfterGap(): void {
-  threadItemCache.dropUnattestedStamps();
+function dropStampsAfterGap(backend: BackendKey): void {
+  threadItemCache.dropUnattestedStamps((threadId) => threadBelongsToBackend(threadId, backend));
 }
 
 /** Run-record channels: a dropped frame means some run's rows moved. */
@@ -153,8 +164,8 @@ function refreshBackendPanes(backend: BackendKey, threads?: readonly string[]): 
 /** Forget unattested stamps, re-read sidebar projections for `backend`, and refresh open panes on `backend`. */
 function refreshEverything(backend: BackendKey): void {
   refreshTimelineSurfaces({ backend, includeUnowned: true });
-  invalidateProposedPlansLoaded();
-  dropStampsAfterGap();
+  invalidateProposedPlansLoaded((threadId) => threadBelongsToBackend(threadId, backend));
+  dropStampsAfterGap(backend);
   refreshSidebarProjections(backend);
   refreshBackendPanes(backend);
 }
@@ -453,7 +464,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     }
     case 'provider:queue_flushed':
     case 'provider:queue_restored':
-      dropStampsAfterGap();
+      dropStampsAfterGap(backend);
       refreshBackendPanes(backend);
       return;
 
