@@ -91,6 +91,10 @@ type appFlushDispatchState struct {
 	// testBeforeRestoreDraftRead is an optional test-only hook invoked right
 	// before restoreQueuedDraft reads the composer draft from SQLite.
 	testBeforeRestoreDraftRead func(threadID string)
+	// testOnJoinActiveStoreWait is an optional test-only hook invoked when
+	// joinActiveStoreRestores enters its post-deadline wait for active store
+	// restores before store.Close().
+	testOnJoinActiveStoreWait func()
 	// flushUnsettled holds each thread with a `queue_flushed` that no
 	// provider:sends_pending frame reading nothing pending has covered yet.
 	// publishSendsPending emits that frame for a listed thread even when

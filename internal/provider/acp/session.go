@@ -692,13 +692,14 @@ func (s *Session) Steer(ctx context.Context, content string, opts provider.SendO
 }
 
 func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.SendOptions, requireActiveTurn bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	s.questionActionMu.Lock()
@@ -706,10 +707,8 @@ func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if requireActiveTurn {
@@ -1633,24 +1632,23 @@ func buildModelUsage(model string, total *provider.TokenUsage) []provider.ModelT
 // and waits briefly for in-flight prompts to settle so a subsequent resend
 // after Stop does not race into the cancelling turn.
 func (s *Session) Interrupt(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	s.questionActionMu.Lock()
 	if s.closing.Load() {
 		s.questionActionMu.Unlock()
 		return errors.New("acp: session is closed")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			s.questionActionMu.Unlock()
-			return err
-		}
+	if err := ctx.Err(); err != nil {
+		s.questionActionMu.Unlock()
+		return err
 	}
 	s.mu.Lock()
 	sessionID := s.sessionID

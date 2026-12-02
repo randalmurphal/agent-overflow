@@ -94,6 +94,15 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 				} else {
 					rowless = false
 				}
+			} else if rowless && queued.StaleUserItemID != "" && item.QueueItemID == "" && item.QuietItem != nil {
+				// A cancelled direct send has no durable flush-queue row and no
+				// pendingFlush flag on its timeline user row. Because rowless
+				// requeue relies on that timeline row as its durable copy across
+				// restart, mark it confirmedUnrun=true now so boot recovery
+				// restores it unconditionally even when a later turn exists.
+				if err := a.markUserRowConfirmedUnrun(threadID, queued.StaleUserItemID); err != nil {
+					persistFailed = append(persistFailed, err)
+				}
 			}
 			queued.NoRow = rowless
 			a.triage.RegisterQueueItem(threadID, queued)

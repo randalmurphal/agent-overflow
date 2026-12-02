@@ -255,10 +255,12 @@ func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlu
 	if err != nil {
 		return
 	}
-	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
+	doneStore, ok := a.beginActiveStoreRestore(dispatchCtx, true)
+	if !ok {
 		unlockMutations()
 		return
 	}
+	defer doneStore()
 	if a.triage.FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
 		unlockMutations()
 		return
@@ -788,11 +790,36 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 	return errors.Join(waitErr, markErr)
 }
 
+// beginActiveStoreRestore atomically checks under flushDispatch.mu that
+// shutdown has not aborted restores (and, for non-direct-send paths, is not
+// shutting down) and ctx is live, then registers the caller on activeStoreWG.
+// The returned done function MUST be deferred by the caller so
+// joinActiveStoreRestores waits for every admitted SQLite restore before
+// store.Close().
+func (a *App) beginActiveStoreRestore(ctx context.Context, rejectOnShuttingDown bool) (func(), bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.flushDispatch.mu.Lock()
+	if a.flushDispatch.restoreAborted.Load() ||
+		(rejectOnShuttingDown && ctx.Done() != nil && a.shuttingDown.Load()) ||
+		(ctx.Done() != nil && ctx.Err() != nil) {
+		a.flushDispatch.mu.Unlock()
+		return nil, false
+	}
+	a.flushDispatch.activeStoreWG.Add(1)
+	a.flushDispatch.mu.Unlock()
+	return a.flushDispatch.activeStoreWG.Done, true
+}
+
 // joinActiveStoreRestores waits for every restore worker that already passed
 // its lock + abort check and entered SQLite work to finish before shutdown
 // marks remaining unrun direct sends or closes SQLite, mirroring
 // transport.Server.joinHandlers.
 func (a *App) joinActiveStoreRestores(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	done := make(chan struct{})
 	go func() {
 		a.flushDispatch.activeStoreWG.Wait()
@@ -809,7 +836,26 @@ func (a *App) joinActiveStoreRestores(ctx context.Context) {
 	default:
 	}
 	log.Printf("app: shutdown: active flush-restore store work is still running past the drain deadline (%v); waiting for it before closing SQLite", context.Cause(ctx))
+	if hook := a.flushDispatch.testOnJoinActiveStoreWait; hook != nil {
+		hook()
+	}
 	<-done
+}
+
+// markUserRowConfirmedUnrun persists confirmedUnrun=true on a user_text row so
+// boot recovery unconditionally retires the unrun row and restores its text to
+// the composer draft even if a later turn exists.
+func (a *App) markUserRowConfirmedUnrun(threadID, itemID string) error {
+	if a == nil || a.store == nil || threadID == "" || itemID == "" {
+		return nil
+	}
+	_, _, err := a.store.UpdateItemMetaMerge(threadID, itemID, func(raw string) (string, error) {
+		return itemmeta.SetConfirmedUnrun(raw, true)
+	}, time.Now().UnixMilli())
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, itemID, err)
+	}
+	return nil
 }
 
 // markUndeliveredDirectSendsForBootRestore marks any remaining unrun direct
@@ -827,18 +873,14 @@ func (a *App) markUndeliveredDirectSendsForBootRestore() error {
 	if len(remaining) == 0 {
 		return nil
 	}
-	now := time.Now().UnixMilli()
 	var errs []error
 	for threadID, items := range remaining {
 		for _, item := range items {
 			if item.QuietItem == nil || item.QuietItem.ID == "" {
 				continue
 			}
-			_, _, err := a.store.UpdateItemMetaMerge(threadID, item.QuietItem.ID, func(raw string) (string, error) {
-				return itemmeta.SetConfirmedUnrun(raw, true)
-			}, now)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				errs = append(errs, fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, item.QuietItem.ID, err))
+			if err := a.markUserRowConfirmedUnrun(threadID, item.QuietItem.ID); err != nil {
+				errs = append(errs, err)
 			}
 		}
 	}

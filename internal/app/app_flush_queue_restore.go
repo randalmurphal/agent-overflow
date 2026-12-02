@@ -77,10 +77,12 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 	if err != nil {
 		return nil
 	}
-	if ctx.Done() != nil && (a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load()) {
+	doneStore, ok := a.beginActiveStoreRestore(ctx, true)
+	if !ok {
 		unlock()
 		return nil
 	}
+	defer doneStore()
 	restore := a.restoreUnconfirmedQueueOwing(threadID)
 	unlock()
 	a.finishFlushRestore(threadID, restore)
@@ -158,7 +160,7 @@ func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID str
 	}
 	sortByEnqueuedAt(pending)
 	a.restoreFlushItemsToDraftLockedCtxWithCommit(ctx, threadID, pending, queueRestoredReasonNotDelivered, func(restore flushRestore) {
-		if restore.failed == nil || len(restore.requeued) > 0 {
+		if restore.failed == nil || (len(restore.requeued) > 0 && restore.requeueFailed.persist == nil) {
 			a.triage.RemoveUndeliveredSends(threadID, pending)
 		}
 	})
@@ -207,15 +209,12 @@ func (a *App) restoreFlushItemsToDraftLockedCtxWithCommit(ctx context.Context, t
 	if err != nil {
 		return nil, true
 	}
-	a.flushDispatch.mu.Lock()
-	if a.flushDispatch.restoreAborted.Load() || (ctx.Done() != nil && ctx.Err() != nil) {
-		a.flushDispatch.mu.Unlock()
+	doneStore, ok := a.beginActiveStoreRestore(ctx, false)
+	if !ok {
 		unlock()
 		return nil, true
 	}
-	a.flushDispatch.activeStoreWG.Add(1)
-	a.flushDispatch.mu.Unlock()
-	defer a.flushDispatch.activeStoreWG.Done()
+	defer doneStore()
 
 	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, reason)
 	if onCommitted != nil {

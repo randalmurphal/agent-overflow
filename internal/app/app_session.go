@@ -1656,8 +1656,12 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 	var requests teardownRequests
 	var restore flushRestore
 	var settleAborted bool
+	var doneStore func()
 	if a.triage != nil {
-		held, requests, restore, settleAborted = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
+		held, requests, restore, settleAborted, doneStore = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
+	}
+	if doneStore != nil {
+		defer doneStore()
 	}
 	if settleAborted {
 		// Cancellation stopped the mutation-lock wait before any store write.
@@ -1756,26 +1760,34 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 // caller to settle once the lock is released (finishFlushRestore): settling
 // requeues other threads' requests, which is a queue write.
 func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore) {
-	held, requests, restore, _ := a.settleQueueForTeardownCtx(context.Background(), threadID, mutationsHeld, queue)
+	held, requests, restore, _, doneStore := a.settleQueueForTeardownCtx(context.Background(), threadID, mutationsHeld, queue)
+	if doneStore != nil {
+		doneStore()
+	}
 	return held, requests, restore
 }
 
-func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore, bool) {
+func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore, bool, func()) {
 	if !mutationsHeld {
 		if ctx.Done() != nil {
 			if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() != nil {
-				return nil, teardownRequests{}, flushRestore{}, true
+				return nil, teardownRequests{}, flushRestore{}, true, nil
 			}
 			unlock, err := a.threadApplication().LockMutationsCtx(ctx, threadID)
 			if err != nil {
-				return nil, teardownRequests{}, flushRestore{}, true
+				return nil, teardownRequests{}, flushRestore{}, true, nil
 			}
 			defer unlock()
-			if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() || ctx.Err() != nil {
-				return nil, teardownRequests{}, flushRestore{}, true
-			}
 		} else {
 			defer a.threadApplication().LockMutations(threadID)()
+		}
+	}
+	var doneStore func()
+	if ctx.Done() != nil {
+		var ok bool
+		doneStore, ok = a.beginActiveStoreRestore(ctx, true)
+		if !ok {
+			return nil, teardownRequests{}, flushRestore{}, true, nil
 		}
 	}
 	var held []ownedMessage
@@ -1806,7 +1818,7 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		restore.requeued, failures = a.requeueUnconfirmedFlushItemsLocked(threadID, restore.requeued, queueRestoredReasonSessionDied)
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
-	return held, requests, restore, false
+	return held, requests, restore, false, doneStore
 }
 
 // unconfirmedOwnedMessages names the answers, reminders and completions
