@@ -263,7 +263,17 @@ func (a *App) reconcilePreviewListeners(servers []devscan.DevServer) []devscan.D
 		return servers
 	}
 	gateway.SetPorts(previewTargets(servers))
+	return foldPreviewGatewayState(servers, gateway)
+}
 
+// foldPreviewGatewayState folds the gateway's currently served ports and notes
+// into rows without opening or closing listeners: a row that claims Allowed
+// without a live listener stops claiming Allowed so clients never see an Open
+// action that MintPreviewURL would reject.
+func foldPreviewGatewayState(servers []devscan.DevServer, gateway *transport.PreviewGateway) []devscan.DevServer {
+	if gateway == nil {
+		return servers
+	}
 	notes := gateway.Notes()
 	served := make(map[int]struct{}, len(servers))
 	for _, port := range gateway.Ports() {
@@ -812,12 +822,15 @@ func (a *App) reconcileRemovedPreviewPorts(removed map[int]struct{}) {
 		}
 	}
 
-	if len(retire) > 0 && a.previewGatewayBuilt() {
+	if a.previewGatewayBuilt() {
 		a.preview.mu.Lock()
 		gateway := a.preview.gateway
 		a.preview.mu.Unlock()
 		if gateway != nil {
-			gateway.RetirePorts(retire)
+			if len(retire) > 0 {
+				gateway.RetirePorts(retire)
+			}
+			next = foldPreviewGatewayState(next, gateway)
 		}
 	}
 

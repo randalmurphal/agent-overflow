@@ -672,6 +672,27 @@ func TestDisallowPreviewPortRetiresRemovedPortOnTransientScanFailure(t *testing.
 	if _, err := app.MintPreviewURL(ctx, "thread-a", 3000, "/"); err != nil {
 		t.Fatalf("MintPreviewURL(3000) after disallowing 5173: %v", err)
 	}
+	app.preview.mu.Lock()
+	cached := append([]devscan.DevServer(nil), app.preview.last...)
+	app.preview.mu.Unlock()
+	var saw5173, saw3000 bool
+	for _, row := range cached {
+		switch row.Port {
+		case 5173:
+			saw5173 = true
+			if row.Allowed {
+				t.Fatalf("cached list marks retired port 5173 allowed: %+v", cached)
+			}
+		case 3000:
+			saw3000 = true
+			if !row.Allowed {
+				t.Fatalf("cached list dropped Allowed on live port 3000: %+v", cached)
+			}
+		}
+	}
+	if !saw5173 || !saw3000 {
+		t.Fatalf("cached list missing expected ports: %+v", cached)
+	}
 }
 
 func TestDisallowPreviewPortOnTransientFailureDoesNotReopenIdleReleasedListeners(t *testing.T) {
@@ -720,10 +741,23 @@ func TestDisallowPreviewPortOnTransientFailureDoesNotReopenIdleReleasedListeners
 	app.preview.mu.Lock()
 	cached := append([]devscan.DevServer(nil), app.preview.last...)
 	app.preview.mu.Unlock()
+	var saw5173, saw3000 bool
 	for _, row := range cached {
-		if row.Port == 5173 && row.Allowed {
-			t.Fatalf("cached list still marks disallowed port 5173 allowed: %+v", cached)
+		switch row.Port {
+		case 5173:
+			saw5173 = true
+			if row.Allowed {
+				t.Fatalf("cached list still marks disallowed port 5173 allowed: %+v", cached)
+			}
+		case 3000:
+			saw3000 = true
+			if row.Allowed {
+				t.Fatalf("cached list advertises idle-released closed port 3000 as allowed: %+v", cached)
+			}
 		}
+	}
+	if !saw5173 || !saw3000 {
+		t.Fatalf("cached list missing expected ports: %+v", cached)
 	}
 }
 
