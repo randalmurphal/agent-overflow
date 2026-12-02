@@ -38,11 +38,8 @@ func (r *Router) handleTerminalInteraction(evt provider.ProviderEvent) error {
 	}
 	// The notification arrives after the poll returns, potentially after its
 	// turn was interrupted. Preserve process state without creating history.
-	r.markCodexUnifiedExecProcessBackgrounded(evt.ThreadID, meta.ProcessID)
-	if evt.Content == "" && meta.Stdin == "" {
-		return nil
-	}
-	if !r.hasCodexBackgroundTerminalForProcess(evt.ThreadID, meta.ProcessID) {
+	command, tracked := r.yieldCodexPolledCommand(evt.ThreadID, evt.ItemID, meta.ProcessID)
+	if !tracked || (evt.Content == "" && meta.Stdin == "") {
 		return nil
 	}
 	// An agent's interaction belongs to the agent's turn whether or not the
@@ -79,16 +76,16 @@ func (r *Router) handleTerminalInteraction(evt provider.ProviderEvent) error {
 		"kind":       "terminal_interaction",
 		"has_stdin":  true,
 	}
-	if command := r.codexTerminalCommandForProcess(evt.ThreadID, meta.ProcessID); command != "" {
-		metaMap["command"] = command
+	if command.command != "" {
+		metaMap["command"] = command.command
 	}
 	metaBlob, err := json.Marshal(metaMap)
 	if err != nil {
 		return fmt.Errorf("terminal interaction metadata: %w", err)
 	}
 	summary := "Interacted with background terminal"
-	if command := r.codexTerminalSummaryForProcess(evt.ThreadID, meta.ProcessID); command != "" {
-		summary += ": " + command
+	if command.summary != "" {
+		summary += ": " + command.summary
 	}
 	item := store.Item{
 		ID:        itemID,

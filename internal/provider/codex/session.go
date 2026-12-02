@@ -485,14 +485,14 @@ type Session struct {
 	// CleanBackgroundTerminals(). Used by app_codex_background_test.go to
 	// verify the binding wires through to a Codex session without
 	// spinning up a real app-server. Production NewSession never sets it.
-	cleanBackgroundTerminalsFn func(ctx context.Context) error
+	cleanBackgroundTerminalsFn func(ctx context.Context, agentThreadID string) error
 	// terminateBackgroundTerminalFn mirrors cleanBackgroundTerminalsFn for
 	// TerminateBackgroundTerminal(). Used by app_codex_background_test.go to
 	// verify the per-row stop binding forwards the process id and installs a
 	// deadline without spinning up a real app-server. Production NewSession
 	// never sets it; the wire shape itself is pinned by the in-package tests
 	// in session_background_terminals_test.go.
-	terminateBackgroundTerminalFn func(ctx context.Context, processID string) (bool, error)
+	terminateBackgroundTerminalFn func(ctx context.Context, agentThreadID, processID string) (bool, error)
 	// interruptChildTurnFn replaces only the turn/interrupt wire write in
 	// app-layer tests. Ownership and runtime-state validation still run.
 	interruptChildTurnFn func(ctx context.Context, childThreadID, turnID string) error
@@ -1191,7 +1191,7 @@ func (s *Session) closeShared() error {
 
 		// 2. Best-effort background terminal cleanup for this thread only.
 		cleanCtx, cancelClean := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
-		if err := s.CleanBackgroundTerminals(cleanCtx); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
+		if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 			log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 		}
 		cancelClean()

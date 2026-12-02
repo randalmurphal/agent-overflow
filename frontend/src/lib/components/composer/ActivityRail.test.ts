@@ -759,8 +759,8 @@ describe('<ActivityRail>', () => {
   });
 
   it('renders no per-row Stop for a Codex background row the wire has not named a process for', async () => {
-    // Stop-all still applies (it is thread-wide and needs no id), but a
-    // per-row button would have nothing to terminate.
+    // Stop-all still names the row (the backend resolves its process), but
+    // a per-row button would have nothing to terminate.
     let terminateCalls = 0;
     setBindingMock('TerminateCodexBackgroundTerminal', async () => { terminateCalls++; return true; });
 
@@ -774,14 +774,14 @@ describe('<ActivityRail>', () => {
     expect(terminateCalls).toBe(0);
   });
 
-  // `terminated:false` means the RPC matched no running process, so no
-  // item/completed follows and the row will not change on its own. A
-  // silent no-op would read as a broken button.
+  // `terminated:false` means the kill matched no process or was not
+  // confirmed, so no item/completed follows and the row will not change on
+  // its own. A silent no-op would read as a broken button.
   it.each([
     {
       name: 'surfaces terminated:false as state instead of swallowing it',
       terminate: async () => false,
-      toasts: [{ type: 'info', message: expect.stringMatching(/already exited/i) }],
+      toasts: [{ type: 'info', message: 'Codex could not confirm that the terminal stopped.' }],
     },
     {
       name: 'stays quiet when the terminate actually killed something',
@@ -796,13 +796,14 @@ describe('<ActivityRail>', () => {
       toasts: [{ type: 'error', message: expect.stringContaining('thread not found') }],
     },
   ])('$name', async ({ terminate, toasts }) => {
-    setBindingMock('TerminateCodexBackgroundTerminal', terminate);
+    const terminateCall = setBindingMock('TerminateCodexBackgroundTerminal', terminate);
 
     const { findByTestId } = await openCodexBackgroundTray(codexBackgroundLaunch());
     const before = getToasts().length;
     await fireEvent.click(await findByTestId('background-task-tray-row-stop'));
     await tick();
 
+    expect(terminateCall).toHaveBeenCalledTimes(1);
     expect(getToasts().slice(before)).toEqual(toasts.map((t) => expect.objectContaining(t)));
   });
 

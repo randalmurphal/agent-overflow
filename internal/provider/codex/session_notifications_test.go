@@ -28,6 +28,15 @@ func TestDispatchLineChildNotificationSetsParentToolUseID(t *testing.T) {
 	if events[0].ThreadID != "parent-thread" {
 		t.Fatalf("ThreadID: got %q, want %q", events[0].ThreadID, "parent-thread")
 	}
+	// The agent's own thread, whose process table holds its commands.
+	if events[0].ScopeThreadID != "child-provider-1" {
+		t.Fatalf("ScopeThreadID: got %q, want %q", events[0].ScopeThreadID, "child-provider-1")
+	}
+
+	feed(t, s, []byte(`{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":"parent-thread","turnId":"turn-1","itemId":"msg-2","delta":"root"}}`))
+	if len(events) != 2 || events[1].ScopeThreadID != "" {
+		t.Fatalf("a root frame names a scope thread: %+v", events[1:])
+	}
 }
 
 func TestDispatchLineSuppressesChildTurnLifecycle(t *testing.T) {

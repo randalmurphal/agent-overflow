@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -242,16 +243,16 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 	}
 }
 
-// --- Codex scenario 4: stop-all → clean RPC + per-terminal command rows ---
+// --- Codex scenario 4: stop-all → terminate RPCs + per-terminal command rows ---
 
-// TestE2E_Codex_StopAll_CleanRPC drives the tray's Stop-all path on a
-// Codex thread. Two live Codex terminals on one thread, one
-// StopBackgroundTasks call naming both that fires the
-// thread/backgroundTerminals/clean RPC, then simulated item/completed
-// events (one per terminated PTY) that persist command rows and clear
-// the live tray. Verifies exactly one RPC fired: the primitive is
-// thread-wide, not per row.
-func TestE2E_Codex_StopAll_CleanRPC(t *testing.T) {
+// TestE2E_Codex_StopAll_TerminatesEachNamedTerminal drives the tray's
+// Stop-all path on a Codex thread. Two live Codex terminals on one thread,
+// one StopBackgroundTasks call naming both that fires one
+// thread/backgroundTerminals/terminate per terminal, then simulated
+// item/completed events (one per terminated PTY) that persist command rows
+// and clear the live tray. Verifies no thread-wide clean fired: it would
+// end terminals the call did not name.
+func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
 
@@ -332,27 +333,9 @@ func TestE2E_Codex_StopAll_CleanRPC(t *testing.T) {
 		return err == nil && len(live) == 2 && live[0].IsBackground && live[1].IsBackground
 	})
 
-	// Install a fake Codex session whose Clean callback records the
-	// call and returns nil. Stop-all must fire it exactly once for both
-	// rows, because Codex's primitive is thread-wide.
-	var cleanCalls atomic.Int32
-	fakeSess := codex.NewCleanBackgroundTerminalsTestSession(func(ctx context.Context) error {
-		cleanCalls.Add(1)
-		if ctx == nil {
-			t.Error("nil context passed to CleanBackgroundTerminals")
-		}
-		if _, ok := ctx.Deadline(); !ok {
-			t.Error("CleanBackgroundTerminals context missing deadline")
-		}
-		return nil
-	})
-	app.sessionManager().put(thread.ID, session{
-		Provider: string(provider.Codex),
-		Codex:    fakeSess,
-	})
-	t.Cleanup(func() {
-		app.sessionManager().take(thread.ID)
-	})
+	// A fake Codex session records the terminates and cleans Stop-all
+	// sends.
+	terminates, cleans := agentTerminalSession(t, app, thread.ID, terminalAnswers{terminated: true})
 
 	results, err := app.StopBackgroundTasks(thread.ID, []string{"cmd-stop-1", "cmd-stop-2"})
 	if err != nil {
@@ -365,8 +348,12 @@ func TestE2E_Codex_StopAll_CleanRPC(t *testing.T) {
 	if !reflect.DeepEqual(results, want) {
 		t.Fatalf("StopBackgroundTasks results = %+v, want %+v", results, want)
 	}
-	if got := cleanCalls.Load(); got != 1 {
-		t.Fatalf("CleanBackgroundTerminals calls = %d, want 1 (thread-wide primitive)", got)
+	wantTerminates := []terminalCall{{ProcessID: "pid-cmd-stop-1"}, {ProcessID: "pid-cmd-stop-2"}}
+	if got := terminates(); !slices.Equal(got, wantTerminates) {
+		t.Fatalf("terminates = %+v, want %+v on the root thread", got, wantTerminates)
+	}
+	if got := cleans(); len(got) != 0 {
+		t.Fatalf("cleans = %+v, want none", got)
 	}
 
 	// The app-server responds by emitting item/completed for each
@@ -403,11 +390,6 @@ func TestE2E_Codex_StopAll_CleanRPC(t *testing.T) {
 
 	// Drain bus so the test cleanup doesn't trip on an oversized channel.
 	_ = bus.allEvents()
-
-	// The fake session isn't a real codex.Session with a live proc —
-	// StopSession would try to close a nil Process. Drop it from the
-	// map directly so setupE2EApp's cleanup loop has nothing to close.
-	app.sessionManager().take(thread.ID)
 }
 
 // TestE2E_Codex_PerRowStop_TerminateRPC is the per-row counterpart of the

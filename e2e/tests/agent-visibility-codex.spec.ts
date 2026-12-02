@@ -28,6 +28,11 @@
 // the root's turn ended is saved on the child's turn, under the spawn: it
 // shows in the agent pane whether the root is idle or running a later
 // turn, and a cut of that later turn cannot take it.
+//
+// While that command runs after the child's turn ended, it is the thread's
+// running background work: the tray lists it under the spawn, the count
+// every gate on ending the session reads includes it, and its Stop is sent
+// to the child's own Codex thread, which alone holds the process.
 import { test, expect } from './fixtures.js';
 import {
   advance,
@@ -600,4 +605,54 @@ test('a Codex child’s command from an earlier execution is in neither card whe
   await expect(calls).toHaveCount(3);
   expect(await calls.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-item-id'))))
     .toEqual(['child-b1', CHILD_BG_CMD, 'child-b2']);
+});
+
+// The child starts the command, never polls it, and finishes. The mock keeps
+// each terminal under the Codex thread that started it, as Codex does, so a
+// terminate sent to the root thread answers false and the row stays. Only a
+// stop that names the child's thread ends this command.
+test('a command a Codex child left running is listed, counted, and stopped on the child\u2019s thread', async ({
+  harness,
+  page,
+}) => {
+  await harness.rpc('HarnessSetScenario', {
+    scenario: {
+      version: 1,
+      name: 'codex-child-bg-command-stop',
+      provider: 'codex',
+      turns: [{ steps: [{ emit: { lines: [
+        ...spawnTurnLines,
+        rpc('turn/completed', { threadId: CHILD_THREAD, turn: { id: 'child-turn', status: 'completed' } }),
+      ] } }] }],
+      afterTurns: 'silent',
+    },
+  });
+  const title = 'Codex child command stop';
+  const threadId = await seedAgentThread(harness, 'codex-child-cmd-stop', title, 'codex');
+  await harness.open(page);
+  await page.getByText(title).click();
+  await startMock(harness, threadId);
+  const firstTurnDone = harness.waitForEvent('provider:turn_completed');
+  await harness.send(threadId, 'build it in the background');
+  await firstTurnDone;
+
+  // The root's turn and the child's are over; the command alone is the
+  // work ending the session would lose.
+  await expect.poll(async () => (await harness.rpc<{ id: string }[]>('ListLiveBackgroundTasks', threadId)).map(item => item.id))
+    .toEqual([CHILD_BG_CMD]);
+  expect(await harness.rpc<number>('CountRunningBackgroundTasks', threadId)).toBe(1);
+  await page.getByTestId('activity-rail-background-toggle').click();
+  const row = page.locator(`[data-testid="background-task-tray-row"][data-row-id="${CHILD_BG_CMD}"]`);
+  await expect(row).toContainText('sleep 30');
+
+  await page.locator(`[data-row-stop-id="${CHILD_BG_CMD}"]`).click();
+
+  await expect(row).toHaveCount(0);
+  await expect.poll(() => harness.rpc<number>('CountRunningBackgroundTasks', threadId)).toBe(0);
+  // The kill's completion is the command's row, under its agent.
+  interface Row { id: string; parentId: string; status: string }
+  await expect.poll(async () => (await harness.items<Row>(threadId, true))
+    .filter(item => item.id === CHILD_BG_CMD)
+    .map(item => item.parentId))
+    .toEqual([SPAWN_CALL]);
 });

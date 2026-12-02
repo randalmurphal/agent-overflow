@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -248,7 +249,7 @@ func TestSession_TerminateBackgroundTerminal_RoundTrip(t *testing.T) {
 			}
 			done := make(chan terminateResult, 1)
 			go func() {
-				killed, err := s.TerminateBackgroundTerminal(context.Background(), "42")
+				killed, err := s.TerminateBackgroundTerminal(context.Background(), "", "42")
 				done <- terminateResult{killed: killed, err: err}
 			}()
 
@@ -288,7 +289,7 @@ func TestSession_TerminateBackgroundTerminal_RejectsBlankProcessID(t *testing.T)
 	s, fx := newCapturingSession(t, "codex-thread-blank")
 
 	for _, processID := range []string{"", "   "} {
-		killed, err := s.TerminateBackgroundTerminal(context.Background(), processID)
+		killed, err := s.TerminateBackgroundTerminal(context.Background(), "", processID)
 		if err == nil {
 			t.Fatalf("TerminateBackgroundTerminal(%q): expected an error, got nil", processID)
 		}
@@ -320,7 +321,7 @@ func TestSession_BackgroundTerminalRPCs_RequireThreadID(t *testing.T) {
 		!strings.Contains(err.Error(), "no thread id") {
 		t.Errorf("ListBackgroundTerminals without a thread id: got %v", err)
 	}
-	if _, err := s.TerminateBackgroundTerminal(context.Background(), "42"); err == nil ||
+	if _, err := s.TerminateBackgroundTerminal(context.Background(), "", "42"); err == nil ||
 		!strings.Contains(err.Error(), "no thread id") {
 		t.Errorf("TerminateBackgroundTerminal without a thread id: got %v", err)
 	}
@@ -340,7 +341,7 @@ func TestSession_TerminateBackgroundTerminal_ErrorResponse(t *testing.T) {
 	}
 	done := make(chan terminateResult, 1)
 	go func() {
-		killed, err := s.TerminateBackgroundTerminal(context.Background(), "42")
+		killed, err := s.TerminateBackgroundTerminal(context.Background(), "", "42")
 		done <- terminateResult{killed: killed, err: err}
 	}()
 
@@ -363,5 +364,139 @@ func TestSession_TerminateBackgroundTerminal_ErrorResponse(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("TerminateBackgroundTerminal never returned")
+	}
+}
+
+// TestSession_BackgroundTerminalRPCs_NameTheAgentThread: each Codex thread
+// numbers its own processes, so a terminate or a clean of an agent's
+// commands carries the agent's thread id, not the root's.
+func TestSession_BackgroundTerminalRPCs_NameTheAgentThread(t *testing.T) {
+	t.Parallel()
+	s, fx := newCapturingSession(t, "codex-thread-root")
+	s.mu.Lock()
+	s.collab.childParentByThread = map[string]string{"codex-thread-agent": "spawn-1"}
+	s.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		terminated, err := s.TerminateBackgroundTerminal(context.Background(), "codex-thread-agent", "42")
+		if err == nil && !terminated {
+			err = errors.New("terminated = false, want the wire's true")
+		}
+		done <- err
+	}()
+	fx.answerNext(`{"terminated":true}`)
+	if err := <-done; err != nil {
+		t.Fatalf("TerminateBackgroundTerminal on the agent thread: %v", err)
+	}
+	go func() { done <- s.CleanBackgroundTerminals(context.Background(), "codex-thread-agent") }()
+	fx.answerNext(`{}`)
+	if err := <-done; err != nil {
+		t.Fatalf("CleanBackgroundTerminals on the agent thread: %v", err)
+	}
+
+	frames := waitForCapturedFrames(t, fx, 2)
+	for i, method := range []string{"thread/backgroundTerminals/terminate", "thread/backgroundTerminals/clean"} {
+		if frames[i].Method != method || frames[i].Params.ThreadID != "codex-thread-agent" {
+			t.Errorf("frame %d = %s on %q, want %s on codex-thread-agent", i, frames[i].Method, frames[i].Params.ThreadID, method)
+		}
+	}
+	if frames[0].Params.ProcessID != "42" {
+		t.Errorf("terminate processId = %q, want 42", frames[0].Params.ProcessID)
+	}
+}
+
+// TestSession_CleanBackgroundTerminals_AgentThreadCodexClosedIsClean: a
+// closed thread's shutdown terminated its processes, so Codex's refusal to
+// find the agent's thread leaves nothing to clean. The same refusal for the
+// root thread, and any other refusal for the agent's, stays an error.
+func TestSession_CleanBackgroundTerminals_AgentThreadCodexClosedIsClean(t *testing.T) {
+	t.Parallel()
+	const notFound = `{"code":-32600,"message":"thread not found: codex-thread-x"}`
+	for _, tc := range []struct {
+		name, agentThreadID, rpcError string
+		wantErr                       bool
+	}{
+		{name: "agent thread not found", agentThreadID: "codex-thread-agent", rpcError: notFound},
+		{name: "root thread not found", rpcError: notFound, wantErr: true},
+		{name: "agent thread, another refusal", agentThreadID: "codex-thread-agent",
+			rpcError: `{"code":-32603,"message":"failed to clean background terminals: boom"}`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, fx := newCapturingSession(t, "codex-thread-root")
+			s.mu.Lock()
+			s.collab.childParentByThread = map[string]string{"codex-thread-agent": "spawn-1"}
+			s.mu.Unlock()
+
+			done := make(chan error, 1)
+			go func() { done <- s.CleanBackgroundTerminals(context.Background(), tc.agentThreadID) }()
+			fx.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"error":%s}`, fx.claimRequest(), tc.rpcError)))
+			if err := <-done; (err != nil) != tc.wantErr {
+				t.Fatalf("CleanBackgroundTerminals error = %v, want an error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestSession_TerminateBackgroundTerminal_NamesAnAgentThreadCodexClosed:
+// Codex's refusal to find an agent's thread says the thread was shut down,
+// which the caller must tell apart from a kill that matched nothing. The
+// same refusal for the root thread is an ordinary error.
+func TestSession_TerminateBackgroundTerminal_NamesAnAgentThreadCodexClosed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, agentThreadID string
+		wantClosed          bool
+	}{
+		{name: "agent thread not found", agentThreadID: "codex-thread-agent", wantClosed: true},
+		{name: "root thread not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, fx := newCapturingSession(t, "codex-thread-root")
+			s.mu.Lock()
+			s.collab.childParentByThread = map[string]string{"codex-thread-agent": "spawn-1"}
+			s.mu.Unlock()
+
+			type answer struct {
+				terminated bool
+				err        error
+			}
+			done := make(chan answer, 1)
+			go func() {
+				terminated, err := s.TerminateBackgroundTerminal(context.Background(), tc.agentThreadID, "42")
+				done <- answer{terminated, err}
+			}()
+			fx.feed([]byte(fmt.Sprintf(
+				`{"jsonrpc":"2.0","id":%d,"error":{"code":-32600,"message":"thread not found: codex-thread-x"}}`, fx.claimRequest())))
+			got := <-done
+			if got.terminated || got.err == nil {
+				t.Fatalf("TerminateBackgroundTerminal = %v, %v; want false and an error", got.terminated, got.err)
+			}
+			if errors.Is(got.err, ErrAgentThreadClosed) != tc.wantClosed {
+				t.Fatalf("error = %v, want ErrAgentThreadClosed: %v", got.err, tc.wantClosed)
+			}
+		})
+	}
+}
+
+// TestSession_BackgroundTerminalRPCs_RefuseAThreadTheSessionDoesNotOwn
+// keeps a caller from reaching another session's thread on the shared
+// app-server through a thread id.
+func TestSession_BackgroundTerminalRPCs_RefuseAThreadTheSessionDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	s, fx := newCapturingSession(t, "codex-thread-root")
+
+	if _, err := s.TerminateBackgroundTerminal(context.Background(), "codex-thread-other", "42"); err == nil ||
+		!strings.Contains(err.Error(), "not an agent of this session") {
+		t.Errorf("TerminateBackgroundTerminal on an unowned thread: got %v", err)
+	}
+	if err := s.CleanBackgroundTerminals(context.Background(), "codex-thread-other"); err == nil ||
+		!strings.Contains(err.Error(), "not an agent of this session") {
+		t.Errorf("CleanBackgroundTerminals on an unowned thread: got %v", err)
+	}
+	if frames := readCapturedRawFrames(t, fx); len(frames) != 0 {
+		t.Errorf("a request for an unowned thread reached the wire: %s", frames)
 	}
 }

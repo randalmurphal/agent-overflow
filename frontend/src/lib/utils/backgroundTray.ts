@@ -136,10 +136,11 @@ export function isCodexStoppableTask(task: TrayTask): boolean {
 
 /**
  * Resolve the id a row's Stop button would target, or null when the row
- * has no per-row stop at all. The id namespace is per provider — a
- * Claude task id for `claude-task`, a Codex PTY process id for
- * `codex-background-terminals` — and the caller pairs it with the
- * matching binding.
+ * has no per-row stop at all. The id namespace is per provider: a
+ * Claude task id for `claude-task`; for `codex-background-terminals` the
+ * root's PTY process id, and the launch id for a subagent and for an
+ * agent's PTY, whose process id names it only in the agent's own Codex
+ * thread. The caller pairs the id with the matching binding.
  *
  * Only running rows with a live launch are stoppable: a completed row
  * has nothing to kill, and a launch that has already been pruned from
@@ -155,7 +156,7 @@ export function trayRowStopTarget(
       return extractClaudeTaskID(task.launch);
     case 'codex-background-terminals':
       if (!isCodexStoppableTask(task)) return null;
-      return isCodexSubagentTask(task) ? task.launch.id : extractCodexProcessID(task.launch);
+      return isCodexSubagentTask(task) || task.launch.parentId ? task.launch.id : extractCodexProcessID(task.launch);
     case 'none':
       return null;
   }

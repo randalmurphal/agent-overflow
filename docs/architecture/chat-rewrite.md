@@ -643,8 +643,9 @@ Stop controls split by scope:
   upstream).
 - **Claude background task**: `stop_task` control_request keyed by
   `task_id`.
-- **Codex background tray**: `thread/backgroundTerminals/clean`
-  (thread-wide only; no per-row terminal/subagent stop upstream).
+- **Codex background tray**: `thread/backgroundTerminals/terminate` per
+  terminal and `turn/interrupt` per subagent, each on the Codex thread that
+  runs it ([codex-wire.md](../references/codex-wire.md#one-process-table-per-thread)).
 
 **Cascade behavior: what survives a user interrupt** (verified
 against codex-source and claude-code-source-code; tables below
@@ -1645,15 +1646,19 @@ time.
 - **Codex**: per-row Stop when a yielded unified-exec PTY carries
   `process_id` (`TerminateCodexBackgroundTerminal` →
   `thread/backgroundTerminals/terminate`, available since codex 0.140,
-  below AO's provider floor); Stop-all runs the single thread-wide
-  `thread/backgroundTerminals/clean`. The terminate response's
-  `terminated: false` means "matched nothing" and surfaces as an info
-  toast, because no `item/completed` follows to change the row.
+  below AO's provider floor); an agent's PTY stops by its launch id, and
+  Stop-all terminates each named PTY, both through `StopBackgroundTasks`,
+  which resolves the Codex thread that runs it. The terminate response's
+  `terminated: false` means the kill matched nothing or was not confirmed:
+  no `item/completed` follows, so the per-row binding surfaces it as an
+  info toast and `StopBackgroundTasks` reports the stop failed.
 - **Codex subagent rows**: per-row Stop interrupts the subagent's turn
   (`StopCodexSubagent`); Stop-all interrupts each named subagent.
 
-A not-yet-yielded Codex command is tray-visible but not stoppable: it is
-not a background terminal yet, so neither primitive can reach it.
+A not-yet-yielded top-level Codex command is tray-visible but not
+stoppable: it belongs to the root's running turn. A running agent's row
+stands for the agent's own; once the agent stops, its command is a
+background row with a Stop, polled or not.
 
 An agent row has two doors, both at every width. Its header toggles the
 agent's digest under the row (`BackgroundTaskTrayDigest.svelte`): the

@@ -3,6 +3,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,22 @@ type unifiedExecTracker struct {
 	command      string
 	summary      string
 	parentID     string
+	// agentThreadID is the Codex thread that runs an agent's command. Each
+	// Codex thread holds its own processes, so a Stop and a clean of the
+	// command name this thread. Empty for a top-level command, and for a
+	// parented one the provider named no thread for (a code review's).
+	agentThreadID string
+	// released marks an agent's command the agent left running when it
+	// stopped (setCodexAgentRuntime). The agent no longer stands for it,
+	// whatever the agent runs next.
+	released bool
+	// ended marks an agent's command Codex no longer runs though it
+	// reported no completion: its thread closed (endCodexAgentCommands,
+	// EndCodexCommands) or a revert's clean killed it
+	// (ClearLiveCodexBackgroundTasks). It is no longer live work; the
+	// tracker stays only so a completion Codex still writes saves the
+	// command's row.
+	ended bool
 	// executionTurnID is the agent turn that started an agent's command:
 	// Codex stamps the command's start and its exit with it
 	// (codex_execution_turn_id on the saved rows). Empty for a top-level
@@ -222,30 +239,37 @@ func markCodexUnifiedExecTrackerYieldedLocked(state *codexBackgroundState, track
 	return true
 }
 
-func (r *Router) markCodexUnifiedExecProcessBackgrounded(threadID, processID string) {
-	processID = strings.TrimSpace(processID)
-	if processID == "" {
-		return
+// yieldCodexPolledCommand marks the command a terminal interaction named as
+// yielded and returns it. The interaction's item id is the command's own
+// (Codex's call id of the process), and it alone decides when present: two
+// threads of one root can hold different commands under one process id, so
+// an item id that names no running command names none. An interaction with
+// no item id is joined on its process id.
+func (r *Router) yieldCodexPolledCommand(threadID, itemID, processID string) (polled unifiedExecTracker, ok bool) {
+	itemID, processID = strings.TrimSpace(itemID), strings.TrimSpace(processID)
+	if itemID == "" && processID == "" {
+		return unifiedExecTracker{}, false
 	}
 	changed := false
 	r.mu.Lock()
-	state := r.codexBackgroundIfPresent(threadID)
-	if state != nil {
-		tracker := codexUnifiedExecTrackerByProcessLocked(state, processID)
-		if tracker == nil {
-			tracker = codexFirstUnboundUnifiedExecTrackerLocked(state)
-			if tracker != nil {
-				rebindCodexUnifiedExecProcessLocked(state, tracker, processID)
+	if state := r.codexBackgroundIfPresent(threadID); state != nil {
+		tracker := state.unifiedExec[itemID]
+		if itemID == "" {
+			if tracker = codexUnifiedExecTrackerByProcessLocked(state, processID); tracker == nil {
+				tracker = codexFirstUnboundUnifiedExecTrackerLocked(state)
 			}
 		}
-		if markCodexUnifiedExecTrackerYieldedLocked(state, tracker, time.Now().UnixMilli()) {
-			changed = true
+		if tracker != nil && !tracker.ended {
+			rebindCodexUnifiedExecProcessLocked(state, tracker, processID)
+			changed = markCodexUnifiedExecTrackerYieldedLocked(state, tracker, time.Now().UnixMilli())
+			polled, ok = *tracker, true
 		}
 	}
 	r.mu.Unlock()
 	if changed {
 		r.emitCodexBackgroundChanged(threadID)
 	}
+	return polled, ok
 }
 
 func codexUnifiedExecTrackerByProcessLocked(state *codexBackgroundState, processID string) *unifiedExecTracker {
@@ -265,7 +289,7 @@ func codexUnifiedExecTrackerByProcessLocked(state *codexBackgroundState, process
 		delete(state.unifiedExecByProcess, processID)
 	}
 	for _, tracker := range state.unifiedExec {
-		if tracker != nil && tracker.processID == processID {
+		if tracker != nil && !tracker.ended && tracker.processID == processID {
 			state.unifiedExecByProcess[processID] = tracker.launchID
 			return tracker
 		}
@@ -278,64 +302,11 @@ func codexFirstUnboundUnifiedExecTrackerLocked(state *codexBackgroundState) *uni
 		return nil
 	}
 	for _, tracker := range state.unifiedExec {
-		if tracker != nil && tracker.processID == "" {
+		if tracker != nil && !tracker.ended && tracker.processID == "" {
 			return tracker
 		}
 	}
 	return nil
-}
-
-func (r *Router) hasCodexBackgroundTerminalForProcess(threadID, processID string) bool {
-	processID = strings.TrimSpace(processID)
-	if processID == "" {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	state := r.codexBackgroundIfPresent(threadID)
-	if state == nil {
-		return false
-	}
-	tracker := codexUnifiedExecTrackerByProcessLocked(state, processID)
-	return tracker != nil && tracker.backgrounded
-}
-
-func (r *Router) codexTerminalSummaryForProcess(threadID, processID string) string {
-	processID = strings.TrimSpace(processID)
-	if processID == "" {
-		return ""
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	state := r.codexBackgroundIfPresent(threadID)
-	if state == nil {
-		return ""
-	}
-	launchID := state.unifiedExecByProcess[processID]
-	tracker := state.unifiedExec[launchID]
-	if tracker == nil {
-		return ""
-	}
-	return tracker.summary
-}
-
-func (r *Router) codexTerminalCommandForProcess(threadID, processID string) string {
-	processID = strings.TrimSpace(processID)
-	if processID == "" {
-		return ""
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	state := r.codexBackgroundIfPresent(threadID)
-	if state == nil {
-		return ""
-	}
-	launchID := state.unifiedExecByProcess[processID]
-	tracker := state.unifiedExec[launchID]
-	if tracker == nil {
-		return ""
-	}
-	return strings.TrimSpace(tracker.command)
 }
 
 func rebindCodexUnifiedExecProcessLocked(state *codexBackgroundState, tracker *unifiedExecTracker, processID string) {
@@ -401,6 +372,68 @@ func removeCodexUnifiedExecTrackerLocked(state *codexBackgroundState, tracker *u
 		delete(state.unifiedExecByProcess, tracker.processID)
 	}
 	delete(state.unifiedExec, tracker.launchID)
+}
+
+// endCodexAgentCommands ends the commands the agent threads in agentThreadIDs
+// run: those threads closed. A Codex thread's shutdown terminates every
+// process it holds (codex-rs shutdown_session_runtime calls
+// terminate_all_processes) and promises no completion for them, so the
+// close is the last evidence the command's end can have. Without it the
+// command would stay counted until the session ended. It reports whether it
+// ended any; the caller then runs the queue boundary check once its own
+// state is settled.
+func (r *Router) endCodexAgentCommands(threadID, sessionToken string, agentThreadIDs ...string) bool {
+	ended := false
+	r.mu.Lock()
+	state := r.codexBackgroundIfPresent(threadID)
+	if state != nil && !r.frameRetiredLocked(threadID, sessionToken) {
+		for _, tracker := range state.unifiedExec {
+			if tracker != nil && tracker.agentThreadID != "" && slices.Contains(agentThreadIDs, tracker.agentThreadID) &&
+				endCodexCommandLocked(state, tracker) {
+				ended = true
+			}
+		}
+	}
+	r.mu.Unlock()
+	if ended {
+		r.emitCodexBackgroundChanged(threadID)
+	}
+	return ended
+}
+
+// EndCodexCommands ends the named commands: the live session's Codex refused
+// a Stop of one because it no longer holds the thread that ran them
+// (CodexCommandStopTarget.AgentThreadLaunchIDs). A queued message that
+// waited on them is released.
+func (r *Router) EndCodexCommands(threadID string, launchIDs ...string) {
+	ended := false
+	r.mu.Lock()
+	if state := r.codexBackgroundIfPresent(threadID); state != nil {
+		for _, launchID := range launchIDs {
+			if endCodexCommandLocked(state, state.unifiedExec[launchID]) {
+				ended = true
+			}
+		}
+	}
+	r.mu.Unlock()
+	if ended {
+		r.emitCodexBackgroundChanged(threadID)
+		r.maybeFlushQueueAtBoundary(threadID, "")
+	}
+}
+
+// endCodexCommandLocked marks tracker ended and releases what only a
+// running command needs. It reports whether the tracker changed.
+func endCodexCommandLocked(state *codexBackgroundState, tracker *unifiedExecTracker) bool {
+	if tracker == nil || tracker.ended {
+		return false
+	}
+	tracker.ended = true
+	tracker.output = cappedCommandOutput{}
+	if state.unifiedExecByProcess[tracker.processID] == tracker.launchID {
+		delete(state.unifiedExecByProcess, tracker.processID)
+	}
+	return true
 }
 
 // observeCodexCommandOutput buffers output for live Codex unified exec
