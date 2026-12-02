@@ -102,20 +102,27 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 	if destinationBackendID == backendID {
 		return ThreadTransferIntent{}, errors.New("Choose another computer for this transfer.")
 	}
-	if includeWorkspace {
-		thread, err := a.store.GetThread(threadID)
-		if err != nil {
-			return ThreadTransferIntent{}, err
-		}
-		// A thread outside every project runs in its assistant's home,
-		// which stays on this computer: there is no workspace to carry.
-		if thread.ProjectID == "" {
-			return ThreadTransferIntent{}, errorsx.Public(transport.ErrCodeMethodError, "This conversation has no project workspace to include. Transfer it without workspace changes.", nil)
-		}
-	}
 	// A paused assistant's thread neither moves nor is copied; refused before
 	// a move's stops below change anything.
 	if _, err := a.admitPersonOperation(ctx, threadID); err != nil {
+		return ThreadTransferIntent{}, err
+	}
+	// Check operation-id conflicts/retries, thread existence, access, and
+	// eligibility BEFORE a move cancels remote commands or settles agent
+	// requests, then re-verify under the thread and mutation locks below.
+	if intent, found, err := a.checkExistingTransfer(operationID, threadID, destinationBackendID, kind, includeWorkspace, draft); err != nil || found {
+		return intent, err
+	}
+	preThread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return ThreadTransferIntent{}, err
+	}
+	if includeWorkspace && preThread.ProjectID == "" {
+		// A thread outside every project runs in its assistant's home,
+		// which stays on this computer: there is no workspace to carry.
+		return ThreadTransferIntent{}, errorsx.Public(transport.ErrCodeMethodError, "This conversation has no project workspace to include. Transfer it without workspace changes.", nil)
+	}
+	if err := a.store.CheckThreadExecutionAccess(preThread); err != nil {
 		return ThreadTransferIntent{}, err
 	}
 	// A move takes the conversation away from the computer that owns its
@@ -131,6 +138,13 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 			return ThreadTransferIntent{}, err
 		} else if found {
 			return ThreadTransferIntent{}, errAssistantStays
+		}
+		// Reject ineligible or busy threads (unsupported provider, workflow
+		// mode, active turn, open terminal, etc.) before cancelling remote
+		// commands or settling agent requests; remote watches are exempted
+		// here because cancelThreadRemoteCommands stops them next.
+		if err := a.checkTransferIdleExempt(preThread, workRemoteWatch); err != nil {
+			return ThreadTransferIntent{}, err
 		}
 		ctx = context.WithoutCancel(ctx)
 		// Work whose stop could not be delivered does not hold the move: a
@@ -160,16 +174,8 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 		return ThreadTransferIntent{}, err
 	}
 	defer unlock()
-	if previous, err := a.store.GetThreadTransfer(operationID); err == nil {
-		var data threadtransfer.SourceData
-		var details transferSourceDetails
-		if previous.ThreadID != threadID || previous.PeerBackendID != destinationBackendID || previous.Kind != kind || previous.Direction != "outgoing" ||
-			json.Unmarshal(previous.PrivateState, &data) != nil || json.Unmarshal(data.Details, &details) != nil || details.IncludeWorkspace != includeWorkspace || !reflect.DeepEqual(data.DraftToConsume, draft) {
-			return ThreadTransferIntent{}, errors.New("This transfer ID already belongs to a different request.")
-		}
-		return a.transferIntent(previous, details), nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return ThreadTransferIntent{}, err
+	if intent, found, err := a.checkExistingTransfer(operationID, threadID, destinationBackendID, kind, includeWorkspace, draft); err != nil || found {
+		return intent, err
 	}
 	// Freeze ordinary edits and queue admission while recording the fence.
 	// They intentionally do not wait for sends/reverts on the action lock.
@@ -225,6 +231,23 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 	a.transfers.wake(row.ID)
 	a.emit(threadTransferChannel.With(row))
 	return a.transferIntent(row, details), nil
+}
+
+func (a *App) checkExistingTransfer(operationID, threadID, destinationBackendID, kind string, includeWorkspace bool, draft *store.ThreadDraft) (ThreadTransferIntent, bool, error) {
+	previous, err := a.store.GetThreadTransfer(operationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ThreadTransferIntent{}, false, nil
+	}
+	if err != nil {
+		return ThreadTransferIntent{}, false, err
+	}
+	var data threadtransfer.SourceData
+	var details transferSourceDetails
+	if previous.ThreadID != threadID || previous.PeerBackendID != destinationBackendID || previous.Kind != kind || previous.Direction != "outgoing" ||
+		json.Unmarshal(previous.PrivateState, &data) != nil || json.Unmarshal(data.Details, &details) != nil || details.IncludeWorkspace != includeWorkspace || !reflect.DeepEqual(data.DraftToConsume, draft) {
+		return ThreadTransferIntent{}, false, errors.New("This transfer ID already belongs to a different request.")
+	}
+	return a.transferIntent(previous, details), true, nil
 }
 
 func (a *App) transferIntent(row store.ThreadTransfer, details transferSourceDetails) ThreadTransferIntent {

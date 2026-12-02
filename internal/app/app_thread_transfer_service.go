@@ -82,6 +82,10 @@ func (a *App) threadTransferChanged(row store.ThreadTransfer) {
 }
 
 func (a *App) checkTransferIdle(thread store.Thread) error {
+	return a.checkTransferIdleExempt(thread)
+}
+
+func (a *App) checkTransferIdleExempt(thread store.Thread, extraExempt ...workKind) error {
 	if thread.Provider != "claude" && thread.Provider != "codex" && thread.Provider != "agy" {
 		return errors.New("conversation transfer currently requires a Claude, Codex, or Antigravity conversation")
 	}
@@ -101,7 +105,8 @@ func (a *App) checkTransferIdle(thread store.Thread) error {
 	// kind of running work refuses but an assistant's watch: the assistant
 	// stays on this computer with its watches (errAssistantStays refuses its
 	// move), and its copy carries none of them.
-	work, err := a.runningWorkIn(workScope{threads: []string{thread.ID}}, workAgentWatch)
+	exempt := append([]workKind{workAgentWatch}, extraExempt...)
+	work, err := a.runningWorkIn(workScope{threads: []string{thread.ID}}, exempt...)
 	if err != nil {
 		return err
 	}
