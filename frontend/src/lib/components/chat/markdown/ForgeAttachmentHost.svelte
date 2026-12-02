@@ -76,7 +76,7 @@
   const href = $derived(token.href);
   const parsed = $derived(parseForgeAttachmentHref(href));
   const name = $derived(
-    parsed ? forgeAttachmentName(parsed.pr.forge, parsed.href) || 'attachment' : 'attachment',
+    parsed ? forgeAttachmentName(parsed.pr, parsed.href) || 'attachment' : 'attachment',
   );
   const browserUrl = $derived(
     parsed

@@ -761,6 +761,7 @@ func TestGitLabFetchAttachment(t *testing.T) {
 		}
 		return forgeAPIAnswer{Body: content, Header: http.Header{"Content-Type": {"image/png"}}}
 	})
+	core.AddIsolatedForgeHosts(map[string]string{"gitlab.example.com:8443": "gitlab"})
 	ref := PRReference{Forge: "gitlab", Host: "gitlab.example.com:8443", Namespace: "group/x", Repo: "y", Number: 4}
 	href := "https://gitlab.example.com:8443/grp/sub/widget/uploads/" + testUploadSecretB + "/Screen%20Shot.png"
 	data, name, err := core.FetchAttachment(t.Context(), ref.Repository(), href, 1<<20)

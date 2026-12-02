@@ -108,17 +108,31 @@ function absoluteHttpUrl(trimmed: string): URL | null {
   }
 }
 
-function githubShape(trimmed: string): ForgeHrefShape | null {
+function normalizeAuthority(raw: string): string {
+  const host = raw.trim().toLowerCase();
+  if (!host) return '';
+  try {
+    return new URL(`https://${host}/`).host.toLowerCase();
+  } catch {
+    return host;
+  }
+}
+
+function githubShape(prHost: string, trimmed: string): ForgeHrefShape | null {
   const url = absoluteHttpUrl(trimmed);
   if (!url) return null;
-  const host = url.hostname.toLowerCase();
+  if (url.username !== '' || url.password !== '') return null;
+  const host = url.host.toLowerCase();
+  const expected = normalizeAuthority(prHost || GITHUB_HOST);
   if (host === GITHUB_PRIVATE_IMAGE_HOST) {
+    // Only public github.com serves attachments from private-user-images.githubusercontent.com.
+    if (expected !== GITHUB_HOST) return null;
     // Any path: the signature in the query is the whole reference, and
     // GitHub reserves the right to reshape the path in front of it.
     const last = url.pathname.split('/').filter(Boolean).pop() ?? 'attachment';
     return { name: decodeSegment(last), absolute: url, path: url.pathname, prefix: '' };
   }
-  if (host !== GITHUB_HOST) return null;
+  if (host !== expected) return null;
   const path = url.pathname;
   const userAttachment = GITHUB_USER_ATTACHMENTS.exec(path);
   if (userAttachment) {
@@ -163,32 +177,31 @@ function pathOnlyHref(trimmed: string): string | null {
   return cut === -1 ? trimmed : trimmed.slice(0, cut);
 }
 
-function forgeShape(forge: Forge, href: string): ForgeHrefShape | null {
+function forgeShape(pr: Pick<PRRef, 'forge' | 'host'>, href: string): ForgeHrefShape | null {
   if (typeof href !== 'string') return null;
   const trimmed = trimHref(href);
   if (trimmed === '') return null;
-  return forge === 'github' ? githubShape(trimmed) : gitlabShape(trimmed);
+  return pr.forge === 'github' ? githubShape(pr.host, trimmed) : gitlabShape(trimmed);
 }
 
 /**
  * Whether `pr`'s forge would serve `href` as an attachment its login can
- * fetch. An absolute GitLab upload must be on the MR's own host: the fetch
- * asks that host for the project the path names, and a URL on another server
- * names no project there (`internal/forgeattach` refuses it the same way).
+ * fetch. An absolute upload or attachment URL must be on the PR/MR's own host
+ * (plus `private-user-images.githubusercontent.com` for public `github.com`).
  */
 export function isForgeAttachmentHref(pr: Pick<PRRef, 'forge' | 'host'>, href: string): boolean {
-  const shape = forgeShape(pr.forge, href);
+  const shape = forgeShape(pr, href);
   if (shape === null) return false;
   if (pr.forge !== 'gitlab' || shape.absolute === null) return true;
   // `URL.host` on both sides: lowercase, without the scheme's default port.
   // Userinfo names no server, and the backend refuses it.
   const { host, username, password } = shape.absolute;
-  return username === '' && password === '' && host === pr.host.toLowerCase();
+  return username === '' && password === '' && host === normalizeAuthority(pr.host);
 }
 
 /** The attachment's display name: the `<name>` segment, else the trailing id. */
-export function forgeAttachmentName(forge: Forge, href: string): string {
-  return forgeShape(forge, href)?.name ?? '';
+export function forgeAttachmentName(pr: Pick<PRRef, 'forge' | 'host'>, href: string): string {
+  return forgeShape(pr, href)?.name ?? '';
 }
 
 /**
@@ -206,7 +219,7 @@ export function browserUrlForForgeAttachment(
   webBase: string,
   pr: PRRef,
 ): string | null {
-  const shape = forgeShape(forge, href);
+  const shape = forgeShape({ forge, host: pr.host }, href);
   if (!shape) return null;
   if (shape.absolute) {
     if (forge === 'github') {

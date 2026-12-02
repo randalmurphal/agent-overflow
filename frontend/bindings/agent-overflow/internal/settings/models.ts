@@ -1167,17 +1167,6 @@ export class Settings {
     "backgroundGitFetch": boolean;
 
     /**
-     * GitLabSelfHostedHosts is the user's allowlist of self-hosted
-     * GitLab hostnames (bare hosts, e.g. "gitlab.mycompany.com").
-     * Origin URLs whose host matches an entry classify as the "gitlab"
-     * forge, enabling the Create MR dialog, MR labels, and the
-     * `glab` CLI integration. `gitlab.com` does not need to be listed;
-     * it is recognised by literal hostname match. Entries are stored
-     * lowercase, deduped, and stripped of scheme/path on write.
-     */
-    "gitlabSelfHostedHosts"?: string[];
-
-    /**
      * ProjectSortMode controls sidebar project ordering. One of
      * {"lastActivity", "createdAt", "manual"}. Persisted here rather
      * than in the webview's localStorage because localStorage is
@@ -1711,10 +1700,9 @@ export class Settings {
         const $$createField79_0 = $$createType13;
         const $$createField80_0 = $$createType14;
         const $$createField81_0 = $$createType15;
-        const $$createField83_0 = $$createType0;
-        const $$createField88_0 = $$createType0;
-        const $$createField90_0 = $$createType0;
-        const $$createField112_0 = $$createType16;
+        const $$createField87_0 = $$createType0;
+        const $$createField89_0 = $$createType0;
+        const $$createField111_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("recentWorkspaces" in $$parsedSource) {
             $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
@@ -1782,17 +1770,14 @@ export class Settings {
         if ("retention" in $$parsedSource) {
             $$parsedSource["retention"] = $$createField81_0($$parsedSource["retention"]);
         }
-        if ("gitlabSelfHostedHosts" in $$parsedSource) {
-            $$parsedSource["gitlabSelfHostedHosts"] = $$createField83_0($$parsedSource["gitlabSelfHostedHosts"]);
-        }
         if ("spinnerCustomVerbs" in $$parsedSource) {
-            $$parsedSource["spinnerCustomVerbs"] = $$createField88_0($$parsedSource["spinnerCustomVerbs"]);
+            $$parsedSource["spinnerCustomVerbs"] = $$createField87_0($$parsedSource["spinnerCustomVerbs"]);
         }
         if ("spinnerDisabledAnimations" in $$parsedSource) {
-            $$parsedSource["spinnerDisabledAnimations"] = $$createField90_0($$parsedSource["spinnerDisabledAnimations"]);
+            $$parsedSource["spinnerDisabledAnimations"] = $$createField89_0($$parsedSource["spinnerDisabledAnimations"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField112_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField111_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

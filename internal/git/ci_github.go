@@ -316,7 +316,7 @@ func (f *githubForge) ListPipelines(ctx context.Context, repo RepoReference, fil
 	if err != nil {
 		return nil, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (f *githubForge) ReadPipeline(ctx context.Context, repo RepoReference, id s
 	if _, _, err := splitGitHubProject(repo.Project()); err != nil {
 		return CIPipeline{}, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return CIPipeline{}, err
 	}
@@ -459,7 +459,7 @@ func (f *githubForge) StreamCIJobLog(ctx context.Context, repo RepoReference, re
 	if err := ValidateCIJobID(req.JobID); err != nil {
 		return false, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return false, err
 	}

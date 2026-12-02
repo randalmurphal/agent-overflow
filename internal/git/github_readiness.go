@@ -159,6 +159,9 @@ type githubMergeInputs struct {
 	// manageUnknown is set when the read left the management fields out
 	// (githubPartManage), viewerCanUpdate with them.
 	manageUnknown bool
+	// noViewerCanAssign is set on GHES 3.20-3.22 where PullRequest lacks
+	// viewerCanAssign, so assignee capability falls back to TRIAGE access.
+	noViewerCanAssign bool
 }
 
 // githubBaseRules is the base branch's merge requirements, protection and

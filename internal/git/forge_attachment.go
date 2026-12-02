@@ -88,7 +88,7 @@ func (f *githubForge) FetchAttachment(ctx context.Context, ref RepoReference, ta
 	if target.Forge != "github" || !strings.Contains(target.Request, "://") {
 		return nil, errors.New("attachment reference is not a GitHub attachment URL")
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.readClient(ctx, ref.Host)
 	if err != nil {
 		return nil, err
 	}

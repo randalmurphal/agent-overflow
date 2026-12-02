@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -107,15 +108,19 @@ type CLITokenSource struct {
 
 // Token implements TokenSource. A GitLab OAuth2 login is refreshed
 // through `glab api --hostname H version` before every read, the first
-// included, so the token read after it is current.
+// included, so the token read after it is current. Host ports are preserved so
+// two authorities on the same DNS name never share credentials; for GitLab, if
+// a port-qualified host has no direct login, a bare-host login is used only
+// when its configured api_host explicitly matches host.
 func (s CLITokenSource) Token(ctx context.Context, forge, host string) ([]byte, SourceInfo, error) {
-	name := (&url.URL{Host: host}).Hostname()
-	if name == "" {
+	u := &url.URL{Host: strings.TrimSpace(host)}
+	if u.Hostname() == "" {
 		return nil, SourceInfo{}, fmt.Errorf("forgeapi: no host to read a %s token for", forge)
 	}
+	target := strings.ToLower(u.Host)
 	switch forge {
 	case ForgeGitHub:
-		out, err := s.run(ctx, forge, true, "gh", "auth", "token", "--hostname", name)
+		out, err := s.run(ctx, forge, true, "gh", "auth", "token", "--hostname", target)
 		if err != nil {
 			return nil, SourceInfo{}, err
 		}
@@ -123,18 +128,38 @@ func (s CLITokenSource) Token(ctx context.Context, forge, host string) ([]byte, 
 		token, err := handoffToken(forge, bytes.TrimSpace(out.Stdout))
 		return token, SourceInfo{Header: AuthBearer}, err
 	case ForgeGitLab:
-		return s.gitlabToken(ctx, name)
+		token, info, err := s.gitlabToken(ctx, target)
+		if err == nil {
+			return token, info, nil
+		}
+		bare, port, splitErr := net.SplitHostPort(target)
+		if splitErr != nil || port == "" || !isUnauthenticated(err) {
+			return nil, SourceInfo{}, err
+		}
+		if apiHost, cfgErr := s.glabConfigGet(ctx, bare, "api_host"); cfgErr == nil && strings.EqualFold(strings.TrimSpace(apiHost), target) {
+			return s.gitlabToken(ctx, bare)
+		}
+		return nil, SourceInfo{}, err
 	}
 	return nil, SourceInfo{}, fmt.Errorf("forgeapi: unknown forge %q", forge)
 }
 
+func isUnauthenticated(err error) bool {
+	var setup *SetupError
+	return errors.As(err, &setup) && setup.Kind == SetupUnauthenticated
+}
+
+func (s CLITokenSource) glabConfigGet(ctx context.Context, name, key string) (string, error) {
+	out, err := s.run(ctx, ForgeGitLab, false, "glab", "config", "get", key, "--host", name)
+	if err != nil {
+		return "", err
+	}
+	return string(bytes.TrimSpace(out.Stdout)), nil
+}
+
 func (s CLITokenSource) gitlabToken(ctx context.Context, name string) ([]byte, SourceInfo, error) {
 	config := func(key string) (string, error) {
-		out, err := s.run(ctx, ForgeGitLab, false, "glab", "config", "get", key, "--host", name)
-		if err != nil {
-			return "", err
-		}
-		return string(bytes.TrimSpace(out.Stdout)), nil
+		return s.glabConfigGet(ctx, name, key)
 	}
 	oauth2, err := config("is_oauth2")
 	if err != nil {
@@ -198,8 +223,9 @@ func (s CLITokenSource) gitlabToken(ctx context.Context, name string) ([]byte, S
 	return nil, SourceInfo{}, &TransientError{Err: fmt.Errorf("glab auth status --hostname %s exited with status %d and printed no token", name, status.ExitCode)}
 }
 
-// glabStatusToken finds the token line of `glab auth status -t`.
-var glabStatusToken = regexp.MustCompile(`(?m)Token:\s*([!-~]+)\s*$`)
+// glabStatusToken finds the token line of `glab auth status -t`, accepting both
+// legacy `Token: <tok>` and newer `Token found: <tok> (keyring)` spellings.
+var glabStatusToken = regexp.MustCompile(`(?m)Token(?:\s+found)?:\s*([!-~]+)(?:\s+\([^)\r\n]*\))?\s*$`)
 
 func (s CLITokenSource) runner() ProcessRunner {
 	if s.Run != nil {
@@ -310,10 +336,16 @@ func ExecProcess(ctx context.Context, p Process) (ProcessResult, error) {
 	stdout := &boundedBuffer{limit: maxHandoffOutput}
 	stderr := &boundedBuffer{limit: maxHandoffOutput}
 	err = procutil.RunDrained(ctx, cmd, stdout, stderr, 2*time.Second)
+	wipe := func() {
+		clear(stdout.buf.Bytes())
+		clear(stderr.buf.Bytes())
+	}
 	if ctx.Err() != nil {
+		wipe()
 		return ProcessResult{}, ctx.Err()
 	}
 	if stdout.over || stderr.over {
+		wipe()
 		return ProcessResult{}, fmt.Errorf("%s printed more than %d bytes", p.Name, maxHandoffOutput)
 	}
 	result := ProcessResult{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()}
@@ -324,6 +356,7 @@ func ExecProcess(ctx context.Context, p Process) (ProcessResult, error) {
 		result.ExitCode = exitErr.ExitCode()
 		return result, nil
 	}
+	wipe()
 	return ProcessResult{}, err
 }
 

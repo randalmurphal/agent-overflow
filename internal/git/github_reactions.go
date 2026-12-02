@@ -32,7 +32,7 @@ var (
 // answers a reaction already as asked without one.
 func (f *githubForge) SetCommentReaction(ctx context.Context, ref PRReference, target CommentTarget, name string, reacted bool) error {
 	content := githubReactionContent[name]
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}

@@ -578,11 +578,6 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	// longer than the interval between app restarts, so they persist.
 	a.providerLifecycleService().LoadBackoff(filepath.Join(dbDir, "usage-backoff.json"))
 	a.hydratePersistedAccountRateLimits()
-	// Seed the git Core's GitLab self-hosted host snapshot from the
-	// persisted settings before any Status / DetectForge call sees a
-	// stale empty list. The settings service is lazy-loaded on first
-	// Get; reading here forces the load and warms the cache too.
-	a.git.SetGitLabHosts(a.settings.Get().GitLabSelfHostedHosts)
 	a.logger, err = logging.NewProviderEventLogger(dbDir)
 	if err != nil {
 		closeErr := st.Close()

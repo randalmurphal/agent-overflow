@@ -24,11 +24,16 @@ import (
 // githubManageFields is the Details half of the detail selection, the
 // read's optional part $wantManage (githubReadParts), with team reviewers
 // its own ($wantTeams). The viewerCan* flags are the forge's own answer
-// per control.
-const githubManageFields = `... @include(if: $wantManage) { viewerCanUpdate viewerCanClose viewerCanReopen viewerCanLabel viewerCanAssign ` +
-	`reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login name } ... on Bot { login } ... on Mannequin { login } ... on Team @include(if: $wantTeams) { combinedSlug teamName: name } } } } ` +
-	`assignees(first: 100) { nodes { login name } } ` +
-	`labels(first: 100) { nodes { id name color } } }`
+// per control; GHES 3.20-3.22 lack PullRequest.viewerCanAssign and use
+// githubManageWithoutCanAssignFields instead.
+const (
+	githubManageCommonFields = `viewerCanUpdate viewerCanClose viewerCanReopen viewerCanLabel ` +
+		`reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login name } ... on Bot { login } ... on Mannequin { login } ... on Team @include(if: $wantTeams) { combinedSlug teamName: name } } } } ` +
+		`assignees(first: 100) { nodes { login name } } ` +
+		`labels(first: 100) { nodes { id name color } }`
+	githubManageFields                 = `... @include(if: $wantManage) { viewerCanAssign ` + githubManageCommonFields + ` }`
+	githubManageWithoutCanAssignFields = `... @include(if: $wantManage) { ` + githubManageCommonFields + ` }`
+)
 
 // githubManageSelections are the pull request fields githubManageFields
 // selects.
@@ -154,11 +159,17 @@ func (in githubMergeInputs) manage() PRManage {
 	// to write access.
 	request := githubRoleAtLeast(repo.ViewerPermission, "TRIAGE") || pull.ViewerDidAuthor
 	write := githubRoleAtLeast(repo.ViewerPermission, "WRITE")
+	assign := pull.ViewerCanAssign
+	if in.noViewerCanAssign {
+		// GHES 3.20 REST reference requires push (WRITE) access to add/remove
+		// issue/PR assignees; lower roles are silently ignored.
+		assign = write
+	}
 	out.Can = PRManageCan{
 		EditTitle:       pull.ViewerCanUpdate,
 		EditDescription: pull.ViewerCanUpdate,
 		Reviewers:       open && request,
-		Assignees:       pull.ViewerCanAssign,
+		Assignees:       assign,
 		Labels:          pull.ViewerCanLabel,
 		Close:           open && pull.ViewerCanClose,
 		Reopen:          closed && pull.ViewerCanReopen,
@@ -182,7 +193,7 @@ var githubEditPRMutation = forgeapi.NewDocument(forgeapi.ForgeGitHub, `mutation 
 // whose expected body is no longer the PR's, and updates what the edit
 // names (an unset variable leaves its field as it is).
 func (f *githubForge) EditPR(ctx context.Context, ref PRReference, edit PREdit) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -306,7 +317,7 @@ func checkAssigneeLimit(ctx context.Context, client *forgeapi.Client, ref PRRefe
 // (after checking GitHub's assignee limit). GitHub checks every login (a
 // reviewer must be a collaborator, a team the repository's).
 func (f *githubForge) SetPRPeople(ctx context.Context, ref PRReference, reviewers bool, change PRPeopleChange) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -361,7 +372,7 @@ var githubRemoveLabelsMutation = forgeapi.NewDocument(forgeapi.ForgeGitHub, `mut
 // which must be one of the repository's, then removes and adds. A removal
 // is sent as asked and GitHub answers it.
 func (f *githubForge) SetPRLabels(ctx context.Context, ref PRReference, change PRLabelChange) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -489,7 +500,7 @@ func (f *githubForge) RerequestReview(ctx context.Context, ref PRReference, revi
 // DismissReview dismisses reviewID, which must be one of the PR's
 // standing change requests (latestOpinionatedReviews), with message.
 func (f *githubForge) DismissReview(ctx context.Context, ref PRReference, reviewID, message string) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -569,7 +580,7 @@ var githubSearchLabelsQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, `query 
 // of their own, whose failure of any kind (a token without read:org)
 // leaves the users. Labels are the repository's.
 func (f *githubForge) SearchCandidates(ctx context.Context, ref PRReference, kind, query string) (PRCandidates, error) {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.readClient(ctx, ref.Host)
 	if err != nil {
 		return PRCandidates{}, err
 	}
@@ -654,7 +665,7 @@ var githubMergeMessageQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, `query 
 // with method, as the viewer would see them (the repository's commit
 // message setting applied).
 func (f *githubForge) DefaultMergeMessage(ctx context.Context, ref PRReference, method string) (MergeMessage, error) {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.readClient(ctx, ref.Host)
 	if err != nil {
 		return MergeMessage{}, err
 	}

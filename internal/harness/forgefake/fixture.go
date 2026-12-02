@@ -25,6 +25,10 @@ type Fixture struct {
 	Repos  []Repo `json:"repos"`
 	// SSHHosts maps an SSH alias to the hostname returned by ssh -G.
 	SSHHosts map[string]string `json:"sshHosts,omitempty"`
+	// Hosts maps custom self-hosted forge hosts to "github" or "gitlab",
+	// simulating local gh/glab CLI authentication on the backend computer.
+	// Kept independent from Repos so specs can test unconfigured hosts too.
+	Hosts map[string]string `json:"hosts,omitempty"`
 	// Accounts are the users, organizations and groups the hosts know,
 	// which the facts reads answer (facts.go). Seeding one again by
 	// forge, host and login replaces it.
@@ -695,7 +699,15 @@ func (f *Fixture) normalize(ids *idSource) error {
 			return fmt.Errorf("invalid SSH host mapping")
 		}
 	}
-	if len(f.Repos) == 0 {
+	for host, forge := range f.Hosts {
+		if strings.TrimSpace(host) == "" || strings.ContainsAny(host, " \t\r\n/") {
+			return fmt.Errorf("forge fixture: invalid host %q", host)
+		}
+		if forge != "github" && forge != "gitlab" {
+			return fmt.Errorf("forge fixture: host %q has forge %q, want github or gitlab", host, forge)
+		}
+	}
+	if len(f.Repos) == 0 && len(f.Hosts) == 0 {
 		return errors.New("forge fixture: no repos")
 	}
 	seen := make(map[string]bool, len(f.Repos))

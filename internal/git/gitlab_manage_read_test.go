@@ -559,6 +559,7 @@ func TestResetForgeCachesReachesEveryAdapterCache(t *testing.T) {
 	gl.pipelineTags.endListing("k", state, start, map[int64]bool{1: true})
 	gh.ciPermissions.put("k", CIAction(""), now.Add(time.Hour))
 	gh.ciArtifacts.put("k", true, now.Add(time.Hour))
+	gh.servers.put("k", githubServer{version: forgeVersion{3, 23}}, now)
 
 	core.ResetForgeCaches()
 
@@ -569,8 +570,9 @@ func TestResetForgeCachesReachesEveryAdapterCache(t *testing.T) {
 	_, _, known := gl.pipelineTags.beginListing("k", []int64{1})
 	_, _, permission := gh.ciPermissions.get("k", now)
 	_, _, artifacts := gh.ciArtifacts.get("k", now)
-	if project || viewer || schema || !due || len(known) != 0 || permission || artifacts {
-		t.Fatalf("kept: project %v viewer %v schema %v backoff %v tags %v permission %v artifacts %v",
-			project, viewer, schema, !due, known, permission, artifacts)
+	_, ghServer := gh.servers.get("k", now)
+	if project || viewer || schema || !due || len(known) != 0 || permission || artifacts || ghServer {
+		t.Fatalf("kept: project %v viewer %v schema %v backoff %v tags %v permission %v artifacts %v ghServer %v",
+			project, viewer, schema, !due, known, permission, artifacts, ghServer)
 	}
 }

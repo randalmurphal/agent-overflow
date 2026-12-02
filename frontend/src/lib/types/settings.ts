@@ -651,14 +651,6 @@ export interface Settings {
    */
   backgroundGitFetch: boolean;
 
-  /**
-   * Self-hosted GitLab hostnames (bare hosts, e.g.
-   * "gitlab.mycompany.com"). Origin URLs whose host matches an entry
-   * classify as the "gitlab" forge in addition to the literal
-   * gitlab.com match. Empty / undefined means "no self-hosted hosts".
-   */
-  gitlabSelfHostedHosts: string[];
-
   /** Sidebar project sort order. Persisted in Go settings for cross-restart durability. */
   projectSortMode: ProjectSortMode;
 

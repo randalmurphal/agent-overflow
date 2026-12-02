@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -154,6 +155,39 @@ func New(opts Options) (*Service, error) {
 	return s, nil
 }
 
+// maxPEMFileBytes bounds PEM certificate and private key files read from glab's
+// per-host TLS configuration so a misconfigured FIFO or oversized file cannot
+// hang or exhaust memory.
+const maxPEMFileBytes = 4 << 20
+
+func readBoundedPEMFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxPEMFileBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxPEMFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPEMFileBytes+1))
+	if err != nil {
+		clear(data)
+		return nil, err
+	}
+	if int64(len(data)) > maxPEMFileBytes {
+		clear(data)
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxPEMFileBytes)
+	}
+	return data, nil
+}
+
 // hostClient is the HTTP client a host's requests go through: the shared
 // one, or for a host with its own TLS or proxy settings (HostNetwork) one
 // on a copy of the shared transport that follows them. The CA certificate
@@ -171,7 +205,7 @@ func (s *Service) hostClient(host string, n HostNetwork) (*http.Client, error) {
 	transport := s.transport.Clone()
 	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: n.SkipTLSVerify} //nolint:gosec // glab's per-host skip_tls_verify, the user's choice
 	if n.CACert != "" {
-		pem, err := os.ReadFile(n.CACert)
+		pem, err := readBoundedPEMFile(n.CACert)
 		if err != nil {
 			return nil, refused(fmt.Errorf("ca_cert: %w", err))
 		}
@@ -186,7 +220,16 @@ func (s *Service) hostClient(host string, n HostNetwork) (*http.Client, error) {
 	}
 	switch {
 	case n.ClientCert != "" && n.ClientKey != "":
-		pair, err := tls.LoadX509KeyPair(n.ClientCert, n.ClientKey)
+		certPEM, err := readBoundedPEMFile(n.ClientCert)
+		if err != nil {
+			return nil, refused(fmt.Errorf("client_cert and client_key: %w", err))
+		}
+		keyPEM, err := readBoundedPEMFile(n.ClientKey)
+		if err != nil {
+			return nil, refused(fmt.Errorf("client_cert and client_key: %w", err))
+		}
+		defer clear(keyPEM)
+		pair, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
 			return nil, refused(fmt.Errorf("client_cert and client_key: %w", err))
 		}
@@ -289,6 +332,29 @@ func (s *Service) DropNegative(host string) {
 	}
 }
 
+// ZeroToken zeroes any cached credential and drops cached response bodies for
+// the (forge, host) client so a removed or logged-out custom host does not
+// retain secret bytes in memory until Service.Close.
+func (s *Service) ZeroToken(forge, host string) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return
+	}
+	s.mu.Lock()
+	c := s.clients[clientKey{forge: forge, host: host}]
+	s.mu.Unlock()
+	if c == nil {
+		return
+	}
+	c.credMu.Lock()
+	c.token.Zero()
+	c.token = nil
+	c.fp = ""
+	c.readAt = time.Time{}
+	c.credMu.Unlock()
+	s.etags.dropHost(host, "")
+}
+
 // Close ends and joins the token reads in flight, zeroes every token,
 // drops the gates, quota and ETag entries and closes idle connections. A
 // request after Close fails.
@@ -352,6 +418,10 @@ func (s *Service) defaultBase(forge, host string, info SourceInfo) (*url.URL, *u
 	case ForgeGitHub:
 		if host == publicGitHubHost {
 			return &url.URL{Scheme: "https", Host: "api.github.com", Path: "/"}, &url.URL{Scheme: "https", Host: "api.github.com", Path: "/graphql"}, nil
+		}
+		if IsGitHubTenancyHost(host) {
+			apiHost := "api." + host
+			return &url.URL{Scheme: "https", Host: apiHost, Path: "/"}, &url.URL{Scheme: "https", Host: apiHost, Path: "/graphql"}, nil
 		}
 		return &url.URL{Scheme: "https", Host: host, Path: "/api/v3/"}, &url.URL{Scheme: "https", Host: host, Path: "/api/graphql"}, nil
 	default:

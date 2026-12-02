@@ -8,8 +8,17 @@ import (
 func TestRepositoryCoordinates(t *testing.T) {
 	for _, tc := range []struct{ raw, safe, key string }{
 		{"https://user:TOKEN@github.com/Owner/Repo.git?token=SECRET#frag", "https://github.com/Owner/Repo.git", "github.com/owner/repo"},
+		{"https://github.com:443/Owner/Repo.git", "https://github.com:443/Owner/Repo.git", "github.com/owner/repo"},
+		{"https://acme.ghe.com/Owner/Repo.git", "https://acme.ghe.com/Owner/Repo.git", "acme.ghe.com/owner/repo"},
+		{"acme@acme.ghe.com:Owner/Repo.git", "acme.ghe.com:Owner/Repo.git", "acme.ghe.com/owner/repo"},
 		{"ssh://git@ssh.github.com:443/Owner/Repo.git", "ssh://ssh.github.com:443/Owner/Repo.git", "github.com/owner/repo"},
+		{"git@ssh.github.com:Owner/Repo.git", "git@ssh.github.com:Owner/Repo.git", "github.com/owner/repo"},
 		{"git@github.com:Owner/Repo.git", "git@github.com:Owner/Repo.git", "github.com/owner/repo"},
+		{"https://gitlab.example:8443/Team/Repo.git", "https://gitlab.example:8443/Team/Repo.git", "gitlab.example:8443/Team/Repo"},
+		{"http://gitlab.example:80/Team/Repo.git", "http://gitlab.example:80/Team/Repo.git", "gitlab.example/Team/Repo"},
+		{"https://[::1]:8443/Team/Repo.git", "https://[::1]:8443/Team/Repo.git", "[::1]:8443/Team/Repo"},
+		{"ssh://git@gitlab.example:2222/Team/Repo.git", "ssh://gitlab.example:2222/Team/Repo.git", "gitlab.example/Team/Repo"},
+		{"ssh://git@[::1]:2222/Team/Repo.git", "ssh://[::1]:2222/Team/Repo.git", "[::1]/Team/Repo"},
 		{"user@self.example:Team/Repo.git", "self.example:Team/Repo.git", "self.example/Team/Repo"},
 		{"file:///srv/repo", "file:///srv/repo", ""},
 		{"https://user:%invalid@github.com/repo", "", ""},

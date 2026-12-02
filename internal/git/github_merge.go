@@ -123,7 +123,7 @@ type githubPRTarget struct {
 
 // prTarget reads ref's node id and head for a mutation.
 func (f *githubForge) prTarget(ctx context.Context, ref PRReference) (*forgeapi.Client, githubPRTarget, error) {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return nil, githubPRTarget{}, err
 	}
@@ -176,7 +176,7 @@ func (f *githubForge) Approve(ctx context.Context, ref PRReference, headSHA stri
 	if _, _, err := splitGitHubProject(ref.Project()); err != nil {
 		return err
 	}
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ var errNoApprovalToWithdraw = errors.New("no approving review of the viewer's")
 // of kind refused, "You have no approval to withdraw.", and nothing is
 // dismissed.
 func (f *githubForge) Unapprove(ctx context.Context, ref PRReference) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}

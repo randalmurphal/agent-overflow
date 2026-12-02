@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { render, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import GitActionsControl from './GitActionsControl.svelte';
 // GitActionsControl imports its dialogs lazily. Loaded with the file, an open
@@ -754,28 +754,15 @@ describe('<GitActionsControl> forge labels', () => {
     expect(getByText(/Could not check existing MR/)).toBeTruthy();
   });
 
-  it('disables the Create PR menu item when the forge is unsupported', async () => {
+  it('disables Create PR when the forge is unrecognized and keeps git actions enabled', async () => {
     const pane = await buildPane();
-    __seedGitStatusForTest(WORKSPACE, status({ forge: '', branch: 'feature', isDefaultBranch: false }));
-    const { findByLabelText, getByText } = render(GitActionsControl, { props: { pane } });
+    __seedGitStatusForTest(WORKSPACE, status({ forge: '', branch: 'feature', isDefaultBranch: false, aheadCount: 1 }));
+    const { findByLabelText, getByRole } = render(GitActionsControl, { props: { pane } });
     await fireEvent.click(await findByLabelText('More git actions'));
     await flush();
-    const item = getByText('Create PR').closest('[role="menuitem"]');
-    expect(item?.getAttribute('aria-disabled')).toBe('true');
-  });
-
-  it('says why in place of Create PR when the origin is on GitHub Enterprise, and keeps the git actions', async () => {
-    const pane = await buildPane();
-    const sentence = 'Pull requests on GitHub Enterprise (github.acme.corp) are not supported yet.';
-    __seedGitStatusForTest(WORKSPACE, status({ forge: '', forgeUnsupported: sentence, branch: 'feature', isDefaultBranch: false, aheadCount: 1 }));
-    const { findByLabelText, getByText, getAllByText } = render(GitActionsControl, { props: { pane } });
-    await fireEvent.click(await findByLabelText('More git actions'));
-    await flush();
-    const item = getByText('Create PR').closest('[role="menuitem"]');
-    expect(item?.getAttribute('aria-disabled')).toBe('true');
-    expect(item).toHaveTextContent(sentence);
-    const push = getAllByText('Push').map((el) => el.closest('[role="menuitem"]')).find((el) => el !== null);
-    expect(push?.getAttribute('aria-disabled')).toBeNull();
+    const menu = getByRole('menu', { name: 'Git actions' });
+    expect(within(menu).getByRole('menuitem', { name: /^Create PR/ }).getAttribute('aria-disabled')).toBe('true');
+    expect(within(menu).getByRole('menuitem', { name: /^Push/ }).getAttribute('aria-disabled')).toBeNull();
   });
 });
 

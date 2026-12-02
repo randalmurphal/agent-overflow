@@ -141,13 +141,10 @@ type Core struct {
 	// construction so reads are lock-free.
 	forges map[string]Forge
 
-	// gitlabHosts is the current snapshot of self-hosted GitLab
-	// hostnames (lowercase, deduped, validated) that classify as the
-	// "gitlab" forge in addition to the literal gitlab.com match.
-	// Replaced wholesale by SetGitLabHosts; reads take a copy under
-	// the RWMutex so classification never races a settings update.
-	gitlabHostsMu sync.RWMutex
-	gitlabHosts   []string
+	// forgeHosts classifies custom forge host authorities (from gh/glab CLI
+	// configs in production, or explicit isolated hosts in tests/harness)
+	// and gates authenticated forge client acquisition.
+	forgeHosts *forgeHostCatalog
 
 	// untrackedLines memoizes per-file added-line counts for the
 	// untracked-insertions badge: rel path → (stat, lines) per workspace,
@@ -275,6 +272,10 @@ type prCacheEntry struct {
 	// that belongs to the old one. Unknown means "not observed" — never
 	// "no remote" — and so never invalidates on its own.
 	origin originIdentity
+	// forge is the forge id ("github" | "gitlab") under which this entry was
+	// recorded. If a custom host is later switched between gh and glab, the
+	// mismatched entry is discarded rather than served or carried forward.
+	forge string
 }
 
 func prCacheKey(cwd, branch string) string {
@@ -308,20 +309,26 @@ func (c *Core) ForgeAPI() *forgeapi.Service { return c.forgeAPI }
 // no forge API transport (WithForgeAPI).
 var ErrNoForgeAPI = errors.New("forge API transport is not available")
 
-// githubAPI returns the forge API client of a GitHub host, spelled as
-// PRReference.Host.
+// githubAPI admits host for GitHub and returns its forge API client, spelled
+// as PRReference.Host. Unadmitted hosts fail before touching credentials or HTTP.
 func (c *Core) githubAPI(host string) (*forgeapi.Client, error) {
 	if c.forgeAPI == nil {
 		return nil, ErrNoForgeAPI
 	}
+	if err := c.admitForgeHost(forgeapi.ForgeGitHub, host); err != nil {
+		return nil, err
+	}
 	return c.forgeAPI.GitHub(host), nil
 }
 
-// gitlabAPI returns the forge API client of a GitLab host, spelled as
-// PRReference.Host.
+// gitlabAPI admits host for GitLab and returns its forge API client, spelled
+// as PRReference.Host. Unadmitted hosts fail before touching credentials or HTTP.
 func (c *Core) gitlabAPI(host string) (*forgeapi.Client, error) {
 	if c.forgeAPI == nil {
 		return nil, ErrNoForgeAPI
+	}
+	if err := c.admitForgeHost(forgeapi.ForgeGitLab, host); err != nil {
+		return nil, err
 	}
 	return c.forgeAPI.GitLab(host), nil
 }
@@ -344,6 +351,12 @@ func NewCore(opts ...CoreOption) *Core {
 		fetchCache:            make(map[string]time.Time),
 		fetchFailures:         make(map[string]fetchFailure),
 		nowFn:                 time.Now,
+	}
+	core.forgeHosts = newForgeHostCatalog(func() time.Time { return core.nowFn() })
+	core.forgeHosts.onRevoked = func(forge, host string) {
+		if core.forgeAPI != nil {
+			core.forgeAPI.ZeroToken(forge, host)
+		}
 	}
 	core.fetchFn = core.fetchOriginQuiet
 	core.localFacts, core.blobImages = newLocalFactCaches()

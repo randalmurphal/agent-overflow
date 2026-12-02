@@ -72,11 +72,13 @@ func (c *forgeAPICalls) ops() []string {
 
 // newForgeAPICore is a Core whose forge API transport is pointed, as an
 // isolated boot's is, at an httptest forge that answer serves: GitHub at
-// /github/, GitLab at /gitlab/api/v4/.
+// /github/, GitLab at /gitlab/api/v4/. It admits testForgeHost as a custom
+// GitLab host; GitHub API-parsing tests use testGitHubHost (a built-in cloud
+// tenant) so no test bypasses exist in production code.
 func newForgeAPICore(t *testing.T, answer func(call forgeAPICall) forgeAPIAnswer) (*Core, *forgeAPICalls) {
 	t.Helper()
 	svc, calls := newForgeAPIService(t, answer)
-	return NewCore(WithForgeAPI(svc)), calls
+	return NewCore(WithForgeAPI(svc), WithStaticForgeHosts(map[string]string{testForgeHost: "gitlab"})), calls
 }
 
 // newForgeAPIService is newForgeAPICore's transport, for a Core that
@@ -195,7 +197,7 @@ const githubNoViewerReviews = `{"repository":{"pullRequest":{"reviews":{"nodes":
 const githubTestPinnedHead = "abc1234"
 
 func githubTestRef(number int) PRReference {
-	return PRReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r", Number: number}
+	return PRReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r", Number: number}
 }
 
 var allParts = PRReadParts{Detail: true, Threads: true, CI: true}
@@ -409,7 +411,7 @@ func TestReadPRRequestsOnlyTheWantedParts(t *testing.T) {
 			t.Fatalf("%+v: %v", tc.want, err)
 		}
 		sent := slices.DeleteFunc(calls.all(), func(call forgeAPICall) bool { _, extra := githubCIExtras(call); return extra })
-		if len(sent) != 1 || sent[0].Op != "PRTick" || sent[0].Host != testForgeHost {
+		if len(sent) != 1 || sent[0].Op != "PRTick" || sent[0].Host != testGitHubHost {
 			t.Fatalf("%+v: requests = %+v", tc.want, sent)
 		}
 		vars := sent[0].Vars
@@ -593,7 +595,7 @@ func TestReadPRPagesEveryConnection(t *testing.T) {
 // review threads, one thread's comments or the conversation comments.
 func TestReadPRStopsAtThePageCap(t *testing.T) {
 	t.Parallel()
-	const notice = "Only the first 1000 threads and comments of this conversation are shown; the rest are on forge.example."
+	const notice = "Only the first 1000 threads and comments of this conversation are shown; the rest are on " + testGitHubHost + "."
 	for _, endless := range []string{"PRThreadsPage", "ThreadCommentsPage", "PRCommentsPage"} {
 		t.Run(endless, func(t *testing.T) {
 			t.Parallel()

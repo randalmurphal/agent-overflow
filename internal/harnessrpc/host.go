@@ -92,6 +92,11 @@ type Host interface {
 	// ResetForgeCaches forgets what the forge adapters remember of each
 	// host and project, which the next fixture can contradict.
 	ResetForgeCaches()
+	// AddForgeHosts and SetForgeHosts update the isolated Core's configured
+	// custom forge host catalog (AddForgeHosts merges for additive seeds;
+	// SetForgeHosts replaces or clears on reset).
+	AddForgeHosts(hosts map[string]string)
+	SetForgeHosts(hosts map[string]string)
 	// ResetProviderUsage forgets the cached usage readings, the turn
 	// activity that paces their polling and the server holds.
 	ResetProviderUsage()

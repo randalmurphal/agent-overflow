@@ -161,7 +161,7 @@ func TestGitHubCIActionRequests(t *testing.T) {
 		}
 		return forgeAPIAnswer{Status: http.StatusCreated, Body: `{}`}
 	})
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	for _, step := range []struct {
 		kind CIActionKind
 		job  string
@@ -191,7 +191,7 @@ func TestGitHubCIPartialFailure(t *testing.T) {
 		}
 		return forgeAPIAnswer{Status: http.StatusCreated, Body: `{}`}
 	})
-	repo := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	repo := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	err := core.RunCIAction(t.Context(), repo, CIActionRetryFailed, "", githubActionsPipeline())
 	var partial *CIPartialError
 	if !errors.As(err, &partial) || partial.Done != 1 || partial.Total != 2 {
@@ -368,7 +368,7 @@ func TestCIArtifactDownloads(t *testing.T) {
 		}
 		return forgeUnexpected(t, call)
 	})
-	gh := RepoReference{Forge: "github", Host: testForgeHost, Namespace: "o", Repo: "r"}
+	gh := RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "o", Repo: "r"}
 	artifacts, err := core.ListCIArtifacts(t.Context(), gh, CIArtifactsRequest{RunIDs: []string{"111"}})
 	if err != nil || len(artifacts) != 2 || artifacts[0].Name != "coverage" || artifacts[1].Name != "big" {
 		t.Fatalf("ListCIArtifacts = %+v, %v", artifacts, err)

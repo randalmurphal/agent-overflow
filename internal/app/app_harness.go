@@ -414,6 +414,12 @@ func (h *harnessHost) ClearUIState() error {
 }
 
 func (h *harnessHost) ResetForgeCaches() { h.app.gitCore().ResetForgeCaches() }
+func (h *harnessHost) AddForgeHosts(hosts map[string]string) {
+	h.app.gitCore().AddIsolatedForgeHosts(hosts)
+}
+func (h *harnessHost) SetForgeHosts(hosts map[string]string) {
+	h.app.gitCore().SetIsolatedForgeHosts(hosts)
+}
 
 func (h *harnessHost) ResetProviderUsage() { h.app.providerLifecycleService().Reset() }
 

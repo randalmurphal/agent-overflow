@@ -4,7 +4,6 @@
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
-  import GitLabHostsSection from './GitLabHostsSection.svelte';
   import { INPUT_CLASS } from './styles';
 
   let settings = $derived(getSettings());
@@ -54,6 +53,4 @@
       </SettingsField>
     </div>
   </section>
-
-  <GitLabHostsSection />
 </div>

@@ -285,7 +285,6 @@ export interface GitStatus {
   hasOriginRemote: boolean;
   remoteSignInError?: string;
   forge?: string;
-  forgeUnsupported?: string;
   openPrUrl?: string;
   openPrNumber?: number;
   openPrLookupError?: string;

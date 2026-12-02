@@ -33,17 +33,17 @@ func TestCacheWeighsAttachmentsByTheirBytes(t *testing.T) {
 }
 
 // TestCacheLookupDedupesByKey is the whole reason Lookup exists: a body that
-// references the same image three times must spawn one forge CLI.
+// references the same image three times must fetch it once.
 func TestCacheLookupDedupesByKey(t *testing.T) {
 	cache := NewCache(1_000, time.Hour)
-	key := CacheKey("gitlab", "g/r", 7, "/uploads/x/a.png")
-	stored, err := cache.Put(key, Attachment{Data: make([]byte, 10), Filename: "a.png"})
+	key := CacheKey("gitlab", "gitlab.com", "g/r", 7, "/uploads/x/a.png")
+	stored, err := cache.Put(key, Attachment{Data: []byte("png-bytes"), Filename: "a.png"})
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	found, ok := cache.Lookup(key)
-	if !ok || found.ID != stored.ID || found.Value.Filename != "a.png" {
-		t.Fatalf("Lookup = (%+v, %v), want the entry stored under the key", found, ok)
+	if !ok || found.ID != stored.ID || string(found.Value.Data) != "png-bytes" {
+		t.Fatalf("Lookup = (%+v, %v), want stored entry", found, ok)
 	}
 }
 

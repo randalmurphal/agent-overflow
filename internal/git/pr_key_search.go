@@ -160,7 +160,7 @@ func (f *githubForge) SearchPRsByKey(ctx context.Context, repo RepoReference, ke
 	if err != nil {
 		return PRKeySearch{}, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return PRKeySearch{}, err
 	}

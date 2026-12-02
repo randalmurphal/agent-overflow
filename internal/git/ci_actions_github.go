@@ -297,19 +297,26 @@ func githubRunArtifactsKey(repo RepoReference, runID string) string {
 	return repo.Host + " " + repo.Project() + " " + runID + " "
 }
 
-func (f *githubForge) ciClient(repo RepoReference) (*forgeapi.Client, error) {
+func (f *githubForge) ciReadClient(ctx context.Context, repo RepoReference) (*forgeapi.Client, error) {
 	if _, _, err := splitGitHubProject(repo.Project()); err != nil {
 		return nil, err
 	}
-	return f.core.githubAPI(repo.Host)
+	return f.readClient(ctx, repo.Host)
+}
+
+func (f *githubForge) ciWriteClient(ctx context.Context, repo RepoReference) (*forgeapi.Client, error) {
+	if _, _, err := splitGitHubProject(repo.Project()); err != nil {
+		return nil, &forgeapi.NotSentError{Err: err}
+	}
+	return f.writeClient(ctx, repo.Host)
 }
 
 // RetryCIJob re-runs one job of a completed run: a new attempt of the
 // run whose job has a new id.
 func (f *githubForge) RetryCIJob(ctx context.Context, repo RepoReference, jobID string) error {
-	client, err := f.ciClient(repo)
+	client, err := f.ciWriteClient(ctx, repo)
 	if err != nil {
-		return err
+		return ciWriteResult(err)
 	}
 	_, err = client.JSON(ctx, forgeapi.Request{Method: http.MethodPost, Path: githubRepoPath(repo) + "/actions/jobs/" + jobID + "/rerun"}, nil)
 	return ciWriteResult(err)
@@ -361,9 +368,9 @@ func (f *githubForge) CancelCIPipeline(ctx context.Context, repo RepoReference, 
 // of every run confirmed is a *CIPartialError, its Err the first refusal,
 // else the first unconfirmed failure.
 func (f *githubForge) eachRun(ctx context.Context, repo RepoReference, runs []string, action string) error {
-	client, err := f.ciClient(repo)
+	client, err := f.ciWriteClient(ctx, repo)
 	if err != nil {
-		return err
+		return ciWriteResult(err)
 	}
 	done, unconfirmed := 0, 0
 	var refused, unknown error
@@ -395,7 +402,7 @@ func (f *githubForge) ListCIArtifacts(ctx context.Context, repo RepoReference, r
 	if req.JobID != "" {
 		return nil, errors.New("GitHub keeps artifacts per workflow run, not per job")
 	}
-	client, err := f.ciClient(repo)
+	client, err := f.ciReadClient(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +446,7 @@ func (f *githubForge) StreamCIArtifact(ctx context.Context, repo RepoReference, 
 	if artifact.Size > limit {
 		return fmt.Errorf("artifact %s: %w (%d bytes, limit %d)", artifact.Name, forgeapi.ErrBodyTooLarge, artifact.Size, limit)
 	}
-	client, err := f.ciClient(repo)
+	client, err := f.ciReadClient(ctx, repo)
 	if err != nil {
 		return err
 	}

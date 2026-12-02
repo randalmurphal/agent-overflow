@@ -73,11 +73,18 @@ func gitlabConfig(oauth2, apiHost, apiProtocol, token string) map[string]fakeAns
 
 func TestCLITokenSourceReadsEachLoginKind(t *testing.T) {
 	t.Parallel()
-	t.Run("gh, with the port dropped from the host", func(t *testing.T) {
-		runner := &fakeRunner{answers: map[string]fakeAnswer{"gh auth token --hostname ghe.example": ok(testSecret + "\n")}}
-		token, info, err := CLITokenSource{Run: runner.run}.Token(t.Context(), ForgeGitHub, "ghe.example:8443")
-		if err != nil || string(token) != testSecret || info.Header != AuthBearer {
-			t.Fatalf("Token = %q, %+v, %v", token, info, err)
+	t.Run("gh preserves explicit authority and distinguishes two ports", func(t *testing.T) {
+		runner := &fakeRunner{answers: map[string]fakeAnswer{
+			"gh auth token --hostname ghe.example":      ok("tok-default\n"),
+			"gh auth token --hostname ghe.example:8443": ok("tok-8443\n"),
+		}}
+		tok1, info1, err := CLITokenSource{Run: runner.run}.Token(t.Context(), ForgeGitHub, "ghe.example")
+		if err != nil || string(tok1) != "tok-default" || info1.Header != AuthBearer {
+			t.Fatalf("default Token = %q, %+v, %v", tok1, info1, err)
+		}
+		tok2, info2, err := CLITokenSource{Run: runner.run}.Token(t.Context(), ForgeGitHub, "ghe.example:8443")
+		if err != nil || string(tok2) != "tok-8443" || info2.Header != AuthBearer {
+			t.Fatalf("port Token = %q, %+v, %v", tok2, info2, err)
 		}
 		for _, call := range runner.calls {
 			for _, want := range handoffEnv {
@@ -85,6 +92,44 @@ func TestCLITokenSourceReadsEachLoginKind(t *testing.T) {
 					t.Fatalf("%v ran without %s", call.Args, want)
 				}
 			}
+		}
+	})
+	t.Run("glab keeps port-qualified logins distinct and supports same-host api_host fallback", func(t *testing.T) {
+		answers := gitlabConfig("", "", "", "tok-default")
+		for _, key := range []string{"is_oauth2", "api_host", "api_protocol", "ca_cert", "client_cert", "client_key", "proxy", "skip_tls_verify"} {
+			answers["glab config get "+key+" --host gl.example:8443"] = ok("\n")
+		}
+		answers["glab config get token --host gl.example:8443"] = ok("tok-8443\n")
+		// Split config: gl-split.example has api_host gl-split.example:3443.
+		for _, key := range []string{"is_oauth2", "api_host", "api_protocol", "ca_cert", "client_cert", "client_key", "proxy", "skip_tls_verify", "token"} {
+			answers["glab config get "+key+" --host gl-split.example:3443"] = ok("\n")
+			answers["glab config get "+key+" --host gl-split.example"] = ok("\n")
+		}
+		answers["glab auth status --hostname gl-split.example:3443 -t"] = exit(1, "no token found")
+		answers["glab config get api_host --host gl-split.example"] = ok("gl-split.example:3443\n")
+		answers["glab config get token --host gl-split.example"] = ok("tok-split\n")
+		// Unmatched port on gl.example (whose api_host is empty) must NOT fall back to tok-default.
+		for _, key := range []string{"is_oauth2", "api_host", "api_protocol", "ca_cert", "client_cert", "client_key", "proxy", "skip_tls_verify", "token"} {
+			answers["glab config get "+key+" --host gl.example:9999"] = ok("\n")
+		}
+		answers["glab auth status --hostname gl.example:9999 -t"] = exit(1, "no token found")
+
+		runner := &fakeRunner{answers: answers}
+		src := CLITokenSource{Run: runner.run}
+		tokDefault, _, err := src.Token(t.Context(), ForgeGitLab, "gl.example")
+		if err != nil || string(tokDefault) != "tok-default" {
+			t.Fatalf("gl.example = %q, %v", tokDefault, err)
+		}
+		tok8443, _, err := src.Token(t.Context(), ForgeGitLab, "gl.example:8443")
+		if err != nil || string(tok8443) != "tok-8443" {
+			t.Fatalf("gl.example:8443 = %q, %v", tok8443, err)
+		}
+		tokSplit, infoSplit, err := src.Token(t.Context(), ForgeGitLab, "gl-split.example:3443")
+		if err != nil || string(tokSplit) != "tok-split" || infoSplit.APIHost != "gl-split.example:3443" {
+			t.Fatalf("gl-split.example:3443 = %q, %+v, %v", tokSplit, infoSplit, err)
+		}
+		if _, _, err := src.Token(t.Context(), ForgeGitLab, "gl.example:9999"); !isUnauthenticated(err) {
+			t.Fatalf("unmatched port gl.example:9999 = %v, want unauthenticated", err)
 		}
 	})
 	t.Run("glab personal token with api_host", func(t *testing.T) {
@@ -130,12 +175,18 @@ func TestCLITokenSourceReadsEachLoginKind(t *testing.T) {
 		}
 	})
 	t.Run("glab keyring token from auth status, even on a failed exit", func(t *testing.T) {
-		answers := gitlabConfig("", "", "", "")
-		answers["glab auth status --hostname gl.example -t"] = exit(1, "gl.example\n  ✓ Logged in to gl.example as someone\n  x API check failed\n  ✓ Token: "+testSecret+"\n")
-		runner := &fakeRunner{answers: answers}
-		token, _, err := CLITokenSource{Run: runner.run}.Token(t.Context(), ForgeGitLab, "gl.example")
-		if err != nil || string(token) != testSecret {
-			t.Fatalf("Token = %q, %v", token, err)
+		for _, line := range []string{
+			"  ✓ Token: " + testSecret + "\n",
+			"  ✓ Token found: " + testSecret + "\n",
+			"  ✓ Token found: " + testSecret + " (keyring)\n",
+		} {
+			answers := gitlabConfig("", "", "", "")
+			answers["glab auth status --hostname gl.example -t"] = exit(1, "gl.example\n  ✓ Logged in to gl.example as someone\n  x API check failed\n"+line)
+			runner := &fakeRunner{answers: answers}
+			token, _, err := CLITokenSource{Run: runner.run}.Token(t.Context(), ForgeGitLab, "gl.example")
+			if err != nil || string(token) != testSecret {
+				t.Fatalf("line %q: Token = %q, %v", line, token, err)
+			}
 		}
 	})
 }

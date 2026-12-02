@@ -716,7 +716,7 @@ func TestGitLabCachesFollowTheLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	core := NewCore(WithForgeAPI(svc))
+	core := NewCore(WithForgeAPI(svc), WithStaticForgeHosts(map[string]string{testForgeHost: "gitlab"}))
 	clock := &testClockCore{t: time.Unix(1_700_000_000, 0)}
 	core.nowFn = clock.now
 	reads := func(path string) int { return countPrefix(gitlabPaths(calls), "GET "+path) }
@@ -793,7 +793,7 @@ func TestGitLabCachePublishesUnderTheAnsweringLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	core := NewCore(WithForgeAPI(svc))
+	core := NewCore(WithForgeAPI(svc), WithStaticForgeHosts(map[string]string{testForgeHost: "gitlab"}))
 	ref := gitlabTestRef(7)
 	forge := core.ForgeByID("gitlab").(*gitlabForge)
 	client, err := forge.core.gitlabAPI(ref.Host)
@@ -1406,7 +1406,7 @@ func TestGitLabRefusedViewerIsCachedOnlyForTheRefusedLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	core := NewCore(WithForgeAPI(svc))
+	core := NewCore(WithForgeAPI(svc), WithStaticForgeHosts(map[string]string{testForgeHost: "gitlab"}))
 	forge := core.ForgeByID("gitlab").(*gitlabForge)
 	host := gitlabTestRef(7).Host
 	client, err := forge.core.gitlabAPI(host)

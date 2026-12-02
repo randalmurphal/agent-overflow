@@ -66,7 +66,7 @@ const (
 	// base, latestOpinionatedReviews each reviewer's latest approval or
 	// change request (latestReviews shows a later comment instead), and
 	// threadStates the review threads' resolution alone.
-	githubDetailFields = `title body state isDraft baseRefName baseRefOid headRefName headRefOid url ` +
+	githubDetailCoreFields = `title body state isDraft baseRefName baseRefOid headRefName headRefOid url ` +
 		`additions deletions changedFiles mergeable mergeStateStatus reviewDecision ` + githubActor + ` ` +
 		`latestReviews(first: 100) { nodes { ` + githubActor + ` body submittedAt state commit { oid } } } ` +
 		`merged mergedAt mergedBy { ` + githubActorAs + ` } closedAt viewerDidAuthor isCrossRepository viewerCanUpdateBranch maintainerCanModify ` +
@@ -78,8 +78,9 @@ const (
 		`baseRef { refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts requiresCodeOwnerReviews requiresConversationResolution } ` +
 		`rules(first: 100) { nodes { type parameters { __typename ` +
 		`... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requiredReviewThreadResolution allowedMergeMethods } ` +
-		`... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } ` +
-		githubManageFields
+		`... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } `
+	githubDetailFields                 = githubDetailCoreFields + githubManageFields
+	githubDetailWithoutCanAssignFields = githubDetailCoreFields + githubManageWithoutCanAssignFields
 	// githubRepositoryMergeFields is the repository half of the detail:
 	// the merge methods and settings the Merge menu offers.
 	// viewerPermission is selected beside it on every tick, since the CI
@@ -120,22 +121,29 @@ const (
 // $pageSize is the threads' and comments' page (githubReadLevels), and
 // $wantManage, $wantTeams, $wantCheckRuns and $wantWorkflowRuns the
 // optional parts (githubReadParts).
-var githubPRTickQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, `query PRTick($owner: String!, $name: String!, $number: Int!, $wantDetail: Boolean!, $wantThreads: Boolean!, $wantEvents: Boolean!, $wantChecks: Boolean!, $wantReactions: Boolean!, $pageSize: Int!, $wantManage: Boolean!, $wantTeams: Boolean!, $wantCheckRuns: Boolean!, $wantWorkflowRuns: Boolean!) {
+func githubPRTickDocument(opName, detailFields string) string {
+	return `query ` + opName + `($owner: String!, $name: String!, $number: Int!, $wantDetail: Boolean!, $wantThreads: Boolean!, $wantEvents: Boolean!, $wantChecks: Boolean!, $wantReactions: Boolean!, $pageSize: Int!, $wantManage: Boolean!, $wantTeams: Boolean!, $wantCheckRuns: Boolean!, $wantWorkflowRuns: Boolean!) {
   viewer @include(if: $wantDetail) { login }
   repository(owner: $owner, name: $name) {
     viewerPermission
-    ... @include(if: $wantDetail) { `+githubRepositoryMergeFields+` }
+    ... @include(if: $wantDetail) { ` + githubRepositoryMergeFields + ` }
     pullRequest(number: $number) {
       number headRefName
-      ... @include(if: $wantDetail) { `+githubDetailFields+` }
-      commits(last: 1) @include(if: $wantChecks) { nodes { commit { id oid statusCheckRollup { contexts(first: 100) { `+githubPageInfoFields+` nodes { `+githubContextFields+` } } } } } }
+      ... @include(if: $wantDetail) { ` + detailFields + ` }
+      commits(last: 1) @include(if: $wantChecks) { nodes { commit { id oid statusCheckRollup { contexts(first: 100) { ` + githubPageInfoFields + ` nodes { ` + githubContextFields + ` } } } } } }
       ... @include(if: $wantThreads) { state viewerCanApplySuggestion }
-      reviewThreads(first: $pageSize) @include(if: $wantThreads) { `+githubPageInfoFields+` nodes { `+githubThreadFields+` } }
-      comments(first: $pageSize) @include(if: $wantThreads) { `+githubPageInfoFields+` nodes { `+githubCommentFields+` } }
-      timelineItems(last: 100, itemTypes: [`+githubTimelineItemTypes+`]) @include(if: $wantEvents) { `+githubTimelinePageInfoFields+` nodes { `+githubTimelineFields+` } }
+      reviewThreads(first: $pageSize) @include(if: $wantThreads) { ` + githubPageInfoFields + ` nodes { ` + githubThreadFields + ` } }
+      comments(first: $pageSize) @include(if: $wantThreads) { ` + githubPageInfoFields + ` nodes { ` + githubCommentFields + ` } }
+      timelineItems(last: 100, itemTypes: [` + githubTimelineItemTypes + `]) @include(if: $wantEvents) { ` + githubTimelinePageInfoFields + ` nodes { ` + githubTimelineFields + ` } }
     }
   }
-}`)
+}`
+}
+
+var (
+	githubPRTickQuery                 = forgeapi.NewDocument(forgeapi.ForgeGitHub, githubPRTickDocument("PRTick", githubDetailFields))
+	githubPRTickWithoutCanAssignQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, githubPRTickDocument("PRTickWithoutCanAssign", githubDetailWithoutCanAssignFields))
+)
 
 var githubPRThreadsPageQuery = forgeapi.NewDocument(forgeapi.ForgeGitHub, `query PRThreadsPage($owner: String!, $name: String!, $number: Int!, $after: String!, $wantReactions: Boolean!, $pageSize: Int!) {
   repository(owner: $owner, name: $name) {
@@ -428,10 +436,11 @@ const githubReactionsTooLarge = "Reactions are not shown: this pull request has 
 // githubReactionsTooLarge, then in smaller pages). Each step is
 // remembered for githubReadShapeTTL, so later ticks start from it.
 func (f *githubForge) ReadPR(ctx context.Context, ref PRReference, want PRReadParts, prev *CIPipeline, stepsFor []string) (PRRead, error) {
-	client, err := f.core.githubAPI(ref.Host)
+	client, srv, err := f.readServer(ctx, ref.Host)
 	if err != nil {
 		return PRRead{}, err
 	}
+	hasViewerCanAssign := srv.has(githubViewerCanAssignSince)
 	fingerprint, err := client.CredentialFingerprint(ctx)
 	if err != nil {
 		return PRRead{}, err
@@ -442,7 +451,7 @@ func (f *githubForge) ReadPR(ctx context.Context, ref PRReference, want PRReadPa
 	shape := f.readMemory.shape(partsKey, levelKey, want.Threads, now)
 	remembered := maps.Clone(shape.excluded)
 	for {
-		out, err := f.readPR(ctx, client, ref, want, prev, stepsFor, shape)
+		out, err := f.readPR(ctx, client, ref, want, prev, stepsFor, shape, hasViewerCanAssign)
 		if err == nil {
 			if want.Threads && shape.level > 0 {
 				f.readMemory.levels.put(levelKey, shape.level, f.core.nowFn().Add(githubReadShapeTTL))
@@ -471,7 +480,7 @@ func (f *githubForge) ReadPR(ctx context.Context, ref PRReference, want PRReadPa
 	}
 }
 
-func (f *githubForge) readPR(ctx context.Context, client *forgeapi.Client, ref PRReference, want PRReadParts, prev *CIPipeline, stepsFor []string, shape githubReadShape) (PRRead, error) {
+func (f *githubForge) readPR(ctx context.Context, client *forgeapi.Client, ref PRReference, want PRReadParts, prev *CIPipeline, stepsFor []string, shape githubReadShape, hasViewerCanAssign bool) (PRRead, error) {
 	vars, err := githubPullVars(ref)
 	if err != nil {
 		return PRRead{}, err
@@ -483,8 +492,12 @@ func (f *githubForge) readPR(ctx context.Context, client *forgeapi.Client, ref P
 	vars["wantReactions"] = want.Threads && shape.reactions()
 	vars["pageSize"] = shape.pageSize()
 	shape.setVars(vars, githubReadParts...)
+	doc := githubPRTickQuery
+	if !hasViewerCanAssign {
+		doc = githubPRTickWithoutCanAssignQuery
+	}
 	var raw githubTickRaw
-	if _, err := client.GraphQL(ctx, githubPRTickQuery, vars, &raw); err != nil {
+	if _, err := client.GraphQL(ctx, doc, vars, &raw); err != nil {
 		return PRRead{}, err
 	}
 	pull, err := raw.pull(ref)
@@ -514,6 +527,7 @@ func (f *githubForge) readPR(ctx context.Context, client *forgeapi.Client, ref P
 		}
 		merge.checksUnknown = !shape.has(githubPartCheckRuns)
 		merge.manageUnknown = !shape.has(githubPartManage)
+		merge.noViewerCanAssign = !hasViewerCanAssign
 		out.Detail.Readiness = merge.readiness()
 		out.Detail.Merge = merge.options(out.Detail.Readiness)
 		out.Detail.Manage = merge.manage()

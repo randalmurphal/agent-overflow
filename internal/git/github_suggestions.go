@@ -164,7 +164,7 @@ type githubSuggestionTargetRaw struct {
 // holds the suggestion the caller was shown (its digest). A failed resolve after the commit is a
 // PartialWriteError; the commit is never sent twice.
 func (f *githubForge) ApplySuggestion(ctx context.Context, ref PRReference, req SuggestionApply) error {
-	client, err := f.core.githubAPI(ref.Host)
+	client, err := f.writeClient(ctx, ref.Host)
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,7 @@ func (f *githubForge) ApplySuggestion(ctx context.Context, ref PRReference, req 
 	if raw.Viewer != nil {
 		viewer = raw.Viewer.Login
 	}
-	if trailer := githubCoAuthor(comment.Author, viewer); trailer != "" {
+	if trailer := githubCoAuthor(comment.Author, viewer, ref.Host); trailer != "" {
 		vars["body"] = trailer
 	}
 	var commit struct {
@@ -263,15 +263,22 @@ func (f *githubForge) ApplySuggestion(ctx context.Context, ref PRReference, req 
 }
 
 // githubCoAuthor is the Co-authored-by trailer crediting a suggestion's
-// author, as GitHub's own commit does: a user's no-reply address,
-// ID+login@users.noreply.github.com. A bot, a deleted account, an author
-// without an id, or the viewer themself gets none.
+// author on github.com, as GitHub's own commit does: the user's documented
+// no-reply address, ID+login@users.noreply.github.com. On GHE.com and GHES,
+// noreply domains are tenant/admin-configured rather than guaranteed to be
+// users.noreply.<host>, so we omit the unverified trailer instead of writing a
+// fabricated email permanently into commit history. A bot, a deleted account,
+// an author without an id, or the viewer themself gets none.
 func githubCoAuthor(author *struct {
 	Login      string `json:"login"`
 	DatabaseID int64  `json:"databaseId"`
 	Name       string `json:"name"`
-}, viewer string) string {
+}, viewer, host string) string {
 	if author == nil || author.Login == "" || author.DatabaseID <= 0 || strings.EqualFold(author.Login, viewer) {
+		return ""
+	}
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h != "" && h != "github.com" {
 		return ""
 	}
 	name := strings.TrimSpace(author.Name)

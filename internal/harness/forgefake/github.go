@@ -24,6 +24,10 @@ func githubPullURL(r *Repo, p *Pull) string {
 	return fmt.Sprintf("https://%s/%s/pull/%d", r.Host, r.Project, p.Number)
 }
 
+func ghMeta(e *Engine, c *call, _ []string) response {
+	return jsonResponse(map[string]any{"installed_version": e.githubHostVersion(c.http.host)})
+}
+
 // ghRunJobs answers the REST jobs list of a workflow run: snake_case,
 // lowercase states, null for an absent time, paginated by per_page (30 by
 // default, at most 100) and page with a Link rel="next" to the following

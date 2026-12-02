@@ -343,7 +343,7 @@ func (f *githubForge) ListProjectPRs(ctx context.Context, repo RepoReference) ([
 	if err != nil {
 		return nil, err
 	}
-	client, err := f.core.githubAPI(repo.Host)
+	client, err := f.readClient(ctx, repo.Host)
 	if err != nil {
 		return nil, err
 	}

@@ -48,12 +48,23 @@ type ClaimedImage = Tokens.Image & Partial<Pick<EmbeddedImageToken, 'width' | 'h
   inLink?: true;
 };
 
-// The two bare-URL openings GitHub writes. Both are scanned in ONE pass, and
-// the match must start the line or follow a boundary character so a URL glued
-// into a longer word is not claimed. Case-insensitive because a pasted URL
-// routinely arrives with a capitalized host.
-const BARE_GITHUB_URL_SCAN =
-  /(?:^|[\s(<[{'"`])(https?:\/\/(?:github\.com\/user-attachments\/|private-user-images\.githubusercontent\.com\/))/gi;
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// The bare-URL openings GitHub writes on this PR's host (plus
+// `private-user-images.githubusercontent.com` on public `github.com`).
+// Scanned in ONE pass, anchored at start-of-line or a boundary character.
+function bareGitHubUrlScan(prHost: string): RegExp | null {
+  const host = prHost.trim().toLowerCase();
+  if (!host) return null;
+  const hostPattern = `${escapeRegExp(host)}\\/user-attachments\\/`;
+  const patterns =
+    host === 'github.com'
+      ? `${hostPattern}|private-user-images\\.githubusercontent\\.com\\/`
+      : hostPattern;
+  return new RegExp(`(?:^|[\\s(<[{'"\`])(https?:\\/\\/(?:${patterns}))`, 'gi');
+}
 
 /**
  * Build the extensions for one PR-scoped surface. Surfaces with no forge
@@ -68,6 +79,7 @@ const BARE_GITHUB_URL_SCAN =
 export function buildForgeAttachmentExtension(opts: ForgeAttachmentSource & { embeddedHtml: boolean }): Extension[] {
   const { pr, backend, webBase, embeddedHtml } = opts;
   const forge = pr.forge;
+  const bareUrlScan = forge === 'github' ? bareGitHubUrlScan(pr.host || 'github.com') : null;
 
   const rewrite = (href: string): string =>
     buildForgeAttachmentHref({ href, pr, backend, webBase });
@@ -75,7 +87,7 @@ export function buildForgeAttachmentExtension(opts: ForgeAttachmentSource & { em
   // The verb is the click's own decision (`fileSaveAction`), so the
   // tooltip never promises a download that turns out to open the forge.
   const linkTitle = (href: string): string => {
-    const name = forgeAttachmentName(forge, href) || 'attachment';
+    const name = forgeAttachmentName(pr, href) || 'attachment';
     const action = fileSaveAction(
       backend,
       browserUrlForForgeAttachment(forge, href, webBase, pr),
@@ -93,7 +105,7 @@ export function buildForgeAttachmentExtension(opts: ForgeAttachmentSource & { em
       raw,
       href: rewrite(href),
       title: title || browserUrlForForgeAttachment(forge, href, webBase, pr),
-      text: alt || forgeAttachmentName(forge, href),
+      text: alt || forgeAttachmentName(pr, href),
       tokens: alt ? label : [],
       ...(inLink ? { inLink: true } : {}),
       ...(shownIn ? { shownIn } : {}),
@@ -139,9 +151,10 @@ export function buildForgeAttachmentExtension(opts: ForgeAttachmentSource & { em
     start(src) {
       // The engine's inline text rule already stops at `<`, so a video
       // reaches the tokenizer without help. A bare URL is the one shape
-      // that needs a bound, and one scan answers both hosts.
-      BARE_GITHUB_URL_SCAN.lastIndex = 0;
-      const match = BARE_GITHUB_URL_SCAN.exec(src);
+      // that needs a bound, and one scan answers this host's patterns.
+      if (!bareUrlScan) return undefined;
+      bareUrlScan.lastIndex = 0;
+      const match = bareUrlScan.exec(src);
       return match ? match.index + match[0].length - match[1].length : undefined;
     },
     tokenizer(src) {

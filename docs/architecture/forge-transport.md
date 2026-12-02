@@ -108,6 +108,8 @@ Three kinds of forge method, two sources of the host:
 | Host | REST base | GraphQL |
 |---|---|---|
 | `github.com` | `https://api.github.com/` | `https://api.github.com/graphql` |
+| `<tenant>.ghe.com` (single-label subdomain) | `https://api.<tenant>.ghe.com/` | `https://api.<tenant>.ghe.com/graphql` |
+| GitHub Enterprise Server `H` | `https://H/api/v3/` | `https://H/api/graphql` |
 | GitLab `H` | `api_protocol://api_host/api/v4/` from glab's per-host config, default `https://H/api/v4/` | `api_protocol://api_host/api/graphql`, default `https://H/api/graphql`; one quota pool with REST |
 
 Base URLs are resolved once per host and kept with the host's client.
@@ -121,15 +123,44 @@ cannot be used (a missing or empty CA file, a certificate without its key,
 which is glab's PKCS#12 `client_cert_password` form, a proxy that is not a
 URL) is the host's setup error. `custom_headers` is not read.
 
-GitHub Enterprise Server and GHE.com are not supported: an origin on
-such a host (`SUBDOMAIN.ghe.com`, or the conventional `github.EXAMPLE`
-and `ghe.EXAMPLE` Server names) classifies as no forge, so nothing is
-sent to it and git status, diff, commit and push work as for any other
-remote. `GitStatus.ForgeUnsupported` carries the one sentence the Create
-PR menu item shows in its place, and a forge operation on the checkout
-fails with an `*OriginUnknownError` saying the same
-(`unsupportedForgeReason`, `internal/git/forge_detect.go`). Another
-Server name reads as any unsupported host.
+### Host discovery and admission
+
+Built-in hosts require no local CLI config: `github.com` and single-label
+`<tenant>.ghe.com` map to `"github"`, and `gitlab.com` maps to `"gitlab"`.
+Every other host (GHES or self-hosted GitLab) is discovered on demand from the
+backend computer's `gh` and `glab` CLI configuration (`gh/hosts.yml` and
+`GH_HOST`; `glab-cli/config.yml`, `GITLAB_HOST` and `GITLAB_URI`) through one
+bounded snapshot on `git.Core` (`internal/git/forge_hosts.go`), with no manual
+settings list and no hostname heuristics.
+
+- An unconfigured custom host classifies as `""` (no forge): git status, diff,
+  commit and push work normally, and no token read or HTTP request is made.
+- A custom host configured in both `gh` and `glab` is rejected as ambiguous
+  without contacting either provider.
+- Admission runs at the shared authenticated client acquisition boundary
+  (`Core.githubAPI` and `Core.gitlabAPI`), so direct PR/repository references
+  are checked before any credential read or HTTP call.
+- Non-default HTTP(S) web ports are preserved from origin parsing through
+  admission, URL construction, attachment checks and cache keys; SSH transport
+  ports are stripped before forming web authorities. For `glab`, a same-hostname
+  `api_host` port override (such as `git.example` with `api_host: git.example:3443`)
+  is also admitted and resolved during token lookup. On Unix, `glab` config
+  permission rules are enforced (user config `0600` or stricter; system
+  `$XDG_CONFIG_DIRS` config non-group/other-writable).
+
+### GHES version floor
+
+`github.com` and `<tenant>.ghe.com` run GitHub's cloud schema and make no
+version request. GHES hosts use HTTPS (`https://H/api/v3/` and
+`https://H/api/graphql`); `internal/git/github_version.go` reads `GET meta`
+(`installed_version`, falling back to `X-GitHub-Enterprise-Version`) once per
+host per 10 minutes (coalescing concurrent cold probes) before reads,
+repository identity lookups (`ResolveRepository`), HTTP writes and `gh pr create`.
+GHES 3.20 is the minimum supported release; older releases are refused with a
+`ForgeErrorRefused` message (wrapped in `forgeapi.NotSentError` on writes)
+before any operation or subprocess runs. GHES 3.20 through 3.22 use
+`PRTickWithoutCanAssign` (omitting `PullRequest.viewerCanAssign`, which arrived
+in GHES 3.23) and derive assignee capability from `viewerPermission >= WRITE`.
 
 ## Credentials
 

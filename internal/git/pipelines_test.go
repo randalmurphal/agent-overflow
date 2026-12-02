@@ -596,7 +596,7 @@ func TestListPipelinesValidatesTheFilter(t *testing.T) {
 		"long ref":        {githubTestRepo(), PipelineListFilter{Ref: strings.Repeat("r", 256)}},
 		"no host":         {RepoReference{Forge: "github", Namespace: "acme", Repo: "widgets"}, PipelineListFilter{}},
 		"unknown forge":   {RepoReference{Forge: "gitea", Host: "x.example", Namespace: "a", Repo: "b"}, PipelineListFilter{}},
-		"github subgroup": {RepoReference{Forge: "github", Host: testForgeHost, Namespace: "a/b", Repo: "c"}, PipelineListFilter{}},
+		"github subgroup": {RepoReference{Forge: "github", Host: testGitHubHost, Namespace: "a/b", Repo: "c"}, PipelineListFilter{}},
 	} {
 		if _, err := core.ListPipelines(t.Context(), tc.repo, tc.filter); err == nil {
 			t.Errorf("%s: accepted", name)

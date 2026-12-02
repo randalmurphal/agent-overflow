@@ -22,11 +22,14 @@ func (c *Core) lookupOpenPRCached(cwd, branch string) (url string, number int, l
 		return "", 0, "", true
 	}
 	origin := c.cachedOrigin(cwd)
+	forge := c.classifyOrigin(origin)
 	c.prCacheMu.RLock()
 	defer c.prCacheMu.RUnlock()
 	entry, ok := c.prCache[prCacheKey(cwd, branch)]
 	switch {
 	case !ok:
+		return "", 0, "", false
+	case entry.forge != "" && forge != "" && entry.forge != forge:
 		return "", 0, "", false
 	case entry.expiresAt.After(c.nowFn()):
 		return entry.url, entry.number, entry.lookupError, true
@@ -64,9 +67,10 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 	}
 	key := prCacheKey(cwd, branch)
 	now := c.nowFn()
+	currentForge := c.classifyOrigin(c.cachedOrigin(cwd))
 
 	c.prCacheMu.RLock()
-	if entry, ok := c.prCache[key]; ok && entry.expiresAt.After(now) {
+	if entry, ok := c.prCache[key]; ok && entry.expiresAt.After(now) && (entry.forge == "" || currentForge == "" || entry.forge == currentForge) {
 		c.prCacheMu.RUnlock()
 		return entry.url, entry.number, entry.lookupError
 	}
@@ -78,20 +82,22 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 		return "", 0, err.Error()
 	}
 	if err == nil && !pushed {
-		c.storePRLookup(cwd, key, epoch, now, prCacheEntry{expiresAt: now.Add(prLookupTTL), origin: c.cachedOrigin(cwd)})
+		origin := c.cachedOrigin(cwd)
+		c.storePRLookup(cwd, key, epoch, now, prCacheEntry{expiresAt: now.Add(prLookupTTL), origin: origin, forge: c.classifyOrigin(origin)})
 		c.observeOpenPR(cwd, branch, nil)
 		return "", 0, ""
 	}
 	// A failed local check says nothing about the branch; the forge
 	// answers instead.
 
-	// Slow path: ask the forge. Done outside the lock because the lookup is
-	// a network call and unrelated lookups should not queue behind it. A
-	// concurrent caller may double-fetch in the rare race window; the second
-	// writer wins and both end up with the same value.
+	// Slow path: ask the forge. Capture the origin and forge actually
+	// dispatched so a host-config switch while the request is in flight cannot
+	// cache or observe the old forge's PR under the new forge.
+	dispatchedForge := c.DetectForge(cwd)
+	dispatchedOrigin := c.cachedOrigin(cwd)
 	url, number, lookupError := "", 0, ""
 	var open *GitPR
-	pulls, err := c.ListOpenPRs(ctx, cwd, branch)
+	pulls, err := c.ForgeByID(dispatchedForge).ListOpenPRs(ctx, cwd, branch)
 	if err != nil && ctx.Err() != nil {
 		// The caller gave up. That says nothing about the forge, so the
 		// cache keeps what it held.
@@ -104,10 +110,19 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 		number = pulls[0].Number
 		open = &pulls[0]
 	}
-	// Read after ListOpenPRs: its forge dispatch runs DetectForge, which
-	// leaves a fresh identity in the forge cache. Unknown here (cold or
-	// expired entry) means "not observed" and never invalidates below.
-	origin := c.cachedOrigin(cwd)
+	// Check whether the checkout's origin or its classified forge changed while
+	// the lookup was in flight; if so, drop the stale answer rather than
+	// storing the old forge's result under the new forge.
+	currentOrigin := c.cachedOrigin(cwd)
+	currentForge = c.classifyOrigin(currentOrigin)
+	if currentForge != dispatchedForge || currentOrigin.retargets(dispatchedOrigin) {
+		return "", 0, ""
+	}
+	origin := dispatchedOrigin
+	if currentOrigin.known {
+		origin = currentOrigin
+	}
+	forge := dispatchedForge
 	// The answer's lifetime, and a failure's wait before the forge is asked
 	// again, run from when the forge answered: a request that hung for most
 	// of the read timeout must not use up the wait that follows it.
@@ -118,7 +133,7 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 	failures := 0
 	if lookupError != "" {
 		failures = 1
-		if prev, ok := c.prCache[key]; ok {
+		if prev, ok := c.prCache[key]; ok && (prev.forge == "" || forge == "" || prev.forge == forge) {
 			failures = prev.failures + 1
 		}
 		expiresAt = answered.Add(c.prLookupErrorDelay(failures))
@@ -126,9 +141,9 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 		// must not blank the PR badge: keep serving the last PR seen for this
 		// (cwd, branch) next to the error. The backoff still governs how
 		// soon we retry. Only an origin that reads cleanly *and* differs from
-		// the one that PR was found under can retarget the branch, so only
-		// that drops the sticky value.
-		if prev, ok := c.prCache[key]; ok && prev.url != "" && !origin.retargets(prev.origin) {
+		// the one that PR was found under (or switched forge) drops the sticky
+		// value.
+		if prev, ok := c.prCache[key]; ok && prev.url != "" && !origin.retargets(prev.origin) && (prev.forge == "" || forge == "" || prev.forge == forge) {
 			url, number = prev.url, prev.number
 			if prev.origin.known {
 				// Keep the identity the PR was actually found under; adopt the
@@ -144,6 +159,7 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 		lookupError: lookupError,
 		expiresAt:   expiresAt,
 		origin:      origin,
+		forge:       forge,
 		failures:    failures,
 	})
 	c.prCacheMu.Unlock()

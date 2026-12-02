@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
@@ -17,33 +16,17 @@ import (
 // later refuse introspection in an ordinary document ("Field '__type'
 // doesn't exist on type 'Query'").
 
-// gitlabVersion is a GitLab release, major.minor.
-type gitlabVersion struct{ major, minor int }
-
-func (v gitlabVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.minor) }
-
-// atLeast reports whether v is release o or later.
-func (v gitlabVersion) atLeast(o gitlabVersion) bool {
-	return v.major > o.major || (v.major == o.major && v.minor >= o.minor)
-}
+// gitlabVersion aliases forgeVersion for GitLab release comparisons.
+type gitlabVersion = forgeVersion
 
 // parseGitLabVersion reads the release of a /metadata version
 // ("17.9.2-ee", "18.0.0-pre").
-func parseGitLabVersion(s string) (gitlabVersion, error) {
-	parts := strings.SplitN(strings.TrimSpace(s), ".", 3)
-	if len(parts) < 2 {
-		return gitlabVersion{}, fmt.Errorf("GitLab answered version %q, not major.minor", s)
-	}
-	major, err1 := strconv.Atoi(parts[0])
-	minor, err2 := strconv.Atoi(strings.TrimRightFunc(parts[1], func(r rune) bool { return r < '0' || r > '9' }))
-	if err1 != nil || err2 != nil || major <= 0 || minor < 0 {
-		return gitlabVersion{}, fmt.Errorf("GitLab answered version %q, not major.minor", s)
-	}
-	return gitlabVersion{major, minor}, nil
+func parseGitLabVersion(s string) (forgeVersion, error) {
+	return parseForgeVersion("GitLab", s)
 }
 
 // gitlabSupportedFloor is the oldest GitLab release the app supports.
-var gitlabSupportedFloor = gitlabVersion{18, 0}
+var gitlabSupportedFloor = forgeVersion{18, 0}
 
 // The capabilities past the floor, each the first release that has it.
 // A request that depends on one asks gitlabServer.has.
@@ -51,18 +34,18 @@ var (
 	// gitlabReviewerStateSince: the draft notes API documents
 	// bulk_publish's reviewer_state (docs.gitlab.com/19.3/api/draft_notes;
 	// absent from the 19.2 page).
-	gitlabReviewerStateSince = gitlabVersion{19, 3}
+	gitlabReviewerStateSince = forgeVersion{19, 3}
 	// gitlabCancelAutoMergeSince: POST .../cancel_auto_merge ("Introduced
 	// in GitLab 19.5", merge requests API). Before it the route is
 	// .../cancel_merge_when_pipeline_succeeds.
-	gitlabCancelAutoMergeSince = gitlabVersion{19, 5}
+	gitlabCancelAutoMergeSince = forgeVersion{19, 5}
 )
 
 // gitlabServer is what a read or a write knows of the host: its release
 // and edition (GET /metadata's version and enterprise, "Indicates whether
 // GitLab instance is Enterprise Edition"), or why they could not be read.
 type gitlabServer struct {
-	version gitlabVersion
+	version forgeVersion
 	// enterprise is GitLab EE, licensed or not; CE lacks the EE schema
 	// (MergeRequest.approvalState) and its approval rules.
 	enterprise bool
@@ -70,7 +53,7 @@ type gitlabServer struct {
 }
 
 // has reports whether the server is known to run since or later.
-func (s gitlabServer) has(since gitlabVersion) bool {
+func (s gitlabServer) has(since forgeVersion) bool {
 	return s.err == nil && s.version.atLeast(since)
 }
 

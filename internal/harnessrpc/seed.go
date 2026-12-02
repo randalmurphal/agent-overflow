@@ -843,6 +843,7 @@ func (h *Harness) HarnessReset() (err error) {
 	// fixture just cleared, which the next can contradict. The merged PR
 	// cleanup is paused and the projects whose lists and pumps read the
 	// forge are gone.
+	h.config.Host.SetForgeHosts(nil)
 	h.config.Host.ResetForgeCaches()
 	// Usage readings are process-wide, not project-scoped: one spec's 5h
 	// meter would otherwise draw in the next spec's composer. A sign-in a

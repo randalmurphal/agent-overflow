@@ -132,7 +132,6 @@ var tierByKey = map[string]Tier{
 	"claudeAutoCompactExtendedPercent": TierUser,
 	"codexAutoCompactStandardPercent":  TierUser,
 	"codexAutoCompactExtendedPercent":  TierUser,
-	"gitlabSelfHostedHosts":            TierUser,
 	// How the person wants an agent to behave — prompt and tool overrides,
 	// thinking budget, cross-session recall, subagent and memory caps. These
 	// travel with the person, not with the machine that happens to spawn the
