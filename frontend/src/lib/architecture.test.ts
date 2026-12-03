@@ -794,6 +794,29 @@ const REPLICA_CATALOG_WRITE_ALLOWLIST: Record<string, string> = {};
 // A call, not the words: the comments in lib/transport/ discuss `Events.On`
 // by name and must not read as subscriptions.
 const EVENTS_ON_CALL = /\bEvents\s*\.\s*On\s*\(/;
+const SET_INTERVAL_CALL = /\bsetInterval\s*\(/;
+const WEIGHTED_LRU_MODULE = join(SRC_ROOT, 'lib', 'utils', 'weightedLruCache');
+const IDLE_CACHE_TRIM_MODULE = join(SRC_ROOT, 'lib', 'utils', 'idleCacheTrim');
+
+// Shrink-only: components that intentionally run their own bounded interval
+// (a shared ticker or a modal/section RPC poll). Countdown and relative-time
+// clocks belong on `createSharedNowClock` / `minuteClock`.
+const COMPONENT_SET_INTERVAL_ALLOWLIST: Record<string, string> = {
+  'lib/components/chat/useRunningElapsed.svelte.ts':
+    'owns the shared 1s elapsed-time ticker subscribed to by running tool and turn rows',
+  'lib/components/settings/DevicesSection.svelte':
+    '3s pairing-status RPC poll active only while pending links exist',
+  'lib/components/settings/NetworkSection.svelte':
+    'bounded network-status RPC poll active only while the Settings Network section is open',
+  'lib/components/settings/PairDeviceModal.svelte':
+    'pairing-status RPC poll active only while the pairing modal is open',
+};
+
+// Shrink-only: weighted LRU caches that deliberately survive idle trim.
+const WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
+  'lib/components/chat/markdown/renderedHeightCache.ts':
+    'retains rendered-height entries (keyed by math/mermaid source up to 512 KiB / 2 MiB) across idle trim so remounted blocks keep their measured height without layout jumps',
+};
 
 describe('architecture', () => {
   // Each file's text is read, reduced to the two facts the rules need, and
@@ -808,6 +831,7 @@ describe('architecture', () => {
       exports: parseExports(text),
       callsEventsOn: EVENTS_ON_CALL.test(text),
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
+      callsSetInterval: SET_INTERVAL_CALL.test(text),
       namesSendOptionsType: SEND_OPTIONS_TYPE.test(text),
       namesDispatchRefusalText: DISPATCH_REFUSAL_TEXT.test(text),
       inStores: file.startsWith(STORES_DIR + sep),
@@ -1624,6 +1648,75 @@ describe('architecture', () => {
       'New violations.',
       'Pass `panel` to the Popover so it paints the floating surface, or put the content in a Menu.'
       + ' A Menu beside other content in a `panel` Popover takes `embedded`.',
+    );
+  });
+
+  // Per-component `setInterval` timers duplicate wakeups across mounted rows
+  // and keep firing in background tabs. Shared wall clocks belong on
+  // `createSharedNowClock` / `minuteClock` (stores/minuteClock.svelte.ts).
+  it('keeps component timers off per-component setInterval', () => {
+    const offenders = new Map<string, string[]>();
+    for (const source of sources) {
+      if (!source.path.startsWith('lib/components/')) continue;
+      if (source.callsSetInterval) {
+        offenders.set(source.path, ['calls setInterval() directly inside a component']);
+      }
+    }
+    expectAllowlistExact(
+      offenders,
+      COMPONENT_SET_INTERVAL_ALLOWLIST,
+      'New violations.',
+      'Use createSharedNowClock() or getMinuteNow() from stores/minuteClock.svelte.ts for UI clocks.'
+      + ' If a component genuinely needs a bounded RPC poll while open, document it in COMPONENT_SET_INTERVAL_ALLOWLIST.',
+    );
+  });
+
+  // Module-level weighted LRU caches must release cold entries on idle/hide
+  // trim (utils/idleCacheTrim.ts) so long-uptime sessions do not park at their
+  // high-water mark after the user switches away.
+  it('wires every weighted LRU cache into idle cache trimming', () => {
+    const idleTrimSource = sources.find((source) => source.path === 'lib/utils/idleCacheTrim.ts');
+    expect(idleTrimSource, 'lib/utils/idleCacheTrim.ts must exist').toBeDefined();
+    const idleTrimmedModules = new Set<string>();
+    for (const parsed of idleTrimSource!.imports) {
+      if (parsed.typeOnly) continue;
+      const local = resolveLocalModule(idleTrimSource!.file, parsed.specifier);
+      if (local !== null) idleTrimmedModules.add(local);
+    }
+
+    const offenders = new Map<string, string[]>();
+    let cacheModules = 0;
+    for (const source of sources) {
+      const usesWeightedLru = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === WEIGHTED_LRU_MODULE
+          && (parsed.wholeModule || parsed.names.includes('createWeightedLruCache')),
+      );
+      if (!usesWeightedLru) continue;
+      cacheModules += 1;
+
+      const moduleKey = source.file.replace(/\.ts$/, '').replace(/\.svelte$/, '');
+      const trimmedDirectly = idleTrimmedModules.has(moduleKey);
+      const registersTrimmer = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
+          && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
+      );
+      if (!trimmedDirectly && !registersTrimmer) {
+        offenders.set(source.path, [
+          'constructs a weighted LRU cache without wiring it into utils/idleCacheTrim.ts or registerIdleCacheTrimmer()',
+        ]);
+      }
+    }
+    expect(cacheModules, 'no createWeightedLruCache callers found; the scan would pass vacuously').toBeGreaterThan(0);
+    expectAllowlistExact(
+      offenders,
+      WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST,
+      'New violations.',
+      'Wire a trim/clear function into utils/idleCacheTrim.ts (eager modules) or call registerIdleCacheTrimmer()'
+      + ' (lazy modules like Mermaid/Math).',
     );
   });
 });

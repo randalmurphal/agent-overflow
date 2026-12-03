@@ -2,6 +2,7 @@
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
 	import { registerIdleCacheTrimmer } from '../../../utils/idleCacheTrim';
+	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
 	// Module-level SVG cache and loaded Mermaid singleton. `mermaid.render` is
 	// expensive (hundreds of ms for non-trivial diagrams) and its output is
@@ -11,26 +12,20 @@
 	type CachedMermaidSvg = {
 		svg: string;
 		baseId: string;
-		chars: number;
 	};
-	const _mermaidSvgCache: Map<string, CachedMermaidSvg> = new Map();
 	const _MERMAID_CACHE_MAX = 100;
 	const _MERMAID_CACHE_MAX_CHARS = 4 * 1024 * 1024;
 	const _MERMAID_IDLE_KEEP = 16;
-	let _mermaidCacheChars = 0;
+	const _mermaidSvgCache = createWeightedLruCache<string, CachedMermaidSvg>({
+		maxEntries: _MERMAID_CACHE_MAX,
+		maxWeight: _MERMAID_CACHE_MAX_CHARS,
+		weightOf: (key, entry) => key.length + entry.svg.length
+	});
 	let loadedMermaid: any = null;
 
-	function evictMermaidCache(maxEntries: number, maxChars: number): void {
-		while (_mermaidSvgCache.size > maxEntries || _mermaidCacheChars > maxChars) {
-			const firstKey = _mermaidSvgCache.keys().next().value;
-			if (firstKey === undefined) break;
-			const first = _mermaidSvgCache.get(firstKey);
-			_mermaidSvgCache.delete(firstKey);
-			if (first) _mermaidCacheChars -= first.chars;
-		}
-	}
-
-	registerIdleCacheTrimmer(() => evictMermaidCache(_MERMAID_IDLE_KEEP, 1024 * 1024));
+	registerIdleCacheTrimmer(() =>
+		_mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
+	);
 
 	function loadMermaid(): Promise<any> {
 		if (loadedMermaid) return Promise.resolve(loadedMermaid);
@@ -197,8 +192,6 @@
 			let svgString: string;
 			const cached = _mermaidSvgCache.get(cacheKey);
 			if (cached) {
-				_mermaidSvgCache.delete(cacheKey);
-				_mermaidSvgCache.set(cacheKey, cached);
 				svgString = cached.svg.split(cached.baseId).join(uniqueId);
 			} else {
 				let diagramType = '';
@@ -216,17 +209,7 @@
 
 				const result = await mermaid.render(uniqueId, sanitizedCode);
 				svgString = result.svg;
-				const entryChars = cacheKey.length + svgString.length;
-				if (entryChars <= _MERMAID_CACHE_MAX_CHARS) {
-					const prior = _mermaidSvgCache.get(cacheKey);
-					if (prior) {
-						_mermaidSvgCache.delete(cacheKey);
-						_mermaidCacheChars -= prior.chars;
-					}
-					_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId, chars: entryChars });
-					_mermaidCacheChars += entryChars;
-					evictMermaidCache(_MERMAID_CACHE_MAX, _MERMAID_CACHE_MAX_CHARS);
-				}
+				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId });
 			}
 
 			const svgTarget = element.querySelector('[data-mermaid-svg]') as SVGElement;

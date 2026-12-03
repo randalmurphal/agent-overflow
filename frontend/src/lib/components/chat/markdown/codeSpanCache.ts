@@ -27,6 +27,7 @@ import { appendFNV1a32, contentKey, fnv1a32 } from '../../../utils/fnv1a';
 import { ensureSyntaxClassNames, type EncodedLine } from '../../../utils/syntaxSpans';
 import { matchesProvenAppend, type ProvenAppend } from '../../../markdown';
 import { withHighlightService } from '../../../utils/highlightService';
+import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 import { isPassiveConnectionFailure } from '../../../transport/passiveReadFailure';
 
 /** Entry cap. Blocks are small (plain lines carry no runs); 300
@@ -39,7 +40,6 @@ export const CODE_SPAN_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface CacheEntry {
   readonly spans: EncodedLine[];
-  readonly bytes: number;
   /** The streaming block whose latest result this is, if no complete block
    * has used it. */
   owner: object | undefined;
@@ -53,8 +53,12 @@ interface PendingRequest {
   readonly isOwnedBy: (owner: object) => boolean;
 }
 
-const cache = new Map<string, CacheEntry>();
-let totalBytes = 0;
+const cache = createWeightedLruCache<string, CacheEntry>({
+  maxEntries: CODE_SPAN_CACHE_MAX_ENTRIES,
+  maxWeight: CODE_SPAN_CACHE_MAX_BYTES,
+  keepAtLeastOne: true,
+  weightOf: (key, entry) => estimateSpansBytes(key, entry.spans),
+});
 const inFlight = new Map<string, PendingRequest>();
 // Key of each streaming block's latest cached result.
 const ownedKeys = new WeakMap<object, string>();
@@ -127,37 +131,17 @@ function estimateSpansBytes(key: string, spans: EncodedLine[]): number {
   return bytes;
 }
 
-function touch(key: string, entry: CacheEntry): void {
-  cache.delete(key);
-  cache.set(key, entry);
-}
-
-function deleteKey(key: string): void {
-  const existing = cache.get(key);
-  if (!existing) return;
-  cache.delete(key);
-  totalBytes -= existing.bytes;
-}
-
 function insert(key: string, spans: EncodedLine[], owner: object | undefined): void {
-  const existing = cache.get(key);
+  const existing = cache.peek(key);
   if (existing && !existing.owner) owner = undefined;
-  const bytes = estimateSpansBytes(key, spans);
-  if (existing) totalBytes -= existing.bytes;
-  touch(key, { spans, bytes, owner });
-  totalBytes += bytes;
   if (owner) {
     const previous = ownedKeys.get(owner);
     ownedKeys.set(owner, key);
-    if (previous !== undefined && previous !== key && cache.get(previous)?.owner === owner) {
-      deleteKey(previous);
+    if (previous !== undefined && previous !== key && cache.peek(previous)?.owner === owner) {
+      cache.delete(previous);
     }
   }
-  while (cache.size > CODE_SPAN_CACHE_MAX_ENTRIES || (totalBytes > CODE_SPAN_CACHE_MAX_BYTES && cache.size > 1)) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    deleteKey(oldest);
-  }
+  cache.set(key, { spans, owner });
 }
 
 /**
@@ -208,7 +192,6 @@ function getCachedByKey(key: string, owner: object | undefined): EncodedLine[] |
   const hit = cache.get(key);
   if (!hit) return null;
   if (!owner) hit.owner = undefined;
-  touch(key, hit);
   return hit.spans;
 }
 
@@ -297,7 +280,7 @@ export function releaseBlockSpanOwner(owner: object): void {
   const ownedKey = ownedKeys.get(owner);
   if (ownedKey !== undefined) {
     ownedKeys.delete(owner);
-    const entry = cache.get(ownedKey);
+    const entry = cache.peek(ownedKey);
     if (entry && entry.owner === owner) {
       entry.owner = undefined;
     }
@@ -311,18 +294,15 @@ export function releaseBlockSpanOwner(owner: object): void {
 
 /** Trim non-streaming entries down to bounded hot limits during idle/background trim. */
 export function trimCodeSpanCache(maxEntries = 64, maxBytes = 2 * 1024 * 1024): void {
-  const entryLimit = Math.max(0, maxEntries);
-  const byteLimit = Math.max(0, maxBytes);
-  for (const [key, entry] of cache) {
-    if (cache.size <= entryLimit && totalBytes <= byteLimit) break;
-    if (entry.owner !== undefined) continue;
-    deleteKey(key);
-  }
+  cache.trimTo({
+    maxEntries,
+    maxWeight: maxBytes,
+    keep: (_key, entry) => entry.owner !== undefined,
+  });
 }
 
 export function resetCodeSpanCacheForTest(): void {
   cache.clear();
-  totalBytes = 0;
   inFlight.clear();
   warnedLanguages.clear();
 }
@@ -331,5 +311,5 @@ export function resetCodeSpanCacheForTest(): void {
 export function codeSpanCacheStats(): { entries: number; approxKeyChars: number; bytes: number } {
   let approxKeyChars = 0;
   for (const key of cache.keys()) approxKeyChars += key.length;
-  return { entries: cache.size, approxKeyChars, bytes: totalBytes };
+  return { entries: cache.size, approxKeyChars, bytes: cache.weight };
 }

@@ -1,5 +1,6 @@
 import type { LineTintType } from './diffLineTint';
 import type { IntralineRange } from './intralineDiff';
+import { createWeightedLruCache } from './weightedLruCache';
 
 export interface PatchLine {
   content: string;
@@ -450,43 +451,28 @@ function sectionTotals(sections: PatchFile[]): { additions: number; deletions: n
 // revert flow) should keep calling parsePatchFiles.
 export const PATCH_PARSE_CACHE_MAX_TOTAL_CHARS = 2 * 1024 * 1024;
 export const PATCH_PARSE_CACHE_MAX_ENTRY_CHARS = PATCH_PARSE_CACHE_MAX_TOTAL_CHARS / 4;
-const parsePatchCache = new Map<string, PatchFile[]>();
-let parsePatchCacheTotalChars = 0;
+const parsePatchCache = createWeightedLruCache<string, PatchFile[]>({
+  maxWeight: PATCH_PARSE_CACHE_MAX_TOTAL_CHARS,
+  maxEntryWeight: PATCH_PARSE_CACHE_MAX_ENTRY_CHARS,
+  weightOf: (patch) => patch.length,
+});
 
 export function parsePatchFilesCached(patch: string): PatchFile[] {
   if (patch.length > PATCH_PARSE_CACHE_MAX_ENTRY_CHARS) return parsePatchFiles(patch);
   const hit = parsePatchCache.get(patch);
-  if (hit) {
-    // Refresh recency: Map iterates in insertion order, so re-inserting
-    // makes the eviction loop drop the least-recently-USED entry first.
-    parsePatchCache.delete(patch);
-    parsePatchCache.set(patch, hit);
-    return hit;
-  }
+  if (hit) return hit;
   const parsed = parsePatchFiles(patch);
   parsePatchCache.set(patch, parsed);
-  parsePatchCacheTotalChars += patch.length;
-  evictParsePatchCacheTo(PATCH_PARSE_CACHE_MAX_TOTAL_CHARS);
   return parsed;
-}
-
-function evictParsePatchCacheTo(maxChars: number): void {
-  const limit = Math.max(0, maxChars);
-  while (parsePatchCacheTotalChars > limit) {
-    const oldest = parsePatchCache.keys().next().value;
-    if (oldest === undefined) break;
-    parsePatchCache.delete(oldest);
-    parsePatchCacheTotalChars -= oldest.length;
-  }
 }
 
 /** Trim oldest parsed patches down to `maxChars` during idle/background trim. */
 export function trimParsePatchCache(maxChars = 512 * 1024): void {
-  evictParsePatchCacheTo(maxChars);
+  parsePatchCache.trimTo({ maxWeight: maxChars });
 }
 
 export function parsePatchCacheStats(): { entries: number; chars: number } {
-  return { entries: parsePatchCache.size, chars: parsePatchCacheTotalChars };
+  return { entries: parsePatchCache.size, chars: parsePatchCache.weight };
 }
 
 /** Test-only reset. The cache is module-global process state; without
@@ -494,7 +480,6 @@ export function parsePatchCacheStats(): { entries: number; chars: number } {
  * tests in the same file. */
 export function __resetParsePatchCacheForTest(): void {
   parsePatchCache.clear();
-  parsePatchCacheTotalChars = 0;
 }
 
 export function buildSplitDisplayRows(rows: PatchDisplayRow[]): SplitDisplayRow[] {
