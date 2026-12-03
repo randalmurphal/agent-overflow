@@ -73,7 +73,7 @@ import {
   TrackerPokerSupport,
   TrackerTicket,
 } from './bindings';
-import { createEntityStore } from './entityStore.svelte';
+import { createEntityStore, type EntitySourceArgs } from './entityStore.svelte';
 import { createPumpVotes } from './pumpVotes';
 import { takeTrackerTicketChannel, type TrackerIssueEvent } from './trackerBoardEvents';
 import { isSubscriptionGone, requestTrackerRefresh, type TrackerRefreshNotice } from './trackerBoard.svelte';
@@ -255,7 +255,6 @@ export function trackerTicketKey(ref: TrackerTicketRef): string {
 const store = createEntityStore<TrackerTicketState, TrackerTicketRef>({
   name: 'trackerTicket',
   backendForKey: workspaceKeyBackend,
-  rawValue: true,
   source: subscribe,
   onDrop: (key) => {
     const live = lives.get(key);
@@ -264,7 +263,7 @@ const store = createEntityStore<TrackerTicketState, TrackerTicketRef>({
   },
 });
 
-type SourceArgs = Parameters<Parameters<typeof createEntityStore<TrackerTicketState, TrackerTicketRef>>[0]['source']>[0];
+type SourceArgs = EntitySourceArgs<TrackerTicketState, TrackerTicketRef>;
 
 async function subscribe({ key, getCtx, apply, signal }: SourceArgs): Promise<() => Promise<void>> {
   const ref = getCtx();

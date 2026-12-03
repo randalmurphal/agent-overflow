@@ -14,6 +14,8 @@
   // The composer's tray also lists the thread's loops, watches and
   // reminders after the tasks (WakeTrayRow); Stop All leaves them alone.
 
+  import { untrack } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import {
     CancelThreadRemoteCommand,
     StopBackgroundTasks,
@@ -91,33 +93,26 @@
 
   // Rows whose digest is open. Dropped when the row leaves the list, so
   // a later task with a reused id starts collapsed.
-  let expandedRows = $state<Set<string>>(new Set());
+  const expandedRows = new SvelteSet<string>();
   function onToggleExpanded(task: TrayTask): void {
-    const next = new Set(expandedRows);
-    if (!next.delete(task.rowId)) next.add(task.rowId);
-    expandedRows = next;
+    if (!expandedRows.delete(task.rowId)) expandedRows.add(task.rowId);
   }
   $effect(() => {
-    const stale = [...expandedRows].filter((rowId) => !tasks.some((task) => task.rowId === rowId));
-    if (stale.length === 0) return;
-    const next = new Set(expandedRows);
-    for (const rowId of stale) next.delete(rowId);
-    expandedRows = next;
+    const live = new Set(tasks.map((task) => task.rowId));
+    untrack(() => {
+      for (const rowId of expandedRows) if (!live.has(rowId)) expandedRows.delete(rowId);
+    });
   });
   // Watch rows whose detail is open, kept the same way.
-  let expandedWakes = $state<Set<string>>(new Set());
+  const expandedWakes = new SvelteSet<string>();
   function onToggleWake(id: string): void {
-    const next = new Set(expandedWakes);
-    if (!next.delete(id)) next.add(id);
-    expandedWakes = next;
+    if (!expandedWakes.delete(id)) expandedWakes.add(id);
   }
   $effect(() => {
-    const rows = wakes?.rows ?? [];
-    const stale = [...expandedWakes].filter((id) => !rows.some((row) => row.id === id));
-    if (stale.length === 0) return;
-    const next = new Set(expandedWakes);
-    for (const id of stale) next.delete(id);
-    expandedWakes = next;
+    const live = new Set((wakes?.rows ?? []).map((row) => row.id));
+    untrack(() => {
+      for (const id of expandedWakes) if (!live.has(id)) expandedWakes.delete(id);
+    });
   });
   let backgroundStop = $derived<ProviderBackgroundStop>(
     provider ? getProviderDefinition(provider).backgroundStop : 'none',
@@ -144,36 +139,31 @@
   // receipt the watcher observes afterwards. Marks for rows that settled
   // or left the list are dropped on the next task change, as are the
   // errors of the rows Stop All could not stop.
-  let stoppingRows = $state<Set<string>>(new Set());
-  let stopErrors = $state<Map<string, string>>(new Map());
+  const stoppingRows = new SvelteSet<string>();
+  const stopErrors = new SvelteMap<string, string>();
   let stopAllInFlight = $state(false);
 
   let liveRowIds = $derived(new Set(tasks.filter((task) => task.status === 'running').map((task) => task.rowId)));
   $effect(() => {
-    const stale = [...stoppingRows].filter((rowId) => !liveRowIds.has(rowId));
-    if (stale.length > 0) markStopping(stale, false);
-  });
-  $effect(() => {
-    const stale = [...stopErrors.keys()].filter((rowId) => !liveRowIds.has(rowId));
-    if (stale.length > 0) setStopErrors(stale, null);
+    const live = liveRowIds;
+    untrack(() => {
+      for (const rowId of stoppingRows) if (!live.has(rowId)) stoppingRows.delete(rowId);
+      for (const rowId of stopErrors.keys()) if (!live.has(rowId)) stopErrors.delete(rowId);
+    });
   });
 
   function markStopping(rowIds: readonly string[], on: boolean) {
-    const next = new Set(stoppingRows);
     for (const rowId of rowIds) {
-      if (on) next.add(rowId);
-      else next.delete(rowId);
+      if (on && liveRowIds.has(rowId)) stoppingRows.add(rowId);
+      else stoppingRows.delete(rowId);
     }
-    stoppingRows = next;
   }
 
   function setStopErrors(rowIds: readonly string[], error: ((rowId: string) => string) | null) {
-    const next = new Map(stopErrors);
     for (const rowId of rowIds) {
-      if (error) next.set(rowId, error(rowId));
-      else next.delete(rowId);
+      if (error && liveRowIds.has(rowId)) stopErrors.set(rowId, error(rowId));
+      else stopErrors.delete(rowId);
     }
-    stopErrors = next;
   }
 
   async function onStopRow(rowId: string, stopTarget: string) {

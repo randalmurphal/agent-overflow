@@ -19,6 +19,7 @@
   // lane's chain and a phase's chain are drawn by one renderer rather than two
   // that drift.
 
+  import { SvelteSet } from 'svelte/reactivity';
   import Self from './WorkflowRunMapNode.svelte';
   import WorkflowRunMapComposition from './WorkflowRunMapComposition.svelte';
   import WorkflowRunMapFan from './WorkflowRunMapFan.svelte';
@@ -73,12 +74,10 @@
   // lifted into the overlay store beside wave/composition expansion, which
   // survives a remount because navigating away and back is not a decision to
   // re-fold. A cause is one click to reopen.
-  let expandedCauses = $state(new Set<string>());
+  const expandedCauses = new SvelteSet<string>();
 
   function toggleCause(key: string): void {
-    const next = new Set(expandedCauses);
-    if (!next.delete(key)) next.add(key);
-    expandedCauses = next;
+    if (!expandedCauses.delete(key)) expandedCauses.add(key);
   }
 
   function metaOf(row: RunMapAttempt): string {

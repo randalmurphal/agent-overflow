@@ -31,7 +31,7 @@ import {
 } from './bindings';
 import { clearCIHandle, setCIHandle, type CIHandle } from './ciHandles';
 import { ciKeyFor } from './ciSubject.svelte';
-import { createEntityStore } from './entityStore.svelte';
+import { createEntityStore, type EntitySourceArgs } from './entityStore.svelte';
 import { applyPRCIUpdated, dropPRCI, ensurePRCI, seedPRCI } from './prReviewCI.svelte';
 import { applyPRCILogFrame, dropPRCIFollows, resendPRCILogFollows } from './prReviewCIFollows.svelte';
 import { createPumpVotes } from './pumpVotes';
@@ -132,12 +132,11 @@ function replayJoin(key: string, join: JoinFrames | null): void {
   }
 }
 
-type PipelineSourceArgs = Parameters<NonNullable<Parameters<typeof createEntityStore<{ readonly seq: number }, PipelineCtx>>[0]['source']>>[0];
+type PipelineSourceArgs = EntitySourceArgs<{ readonly seq: number }, PipelineCtx>;
 
 const store = createEntityStore<{ readonly seq: number }, PipelineCtx>({
   name: 'pipelineCI',
   backendForKey: workspaceKeyBackend,
-  rawValue: true,
   source: (args) => {
     const run = subscribePipeline(args);
     sourceRunByKey.set(args.key, run.then(() => undefined, () => undefined));

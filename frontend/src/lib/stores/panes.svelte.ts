@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { compactShownPaneId, getCompactScreen, isCompactLayout, showCompactList, showCompactThread } from './layoutMode.svelte';
 import type { Thread } from '../types/models';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
@@ -43,10 +44,10 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 // Active panes, keyed by pane ID. PaneHost mounts panes from layout order;
 // command routing and sidebar actions resolve explicit pane targets through
 // this registry.
-let panes: Map<string, ThreadPane> = $state(new Map());
+const panes = new SvelteMap<string, ThreadPane>();
 let focusedPaneId: string | null = $state('main');
 export type PaneActivation = 'preview' | 'committed';
-let paneActivationById: Map<string, PaneActivation> = $state(new Map());
+const paneActivationById = new SvelteMap<string, PaneActivation>();
 let nextGeneratedPaneId = 1;
 
 // Per-thread open membership for sidebar rows and tree previews so switching
@@ -255,8 +256,8 @@ function newThreadPane(paneId: string): ThreadPane {
 }
 
 function registerPane(id: string, pane: ThreadPane, activation: PaneActivation = 'committed'): ThreadPane {
-  panes = new Map(panes).set(id, pane);
-  paneActivationById = new Map(paneActivationById).set(id, activation);
+  panes.set(id, pane);
+  paneActivationById.set(id, activation);
   syncOpenThreads();
   return pane;
 }
@@ -485,9 +486,7 @@ export function destroyPane(id: string): void {
   // here — unmount happens on the flush after the registry update below.
   pane.snapshotForClose();
   pane.clear();
-  panes = new Map(panes);
   panes.delete(id);
-  paneActivationById = new Map(paneActivationById);
   paneActivationById.delete(id);
   // The pane's staged machine goes with the pane. Left behind it is a map
   // entry that grows for the life of the session and, if a pane id is ever
@@ -609,7 +608,7 @@ export function getPaneActivation(id: string): PaneActivation {
 export function commitPanePreview(id: string): void {
   if (!panes.has(id)) return;
   if (paneActivationById.get(id) === 'committed') return;
-  paneActivationById = new Map(paneActivationById).set(id, 'committed');
+  paneActivationById.set(id, 'committed');
 }
 
 export function resetPanesForTest(): void {
@@ -620,8 +619,8 @@ export function resetPanesForTest(): void {
   } finally {
     registryRestores--;
   }
-  panes = new Map();
-  paneActivationById = new Map();
+  panes.clear();
+  paneActivationById.clear();
   focusedPaneId = 'main';
   nextGeneratedPaneId = 1;
   openThreadIdSet.clear();
@@ -631,8 +630,8 @@ export function resetPanesForTest(): void {
 
 export function resetPaneRegistry(nextFocusedPaneId: string | null = null): void {
   for (const pane of panes.values()) pane.clear();
-  panes = new Map();
-  paneActivationById = new Map();
+  panes.clear();
+  paneActivationById.clear();
   focusedPaneId = nextFocusedPaneId;
   nextGeneratedPaneId = 1;
   syncOpenThreads();
@@ -656,8 +655,8 @@ async function restorePaneRegistry(
   nextFocusedPaneId: string | null,
 ): Promise<void> {
   for (const pane of panes.values()) pane.clear();
-  let nextPanes = new Map<string, ThreadPane>();
-  let nextActivation = new Map<string, PaneActivation>();
+  panes.clear();
+  paneActivationById.clear();
   const hydratedPanes: Array<{ pane: ThreadPane; thread: Thread }> = [];
   // The other door into the registry. `paneLayoutPersistence` drops repeated
   // thread ids before it gets here; if one still arrives, the restore would
@@ -678,12 +677,10 @@ async function restorePaneRegistry(
     }
     restoredThreadIds.add(entry.thread.id);
     const pane = newThreadPane(entry.paneId);
-    nextPanes = nextPanes.set(entry.paneId, pane);
-    nextActivation = nextActivation.set(entry.paneId, 'committed');
+    panes.set(entry.paneId, pane);
+    paneActivationById.set(entry.paneId, 'committed');
     hydratedPanes.push({ pane, thread: entry.thread });
   }
-  panes = nextPanes;
-  paneActivationById = nextActivation;
   focusedPaneId = nextFocusedPaneId && panes.has(nextFocusedPaneId) ? nextFocusedPaneId : null;
   nextGeneratedPaneId = 1;
   // The other door into a mount, and it opens every restored pane's loads
@@ -708,12 +705,8 @@ async function restorePaneRegistry(
   // clearing; the map deletes below are no-ops for them.
   for (const paneId of droppedPaneIds) {
     panes.get(paneId)?.clear();
-    const nextPanes = new Map(panes);
-    nextPanes.delete(paneId);
-    panes = nextPanes;
-    const nextActivation = new Map(paneActivationById);
-    nextActivation.delete(paneId);
-    paneActivationById = nextActivation;
+    panes.delete(paneId);
+    paneActivationById.delete(paneId);
     removePaneLayoutItem(paneId, { persist: false });
   }
   // One recompute for the whole drop pass, after the registry has settled.
@@ -803,7 +796,7 @@ async function replaceThreadInPane(
   if (!panes.has(target.paneId)) {
     registerPane(target.paneId, target, activation);
   } else {
-    paneActivationById = new Map(paneActivationById).set(target.paneId, activation);
+    paneActivationById.set(target.paneId, activation);
   }
   addThreadPaneToLayout(target.paneId);
   if (!mountOptions.background) {

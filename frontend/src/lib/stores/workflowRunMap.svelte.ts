@@ -280,12 +280,6 @@ const NOTHING_ACQUIRED = (): void => {};
 const store = createEntityStore<WorkflowRunMapView, void>({
   name: 'workflowRunMap',
   backendForKey: workflowItemBackend,
-  // A view is a whole run tree — thousands of small objects for a long
-  // campaign — and NOTHING writes into one: the patcher rebuilds the touched
-  // run and reuses every other object, and consumers only ever re-project the
-  // view wholesale. Deep proxying it would walk and wrap the entire tree on
-  // first read to buy per-field tracking no consumer subscribes to.
-  rawValue: true,
   source: async ({ key, apply, signal }) => {
     const epoch = beginFetch(key);
     const fetch = async (): Promise<WorkflowRunMapView> => {

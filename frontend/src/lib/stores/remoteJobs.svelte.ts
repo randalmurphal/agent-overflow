@@ -49,7 +49,6 @@ function toView(records: readonly RemoteJobRecord[]): RemoteJobsView {
 const store = createEntityStore<RemoteJobsView, void>({
   name: 'remoteJobs',
   backendForKey: (threadId) => threadBackend(threadId),
-  rawValue: true,
   source: async ({ key, apply, fail, signal }) => {
     const refresh = createRefreshScheduler({
       name: `remoteJobs(${key})`,

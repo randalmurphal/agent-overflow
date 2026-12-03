@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { createAgentScopeView, type AgentScopeView } from '../../stores/agentScopeView.svelte';
   import { collectTimelineNodeItemIds, groupItemsBySubagent, timelineNodeKey, type TimelineNode } from '../../utils/subagentGrouping';
@@ -27,13 +28,13 @@
       openAgentPane: (id, label) => source.openAgentPane(id, label),
     }));
     view = current;
-    fetching = new Set();
+    untrack(() => fetching.clear());
     untrack(() => current.start());
     return () => { current.dispose(); if (view === current) view = null; };
   });
   type Boundary = { kind: 'boundary'; id: string; runId?: string; direction: 'before' | 'after'; count?: number };
   type DigestNode = TimelineNode | Boundary;
-  let fetching = $state<Set<string>>(new Set());
+  const fetching = new SvelteSet<string>();
   let nodes = $derived.by<DigestNode[]>(() => {
     if (!view) return [];
     const scoped = view.pane;
@@ -61,7 +62,7 @@
   async function loadBoundary(boundary: Boundary) {
     const current = view;
     if (!current || fetching.has(boundary.id)) return;
-    fetching = new Set(fetching).add(boundary.id);
+    fetching.add(boundary.id);
     try {
       if (boundary.runId) await current.pane.activityRuns.fetchMembers(boundary.runId, {
         direction: boundary.direction, limit: ACTIVITY_RUN_CHUNK_ROWS,
@@ -69,7 +70,7 @@
       else if (boundary.direction === 'before') await current.pane.loadOlder();
       else await current.pane.loadNewer();
     } finally {
-      if (view === current) fetching = new Set([...fetching].filter(id => id !== boundary.id));
+      if (view === current) fetching.delete(boundary.id);
     }
   }
   // A window edge whose last page failed or went nowhere: automatic paging

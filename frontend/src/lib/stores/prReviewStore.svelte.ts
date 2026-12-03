@@ -285,7 +285,6 @@ function replayBufferedFrames(key: string, missed: BufferedFrames | undefined): 
 
 const store = createEntityStore<PRSnapshot, PRCtx>({
   name: 'prReview',
-  rawValue: true,
   backendForKey: workspaceKeyBackend,
   source: async ({ key, getCtx, apply, signal }) => {
     const ref = getCtx().ref;

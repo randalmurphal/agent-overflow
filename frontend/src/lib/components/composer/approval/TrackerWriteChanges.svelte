@@ -22,6 +22,7 @@
   // change and note its input names and is in the page, and '' while it
   // is not: the app approves a tracker write only from a screen that drew
   // it (ApprovalResponse.shown).
+  import { SvelteSet } from 'svelte/reactivity';
   import Button from '../../primitives/Button.svelte';
 
   let { approval, drawn = $bindable('') }: { approval: ApprovalRequest; drawn?: string } = $props();
@@ -78,11 +79,9 @@
   });
 
   // The lines whose whole value is open, by ticket and line.
-  let open = $state<Set<string>>(new Set());
+  const open = new SvelteSet<string>();
   function toggle(id: string): void {
-    const next = new Set(open);
-    if (!next.delete(id)) next.add(id);
-    open = next;
+    if (!open.delete(id)) open.add(id);
   }
 </script>
 

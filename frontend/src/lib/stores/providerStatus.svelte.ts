@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { backendById, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
@@ -23,14 +24,8 @@ export interface ProviderStatusSnapshotItem {
  * Per-provider snapshot of the most recent status event. We keep the
  * entry even when the status is "ready" so consumers can observe the
  * clear-banner signal; the component treats ready as "render nothing".
- *
- * Reassigned wholesale on every update rather than mutated in place.
- * Svelte 5's $state proxy tracks assignment to the binding, not Map
- * mutations; writing `statuses = new Map(statuses).set(...)` is the
- * established pattern elsewhere in the codebase (threadStatuses.svelte.ts)
- * and is what makes $derived consumers re-run.
  */
-let statuses: Map<string, ProviderStatusEvent> = $state(new Map());
+const statuses = new SvelteMap<string, ProviderStatusEvent>();
 // Monotonic per-backend version bumped on every status write or detach so an
 // in-flight `loadProviderStatuses` cannot overwrite a newer live event or
 // resurrect entries for a detached backend.
@@ -69,7 +64,7 @@ export function recordProviderStatus(evt: ProviderStatusEvent | null | undefined
   const hasKind = typeof evt.kind === 'string' && evt.kind.length > 0;
   if (!hasStatus && !hasKind) return;
   bumpStatusVersion(backend);
-  statuses = new Map(statuses).set(compositeKey(backend, evt.provider), evt);
+  statuses.set(compositeKey(backend, evt.provider), evt);
 }
 
 /**
@@ -84,12 +79,12 @@ export function applyProviderStatusesSnapshot(
   backend: BackendKey = HOME_BACKEND,
 ): void {
   if (!Array.isArray(list) || list.length === 0) return;
-  let next: Map<string, ProviderStatusEvent> | null = null;
+  let changed = false;
   for (const item of list) {
     const provider = asProviderID(item?.provider);
     if (!provider || typeof item.status !== 'string' || item.status.length === 0) continue;
     const key = compositeKey(backend, provider);
-    const existing = (next ?? statuses).get(key);
+    const existing = statuses.get(key);
     if (item.status === 'ready' && existing?.status === 'unauthenticated') continue;
     const actionUrl = item.actionUrl || (existing?.status === item.status ? existing?.actionUrl : undefined);
     const evt: ProviderStatusEvent = {
@@ -100,13 +95,10 @@ export function applyProviderStatusesSnapshot(
       actionUrl,
       actionable: item.status === 'not_found' || item.status === 'version_too_old',
     };
-    next ??= new Map(statuses);
-    next.set(key, evt);
+    statuses.set(key, evt);
+    changed = true;
   }
-  if (next) {
-    bumpStatusVersion(backend);
-    statuses = next;
-  }
+  if (changed) bumpStatusVersion(backend);
 }
 
 /**
@@ -148,12 +140,13 @@ export function providerBinaryInstalled(
  */
 export function resetForTest(): void {
   statusVersions.clear();
-  if (statuses.size === 0) return;
-  statuses = new Map();
+  statuses.clear();
 }
 
 onBackendDetached(({ backendId }) => {
   statusVersions.delete(backendId);
   const prefix = compositeKey(backendId, '');
-  statuses = new Map([...statuses].filter(([key]) => !key.startsWith(prefix)));
+  for (const key of statuses.keys()) {
+    if (key.startsWith(prefix)) statuses.delete(key);
+  }
 });

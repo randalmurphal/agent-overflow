@@ -14,7 +14,7 @@ const keyFor = (threadId: string, itemId: string) => JSON.stringify([threadId, i
 const decodeKey = (key: string): [string, string] => JSON.parse(key);
 
 const questions = createEntityStore<AsyncQuestion[], void>({
-  name: 'async questions', rawValue: true,
+  name: 'async questions',
   backendForKey: key => threadBackend(decodeKey(key)[0]),
   source: async ({ key, apply }) => {
     const [threadId, itemId] = decodeKey(key);

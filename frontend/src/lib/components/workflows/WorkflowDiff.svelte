@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import PatchLines from '../shared/PatchLines.svelte';
   import type { ReviewFile } from '../../utils/patchParser';
   interface Props {
@@ -7,31 +8,19 @@
     expandFirst?: boolean;
   }
   let { files, expandFirst = false }: Props = $props();
-  let expanded = $state(new Set<string>());
+  const expanded = new SvelteSet<string>();
   $effect(() => {
     const first = files[0];
     const shouldExpand = expandFirst;
     if (!first) return;
     untrack(() => {
-      if (shouldExpand) expand(first.path);
-      else collapse(first.path);
+      if (shouldExpand) expanded.add(first.path);
+      else expanded.delete(first.path);
     });
   });
 
-  function collapse(path: string): void {
-    if (!expanded.has(path)) return;
-    const next = new Set(expanded);
-    next.delete(path);
-    expanded = next;
-  }
-
-  function expand(path: string): void {
-    if (!expanded.has(path)) expanded = new Set(expanded).add(path);
-  }
-
   function toggle(file: ReviewFile): void {
-    if (expanded.has(file.path)) collapse(file.path);
-    else expand(file.path);
+    if (!expanded.delete(file.path)) expanded.add(file.path);
   }
 </script>
 

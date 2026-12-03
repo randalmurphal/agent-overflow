@@ -246,9 +246,9 @@ export function withDeleteNote(description: string, note: string): string {
  */
 export class ThreadDeleteNote {
   #threads = $state<readonly Thread[]>([]);
-  #homes = $state<ReadonlyMap<string, string>>(new Map());
+  #homes = $state.raw<ReadonlyMap<string, string>>(new Map());
   // Keyed by an assistant's thread id, or by `workers:` and a computer.
-  #dependents = $state<ReadonlyMap<string, DeleteDependents | null>>(new Map());
+  #dependents = $state.raw<ReadonlyMap<string, DeleteDependents | null>>(new Map());
   // How many of this opening's reads have not answered.
   #outstanding = $state(0);
   #generation = 0;

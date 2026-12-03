@@ -18,7 +18,6 @@ const owners = new Map<string, WindowResource>();
 const pending = new Map<string, Promise<void>>();
 const resources = createEntityStore<WindowObservation, WindowResource>({
   name: 'timeline window',
-  rawValue: true,
   backendForKey: key => owners.get(key)?.backend(),
   onApply: (key, value) => owners.get(key)?.apply(value),
   source: async ({ key, getCtx, apply, signal }) => {
