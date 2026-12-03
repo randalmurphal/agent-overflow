@@ -114,11 +114,15 @@ type pendingToolQuestion struct {
 }
 
 type pendingPromptConfirm struct {
+	seq               uint64
 	uuid              string
 	content           string
 	isCompact         bool
 	beforeToken       any
 	requireStepAnchor bool
+	sawWireResp       bool
+	cancelled         bool
+	resolvedAnchor    string // guarded by Session.mu
 	confirmed         atomic.Bool
 }
 
@@ -199,9 +203,14 @@ type Session struct {
 	closeTimeout             time.Duration
 	cancelling               bool
 	inFlightZeroCh           chan struct{}
+	confirmSeq               uint64
 	inFlightConfirms         []*pendingPromptConfirm
 	armedConfirms            []*pendingPromptConfirm
 	stagedSteerConfirms      []*pendingPromptConfirm
+	lastWireConfirm          *pendingPromptConfirm
+	lastWireStopReason       string
+	lastWireError            bool
+	lastWireErrorMsg         string
 	turnOpen                 bool
 	spontaneousTurnOpen      bool
 	spontaneousWakeUsageSeen bool
@@ -781,6 +790,29 @@ func (s *Session) startPromptRequest(ctx context.Context, sessionID string, bloc
 	return wait, nil
 }
 
+func (s *Session) resolveStepAnchorCached(c *pendingPromptConfirm, sessionID string) string {
+	if c == nil || sessionID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	cached := c.resolvedAnchor
+	s.mu.Unlock()
+	if cached != "" {
+		return cached
+	}
+	anchor := strings.TrimSpace(s.flavor.ResolvePromptStepAnchor(s.sessionCtx, sessionID, c.content, c.beforeToken))
+	if anchor != "" {
+		s.mu.Lock()
+		if c.resolvedAnchor == "" {
+			c.resolvedAnchor = anchor
+		} else {
+			anchor = c.resolvedAnchor
+		}
+		s.mu.Unlock()
+	}
+	return anchor
+}
+
 func (s *Session) emitPromptConfirmation(c *pendingPromptConfirm) {
 	s.emitPromptConfirmationWithAnchor(c, "")
 }
@@ -791,6 +823,9 @@ func (s *Session) emitPromptConfirmationWithAnchor(c *pendingPromptConfirm, reso
 	}
 	s.mu.Lock()
 	sessionID := s.sessionID
+	if resolvedAnchor != "" && c.resolvedAnchor == "" {
+		c.resolvedAnchor = strings.TrimSpace(resolvedAnchor)
+	}
 	s.mu.Unlock()
 	metaFields := map[string]any{
 		"provider_item_id":                         c.uuid,
@@ -798,7 +833,7 @@ func (s *Session) emitPromptConfirmationWithAnchor(c *pendingPromptConfirm, reso
 	}
 	anchor := strings.TrimSpace(resolvedAnchor)
 	if anchor == "" && sessionID != "" {
-		anchor = strings.TrimSpace(s.flavor.ResolvePromptStepAnchor(s.sessionCtx, sessionID, c.content, c.beforeToken))
+		anchor = s.resolveStepAnchorCached(c, sessionID)
 	}
 	if anchor != "" {
 		metaFields["parent_uuid"] = anchor
@@ -812,6 +847,41 @@ func (s *Session) emitPromptConfirmationWithAnchor(c *pendingPromptConfirm, reso
 		Meta:      confirmMeta,
 		Timestamp: time.Now(),
 	})
+}
+
+func (s *Session) emitCommandCancelled(c *pendingPromptConfirm, turnID string) {
+	if c == nil || c.uuid == "" || s.closing.Load() || !c.confirmed.CompareAndSwap(false, true) {
+		return
+	}
+	lcMeta, _ := json.Marshal(provider.CommandLifecycleMeta{
+		CommandUUID: c.uuid,
+		State:       provider.CommandCancelled,
+	})
+	s.emitEvent(provider.ProviderEvent{
+		Kind:      provider.EventCommandLifecycle,
+		ThreadID:  s.threadID,
+		TurnID:    turnID,
+		Meta:      lcMeta,
+		Timestamp: time.Now(),
+	})
+}
+
+// resolveCancelledOrSiblingConfirm settles an unconfirmed prompt at turn end
+// after a non-Interrupt cancel or sibling RPC error. When the flavor can verify
+// native USER_INPUT steps, persisted prompts are confirmed with their step
+// anchor so timeline history and revert targets match provider context;
+// unwritten or unverifiable prompts are retired as CommandCancelled.
+func (s *Session) resolveCancelledOrSiblingConfirm(c *pendingPromptConfirm, sessionID, turnID string) {
+	if c == nil || c.uuid == "" || c.confirmed.Load() || s.closing.Load() {
+		return
+	}
+	if sessionID != "" && s.flavor.CanVerifyPromptStep(sessionID, c.beforeToken) {
+		if anchor := s.resolveStepAnchorCached(c, sessionID); anchor != "" {
+			s.emitPromptConfirmationWithAnchor(c, anchor)
+			return
+		}
+	}
+	s.emitCommandCancelled(c, turnID)
 }
 
 func (s *Session) removeInFlightConfirmLocked(c *pendingPromptConfirm) {
@@ -829,19 +899,19 @@ func (s *Session) removeInFlightConfirmLocked(c *pendingPromptConfirm) {
 	}
 }
 
-func responseWasCancelled(rawLine []byte) bool {
+func responseStopReason(rawLine []byte) string {
 	if len(rawLine) == 0 {
-		return false
+		return ""
 	}
 	var env struct {
 		Result *struct {
 			StopReason string `json:"stopReason"`
 		} `json:"result"`
 	}
-	if json.Unmarshal(rawLine, &env) != nil {
-		return false
+	if json.Unmarshal(rawLine, &env) != nil || env.Result == nil {
+		return ""
 	}
-	return env.Result != nil && env.Result.StopReason == "cancelled"
+	return env.Result.StopReason
 }
 
 func responseHasError(rawLine []byte) bool {
@@ -867,7 +937,84 @@ func appendUniqueConfirmLocked(dst []*pendingPromptConfirm, c *pendingPromptConf
 			return dst
 		}
 	}
+	if c.seq > 0 {
+		for i, existing := range dst {
+			if existing != nil && existing.seq > c.seq {
+				dst = append(dst, nil)
+				copy(dst[i+1:], dst[i:])
+				dst[i] = c
+				return dst
+			}
+		}
+	}
 	return append(dst, c)
+}
+
+func (s *Session) hasEarlierUnconfirmedLocked(c *pendingPromptConfirm) bool {
+	if c == nil || c.seq == 0 {
+		return false
+	}
+	for _, entry := range s.inFlightConfirms {
+		if entry != nil && entry != c && entry.seq > 0 && entry.seq < c.seq &&
+			entry.uuid != "" && !entry.confirmed.Load() && !containsConfirmLocked(s.armedConfirms, entry) {
+			return true
+		}
+	}
+	for _, entry := range s.stagedSteerConfirms {
+		if entry != nil && entry != c && entry.seq > 0 && entry.seq < c.seq &&
+			entry.uuid != "" && !entry.cancelled && !entry.confirmed.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLaterStepAnchor(rest []*pendingPromptConfirm) bool {
+	for _, c := range rest {
+		if c != nil && !c.confirmed.Load() && c.requireStepAnchor {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) resetTurnWireOutcomeLocked() {
+	s.lastWireConfirm = nil
+	s.lastWireStopReason = ""
+	s.lastWireError = false
+	s.lastWireErrorMsg = ""
+}
+
+func (s *Session) parkArmedConfirmsLocked() {
+	for _, c := range s.armedConfirms {
+		s.stagedSteerConfirms = appendUniqueConfirmLocked(s.stagedSteerConfirms, c)
+	}
+	s.armedConfirms = nil
+}
+
+func (s *Session) restoreConfirmsAfterInterruptAbortLocked() {
+	s.cancelling = false
+	if s.spontaneousTurnOpen || s.closing.Load() || !s.turnOpen {
+		return
+	}
+	if len(s.stagedSteerConfirms) > 0 {
+		var kept []*pendingPromptConfirm
+		for _, c := range s.stagedSteerConfirms {
+			if c == nil || c.confirmed.Load() {
+				continue
+			}
+			if c.requireStepAnchor && !c.cancelled {
+				s.armedConfirms = appendUniqueConfirmLocked(s.armedConfirms, c)
+			} else {
+				kept = appendUniqueConfirmLocked(kept, c)
+			}
+		}
+		s.stagedSteerConfirms = kept
+	}
+	s.promoteStagedSteersLocked()
+	if s.lastWireStopReason != "cancelled" {
+		s.rearmNextConfirmLocked(true)
+	}
 }
 
 func removeConfirmSliceLocked(dst []*pendingPromptConfirm, c *pendingPromptConfirm) []*pendingPromptConfirm {
@@ -902,20 +1049,34 @@ func (s *Session) promoteStagedSteersLocked() {
 	if s.hasForegroundStartedToolsLocked() || s.activeBlockKind != "" {
 		return
 	}
+	var kept []*pendingPromptConfirm
 	for _, c := range s.stagedSteerConfirms {
+		if c == nil || c.confirmed.Load() {
+			continue
+		}
+		if c.cancelled {
+			kept = appendUniqueConfirmLocked(kept, c)
+			continue
+		}
 		s.armedConfirms = appendUniqueConfirmLocked(s.armedConfirms, c)
 	}
-	s.stagedSteerConfirms = nil
+	s.stagedSteerConfirms = kept
 }
 
 func (s *Session) rearmNextConfirmLocked(armNext bool) {
-	if !armNext || s.cancelling || s.spontaneousTurnOpen {
+	if s.spontaneousTurnOpen {
 		s.armedConfirms = nil
-		if s.cancelling || s.spontaneousTurnOpen {
-			s.stagedSteerConfirms = nil
-		}
+		s.stagedSteerConfirms = nil
 		return
 	}
+	if !armNext || s.cancelling {
+		// Stop later in-flight prompts from arming during Interrupt or a
+		// non-Interrupt cancel, while parking any already-armed unconfirmed
+		// sibling so finishPrompt (or a timed-out Interrupt rollback) keeps it.
+		s.parkArmedConfirmsLocked()
+		return
+	}
+	s.promoteStagedSteersLocked()
 	if len(s.inFlightConfirms) > 0 {
 		head := s.inFlightConfirms[0]
 		if head != nil && !head.confirmed.Load() {
@@ -949,36 +1110,54 @@ func (s *Session) makeWirePromptSettler(confirm *pendingPromptConfirm) func(rawL
 				s.closeActiveContentBlock()
 			}
 			// Do not arm the next steered prompt on session/cancel (which cancels
-			// all in-flight prompts); DO rearm when the head prompt ends normally
-			// or fails with a per-prompt RPC error while a later prompt remains.
-			// Never keep or stage a prompt whose own response carried an RPC error.
+			// all in-flight prompts); DO rearm when the head prompt ends normally,
+			// fails with a per-prompt RPC error, or fails pre-wire while a later
+			// prompt remains. Never keep or stage a prompt whose own response
+			// carried an RPC error, cancellation, or transport abort.
 			hasError := responseHasError(rawLine)
-			armNext := len(rawLine) > 0 && !responseWasCancelled(rawLine)
+			wireStopReason := responseStopReason(rawLine)
+			wasCancelled := wireStopReason == "cancelled"
+			cleanResponse := len(rawLine) > 0 && !hasError && !wasCancelled
+			armNext := !wasCancelled && !s.closing.Load()
 			s.mu.Lock()
 			wasHead := len(s.inFlightConfirms) > 0 && s.inFlightConfirms[0] == confirm
 			wasStaged := containsConfirmLocked(s.stagedSteerConfirms, confirm)
 			s.removeInFlightConfirmLocked(confirm)
-			s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
-			keepStaged := armNext && !hasError && wasHead && wasStaged && confirm != nil && !confirm.confirmed.Load()
-			if !keepStaged {
-				s.stagedSteerConfirms = removeConfirmSliceLocked(s.stagedSteerConfirms, confirm)
-			}
 			if s.wireInFlightPrompts > 0 {
 				s.wireInFlightPrompts--
 			}
-			if wasHead {
-				s.rearmNextConfirmLocked(armNext)
-			} else if armNext && !hasError && confirm != nil && confirm.uuid != "" && !confirm.confirmed.Load() && s.wireInFlightPrompts > 0 {
-				// Keep an early-returning steered prompt staged above the
-				// composer until the running foreground tool/block finishes
-				// and the model begins its next step reacting to it. When
-				// requireStepAnchor is set, arm directly so confirmArmedPrompt
-				// checks the provider's native USER_INPUT step boundary.
-				if !confirm.requireStepAnchor && (s.hasForegroundStartedToolsLocked() || s.activeBlockKind != "") {
+			if len(rawLine) > 0 {
+				if confirm != nil {
+					confirm.sawWireResp = true
+				}
+				s.lastWireConfirm = confirm
+				s.lastWireStopReason = wireStopReason
+				s.lastWireError = hasError
+				if !hasError {
+					s.lastWireErrorMsg = ""
+				}
+			}
+			keepUnconfirmed := cleanResponse && !s.spontaneousTurnOpen &&
+				confirm != nil && confirm.uuid != "" && !confirm.confirmed.Load()
+			if keepUnconfirmed {
+				// Retain any cleanly settled unconfirmed prompt (head or
+				// early-returning steer) in dispatch order until confirmArmedPrompt
+				// emits it or the final finishPrompt drains it at remaining == 0.
+				// While cancelling, park in stagedSteerConfirms so streaming does
+				// not confirm mid-interrupt yet a failed/timed-out Interrupt keeps it.
+				if s.cancelling || (!confirm.requireStepAnchor && (wasStaged || s.hasForegroundStartedToolsLocked() || s.activeBlockKind != "")) {
+					s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
 					s.stagedSteerConfirms = appendUniqueConfirmLocked(s.stagedSteerConfirms, confirm)
 				} else {
+					s.stagedSteerConfirms = removeConfirmSliceLocked(s.stagedSteerConfirms, confirm)
 					s.armedConfirms = appendUniqueConfirmLocked(s.armedConfirms, confirm)
 				}
+			} else {
+				s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
+				s.stagedSteerConfirms = removeConfirmSliceLocked(s.stagedSteerConfirms, confirm)
+			}
+			if wasHead {
+				s.rearmNextConfirmLocked(armNext)
 			}
 			s.mu.Unlock()
 		})
@@ -1006,21 +1185,27 @@ func (s *Session) confirmArmedPrompt() {
 		s.mu.Unlock()
 		return
 	}
-	pending := append([]*pendingPromptConfirm(nil), s.armedConfirms...)
+	pending := make([]*pendingPromptConfirm, 0, len(s.armedConfirms))
+	for _, c := range s.armedConfirms {
+		if c != nil && !c.confirmed.Load() && s.hasEarlierUnconfirmedLocked(c) {
+			break
+		}
+		pending = append(pending, c)
+	}
 	sessionID := s.sessionID
 	s.mu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
 
 	var ready []readyPromptConfirm
-	for _, c := range pending {
+	for i, c := range pending {
 		if c == nil || c.confirmed.Load() {
 			ready = append(ready, readyPromptConfirm{confirm: c})
 			continue
 		}
 		if c.requireStepAnchor {
-			anchor := ""
-			if sessionID != "" {
-				anchor = strings.TrimSpace(s.flavor.ResolvePromptStepAnchor(s.sessionCtx, sessionID, c.content, c.beforeToken))
-			}
+			anchor := s.resolveStepAnchorCached(c, sessionID)
 			if anchor == "" {
 				// The provider has not persisted this steered prompt's
 				// native USER_INPUT step yet, so the incoming stream frame
@@ -1031,7 +1216,14 @@ func (s *Session) confirmArmedPrompt() {
 			ready = append(ready, readyPromptConfirm{confirm: c, anchor: anchor})
 			continue
 		}
-		ready = append(ready, readyPromptConfirm{confirm: c})
+		anchor := ""
+		if sessionID != "" && hasLaterStepAnchor(pending[i+1:]) {
+			// Resolve unanchored predecessor before scanning any later
+			// requireStepAnchor entry so monotonic flavor cursors (such as
+			// agy's lastResolvedUserStepIdx) advance strictly in dispatch order.
+			anchor = s.resolveStepAnchorCached(c, sessionID)
+		}
+		ready = append(ready, readyPromptConfirm{confirm: c, anchor: anchor})
 	}
 	if len(ready) == 0 {
 		return
@@ -1187,6 +1379,8 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.compactionPendingCompact = true
 		s.preCompactUsedTokens = s.lastUsedTokens
 	}
+	s.confirmSeq++
+	confirm.seq = s.confirmSeq
 	s.inFlightConfirms = append(s.inFlightConfirms, confirm)
 	if !s.turnBeforeSet {
 		s.turnBeforeToken = beforeToken
@@ -1197,6 +1391,7 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.activeTurnID = s.nextTurnID("turn")
 		s.turnOpen = true
 		s.spontaneousTurnOpen = false
+		s.resetTurnWireOutcomeLocked()
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
 		s.promptModelUsage = nil
@@ -1222,10 +1417,7 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	// first parent-scope response update.
 	if priorWireInFlight == 0 && !s.spontaneousTurnOpen && confirm.uuid != "" {
 		s.armedConfirms = appendUniqueConfirmLocked(s.armedConfirms, confirm)
-	} else if priorWireInFlight > 0 {
-		// Leave any already-armed predecessor confirm intact; do not overwrite
-		// with a newly steered prompt until its predecessor resolves.
-	} else {
+	} else if s.spontaneousTurnOpen {
 		s.armedConfirms = nil
 		s.stagedSteerConfirms = nil
 	}
@@ -1397,20 +1589,66 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	}
 	wasCompact := confirm != nil && confirm.isCompact
 	preCompactTokens := s.preCompactUsedTokens
+	ownsLastWire := s.lastWireConfirm == nil || s.lastWireConfirm == confirm || (confirm != nil && !confirm.sawWireResp)
+	isLastWire := s.lastWireConfirm == nil || s.lastWireConfirm == confirm
+	lastWireStopReason := ""
+	if !isLastWire {
+		lastWireStopReason = s.lastWireStopReason
+	}
+	lastWireCancelled := lastWireStopReason == "cancelled"
+	lastWireError := !isLastWire && s.lastWireError
+	lastWireErrMsg := ""
+	if lastWireError {
+		lastWireErrMsg = s.lastWireErrorMsg
+	}
 	var fallbackConfirms []*pendingPromptConfirm
+	var verifyOrCancelConfirms []*pendingPromptConfirm
 	var cancelledConfirms []*pendingPromptConfirm
 	if remaining == 0 {
-		if !closing && waitErr == nil && res.StopReason != "cancelled" {
-			fallbackConfirms = append(fallbackConfirms, s.armedConfirms...)
-			fallbackConfirms = append(fallbackConfirms, s.stagedSteerConfirms...)
-			if confirm != nil {
+		nonCleanTurn := waitErr != nil || res.StopReason == "cancelled" || lastWireCancelled || lastWireError
+		if !closing {
+			switch {
+			case !nonCleanTurn:
+				for _, c := range s.armedConfirms {
+					if c != nil && c.cancelled {
+						verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+					} else {
+						fallbackConfirms = appendUniqueConfirmLocked(fallbackConfirms, c)
+					}
+				}
+				for _, c := range s.stagedSteerConfirms {
+					if c != nil && c.cancelled {
+						verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+					} else {
+						fallbackConfirms = appendUniqueConfirmLocked(fallbackConfirms, c)
+					}
+				}
 				fallbackConfirms = appendUniqueConfirmLocked(fallbackConfirms, confirm)
-			}
-		} else if !closing && waitErr == nil && res.StopReason == "cancelled" && !wasInterruptCancel {
-			cancelledConfirms = append(cancelledConfirms, s.armedConfirms...)
-			cancelledConfirms = append(cancelledConfirms, s.stagedSteerConfirms...)
-			if confirm != nil {
-				cancelledConfirms = appendUniqueConfirmLocked(cancelledConfirms, confirm)
+			case waitErr == nil && !wasInterruptCancel:
+				// Either this waiter carries stopReason=="cancelled" or the
+				// final wire response belonged to an earlier waiter that
+				// returned cancelled or an RPC error; verify every retained
+				// prompt against native history instead of confirming blindly.
+				for _, c := range s.armedConfirms {
+					verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+				}
+				for _, c := range s.stagedSteerConfirms {
+					verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+				}
+				verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, confirm)
+			case waitErr != nil && !wasInterruptCancel:
+				// confirm itself is retired via failed_provider_item_id on EventError;
+				// resolve any earlier unconfirmed sibling so triage.SendsPending cannot stick.
+				for _, c := range s.armedConfirms {
+					if c != confirm {
+						verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+					}
+				}
+				for _, c := range s.stagedSteerConfirms {
+					if c != confirm {
+						verifyOrCancelConfirms = appendUniqueConfirmLocked(verifyOrCancelConfirms, c)
+					}
+				}
 			}
 		}
 		s.armedConfirms = nil
@@ -1418,12 +1656,33 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	} else if waitErr != nil {
 		s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
 		s.stagedSteerConfirms = removeConfirmSliceLocked(s.stagedSteerConfirms, confirm)
+		if s.wireInFlightPrompts == 0 && ownsLastWire {
+			s.lastWireConfirm = confirm
+			s.lastWireStopReason = ""
+			s.lastWireError = true
+			s.lastWireErrorMsg = waitErr.Error()
+		}
 	} else if !closing && waitErr == nil && res.StopReason == "cancelled" && !wasInterruptCancel {
 		s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
 		s.stagedSteerConfirms = removeConfirmSliceLocked(s.stagedSteerConfirms, confirm)
-		if confirm != nil && !confirm.confirmed.Load() {
-			cancelledConfirms = append(cancelledConfirms, confirm)
+		if s.wireInFlightPrompts == 0 && ownsLastWire {
+			// No wire prompt remains and this was the final wire response; hand
+			// it to the last finishing waiter so it is verified in dispatch
+			// order and emitted before EventTurnComplete regardless of scheduling.
+			s.lastWireConfirm = confirm
+			s.lastWireStopReason = "cancelled"
+			s.lastWireError = false
+			s.lastWireErrorMsg = ""
+			if confirm != nil && confirm.uuid != "" && !confirm.confirmed.Load() {
+				confirm.cancelled = true
+				s.stagedSteerConfirms = appendUniqueConfirmLocked(s.stagedSteerConfirms, confirm)
+			}
+		} else {
+			cancelledConfirms = appendUniqueConfirmLocked(cancelledConfirms, confirm)
 		}
+	} else if s.wireInFlightPrompts == 0 && ownsLastWire && res.StopReason != "" {
+		s.lastWireConfirm = confirm
+		s.lastWireStopReason = res.StopReason
 	}
 	// When the server ends a prompt solely to pause for a pending ask_question
 	// tool (e.g. agy emitting tool_call(status="pending") + end_turn before the
@@ -1431,6 +1690,9 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	// pendingUserInputs alive and does not force-close AskUserQuestion as errored.
 	holdForToolQuestion := remaining == 0 &&
 		waitErr == nil &&
+		!lastWireCancelled &&
+		!lastWireError &&
+		(lastWireStopReason == "" || lastWireStopReason == "end_turn") &&
 		(res.StopReason == "" || res.StopReason == "end_turn") &&
 		len(s.pendingToolQuestions) > 0
 	var totalUsage *provider.TokenUsage
@@ -1462,6 +1724,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		s.turnOpen = false
 		s.spontaneousTurnOpen = false
 		s.spontaneousWakeUsageSeen = false
+		s.resetTurnWireOutcomeLocked()
 		// Scrub orphaned foreground tool entries whose terminal tool_call_update
 		// never arrived (cancel/error/crash) so they neither retain large raw
 		// inputs nor permanently poison hasForegroundStartedToolsLocked.
@@ -1517,23 +1780,19 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		s.chunkEmitMu.Unlock()
 	}
 
-	// When a prompt is cancelled outside Interrupt() (e.g. RespondToApproval
-	// with decision="cancel") before any parent update confirmed it, retire its
-	// unrun pending send cleanly so steered messages return to the composer.
-	for _, c := range cancelledConfirms {
-		if c != nil && c.uuid != "" && !c.confirmed.Load() {
-			lcMeta, _ := json.Marshal(provider.CommandLifecycleMeta{
-				CommandUUID: c.uuid,
-				State:       provider.CommandCancelled,
-			})
-			s.emitEvent(provider.ProviderEvent{
-				Kind:      provider.EventCommandLifecycle,
-				ThreadID:  s.threadID,
-				TurnID:    turnID,
-				Meta:      lcMeta,
-				Timestamp: time.Now(),
-			})
+	// Resolve unconfirmed prompts after a non-Interrupt cancel or final-prompt
+	// RPC error: confirm those already persisted in native history and cancel
+	// those absent or unverifiable so steered messages never strand pending.
+	if len(verifyOrCancelConfirms) > 0 {
+		s.chunkEmitMu.Lock()
+		for _, c := range verifyOrCancelConfirms {
+			s.resolveCancelledOrSiblingConfirm(c, sessionID, turnID)
 		}
+		s.chunkEmitMu.Unlock()
+	}
+
+	for _, c := range cancelledConfirms {
+		s.emitCommandCancelled(c, turnID)
 	}
 
 	if waitErr != nil {
@@ -1602,62 +1861,74 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	}
 
 	stopReason := res.StopReason
+	var carriedErrMsg string
+	if !isLastWire {
+		if lastWireError {
+			stopReason = "error"
+			carriedErrMsg = lastWireErrMsg
+		} else if lastWireStopReason != "" {
+			stopReason = lastWireStopReason
+		}
+	}
 	if stopReason == "" {
 		stopReason = "end_turn"
 	}
 
 	// Check flavor out-of-band outcome override (e.g. agy silent step_type=17 errors).
-	if override := s.flavor.AfterPrompt(s.sessionCtx, sessionID, stopReason, effectiveBeforeToken); override != nil && override.ErrorMessage != "" {
-		failure := override.Failure
-		if failure == nil {
-			failure = &provider.FailureMeta{
-				Class:    provider.FailureTransient,
-				Boundary: provider.FailureBoundaryTurn,
+	if stopReason != "error" {
+		if override := s.flavor.AfterPrompt(s.sessionCtx, sessionID, stopReason, effectiveBeforeToken); override != nil && override.ErrorMessage != "" {
+			failure := override.Failure
+			if failure == nil {
+				failure = &provider.FailureMeta{
+					Class:    provider.FailureTransient,
+					Boundary: provider.FailureBoundaryTurn,
+				}
 			}
+			errMetaFields := map[string]any{
+				"expect_turn_complete": true,
+			}
+			if enum := acpAPIErrorEnum(failure.Code); enum != "" {
+				errMetaFields["api_error_enum"] = enum
+				errMetaFields["error"] = enum
+			} else if failure.Code != "" {
+				errMetaFields["error"] = failure.Code
+			}
+			errMeta, _ := json.Marshal(errMetaFields)
+			s.emitEvent(provider.ProviderEvent{
+				Kind:      provider.EventError,
+				ThreadID:  s.threadID,
+				TurnID:    turnID,
+				Content:   override.ErrorMessage,
+				Meta:      errMeta,
+				Failure:   failure,
+				Timestamp: time.Now(),
+			})
+			s.emitEvent(provider.ProviderEvent{
+				Kind:      provider.EventTurnComplete,
+				ThreadID:  s.threadID,
+				TurnID:    turnID,
+				Timestamp: time.Now(),
+				TurnComplete: &provider.WireTurnCompleteMeta{
+					UsageScope:   s.usageScope(),
+					StopReason:   "error",
+					Usage:        totalUsage,
+					ModelUsage:   totalModelUsage,
+					OwnUsage:     totalUsage,
+					ErrorMessage: override.ErrorMessage,
+				},
+			})
+			return
 		}
-		errMetaFields := map[string]any{
-			"expect_turn_complete": true,
-		}
-		if enum := acpAPIErrorEnum(failure.Code); enum != "" {
-			errMetaFields["api_error_enum"] = enum
-			errMetaFields["error"] = enum
-		} else if failure.Code != "" {
-			errMetaFields["error"] = failure.Code
-		}
-		errMeta, _ := json.Marshal(errMetaFields)
-		s.emitEvent(provider.ProviderEvent{
-			Kind:      provider.EventError,
-			ThreadID:  s.threadID,
-			TurnID:    turnID,
-			Content:   override.ErrorMessage,
-			Meta:      errMeta,
-			Failure:   failure,
-			Timestamp: time.Now(),
-		})
-		s.emitEvent(provider.ProviderEvent{
-			Kind:      provider.EventTurnComplete,
-			ThreadID:  s.threadID,
-			TurnID:    turnID,
-			Timestamp: time.Now(),
-			TurnComplete: &provider.WireTurnCompleteMeta{
-				UsageScope:   s.usageScope(),
-				StopReason:   "error",
-				Usage:        totalUsage,
-				ModelUsage:   totalModelUsage,
-				OwnUsage:     totalUsage,
-				ErrorMessage: override.ErrorMessage,
-			},
-		})
-		return
 	}
 
 	meta := &provider.WireTurnCompleteMeta{
-		UsageScope: s.usageScope(),
-		StopReason: stopReason,
-		Usage:      totalUsage,
-		ModelUsage: totalModelUsage,
-		OwnUsage:   totalUsage,
-		Aborted:    stopReason == "cancelled",
+		UsageScope:   s.usageScope(),
+		StopReason:   stopReason,
+		Usage:        totalUsage,
+		ModelUsage:   totalModelUsage,
+		OwnUsage:     totalUsage,
+		ErrorMessage: carriedErrMsg,
+		Aborted:      stopReason == "cancelled",
 	}
 	if stopReason == "refusal" {
 		meta.ErrorMessage = "provider refused the turn"
@@ -1781,8 +2052,12 @@ func (s *Session) Interrupt(ctx context.Context) error {
 	hasInFlight := s.inFlightPrompts > 0 || s.activeFinishers > 0
 	turnID := s.activeTurnID
 	model := s.model
-	s.armedConfirms = nil
-	s.stagedSteerConfirms = nil
+	if hasInFlight {
+		s.parkArmedConfirmsLocked()
+	} else {
+		s.armedConfirms = nil
+		s.stagedSteerConfirms = nil
+	}
 	var waitCh chan struct{}
 	if hasInFlight {
 		s.cancelling = true
@@ -1805,6 +2080,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		s.turnOpen = false
 		s.spontaneousTurnOpen = false
 		s.spontaneousWakeUsageSeen = false
+		s.resetTurnWireOutcomeLocked()
 		s.turnHasOutputSchema = false
 		s.turnLastAssistantText.Reset()
 		s.turnBeforeToken = nil
@@ -1857,7 +2133,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 	s.questionActionMu.Unlock()
 	if writeErr != nil {
 		s.mu.Lock()
-		s.cancelling = false
+		s.restoreConfirmsAfterInterruptAbortLocked()
 		s.mu.Unlock()
 		return writeErr
 	}
@@ -1872,13 +2148,17 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		case <-s.sessionCtx.Done():
 		case <-ctx.Done():
 			s.mu.Lock()
-			s.cancelling = false
+			s.restoreConfirmsAfterInterruptAbortLocked()
 			s.mu.Unlock()
 			return ctx.Err()
 		case <-timer.C:
 			s.mu.Lock()
-			s.cancelling = false
 			stillActive := s.inFlightPrompts > 0 || s.activeFinishers > 0
+			if stillActive {
+				s.restoreConfirmsAfterInterruptAbortLocked()
+			} else {
+				s.cancelling = false
+			}
 			s.mu.Unlock()
 			if stillActive {
 				return errors.New("acp: interrupt timed out waiting for in-flight prompt to settle")
@@ -2056,8 +2336,6 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		s.activeFinishers++
 		s.wireInFlightPrompts++
 		s.inFlightConfirms = append(s.inFlightConfirms, placeholder)
-		s.armedConfirms = nil
-		s.stagedSteerConfirms = nil
 		s.compactionCheckPending = true
 		if !s.turnBeforeSet {
 			s.turnBeforeToken = followUpBefore
@@ -2068,6 +2346,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 			s.activeTurnID = s.nextTurnID("turn")
 			s.turnOpen = true
 			s.spontaneousTurnOpen = false
+			s.resetTurnWireOutcomeLocked()
 			s.promptUsage = provider.TokenUsage{}
 			s.promptUsageSeen = false
 			openedTurnID = s.activeTurnID
@@ -2635,6 +2914,7 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 		s.activeTurnID = s.nextTurnID("wake")
 		s.turnOpen = true
 		s.spontaneousTurnOpen = true
+		s.resetTurnWireOutcomeLocked()
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
 		s.promptModelUsage = nil
@@ -4223,6 +4503,7 @@ func (s *Session) tryCloseSpontaneousWake(sessionID string) {
 		s.spontaneousTurnOpen = false
 		s.spontaneousWakeUsageSeen = false
 		s.turnOpen = false
+		s.resetTurnWireOutcomeLocked()
 		s.promptUsage = provider.TokenUsage{}
 		s.promptUsageSeen = false
 		s.promptModelUsage = nil
