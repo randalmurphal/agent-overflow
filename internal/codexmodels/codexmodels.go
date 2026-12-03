@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/coalescer"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 	codexprovider "agent-overflow/internal/provider/codex"
@@ -35,12 +36,12 @@ type Lister func(ctx context.Context, binary string, reaper procutil.Reaper) ([]
 // Cache TTLs Codex model lookups per binary path and single-flights
 // concurrent calls. Construct with New; the zero value is unusable.
 type Cache struct {
-	mu       sync.Mutex
-	ttl      time.Duration
-	list     Lister
-	now      func() time.Time
-	entries  map[string]entry
-	inflight map[string]*load
+	mu      sync.Mutex
+	ttl     time.Duration
+	list    Lister
+	now     func() time.Time
+	entries map[string]entry
+	flights coalescer.Group[string, []provider.ModelInfo]
 }
 
 type entry struct {
@@ -48,12 +49,6 @@ type entry struct {
 	known     []provider.ModelInfo
 	err       error
 	expiresAt time.Time
-}
-
-type load struct {
-	done   chan struct{}
-	models []provider.ModelInfo
-	err    error
 }
 
 // New returns a Cache with the standard codex.ListModels wiring and the
@@ -76,11 +71,10 @@ func NewWith(ttl time.Duration, list Lister, now func() time.Time) *Cache {
 		now = time.Now
 	}
 	return &Cache{
-		ttl:      ttl,
-		list:     list,
-		now:      now,
-		entries:  make(map[string]entry),
-		inflight: make(map[string]*load),
+		ttl:     ttl,
+		list:    list,
+		now:     now,
+		entries: make(map[string]entry),
 	}
 }
 
@@ -96,59 +90,37 @@ func NewWith(ttl time.Duration, list Lister, now func() time.Time) *Cache {
 // ends a lookup's process if the backend dies first.
 func (c *Cache) Get(ctx context.Context, binary string, reaper procutil.Reaper) ([]provider.ModelInfo, error) {
 	binary = strings.TrimSpace(binary)
-	c.mu.Lock()
-	if e, ok := c.entries[binary]; ok && c.now().Before(e.expiresAt) {
-		models := provider.CloneModels(e.models)
+	if models, err, ok := c.Peek(binary); ok {
+		return models, err
+	}
+	models, err := c.flights.Do(ctx, binary, func(flightCtx context.Context, f *coalescer.Flight) ([]provider.ModelInfo, error) {
+		if cached, cachedErr, ok := c.Peek(binary); ok {
+			return cached, cachedErr
+		}
+		fetched, fetchErr := c.list(flightCtx, binary, reaper)
+		cloned := provider.CloneModels(fetched)
+
+		c.mu.Lock()
+		if !f.Detached() {
+			known := c.entries[binary].known
+			if fetchErr == nil {
+				known = rememberModels(known, fetched)
+			}
+			entryTTL := c.ttl
+			if fetchErr != nil {
+				entryTTL = DefaultErrorTTL
+			}
+			c.entries[binary] = entry{
+				models:    provider.CloneModels(fetched),
+				known:     known,
+				err:       fetchErr,
+				expiresAt: c.now().Add(entryTTL),
+			}
+		}
 		c.mu.Unlock()
-		return models, e.err
-	}
-	l, joined := c.inflight[binary]
-	if !joined {
-		l = &load{done: make(chan struct{})}
-		c.inflight[binary] = l
-		go c.run(context.WithoutCancel(ctx), binary, reaper, l)
-	}
-	c.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-l.done:
-		return provider.CloneModels(l.models), l.err
-	}
-}
-
-// run is one shared lookup. It belongs to no caller: it keeps the first
-// caller's values but not its cancellation, ends at the lister's own
-// bound, and each caller waits on its own context.
-func (c *Cache) run(ctx context.Context, binary string, reaper procutil.Reaper, l *load) {
-	models, err := c.list(ctx, binary, reaper)
-	cloned := provider.CloneModels(models)
-
-	c.mu.Lock()
-	l.models = cloned
-	l.err = err
-	// Reset detaches in-flight loads. A detached load still completes for
-	// the callers already waiting on it, but it must not overwrite a newer
-	// lookup that started after the reset.
-	if c.inflight[binary] == l {
-		delete(c.inflight, binary)
-		known := c.entries[binary].known
-		if err == nil {
-			known = rememberModels(known, models)
-		}
-		entryTTL := c.ttl
-		if err != nil {
-			entryTTL = DefaultErrorTTL
-		}
-		c.entries[binary] = entry{
-			models:    provider.CloneModels(models),
-			known:     known,
-			err:       err,
-			expiresAt: c.now().Add(entryTTL),
-		}
-	}
-	close(l.done)
-	c.mu.Unlock()
+		return cloned, fetchErr
+	})
+	return provider.CloneModels(models), err
 }
 
 // KnownModel returns previously observed capabilities without waiting for a refresh.
@@ -232,8 +204,8 @@ func (c *Cache) Peek(binary string) ([]provider.ModelInfo, error, bool) {
 // capture later callers. The next Get always starts a fresh lookup.
 func (c *Cache) Reset() {
 	c.mu.Lock()
+	c.flights.Reset()
 	c.entries = make(map[string]entry)
-	c.inflight = make(map[string]*load)
 	c.mu.Unlock()
 }
 

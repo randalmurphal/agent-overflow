@@ -136,7 +136,7 @@ func TestCacheCachesPlainResults(t *testing.T) {
 		t.Fatal("second lookup diverged")
 	}
 	c.mu.Lock()
-	entries := len(c.entries)
+	entries := c.lru.Len()
 	c.mu.Unlock()
 	if entries != 1 {
 		t.Fatalf("entries = %d, want 1 (plain results must cache)", entries)
@@ -144,8 +144,8 @@ func TestCacheCachesPlainResults(t *testing.T) {
 }
 
 func TestCacheEvictsByBytes(t *testing.T) {
-	c := NewCache()
-	c.maxBytes = 8 << 10
+	const budget = 8 << 10
+	c := newCacheWithBudget(budget)
 	for i := 0; i < 200; i++ {
 		var b strings.Builder
 		for j := 0; j < 40; j++ {
@@ -154,13 +154,10 @@ func TestCacheEvictsByBytes(t *testing.T) {
 		c.Code(LangPython, b.String())
 	}
 	c.mu.Lock()
-	bytes, entries, listLen := c.bytes, len(c.entries), c.lru.Len()
+	bytes, entries := c.lru.Bytes(), c.lru.Len()
 	c.mu.Unlock()
-	if bytes > c.maxBytes {
-		t.Errorf("cache bytes %d exceed budget %d", bytes, c.maxBytes)
-	}
-	if entries != listLen {
-		t.Errorf("entries map (%d) and lru list (%d) diverged", entries, listLen)
+	if bytes > budget {
+		t.Errorf("cache bytes %d exceed budget %d", bytes, budget)
 	}
 	if entries == 0 {
 		t.Error("cache fully evicted itself")
@@ -192,23 +189,23 @@ func TestCacheRetainsWhatItCounts(t *testing.T) {
 	NewCache().Code(LangGo, "package x\n")
 	for name, source := range corpora {
 		t.Run(name, func(t *testing.T) {
-			c := NewCache()
-			c.maxBytes = 1 << 20
+			const budget = 1 << 20
+			c := newCacheWithBudget(budget)
 			var before, after runtime.MemStats
 			// Two collections: the first moves sync.Pool contents (fmt's
 			// printers) to the victim cache, the second frees them.
 			runtime.GC()
 			runtime.GC()
 			runtime.ReadMemStats(&before)
-			for i := 0; c.bytes < c.maxBytes*3/4 || i < 64; i++ {
+			for i := 0; c.lru.Bytes() < budget*3/4 || i < 64; i++ {
 				c.Code(source(i))
 			}
 			runtime.GC()
 			runtime.GC()
 			runtime.ReadMemStats(&after)
 			retained := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-			if limit := int64(c.bytes) * 6 / 5; retained > limit {
-				t.Errorf("cache of %d counted bytes (budget %d) retains %d heap bytes, over %d", c.bytes, c.maxBytes, retained, limit)
+			if limit := c.lru.Bytes() * 6 / 5; retained > limit {
+				t.Errorf("cache of %d counted bytes (budget %d) retains %d heap bytes, over %d", c.lru.Bytes(), budget, retained, limit)
 			}
 			runtime.KeepAlive(c)
 		})
@@ -240,7 +237,7 @@ func TestCachePatchVariantsKeyApart(t *testing.T) {
 		t.Fatalf("line counts diverged: %d vs %d", len(plain.Lines), len(primed.Lines))
 	}
 	c.mu.Lock()
-	entries := len(c.entries)
+	entries := c.lru.Len()
 	c.mu.Unlock()
 	if entries != 2 {
 		t.Fatalf("entries = %d, want 2 (patch and primed patch must key apart)", entries)

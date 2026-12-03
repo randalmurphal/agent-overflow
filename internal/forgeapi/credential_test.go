@@ -99,7 +99,7 @@ func TestTokenLifetime(t *testing.T) {
 		oldFP := fingerprint([]byte(testSecret))
 		s.etags.mu.Lock()
 		defer s.etags.mu.Unlock()
-		for key := range s.etags.byKey {
+		for key := range s.etags.lru.All() {
 			if key.fingerprint == oldFP {
 				t.Fatal("the old token's ETag entries outlived the token change")
 			}

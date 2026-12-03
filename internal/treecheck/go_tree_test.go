@@ -23,7 +23,16 @@ type goFileCheck struct {
 // the whole tree joins this list rather than walking it again.
 func TestEveryGoFile(t *testing.T) {
 	t.Parallel()
-	checks := []goFileCheck{providerQueueCheck(), wirePayloadCheck(), emitSiteCheck(), rawEventEmissionCheck(), windowBoundaryCheck(), jiraDevDataCheck()}
+	checks := []goFileCheck{
+		providerQueueCheck(),
+		wirePayloadCheck(),
+		emitSiteCheck(),
+		rawEventEmissionCheck(),
+		windowBoundaryCheck(),
+		jiraDevDataCheck(),
+		libraryExitCheck(),
+		containerListCheck(),
+	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
 		file, err := reporoot.ParseGoFile(t, fset, path, parser.SkipObjectResolution)

@@ -171,3 +171,77 @@ func TestCacheKeysAreIndependent(t *testing.T) {
 		t.Fatalf("calls = %v, want one per distinct key", calls)
 	}
 }
+
+func TestCallerLeavingEndsOnlyItsWaitAndCanceledFetchIsNotCached(t *testing.T) {
+	now := time.Unix(0, 0)
+	cache := NewWith(time.Hour, time.Minute, func() time.Time { return now })
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	fetch := func(ctx context.Context) (codex.AccountUsage, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		close(started)
+		<-release
+		if ctx.Err() != nil {
+			return codex.AccountUsage{}, ctx.Err()
+		}
+		return sampleUsage(), nil
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1 := make(chan error, 1)
+	go func() {
+		_, err := cache.Get(ctx1, "k", fetch)
+		err1 <- err
+	}()
+	<-started
+
+	res2 := make(chan codex.AccountUsage, 1)
+	err2 := make(chan error, 1)
+	go func() {
+		u, err := cache.Get(context.Background(), "k", fetch)
+		res2 <- u
+		err2 <- err
+	}()
+
+	cancel1()
+	if err := <-err1; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled caller err = %v, want context.Canceled", err)
+	}
+	close(release)
+	if err := <-err2; err != nil {
+		t.Fatalf("peer caller err = %v, want nil", err)
+	}
+	if u := <-res2; u.LifetimeTokens == nil || *u.LifetimeTokens != 42 {
+		t.Fatalf("peer caller result = %+v, want sample usage", u)
+	}
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("fetch calls = %d, want 1", gotCalls)
+	}
+
+	// A fetch that itself returns context.Canceled (e.g. app shutdown) must not be cached.
+	canceledCalls := 0
+	canceledFetch := func(context.Context) (codex.AccountUsage, error) {
+		canceledCalls++
+		if canceledCalls == 1 {
+			return codex.AccountUsage{}, context.Canceled
+		}
+		return sampleUsage(), nil
+	}
+	if _, err := cache.Get(context.Background(), "k2", canceledFetch); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first Get(k2) err = %v, want context.Canceled", err)
+	}
+	if u, err := cache.Get(context.Background(), "k2", canceledFetch); err != nil || u.LifetimeTokens == nil || *u.LifetimeTokens != 42 {
+		t.Fatalf("second Get(k2) = (%+v, %v), want fresh success (canceled error must not cache)", u, err)
+	}
+	if canceledCalls != 2 {
+		t.Fatalf("canceledFetch calls = %d, want 2", canceledCalls)
+	}
+}

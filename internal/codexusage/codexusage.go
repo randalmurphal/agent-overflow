@@ -8,10 +8,12 @@ package codexusage
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"agent-overflow/internal/coalescer"
 	"agent-overflow/internal/provider/codex"
 )
 
@@ -46,19 +48,13 @@ type Cache struct {
 	errorTTL time.Duration
 	now      func() time.Time
 	entries  map[string]entry
-	inflight map[string]*load
+	flights  coalescer.Group[string, codex.AccountUsage]
 }
 
 type entry struct {
 	usage     codex.AccountUsage
 	err       error
 	expiresAt time.Time
-}
-
-type load struct {
-	done  chan struct{}
-	usage codex.AccountUsage
-	err   error
 }
 
 // New returns a Cache with the default TTLs and the real clock.
@@ -80,7 +76,6 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 		errorTTL: errorTTL,
 		now:      now,
 		entries:  make(map[string]entry),
-		inflight: make(map[string]*load),
 	}
 }
 
@@ -101,34 +96,29 @@ func (c *Cache) Get(ctx context.Context, key string, fetch Fetch) (codex.Account
 		c.mu.Unlock()
 		return usage, err
 	}
-	if existing, ok := c.inflight[key]; ok {
-		done := existing.done
-		c.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return codex.AccountUsage{}, ctx.Err()
-		case <-done:
-			return cloneUsage(existing.usage), existing.err
+	c.mu.Unlock()
+
+	usage, err := c.flights.Do(ctx, key, func(flightCtx context.Context, f *coalescer.Flight) (codex.AccountUsage, error) {
+		c.mu.Lock()
+		if e, ok := c.entries[key]; ok && c.now().Before(e.expiresAt) {
+			cached := cloneUsage(e.usage)
+			cachedErr := e.err
+			c.mu.Unlock()
+			return cached, cachedErr
 		}
-	}
-
-	l := &load{done: make(chan struct{})}
-	c.inflight[key] = l
-	c.mu.Unlock()
-
-	usage, err := fetch(ctx)
-
-	c.mu.Lock()
-	ttl := c.ttl
-	if err != nil {
-		ttl = c.errorTTL
-	}
-	c.entries[key] = entry{usage: cloneUsage(usage), err: err, expiresAt: c.now().Add(ttl)}
-	l.usage = usage
-	l.err = err
-	delete(c.inflight, key)
-	c.mu.Unlock()
-	close(l.done)
+		c.mu.Unlock()
+		fetched, fetchErr := fetch(flightCtx)
+		c.mu.Lock()
+		if !f.Detached() && !errors.Is(fetchErr, context.Canceled) {
+			ttl := c.ttl
+			if fetchErr != nil {
+				ttl = c.errorTTL
+			}
+			c.entries[key] = entry{usage: cloneUsage(fetched), err: fetchErr, expiresAt: c.now().Add(ttl)}
+		}
+		c.mu.Unlock()
+		return fetched, fetchErr
+	})
 	return cloneUsage(usage), err
 }
 
