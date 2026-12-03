@@ -360,46 +360,35 @@ func (st *threadState) seedStreamIndexes(turnIndex int) {
 	}
 }
 
-// threadIdentity is per-thread state that must SURVIVE cleanupThread.
-// Everything here is either a monotonic epoch/generation counter whose
-// reset would let a stale captured value match a fresh session, or a
-// per-thread lock whose replacement would silently split a serialization
-// domain. Entries are never deleted — that is the whole point of the
-// type, and it is why identities are stored in their own map rather than
-// as a field on threadState.
+// threadIdentity is per-thread state that survives cleanupThread: monotonic
+// epoch/generation counters whose reset would let a stale value match a fresh
+// session, and per-thread locks whose replacement would split a serialization
+// domain. Entries are never deleted, so identities live in their own map rather
+// than on threadState.
 //
-// Locking: the identities MAP is guarded by r.identitiesMu, a LEAF lock
-// that may be taken while holding anything else (it takes nothing). The
-// two mutexes below guard themselves. Every other field is guarded by
-// r.mu, exactly as its Router map was.
+// Locking: r.identitiesMu is a leaf lock (it acquires no other lock). The two
+// mutexes below guard themselves. Every other field is guarded by r.mu.
 type threadIdentity struct {
 	// Pending echoes survive cleanup until their handler finishes (under r.mu).
 	pendingEchoes int
 
-	// anchorLock serializes, PER THREAD, every mutation of that thread's
-	// pending-send state that pairs with a store write: the echo-time pop
-	// + attach/deferred-persist (handleUserText), the interrupt-time
-	// bump-and-mark / transition-and-persist (+ in-lock anchor record) in
-	// PromoteQuietFlushSends and EagerPersistDeferredFlushSends, the
-	// session-death drain (DrainUnconfirmedFlushItems), and the
-	// pending-send sweeps (cleanupThread, ClearPendingSendsByItemIDs,
-	// ClearPendingSendForFailure). r.mu alone cannot do this: the
-	// interrupt paths must release it before their store writes, and an
-	// echo popping in that window reads a pendingSend snapshot whose
-	// AnchoredAtInterrupt claim is not yet — or never becomes — durable
-	// (round-3 review, cold-1/2/3); a sweep in the same window loses to
-	// the echo-failure reinsert (round-5, R5-2). Holding the anchor lock
-	// across pop AND write makes every popped snapshot truthful, and
-	// sweeps total.
+	// anchorLock serializes, per thread, every pending-send mutation paired
+	// with a store write: echo-time pop and attach/deferred-persist
+	// (handleUserText), interrupt-time bump-and-mark or transition-and-persist
+	// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends), session-death
+	// drain (DrainUnconfirmedFlushItems), and pending-send sweeps
+	// (cleanupThread, ClearPendingSendsByItemIDs, ClearPendingSendForFailure).
+	// r.mu alone is insufficient because interrupt paths release it before
+	// store writes; without anchorLock, a concurrent echo can read an
+	// unpersisted AnchoredAtInterrupt claim, and a sweep can race an
+	// echo-failure reinsert.
 	//
-	// Per-thread — NOT router-wide — because the confirmed hook (message
-	// anchor record) runs inside the lock: one thread's slow record must
-	// not block every other thread's echoes, interrupts, and teardowns
-	// (round-5, R5-1). Lock order: the anchor lock is always taken BEFORE
-	// r.mu, never while holding it. It lives on the never-deleted
-	// identity because dropping it would hand a fresh acquirer a NEW mutex
-	// while a waiter still holds the old one, silently splitting the
-	// serialization domain.
+	// Kept per thread rather than router-wide because the confirmed hook
+	// records message anchors inside the lock and one slow thread must not
+	// block others. Lock order: acquire anchorLock before r.mu, never while
+	// holding r.mu. Kept on the never-deleted identity so dropping a thread
+	// cannot hand a fresh acquirer a second mutex while a waiter holds the
+	// original.
 	anchorLock sync.Mutex
 	// allocLock is the thread's turn allocation lock (LockTurnAllocation).
 	// On the never-deleted identity for the same reason as anchorLock.

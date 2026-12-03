@@ -188,6 +188,7 @@ own action calls. A test that needs a binding absent installs a mock that
 rejects with the backend's error.
 
 Do not edit `node_modules`. Temporary fixes for active dependencies live in
-versioned pnpm patches; adopted dormant code lives under `src/` with its license.
+versioned pnpm patches (documented in [`patches/README.md`](patches/README.md));
+adopted dormant code lives under `src/` with its license.
 The first-party streaming Markdown pipeline is documented in
 [`src/lib/markdown/AGENTS.md`](src/lib/markdown/AGENTS.md).

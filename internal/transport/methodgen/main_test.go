@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -451,5 +453,122 @@ func TestLoadRouteVocabulary_ReadsTheDeclaredSet(t *testing.T) {
 	}
 	if len(routes) != 6 {
 		t.Errorf("collected %d routes (%v), want exactly the six §10 names", len(routes), routes)
+	}
+}
+
+func TestScanReceivers_InfersAndValidatesFamilies(t *testing.T) {
+	dir := t.TempDir()
+	src := `package fam
+
+import "context"
+
+type App struct{}
+
+//ao:scope threads:read
+//ao:route home
+func (a *App) ByItem(itemID string) {}
+
+//ao:scope threads:read
+//ao:route home
+func (a *App) ByTerminal(ctx context.Context, terminalID string) {}
+
+//ao:scope threads:read
+//ao:route home
+func (a *App) BySub(subscriptionID string) {}
+
+//ao:scope threads:read
+//ao:route home
+func (a *App) ByConn(connectionID string) {}
+
+//ao:scope threads:read
+//ao:route home
+//ao:family project:projectId
+func (a *App) ByField(input struct{ ProjectID string }) {}
+
+//ao:scope threads:read
+//ao:route home
+//ao:family threadGroup
+func (a *App) ByExplicit(id string) {}
+
+//ao:scope threads:read
+func (a *App) Threaded(threadID string) {}
+`
+	if err := os.WriteFile(filepath.Join(dir, "app.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := scanReceivers(dir, []receiverSpec{{Dir: ".", Receiver: "App", Package: "main"}}, nil, fixtureScopes, fixtureRoutes)
+	if err != nil {
+		t.Fatalf("scanReceivers: %v", err)
+	}
+	got := map[string]string{}
+	for _, e := range entries {
+		if e.FamilyField != "" {
+			got[e.Name] = e.Family + ":" + e.FamilyField
+		} else {
+			got[e.Name] = e.Family
+		}
+	}
+	want := map[string]string{
+		"ByItem":     "workflowItem",
+		"ByTerminal": "terminal",
+		"BySub":      "subscription",
+		"ByConn":     "trackerConnection",
+		"ByField":    "project:projectId",
+		"ByExplicit": "threadGroup",
+		"Threaded":   "",
+	}
+	for name, wantFam := range want {
+		if got[name] != wantFam {
+			t.Errorf("%s: family = %q, want %q", name, got[name], wantFam)
+		}
+	}
+	ts := string(renderTS(entries))
+	for _, snippet := range []string{
+		"export type IdFamily =",
+		"export const ROUTE_BY_ID_FAMILY:",
+		": 'workflowItem', // ByItem",
+		": { family: 'project', field: 'projectId' }, // ByField",
+	} {
+		if !strings.Contains(ts, snippet) {
+			t.Errorf("renderTS missing %q", snippet)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		code string
+		want string
+	}{
+		{
+			name: "undeclared family",
+			code: "package bad\ntype App struct{}\n//ao:scope threads:read\n//ao:route home\n//ao:family bogus\nfunc (a *App) Bad(id string) {}\n",
+			want: "undeclared family",
+		},
+		{
+			name: "non-home route",
+			code: "package bad\ntype App struct{}\n//ao:scope threads:read\n//ao:family threadGroup\nfunc (a *App) Bad(threadID string) {}\n",
+			want: "only applies to home-routed methods",
+		},
+		{
+			name: "empty field",
+			code: "package bad\ntype App struct{}\n//ao:scope threads:read\n//ao:route home\n//ao:family project:\nfunc (a *App) Bad(id string) {}\n",
+			want: "empty field name",
+		},
+		{
+			name: "threadList with field selector",
+			code: "package bad\ntype App struct{}\n//ao:scope threads:read\n//ao:route home\n//ao:family threadList:ids\nfunc (a *App) Bad(req struct{ IDs []string }) {}\n",
+			want: "threadList only supports a leading []string argument",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(badDir, "bad.go"), []byte(tc.code), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := scanReceivers(badDir, []receiverSpec{{Dir: ".", Receiver: "App", Package: "main"}}, nil, fixtureScopes, fixtureRoutes)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
 	}
 }

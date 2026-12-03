@@ -151,163 +151,20 @@ before it sends or requeues a copy
 Do not add a side set of withdrawn ids; a new path that sends or puts back a
 queued copy reads the rows (`wantedFlushItems`).
 
-Agent thread requests settle once. Every state change on a request or receipt
-is conditional on the state it expects to find, and a change that does not
-apply is a lost race rather than an error. A settlement takes the token's
-settle lock before it writes, releases it before queue or provider work, and
-is handed to the caller by the same door
-(`app_thread_tools_settle.go`). A request between two threads of this
-computer settles its receipt and its request in one store transaction
-(`SettleLocalThreadRequest`). A receipt is bound to the turn its message
-was delivered into, and to whether that turn opened for it (the only turn a
-cancel interrupts), only from triage's send-delivered hook or a send that
-opened its own turn (`bindRequestDelivery`); a message handed to the
-provider waits for that, because Claude can hold it for a turn of its own.
-A message a turn took and never echoed is bound to that turn when its end
-is read (`bindUndeliveredReceiptToTakingTurn`). Triage reports each
-delivery and echo once, so a binding or an owner's confirmation whose write
-fails is kept and written again, every reader of a receipt's turn reads a
-kept binding as that turn (`deliveredReceiptLocked`), and an echoed message
-is never given back meanwhile (`app_thread_tools_bookkeeping.go`). A cancel
-arms its wait for a delivery only inside the settlement it wins. A wake
-(`app_thread_tools_wake.go`, `app_thread_tools_wake_message.go`) writes its
-durable queue row and the delivery mark of every request it answers in one
-store transaction. Every message the app writes into
-a thread for someone else goes through `queueAgentNotice`
-(`app_agent_notice.go`): it is accepted once queued, without the action
-lock, and the session start it needs runs afterwards on joined notice
-work. Nobody watches that start, so its failure notifies, once per run
-of failures, as well as writing the error row, and a later loop or watch
-fire tries it again. Settling runs off the provider event
-worker because it can stop or start a session, and a stop drains that
-worker's queue. A decision on rest that cannot be taken back, a held
-request settling `finished` (`heldThreadAtRest`) or the retention sweep
-clearing a spawn (`sweepThreadRequestsBefore`), reads its subtree's own
-sources (`readRest`, `app_thread_rest_assess.go`) and passes the store
-write its guard (`restDecision.guard`), which reads the durable sources
-again inside the write's transaction and compares each reached thread's
-revision. An owner of a source memory holds bumps the thread's revision
-after each change (`noteThreadRestChange`), and one whose durable row
-commits later, such as a turn triage marks opening, bumps at the mark
-under the lock that marks it; a new memory source needs its bump, and
-nothing the guard calls may take a store connection or an owner's lock.
-A durable source belongs in the store's read (`threadRestSourcesSQL`),
-joined there to whatever names its thread, not in a memory copy.
-`liveWorkers` and the `open_below_*` marks only draw rows, frames,
-summaries and Stop All's selection.
+Agent coordination contracts live in
+[App-layer agent coordination](../../docs/architecture/app-agent-coordination.md).
+Read the matching section before changing:
 
-Loops and watches run on the same sweep: registration and lifecycle in
-`app_agent_wakes.go`, runs and boot recovery in `app_agent_wake_runs.go`,
-the run registry in `app_agent_wake_registry.go`, a watch's script and
-process in `app_agent_watch_process.go`, a watch's failure episode and its
-notice in `app_agent_watch_failure.go`, queueing in
-`app_agent_wake_delivery.go`, rendering in `app_agent_wake_render.go`, what a session end gives back in
-`app_agent_wake_teardown.go` and `app_agent_wake_parts.go`, the give-back
-to owners in `app_agent_give_back.go`, assistant records,
-creation and handoff in `app_standing_agents.go`, and the background tray's reads, Wake now and
-Cancel in `app_agent_wake_rows.go`. Every write to a loop, watch or
-reminder row emits `thread:wakes_changed` with that row as it stands
-(`emitAgentWakeChanged`, `emitThreadReminderChanged`); Wake now goes through
-`fireAgentWake` or `fireThreadReminder`, never a delivery of its own. The
-Agents segment's reads, stops and change frames are
-`app_thread_agent_rows*.go` and `app_thread_agent_incoming.go`; a Stop of a
-spawned thread, the person's or its spawner's `thread_cancel`, brings it to
-rest through `restThreadHere` (`app_thread_rest.go`) on whichever computer
-holds it, sharing archive's capture and stop of the thread's work. The
-contract is
-[standing agents](../../docs/specs/standing-agents.md#wake-supervisor). A
-loop or watch wake is data, not something the person wrote: one still queued
-at boot or left unconfirmed by a session that ended never goes to the
-composer, and its row records `not delivered`; an outside `thread send` is
-handled the same way, with a notice in its thread. A request's answer or
-reminder, a remote job's completion and a spawner's answer to its
-worker's async questions that never reached the agent go back to their
-owners through one path (`giveBackToOwners`), from an End
-Session, an archive, a revert, a session end, a failed Codex resend and the
-boot sweep,
-whether still queued or handed to the provider and not confirmed. A
-message taken out of the queue before the agent read it (an Incoming
-withdrawal, a rest, an archive, a handoff, a loop's cancel) goes back to
-its owner through one dispatch keyed by its send id root
-(`withdrawQueuedMessage`); a new root in `appSendIDRoots` needs an owner
-there. The
-provider's echo confirms the owner's delivery mark (`confirmOwnedDeliveries`,
-on triage's `SetFlushSendConsumedHook`), and a completion a session end returned is
-paced on the wake retry ladder (`completionRedelivery`). A message
-Claude joined from a person's text and such parts is split by the lengths
-its dispatch recorded (`agentmeta.JoinedPart`), and only the person's
-text goes back (`agentPartsNotTakenIn`); another thread's request in it
-goes back to its queue, owed again (`giveBackRequest`), from a session
-end, and a teardown does the same before it drops the queue
-(`returnRequestsAtTeardown`). What the app's messages are owed
-is applied once that restore commits (`settleNotTakenIn`): a restore that
-fails requeues them whole. Whether a turn was a tick
-is read from what triage's delivery resolver says the turn took in
-(`SendDelivery.Members`, `noteAgentTurnIntake`), because neither a dispatch
-nor the rows' turn says which turn the provider ran a message in.
-Triage asks whether a turn that ended cleanly was a tick through
-`SetQuietTurnClassifier` (`agentTurnIsTick`), and keeps such a turn out of
-the thread's activity and read state; the marks it reads are kept by
-`tapAgentWakeTurns`, which runs on the emit funnel before the notification
-tap.
-
-A spawned thread's prompts are stamped with their route to its spawner
-by triage (`SetPromptRouter`), delivered and settled in
-`app_worker_prompts.go` and answered in `app_worker_prompts_answering.go`,
-off the emit path on one serial queue so a resolution never overtakes its
-delivery. Triage's `RoutedTo` is the one
-record of a prompt's route, and the registry follows its announcements. A
-prompt whose wake cannot reach the spawner (a failed delivery, a session
-that ended with it unconfirmed, a cleared queue) stays routed there when
-its worker is owned and its prompts still route there, parked until the
-spawner's next turn starts (`parkWorkerPrompt`, `redeliverParkedPrompts`);
-any other is rejected (`triage.RejectPrompt`): it moves to where the
-worker's prompts route now, or to the user when that is the same spawner.
-A thread frame but a patch routes the thread's open prompts again for its
-placement (`routeWorkerPromptsAgain`). A handoff, an archive or a
-delete reconciles the prompts routed to the thread it changed
-(`reroutePromptsFrom`, `triage.ReroutePrompts`): a route that still holds
-is kept, and the others move on or go to the user; none is left routed to
-nobody. A token names one prompt occurrence (`triage.PromptRef`): it
-answers, settles and releases only that prompt, written only to the session
-that asked it, never a later prompt under the same request id. A Codex
-thread's async questions are prompts on the same registry, but triage's
-live state ends with the session and they do not: their route is kept
-in `app_worker_prompts_async.go`, reconciled from the store on every
-change to them, on every thread frame but a patch and on a move away,
-never at boot: one not recorded by this run of the app is the person's,
-which the store says from the run mark it keeps on each question
-(`store.AsyncQuestionGroup.AskedThisRun`), never a time
-([thread_reply](../../docs/specs/agent-thread-tools.md#thread_reply-q25)). A
-reconcile of a thread asking nothing is one indexed read; a spawn that
-names a fork's thread adopts the questions it carries
-(`adoptAsyncQuestionPrompts`). Shutdown joins the reconcile queue before
-the store closes.
-
-A worker a paired computer's thread spawned routes its prompts to that
-thread by the local spawner's rule (`store.SpawnOwnerOf`). The worker's
-computer holds each for as long as they route there
-(`app_worker_prompts_peer.go`); the spawner's wait records
-changes in `app_owner_session.go`. Its prompt reader runs during ordinary
-reads and recovery. The spawner queues the
-wake to the spawn's caller and forwards its `thread_reply`
-(`app_worker_prompts_remote.go`); a wake its holder does not take parks
-the prompt until the holder's next turn. Every answer and return passes
-one binding (`remotePromptFor`), and each delivery has its own wake send
-id. A link that ends hands its prompts back (`handBackLinkPrompts`) through
-`announceReleasedWorkers`, the one place every write that releases a
-link's thread reports it; do not call either part alone. The spawner's
-computer gives a prompt back at once when no thread there can hold it
-(`store.RemotePromptHolder`), marked `no_holder`; a return without the
-mark keeps the prompt the spawner's and offers it again later
-(`offerPeerPromptAgain`). Listing, answering and returning a held
-prompt need the calling session to hold `approvals:respond`. A prompt
-being answered is skipped by every other transition, so an answer that
-does not land ends through one exit per side, which reconciles what
-happened meanwhile: `endPromptAnswer` (a hand-back asked for, the link,
-the placement) and `endRemoteAnswer` (the holder, a wake not taken). Forgetting a computer
-closes the prompts its workers put here (`forgetRemotePrompts`) behind the
-recording fence.
+- Request settlement, delivery binding, `queueAgentNotice`, or irreversible
+  rest decisions (`readRest` / `restDecision.guard`):
+  [Thread requests and rest assessment](../../docs/architecture/app-agent-coordination.md#thread-requests-and-rest-assessment).
+- Loops, watches, reminders, `giveBackToOwners`, `withdrawQueuedMessage`, or
+  quiet tick classification:
+  [Loops, watches, reminders and give-back](../../docs/architecture/app-agent-coordination.md#loops-watches-reminders-and-give-back).
+- Spawned-thread prompt routing or Codex async question reconciliation:
+  [Spawned-thread prompt routing and async questions](../../docs/architecture/app-agent-coordination.md#spawned-thread-prompt-routing-and-async-questions).
+- Prompts routed across paired computers:
+  [Remote peer prompt routing](../../docs/architecture/app-agent-coordination.md#remote-peer-prompt-routing).
 
 Project and thread service writes return the current row plus whether durable
 state changed. Emit updates only for changes, while still returning the row to

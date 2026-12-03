@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -195,18 +196,11 @@ func (r *Router) announceTrayLaunches(threadID string, launchIDs []string) {
 // watchTaskNotificationLaunch is the launch a watch task's notification
 // row names (`tool_use_id`), or "" for any other row.
 func watchTaskNotificationLaunch(row store.Item) string {
-	if row.Meta == "" {
+	fields, err := itemmeta.DecodeBackground(row.Meta)
+	if err != nil || !fields.WatchTask || fields.OutputFile == "" {
 		return ""
 	}
-	var m struct {
-		WatchTask  bool   `json:"watch_task"`
-		ToolUseID  string `json:"tool_use_id"`
-		OutputFile string `json:"output_file"`
-	}
-	if json.Unmarshal([]byte(row.Meta), &m) != nil || !m.WatchTask || m.OutputFile == "" {
-		return ""
-	}
-	return strings.TrimSpace(m.ToolUseID)
+	return strings.TrimSpace(fields.ToolUseID)
 }
 
 // isWakePromptRow reports whether a pushed row is an agent's wake
@@ -239,15 +233,13 @@ func isNestedTrayCandidate(it store.Item) bool {
 	if !it.IsBackground || strings.TrimSpace(it.Meta) == "" {
 		return true
 	}
-	var meta struct {
-		Active *bool `json:"live_background_active"`
-	}
-	if err := json.Unmarshal([]byte(it.Meta), &meta); err != nil {
+	fields, err := itemmeta.DecodeBackground(it.Meta)
+	if err != nil {
 		// The delta decides: a launch that is not in the tray reads none.
 		log.Printf("triage: decode tray candidate %s/%s meta: %v", it.ThreadID, it.ID, err)
 		return true
 	}
-	return meta.Active == nil || *meta.Active
+	return fields.LiveBackgroundActive == nil || *fields.LiveBackgroundActive
 }
 
 // trayLaunchIDs trims, drops empty and dedupes launch ids, keeping order.

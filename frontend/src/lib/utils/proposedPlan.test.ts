@@ -10,6 +10,9 @@ import {
   isProposedPlanPreviewTruncated,
   latestProposedPlanItem,
   normalizePlanMarkdownForExport,
+  parseProposedPlanItemMeta,
+  parseProposedPlanPayloadMeta,
+  parseProposedPlanPayloadMetaOrNull,
   proposedPlanPayloadVersion,
   proposedPlanTitle,
   shouldCapProposedPlanBody,
@@ -200,5 +203,93 @@ describe('buildPlanImplementationThreadTitle', () => {
     ['falls back to a generic label when there is no heading', '- step one\n- step two', 'Implement plan'],
   ])('%s', (_name, input, want) => {
     expect(buildPlanImplementationThreadTitle(input)).toBe(want);
+  });
+});
+
+describe('proposed plan metadata parsers', () => {
+  it('returns empty item metadata for missing, non-object, or malformed JSON', () => {
+    for (const raw of [undefined, '', 'null', '[]', '"text"', '42', '{bad']) {
+      expect(parseProposedPlanItemMeta(raw === undefined ? undefined : { meta: raw })).toEqual({});
+    }
+  });
+
+  it('validates item metadata field types and drops invalid fields', () => {
+    expect(parseProposedPlanItemMeta({
+      meta: JSON.stringify({
+        planImplementedAt: 1700000000,
+        planImplementedByThreadId: 'thread-9',
+        planImplementedByItemId: 'item-4',
+        planCommentCounts: { draft: 2, sent: 1, resolved: 3 },
+      }),
+    })).toEqual({
+      planImplementedAt: 1700000000,
+      planImplementedByThreadId: 'thread-9',
+      planImplementedByItemId: 'item-4',
+      planCommentCounts: { draft: 2, sent: 1, resolved: 3 },
+    });
+
+    expect(parseProposedPlanItemMeta({
+      meta: JSON.stringify({
+        planImplementedAt: 'not-a-number',
+        planImplementedByThreadId: 123,
+        planImplementedByItemId: null,
+        planCommentCounts: ['bad'],
+      }),
+    })).toEqual({});
+
+    expect(parseProposedPlanItemMeta({
+      meta: JSON.stringify({
+        planCommentCounts: { draft: 2, sent: 'bad', resolved: null },
+      }),
+    })).toEqual({
+      planCommentCounts: { draft: 2 },
+    });
+  });
+
+  it('returns defaults or null for missing, non-object, or malformed payload metadata', () => {
+    const fallback = { title: 'Proposed plan', preview: '', lineCount: 0, charCount: 0 };
+    for (const raw of [undefined, '', 'null', '[]', '123', '{bad']) {
+      const input = raw === undefined ? undefined : { payloadMeta: raw };
+      expect(parseProposedPlanPayloadMetaOrNull(input)).toBeNull();
+      expect(parseProposedPlanPayloadMeta(input)).toEqual(fallback);
+    }
+  });
+
+  it('validates payload metadata fields and applies safe defaults for partial objects', () => {
+    expect(parseProposedPlanPayloadMeta({
+      payloadMeta: JSON.stringify({
+        title: 'Ship it',
+        preview: 'line 1',
+        lineCount: 12,
+        charCount: 340,
+        signature: 'sha256:abc',
+        previewTruncated: true,
+      }),
+    })).toEqual({
+      title: 'Ship it',
+      preview: 'line 1',
+      lineCount: 12,
+      charCount: 340,
+      signature: 'sha256:abc',
+      previewTruncated: true,
+    });
+
+    const partial = parseProposedPlanPayloadMeta({
+      payloadMeta: JSON.stringify({
+        title: '',
+        preview: 99,
+        lineCount: 'twelve',
+        charCount: null,
+        signature: 42,
+        previewTruncated: 'yes',
+      }),
+    });
+    expect(partial).toEqual({
+      title: 'Proposed plan',
+      preview: '',
+      lineCount: 0,
+      charCount: 0,
+    });
+    expect(isProposedPlanPreviewTruncated(partial)).toBe(false);
   });
 });

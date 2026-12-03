@@ -3075,6 +3075,30 @@ func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
 	})
 }
 
+// captureDefaultLog redirects the process-global standard logger to an
+// in-memory buffer for a serial test and returns a reader that restores the
+// previous writer first (synchronizing through log.Default()'s mutex so the
+// returned buffer read never races concurrent log.Printf calls).
+func captureDefaultLog(t *testing.T) func() string {
+	t.Helper()
+	var (
+		buf     bytes.Buffer
+		restore sync.Once
+	)
+	prev := log.Writer()
+	stop := func() {
+		restore.Do(func() {
+			log.SetOutput(prev)
+		})
+	}
+	log.SetOutput(&buf)
+	t.Cleanup(stop)
+	return func() string {
+		stop()
+		return buf.String()
+	}
+}
+
 func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	t.Run("waiting_on_thread_action_lock", func(t *testing.T) {
 		// Not parallel: mutates package-level pendingConfigReconnectLockHook.
@@ -3285,10 +3309,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			t.Fatal("reconnect leader did not enter provider Close()")
 		}
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		shutdownErr := app.Shutdown(context.Background())
 		if shutdownErr == nil || !strings.Contains(shutdownErr.Error(), "config reconnect watchers did not finish") {
@@ -3313,7 +3334,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 
-		logged := logBuf.String()
+		logged := readLogs()
 		if strings.Contains(logged, "settle background launches") || strings.Contains(logged, "database is closed") {
 			t.Fatalf("timed-out reconnect touched closed SQLite after store.Close(): %s", logged)
 		}
@@ -3351,10 +3372,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			t.Fatal("failed to claim pending worktree exit")
 		}
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		if err := app.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown: %v", err)
@@ -3362,7 +3380,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if !app.flushDispatch.activeStoreWG.Idle() {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
-		logged := logBuf.String()
+		logged := readLogs()
 		if strings.Contains(logged, "database is closed") || strings.Contains(logged, "ExitWorktree") {
 			t.Fatalf("deferred worktree resweep touched closed SQLite: %s", logged)
 		}
@@ -3416,10 +3434,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			t.Fatal("reconnect leader did not enter startSessionFn")
 		}
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		shutdownErr := app.Shutdown(context.Background())
 		if shutdownErr == nil || !strings.Contains(shutdownErr.Error(), "config reconnect watchers did not finish") {
@@ -3443,7 +3458,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 
-		logged := logBuf.String()
+		logged := readLogs()
 		if strings.Contains(logged, "database is closed") || strings.Contains(logged, "lost its provider session") {
 			t.Fatalf("late startup assistant-session-loss touched closed SQLite: %s", logged)
 		}
@@ -3503,10 +3518,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			}
 		}()
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		resweepDone := make(chan struct{})
 		go func() {
@@ -3555,7 +3567,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if !app.flushDispatch.activeStoreWG.Idle() {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
-		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+		if logged := readLogs(); strings.Contains(logged, "database is closed") {
 			t.Fatalf("deferred worktree resweep touched closed SQLite: %s", logged)
 		}
 	})
@@ -3612,10 +3624,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			},
 		})
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		resweepDone := make(chan struct{})
 		go func() {
@@ -3654,7 +3663,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("resweepThreadProject did not finish after provider Close() returned")
 		}
-		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+		if logged := readLogs(); strings.Contains(logged, "database is closed") {
 			t.Fatalf("post-close resweep touched closed SQLite: %s", logged)
 		}
 	})
@@ -3691,10 +3700,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		}, nil)
 		started := registeredSession(t, app, threadID)
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		reconcileDone := make(chan struct{})
 		go func() {
@@ -3726,7 +3732,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if !app.flushDispatch.activeStoreWG.Idle() {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
-		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+		if logged := readLogs(); strings.Contains(logged, "database is closed") {
 			t.Fatalf("late Codex reconcile queried closed SQLite: %s", logged)
 		}
 	})
@@ -3788,10 +3794,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			},
 		})
 
-		var logBuf bytes.Buffer
-		prevLogOut := log.Writer()
-		log.SetOutput(&logBuf)
-		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+		readLogs := captureDefaultLog(t)
 
 		// Trigger the real worktreewatch.Manager callback via SetProjects.
 		app.worktreeWatch.SetProjects([]string{repo})
@@ -3823,7 +3826,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		close(releaseClose)
 		// Wait for the manager's dispatch goroutine to finish cleanly.
 		app.worktreeWatch.Close()
-		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+		if logged := readLogs(); strings.Contains(logged, "database is closed") {
 			t.Fatalf("post-close worktree watcher callback touched closed SQLite: %s", logged)
 		}
 	})

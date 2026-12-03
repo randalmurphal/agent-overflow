@@ -1,27 +1,15 @@
 package store
 
-import "encoding/json"
+import "agent-overflow/internal/itemmeta"
 
-// IsWireOnlyUserItem reports whether item is a wire-only user_text
-// echo (a row triage synthesised from a Codex `userMessage` /
-// Claude `replay-user-messages` envelope after the user had already
-// withdrawn the live composer draft). Such rows carry `wire_only:
-// true` on their persisted Meta JSON; the fork / edit-and-resend
-// paths skip them because there is no message anchor to slice at —
-// they were never preceded by a real user send.
+// IsWireOnlyUserItem reports whether item is a wire-only user_text echo
+// (synthesized from a Codex userMessage or Claude replay-user-messages
+// envelope after the user withdrew the live composer draft). Fork and
+// edit-and-resend paths skip these rows because they have no local send
+// anchor to slice at.
 //
-// Decode failure returns false: a row whose Meta we can't parse is
-// indistinguishable from one without the flag, and the safe default
-// is to treat it as a normal user_text and let downstream guards
-// catch the actual problem.
+// Decode failure returns false so unreadable metadata falls through as a
+// normal user_text row and lets downstream guards catch any real mismatch.
 func IsWireOnlyUserItem(item Item) bool {
-	if item.Meta == "" {
-		return false
-	}
-	var meta map[string]any
-	if json.Unmarshal([]byte(item.Meta), &meta) != nil {
-		return false
-	}
-	wireOnly, _ := meta["wire_only"].(bool)
-	return wireOnly
+	return itemmeta.IsWireOnly(item.Meta)
 }

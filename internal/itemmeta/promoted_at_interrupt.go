@@ -14,10 +14,10 @@ import (
 //     tail: the row was bumped to the turn end at interrupt time, and
 //     the interrupted round's trailing rows (final partials the
 //     provider flushed while stopping) then persisted BELOW it.
-//   - The echo-time tail bump of an unanchored eager flush row FAILED
+//   - The echo-time tail bump of an unanchored eager flush row failed
 //     and session-death self-heal stamped the row at its dispatch-time
-//     index — output the model emitted between dispatch and
-//     consumption sits after it in display order (round-10, R10-1).
+//     index, leaving output emitted between dispatch and consumption after
+//     it in display order.
 //
 // Either way, Claude appends the queued message's `queued_command`
 // attachment only when it consumes the message, after all of that
@@ -91,9 +91,8 @@ func DecodePromotionState(raw string) (PromotionState, error) {
 		// No writer produces a boundary without the marker:
 		// MarkPromotedEchoBoundary is only called on marked rows, and
 		// the marker is never cleared. A boundary on an unmarked row is
-		// corruption, and the truncation predicates that would silently
-		// take the display-order cut must error instead (round-13,
-		// C13-3).
+		// corruption, and the truncation predicates must error instead
+		// of falling back to a display-order cut.
 		return PromotionState{}, fmt.Errorf("itemmeta: decode promotion state: %s present without %s", promotedEchoBoundaryKey, promotedAtInterruptKey)
 	}
 	return state, nil

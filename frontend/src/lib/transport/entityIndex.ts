@@ -430,6 +430,11 @@ interface ResultFamily {
   readonly single?: boolean;
 }
 
+const WORKFLOW_DISCUSS_PR_ID = 1236472344;
+const WORKFLOW_SEND_PR_REVIEW_COMMENTS_ID = 1172404443;
+const WORKFLOW_GET_ITEM_ID = 70120675;
+const WORKFLOW_GET_RUN_MAP_ID = 4156752389;
+
 const RESULT_FAMILIES: Readonly<Record<number, ResultFamily>> = {
   1009082601: { family: 'workflowItem', key: 'id', single: true }, // WorkflowStartRun
   1931806823: { family: 'workflowItem', key: 'id', single: true }, // WorkflowBindThread
@@ -441,6 +446,15 @@ const RESULT_FAMILIES: Readonly<Record<number, ResultFamily>> = {
   1478438024: { family: 'threadGroup', key: 'id', single: true }, // CreateThreadGroup
   2176447381: { family: 'threadGroup', key: 'id' }, // ListThreadGroups
 };
+
+/** Method IDs whose responses `noteFamilyRowsFromCall` indexes (checked against `METHOD_ROUTES` in tests). */
+export const INDEXED_RESULT_METHOD_IDS: readonly number[] = [
+  ...Object.keys(RESULT_FAMILIES).map(Number),
+  WORKFLOW_DISCUSS_PR_ID,
+  WORKFLOW_SEND_PR_REVIEW_COMMENTS_ID,
+  WORKFLOW_GET_ITEM_ID,
+  WORKFLOW_GET_RUN_MAP_ID,
+];
 
 const FAMILY_NOTERS: Readonly<Record<IdFamily, (id: string, backendId: BackendKey) => void>> = {
   project: noteProject,
@@ -459,31 +473,30 @@ const FAMILY_NOTERS: Readonly<Record<IdFamily, (id: string, backendId: BackendKe
 };
 
 /**
- * Record the ids a call ANSWERED with, for the families that have no row
- * in any list this client already fans out (`methodFamilies.ts`'s
- * `RESULT_FAMILIES` below). A workflow item and a terminal are
- * only ever learned from the call that listed or opened them.
+ * Record the ids a call answered with for families that have no row in any
+ * fan-out list (`RESULT_FAMILIES` and the workflow detail handlers below).
+ * Workflow items and terminals are learned from the calls that list or open them.
  */
 export function noteFamilyRowsFromCall(
   methodId: number,
   result: unknown,
   backendId: BackendKey,
 ): void {
-  if (methodId === 1236472344 || methodId === 1172404443) { // WorkflowDiscussPR / WorkflowSendPRReviewCommentsToThread
+  if (methodId === WORKFLOW_DISCUSS_PR_ID || methodId === WORKFLOW_SEND_PR_REVIEW_COMMENTS_ID) {
     const row = result as { id?: string; ownershipEpoch?: number } | null;
     if (row?.id) noteThread(row.id, backendId, row.ownershipEpoch ?? 0);
   }
   // These reads name threads excluded from the ordinary sidebar catalog.
   // Only declared metadata fields teach ownership; outputs and artifacts
   // may contain arbitrary user data and must never be traversed for IDs.
-  if (methodId === 70120675 && result && typeof result === 'object') { // WorkflowGetItem
+  if (methodId === WORKFLOW_GET_ITEM_ID && result && typeof result === 'object') {
     const detail = result as WorkflowItemDetail;
     const projectId = detail.item?.projectId;
     if (detail.item?.id) noteWorkflowItem(detail.item.id, backendId, projectId);
     if (projectId) noteProject(projectId, backendId);
     if (detail.item?.triageThreadId) noteThread(detail.item.triageThreadId, backendId);
     noteWorkflowThreads(detail, backendId);
-  } else if (methodId === 4156752389 && result && typeof result === 'object') { // WorkflowGetRunMap
+  } else if (methodId === WORKFLOW_GET_RUN_MAP_ID && result && typeof result === 'object') {
     const view = result as WorkflowRunMapView;
     const projectId = view.rootItemId ? workflowItemProjects.get(view.rootItemId) : undefined;
     for (const run of view.runs ?? []) {

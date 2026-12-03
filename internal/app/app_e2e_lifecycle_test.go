@@ -395,6 +395,69 @@ func TestAppFixtureTeardownRefusesTheSessionStartsItSetsOff(t *testing.T) {
 	}
 }
 
+// A test fixture that installs a triage.Router after newTestAppWithStore must
+// still drain pending triage timers (such as the 1s wire-item refresh timer)
+// before st.Close() runs, otherwise those timers fire against the closed
+// store during a later test.
+func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
+	t.Parallel()
+	const threadID = "teardown-wire-refresh-thread"
+	const itemID = "user-wire-refresh-1"
+
+	var (
+		mu        sync.Mutex
+		summaries []string
+		storedID  string
+	)
+	t.Run("test", func(t *testing.T) {
+		app := newTestAppWithStore(t)
+		app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+			upsert, ok := evt.Data().(triage.ItemStreamEvent)
+			if !ok || upsert.Item == nil {
+				return
+			}
+			mu.Lock()
+			summaries = append(summaries, upsert.Item.Summary)
+			mu.Unlock()
+		})
+		if err := app.store.CreateThread(store.Thread{
+			ID: threadID, ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
+			Title: "wire refresh drain", Provider: string(provider.Claude), Model: "sonnet",
+			CreatedAt: 1, UpdatedAt: 1,
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		if err := app.triage.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnStart, ThreadID: threadID, TurnIndex: 0, Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("Handle(EventTurnStart): %v", err)
+		}
+		if err := app.triage.Handle(provider.ProviderEvent{
+			Kind: provider.EventError, ThreadID: threadID, ItemID: itemID,
+			Content: "initial", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("Handle(EventError): %v", err)
+		}
+		items, err := app.store.ListItems(threadID)
+		if err != nil || len(items) == 0 {
+			t.Fatalf("ListItems: len=%d err=%v", len(items), err)
+		}
+		stored := items[0]
+		storedID = stored.ID
+		stored.Summary = "refreshed-before-close"
+		if _, err := app.store.UpsertItem(stored, nil); err != nil {
+			t.Fatalf("UpsertItem: %v", err)
+		}
+	})
+
+	mu.Lock()
+	got := append([]string(nil), summaries...)
+	mu.Unlock()
+	if !slices.Contains(got, "refreshed-before-close") {
+		t.Fatalf("teardown did not drain triage wire refresh for %s before closing store; emitted summaries = %v", storedID, got)
+	}
+}
+
 // The teardown's take returns each session's Close error, and leaves the App
 // holding none of the sessions it took, one whose Close failed included.
 func TestCloseLeftSessionsReturnsEachCloseError(t *testing.T) {
@@ -477,6 +540,15 @@ func tearDownTestAppAtCleanup(t *testing.T, app *App) {
 		if err := app.drainFlushDispatch(context.Background(), 30*time.Second); err != nil {
 			t.Errorf("join flush dispatch workers: %v", err)
 		}
+		if app.triage != nil {
+			drainCtx, cancelDrain := context.WithTimeout(context.Background(), sessionStartsBound)
+			err := app.triage.Wait(drainCtx)
+			cancelDrain()
+			if err != nil && !strings.Contains(err.Error(), "database is closed") {
+				t.Errorf("drain triage router: %v", err)
+			}
+		}
+		app.stopThreadAgentActivityTimers()
 	})
 }
 

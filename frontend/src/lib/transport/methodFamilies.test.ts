@@ -1,23 +1,14 @@
-// Drift guard for the two hand-kept id tables: `ROUTE_BY_ID_FAMILY` here
-// and `RESULT_FAMILIES` inside ./entityIndex.ts.
-//
-// A Wails method id is a hash of the method's name, so it moves the moment
-// the method is renamed and the bindings are regenerated. A table that
-// drifts does not fail to compile — it silently stops matching, and what
-// stops working is routing: the call quietly reverts to the home backend,
-// which is invisible on a single-backend app, which is every developer's
-// machine. So the tripwire has to be a test.
-//
-// The generated `METHOD_ROUTES` is the reference, because methodgen writes
-// it from the same scan that writes internal/transport/methods_gen.go: an
-// id that is no longer in it is an id that no longer exists.
+// Routing behavior for `familyBackend` and `noteFamilyRowsFromCall`.
+// `ROUTE_BY_ID_FAMILY` itself is generated from Go signatures by
+// `internal/transport/methodgen` into `./methodRoutes.ts`, so drift is prevented
+// by `internal/transport/methods_gen_test.go` (`TestMethodsGen_InSync`).
 import { describe, expect, it } from 'vitest';
 
-import { ROUTE_BY_ID_FAMILY, familyBackend } from './methodFamilies';
+import { familyBackend } from './methodFamilies';
 import { METHOD_ROUTES } from './methodRoutes';
-import generatedBindings from '../../../bindings/agent-overflow/app.ts?raw';
 import {
   __resetEntityIndexForTest,
+  INDEXED_RESULT_METHOD_IDS,
   noteFamilyRowsFromCall,
   noteTerminal,
   noteThread,
@@ -33,31 +24,10 @@ const GIT_STATUS_UNSUBSCRIBE = 3263989430;
 const LIST_TERMINALS = 2445206506;
 const WRITE_TERMINAL = 146795716;
 
-describe('the id-family route table', () => {
-  it('covers only methods the generator parked on home', () => {
-    // That is the whole reason this table exists. A method the generator
-    // routes to a thread or a project needs no family, and shadowing one
-    // here would be two answers to one question. An id the generated table
-    // no longer has at all is a method that is not bound any more.
-    for (const id of Object.keys(ROUTE_BY_ID_FAMILY).map(Number)) {
-      expect(METHOD_ROUTES[id], `id ${id} is not a bound method parked on home`).toBe('home');
-    }
-  });
-
-  it('pins every tracker method that names a connection or a subscription', () => {
-    // A connection, and a subscription its computer minted, mean one
-    // computer; unpinned, the call goes home and finds neither there.
-    const bound = /^export function (\w+)\((connectionID|subscriptionID): string[^\n]*\n(?:[^\n]*\n)*?\s*return \$Call\.ByID\((\d+)/gm;
-    const missing: string[] = [];
-    let seen = 0;
-    for (const [, name, arg, id] of generatedBindings.matchAll(bound)) {
-      if (!name.includes('Tracker')) continue;
-      seen++;
-      const want = arg === 'connectionID' ? 'trackerConnection' : 'subscription';
-      if (ROUTE_BY_ID_FAMILY[Number(id)] !== want) missing.push(`${name} (${id}) as ${want}`);
-    }
-    expect(seen).toBeGreaterThan(40);
-    expect(missing).toEqual([]);
+describe('INDEXED_RESULT_METHOD_IDS', () => {
+  it('references only method IDs registered in generated METHOD_ROUTES', () => {
+    const unknown = INDEXED_RESULT_METHOD_IDS.filter((id) => !(id in METHOD_ROUTES));
+    expect(unknown).toEqual([]);
   });
 });
 

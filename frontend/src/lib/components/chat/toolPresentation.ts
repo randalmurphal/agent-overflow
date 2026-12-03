@@ -7,6 +7,7 @@ import type {
 } from '../../types/models';
 import { PROVIDER_DEFINITIONS } from '../../providers/catalog';
 import { parseJsonObject } from '../../utils/parseJsonObject';
+import { parseProposedPlanPayloadMetaOrNull } from '../../utils/proposedPlan';
 import { parsePatchFilesCached, type PatchFile, type PatchLine } from '../../utils/patchFiles';
 import { isClaudeResumeCarrierItem } from '../../utils/subagentLaunch';
 import { isCodexCollabControlToolName } from './codexCollabControls';
@@ -140,14 +141,16 @@ function resolveTimelineToolPresentation(input: ToolPresentationInput): ToolPres
     return { kind: 'collab', item };
   }
 
-  const planMeta = parsePayloadMeta<ProposedPlanMeta>(item, 'proposed_plan');
-  if (planMeta && payloadId) {
-    return {
-      kind: 'proposed-plan',
-      item,
-      payloadId,
-      meta: planMeta,
-    };
+  if (item.payloadKind === 'proposed_plan' && payloadId) {
+    const planMeta = parseProposedPlanPayloadMetaOrNull(item);
+    if (planMeta) {
+      return {
+        kind: 'proposed-plan',
+        item,
+        payloadId,
+        meta: planMeta,
+      };
+    }
   }
 
   const diffMeta = parsePayloadMeta<DiffMeta>(item, 'diff');

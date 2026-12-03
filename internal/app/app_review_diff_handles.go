@@ -219,6 +219,7 @@ func (a *App) holdReviewDiff(conn *transport.ConnState, diff reviewDiffReader, s
 //
 //ao:scope session
 //ao:route home
+//ao:family subscription
 //ao:callerbound
 func (a *App) ReadReviewDiff(ctx context.Context, id string, offset int64, maxBytes int) (ReviewDiffChunk, error) {
 	chunk, err := a.readReviewDiff(ctx, id, offset, maxBytes)
@@ -259,6 +260,7 @@ func (a *App) readReviewDiff(ctx context.Context, id string, offset int64, maxBy
 //
 //ao:scope session
 //ao:route home
+//ao:family subscription
 func (a *App) ReleaseReviewDiff(ctx context.Context, id string) error {
 	if _, err := a.ownedReviewDiff(ctx, id); err != nil {
 		return nil
