@@ -36,6 +36,7 @@ type NewThreadDefaultsUpdate struct {
 //
 //ao:scope threads:operate
 //ao:route home
+//ao:family project:projectId
 func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefaultsUpdate) (ThreadDefaults, error) {
 	if a.store == nil {
 		return ThreadDefaults{}, fmt.Errorf("update new thread defaults: store unavailable")

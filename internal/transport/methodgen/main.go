@@ -10,9 +10,9 @@
 //     dispatcher's allow-list is set to its keys, so methods marked
 //     //wails:ignore in source stay unreachable on the wire.
 //
-//   - CI gate: a transport_methodgen_test.go runs `go run ./internal/
+//   - CI gate: internal/transport/methods_gen_test.go runs `go run ./internal/
 //     transport/methodgen` into a tempdir and diffs the result against
-//     the committed file. Drift fails CI so a developer who adds an
+//     the committed files. Drift fails CI so a developer who adds an
 //     App method without regenerating gets a fast signal.
 //
 // Every collected method must carry a `//ao:scope <name>` directive in
@@ -71,6 +71,7 @@ import (
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -306,6 +307,35 @@ var inferredRoutes = []struct {
 // path, and the project id inside the ref is what names the machine.
 const workspaceRefType = "WorkspaceRef"
 
+// idFamilyOrder is the declared vocabulary for //ao:family directives and the
+// generated TypeScript IdFamily union.
+var idFamilyOrder = []string{
+	"project",           // project id held inside an args[0] struct field or leading parameter
+	"workflowItem",      // workflow run or step itemID
+	"terminal",          // terminal session terminalID
+	"subscription",      // per-computer stream/subscription handle (callers pin backend)
+	"trackerConnection", // issue tracker connectionID (callers pin backend)
+	"threadGroup",       // sidebar thread group id
+	"threadList",        // args[0] []string of thread IDs that must share one computer
+}
+
+// inferredFamilies maps a home-routed method's first non-context parameter name
+// (lowercased) to its entity ID family when no explicit //ao:family directive is
+// given.
+var inferredFamilies = []struct {
+	param  string
+	family string
+}{
+	{param: "itemid", family: "workflowItem"},
+	{param: "terminalid", family: "terminal"},
+	{param: "subscriptionid", family: "subscription"},
+	{param: "connectionid", family: "trackerConnection"},
+}
+
+func isValidIDFamily(family string) bool {
+	return slices.Contains(idFamilyOrder, family)
+}
+
 // MethodEntry is one row in the generated map.
 type MethodEntry struct {
 	Name   string
@@ -319,6 +349,10 @@ type MethodEntry struct {
 	CallerBound bool
 	// Budget comes from //ao:budget; zero means defaultBudget.
 	Budget time.Duration
+	// Family and optional FamilyField classify a home-routed method's entity ID
+	// family for client-side routing (ROUTE_BY_ID_FAMILY in methodRoutes.ts).
+	Family      string
+	FamilyField string
 }
 
 // defaultBudget is how long a method that declares no //ao:budget may run
@@ -565,6 +599,14 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					undeclaredRoute = append(undeclaredRoute, fmt.Sprintf("%s (//ao:route %s)", name, route))
 				}
 
+				family, familyField := ann.family, ann.familyField
+				if family != "" && route != "home" {
+					return nil, fmt.Errorf("%s (%s): %s %s only applies to home-routed methods (got route %q)", name, path, familyDirective, family, route)
+				}
+				if family == "" && route == "home" {
+					family = inferFamily(fn.Type.Params)
+				}
+
 				entries = append(entries, MethodEntry{
 					Name:        name,
 					ID:          fnvHash(fqn),
@@ -575,6 +617,8 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					Remote:      ann.remote,
 					CallerBound: ann.callerBound,
 					Budget:      ann.budget,
+					Family:      family,
+					FamilyField: familyField,
 				})
 			}
 		}
@@ -655,6 +699,30 @@ func inferRoute(params *ast.FieldList) string {
 		}
 		if isWorkspaceRefType(field.Type) {
 			return "workspace"
+		}
+		return ""
+	}
+	return ""
+}
+
+// inferFamily reads a home-routed method's entity ID family from its first
+// non-context parameter name, returning "" when nothing matches.
+func inferFamily(params *ast.FieldList) string {
+	if params == nil {
+		return ""
+	}
+	for _, field := range params.List {
+		if len(field.Names) == 0 {
+			continue
+		}
+		if isContextType(field.Type) {
+			continue
+		}
+		name := strings.ToLower(field.Names[0].Name)
+		for _, candidate := range inferredFamilies {
+			if name == candidate.param {
+				return candidate.family
+			}
 		}
 		return ""
 	}
@@ -749,6 +817,28 @@ func methodAnnotations(doc *ast.CommentGroup) (methodAnnotation, error) {
 				return methodAnnotation{}, err
 			}
 			ann.budget = budget
+		case strings.HasPrefix(c.Text, familyDirective):
+			value := strings.TrimSpace(strings.TrimPrefix(c.Text, familyDirective))
+			if value == "" {
+				return methodAnnotation{}, fmt.Errorf("%s directive names no family", familyDirective)
+			}
+			if ann.family != "" {
+				return methodAnnotation{}, fmt.Errorf("two %s directives (%q and %q); a method belongs to one family",
+					familyDirective, ann.family, value)
+			}
+			family, field, hasField := strings.Cut(value, ":")
+			if !isValidIDFamily(family) {
+				return methodAnnotation{}, fmt.Errorf("%s %q names an undeclared family (declared: %s)",
+					familyDirective, family, strings.Join(idFamilyOrder, ", "))
+			}
+			if hasField && field == "" {
+				return methodAnnotation{}, fmt.Errorf("%s %q has an empty field name after ':'", familyDirective, value)
+			}
+			if hasField && family == "threadList" {
+				return methodAnnotation{}, fmt.Errorf("%s %q: threadList only supports a leading []string argument, not a field selector", familyDirective, value)
+			}
+			ann.family = family
+			ann.familyField = field
 		}
 	}
 	return ann, nil
@@ -773,6 +863,7 @@ func parseBudget(value string) (time.Duration, error) {
 // methodAnnotation is what one method's //ao: directives declare.
 type methodAnnotation struct {
 	scope, route                string
+	family, familyField         string
 	stepUp, remote, callerBound bool
 	budget                      time.Duration
 }
@@ -783,6 +874,7 @@ type methodAnnotation struct {
 const (
 	scopeDirective  = "//ao:scope"
 	routeDirective  = "//ao:route"
+	familyDirective = "//ao:family"
 	stepUpDirective = "//ao:stepup"
 	remoteDirective = "//ao:remote"
 	// callerBoundDirective marks a method whose context ends when its
@@ -995,6 +1087,24 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	for _, e := range entries {
 		if e.Budget != 0 {
 			fmt.Fprintf(&buf, "\t%d: %d, // %s\n", e.ID, e.Budget.Milliseconds(), e.Name)
+		}
+	}
+	buf.WriteString("};\n\n")
+	buf.WriteString("export type IdFamily =\n")
+	for _, family := range idFamilyOrder {
+		fmt.Fprintf(&buf, "\t| '%s'\n", family)
+	}
+	buf.WriteString(";\n\n")
+	buf.WriteString("/** Entity-ID family routing for home-parked signatures, by method id. */\n")
+	buf.WriteString("export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: IdFamily; field: string }>> = {\n")
+	for _, e := range entries {
+		if e.Family == "" {
+			continue
+		}
+		if e.FamilyField != "" {
+			fmt.Fprintf(&buf, "\t%d: { family: '%s', field: '%s' }, // %s\n", e.ID, e.Family, e.FamilyField, e.Name)
+		} else {
+			fmt.Fprintf(&buf, "\t%d: '%s', // %s\n", e.ID, e.Family, e.Name)
 		}
 	}
 	buf.WriteString("};\n")

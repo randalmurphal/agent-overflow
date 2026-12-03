@@ -4,6 +4,7 @@ import type {
   ProposedPlanMeta,
   SourceProposedPlan,
 } from '../types/models';
+import { parseJsonObject } from './parseJsonObject';
 
 export interface ProposedPlanMarkdownBlock {
   id: string;
@@ -54,24 +55,67 @@ export function normalizePlanMarkdownForExport(planMarkdown: string): string {
   return `${planMarkdown.trimEnd()}\n`;
 }
 
+const DEFAULT_PROPOSED_PLAN_META: ProposedPlanMeta = {
+  title: 'Proposed plan',
+  preview: '',
+  lineCount: 0,
+  charCount: 0,
+};
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 export function parseProposedPlanItemMeta(item?: Pick<Item, 'meta'> | null): ProposedPlanItemMeta {
-  if (!item?.meta) return {};
-  try {
-    return JSON.parse(item.meta) as ProposedPlanItemMeta;
-  } catch {
-    return {};
+  const raw = parseJsonObject(item?.meta);
+  if (!raw) return {};
+
+  const out: ProposedPlanItemMeta = {};
+  const implementedAt = finiteNumber(raw.planImplementedAt);
+  if (implementedAt !== undefined) out.planImplementedAt = implementedAt;
+  if (typeof raw.planImplementedByThreadId === 'string') {
+    out.planImplementedByThreadId = raw.planImplementedByThreadId;
   }
+  if (typeof raw.planImplementedByItemId === 'string') {
+    out.planImplementedByItemId = raw.planImplementedByItemId;
+  }
+
+  const rawCounts = raw.planCommentCounts;
+  if (rawCounts && typeof rawCounts === 'object' && !Array.isArray(rawCounts)) {
+    const countsObj = rawCounts as Record<string, unknown>;
+    const counts: NonNullable<ProposedPlanItemMeta['planCommentCounts']> = {};
+    const draft = finiteNumber(countsObj.draft);
+    const sent = finiteNumber(countsObj.sent);
+    const resolved = finiteNumber(countsObj.resolved);
+    if (draft !== undefined) counts.draft = draft;
+    if (sent !== undefined) counts.sent = sent;
+    if (resolved !== undefined) counts.resolved = resolved;
+    if (draft !== undefined || sent !== undefined || resolved !== undefined) {
+      out.planCommentCounts = counts;
+    }
+  }
+  return out;
+}
+
+export function parseProposedPlanPayloadMetaOrNull(
+  item?: Pick<Item, 'payloadMeta'> | null,
+): ProposedPlanMeta | null {
+  const raw = parseJsonObject(item?.payloadMeta);
+  if (!raw) return null;
+
+  const out: ProposedPlanMeta = {
+    title: typeof raw.title === 'string' && raw.title.length > 0 ? raw.title : DEFAULT_PROPOSED_PLAN_META.title,
+    preview: typeof raw.preview === 'string' ? raw.preview : DEFAULT_PROPOSED_PLAN_META.preview,
+    lineCount: finiteNumber(raw.lineCount) ?? DEFAULT_PROPOSED_PLAN_META.lineCount,
+    charCount: finiteNumber(raw.charCount) ?? DEFAULT_PROPOSED_PLAN_META.charCount,
+  };
+  if (typeof raw.signature === 'string') out.signature = raw.signature;
+  if (typeof raw.previewTruncated === 'boolean') out.previewTruncated = raw.previewTruncated;
+  return out;
 }
 
 export function parseProposedPlanPayloadMeta(item?: Pick<Item, 'payloadMeta'> | null): ProposedPlanMeta {
-  if (!item?.payloadMeta) {
-    return { title: 'Proposed plan', preview: '', lineCount: 0, charCount: 0 };
-  }
-  try {
-    return JSON.parse(item.payloadMeta) as ProposedPlanMeta;
-  } catch {
-    return { title: 'Proposed plan', preview: '', lineCount: 0, charCount: 0 };
-  }
+  return parseProposedPlanPayloadMetaOrNull(item) ?? { ...DEFAULT_PROPOSED_PLAN_META };
 }
 
 export function isProposedPlanPreviewTruncated(meta: ProposedPlanMeta): boolean {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
@@ -544,16 +545,8 @@ func launchIsWatchTask(launch store.Item) bool {
 // the file off the task's newest notification row instead
 // (FindNotificationItemByTaskID), since the launch row is history.
 func LaunchIsWatchTask(launch store.Item) bool {
-	if launch.Meta == "" {
-		return false
-	}
-	var m struct {
-		WatchTask bool `json:"watch_task"`
-	}
-	if json.Unmarshal([]byte(launch.Meta), &m) != nil {
-		return false
-	}
-	return m.WatchTask
+	fields, err := itemmeta.DecodeBackground(launch.Meta)
+	return err == nil && fields.WatchTask
 }
 
 // BackgroundTaskOutputFile is the file the CLI writes a running background
@@ -564,16 +557,11 @@ func LaunchIsWatchTask(launch store.Item) bool {
 // it: its file is a transcript (store.IsAgentTranscriptLaunch), and the
 // callers that read this field refuse those launches.
 func BackgroundTaskOutputFile(launch store.Item) string {
-	if launch.Meta == "" {
+	fields, err := itemmeta.DecodeBackground(launch.Meta)
+	if err != nil {
 		return ""
 	}
-	var m struct {
-		OutputFile string `json:"output_file"`
-	}
-	if json.Unmarshal([]byte(launch.Meta), &m) != nil {
-		return ""
-	}
-	return strings.TrimSpace(m.OutputFile)
+	return strings.TrimSpace(fields.OutputFile)
 }
 
 // outputFileMetaPatch is the one-key merge that stamps output_file on a

@@ -38,6 +38,7 @@ How the app works today. Under [`architecture/`](architecture/).
 | [`turn-lifecycle.md`](architecture/turn-lifecycle.md) | The three-lifecycle mental model (tool / task / turn). Read before touching provider, triage, or any turn-state UI. |
 | [`user-message-ordering.md`](architecture/user-message-ordering.md) | Send identity, backend admission, frozen confirmation placement, and recovery without moving prompts below their responses. |
 | [`root-decomposition.md`](architecture/root-decomposition.md) | Current application composition, ownership and Wails wire compatibility. |
+| [`app-agent-coordination.md`](architecture/app-agent-coordination.md) | App-layer agent request settlement, rest assessment, wake give-back, and local/remote worker prompt routing. |
 | [`session-runtime-extraction.md`](architecture/session-runtime-extraction.md) | The `sessionruntime.Manager` transaction boundary and the atomic invariants that keep the session registry under one lock. Implemented. |
 | [`provider-account-manager-extraction.md`](architecture/provider-account-manager-extraction.md) | The provider-account Manager extraction and the Wails methods it keeps wire-compatible. |
 | [`observability.md`](architecture/observability.md) | OpenTelemetry + per-thread NDJSON event log. |
@@ -88,6 +89,7 @@ How the app works today. Under [`architecture/`](architecture/).
 | [`review-pane-design.md`](architecture/review-pane-design.md) | The review-pane surface `internal/gitdiff` feeds. |
 | [`review-diff-streaming.md`](architecture/review-diff-streaming.md) | Review diffs of any size: chunked reads over open handles, compact patch storage within a memory budget, and held rows for diffs taller than the browser. |
 | [`pane-find.md`](architecture/pane-find.md) | Find in panes: the bar, providers, regions and nested surfaces, and the browser pane's find sessions per engine. |
+| [`frontend/patches/README.md`](../frontend/patches/README.md) | Ledger of active frontend pnpm patches (Svelte hunks, Lucide, Tailwind), regression suites, and upgrade drop conditions. |
 
 ### Workflows
 

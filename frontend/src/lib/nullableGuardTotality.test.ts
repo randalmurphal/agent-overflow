@@ -1,35 +1,22 @@
 // Every template expression inside a nullable-guarded `{#if}` branch must be
-// TOTAL — see frontend/CLAUDE.md → Anti-Patterns.
+// total.
 //
-// The hazard: a branch expression that dereferences the guarded nullable AND
-// carries at least one OTHER reactive dep compiles to its own render effect.
-// That effect can be asked to re-run on the surviving dep after the nullable
-// went null and before the `{#if}` tears the branch down, and TypeScript sees
-// nothing — inside the branch it has the value narrowed to non-null, which is
-// exactly why the class survived review. Production hit it on 2026-08-29:
-// `Cannot read properties of null (reading 'y')` from MessageNavRail's preview
-// card, whose `style:top` folded `railTop` with `previewAnchor.y`.
+// Hazard: a branch expression that dereferences the guarded nullable and reads
+// at least one other reactive dependency compiles to its own render effect.
+// Under a tree-order violation (nested `flushSync` inside `update_effect`, or
+// an aborted flush from the `flush-loop-caps` Svelte patch), that effect can
+// re-run on the surviving dependency after the nullable becomes null and before
+// the `{#if}` destroys the branch. TypeScript narrows the value to non-null
+// inside the branch, so the type checker does not catch it.
 //
-// Why this is a SOURCE rule and not a component test: Svelte's ordinary
-// batched flush is parent-first (`Batch.#traverse` walks the effect tree depth
-// first, so the `{#if}` block effect re-runs and destroys its branch before any
-// render effect inside that branch is reached). Four reproduction shapes were
-// tried against a deliberately un-fixed MessageNavRail — the interleaved
-// dying-frame flush, a guard on a separate signal, a nested `flushSync` from a
-// user effect, and a mid-pass write — and NONE of them throws; the last is
-// refused outright by svelte's own `state_unsafe_mutation`. It takes a
-// tree-order violation to expose, which is what a nested `flushSync` inside
-// `update_effect` does and what the repo's `flush-caps` patch produces when it
-// ABORTS a wedged flush mid-pass. Both exist here in production paths (the
-// scroll controller's `withViewportBottomHeld` flushes synchronously from
-// inside effects) and neither is stageable from a component test. So the
-// durable guard is the SHAPE.
+// Ordinary batched flushes traverse parent-first and destroy the branch before
+// reaching its child render effects, so component tests cannot stage this
+// failure shape reliably. Enforcing totality on the source AST covers every
+// `.svelte` file under `src/`.
 //
-// The rule is universal over `src/` and its allowlist is EMPTY, which is the
-// claim that the tree carries no instance of the class. The fix for a failure
-// is folding the branch's inputs into ONE nullable `$derived` the template
-// reads through `?.`, or optional-chaining with a neutral default — never an
-// allowlist entry.
+// The allowlist stays empty. Fix violations by folding the branch inputs into
+// one nullable `$derived` read via `?.`, or optional-chaining with a neutral
+// default.
 
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';

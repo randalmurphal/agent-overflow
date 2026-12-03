@@ -60,6 +60,7 @@ func (a *App) CreateThreadGroup(projectID string, name string) (store.ThreadGrou
 //
 //ao:scope threads:operate
 //ao:route home
+//ao:family threadGroup
 func (a *App) RenameThreadGroup(id string, name string) (store.ThreadGroup, error) {
 	group, err := a.threadApplication().RenameGroup(id, name)
 	if err != nil {
@@ -79,6 +80,7 @@ func (a *App) RenameThreadGroup(id string, name string) (store.ThreadGroup, erro
 //
 //ao:scope threads:operate
 //ao:route home
+//ao:family threadGroup
 func (a *App) DeleteThreadGroup(id string) error {
 	group, members, err := a.threadApplication().DeleteGroup(id)
 	if err != nil {
@@ -104,6 +106,7 @@ func (a *App) DeleteThreadGroup(id string) error {
 //
 //ao:scope threads:operate
 //ao:route home
+//ao:family threadList
 func (a *App) SetThreadGroup(threadIDs []string, groupID string) ([]store.Thread, error) {
 	moved, err := a.threadApplication().SetGroup(threadIDs, groupID)
 	if err != nil {
@@ -125,6 +128,7 @@ func (a *App) SetThreadGroup(threadIDs []string, groupID string) ([]store.Thread
 //
 //ao:scope threads:operate
 //ao:route home
+//ao:family threadList
 func (a *App) SetThreadPlacement(threadIDs []string, placement string) ([]store.Thread, error) {
 	placed, err := a.threadApplication().SetPlacement(threadIDs, placement)
 	if err != nil {

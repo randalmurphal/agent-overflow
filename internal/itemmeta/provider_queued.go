@@ -1,6 +1,9 @@
 package itemmeta
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // providerQueuedKey marks a user_text row whose message the PROVIDER's
 // own queue has taken ownership of: a Codex `thread/queue/add` on an
@@ -69,15 +72,13 @@ const providerQueueHandoffKey = "providerQueueHandoff"
 // leaves the row exactly where it is instead of restoring a message the
 // provider may already own.
 func IsProviderQueueHandoffPending(raw string) bool {
-	if raw == "" {
+	if !strings.Contains(raw, providerQueueHandoffKey) {
 		return false
 	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return false
+	var m struct {
+		Pending bool `json:"providerQueueHandoff"`
 	}
-	pending, _ := m[providerQueueHandoffKey].(bool)
-	return pending
+	return json.Unmarshal([]byte(raw), &m) == nil && m.Pending
 }
 
 // IsProviderQueued reports whether raw carries the marker.
@@ -89,13 +90,11 @@ func IsProviderQueueHandoffPending(raw string) bool {
 // reads as unmarked, which is the direction that keeps the message
 // recoverable by hand.
 func IsProviderQueued(raw string) bool {
-	if raw == "" {
+	if !strings.Contains(raw, providerQueuedKey) {
 		return false
 	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return false
+	var m struct {
+		Marked bool `json:"providerQueued"`
 	}
-	marked, _ := m[providerQueuedKey].(bool)
-	return marked
+	return json.Unmarshal([]byte(raw), &m) == nil && m.Marked
 }

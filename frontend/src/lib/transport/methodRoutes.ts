@@ -733,3 +733,144 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	1792283305: 1320000, // WorkflowCreateItemPR
 	3006532931: 720000, // WorkflowMergeItem
 };
+
+export type IdFamily =
+	| 'project'
+	| 'workflowItem'
+	| 'terminal'
+	| 'subscription'
+	| 'trackerConnection'
+	| 'threadGroup'
+	| 'threadList'
+;
+
+/** Entity-ID family routing for home-parked signatures, by method id. */
+export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: IdFamily; field: string }>> = {
+	790914661: 'trackerConnection', // AddTrackerComment
+	2437411241: 'trackerConnection', // AddTrackerWorklog
+	3142429700: 'trackerConnection', // ClearTrackerPokerVotes
+	2702963191: 'terminal', // CloseTerminal
+	3259977090: 'trackerConnection', // CompleteTrackerSprint
+	3981856226: 'trackerConnection', // CreateTrackerIssue
+	759363647: 'trackerConnection', // CreateTrackerSprint
+	4104302889: 'threadGroup', // DeleteThreadGroup
+	1742610839: 'trackerConnection', // DeleteTrackerComment
+	2679403039: 'trackerConnection', // DeleteTrackerWorklog
+	350315805: 'subscription', // DismissTrackerWidget
+	3416415152: 'trackerConnection', // EditTrackerComment
+	2133356294: 'trackerConnection', // EditTrackerIssue
+	1347598600: 'trackerConnection', // EditTrackerKeyFile
+	3891799979: 'trackerConnection', // EditTrackerSprint
+	3741061790: 'trackerConnection', // EditTrackerTimeEntry
+	670991272: 'trackerConnection', // EditTrackerWorklog
+	2206254666: 'subscription', // EvaluateTrackerDashboard
+	2943151489: 'subscription', // FollowTrackerPoker
+	2329592604: 'terminal', // GetTerminalReplay
+	1106773146: 'trackerConnection', // GetTicketWork
+	3263989430: 'subscription', // GitStatusUnsubscribe
+	2951524960: 'subscription', // KeepTrackerWidget
+	4036611847: 'trackerConnection', // LinkTrackerIssues
+	3749273758: 'subscription', // MintTrackerAttachmentDownloadTicket
+	118334031: 'trackerConnection', // MintTrackerAttachmentUploadTicket
+	3688074763: 'trackerConnection', // MoveTrackerIssue
+	3001763889: 'trackerConnection', // MoveTrackerIssuesToSprint
+	4215069807: 'trackerConnection', // OpenTrackerTokenPage
+	610896236: 'subscription', // PinTrackerWidget
+	4218259664: 'trackerConnection', // PostTrackerTimeEntries
+	4067581165: 'trackerConnection', // RankTrackerIssues
+	2473150982: 'subscription', // ReadReviewDiff
+	751780983: 'trackerConnection', // ReadTrackerWorklogDays
+	3232577070: 'subscription', // RefreshPRCI
+	2738680414: 'subscription', // RefreshPRList
+	31356442: 'subscription', // RefreshPipeline
+	2618043580: 'terminal', // RefreshTerminal
+	247632441: 'subscription', // RefreshTrackerSubscription
+	2905282814: 'trackerConnection', // RefreshTrackerWorklogs
+	504085501: 'subscription', // ReleaseReviewDiff
+	1393115131: 'subscription', // ReleaseTrackerSubscription
+	21628411: 'trackerConnection', // RemoveTrackerConnection
+	2493130714: 'trackerConnection', // RemoveTrackerTimeEntries
+	446977083: 'subscription', // RemoveTrackerWidget
+	723690026: 'threadGroup', // RenameThreadGroup
+	611052833: 'trackerConnection', // RenameTrackerConnection
+	1887984285: 'terminal', // ResizeTerminal
+	3151648721: 'trackerConnection', // RevealTrackerPoker
+	1262689694: 'subscription', // RunPRCIAction
+	3964218798: 'subscription', // RunPipelineAction
+	1443136041: 'subscription', // SaveTrackerAttachment
+	859975236: 'trackerConnection', // SearchTicketWork
+	1675722685: 'subscription', // SetPRCILogFollows
+	2324570575: 'subscription', // SetPRListActive
+	1078249699: 'subscription', // SetPRUpdatesActive
+	1113626255: 'subscription', // SetPipelineActive
+	2435786137: 'subscription', // SetPipelineFollows
+	2514763466: 'threadList', // SetThreadGroup
+	2294583674: 'threadList', // SetThreadPlacement
+	3921109066: 'trackerConnection', // SetTrackerConnectionEnabled
+	2967721565: 'trackerConnection', // SetTrackerConnectionTokenExpiry
+	2301582015: 'trackerConnection', // SetTrackerEstimate
+	3552836583: 'trackerConnection', // SetTrackerForgeAccount
+	2154788414: 'subscription', // SetTrackerSubscriptionVisible
+	3937459196: 'subscription', // SetTrackerWidgetLimit
+	3031630647: 'subscription', // StartTrackerDashboardThread
+	1961738625: 'trackerConnection', // StartTrackerSprint
+	3193179933: 'trackerConnection', // SubscribeTrackerTicket
+	3346989894: 'trackerConnection', // TrackerAssignableUsers
+	3524633257: 'subscription', // TrackerBoard
+	2847247437: 'subscription', // TrackerBoardPatch
+	2859662243: 'trackerConnection', // TrackerBoardProjects
+	2450480430: 'trackerConnection', // TrackerBoards
+	1109598697: 'trackerConnection', // TrackerChoices
+	1808895141: 'trackerConnection', // TrackerComments
+	440800234: 'trackerConnection', // TrackerCreateFields
+	124644262: 'subscription', // TrackerDashboardDrill
+	3554577306: 'subscription', // TrackerDashboards
+	95685002: 'trackerConnection', // TrackerForgeAccounts
+	2749961211: 'trackerConnection', // TrackerIssueTypes
+	2754714292: 'trackerConnection', // TrackerLinkTypes
+	2194444141: 'trackerConnection', // TrackerLookup
+	3632796459: 'trackerConnection', // TrackerMoves
+	3642610888: 'trackerConnection', // TrackerPeople
+	3990595752: 'subscription', // TrackerPoker
+	4253452655: 'trackerConnection', // TrackerPokerSupport
+	2496760576: 'trackerConnection', // TrackerProjectIssueTypes
+	2816087609: 'trackerConnection', // TrackerProjects
+	1584024747: 'trackerConnection', // TrackerSearch
+	4150293291: 'subscription', // TrackerSectionRows
+	3363724501: 'trackerConnection', // TrackerSprintChoices
+	105684651: 'subscription', // TrackerTicket
+	1862710581: 'trackerConnection', // TrackerWorklogs
+	1599312374: 'trackerConnection', // UnlinkTrackerIssues
+	3130440960: 'subscription', // UnsubscribePRList
+	2888550814: 'subscription', // UnsubscribePRUpdates
+	2697678232: 'subscription', // UnsubscribePipeline
+	595194384: { family: 'project', field: 'projectId' }, // UpdateNewThreadDefaults
+	1424176184: 'trackerConnection', // VerifyTrackerConnection
+	141171752: 'trackerConnection', // VoteTrackerPoker
+	4150249282: 'workflowItem', // WorkflowAnswerQuestion
+	1931806823: 'workflowItem', // WorkflowBindThread
+	4158962817: 'workflowItem', // WorkflowCancelItem
+	3393508470: 'workflowItem', // WorkflowCompleteTakeover
+	1792283305: 'workflowItem', // WorkflowCreateItemPR
+	2163033761: 'workflowItem', // WorkflowDiscardItem
+	2659721862: 'workflowItem', // WorkflowDiscardPreview
+	1236472344: 'workflowItem', // WorkflowDiscussPR
+	1005356607: 'workflowItem', // WorkflowDropUnit
+	819019128: 'workflowItem', // WorkflowFetchPRReviewComments
+	70120675: 'workflowItem', // WorkflowGetItem
+	4156752389: 'workflowItem', // WorkflowGetRunMap
+	3006532931: 'workflowItem', // WorkflowMergeItem
+	3764767257: 'workflowItem', // WorkflowPauseItem
+	124764894: 'workflowItem', // WorkflowPauseItemAndEndSessions
+	2570221545: 'workflowItem', // WorkflowRequestSoftStop
+	1986594501: 'workflowItem', // WorkflowRerunItem
+	3348479803: 'workflowItem', // WorkflowResolveGate
+	3138507556: 'workflowItem', // WorkflowResumeItem
+	2846965054: 'workflowItem', // WorkflowRetryFailedUnits
+	1648002260: 'workflowItem', // WorkflowRetryUnit
+	658224978: 'workflowItem', // WorkflowScheduleResume
+	1172404443: 'workflowItem', // WorkflowSendPRReviewCommentsToThread
+	1931942299: 'workflowItem', // WorkflowTakeOverUnit
+	2006703348: 'workflowItem', // WorkflowUnbindThread
+	146795716: 'terminal', // WriteTerminal
+};

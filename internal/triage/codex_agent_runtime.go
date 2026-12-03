@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/itemwire"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
@@ -75,14 +76,14 @@ func (r *Router) ListLiveCodexAgentTasks(threadID string) []store.Item {
 	if state := r.codexBackgroundIfPresent(threadID); state != nil {
 		for _, item := range state.agents {
 			var meta struct {
-				Active  bool             `json:"live_background_active"`
-				Runtime codexRuntimeMeta `json:"codex_runtime"`
+				itemmeta.BackgroundFields
+				Runtime *codexRuntimeMeta `json:"codex_runtime"`
 			}
-			if json.Unmarshal([]byte(item.Meta), &meta) != nil || !meta.Active {
+			if json.Unmarshal([]byte(item.Meta), &meta) != nil || !meta.IsLiveBackgroundActive() {
 				continue
 			}
 			item.Status, item.IsBackground = statusRunning, true
-			if decodeCodexItemMeta(json.RawMessage(item.Meta)).Runtime != nil {
+			if meta.Runtime != nil {
 				item.CreatedAt = meta.Runtime.StartedAt
 			}
 			items = append(items, item)
@@ -114,10 +115,8 @@ func (r *Router) CodexAgentIsLive(threadID, id string) bool {
 }
 
 func codexRuntimeActive(item store.Item) bool {
-	var meta struct {
-		Active bool `json:"live_background_active"`
-	}
-	return json.Unmarshal([]byte(item.Meta), &meta) == nil && meta.Active
+	fields, err := itemmeta.DecodeBackground(item.Meta)
+	return err == nil && fields.IsLiveBackgroundActive()
 }
 
 // Session teardown closes live executions by adding completion records. The

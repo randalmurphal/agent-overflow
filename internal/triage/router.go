@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
@@ -1609,7 +1610,7 @@ func userTextCountsAsThreadActivity(item store.Item) bool {
 		return true
 	}
 	var meta struct {
-		WireOnly bool `json:"wire_only"`
+		itemmeta.WireOnlyFields
 		usermessage.Meta
 	}
 	if err := json.Unmarshal([]byte(item.Meta), &meta); err != nil {

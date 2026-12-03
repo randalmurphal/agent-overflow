@@ -72,8 +72,11 @@ specifically trusted proxy boundary has already established another source.
 Every exported bound method is a wire RPC. It requires `//ao:scope <name>` and
 a route. `thread`, `project`, and `workspace` routes are inferred only from the
 supported first-parameter shapes; all other methods declare
-`//ao:route home|selected|all`. Scope answers whether a caller may act. Route
-answers which attached backend receives the call.
+`//ao:route home|selected|all`. Home-parked methods keyed by an entity family
+emit into `ROUTE_BY_ID_FAMILY` in `methodRoutes.ts` either by first-parameter
+inference (`itemID`, `terminalID`, `subscriptionID`, `connectionID`) or via
+`//ao:family <family>` / `//ao:family <family>:<field>`. Scope answers whether a
+caller may act. Route answers which attached backend receives the call.
 
 Fresh-confirmation operations also declare the supported step-up metadata and
 must pass the runtime step-up check. A method that only serves remote access
