@@ -4,9 +4,10 @@
  *
  * Each closes a construct whose half-arrived form renders as something
  * visibly wrong rather than as plain text — a bare `[^lab` chip, a half
- * `$$`-block, a dangling `[text](` link, an unclosed MDX tag. Unlike the
- * inline emphasis family (`incompleteMarkdown.inline.ts`), a lone delimiter
- * here is unambiguous, so speculative completion does not flicker.
+ * `$$`-block, a dangling `[text](` link, an unclosed MDX tag. Unlike
+ * speculative inline emphasis completers (removed because lone delimiters
+ * flicker mid-stream), a lone delimiter here is unambiguous, so speculative
+ * completion does not flicker.
  *
  * Registration order is load-bearing: `footnoteRef` must run before
  * `inlineCitation`, or a trailing `[^label` gets closed with a plain `]` and

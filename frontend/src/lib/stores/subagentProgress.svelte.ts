@@ -32,83 +32,122 @@ const EMPTY: SubagentProgress | undefined = undefined;
 
 const progressByKey = createKeyedSignalRegistry<SubagentProgress | undefined>(EMPTY);
 const codexAgents = createKeyedSignalRegistry<Item | undefined>(undefined);
-let codexRevision = 0;
-const codexRevisions = new Map<string, number>();
-
-export function codexAgentRevision(threadId: string): number { return codexRevisions.get(threadId) ?? 0; }
-
-export function liveCodexAgent(threadId: string, itemId: string): Item | undefined {
-  return codexAgents.get(progressKey(threadId, itemId));
-}
-
-export function hydrateCodexAgents(threadId: string, items: Item[], revision: number): void {
-  if (revision !== codexAgentRevision(threadId)) return;
-  for (const key of keysByThread.get(threadId) ?? []) codexAgents.drop(key);
-  for (const item of items) {
-    if (item.threadId !== threadId) continue;
-    const key = progressKey(threadId, item.id);
-    codexAgents.set(key, item);
-    let keys = keysByThread.get(threadId);
-    if (!keys) keysByThread.set(threadId, keys = new Set());
-    keys.add(key);
-  }
-  codexRevisions.set(threadId, ++codexRevision);
-}
-
 const keysByThread = new Map<string, Set<string>>();
-// Revisions of a thread's live ticks: the thread's latest change, each
-// launch's latest tick, and the thread's latest clear. A snapshot
-// read at an older revision never undoes a change that landed after the
-// read (hydrateSubagentProgress). A thread's launch revisions die with its
-// clear.
-let progressRevision = 0;
-const threadRevisions = new Map<string, number>();
-const launchRevisions = new Map<string, Map<string, number>>();
-const clearRevisions = new Map<string, number>();
 
-export function subagentProgressRevision(threadId: string): number { return threadRevisions.get(threadId) ?? 0; }
-
-function noteProgressChange(threadId: string, itemId: string): void {
-  const revision = ++progressRevision;
-  threadRevisions.set(threadId, revision);
-  let launches = launchRevisions.get(threadId);
-  if (!launches) launchRevisions.set(threadId, launches = new Map());
-  launches.set(itemId, revision);
+interface ActiveSnapshotRead {
+  readonly threadId: string;
+  cleared: boolean;
+  codexTouched: boolean;
+  readonly touchedLaunches: Set<string>;
 }
 
-/**
- * Install a thread's live ticks from a GetThreadLiveState snapshot read at
- * `revision`. The snapshot answers for every launch that has not changed
- * since the read: it sets the ones it lists and drops the ones it omits,
- * which have settled. A launch that ticked after the read keeps this
- * client's state, and a snapshot read before the thread was cleared is
- * refused.
- */
-export function hydrateSubagentProgress(threadId: string, entries: readonly SubagentProgressEvent[], revision: number): void {
-  if (!threadId || revision < (clearRevisions.get(threadId) ?? 0)) return;
-  const launches = launchRevisions.get(threadId);
-  const changedSinceRead = (itemId: string) => (launches?.get(itemId) ?? 0) > revision;
-  const named = new Set<string>();
-  let keys = keysByThread.get(threadId);
-  for (const entry of entries) {
-    if (entry.threadId !== threadId || !entry.itemId || !entry.progress) continue;
-    const key = progressKey(threadId, entry.itemId);
-    named.add(key);
-    if (changedSinceRead(entry.itemId)) continue;
-    progressByKey.set(key, { ...entry.progress, updatedAt: entry.updatedAt ?? 0 });
-    if (!keys) keysByThread.set(threadId, keys = new Set());
-    keys.add(key);
-  }
-  for (const key of keys ?? []) {
-    const itemId = key.slice(threadId.length + 1);
-    if (named.has(key) || changedSinceRead(itemId) || !progressByKey.get(key)) continue;
-    progressByKey.drop(key);
-    if (!codexAgents.get(key)) keys!.delete(key);
-  }
+// Outstanding snapshot reads per thread. Invalidation (clears and live ticks)
+// stamps only active reads and releases on settlement or cancellation, so the
+// store keeps zero tombstones or revision histories at rest and cannot lose
+// clear evidence under sibling traffic.
+const activeReadsByThread = new Map<string, Set<ActiveSnapshotRead>>();
+
+export interface SubagentSnapshotRead {
+  hydrateCodexAgents(items: Item[]): void;
+  hydrateProgress(entries: readonly SubagentProgressEvent[]): void;
+  release(): void;
 }
 
 function progressKey(threadId: string, itemId: string): string {
   return `${threadId}:${itemId}`;
+}
+
+export function beginSubagentSnapshotRead(threadId: string): SubagentSnapshotRead {
+  const state: ActiveSnapshotRead = {
+    threadId,
+    cleared: false,
+    codexTouched: false,
+    touchedLaunches: new Set(),
+  };
+  let released = false;
+  if (threadId) {
+    let reads = activeReadsByThread.get(threadId);
+    if (!reads) {
+      reads = new Set();
+      activeReadsByThread.set(threadId, reads);
+    }
+    reads.add(state);
+  }
+
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    if (!threadId) return;
+    const reads = activeReadsByThread.get(threadId);
+    if (!reads) return;
+    reads.delete(state);
+    if (reads.size === 0) activeReadsByThread.delete(threadId);
+  };
+
+  return {
+    hydrateCodexAgents(items: Item[]): void {
+      if (released || !threadId || state.cleared || state.codexTouched) return;
+      for (const key of keysByThread.get(threadId) ?? []) codexAgents.drop(key);
+      let keys = keysByThread.get(threadId);
+      if (keys) {
+        for (const key of Array.from(keys)) {
+          if (!progressByKey.get(key)) keys.delete(key);
+        }
+        if (keys.size === 0) {
+          keysByThread.delete(threadId);
+          keys = undefined;
+        }
+      }
+      for (const item of items) {
+        if (item.threadId !== threadId) continue;
+        const key = progressKey(threadId, item.id);
+        codexAgents.set(key, item);
+        if (!keys) keysByThread.set(threadId, keys = new Set());
+        keys.add(key);
+      }
+      const active = activeReadsByThread.get(threadId);
+      if (active) {
+        for (const other of active) other.codexTouched = true;
+      }
+    },
+
+    /**
+     * Install a thread's live ticks from a GetThreadLiveState snapshot read.
+     * The snapshot answers for every launch that has not changed since the
+     * read: it sets the ones it lists and drops the ones it omits, which have
+     * settled. A launch that ticked after the read keeps this client's state,
+     * and a snapshot read before the thread was cleared is refused.
+     */
+    hydrateProgress(entries: readonly SubagentProgressEvent[]): void {
+      if (released || !threadId || state.cleared) return;
+      const named = new Set<string>();
+      let keys = keysByThread.get(threadId);
+      for (const entry of entries) {
+        if (entry.threadId !== threadId || !entry.itemId || !entry.progress) continue;
+        const key = progressKey(threadId, entry.itemId);
+        named.add(key);
+        if (state.touchedLaunches.has(entry.itemId)) continue;
+        progressByKey.set(key, { ...entry.progress, updatedAt: entry.updatedAt ?? 0 });
+        if (!keys) keysByThread.set(threadId, keys = new Set());
+        keys.add(key);
+      }
+      for (const key of Array.from(keys ?? [])) {
+        const itemId = key.slice(threadId.length + 1);
+        if (named.has(key) || state.touchedLaunches.has(itemId) || !progressByKey.get(key)) continue;
+        progressByKey.drop(key);
+        if (!codexAgents.get(key)) keys!.delete(key);
+      }
+      if (keys && keys.size === 0) {
+        keysByThread.delete(threadId);
+      }
+    },
+
+    release,
+  };
+}
+
+export function liveCodexAgent(threadId: string, itemId: string): Item | undefined {
+  return codexAgents.get(progressKey(threadId, itemId));
 }
 
 /** Tracked read: the latest live tick for a launch, or undefined. */
@@ -125,43 +164,54 @@ export function liveSubagentProgress(
 export function applySubagentProgress(evt: SubagentProgressEvent | undefined): void {
   if (!evt || !evt.threadId || !evt.itemId || !evt.progress) return;
   const key = progressKey(evt.threadId, evt.itemId);
-  if (evt.codexAgent && evt.codexAgent.threadId === evt.threadId && evt.codexAgent.id === evt.itemId) {
-    codexAgents.set(key, evt.codexAgent);
-    codexRevisions.set(evt.threadId, ++codexRevision);
-  }
-  progressByKey.set(key, { ...evt.progress, updatedAt: evt.updatedAt ?? 0 });
-  noteProgressChange(evt.threadId, evt.itemId);
   let keys = keysByThread.get(evt.threadId);
   if (!keys) {
     keys = new Set();
     keysByThread.set(evt.threadId, keys);
   }
   keys.add(key);
+  const codexAgent = evt.codexAgent && evt.codexAgent.threadId === evt.threadId && evt.codexAgent.id === evt.itemId
+    ? evt.codexAgent
+    : undefined;
+  if (codexAgent) {
+    codexAgents.set(key, codexAgent);
+  }
+  progressByKey.set(key, { ...evt.progress, updatedAt: evt.updatedAt ?? 0 });
+
+  const active = activeReadsByThread.get(evt.threadId);
+  if (active) {
+    for (const read of active) {
+      read.touchedLaunches.add(evt.itemId);
+      if (codexAgent) read.codexTouched = true;
+    }
+  }
 }
 
 /** Drop a thread's ticks — session teardown, thread delete/archive. */
 export function clearSubagentProgressForThread(threadId: string): void {
   if (!threadId) return;
   const keys = keysByThread.get(threadId);
-  codexRevisions.set(threadId, ++codexRevision);
-  const revision = ++progressRevision;
-  threadRevisions.set(threadId, revision);
-  clearRevisions.set(threadId, revision);
-  launchRevisions.delete(threadId);
-  if (!keys) return;
-  for (const key of keys) { progressByKey.drop(key); codexAgents.drop(key); }
-  keysByThread.delete(threadId);
+  if (keys) {
+    for (const key of keys) { progressByKey.drop(key); codexAgents.drop(key); }
+    keysByThread.delete(threadId);
+  }
+  const active = activeReadsByThread.get(threadId);
+  if (active) {
+    for (const read of active) read.cleared = true;
+  }
+}
+
+/** Diagnostic count of active snapshot read handles (tests only). */
+export function activeSubagentReadCountForTest(): number {
+  let count = 0;
+  for (const reads of activeReadsByThread.values()) count += reads.size;
+  return count;
 }
 
 /** Test-only fixture isolation, matching the sibling stores. */
 export function resetForTest(): void {
   progressByKey.reset();
   codexAgents.reset();
-  codexRevisions.clear();
-  codexRevision++;
-  threadRevisions.clear();
-  launchRevisions.clear();
-  clearRevisions.clear();
-  progressRevision++;
   keysByThread.clear();
+  activeReadsByThread.clear();
 }

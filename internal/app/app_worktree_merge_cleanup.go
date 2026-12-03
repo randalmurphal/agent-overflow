@@ -196,13 +196,17 @@ func (c *mergedPRCleanupState) signalLocked() {
 // status refresh, so it only hands the answer to the worker: the latest
 // answer per checkout and branch, bounded by the checkouts being looked up.
 func (a *App) observeOpenPR(obs gitops.OpenPRObservation) {
+	canonical := obs.CanonicalCwd
+	if canonical == "" {
+		canonical = gitops.CanonicalPath(obs.Cwd)
+	}
 	c := &a.mergedPRs
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.observed == nil {
 		c.observed = make(map[string]gitops.OpenPRObservation)
 	}
-	c.observed[gitops.CanonicalPath(obs.Cwd)+"\x00"+obs.Branch] = obs
+	c.observed[canonical+"\x00"+obs.Branch] = obs
 	c.signalLocked()
 }
 

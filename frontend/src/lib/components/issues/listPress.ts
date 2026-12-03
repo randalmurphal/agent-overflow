@@ -63,6 +63,7 @@ interface Pressing<T> extends ListPress<T> {
  * `destroy` runs as the screen goes. */
 export function createListPress<T>(screen: ListPressScreen<T>): { down(event: PointerEvent): void; destroy(): void } {
   let press: Pressing<T> | null = null;
+  let lastCarry: Carry | null = null;
 
   function end(): void {
     window.removeEventListener('pointermove', move);
@@ -103,6 +104,7 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
       (mod) => {
         if (press !== p) return;
         p.carry = screen.pickUp(mod, p);
+        if (p.carry) lastCarry = p.carry;
         if (!p.carry) end();
       },
       (err: unknown) => {
@@ -136,9 +138,10 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
   return {
     down,
     destroy() {
-      const p = press;
+      const carry = press?.carry ?? lastCarry;
+      lastCarry = null;
       end();
-      p?.carry?.cancel();
+      carry?.abort();
     },
   };
 }

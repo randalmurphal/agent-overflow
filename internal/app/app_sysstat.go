@@ -61,7 +61,7 @@ var (
 // display values before triggering reactive updates.
 func (a *App) startSystemStatsSampler() {
 	ctx := a.lifeCtx()
-	go func() {
+	a.bgLoops.Go(func() {
 		// Prime seeds gopsutil's per-process delta state so the first
 		// ticker emit has a meaningful window to compute against.
 		systemStatsPrimeFn(ctx)
@@ -76,7 +76,7 @@ func (a *App) startSystemStatsSampler() {
 				a.emitSystemStats(ctx)
 			}
 		}
-	}()
+	})
 }
 
 func (a *App) emitSystemStats(ctx context.Context) {

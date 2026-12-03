@@ -28,6 +28,9 @@ var ErrNoRoom = errors.New("too many review images are loading or being sent; tr
 // ErrCleared is a load that finished after Clear: it published nothing.
 var ErrCleared = errors.New("the review images were cleared while this one loaded; try again")
 
+// ErrClosed is a load attempted or finishing after Close (shutdown).
+var ErrClosed = errors.New("the review image store is closed")
+
 // Entry is one held image.
 type Entry struct {
 	// ID is what a ticketed URL names: 16 random bytes, unpadded base64url.
@@ -86,6 +89,7 @@ type Store struct {
 	// room is closed, and replaced, whenever bytes are released or an
 	// entry becomes evictable.
 	room       chan struct{}
+	closed     bool
 	sweepTimer *time.Timer
 	sweepGen   uint64
 }
@@ -146,6 +150,10 @@ func (s *Store) LoadWithin(ctx context.Context, key string, limit int64, fill fu
 	}
 	s.mu.Lock()
 	for {
+		if s.closed {
+			s.mu.Unlock()
+			return Entry{}, ErrClosed
+		}
 		s.dropExpiredLocked()
 		if held, ok := s.byKey[key]; ok {
 			s.lru.MoveToFront(held.elem)
@@ -190,6 +198,9 @@ func (s *Store) LoadWithin(ctx context.Context, key string, limit int64, fill fu
 		}
 		if fillErr == nil && buf == nil {
 			fillErr = errors.New("reviewimage: the load took no buffer")
+		}
+		if fillErr == nil && s.closed {
+			fillErr = ErrClosed
 		}
 		if fillErr == nil && s.gen != gen {
 			fillErr = ErrCleared
@@ -254,6 +265,9 @@ func (s *Store) LoadWithin(ctx context.Context, key string, limit int64, fill fu
 func (s *Store) Open(id string) (Content, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return Content{}, false
+	}
 	s.dropExpiredLocked()
 	held, ok := s.byID[id]
 	if !ok {
@@ -269,6 +283,10 @@ func (s *Store) Open(id string) (Content, bool) {
 // false when no entry has id.
 func (s *Store) View(id string, fn func(data []byte) error) (bool, error) {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false, nil
+	}
 	s.dropExpiredLocked()
 	held, ok := s.byID[id]
 	if ok {
@@ -298,6 +316,24 @@ func (s *Store) Clear() {
 		element = next
 	}
 	s.stopSweepLocked()
+}
+
+// Close permanently clears the store, stops its sweep timer, and rejects any
+// in-flight or subsequent load so shutdown cannot retain entries or re-arm a
+// sweep timer.
+func (s *Store) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	s.gen++
+	s.loads = map[string]*load{}
+	for element := s.lru.Front(); element != nil; {
+		next := element.Next()
+		s.unlistLocked(element.Value.(*entry))
+		element = next
+	}
+	s.stopSweepLocked()
+	s.wakeLocked()
 }
 
 func (s *Store) stopSweepLocked() {

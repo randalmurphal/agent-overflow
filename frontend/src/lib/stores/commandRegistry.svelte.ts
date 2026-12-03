@@ -11,6 +11,7 @@
 // when-expression gating all live in keybindings.svelte.ts; palette UI lives
 // in CommandPalette.svelte.
 
+import { SvelteMap } from 'svelte/reactivity';
 import type { WhenNode } from './keybindingParser';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import type { ThreadPane } from './thread.svelte';
@@ -220,7 +221,7 @@ interface RegisteredCommand extends Command {
   offeredAst: WhenNode | null;
 }
 
-const commands: Map<string, RegisteredCommand> = $state(new Map());
+const commands = new SvelteMap<string, RegisteredCommand>();
 
 export function registerCommand(cmd: Command): void {
   const whenAst = cmd.when ? tryParseWhen(cmd.when) : null;

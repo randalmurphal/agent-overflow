@@ -21,8 +21,11 @@ import {
   loadWorkflowDetail,
   loadWorkflowsOverlayData,
   recordWorkflowReceipt,
+  refreshWorkflowRunsSoon,
   retainWorkflowDetails,
+  retainWorkflowOverlay,
 } from './workflowRuns.svelte';
+import { getWorkflowsHomeGroups, resetWorkflowsHomeForTest } from './workflowsHome.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { trimColdCaches } from '../utils/idleCacheTrim';
@@ -279,5 +282,112 @@ describe('workflowRuns store', () => {
 
     expect(getWorkflowCatalog('p1')).toBeUndefined();
     expect(getWorkflowCosts()).toEqual({});
+  });
+
+  it('refreshes open run detail within maxWait during sustained phase bursts and cancels on navigation', async () => {
+    vi.useFakeTimers();
+    try {
+      setBindingMock('WorkflowGetItem', async (itemId: string) => detail(itemId));
+      await loadWorkflowDetail('run-1');
+      getBindingMock('WorkflowGetItem')?.mockClear();
+
+      // Leading edge fires immediately.
+      applyWorkflowPhaseState({
+        itemId: 'run-1', phaseId: 'p1', attempt: 1, status: 'running', unitId: 'u0', occurredAt: 1,
+      });
+      await Promise.resolve();
+      expect(getBindingMock('WorkflowGetItem')).toHaveBeenCalledTimes(1);
+
+      // Continuous 50ms events (< 150ms delay) must still refresh within 1000ms maxWait.
+      for (let i = 1; i <= 25; i++) {
+        await vi.advanceTimersByTimeAsync(50);
+        applyWorkflowPhaseState({
+          itemId: 'run-1', phaseId: 'p1', attempt: 1, status: 'running', unitId: `u${i}`, occurredAt: i + 1,
+        });
+      }
+      expect(getBindingMock('WorkflowGetItem')?.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+      // After a quiet period, the next isolated phase event fires immediately on the leading edge.
+      await vi.advanceTimersByTimeAsync(500);
+      const callsAfterQuiet = getBindingMock('WorkflowGetItem')?.mock.calls.length ?? 0;
+      applyWorkflowPhaseState({
+        itemId: 'run-1', phaseId: 'p2', attempt: 1, status: 'running', unitId: 'u-quiet', occurredAt: 99,
+      });
+      expect(getBindingMock('WorkflowGetItem')).toHaveBeenCalledTimes(callsAfterQuiet + 1);
+
+      // Navigating away disposes pending detail timers so no post-navigation RPC fires.
+      const callsBeforeNav = getBindingMock('WorkflowGetItem')?.mock.calls.length ?? 0;
+      retainWorkflowDetails(null);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(getBindingMock('WorkflowGetItem')).toHaveBeenCalledTimes(callsBeforeNav);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reconciles a terminal transition arriving while initial detail load is still in flight', async () => {
+    let resolveInitial!: (d: WorkflowItemDetail) => void;
+    let calls = 0;
+    setBindingMock('WorkflowGetItem', (itemId: string) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<WorkflowItemDetail>((resolve) => {
+          resolveInitial = resolve;
+        });
+      }
+      return Promise.resolve({
+        ...detail(itemId),
+        outputs: { reconciled: true },
+      } as unknown as WorkflowItemDetail);
+    });
+
+    const initialLoad = loadWorkflowDetail('run-1');
+    expect(calls).toBe(1);
+
+    applyWorkflowItemState({ itemId: 'run-1', projectId: 'p1', from: 'running', to: 'done' });
+    expect(calls).toBe(2);
+
+    // Resolving the superseded initial load must not overwrite the reconciled detail.
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveInitial(detail('run-1'));
+    await initialLoad;
+    expect(getWorkflowDetail('run-1')?.outputs).toEqual({ reconciled: true });
+  });
+
+  it('coalesces run-list refreshes and fires within maxWait under sustained bursts', async () => {
+    vi.useFakeTimers();
+    try {
+      setBindingMock('WorkflowListUnresolvedItems', async () => [item('run-1')]);
+      await hydrateWorkflowAttention();
+      getBindingMock('WorkflowListUnresolvedItems')?.mockClear();
+
+      for (let i = 0; i < 15; i++) {
+        refreshWorkflowRunsSoon();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(getBindingMock('WorkflowListUnresolvedItems')?.mock.calls.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('resets workflowsHome derived cache on idle trim only when the overlay is unmounted', async () => {
+    resetWorkflowsHomeForTest();
+    overlayBindings([item('run-1')]);
+    const release = retainWorkflowOverlay();
+    await loadWorkflowsOverlayData(['p1']);
+    expect(getWorkflowsHomeGroups()).toHaveLength(1);
+
+    // While mounted, idle trim must not drop cached catalogs or home groups.
+    trimColdCaches();
+    expect(getWorkflowCatalog('p1')).toBeDefined();
+    expect(getWorkflowsHomeGroups()).toHaveLength(1);
+
+    release();
+    trimColdCaches();
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+    expect(getWorkflowsHomeGroups()[0]?.definitions ?? []).toEqual([]);
+    resetWorkflowsHomeForTest();
   });
 });

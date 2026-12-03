@@ -151,6 +151,7 @@ type statusScan struct {
 // tree beside the read instead (startChurnInputs).
 func (c *Core) scanStatus(cwd string) statusScan {
 	in := c.startChurnInputs(cwd, c.nowFn())
+	defer in.end()
 	var scan statusScan
 	// C locale: the non-repo classification in baseStatus matches git's
 	// own English message, which a git built with NLS would otherwise
@@ -199,6 +200,8 @@ func (c *Core) baseStatus(cwd string) (GitStatus, error) {
 		untrackedFiles int
 		pending        string
 	)
+	forgeCanonical, forgeEpoch, endForge := c.beginForgeRead(cwd)
+	defer endForge()
 	wg.Add(5)
 
 	go func() {
@@ -257,7 +260,7 @@ func (c *Core) baseStatus(cwd string) (GitStatus, error) {
 	// the current origin identity without a second read. Recorded here rather
 	// than inside the goroutine above so a non-repo cwd, whose origin read is
 	// one of the discarded failures, still leaves no entry behind.
-	forge := c.recordOrigin(cwd, origin, c.nowFn())
+	forge := c.recordOriginIfEpoch(cwd, forgeCanonical, origin, c.nowFn(), forgeEpoch)
 
 	status := GitStatus{
 		Branch:      parsed.branch,

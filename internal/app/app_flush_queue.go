@@ -2188,6 +2188,14 @@ type injectedQueueOptions struct {
 	// session when it has none (queueAgentNotice), so the queue write does
 	// not hand it to the dispatcher, which would start one too.
 	noticeStarts bool
+	// allowDuringShutdown lets teardown put-backs of already-accepted messages
+	// (requeueRequest, requeueAssistantMessage; always paired with held: true)
+	// restore their durable queue row while postSendWG still keeps SQLite open.
+	allowDuringShutdown bool
+	// mutationsHeld reports that the caller already holds LockMutations(threadID)
+	// on this exact thread (e.g., settleQueueForTeardownCtx settling same-thread
+	// unread request requeues atomically under the same lock hold as the restore).
+	mutationsHeld bool
 	// origin and originThread attribute the queued message to the agent
 	// thread that asked for it. They land on the payload so the dispatch
 	// that persists the row later stamps the same attribution an immediate
@@ -2231,13 +2239,15 @@ func (a *App) dropDurableFlushQueue(threadID string) (held []ownedMessage) {
 func (a *App) registerQueueItem(
 	threadID string, message string, opts SendMessageOptions, injected injectedQueueOptions,
 ) (QueuedItem, error) {
-	endAdmission, admitErr := a.workAdmission.begin(a.lifeCtx())
-	if admitErr != nil {
-		return QueuedItem{}, admitErr
+	if endAdmission, admitErr := a.workAdmission.begin(a.lifeCtx()); admitErr != nil {
+		if !injected.allowDuringShutdown || (!a.shuttingDown.Load() && !errors.Is(admitErr, ErrShuttingDown)) {
+			return QueuedItem{}, admitErr
+		}
+	} else {
+		defer endAdmission()
 	}
-	defer endAdmission()
 
-	if a.shuttingDown.Load() {
+	if a.shuttingDown.Load() && !injected.allowDuringShutdown {
 		return QueuedItem{}, ErrShuttingDown
 	}
 	if strings.TrimSpace(threadID) == "" {
@@ -2261,15 +2271,33 @@ func (a *App) registerQueueItem(
 	if opts.RevisionSourceDiffReview == nil && len(opts.RevisionSourceDiffCommentIDs) > 0 {
 		return QueuedItem{}, fmt.Errorf("register queue item: diff review comments require a source diff review")
 	}
-	lock := a.threadApplication().LockMutable
-	if injected.appWritten {
-		lock = a.threadApplication().LockDeliverable
+	if injected.mutationsHeld && injected.appWritten {
+		if err := a.threadApplication().CheckDeliverable(threadID); err != nil {
+			return QueuedItem{}, err
+		}
+	} else {
+		lock := a.threadApplication().LockMutable
+		if injected.appWritten {
+			lock = a.threadApplication().LockDeliverable
+		}
+		lockCtx := context.Background()
+		var cancelLock context.CancelFunc
+		if injected.allowDuringShutdown {
+			if a.shuttingDown.Load() {
+				lockCtx, cancelLock = context.WithTimeout(context.Background(), sessionShutdownTimeout)
+			} else {
+				lockCtx = a.flushDispatchCancelContext()
+			}
+		}
+		unlock, err := lock(lockCtx, threadID)
+		if cancelLock != nil {
+			cancelLock()
+		}
+		if err != nil {
+			return QueuedItem{}, err
+		}
+		defer unlock()
 	}
-	unlock, err := lock(context.Background(), threadID)
-	if err != nil {
-		return QueuedItem{}, err
-	}
-	defer unlock()
 	// Thread-existence check: a stale or attacker-supplied threadID
 	// would otherwise grow a permanent in-memory queue entry that
 	// CleanupThread never sweeps (no session ever attached). Same

@@ -101,7 +101,7 @@ type previewState struct {
 // exits when the life context is cancelled.
 func (a *App) startDevServerPreviews() {
 	ctx := a.lifeCtx()
-	go func() {
+	a.bgLoops.Go(func() {
 		ticker := time.NewTicker(devServerScanInterval)
 		defer ticker.Stop()
 		for {
@@ -115,7 +115,7 @@ func (a *App) startDevServerPreviews() {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // devServerScanTick runs one pass and reports whether the loop goes on.

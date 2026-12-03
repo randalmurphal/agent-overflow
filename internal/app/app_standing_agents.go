@@ -252,6 +252,10 @@ func (a *App) queueAssistantMessage(threadID, sendID, name, body string) error {
 // back on its thread's queue, held: the next session start sends it. A
 // thread that is archived or gone takes none.
 func (a *App) requeueAssistantMessage(threadID, sendID, body string) {
+	a.requeueAssistantMessageWithLock(threadID, sendID, body, false)
+}
+
+func (a *App) requeueAssistantMessageWithLock(threadID, sendID, body string, mutationsHeld bool) {
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
 		log.Printf("assistants: requeue %s on %s: %v", sendID, threadID, err)
@@ -263,12 +267,14 @@ func (a *App) requeueAssistantMessage(threadID, sendID, body string) {
 		return
 	}
 	if _, err := a.registerQueueItem(threadID, message.Text(), SendMessageOptions{SendID: sendID}, injectedQueueOptions{
-		preserveDraft:     true,
-		held:              true,
-		appWritten:        true,
-		heldWhileArchived: true,
-		origin:            message.Origin(),
-		originWake:        message.Attribution().Wake,
+		preserveDraft:       true,
+		held:                true,
+		appWritten:          true,
+		heldWhileArchived:   true,
+		allowDuringShutdown: true,
+		mutationsHeld:       mutationsHeld,
+		origin:              message.Origin(),
+		originWake:          message.Attribution().Wake,
 	}); err != nil && !errors.Is(err, errThreadArchived) {
 		log.Printf("assistants: requeue %s on %s: %v", sendID, threadID, err)
 	}

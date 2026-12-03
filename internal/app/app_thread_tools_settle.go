@@ -308,22 +308,36 @@ func (a *App) sessionEndSettlement(threadID, turnID string) (store.ThreadRequest
 // One its queue refuses (an archived thread, a failed write) settles as
 // never read.
 func (a *App) giveBackRequest(threadID, token string, message usermessage.AgentMessage) {
-	a.runThreadSettlementWorkDetached(a.giveBackRequestWork(threadID, token, message))
+	actualTarget, requeued, work := a.giveBackRequestWorkWithLock(threadID, token, message, false)
+	a.runThreadSettlementWorkDetached(work)
+	if requeued && actualTarget != threadID {
+		a.flushIdleRetargetedSuccessor(actualTarget)
+	}
 }
 
-// giveBackRequestWork is giveBackRequest returning the work a settlement owes
-// instead of running it, for a restore that gives back several requests and
-// runs their work together.
-func (a *App) giveBackRequestWork(threadID, token string, message usermessage.AgentMessage) threadSettlementWork {
+func (a *App) giveBackRequestWorkWithLock(threadID, token string, message usermessage.AgentMessage, mutationsHeld bool) (actualTarget string, requeued bool, work threadSettlementWork) {
 	tools := a.threadTools()
 	if !tools.returnRequestNotTakenIn(threadID, token) {
-		return threadSettlementWork{}
+		return threadID, false, threadSettlementWork{}
 	}
-	if err := tools.requeueRequest(token, threadID, message); err != nil {
-		log.Printf("thread tools: give request %s back to %s: %v", token, threadID, err)
-		return a.settleReceiptNotRead(threadID, token, store.ThreadReceiptAccepted, threadtools.CauseSessionEndedUnread)
+	actualTarget, err := tools.requeueRequestWithLock(token, threadID, message, mutationsHeld)
+	if err != nil {
+		log.Printf("thread tools: give request %s back to %s: %v", token, actualTarget, err)
+		return actualTarget, false, a.settleReceiptNotRead(actualTarget, token, store.ThreadReceiptAccepted, threadtools.CauseSessionEndedUnread)
 	}
-	return threadSettlementWork{}
+	return actualTarget, true, threadSettlementWork{}
+}
+
+// flushIdleRetargetedSuccessor wakes a live, idle assistant successor thread
+// that just received a held requeued request from a superseded thread's teardown
+// so the message does not sit parked until an unrelated turn or restart.
+func (a *App) flushIdleRetargetedSuccessor(targetThreadID string) {
+	if targetThreadID == "" || a.triage == nil || a.shuttingDown.Load() {
+		return
+	}
+	if _, live := a.sessionManager().get(targetThreadID); live && !a.threadTurnInFlight(targetThreadID) {
+		a.triage.FlushQueuedItems(targetThreadID)
+	}
 }
 
 // settleReceiptNotRead settles one receipt `interrupted` for why, the code

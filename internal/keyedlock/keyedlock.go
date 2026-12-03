@@ -117,6 +117,9 @@ func (r *Registry) Refs(key string) int {
 func (r *Registry) reference(key string) *entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.locks == nil {
+		r.locks = make(map[string]*entry)
+	}
 	lock, ok := r.locks[key]
 	if !ok {
 		lock = &entry{sem: make(chan struct{}, 1)}

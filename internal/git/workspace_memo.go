@@ -19,12 +19,14 @@ const workspaceMemoTTL = 30 * time.Minute
 // and the last writer wins. The zero value is ready to use.
 type workspaceMemo[T any] struct {
 	mu      sync.Mutex
+	epochs  keyEpochs
 	entries map[string]workspaceMemoEntry[T]
 }
 
 type workspaceMemoEntry[T any] struct {
-	lastUsed time.Time
-	value    T
+	canonical string
+	lastUsed  time.Time
+	value     T
 }
 
 // snapshot returns cwd's stored value.
@@ -35,18 +37,73 @@ func (m *workspaceMemo[T]) snapshot(cwd string) (T, bool) {
 	return entry.value, ok
 }
 
+// beginRead snapshots cwd's stored value, captures its live canonical path
+// outside the lock, and registers an active per-key epoch so ForgetWorktree
+// rejects stale writebacks for cwd without disturbing sibling workspaces.
+func (m *workspaceMemo[T]) beginRead(cwd string) (T, bool, string, uint64, func()) {
+	canonical := CanonicalPath(cwd)
+	m.mu.Lock()
+	entry, ok := m.entries[cwd]
+	epoch := m.epochs.begin(cwd, canonical)
+	m.mu.Unlock()
+	return entry.value, ok, canonical, epoch, func() {
+		m.mu.Lock()
+		m.epochs.end(cwd, canonical)
+		m.mu.Unlock()
+	}
+}
+
 // store replaces cwd's value and drops workspaces whose last store is
 // past workspaceMemoTTL.
 func (m *workspaceMemo[T]) store(cwd string, value T, now time.Time) {
+	canonical := CanonicalPath(cwd)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.storeLocked(cwd, canonical, value, now)
+}
+
+// storeIfEpoch replaces cwd's value only when no eviction bumped cwd's epoch
+// since the scan started.
+func (m *workspaceMemo[T]) storeIfEpoch(cwd, canonical string, value T, now time.Time, epoch uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.epochs.current(cwd, epoch) {
+		return
+	}
+	m.storeLocked(cwd, canonical, value, now)
+}
+
+func (m *workspaceMemo[T]) storeLocked(cwd, canonical string, value T, now time.Time) {
 	if m.entries == nil {
 		m.entries = make(map[string]workspaceMemoEntry[T])
 	}
-	m.entries[cwd] = workspaceMemoEntry[T]{lastUsed: now, value: value}
+	m.entries[cwd] = workspaceMemoEntry[T]{canonical: canonical, lastUsed: now, value: value}
 	for key, entry := range m.entries {
 		if now.Sub(entry.lastUsed) > workspaceMemoTTL {
 			delete(m.entries, key)
 		}
 	}
+}
+
+func (m *workspaceMemo[T]) discoverMatching(seen map[string]struct{}, add func(string)) {
+	m.mu.Lock()
+	for k, entry := range m.entries {
+		if matchesPathSet(seen, k, entry.canonical) {
+			add(k)
+			add(entry.canonical)
+		}
+	}
+	m.epochs.discoverMatching(seen, add)
+	m.mu.Unlock()
+}
+
+func (m *workspaceMemo[T]) deleteMatching(seen map[string]struct{}) {
+	m.mu.Lock()
+	for k, entry := range m.entries {
+		if matchesPathSet(seen, k, entry.canonical) {
+			delete(m.entries, k)
+		}
+	}
+	m.epochs.bumpMatching(seen)
+	m.mu.Unlock()
 }

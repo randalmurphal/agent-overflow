@@ -1,6 +1,9 @@
 package app
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // workGroup counts goroutines as a sync.WaitGroup does, for work that
 // starts at any time and from any goroutine: an emit, a provider event, a
@@ -17,8 +20,9 @@ type workGroup struct {
 	n    int
 	// zeros counts the moments n reached zero, so a Wait wakes at the
 	// first one even when a member has started again since.
-	zeros  uint64
-	closed bool
+	zeros   uint64
+	waiters int
+	closed  bool
 }
 
 // Go runs fn on its own goroutine as a member and reports true, or runs
@@ -84,6 +88,35 @@ func (g *workGroup) Close() {
 	g.Wait()
 }
 
+// CloseWithTimeout refuses every later Go and waits up to timeout for running
+// members to exit, returning true if all exited before the deadline.
+func (g *workGroup) CloseWithTimeout(timeout time.Duration) bool {
+	g.Stop()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.n == 0 {
+		return true
+	}
+	if timeout <= 0 {
+		return false
+	}
+	if g.idle.L == nil {
+		g.idle.L = &g.mu
+	}
+	expired := false
+	timer := time.AfterFunc(timeout, func() {
+		g.mu.Lock()
+		expired = true
+		g.idle.Broadcast()
+		g.mu.Unlock()
+	})
+	defer timer.Stop()
+	for g.n > 0 && !expired {
+		g.idle.Wait()
+	}
+	return g.n == 0
+}
+
 // addMember moves the count. Only Go and its members' ends call it: a
 // member counted any other way would bypass Close.
 func (g *workGroup) addMember(delta int) {
@@ -105,7 +138,15 @@ func (g *workGroup) Wait() {
 	if g.idle.L == nil {
 		g.idle.L = &g.mu
 	}
+	g.waiters++
+	defer func() { g.waiters-- }()
 	for start := g.zeros; g.n > 0 && g.zeros == start; {
 		g.idle.Wait()
 	}
+}
+
+func (g *workGroup) hasWaiters() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waiters > 0
 }

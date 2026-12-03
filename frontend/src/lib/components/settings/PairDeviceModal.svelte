@@ -46,6 +46,7 @@
   import { INPUT_CLASS } from './styles';
   import { pairingTurns, type PairingTurn } from './pairingTurns';
   import { accessLostText, approvalAnswer, foldPairing, pairingSettled, refusalShownBy, type PairingAnswer, type PairingHeld } from './pairingProgress';
+  import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
 
   interface Props {
     open: boolean;
@@ -150,11 +151,10 @@
   const cannotMint = $derived(!hello || minting !== null || (explicitNetworks && (loadingNetworks || networkOptions.length === 0)));
   let deciding = $state(false);
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
-  let nowMs = $state(Date.now());
+  const clock = createSharedNowClock(() => open && link !== null && screen === 'share');
 
   const POLL_INTERVAL_MS = 2_000;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let clockTimer: ReturnType<typeof setInterval> | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   // The QR carries the same URL the copy row shows. uqr paints its own
@@ -164,15 +164,13 @@
 
   let countdown = $derived.by(() => {
     if (!link || screen !== 'share') return '';
-    const left = Math.max(0, Math.floor((link.invite.expiresAtMs - nowMs) / 1000));
+    const left = Math.max(0, Math.floor((link.invite.expiresAtMs - clock.now) / 1000));
     return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   });
 
   function stopTimers(): void {
     if (pollTimer !== null) clearInterval(pollTimer);
-    if (clockTimer !== null) clearInterval(clockTimer);
     pollTimer = null;
-    clockTimer = null;
   }
 
   function reset(): void {
@@ -239,7 +237,6 @@
       minting = null;
       turn = turns.begin();
       stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false } };
-      nowMs = Date.now();
       startWatching(turn, invite.linkId);
     } catch (err) {
       addErrorToast(`Failed to mint a pairing link: ${errString(err)}`, err);
@@ -250,9 +247,6 @@
 
   function startWatching(at: PairingTurn, linkId: string): void {
     stopTimers();
-    clockTimer = setInterval(() => {
-      nowMs = Date.now();
-    }, 1_000);
     pollTimer = setInterval(() => {
       void poll(at, linkId);
     }, POLL_INTERVAL_MS);

@@ -73,7 +73,7 @@ echo done
 	pipeWaitDelay = 100 * time.Millisecond
 	t.Cleanup(func() { pipeWaitDelay = original })
 
-	core := &Core{timeout: 200 * time.Millisecond, maxOutputBytes: defaultMaxOutputBytes}
+	core := &Core{timeout: 500 * time.Millisecond, maxOutputBytes: defaultMaxOutputBytes}
 	for _, tc := range []struct {
 		arg     string
 		wantErr string

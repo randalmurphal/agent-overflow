@@ -78,7 +78,8 @@ type liveApplyKey struct {
 // leaf: methods never call into App, stores, providers, or callbacks while it
 // is held.
 type Manager struct {
-	mu sync.RWMutex
+	mu     sync.RWMutex
+	closed bool
 
 	sessions                            map[string]Entry
 	starting                            map[string]*Start
@@ -180,6 +181,24 @@ func (m *Manager) Put(threadID string, entry Entry) {
 		start.Registered = entry
 	}
 	m.mu.Unlock()
+}
+
+// PutIfOpen registers entry unless CloseAndSnapshot has closed the registry
+// for shutdown. Callers that receive false must close entry themselves.
+func (m *Manager) PutIfOpen(threadID string, entry Entry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	if displaced, ok := m.sessions[threadID]; ok {
+		m.purgeClaudeLiveConfigState(displaced.Token)
+	}
+	m.sessions[threadID] = entry
+	if start := m.starting[threadID]; start != nil {
+		start.Registered = entry
+	}
+	return true
 }
 
 func (m *Manager) Take(threadID string) (Entry, bool) {
@@ -516,6 +535,21 @@ func (m *Manager) TakeIdle(threadID string, cutoffNano int64) (Entry, bool) {
 	}
 	m.remove(threadID, entry)
 	return entry, true
+}
+
+// CloseAndSnapshot marks the registry closed to PutIfOpen and atomically
+// takes all currently registered sessions for shutdown teardown.
+func (m *Manager) CloseAndSnapshot() map[string]Entry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	result := make(map[string]Entry, len(m.sessions))
+	for threadID, entry := range m.sessions {
+		result[threadID] = entry
+		m.purgeClaudeLiveConfigState(entry.Token)
+	}
+	m.sessions = make(map[string]Entry)
+	return result
 }
 
 func (m *Manager) SnapshotAndClear() map[string]Entry {

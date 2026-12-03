@@ -46,6 +46,9 @@ type LocalImage struct {
 //ao:scope files:read
 //ao:route selected
 func (a *App) GetLocalImage(path, workspacePath string, maxWidth int) (LocalImage, error) {
+	if a.shuttingDown.Load() {
+		return LocalImage{}, ErrShuttingDown
+	}
 	resolved, err := a.localImages().Resolve(path, workspacePath, maxWidth)
 	if err != nil {
 		return LocalImage{}, err
@@ -97,9 +100,13 @@ func (a *App) localImages() *localimage.Service {
 		if a.configDir != "" {
 			dir = filepath.Join(a.configDir, "cache", "images")
 		}
-		a.localImageService = localimage.New(dir)
+		a.localImageService.Store(localimage.New(dir))
 	})
-	return a.localImageService
+	svc := a.localImageService.Load()
+	if a.shuttingDown.Load() {
+		svc.Close()
+	}
+	return svc
 }
 
 // OpenLocalImage satisfies transport.AttachmentTransfer. The route serves

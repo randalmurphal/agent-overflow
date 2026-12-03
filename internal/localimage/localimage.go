@@ -90,6 +90,24 @@ type Service struct {
 	derive func(key string, src []byte, mime string, maxWidth int) (attachment.Derived, error)
 }
 
+// Clear drops cached entries and stops the cache's idle expiry timer.
+func (s *Service) Clear() {
+	if s == nil || s.cache == nil {
+		return
+	}
+	s.cache.Clear()
+}
+
+// Close permanently clears the memory cache, stops its sweep timer, and rejects
+// any late Resolve finishing after shutdown so it cannot retain an entry or
+// re-arm a sweep timer.
+func (s *Service) Close() {
+	if s == nil || s.cache == nil {
+		return
+	}
+	s.cache.Close()
+}
+
 // source is the identity and facts of one version of a file: a changed
 // size or mtime is a different source.
 type source struct {
@@ -147,6 +165,9 @@ func newService(dir string, diskBytes int64, logf func(format string, args ...an
 // Every failure reads `load local image: <reason>: <cause>`; the reason is
 // the short phrase a rendered chip shows beside the image's alt text.
 func (s *Service) Resolve(path, workspacePath string, maxWidth int) (Image, error) {
+	if s.cache.Closed() {
+		return Image{}, localImageError("cannot hold image", contentcache.ErrClosed)
+	}
 	resolved, err := resolvePath(path, workspacePath)
 	if err != nil {
 		return Image{}, err
@@ -189,6 +210,9 @@ func (s *Service) Resolve(path, workspacePath string, maxWidth int) (Image, erro
 			return Image{}, decodeError(err)
 		}
 		if derived.Derived {
+			if s.cache.Closed() {
+				return Image{}, localImageError("cannot hold image", contentcache.ErrClosed)
+			}
 			served.mime, served.width, served.height = derived.MimeType, derived.Width, derived.Height
 			if path, err := s.disk.put(fileKey, derived.MimeType, derived.Data); err != nil {
 				s.reports.report("store derivative, holding it in memory", err)

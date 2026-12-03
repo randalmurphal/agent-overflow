@@ -59,12 +59,14 @@ type untrackedLineEntry struct {
 // gracefully rather than erroring - matching how branch/forge/pending degrade
 // in baseStatus.
 func (c *Core) untrackedStats(cwd string, budget int) (insertions, files int) {
+	prev, _, memoCanonical, memoEpoch, endMemo := c.untrackedLines.beginRead(cwd)
+	defer endMemo()
+
 	listing, err := c.run(cwd, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil || listing.exitCode != 0 {
 		return 0, 0
 	}
 
-	prev, _ := c.untrackedLines.snapshot(cwd)
 	next := make(map[string]untrackedLineEntry, len(prev))
 	scanStart := c.nowFn()
 
@@ -104,7 +106,7 @@ func (c *Core) untrackedStats(cwd string, budget int) (insertions, files int) {
 	}
 	// Entries for files no longer untracked are not in the new map, so
 	// the memo cleans itself each scan.
-	c.untrackedLines.store(cwd, next, c.nowFn())
+	c.untrackedLines.storeIfEpoch(cwd, memoCanonical, next, c.nowFn(), memoEpoch)
 	return insertions, files
 }
 

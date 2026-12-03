@@ -25,7 +25,7 @@ func TestPRSuggestionAndReactionWritesHoldThePRLock(t *testing.T) {
 		requests.Add(1)
 		http.NotFound(w, r)
 	}))
-	release, err := app.prManage.acquire(context.Background(), testGitLabPR.Identity())
+	release, err := app.prManage.LockCtx(context.Background(), testGitLabPR.Identity())
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}

@@ -142,8 +142,21 @@ func (a *Service) reconcileSession(ctx context.Context, threadID string, sess Li
 	if err != nil {
 		return ReconcileResult{}, fmt.Errorf("app: reconcile codex probe: %w", err)
 	}
+	if a.isShuttingDown() {
+		return ReconcileResult{}, a.shutdownError()
+	}
 
-	runningBg, err := a.store.CountLiveRunningBackgroundToolCalls(threadID)
+	var runningBg int
+	if a.deps.BeginStoreWork != nil {
+		doneStore, ok := a.deps.BeginStoreWork(ctx)
+		if !ok {
+			return ReconcileResult{}, a.shutdownError()
+		}
+		runningBg, err = a.store.CountLiveRunningBackgroundToolCalls(threadID)
+		doneStore()
+	} else {
+		runningBg, err = a.store.CountLiveRunningBackgroundToolCalls(threadID)
+	}
 	if err != nil {
 		return ReconcileResult{}, fmt.Errorf("app: reconcile codex count running: %w", err)
 	}
@@ -177,6 +190,16 @@ func (a *Service) reconcileSession(ctx context.Context, threadID string, sess Li
 		log.Printf("app: reconcile codex: unknown thread status %q; treating as systemError", probe.Status)
 	}
 	err = a.whileThreadSession(ctx, threadID, sess, func() error {
+		if a.isShuttingDown() {
+			return a.shutdownError()
+		}
+		if a.deps.BeginStoreWork != nil {
+			doneStore, ok := a.deps.BeginStoreWork(ctx)
+			if !ok {
+				return a.shutdownError()
+			}
+			defer doneStore()
+		}
 		retired, err := a.store.RetireCodexBackgroundRuntime(threadID, codexghost.GhostSummary, time.Now().UnixMilli())
 		if err != nil {
 			return fmt.Errorf("app: reconcile Codex runtime retirement: %w", err)

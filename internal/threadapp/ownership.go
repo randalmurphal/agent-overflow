@@ -42,6 +42,12 @@ func (s *Service) LockDeliverable(ctx context.Context, threadID string) (func(),
 	return unlock, nil
 }
 
+// CheckDeliverable verifies threadID is deliverable when the caller already
+// holds LockMutations(threadID).
+func (s *Service) CheckDeliverable(threadID string) error {
+	return s.checkMutable(threadID, (*store.Store).CheckThreadDeliverable)
+}
+
 // LockMutations takes the mutation lock without CheckMutable, for a
 // session teardown: dropping the queue of a thread that has moved, is in
 // transfer or is a holder must still serialize with queue writes, and
@@ -55,6 +61,13 @@ func (s *Service) LockMutations(threadID string) func() {
 // before SQLite closes.
 func (s *Service) LockMutationsCtx(ctx context.Context, threadID string) (func(), error) {
 	return s.mutations.LockCtx(ctx, threadID)
+}
+
+// MutationLockRefs reports the current holder and waiter count for threadID's
+// mutation lock, allowing tests to synchronize deterministically on lock
+// contention without sleeping.
+func (s *Service) MutationLockRefs(threadID string) int {
+	return s.mutations.Refs(threadID)
 }
 
 // CheckCleanup permits local cache cleanup after the destination has confirmed

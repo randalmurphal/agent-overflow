@@ -179,9 +179,13 @@ func (a *App) resolveForgeAttachment(ctx context.Context, pr gitops.PRReference,
 // init step, and a boot that never opens a review pane allocates nothing.
 func (a *App) forgeAttachments() *forgeattach.Cache {
 	a.forgeAttachOnce.Do(func() {
-		a.forgeAttachCache = forgeattach.NewCache(forgeattach.DefaultCacheBytes, forgeattach.DefaultTTL)
+		a.forgeAttachCache.Store(forgeattach.NewCache(forgeattach.DefaultCacheBytes, forgeattach.DefaultTTL))
 	})
-	return a.forgeAttachCache
+	cache := a.forgeAttachCache.Load()
+	if a.shuttingDown.Load() {
+		cache.Close()
+	}
+	return cache
 }
 
 // OpenForgeAttachment satisfies transport.AttachmentTransfer. The cache

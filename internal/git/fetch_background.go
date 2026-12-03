@@ -5,31 +5,41 @@ import (
 	"fmt"
 )
 
-// CommonDir returns the canonical path of cwd's shared git directory —
-// `git rev-parse --git-common-dir`. Every worktree of a repository
-// resolves to the SAME value (a linked worktree's private gitdir under
-// `.git/worktrees/<name>` is not it), which makes it the only correct
-// identity for "this underlying repository" when the app must do
-// something once per repo rather than once per checkout.
-//
-// Errors when cwd is not inside a repository, so callers keying state on
-// the result never silently share a "" bucket across unrelated paths.
-//
-// Successful resolutions are memoized per cwd for the same reason
-// resolveGitDir memoizes: a repository's git directory never moves under
-// a live path, and the background-fetch cadence would otherwise spend one
-// subprocess per project per tick just to decide it has nothing to do.
-// Failures are never cached, so a later `git init` is seen; the entry is
-// dropped when a worktree is removed at that path (RemoveWorktreeForce).
 func (c *Core) CommonDir(cwd string) (string, error) {
+	return c.CommonDirContext(context.Background(), cwd)
+}
+
+// CommonDirContext is CommonDir bounded by ctx so background callers stop
+// promptly during shutdown.
+func (c *Core) CommonDirContext(ctx context.Context, cwd string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	c.commonDirCacheMu.RLock()
 	cached, ok := c.commonDirCache[cwd]
 	c.commonDirCacheMu.RUnlock()
 	if ok {
-		return cached, nil
+		return cached.dir, nil
 	}
 
-	commonDir, ok, err := c.revParsePath(cwd, "--git-common-dir")
+	canonical := CanonicalPath(cwd)
+	c.commonDirCacheMu.Lock()
+	if cached, ok := c.commonDirCache[cwd]; ok {
+		c.commonDirCacheMu.Unlock()
+		return cached.dir, nil
+	}
+	epoch := c.commonDirEpochs.begin(cwd, canonical)
+	c.commonDirCacheMu.Unlock()
+	defer func() {
+		c.commonDirCacheMu.Lock()
+		c.commonDirEpochs.end(cwd, canonical)
+		c.commonDirCacheMu.Unlock()
+	}()
+
+	commonDir, ok, err := c.revParsePathContext(ctx, cwd, "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -39,9 +49,67 @@ func (c *Core) CommonDir(cwd string) (string, error) {
 	commonDir = CanonicalPath(commonDir)
 
 	c.commonDirCacheMu.Lock()
-	c.commonDirCache[cwd] = commonDir
+	if c.commonDirEpochs.current(cwd, epoch) {
+		c.commonDirCache[cwd] = dirCacheEntry{dir: commonDir, canonical: canonical}
+	}
 	c.commonDirCacheMu.Unlock()
 	return commonDir, nil
+}
+
+// lookupCommonDirNoPopulate resolves cwd's canonical git common directory
+// without populating commonDirCache.
+func (c *Core) lookupCommonDirNoPopulate(cwd string) (string, bool) {
+	if cwd == "" {
+		return "", false
+	}
+	c.commonDirCacheMu.RLock()
+	cached, ok := c.commonDirCache[cwd]
+	c.commonDirCacheMu.RUnlock()
+	if ok {
+		return cached.dir, true
+	}
+	commonDir, found, err := c.revParsePath(cwd, "--git-common-dir")
+	if err != nil || !found {
+		return "", false
+	}
+	return CanonicalPath(commonDir), true
+}
+
+// lookupOwnedCommonDirNoPopulate returns root's canonical git common dir
+// without populating commonDirCache, returning ("", false) unless root itself
+// is the discovered repository's checkout root (or bare git dir). This stops a
+// deleted nested project whose own .git vanished from resolving to an
+// enclosing parent repository.
+func (c *Core) lookupOwnedCommonDirNoPopulate(root string) (string, bool) {
+	if root == "" {
+		return "", false
+	}
+	paths, found, err := c.revParsePaths(context.Background(), root, 2, "--git-common-dir", "--show-toplevel")
+	if err == nil && found && len(paths) == 2 {
+		if SameFilesystemPath(paths[1], root) {
+			return CanonicalPath(paths[0]), true
+		}
+		return "", false
+	}
+	// Bare repositories fail `--show-toplevel`; match only when root is the common dir itself.
+	commonDir, ok, err := c.revParsePath(root, "--git-common-dir")
+	if err != nil || !ok {
+		return "", false
+	}
+	if SameFilesystemPath(commonDir, root) {
+		return CanonicalPath(commonDir), true
+	}
+	return "", false
+}
+
+// commonDirMatches reports whether cwd currently resolves to expectedKey
+// without populating commonDirCache.
+func (c *Core) commonDirMatches(cwd, expectedKey string) bool {
+	if expectedKey == "" {
+		return false
+	}
+	commonDir, ok := c.lookupCommonDirNoPopulate(cwd)
+	return ok && commonDir == expectedKey
 }
 
 // FetchRemotesBackground runs `git fetch --quiet origin` for cwd's
@@ -88,45 +156,57 @@ func (c *Core) CommonDir(cwd string) (string, error) {
 // other caller waits for it, so the owner of the cadence can shut down
 // without waiting out a fetch hanging on a dead network (fetch_flight.go).
 func (c *Core) FetchRemotesBackground(ctx context.Context, cwd string) (bool, error) {
-	key, err := c.CommonDir(cwd)
+	key, err := c.CommonDirContext(ctx, cwd)
 	if err != nil {
 		return false, err
 	}
+	fetchEpoch, endFetch := c.beginFetchWrite(key)
+	defer endFetch()
+
 	if c.fetchIsFresh(key) {
 		return false, nil
 	}
 	// A read that failed says nothing about where origin points, so it
 	// neither fetches nor ends a recorded failure.
-	identity := c.readOriginRemote(cwd)
+	identity := c.readOriginRemoteContext(ctx, cwd)
 	if identity.readErr != nil {
 		return false, identity.readErr
 	}
 	origin := identity.url
-	if err := c.fetchBackingOff(key, origin); err != nil {
-		return false, err
+	backoffErr, stale := c.fetchBackingOffIfEpoch(key, origin, fetchEpoch)
+	if stale {
+		return false, nil
+	}
+	if backoffErr != nil {
+		return false, backoffErr
 	}
 	if !identity.known {
 		return false, nil
 	}
 
 	started := c.nowFn()
-	fetched, err := c.fetchFlight.do(ctx, key, func(ctx context.Context) (bool, error) {
+	admitted, fetched, err := c.runFetchFlight(ctx, key, fetchEpoch, func(ctx context.Context, workerEpoch uint64) (bool, error) {
 		// Re-check inside the flight: a caller that queued behind a
 		// just-finished fetch must not spawn a second one.
 		if c.fetchIsFresh(key) {
 			return false, nil
 		}
+		if !c.fetchEpochCurrent(key, workerEpoch) {
+			return false, nil
+		}
 		if err := c.fetchFn(ctx, cwd); err != nil {
 			return false, err
 		}
-		c.stampFetchCache(key)
-		return true, nil
+		return c.stampFetchCacheIfEpoch(key, workerEpoch), nil
 	})
+	if !admitted {
+		return false, nil
+	}
 	// Recorded by this caller, not inside the flight: the flight it joined
 	// may be a worktree cut's, which records nothing. A fetch ctx ended
 	// says nothing about the remote.
 	if err != nil && ctx.Err() == nil {
-		c.recordFetchFailure(key, origin, started, err)
+		c.recordFetchFailureIfEpoch(key, origin, started, err, fetchEpoch)
 	}
 	return fetched, err
 }
@@ -142,14 +222,17 @@ func (c *Core) fetchOriginQuiet(ctx context.Context, cwd string) error {
 // like it, prunes nothing. A success stamps the freshness clock, which
 // forgets the recorded failure.
 func (c *Core) FetchOrigin(ctx context.Context, cwd string) error {
-	key, err := c.CommonDir(cwd)
+	key, err := c.CommonDirContext(ctx, cwd)
 	if err != nil {
 		return err
 	}
+	fetchEpoch, endFetch := c.beginFetchWrite(key)
+	defer endFetch()
+
 	if err := c.fetchOrigin(ctx, cwd, true); err != nil {
 		return err
 	}
-	c.stampFetchCache(key)
+	c.stampFetchCacheIfEpoch(key, fetchEpoch)
 	return nil
 }
 

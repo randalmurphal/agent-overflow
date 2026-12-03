@@ -20,7 +20,6 @@
   //   remote, with code — Codex: open the link and type the code, which is
   //              displayed at the size of something read off another screen.
 
-  import { onDestroy } from 'svelte';
   import Button from '../primitives/Button.svelte';
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import {
@@ -34,6 +33,7 @@
     submitProviderLoginCode,
   } from '../../stores/providerAccounts.svelte';
   import type { ProviderID } from '../../types/providers';
+  import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
   import { handleExternalURL } from '../../utils/externalLinks';
 
   let { provider, login, backend = HOME_BACKEND }: { provider: ProviderID; login: ProviderLoginState; backend?: BackendKey } = $props();
@@ -58,20 +58,10 @@
 
   // The countdown ticks only while a code is on screen with a deadline. A
   // device code with no timer is how somebody sits on a dead one.
-  let now = $state(Date.now());
   let ticking = $derived(awaitingCode && !!deviceCode && !!login.expiresAt);
-  let tick: ReturnType<typeof setInterval> | undefined;
-  $effect(() => {
-    if (!ticking) return;
-    now = Date.now();
-    tick = setInterval(() => {
-      now = Date.now();
-    }, 1000);
-    return () => clearInterval(tick);
-  });
-  onDestroy(() => clearInterval(tick));
+  const clock = createSharedNowClock(() => ticking);
 
-  let remaining = $derived(Math.max(0, (login.expiresAt ?? 0) - now));
+  let remaining = $derived(Math.max(0, (login.expiresAt ?? 0) - clock.now));
   let expiryLine = $derived.by(() => {
     if (!ticking) return '';
     if (remaining <= 0) return 'This code has expired.';

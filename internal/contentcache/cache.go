@@ -37,6 +37,10 @@ type Entry[V any] struct {
 // different failure from an eviction: no amount of room would help.
 var ErrTooLarge = errors.New("too large to cache")
 
+// ErrClosed reports a Put after Close (for example a late handler finishing
+// past shutdown): nothing is stored and no expiry sweep timer is armed.
+var ErrClosed = errors.New("contentcache: cache is closed")
+
 // Config sizes one cache.
 type Config[V any] struct {
 	// MaxBytes bounds the summed Size of every held value.
@@ -74,6 +78,7 @@ type Cache[V any] struct {
 	byID       map[string]*list.Element
 	byKey      map[string]*list.Element
 	bytes      int64
+	closed     bool
 	sweepTimer *time.Timer
 	sweepGen   uint64
 }
@@ -125,6 +130,9 @@ func (c *Cache[V]) Put(key string, value V) (Entry[V], error) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return Entry[V]{}, ErrClosed
+	}
 	now := c.now()
 	c.dropExpiredLocked(now)
 	if key != "" {
@@ -155,6 +163,9 @@ func (c *Cache[V]) Put(key string, value V) (Entry[V], error) {
 func (c *Cache[V]) Get(id string) (Entry[V], bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return Entry[V]{}, false
+	}
 	c.dropExpiredLocked(c.now())
 	return c.touchLocked(c.byID[id])
 }
@@ -167,6 +178,9 @@ func (c *Cache[V]) Lookup(key string) (Entry[V], bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return Entry[V]{}, false
+	}
 	c.dropExpiredLocked(c.now())
 	return c.touchLocked(c.byKey[key])
 }
@@ -191,6 +205,26 @@ func (c *Cache[V]) Clear() {
 		c.removeLocked(element)
 	}
 	c.stopSweepLocked()
+}
+
+// Close permanently clears the cache, stops its sweep timer, and rejects any
+// subsequent Put so late in-flight work finishing after shutdown cannot retain
+// entries or re-arm a sweep timer.
+func (c *Cache[V]) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for element := c.order.Back(); element != nil; element = c.order.Back() {
+		c.removeLocked(element)
+	}
+	c.stopSweepLocked()
+}
+
+// Closed reports whether Close has been called.
+func (c *Cache[V]) Closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 func (c *Cache[V]) stopSweepLocked() {

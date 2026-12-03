@@ -11,13 +11,11 @@
  * This module is the engine and the registration order. The completers
  * themselves live by family:
  *   - `incompleteMarkdown.context.ts`    block contexts + fence sealing
- *   - `incompleteMarkdown.inline.ts`     speculative inline emphasis (disabled)
  *   - `incompleteMarkdown.structural.ts` links, footnotes, math, MDX, dl
  * and the plugin contract plus the line scans they share are in
  * `incompleteMarkdown.plugin.ts`.
  */
 import { contextPlugins } from './incompleteMarkdown.context';
-import { speculativeInlinePlugins } from './incompleteMarkdown.inline';
 import { structuralPlugins } from './incompleteMarkdown.structural';
 import type { ParseState, Plugin } from './incompleteMarkdown.plugin';
 
@@ -144,33 +142,14 @@ export class IncompleteMarkdownParser {
         }
         return result;
     }
-    // The default completer set, in registration order.
+    // The default completer set, in registration order. Speculative inline
+    // emphasis completers are intentionally absent because they mis-close on
+    // lone delimiters mid-stream.
     static createDefaultPlugins(): Plugin[] {
-        // Bound to a typed local rather than returned inline: as the receiver
-        // of `.filter()` the array literal would have no contextual type, and
-        // every plugin's destructured hook parameters would infer as `any`.
-        const plugins: Plugin[] = [
+        return [
             ...contextPlugins,
-            ...speculativeInlinePlugins,
             ...structuralPlugins
         ];
-        // The ten speculative inline completers mis-close on a
-        // lone delimiter mid-stream, so they are registered and then dropped.
-        // The structural completers keep upstream's behavior. Re-enabling the
-        // safe ones (bold/italic/strike) is a separate follow-up; this list is
-        // where that decision is expressed.
-        return plugins.filter((p) => ![
-            'boldItalic',
-            'bold',
-            'doubleUnderscoreItalic',
-            'strikethrough',
-            'singleAsteriskItalic',
-            'inlineCode',
-            'singleUnderscoreItalic',
-            'subscript',
-            'superscript',
-            'inlineMath',
-        ].includes(p.name));
     }
 }
 // Legacy function for backward compatibility

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"sync"
 
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
@@ -121,80 +120,13 @@ func (a *App) runPRManage(ctx context.Context, pr gitops.PRReference, action git
 	if err := a.admitPRAction(pr); err != nil {
 		return PRActionResult{}, err
 	}
-	release, err := a.prManage.acquire(ctx, pr.Identity())
+	release, err := a.prManage.LockCtx(ctx, pr.Identity())
 	if err != nil {
 		return PRActionResult{}, err
 	}
 	err = write(forgeapi.WithInteractive(ctx))
 	release()
 	return a.settlePRAction(ctx, pr, action, err)
-}
-
-// keyedLocks is one lock per key: a PR's management writes
-// (App.prManage), a ticket's Start work in a project (App.startWork). A
-// caller waits for the holder, bounded by its context; an entry lives
-// while it is held or awaited.
-type keyedLocks struct {
-	mu      sync.Mutex
-	entries map[string]*keyedLock
-	// woke, when set, runs once a caller's wait ended, before its context
-	// is checked again: a test's way to end the context at that moment.
-	woke func()
-}
-
-type keyedLock struct {
-	slot  chan struct{}
-	users int
-}
-
-// acquire takes key's lock, or fails with ctx's error; release gives it
-// back and forgets the entry once nobody holds or awaits it. A context
-// that ended takes no lock, also when it ended as the slot came free:
-// the wait can wake on either, so the context is checked after it too.
-func (l *keyedLocks) acquire(ctx context.Context, key string) (release func(), err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	l.mu.Lock()
-	if l.entries == nil {
-		l.entries = map[string]*keyedLock{}
-	}
-	entry := l.entries[key]
-	if entry == nil {
-		entry = &keyedLock{slot: make(chan struct{}, 1)}
-		l.entries[key] = entry
-	}
-	entry.users++
-	l.mu.Unlock()
-	leave := func() {
-		l.mu.Lock()
-		entry.users--
-		if entry.users == 0 {
-			delete(l.entries, key)
-		}
-		l.mu.Unlock()
-	}
-	select {
-	case entry.slot <- struct{}{}:
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
-	}
-	if l.woke != nil {
-		l.woke()
-	}
-	if err := ctx.Err(); err != nil {
-		<-entry.slot
-		leave()
-		return nil, err
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			<-entry.slot
-			leave()
-		})
-	}, nil
 }
 
 // SearchPRCandidates is one picker search: kind "reviewers",

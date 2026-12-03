@@ -89,14 +89,27 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 // commit at worst. Serialization also fixes the commit order: whoever
 // sends last also commits last.
 func (a *App) liveApplySessionConfig(threadID string, reassertModel bool) bool {
-	unlock := a.configApplyLocks().Lock(threadID)
+	return a.liveApplySessionConfigCtx(context.Background(), threadID, reassertModel)
+}
+
+func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, reassertModel bool) bool {
+	unlock, err := a.configApplyLocks().LockCtx(ctx, threadID)
+	if err != nil {
+		return true
+	}
 	defer unlock()
+	if ctx.Err() != nil || a.shuttingDown.Load() {
+		return true
+	}
 	// A start already in flight read the thread row at some point before
 	// this change persisted; wait for it so we diff against the session
 	// that actually exists.
-	if _, err := a.waitForStartingSession(threadID); err != nil {
-		// The in-flight start failed; there is no session to reconcile and
-		// the failed start already surfaced its own error.
+	if _, err := a.waitForStartingSessionCtx(ctx, threadID); err != nil {
+		// The in-flight start failed (or ctx cancelled on shutdown); there is
+		// no session to reconcile and a failed start already surfaced its error.
+		return true
+	}
+	if ctx.Err() != nil || a.shuttingDown.Load() {
 		return true
 	}
 	sess, ok := a.sessionManager().get(threadID)
@@ -180,9 +193,12 @@ func (a *App) liveApplySessionConfig(threadID string, reassertModel bool) bool {
 			// anything else is a wire failure. Either way the restart path
 			// is the convergence fallback — surface unexpected failures
 			// first.
-			if err != claude.ErrLiveUpdateRequiresRestart {
+			if err != claude.ErrLiveUpdateRequiresRestart && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
 				log.Printf("thread %s: claude live config update failed: %v", threadID, err)
-				a.emitErrorToThread(threadID, "live config change failed, restarting session to apply: "+err.Error())
+				if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+					a.emitErrorToThread(threadID, "live config change failed, restarting session to apply: "+err.Error())
+					doneStore()
+				}
 			}
 			return false
 		}
@@ -218,8 +234,13 @@ func (a *App) liveApplySessionConfig(threadID string, reassertModel bool) bool {
 			update.HasModel = true
 		}
 		if err := sess.ACP.ApplyLiveUpdate(a.lifeCtx(), update); err != nil {
-			log.Printf("thread %s: acp live config update failed: %v", threadID, err)
-			a.emitErrorToThread(threadID, "live config change failed, restarting session to apply: "+err.Error())
+			if !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
+				log.Printf("thread %s: acp live config update failed: %v", threadID, err)
+				if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+					a.emitErrorToThread(threadID, "live config change failed, restarting session to apply: "+err.Error())
+					doneStore()
+				}
+			}
 			return false
 		}
 		if update.HasModel {
@@ -359,10 +380,15 @@ func (a *App) threadTurnInFlight(threadID string) bool {
 // into the same watcher, which reconciles against the latest thread row
 // when it fires.
 func (a *App) schedulePendingConfigReconnect(threadID string) {
+	if a.shuttingDown.Load() {
+		return
+	}
 	if !a.sessionManager().runtime.BeginPendingConfigReconnect(threadID) {
 		return
 	}
-	go a.pendingConfigReconnectWatcher(threadID)
+	if !a.configReconnectLoops.Go(func() { a.pendingConfigReconnectWatcher(threadID) }) {
+		a.clearPendingConfigReconnect(threadID)
+	}
 }
 
 func (a *App) clearPendingConfigReconnect(threadID string) {
@@ -374,12 +400,17 @@ func (a *App) clearPendingConfigReconnect(threadID string) {
 // the live-apply check right before restarting: if the session died and a
 // fresh one spawned from the new row (or a newer change became
 // live-appliable), the restart is skipped.
+// pendingConfigReconnectLockHook, set only in tests, lets shutdown tests
+// observe deterministically when the watcher is about to block on threadLocks.
+var pendingConfigReconnectLockHook func(threadID string)
+
 func (a *App) pendingConfigReconnectWatcher(threadID string) {
 	defer a.clearPendingConfigReconnect(threadID)
+	ctx := a.lifeCtx()
 	ticker := time.NewTicker(a.configReconnectPollInterval())
 	defer ticker.Stop()
 	for {
-		if a.shuttingDown.Load() {
+		if ctx.Err() != nil || a.shuttingDown.Load() {
 			return
 		}
 		if !a.hasActiveSession(threadID) {
@@ -388,8 +419,14 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 			return
 		}
 		if !a.threadConfigBusy(threadID) {
-			unlock := a.threadLocks().Lock(threadID)
-			done := a.fireDeferredConfigReconnectLocked(threadID)
+			if pendingConfigReconnectLockHook != nil {
+				pendingConfigReconnectLockHook(threadID)
+			}
+			unlock, err := a.threadLocks().LockCtx(ctx, threadID)
+			if err != nil {
+				return
+			}
+			done := ctx.Err() != nil || a.shuttingDown.Load() || a.fireDeferredConfigReconnectLockedCtx(ctx, threadID)
 			unlock()
 			if done {
 				return
@@ -397,7 +434,7 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 		}
 		select {
 		case <-ticker.C:
-		case <-a.lifeCtx().Done():
+		case <-ctx.Done():
 			return
 		}
 	}
@@ -409,13 +446,23 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 // between the watcher's check and lock acquisition — the watcher keeps
 // waiting.
 func (a *App) fireDeferredConfigReconnectLocked(threadID string) bool {
+	return a.fireDeferredConfigReconnectLockedCtx(context.Background(), threadID)
+}
+
+func (a *App) fireDeferredConfigReconnectLockedCtx(ctx context.Context, threadID string) bool {
+	if ctx.Err() != nil || a.shuttingDown.Load() {
+		return true
+	}
 	if a.threadConfigBusy(threadID) {
 		return false
 	}
 	// The world may have moved while we waited: the session may have been
 	// replaced (new launch config already matches) or the remaining delta
 	// may have become live-appliable. Re-check before killing anything.
-	if a.liveApplySessionConfig(threadID, a.hasModelFallback(threadID)) {
+	if a.liveApplySessionConfigCtx(ctx, threadID, a.hasModelFallback(threadID)) {
+		return true
+	}
+	if ctx.Err() != nil || a.shuttingDown.Load() {
 		return true
 	}
 	// Provider I/O above can take seconds. A background notification or turn
@@ -423,9 +470,15 @@ func (a *App) fireDeferredConfigReconnectLocked(threadID string) bool {
 	if a.threadConfigBusy(threadID) {
 		return false
 	}
-	if err := a.startSession(context.Background(), threadID); err != nil {
+	if err := a.startSession(ctx, threadID); err != nil {
+		if ctx.Err() != nil || a.shuttingDown.Load() {
+			return true
+		}
 		log.Printf("thread %s: deferred config reconnect failed: %v", threadID, err)
-		a.emitErrorToThread(threadID, "config change failed to apply on session restart: "+err.Error())
+		if doneStore, ok := a.beginActiveStoreRestore(ctx, true); ok {
+			a.emitErrorToThread(threadID, "config change failed to apply on session restart: "+err.Error())
+			doneStore()
+		}
 	}
 	return true
 }

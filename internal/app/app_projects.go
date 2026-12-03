@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -346,11 +347,55 @@ func (a *App) DeleteProject(id string) (ProjectDeletionResult, error) {
 	if err := a.store.DeleteProjectWorkflowRecords(id); err != nil {
 		return ProjectDeletionResult{}, err
 	}
+	project, getErr := a.store.GetProject(id)
+	if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+		return ProjectDeletionResult{}, fmt.Errorf("delete project %s: load project: %w", id, getErr)
+	}
+	var extraWorktrees []string
+	if project.Path != "" {
+		for _, retained := range result.RetainedWorktrees {
+			// Only include retained paths that project A's live git registry
+			// confirmed as registered worktrees of A. Paths marked
+			// retainedNotRegistered or retainedRepositoryGone may now belong to
+			// an unrelated repository (including a bare or separate-git-dir repo).
+			if retained.Path != "" && retained.Reason != retainedNotRegistered && retained.Reason != retainedRepositoryGone {
+				extraWorktrees = append(extraWorktrees, retained.Path)
+			}
+		}
+		if wts, wtErr := a.gitCore().ListWorktrees(project.Path); wtErr == nil {
+			// Adopt ListWorktrees only when project.Path itself is one of the
+			// returned checkout roots so a nested project whose own .git
+			// disappeared never enumerates and forgets an enclosing parent repo.
+			ownsRepo := false
+			for _, wt := range wts {
+				if wt.Path != "" && gitops.SameFilesystemPath(wt.Path, project.Path) {
+					ownsRepo = true
+					break
+				}
+			}
+			if ownsRepo {
+				for _, wt := range wts {
+					if wt.Path != "" {
+						extraWorktrees = append(extraWorktrees, wt.Path)
+					}
+				}
+			}
+		}
+	}
 	if err := a.store.DeleteProject(id); err != nil {
 		if errors.Is(err, store.ErrProjectHasThreads) {
 			return ProjectDeletionResult{}, fmt.Errorf("delete project: contained threads changed during deletion; retry")
 		}
 		return ProjectDeletionResult{}, err
+	}
+	if project.Path != "" {
+		a.gitCore().ForgetProject(project.Path, extraWorktrees...)
+		if a.workspaceFiles != nil {
+			a.workspaceFiles.Invalidate(project.Path)
+			for _, wt := range extraWorktrees {
+				a.workspaceFiles.Invalidate(wt)
+			}
+		}
 	}
 	a.forgetProjectNewThreadDefaults(id)
 	a.broadcastProjectDeleted(id)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/aocli"
@@ -275,6 +276,9 @@ func (a *App) startSessionNow(threadID string) error {
 	if err := a.stopExistingSessionLocked(threadID); err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
+	if a.lifeCtx().Err() != nil {
+		return ErrShuttingDown
+	}
 	// The transcript must sit under the workspace's project slug before
 	// `--resume` runs from that cwd. The CLI relocates it itself when it
 	// moves (EnterWorktree / ExitWorktree, app_worktree_follow.go); this is
@@ -403,63 +407,81 @@ func (a *App) startSessionNow(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
+	if a.lifeCtx().Err() != nil {
+		return ErrShuttingDown
+	}
 	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, opts, browserServers, agent, mem, place, onEvent)
 	if err != nil {
 		if (codex.IsThreadNotFound(err) || acp.IsSessionNotFound(err)) && agent.Block != "" {
 			// An assistant's provider session the runtime no longer has.
 			err = errors.Join(errAssistantSessionGone, err)
 		}
-		a.emitProviderStatusOnSessionStartError(t.Provider)
-		// The start failed for its own reason; the memory that could not be
-		// read is still news the user needs before the next attempt.
-		a.reportSessionMemory(threadID, mem)
+		if !a.shuttingDown.Load() {
+			if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+				a.emitProviderStatusOnSessionStartError(t.Provider)
+				// The start failed for its own reason; the memory that could not be
+				// read is still news the user needs before the next attempt.
+				a.reportSessionMemory(threadID, mem)
+				doneStore()
+			}
+		}
 		return fmt.Errorf("start session: %w", err)
 	}
 
 	if mem.Hook != nil {
 		newSess.MemoryPlan = mem.Plan
 	}
-	a.sessionManager().put(threadID, newSess)
+	if !a.sessionManager().putIfOpen(threadID, newSess) {
+		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {
+			log.Printf("start session: close late provider session for %s during shutdown: %v", threadID, closeErr)
+		}
+		return ErrShuttingDown
+	}
 	registeredTools = true
-	// Codex reports its thread in an EventInit emitted before NewSession
-	// returns, and callers act on the started session as soon as this
-	// returns (a send, a fork reading the session ref). Handle what the
-	// provider emitted while starting before handing the session over.
-	a.drainProviderEvents(threadID, "start session")
-	if a.remoteMCP.revision.Load() != remoteRevision {
-		a.signalRemotePeers()
-	}
-	a.emitProviderSessionAccount(threadID)
-	a.reportSessionMemory(threadID, mem)
-	// The fresh session launched with today's prompt, which clears any
-	// prompt change flag; a save that landed while it spawned flags it.
-	a.reconcileStalePromptSession(threadID)
+	if !a.shuttingDown.Load() {
+		if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			// Codex reports its thread in an EventInit emitted before NewSession
+			// returns, and callers act on the started session as soon as this
+			// returns (a send, a fork reading the session ref). Handle what the
+			// provider emitted while starting before handing the session over.
+			a.drainProviderEvents(threadID, "start session")
+			if a.remoteMCP.revision.Load() != remoteRevision {
+				a.signalRemotePeers()
+			}
+			a.emitProviderSessionAccount(threadID)
+			a.reportSessionMemory(threadID, mem)
+			// The fresh session launched with today's prompt, which clears any
+			// prompt change flag; a save that landed while it spawned flags it.
+			a.reconcileStalePromptSession(threadID)
 
-	// A session-death restore can requeue messages instead of restoring
-	// them to the draft (failed stale-row cleanup, R11-1). Every other
-	// drain trigger needs a live session (RegisterQueueItem) or wire
-	// traffic (the boundary drains), so an idle replacement would strand
-	// them indefinitely — flush now that the session can accept sends
-	// (round-12, D12-2). The dispatch worker serializes behind this
-	// function's thread action lock, so the flush lands after startup
-	// completes.
-	if a.triage != nil && a.triage.HasQueuedFlushItems(threadID) {
-		a.triage.FlushQueuedItems(threadID)
-	}
+			// A session-death restore can requeue messages instead of restoring
+			// them to the draft (failed stale-row cleanup, R11-1). Every other
+			// drain trigger needs a live session (RegisterQueueItem) or wire
+			// traffic (the boundary drains), so an idle replacement would strand
+			// them indefinitely — flush now that the session can accept sends
+			// (round-12, D12-2). The dispatch worker serializes behind this
+			// function's thread action lock, so the flush lands after startup
+			// completes.
+			if a.triage != nil && a.triage.HasQueuedFlushItems(threadID) {
+				a.triage.FlushQueuedItems(threadID)
+			}
+			doneStore()
 
-	// Best-effort Codex reconcile for the on-reopen case. If the prior
-	// app-server forgot the thread across a restart we want to flip any
-	// still-`running && is_background` rows to errored/lost (systemError
-	// probe) or rehydrate the thread (notLoaded probe) before the user
-	// sends another turn. This only applies to Codex sessions that were
-	// resumed — a brand-new thread has nothing to reconcile.
-	//
-	// Runs asynchronously so a slow `thread/read` can't block session
-	// startup; errors are logged because reconciliation is never
-	// user-perceivable. The pattern mirrors probeStartupProviderStatuses
-	// in ServiceStartup.
-	if newSess.Codex != nil && opts.Resume != "" {
-		go a.reconcileCodexAfterStart(threadID, newSess)
+			// Best-effort Codex reconcile for the on-reopen case. If the prior
+			// app-server forgot the thread across a restart we want to flip any
+			// still-`running && is_background` rows to errored/lost (systemError
+			// probe) or rehydrate the thread (notLoaded probe) before the user
+			// sends another turn. This only applies to Codex sessions that were
+			// resumed — a brand-new thread has nothing to reconcile.
+			//
+			// Runs asynchronously so a slow `thread/read` can't block session
+			// startup; errors are logged because reconciliation is never
+			// user-perceivable. The pattern mirrors probeStartupProviderStatuses
+			// in ServiceStartup.
+			if newSess.Codex != nil && opts.Resume != "" && !a.shuttingDown.Load() {
+				go a.reconcileCodexAfterStart(threadID, newSess)
+			}
+		}
 	}
 
 	return nil
@@ -530,22 +552,32 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 
 	if !ok {
 		// A session that died may have discarded sends whose death restore
-		// gave way to this replacement.
-		a.restoreUndeliveredSendsLocked(threadID)
+		// gave way to this replacement. Bind the restore to a.lifeCtx() so a
+		// shutdown cancelling appCtx unblocks a restore waiting on a mutation lock.
+		a.restoreUndeliveredSendsLockedCtx(a.lifeCtx(), threadID)
 		return nil
 	}
 	a.emitProviderSessionDisconnected(threadID, existing.Provider)
 
 	err := a.closeProviderSession(threadID, existing)
-	if a.triage != nil {
-		if _, settleErr := a.triage.SettleBackgroundLaunchesForSessionEnd(threadID); settleErr != nil {
-			log.Printf("app: settle background launches on replaced session for %s: %v", threadID, settleErr)
+	// Gate store-touching settlement and flush behind activeStoreWG + lifeCtx:
+	// if provider close hung past Shutdown Step 4's timeout and returned after
+	// Step 4a2 / Step 9 closed SQLite, beginActiveStoreRestore rejects it
+	// cleanly instead of racing or reading a closed database.
+	if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+		if a.triage != nil {
+			if _, settleErr := a.triage.SettleBackgroundLaunchesForSessionEnd(threadID); settleErr != nil {
+				log.Printf("app: settle background launches on replaced session for %s: %v", threadID, settleErr)
+			}
+			a.triage.EndReplacedSessionTurn(threadID)
 		}
-		a.triage.EndReplacedSessionTurn(threadID)
+		doneStore()
+		// The close processed the old CLI's final frames, including the sends
+		// it discarded unrun. Run outside doneStore so a mutation-lock wait
+		// never holds activeStoreWG open; restoreUndeliveredSendsLockedCtx
+		// acquires its own activeStoreWG entry after LockMutationsCtx.
+		a.restoreUndeliveredSendsLockedCtx(a.lifeCtx(), threadID)
 	}
-	// The close processed the old CLI's final frames, including the sends
-	// it discarded unrun. No session-end restore runs on this path.
-	a.restoreUndeliveredSendsLocked(threadID)
 	// The replacement session streams fresh items; the old stream's
 	// scanner states are dead weight (their final ticks will never
 	// arrive) and a reused item ID would inherit a stale watermark.
@@ -559,8 +591,11 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 	// otherwise fire its 250ms flush AFTER the purge and re-register
 	// the state it just removed.
 	if a.triage != nil {
-		if flushErr := a.triage.FlushThread(threadID); flushErr != nil {
-			log.Printf("app: flush stream buffers before seeder purge for %s: %v", threadID, flushErr)
+		if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			if flushErr := a.triage.FlushThread(threadID); flushErr != nil {
+				log.Printf("app: flush stream buffers before seeder purge for %s: %v", threadID, flushErr)
+			}
+			doneStore()
 		}
 	}
 	a.highlightService().PurgeThread(threadID)
@@ -1667,12 +1702,29 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 	var requests teardownRequests
 	var restore flushRestore
 	var settleAborted bool
-	var doneStore func()
+	var doneOblig func()
 	if a.triage != nil {
+		var doneStore func()
 		held, requests, restore, settleAborted, doneStore = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
-	}
-	if doneStore != nil {
-		defer doneStore()
+		hasRequeueFailed := restore.requeueFailed.persist != nil ||
+			restore.requeueFailed.retire != nil ||
+			len(restore.requeueFailed.composer) > 0 ||
+			len(restore.requeueFailed.untransferred) > 0
+		hasObligations := !settleAborted && (restore.restored || restore.failed != nil || hasRequeueFailed || len(held) > 0 || !requests.empty())
+		if ctx.Done() != nil && hasObligations {
+			// Reserve the Step-9 post-send settlement gate BEFORE releasing
+			// doneStore so remaining post-close obligations (held owner
+			// messages, teardown requests) flush before SQLite closes even if
+			// closeProviderSession hangs across Shutdown.
+			if release, ok := a.beginPostSendSettlement(); ok {
+				doneOblig = release
+			}
+		}
+		// Release the pre-close store admission BEFORE closeProviderSession so
+		// a hanging provider Close() never holds activeStoreWG across Shutdown.
+		if doneStore != nil {
+			doneStore()
+		}
 	}
 	if settleAborted {
 		// Cancellation stopped the mutation-lock wait before any store write.
@@ -1690,19 +1742,41 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 		}
 		return ctx.Err()
 	}
-	// The answers and remote completions the drop held go back to their
-	// requests and watches once the session is closed, so a completion the
-	// watcher queues again starts a session only after this one is gone.
-	// Other threads' requests go back on the queue the cleanup emptied; a
-	// caller holding the mutation lock a queue write takes (the idle
-	// reaper) has them queued once it lets go. A restore's app messages
-	// are settled the same way, after the mutation lock is released.
-	defer a.finishFlushRestore(threadID, restore)
-	defer a.giveBackToOwners(threadID, held)
-	if mutationsHeld && !requests.empty() {
-		defer a.goThreadRequestSettling(func() { a.giveBackTeardownRequests(threadID, requests) })
-	} else {
-		defer a.giveBackTeardownRequests(threadID, requests)
+	var settleOnce sync.Once
+	runObligations := func() {
+		settleOnce.Do(func() {
+			a.finishFlushRestore(threadID, restore)
+			a.giveBackToOwners(threadID, held)
+			if mutationsHeld && !requests.empty() {
+				a.goThreadRequestSettling(func() { a.giveBackTeardownRequests(threadID, requests) })
+			} else {
+				a.giveBackTeardownRequests(threadID, requests)
+			}
+		})
+	}
+	var closeFinished chan struct{}
+	var obligDone chan struct{}
+	if doneOblig != nil {
+		closeFinished = make(chan struct{})
+		obligDone = make(chan struct{})
+		lifeDone := a.lifeCtx().Done()
+		dispatchDone := a.flushDispatchCancelContext().Done()
+		go func() {
+			defer close(obligDone)
+			defer doneOblig()
+			select {
+			case <-closeFinished:
+				runObligations()
+			case <-lifeDone:
+				runObligations()
+			case <-dispatchDone:
+				runObligations()
+			}
+		}()
+		defer func() {
+			close(closeFinished)
+			<-obligDone
+		}()
 	}
 	var err error
 	if a.closeProviderSessionFn != nil {
@@ -1710,6 +1784,29 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 	} else {
 		err = a.closeProviderSession(threadID, sess)
 	}
+	// After the provider process is closed no flush tick can re-register
+	// seeder state; a thread killed mid-stream would otherwise strand
+	// its entries (no final tick ever arrives to clear them).
+	a.highlightService().PurgeThread(threadID)
+	// Re-admit post-close SQLite cleanup strictly after closeProviderSession
+	// returns so a close that outlasted Shutdown cannot touch closed SQLite.
+	var donePost func()
+	if ctx.Done() != nil {
+		var ok bool
+		donePost, ok = a.beginActiveStoreRestore(ctx, true)
+		if !ok {
+			return err
+		}
+		defer donePost()
+	}
+	// The answers and remote completions the drop held go back to their
+	// requests and watches once the session is closed, so a completion the
+	// watcher queues again starts a session only after this one is gone.
+	// Other threads' requests go back on the queue the cleanup emptied; a
+	// caller holding the mutation lock a queue write takes (the idle
+	// reaper) has them queued once it lets go. A restore's app messages
+	// are settled the same way, after the mutation lock is released.
+	defer runObligations()
 	if err == nil && sess.Provider == string(provider.Codex) {
 		if retireErr := a.retireCodexBackgroundRuntime(threadID); retireErr != nil {
 			err = fmt.Errorf("%w: %w", errBackgroundNotRetired, retireErr)
@@ -1735,10 +1832,6 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 	if sess.Provider != "" {
 		a.emitProviderSessionDisconnected(threadID, sess.Provider)
 	}
-	// After the provider process is closed no flush tick can re-register
-	// seeder state; a thread killed mid-stream would otherwise strand
-	// its entries (no final tick ever arrives to clear them).
-	a.highlightService().PurgeThread(threadID)
 	return err
 }
 
@@ -1836,6 +1929,23 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 			a.triage.ReaddUndeliveredSends(threadID, failures.untransferred)
 		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
+	}
+	if queue == restoreQueue && !mutationsHeld && ctx.Done() != nil {
+		// Move owner-bound messages (answers, reminders, remote completions)
+		// into held so giveBackToOwners still waits until closeProviderSession
+		// finishes, and settle every remaining committed restore obligation
+		// (wakes, unread request requeues, assistant message requeues) under
+		// the SAME LockMutations(threadID) hold as writeFlushDraft so no
+		// concurrent lock holder can slip between retiring the old queue row
+		// and requeuing an accepted request during shutdown.
+		for i := range restore.owed {
+			if len(restore.owed[i].owned) > 0 {
+				held = append(held, restore.owed[i].owned...)
+				restore.owed[i].owned = nil
+			}
+		}
+		a.finishFlushRestoreWithMutationsHeld(threadID, restore, true)
+		restore = flushRestore{}
 	}
 	return held, requests, restore, false, doneStore
 }

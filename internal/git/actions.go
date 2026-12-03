@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -192,12 +193,14 @@ func (c *Core) MaybeFetchRemotes(cwd string) (bool, error) {
 	if c.fetchIsFresh(key) {
 		return false, nil
 	}
+	fetchEpoch, endFetch := c.beginFetchWrite(key)
+	defer endFetch()
 
 	if _, _, err := c.Execute(cwd, "fetch", "--all"); err != nil {
 		return false, err
 	}
 
-	c.stampFetchCache(key)
+	c.stampFetchCacheIfEpoch(key, fetchEpoch)
 	return true, nil
 }
 
@@ -209,25 +212,86 @@ func (c *Core) PruneRemotes(cwd string) error {
 	if err != nil {
 		return err
 	}
+	fetchEpoch, endFetch := c.beginFetchWrite(key)
+	defer endFetch()
 
 	if _, _, err := c.executeInteractive(cwd, "fetch", "--all", "--prune"); err != nil {
 		return err
 	}
 
-	c.stampFetchCache(key)
+	c.stampFetchCacheIfEpoch(key, fetchEpoch)
 	return nil
 }
 
-// stampFetchCache records the current time as the last successful fetch
-// for a repository (key: canonical git common dir), sweeping any entries
-// older than 2× FetchStaleWindow so the map stays bounded by
-// recently-active repos rather than the lifetime total. The 2× floor
-// keeps a freshly-stamped sibling repo from being dropped mid-window.
-// A fetch that succeeded ends the repository's failure record
-// (fetch_failure.go).
+// beginFetchWrite registers an active fetch for key and returns its starting
+// epoch plus a release closure. ForgetProject bumps only the deleted repo's
+// key, so deleting project A cannot suppress project B's concurrent fetch.
+func (c *Core) beginFetchWrite(key string) (uint64, func()) {
+	c.fetchCacheMu.Lock()
+	epoch := c.fetchEpochs.begin(key, "")
+	c.fetchCacheMu.Unlock()
+	return epoch, func() {
+		c.fetchCacheMu.Lock()
+		c.fetchEpochs.end(key, "")
+		c.fetchCacheMu.Unlock()
+	}
+}
+
+func (c *Core) fetchEpochCurrent(key string, epoch uint64) bool {
+	c.fetchCacheMu.RLock()
+	defer c.fetchCacheMu.RUnlock()
+	return c.fetchEpochs.current(key, epoch)
+}
+
+// runFetchFlight joins or starts key's single-flight fetch only if callerEpoch
+// is still current under fetchFlight.mu -> fetchCacheMu. When starting a new
+// flight worker, the worker acquires its own fetchEpochs reference held for
+// the worker's entire lifetime so cancelling all waiters cannot release a
+// bumped epoch before the worker attempts to stamp the cache.
+func (c *Core) runFetchFlight(
+	ctx context.Context,
+	key string,
+	callerEpoch uint64,
+	fn func(ctx context.Context, workerEpoch uint64) (bool, error),
+) (admitted, fetched bool, err error) {
+	var workerEpoch uint64
+	fetched, err = c.fetchFlight.doGuarded(ctx, key, func(creating bool) (func(), bool) {
+		c.fetchCacheMu.Lock()
+		defer c.fetchCacheMu.Unlock()
+		if !c.fetchEpochs.current(key, callerEpoch) {
+			return nil, false
+		}
+		admitted = true
+		if !creating {
+			return nil, true
+		}
+		workerEpoch = c.fetchEpochs.begin(key, "")
+		return func() {
+			c.fetchCacheMu.Lock()
+			c.fetchEpochs.end(key, "")
+			c.fetchCacheMu.Unlock()
+		}, true
+	}, func(runCtx context.Context) (bool, error) {
+		return fn(runCtx, workerEpoch)
+	})
+	return admitted, fetched, err
+}
+
 func (c *Core) stampFetchCache(key string) {
+	c.stampFetchCacheConditional(key, false, 0)
+}
+
+func (c *Core) stampFetchCacheIfEpoch(key string, epoch uint64) bool {
+	return c.stampFetchCacheConditional(key, true, epoch)
+}
+
+func (c *Core) stampFetchCacheConditional(key string, checkEpoch bool, epoch uint64) bool {
 	now := c.nowFn()
 	c.fetchCacheMu.Lock()
+	if checkEpoch && !c.fetchEpochs.current(key, epoch) {
+		c.fetchCacheMu.Unlock()
+		return false
+	}
 	c.fetchCache[key] = now
 	floor := now.Add(-2 * FetchStaleWindow)
 	for k, last := range c.fetchCache {
@@ -240,32 +304,43 @@ func (c *Core) stampFetchCache(key string) {
 	if signInCleared {
 		c.notifyRemoteSignIn(key)
 	}
+	return true
 }
 
-// InvalidateFetchCache drops the staleness clock and the failure record
-// for cwd's repo so the next MaybeFetchRemotes / FetchRemotesBackground
-// call refetches. Callers that mutate remote-tracking refs out of band
-// should use this to keep the picker honest. Mirrors InvalidatePRCache /
-// InvalidateForgeCache.
+// InvalidateFetchCache drops the staleness clock, failure record, and any
+// active flight for cwd's repo so the next MaybeFetchRemotes /
+// FetchRemotesBackground call starts a fresh fetch.
 func (c *Core) InvalidateFetchCache(cwd string) {
 	key, err := c.CommonDir(cwd)
 	if err != nil {
 		return
 	}
-	c.fetchCacheMu.Lock()
-	delete(c.fetchCache, key)
-	c.fetchCacheMu.Unlock()
-	c.forgetFetchFailure(key)
+	var signInCleared bool
+	c.fetchFlight.detachWith(key, func() {
+		c.fetchCacheMu.Lock()
+		c.fetchEpochs.bump(key)
+		delete(c.fetchCache, key)
+		signInCleared = c.forgetFetchFailureLocked(key)
+		c.fetchCacheMu.Unlock()
+	})
+	if signInCleared {
+		c.notifyRemoteSignIn(key)
+	}
 }
 
-// ForgetFetches drops every repository's staleness clock and failure
-// record. For a harness reset, whose next fixture can reuse a path; it
-// tells no observer, since the repositories it forgets are gone.
+// ForgetFetches drops every repository's staleness clock, failure record, and
+// active fetch flight. For a harness reset, whose next fixture can reuse a
+// path; it tells no observer, since the repositories it forgets are gone.
 func (c *Core) ForgetFetches() {
-	c.fetchCacheMu.Lock()
-	defer c.fetchCacheMu.Unlock()
-	clear(c.fetchCache)
-	clear(c.fetchFailures)
+	c.fetchFlight.detachAllWith(func() {
+		c.fetchCacheMu.Lock()
+		for k := range c.fetchEpochs.inFlight {
+			c.fetchEpochs.bump(k)
+		}
+		clear(c.fetchCache)
+		clear(c.fetchFailures)
+		c.fetchCacheMu.Unlock()
+	})
 }
 
 // Checkout switches to an existing branch (CheckoutRef).

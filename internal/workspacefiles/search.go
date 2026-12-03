@@ -69,9 +69,10 @@ type searchableEntry struct {
 }
 
 type workspaceIndex struct {
-	scannedAt time.Time
-	entries   []searchableEntry
-	truncated bool
+	scannedAt   time.Time
+	entries     []searchableEntry
+	truncated   bool
+	expiryTimer *time.Timer
 }
 
 // Searcher holds per-workspace cached indices. Safe for concurrent use from
@@ -79,8 +80,10 @@ type workspaceIndex struct {
 type Searcher struct {
 	ttl        time.Duration
 	maxEntries int
+	afterFunc  func(time.Duration, func()) *time.Timer
 
 	mu       sync.Mutex
+	closed   bool
 	indices  map[string]*workspaceIndex
 	inFlight map[string]*indexBuild
 }
@@ -111,8 +114,27 @@ func NewSearcher(cfg Config) *Searcher {
 // Invalidate forgets any cached or in-flight index for the given workspace.
 func (s *Searcher) Invalidate(root string) {
 	s.mu.Lock()
+	if idx := s.indices[root]; idx != nil && idx.expiryTimer != nil {
+		idx.expiryTimer.Stop()
+	}
 	delete(s.indices, root)
 	delete(s.inFlight, root)
+	s.mu.Unlock()
+}
+
+// Close stops all pending TTL expiry timers and drops cached indices.
+func (s *Searcher) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	for _, idx := range s.indices {
+		if idx.expiryTimer != nil {
+			idx.expiryTimer.Stop()
+		}
+	}
+	clear(s.indices)
 	s.mu.Unlock()
 }
 
@@ -173,7 +195,17 @@ func (s *Searcher) getIndex(root string) (*workspaceIndex, error) {
 	stillCurrent := s.inFlight[root] == flight
 	if stillCurrent {
 		delete(s.inFlight, root)
-		if err == nil {
+		if err == nil && !s.closed {
+			if prev := s.indices[root]; prev != nil && prev.expiryTimer != nil {
+				prev.expiryTimer.Stop()
+			}
+			// Release the index when it expires so an idle workspace's index
+			// does not stay resident until a later search.
+			schedule := s.afterFunc
+			if schedule == nil {
+				schedule = time.AfterFunc
+			}
+			built.expiryTimer = schedule(s.ttl, func() { s.releaseExpiredIndex(root, built) })
 			s.indices[root] = built
 		}
 	}
@@ -185,22 +217,25 @@ func (s *Searcher) getIndex(root string) (*workspaceIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	if stillCurrent {
-		// Release the index when it expires, so an idle workspace's index (up
-		// to maxEntries entries, several MB for a large repo) does not stay
-		// resident until some later search. An expired index is never served,
-		// so dropping it only releases memory.
-		time.AfterFunc(s.ttl, func() { s.releaseExpired(root) })
-	}
 	return built, nil
 }
 
-// releaseExpired drops root's index once it has expired. A newer build may
-// hold the slot by then; it is not expired, so it stays.
+// releaseExpired drops root's index once it has expired.
 func (s *Searcher) releaseExpired(root string) {
+	s.releaseExpiredIndex(root, nil)
+}
+
+// releaseExpiredIndex drops root's index once it has expired; when expected is
+// non-nil, only that exact index is dropped so a stale timer cannot clear a
+// replacement build.
+func (s *Searcher) releaseExpiredIndex(root string, expected *workspaceIndex) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if idx := s.indices[root]; idx != nil && time.Since(idx.scannedAt) >= s.ttl {
+	idx := s.indices[root]
+	if idx == nil || (expected != nil && idx != expected) {
+		return
+	}
+	if time.Since(idx.scannedAt) >= s.ttl {
 		delete(s.indices, root)
 	}
 }

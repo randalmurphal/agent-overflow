@@ -16,14 +16,13 @@ import (
 // wrapper does NOT sum these — it calls Shutdown(context.Background()) and
 // lets each subsystem enforce its own deadline below. Callers (tests) that
 // want a ceiling on total shutdown latency can pass their own ctx.
-const (
-	// sessionShutdownTimeout caps how long Shutdown will wait for every
-	// provider session to close in parallel before giving up and moving on
-	// to the rest of the teardown. Sessions that don't finish in time get
-	// abandoned — the Wails process is going away regardless, so the
-	// underlying subprocesses will be reaped by the OS.
-	sessionShutdownTimeout = 5 * time.Second
+// sessionShutdownTimeout caps how long Shutdown will wait for every provider
+// session and deferred reconnect watcher to close before giving up and moving
+// on to the rest of teardown. A var so tests can drive timeout paths without
+// sleeping; never reassigned in production code.
+var sessionShutdownTimeout = 5 * time.Second
 
+const (
 	// reactorDrainTimeout caps how long we wait for in-flight triage
 	// Handle calls to return before continuing shutdown. Triage work is
 	// short-lived in practice (SQLite writes over the local FS), so 2s is
@@ -175,6 +174,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// the worktree watcher closes, because the watch's first read feeds it,
 	// and before the stores close, because each loop reads settings or rows.
 	a.unattendedLoops.Close()
+	// Join long-lived App background loops (system stats sampler,
+	// dev-server preview scanner) before closing preview gateways,
+	// provider sessions, or SQLite.
+	a.bgLoops.Close()
 	// Cancel and join any in-flight app-update download and discard abandoned
 	// staging on both desktop and WSL backends.
 	if a.updater != nil {
@@ -213,10 +216,13 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	// Joins the reattach sweeps in flight. They take thread locks with the
 	// app context, cancelled above, so a sweep waiting on a lock returns
-	// here rather than after the sessions it would restart are gone.
+	// here rather than after the sessions it would restart are gone. Bound the
+	// wait by sessionShutdownTimeout so a sweep stuck inside a hung provider
+	// Close() cannot hang Shutdown indefinitely.
 	if a.worktreeWatch != nil {
-		a.closeWorktreeWatch()
-		record("close worktree registry watcher", nil)
+		watchCtx, cancelWatch := context.WithTimeout(ctx, sessionShutdownTimeout)
+		record("close worktree registry watcher", a.closeWorktreeWatch(watchCtx))
+		cancelWatch()
 	}
 	// Review diff pins run git in the background; stop and join them.
 	a.closeReviewDiffRecords()
@@ -405,9 +411,16 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	record("stop provider logins", nil)
 
-	// Step 4: stop provider sessions, then close any idle pooled provider connections.
-	sessions := a.sessionManager().snapshotAndClear()
-	sessionErrs := closeSessionsParallel(a, sessions, sessionShutdownTimeout)
+	// Step 4: stop deferred config-reconnect watchers (bounded by
+	// sessionShutdownTimeout), close the session registry to late registrations
+	// while snapshotting active sessions, then close sessions and idle pooled
+	// provider connections.
+	var sessionErrs []error
+	if !a.configReconnectLoops.CloseWithTimeout(sessionShutdownTimeout) {
+		sessionErrs = append(sessionErrs, fmt.Errorf("config reconnect watchers did not finish within %s", sessionShutdownTimeout))
+	}
+	sessions := a.sessionManager().closeAndSnapshot()
+	sessionErrs = append(sessionErrs, closeSessionsParallel(a, sessions, sessionShutdownTimeout)...)
 	if a.sessionRuntime != nil {
 		if poolErr := a.sessionRuntime.Connections().CloseAllWithTimeout(sessionShutdownTimeout); poolErr != nil {
 			sessionErrs = append(sessionErrs, poolErr)
@@ -571,6 +584,22 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// Triage has stopped feeding streaming text, so the live highlighter's
 	// row goroutines can stop and release their parse trees.
 	a.highlightService().Close()
+	// Transport, background loops, and sessions have all drained: release
+	// initialized caches and stop their lazy expiry timers without invoking
+	// sync.Once getters on unused subsystems. Atomic loads synchronize with
+	// any HTTP image handler still finishing past the HTTP shutdown timeout.
+	if a.workspaceFiles != nil {
+		a.workspaceFiles.Close()
+	}
+	if store := a.reviewDiffImageStore.Load(); store != nil {
+		store.Close()
+	}
+	if cache := a.forgeAttachCache.Load(); cache != nil {
+		cache.Close()
+	}
+	if svc := a.localImageService.Load(); svc != nil {
+		svc.Close()
+	}
 
 	// Step 9: close SQLite last. Close the store-restore/settlement gate and
 	// join any admitted post-send settlement or restore before closing SQLite

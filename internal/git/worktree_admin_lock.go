@@ -48,13 +48,16 @@ func (c *Core) lockWorktreeAdmin(spec commandSpec) (func(), error) {
 	if spec.binary != "git" || !isWorktreeCommand(spec.args) {
 		return func() {}, nil
 	}
-	commonDir, err := c.CommonDir(spec.cwd)
-	if err != nil {
-		return func() {}, nil
-	}
 	ctx := spec.ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	commonDir, err := c.CommonDirContext(ctx, spec.cwd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return func() {}, ctx.Err()
+		}
+		return func() {}, nil
 	}
 	return worktreeAdminLocks.LockCtx(ctx, commonDir)
 }

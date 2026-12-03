@@ -340,26 +340,45 @@ func TestFailedRefreshIsRetried(t *testing.T) {
 // changes nothing on disk. Once a lookup succeeds, nothing is re-checked.
 func TestFailedPRLookupIsRecheckedAtItsRecheckTime(t *testing.T) {
 	t.Parallel()
-	h := newLivenessHarness(t, nil)
-	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	ws := makeRepoDir(t)
+	initial := gitops.GitStatus{Branch: "main", Forge: "gitlab"}
+	stub := newStubStatus(initial)
+	roots := []gitops.WatchRoot{subtreeRoot(ws)}
+	rootsFn := func() ([]gitops.WatchRoot, error) {
+		return append([]gitops.WatchRoot(nil), roots...), nil
+	}
+	w := newWorkspaceWatcher(ws, stub.fn(), nil, roots, rootsFn, new(sequence))
+	var installs atomic.Int32
+	// Stub install: the test asserts zero refreshes from filesystem events,
+	// and real FSEvents on macOS can deliver makeRepoDir's directory creation
+	// asynchronously into the quiet assertion window.
+	w.install(func([]gitops.WatchRoot, chan<- notify.EventInfo) error {
+		installs.Add(1)
+		return nil
+	})
+	sub := w.addSubscriber(initial)
+	w.start(initial)
+	t.Cleanup(w.stop)
 
 	failed := gitops.GitStatus{Branch: "main", Forge: "gitlab", OpenPRLookupError: "forge unreachable", OpenPRRecheckAt: time.Now().Add(150 * time.Millisecond)}
-	h.stub.setStatus(failed)
-	h.w.requestRefresh()
+	stub.setStatus(failed)
+	w.requestRefresh()
 	if got := recvWithin(t, sub, 3*time.Second); got.OpenPRLookupError == "" {
 		t.Fatalf("first refresh delivered %+v, want the failed lookup", got)
 	}
 
 	recovered := gitops.GitStatus{Branch: "main", Forge: "gitlab", OpenPRURL: "https://gitlab.com/o/r/-/merge_requests/4", OpenPRNumber: 4}
-	h.stub.setStatus(recovered)
+	stub.setStatus(recovered)
 	if got := recvWithin(t, sub, 3*time.Second); got.OpenPRNumber != 4 || got.OpenPRLookupError != "" {
 		t.Fatalf("re-check delivered %+v, want MR !4 with no error", got)
 	}
-	calls := h.stub.completedCallCount()
+	calls := stub.completedCallCount()
 	expectNoUpdate(t, sub, 400*time.Millisecond)
-	if got := h.stub.completedCallCount(); got != calls {
+	if got := stub.completedCallCount(); got != calls {
 		t.Fatalf("status was read %d more times after the lookup succeeded, want none", got-calls)
+	}
+	if got := installs.Load(); got != 1 {
+		t.Fatalf("installs = %d, want 1 (PR failure and recovery must not reinstall)", got)
 	}
 }
 

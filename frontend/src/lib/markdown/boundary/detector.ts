@@ -20,9 +20,6 @@ const RE_ESCAPE_SPECIAL = /[.*+?^${}()|[\]\\]/g
 const RE_FOOTNOTE_DEFINITION = /^\[\^([^\]]+)\]:\s/
 const RE_FOOTNOTE_CONTINUATION = /^(?:    |\t)/
 
-/** fence 结束模式缓存 */
-const fenceEndPatternCache = new Map<string, RegExp>()
-
 /** 容器模式缓存 */
 const containerPatternCache = new Map<string, RegExp>()
 
@@ -41,6 +38,8 @@ export function detectFenceStart(line: string): { char: string; length: number }
   return null
 }
 
+const RE_FENCE_CLOSE_STD = /^\s{0,3}(`+|~+)\s*$/
+
 /**
  * 检测行是否是代码块 fence 结束
  */
@@ -49,14 +48,10 @@ export function detectFenceEnd(line: string, context: BlockContext): boolean {
     return false
   }
 
-  // 使用缓存的正则表达式
-  const cacheKey = `${context.fenceChar}-${context.fenceLength}`
-  let pattern = fenceEndPatternCache.get(cacheKey)
-  if (!pattern) {
-    pattern = new RegExp(`^\\s{0,3}${context.fenceChar}{${context.fenceLength},}\\s*$`)
-    fenceEndPatternCache.set(cacheKey, pattern)
-  }
-  return pattern.test(line)
+  // Exact equivalent of `^\s{0,3}<fenceChar>{<fenceLength>,}\s*$` for ` and ~
+  // fences without compiling a dynamic RegExp per fence length.
+  const match = RE_FENCE_CLOSE_STD.exec(line)
+  return match !== null && match[1][0] === context.fenceChar && match[1].length >= context.fenceLength
 }
 
 // ============ 行类型检测 ============

@@ -116,12 +116,13 @@ type Core struct {
 	// invalidation take the writer lock.
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
-	// prCacheEpochs counts InvalidatePRCache and ForgetPRCache calls per cwd. A lookup
-	// caches its answer only when no invalidation of its cwd ran while it
-	// was in flight, so an answer read before a PR was created cannot
-	// outlive the invalidation that announced it. Bounded by the
-	// workspaces invalidated in this process.
-	prCacheEpochs map[string]uint64
+	// prEpochs tracks invalidation epochs strictly for cwds with an active
+	// open-PR lookup in flight (empty at rest, isolated per cwd).
+	prEpochs keyEpochs
+	// prObserveQueue holds accepted open-PR observations queued under prCacheMu
+	// and drained in FIFO commit order under prObserveMu.
+	prObserveMu    sync.Mutex
+	prObserveQueue []OpenPRObservation
 	// prLookupErrorBase replaces the constant of that name as the time a
 	// first failed open-PR lookup is cached (prLookupErrorDelay); zero
 	// keeps the constant. Set only by WithPRLookupErrorBase.
@@ -135,6 +136,7 @@ type Core struct {
 	// RWMutex for the same hot-read reason as prCacheMu.
 	forgeCacheMu sync.RWMutex
 	forgeCache   map[string]forgeCacheEntry
+	forgeEpochs  keyEpochs
 
 	// forges is the registered set of forge implementations indexed by
 	// id ("github", "gitlab"). Populated in NewCore; not mutated after
@@ -168,7 +170,8 @@ type Core struct {
 	// each entry two short path strings; RemoveWorktreeForce drops the
 	// removed path's entry so a re-created worktree re-resolves.
 	gitDirCacheMu sync.RWMutex
-	gitDirCache   map[string]string
+	gitDirCache   map[string]dirCacheEntry
+	gitDirEpochs  keyEpochs
 
 	// commonDirCache memoizes successful CommonDir results per cwd, for
 	// the same reason (and with the same invalidation) as gitDirCache:
@@ -176,7 +179,8 @@ type Core struct {
 	// and the background-fetch cadence asks for it once per project per
 	// tick. Failures are never cached.
 	commonDirCacheMu sync.RWMutex
-	commonDirCache   map[string]string
+	commonDirCache   map[string]dirCacheEntry
+	commonDirEpochs  keyEpochs
 
 	// repoMetaMu guards the two repo-metadata probe caches below, both
 	// keyed by canonical git common dir and TTL'd via repoMetaTTL (see
@@ -184,6 +188,7 @@ type Core struct {
 	// default-branch and origin-remote probes from spawning a subprocess
 	// each on every gitwatch debounce edge.
 	repoMetaMu         sync.RWMutex
+	repoMetaEpochs     keyEpochs
 	defaultBranchCache map[string]repoMetaEntry[string]
 	originCache        map[string]repoMetaEntry[originIdentity]
 
@@ -195,6 +200,7 @@ type Core struct {
 	// keying on the root would let N worktrees of the same repo each
 	// fetch it. RWMutex matches the other caches above.
 	fetchCacheMu sync.RWMutex
+	fetchEpochs  keyEpochs
 	fetchCache   map[string]time.Time
 	// fetchFailures holds the repositories whose unattended fetches are
 	// failing (fetch_failure.go), keyed like fetchCache and guarded by
@@ -252,10 +258,20 @@ type Core struct {
 	lfsObjectClosed     func(err error) error
 }
 
+// dirCacheEntry memoizes a resolved git-dir or common-dir alongside its
+// pre-resolved canonical cwd and common-dir so ForgetWorktree / ForgetProject
+// match aliases purely in memory without filesystem I/O under cache locks.
+type dirCacheEntry struct {
+	dir       string
+	commonDir string
+	canonical string
+}
+
 type prCacheEntry struct {
-	url         string
-	number      int
-	lookupError string
+	canonicalCwd string
+	url          string
+	number       int
+	lookupError  string
 	// expiresAt ends the entry's use as a current answer; zero once
 	// InvalidatePRCache made it stale.
 	expiresAt time.Time
@@ -340,10 +356,9 @@ func NewCore(opts ...CoreOption) *Core {
 		timeout:        defaultTimeout,
 		maxOutputBytes: defaultMaxOutputBytes,
 		prCache:        make(map[string]prCacheEntry),
-		prCacheEpochs:  make(map[string]uint64),
 		forgeCache:     make(map[string]forgeCacheEntry),
-		gitDirCache:    make(map[string]string),
-		commonDirCache: make(map[string]string),
+		gitDirCache:    make(map[string]dirCacheEntry),
+		commonDirCache: make(map[string]dirCacheEntry),
 
 		defaultBranchCache:    make(map[string]repoMetaEntry[string]),
 		originCache:           make(map[string]repoMetaEntry[originIdentity]),
@@ -572,15 +587,228 @@ func (c *Core) removeWorktree(cwd, path string, force bool, lift func(reason str
 	}
 	// A worktree re-created at this path may get a different admin dir
 	// under .git/worktrees/ — or belong to a different repository
-	// entirely — so neither memoized directory may outlive it.
-	c.gitDirCacheMu.Lock()
-	delete(c.gitDirCache, path)
-	c.gitDirCacheMu.Unlock()
-	c.commonDirCacheMu.Lock()
-	delete(c.commonDirCache, path)
-	c.commonDirCacheMu.Unlock()
-	c.ForgetPRCache(path)
+	// entirely — so no per-worktree cached metadata may outlive it.
+	absPath := path
+	if cwd != "" && path != "" && !filepath.IsAbs(path) {
+		absPath = filepath.Join(cwd, path)
+	}
+	c.ForgetWorktree(path, absPath)
 	return nil
+}
+
+// ForgetWorktree drops all per-worktree cached metadata (git-dir, common-dir,
+// forge detection, open-PR cache, tracked-churn and untracked-line memos) for
+// paths and their cached aliases, bumping active per-key epochs so in-flight
+// reads for the evicted worktree cannot repopulate the cache.
+func (c *Core) ForgetWorktree(paths ...string) {
+	seen := make(map[string]struct{}, len(paths)*3)
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		seen[p] = struct{}{}
+		if cleaned := filepath.Clean(p); cleaned != "." {
+			seen[cleaned] = struct{}{}
+		}
+	}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		add(p)
+		add(CanonicalPath(p))
+	}
+	if len(seen) == 0 {
+		return
+	}
+
+	// Phase 1: discover any alternate spellings (e.g. symlink vs canonical)
+	// already stored in memory so every cache evicts them consistently.
+	c.gitDirCacheMu.RLock()
+	for k, entry := range c.gitDirCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			add(k)
+			add(entry.canonical)
+		}
+	}
+	c.gitDirEpochs.discoverMatching(seen, add)
+	c.gitDirCacheMu.RUnlock()
+
+	c.commonDirCacheMu.RLock()
+	for k, entry := range c.commonDirCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			add(k)
+			add(entry.canonical)
+		}
+	}
+	c.commonDirEpochs.discoverMatching(seen, add)
+	c.commonDirCacheMu.RUnlock()
+
+	c.forgeCacheMu.RLock()
+	for k, entry := range c.forgeCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			add(k)
+			add(entry.canonical)
+		}
+	}
+	c.forgeEpochs.discoverMatching(seen, add)
+	c.forgeCacheMu.RUnlock()
+
+	c.discoverPRCacheMatching(seen, add)
+	c.trackedChurnMemos.discoverMatching(seen, add)
+	c.untrackedLines.discoverMatching(seen, add)
+
+	// Phase 2: evict matching entries and bump active epochs.
+	c.gitDirCacheMu.Lock()
+	for k, entry := range c.gitDirCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			delete(c.gitDirCache, k)
+		}
+	}
+	c.gitDirEpochs.bumpMatching(seen)
+	c.gitDirCacheMu.Unlock()
+
+	c.commonDirCacheMu.Lock()
+	for k, entry := range c.commonDirCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			delete(c.commonDirCache, k)
+		}
+	}
+	c.commonDirEpochs.bumpMatching(seen)
+	c.commonDirCacheMu.Unlock()
+
+	c.forgeCacheMu.Lock()
+	for k, entry := range c.forgeCache {
+		if matchesPathSet(seen, k, entry.canonical) {
+			delete(c.forgeCache, k)
+		}
+	}
+	c.forgeEpochs.bumpMatching(seen)
+	c.forgeCacheMu.Unlock()
+
+	c.forgetPRCacheMatching(seen)
+	c.trackedChurnMemos.deleteMatching(seen)
+	c.untrackedLines.deleteMatching(seen)
+}
+
+// ForgetProject drops per-worktree and repository-scoped caches (default
+// branch, origin remote, fetch freshness, fetch failures and active fetch
+// flights) for root and its associated worktrees.
+func (c *Core) ForgetProject(root string, extraWorktrees ...string) {
+	if root == "" && len(extraWorktrees) == 0 {
+		return
+	}
+
+	rootSeen := make(map[string]struct{}, 3)
+	if root != "" {
+		rootSeen[root] = struct{}{}
+		if cleaned := filepath.Clean(root); cleaned != "." {
+			rootSeen[cleaned] = struct{}{}
+		}
+		if canon := CanonicalPath(root); canon != "" {
+			rootSeen[canon] = struct{}{}
+		}
+	}
+
+	commonDirs := make(map[string]struct{}, 1)
+	if root != "" {
+		if cd, ok := c.lookupOwnedCommonDirNoPopulate(root); ok && cd != "" {
+			commonDirs[cd] = struct{}{}
+		}
+		c.commonDirCacheMu.RLock()
+		for k, entry := range c.commonDirCache {
+			if matchesPathSet(rootSeen, k, entry.canonical) && entry.dir != "" {
+				commonDirs[entry.dir] = struct{}{}
+			}
+		}
+		c.commonDirCacheMu.RUnlock()
+		c.gitDirCacheMu.RLock()
+		for k, entry := range c.gitDirCache {
+			if matchesPathSet(rootSeen, k, entry.canonical) && entry.commonDir != "" {
+				commonDirs[entry.commonDir] = struct{}{}
+			}
+		}
+		c.gitDirCacheMu.RUnlock()
+	}
+
+	worktreePaths := make([]string, 0, 1+len(extraWorktrees))
+	if root != "" {
+		worktreePaths = append(worktreePaths, root)
+	}
+	rootHasCommonDir := len(commonDirs) > 0
+	for _, wt := range extraWorktrees {
+		if wt == "" {
+			continue
+		}
+		if rootHasCommonDir {
+			// Guard against callers passing a path that now holds an unrelated
+			// repository: skip it if its live/cached commonDir differs from root's.
+			if wtCommon, ok := c.lookupCommonDirNoPopulate(wt); ok && wtCommon != "" {
+				if _, same := commonDirs[wtCommon]; !same {
+					continue
+				}
+			}
+		} else if wtCommon, ok := c.lookupCommonDirNoPopulate(wt); ok && wtCommon != "" {
+			commonDirs[wtCommon] = struct{}{}
+		}
+		worktreePaths = append(worktreePaths, wt)
+	}
+
+	// Also forget any other cached linked worktrees that share the deleted
+	// project's common dir (including worktrees stored outside root).
+	if len(commonDirs) > 0 {
+		c.commonDirCacheMu.RLock()
+		for k, entry := range c.commonDirCache {
+			if _, ok := commonDirs[entry.dir]; ok {
+				worktreePaths = append(worktreePaths, k)
+			}
+		}
+		c.commonDirCacheMu.RUnlock()
+
+		c.gitDirCacheMu.RLock()
+		for k, entry := range c.gitDirCache {
+			if _, ok := commonDirs[entry.commonDir]; ok {
+				worktreePaths = append(worktreePaths, k)
+			}
+		}
+		c.gitDirCacheMu.RUnlock()
+	}
+
+	c.ForgetWorktree(worktreePaths...)
+
+	for commonDir := range commonDirs {
+		c.repoMetaMu.Lock()
+		c.repoMetaEpochs.bump(commonDir)
+		delete(c.defaultBranchCache, commonDir)
+		delete(c.originCache, commonDir)
+		c.repoMetaMu.Unlock()
+
+		var signInCleared bool
+		c.fetchFlight.detachWith(commonDir, func() {
+			c.fetchCacheMu.Lock()
+			c.fetchEpochs.bump(commonDir)
+			delete(c.fetchCache, commonDir)
+			signInCleared = c.forgetFetchFailureLocked(commonDir)
+			c.fetchCacheMu.Unlock()
+		})
+		if signInCleared {
+			c.notifyRemoteSignIn(commonDir)
+		}
+	}
+}
+
+// gitDirToCommonDirClean derives the common dir from an already-canonicalized
+// git-dir purely in memory: for a linked worktree (`<commonDir>/worktrees/<name>`)
+// it returns `<commonDir>`; otherwise it returns the git-dir itself.
+func gitDirToCommonDirClean(canonicalGitDir string) string {
+	if canonicalGitDir == "" {
+		return ""
+	}
+	parent := filepath.Dir(canonicalGitDir)
+	if filepath.Base(parent) == "worktrees" {
+		return filepath.Dir(parent)
+	}
+	return canonicalGitDir
 }
 
 // ListWorktrees returns all worktrees attached to the repository.
