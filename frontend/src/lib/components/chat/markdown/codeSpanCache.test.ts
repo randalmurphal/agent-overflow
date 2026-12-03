@@ -185,6 +185,20 @@ describe('codeSpanCache', () => {
       expect(getCachedBlockSpansByIdentity('python', all[39])).not.toBeNull();
     });
 
+    it('replaces its previous prefix before eviction so cold entries at cap survive', async () => {
+      setBindingMock('HighlightCode', async () => result([1, 1]));
+      for (let i = 0; i < CODE_SPAN_CACHE_MAX_ENTRIES - 1; i += 1) {
+        await requestBlockSpans('python', `cold-${i}`);
+      }
+      const owner = {};
+      const [first, second] = prefixes(2);
+      await requestBlockSpansByIdentity('python', first, owner);
+      await requestBlockSpansByIdentity('python', second, owner);
+
+      expect(codeSpanCacheStats().entries).toBe(CODE_SPAN_CACHE_MAX_ENTRIES);
+      expect(getCachedBlockSpans('python', 'cold-0')).not.toBeNull();
+    });
+
     it('keeps a result a complete block read', async () => {
       setBindingMock('HighlightCode', async () => result([3, 1]));
       const owner = {};

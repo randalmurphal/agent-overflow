@@ -5,26 +5,22 @@
 	// from the volatile tail Streamdown to the committed prefix Streamdown.
 	// Caching the module and output makes remounts synchronous with zero blank frame.
 	import { registerIdleCacheTrimmer } from '../../../utils/idleCacheTrim';
+	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
 	type KatexModule = typeof import('katex').default;
-	const _katexHtmlCache: Map<string, string> = new Map();
 	const _KATEX_CACHE_MAX = 500;
 	const _KATEX_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 	const _KATEX_IDLE_KEEP = 64;
-	let _katexCacheChars = 0;
+	const _katexHtmlCache = createWeightedLruCache<string, string>({
+		maxEntries: _KATEX_CACHE_MAX,
+		maxWeight: _KATEX_CACHE_MAX_CHARS,
+		weightOf: (key, value) => key.length + value.length
+	});
 	let loadedKatex: KatexModule | null = null;
 
-	function evictKatexCache(maxEntries: number, maxChars: number): void {
-		while (_katexHtmlCache.size > maxEntries || _katexCacheChars > maxChars) {
-			const firstKey = _katexHtmlCache.keys().next().value;
-			if (firstKey === undefined) break;
-			const firstVal = _katexHtmlCache.get(firstKey);
-			_katexHtmlCache.delete(firstKey);
-			if (firstVal !== undefined) _katexCacheChars -= firstKey.length + firstVal.length;
-		}
-	}
-
-	registerIdleCacheTrimmer(() => evictKatexCache(_KATEX_IDLE_KEEP, 512 * 1024));
+	registerIdleCacheTrimmer(() =>
+		_katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
+	);
 </script>
 
 <script lang="ts">
@@ -69,9 +65,6 @@
 
 		const cached = _katexHtmlCache.get(cacheKey);
 		if (cached !== undefined) {
-			// LRU bump — keep recently-used entries from being evicted.
-			_katexHtmlCache.delete(cacheKey);
-			_katexHtmlCache.set(cacheKey, cached);
 			return cached;
 		}
 
@@ -85,17 +78,7 @@
 
 		try {
 			const result = katexInstance.renderToString(code, config);
-			const entryChars = cacheKey.length + result.length;
-			if (entryChars <= _KATEX_CACHE_MAX_CHARS) {
-				const prior = _katexHtmlCache.get(cacheKey);
-				if (prior !== undefined) {
-					_katexHtmlCache.delete(cacheKey);
-					_katexCacheChars -= cacheKey.length + prior.length;
-				}
-				_katexHtmlCache.set(cacheKey, result);
-				_katexCacheChars += entryChars;
-				evictKatexCache(_KATEX_CACHE_MAX, _KATEX_CACHE_MAX_CHARS);
-			}
+			_katexHtmlCache.set(cacheKey, result);
 			return result;
 		} catch {
 			return null;

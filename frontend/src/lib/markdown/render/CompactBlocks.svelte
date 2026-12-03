@@ -294,11 +294,11 @@
 
 		const ownerDocument = target.ownerDocument;
 		const docCache = getFragmentCache(ownerDocument);
-		if (docCache && docCache.map.size > 0) {
+		if (docCache && docCache.size > 0) {
 			let allCached = true;
 			for (let i = 0; i < pending.length; i++) {
 				const entry = pending[i];
-				if (!entry.marker && !docCache.map.has(entry.html)) {
+				if (!entry.marker && !docCache.has(entry.html)) {
 					allCached = false;
 					break;
 				}
@@ -402,7 +402,7 @@
 		// scroll-back / thread revisits skip HTML parsing completely.
 		for (let i = 0; i < parts.length; i++) {
 			const html = parts[i];
-			if (html.length > 0 && html.length <= MAX_SINGLE_FRAGMENT_CHARS && !docCache?.map.has(html)) {
+			if (html.length > 0 && html.length <= MAX_SINGLE_FRAGMENT_CHARS && !docCache?.has(html)) {
 				const cachedFrag = ownerDocument.createDocumentFragment();
 				const nodes = buckets[i];
 				for (let j = 0; j < nodes.length; j++) cachedFrag.appendChild(nodes[j].cloneNode(true));
