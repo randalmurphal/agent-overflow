@@ -1,11 +1,11 @@
 package jira
 
 import (
-	"container/list"
 	"context"
 	"sync"
 	"time"
 
+	"agent-overflow/internal/boundedcache"
 	"agent-overflow/internal/tracker/trackerapi"
 )
 
@@ -30,18 +30,15 @@ import (
 // until its owner drops it.
 type cache[K comparable, V any] struct {
 	mu     sync.Mutex
-	size   int
 	maxAge time.Duration
 	clone  func(V) V // nil when V shares no memory a caller can change
 	now    func() trackerapi.CredentialMark
 	clock  func() time.Time
-	order  *list.List
-	byKey  map[K]*list.Element
+	lru    *boundedcache.LRU[K, cacheEntry[V]]
 	gen    uint64
 }
 
-type cacheEntry[K comparable, V any] struct {
-	key    K
+type cacheEntry[V any] struct {
 	val    V
 	mark   trackerapi.CredentialMark
 	stored time.Time
@@ -54,7 +51,13 @@ type cacheEntry[K comparable, V any] struct {
 const siteAge = 30 * time.Minute
 
 func newCache[K comparable, V any](size int, maxAge time.Duration, clone func(V) V, now func() trackerapi.CredentialMark) *cache[K, V] {
-	return &cache[K, V]{size: size, maxAge: maxAge, clone: clone, now: now, clock: time.Now, order: list.New(), byKey: map[K]*list.Element{}}
+	return &cache[K, V]{
+		maxAge: maxAge,
+		clone:  clone,
+		now:    now,
+		clock:  time.Now,
+		lru:    boundedcache.New(boundedcache.Config[K, cacheEntry[V]]{MaxEntries: size}),
+	}
 }
 
 func (c *cache[K, V]) copy(v V) V {
@@ -75,20 +78,18 @@ func (c *cache[K, V]) get(ctx context.Context, k K) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var zero V
-	e, ok := c.byKey[k]
+	entry, ok := c.lru.Peek(k)
 	if !ok {
 		return zero, false
 	}
-	entry := e.Value.(cacheEntry[K, V])
 	if !sameRead(entry.mark, now) || c.maxAge > 0 && c.clock().Sub(entry.stored) >= c.maxAge {
-		c.order.Remove(e)
-		delete(c.byKey, k)
+		c.lru.Delete(k)
 		return zero, false
 	}
 	if trackerapi.JoinWalk(ctx, entry.mark) != nil {
 		return zero, false
 	}
-	c.order.MoveToFront(e)
+	c.lru.Get(k)
 	return c.copy(entry.val), true
 }
 
@@ -111,18 +112,7 @@ func (c *cache[K, V]) put(epoch uint64, mark trackerapi.CredentialMark, k K, v V
 	if epoch != c.gen || !sameRead(mark, now) {
 		return
 	}
-	v = c.copy(v)
-	if e, ok := c.byKey[k]; ok {
-		e.Value = cacheEntry[K, V]{k, v, mark, c.clock()}
-		c.order.MoveToFront(e)
-		return
-	}
-	c.byKey[k] = c.order.PushFront(cacheEntry[K, V]{k, v, mark, c.clock()})
-	if c.order.Len() > c.size {
-		last := c.order.Back()
-		c.order.Remove(last)
-		delete(c.byKey, last.Value.(cacheEntry[K, V]).key)
-	}
+	c.lru.Put(k, cacheEntry[V]{val: c.copy(v), mark: mark, stored: c.clock()})
 }
 
 // drop drops the value under k and fences off the reads in flight, of
@@ -132,10 +122,7 @@ func (c *cache[K, V]) put(epoch uint64, mark trackerapi.CredentialMark, k K, v V
 func (c *cache[K, V]) drop(k K) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.byKey[k]; ok {
-		c.order.Remove(e)
-		delete(c.byKey, k)
-	}
+	c.lru.Delete(k)
 	c.gen++
 }
 
@@ -143,7 +130,6 @@ func (c *cache[K, V]) drop(k K) {
 func (c *cache[K, V]) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.order.Init()
-	clear(c.byKey)
+	c.lru.Clear()
 	c.gen++
 }

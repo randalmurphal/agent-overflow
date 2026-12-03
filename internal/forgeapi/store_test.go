@@ -15,8 +15,7 @@ func TestETagStoreBoundsAndHostDrop(t *testing.T) {
 		return etagKey{host: host, fingerprint: fp, method: "GET", url: fmt.Sprintf("https://%s/r/%d", host, i)}
 	}
 	t.Run("entry bound evicts the least recently used", func(t *testing.T) {
-		s := newETagStore()
-		s.maxLen = 3
+		s := newETagStoreWithBounds(3, etagMaxBytes)
 		for i := range 3 {
 			s.store(key("h", "fp", i), "e", []byte("b"), nil)
 		}
@@ -30,12 +29,12 @@ func TestETagStoreBoundsAndHostDrop(t *testing.T) {
 		}
 	})
 	t.Run("byte bound", func(t *testing.T) {
-		s := newETagStore()
-		s.maxSize = 1000
+		const maxSize = 1000
+		s := newETagStoreWithBounds(etagMaxEntries, maxSize)
 		s.store(key("h", "fp", 0), "e", bytes.Repeat([]byte("x"), 600), nil)
 		s.store(key("h", "fp", 1), "e", bytes.Repeat([]byte("x"), 600), nil)
-		if _, ok := s.lookup(key("h", "fp", 0)); ok || s.bytes > s.maxSize {
-			t.Fatalf("bytes = %d over %d", s.bytes, s.maxSize)
+		if _, ok := s.lookup(key("h", "fp", 0)); ok || s.lru.Bytes() > maxSize {
+			t.Fatalf("bytes = %d over %d", s.lru.Bytes(), maxSize)
 		}
 		s.store(key("h", "fp", 2), "e", bytes.Repeat([]byte("x"), 2000), nil)
 		if _, ok := s.lookup(key("h", "fp", 2)); ok {
@@ -48,8 +47,8 @@ func TestETagStoreBoundsAndHostDrop(t *testing.T) {
 		s.store(key("a", "fp2", 1), "e", []byte("b"), nil)
 		s.store(key("b", "fp1", 0), "e", []byte("b"), nil)
 		s.dropHost("a", "")
-		if s.order.Len() != 1 || len(s.byKey) != 1 {
-			t.Fatalf("entries after drop = %d", s.order.Len())
+		if s.lru.Len() != 1 {
+			t.Fatalf("entries after drop = %d", s.lru.Len())
 		}
 		if _, ok := s.lookup(key("b", "fp1", 0)); !ok {
 			t.Fatal("another host's entry was dropped")

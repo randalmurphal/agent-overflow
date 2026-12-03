@@ -226,8 +226,8 @@ func (s *Service) AccountUsage() (*AccountUsageResult, error) {
 	}
 	binary := s.binary()
 	key := binary + "\x00" + selection.ID
-	usage, err := s.usageCache.Get(s.lifeContext(), key, func(ctx context.Context) (codex.AccountUsage, error) {
-		return s.readAccountUsage(ctx, binary, selection.ID)
+	usage, err := s.usageCache.Get(s.lifeContext(), key, func(context.Context) (codex.AccountUsage, error) {
+		return s.readAccountUsage(s.lifeContext(), binary, selection.ID)
 	})
 	if err != nil {
 		if errors.Is(err, codex.ErrAccountUsageUnavailable) {

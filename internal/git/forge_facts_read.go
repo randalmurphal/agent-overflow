@@ -34,9 +34,7 @@ const (
 // first (factCache). An entry may hold a label list as well as the
 // fields a single fact's 1/64 of the bytes allows.
 func newForgeFactCache() *factCache[ForgeFact] {
-	cache := newFactCache(forgeFactCacheEntries, forgeFactCacheBytes, factBytes)
-	cache.maxEntryBytes = forgeFactCacheBytes/64 + maxLabelListBytes
-	return cache
+	return newFactCacheWithMaxEntry(forgeFactCacheEntries, forgeFactCacheBytes, forgeFactCacheBytes/64+maxLabelListBytes, factBytes)
 }
 
 // factSender reads keys from the forge: one fact per key in keys' order,

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/coalescer"
 )
 
 const (
@@ -149,24 +151,13 @@ type Cache struct {
 	errorTTL time.Duration
 	now      func() time.Time
 	entries  map[string]entry
-	inflight map[string]*load
-	// generation is bumped by every Reset. A load that started
-	// under an older generation still answers its waiters — that is the
-	// answer they asked for — but does not populate the cache, so an
-	// invalidation racing an in-flight read can never be undone by it.
-	generation uint64
+	flights  coalescer.Group[string, CwdSkills]
 }
 
 type entry struct {
 	skills    CwdSkills
 	err       error
 	expiresAt time.Time
-}
-
-type load struct {
-	done   chan struct{}
-	skills CwdSkills
-	err    error
 }
 
 // New returns a Cache with the default TTLs and the real clock.
@@ -188,7 +179,6 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 		errorTTL: errorTTL,
 		now:      now,
 		entries:  make(map[string]entry),
-		inflight: make(map[string]*load),
 	}
 }
 
@@ -216,67 +206,48 @@ func (c *Cache) Refresh(ctx context.Context, key string, fetch Fetch) (CwdSkills
 
 func (c *Cache) get(ctx context.Context, key string, fetch Fetch, bypass bool) (CwdSkills, error) {
 	key = strings.TrimSpace(key)
-	c.mu.Lock()
-	if e, ok := c.entries[key]; ok && !bypass && c.now().Before(e.expiresAt) {
-		skills := e.skills.Clone()
-		err := e.err
-		c.mu.Unlock()
-		return skills, err
-	}
-	if existing, ok := c.inflight[key]; ok {
-		done := existing.done
-		c.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return CwdSkills{}, ctx.Err()
-		case <-done:
-			return existing.skills.Clone(), existing.err
+	if !bypass {
+		c.mu.Lock()
+		if e, ok := c.entries[key]; ok && c.now().Before(e.expiresAt) {
+			skills := e.skills.Clone()
+			err := e.err
+			c.mu.Unlock()
+			return skills, err
 		}
+		c.mu.Unlock()
 	}
 
-	l := &load{done: make(chan struct{})}
-	c.inflight[key] = l
-	startedAt := c.generation
-	c.mu.Unlock()
-
-	go c.run(key, l, startedAt, fetch)
-	select {
-	case <-ctx.Done():
-		return CwdSkills{}, ctx.Err()
-	case <-l.done:
-		return l.skills.Clone(), l.err
-	}
-}
-
-// run is one shared read. It belongs to no caller: each waits on its own
-// context and leaving ends only that wait.
-func (c *Cache) run(key string, l *load, startedAt uint64, fetch Fetch) {
-	skills, err := fetch()
-
-	c.mu.Lock()
-	// A read its owner's shutdown cancelled is no answer to keep.
-	if c.generation == startedAt && !errors.Is(err, context.Canceled) {
-		now := c.now()
-		// An expired entry is never served, so dropping it only releases a
-		// workspace's list that nothing has asked for since. Expired entries
-		// are swept when a fetch stores its result; a skill list is small,
-		// so keeping one until the next fetch costs little.
-		for k, e := range c.entries {
-			if !now.Before(e.expiresAt) {
-				delete(c.entries, k)
+	skills, err := c.flights.Do(ctx, key, func(_ context.Context, f *coalescer.Flight) (CwdSkills, error) {
+		if !bypass {
+			c.mu.Lock()
+			if e, ok := c.entries[key]; ok && c.now().Before(e.expiresAt) {
+				cached := e.skills.Clone()
+				cachedErr := e.err
+				c.mu.Unlock()
+				return cached, cachedErr
 			}
+			c.mu.Unlock()
 		}
-		ttl := c.ttl
-		if err != nil {
-			ttl = c.errorTTL
+		res, fetchErr := fetch()
+		c.mu.Lock()
+		// A read its owner's shutdown cancelled, or that Reset detached, is no answer to keep.
+		if !f.Detached() && !errors.Is(fetchErr, context.Canceled) {
+			now := c.now()
+			for k, e := range c.entries {
+				if !now.Before(e.expiresAt) {
+					delete(c.entries, k)
+				}
+			}
+			ttl := c.ttl
+			if fetchErr != nil {
+				ttl = c.errorTTL
+			}
+			c.entries[key] = entry{skills: res.Clone(), err: fetchErr, expiresAt: now.Add(ttl)}
 		}
-		c.entries[key] = entry{skills: skills.Clone(), err: err, expiresAt: now.Add(ttl)}
-	}
-	l.skills = skills
-	l.err = err
-	delete(c.inflight, key)
-	c.mu.Unlock()
-	close(l.done)
+		c.mu.Unlock()
+		return res, fetchErr
+	})
+	return skills.Clone(), err
 }
 
 // Reset drops every cached entry. This is what `skills/changed` maps to:
@@ -286,14 +257,12 @@ func (c *Cache) run(key string, l *load, startedAt uint64, fetch Fetch) {
 // watched roots would otherwise leave a stale entry behind under the key
 // it left.
 //
-// In-flight lookups are not cancelled — their callers still want an
-// answer — but their results are NOT cached, because a read that started
-// before the change cannot be known to have observed it. Without that,
-// a `skills/changed` arriving mid-read would be undone by the read it
-// raced and the stale list would survive a full TTL.
+// In-flight lookups are detached rather than cancelled — their existing
+// callers still receive their answer — and their results are NOT cached, so a
+// `skills/changed` arriving mid-read cannot be undone by the read it raced.
 func (c *Cache) Reset() {
 	c.mu.Lock()
+	c.flights.Reset()
 	c.entries = make(map[string]entry)
-	c.generation++
 	c.mu.Unlock()
 }

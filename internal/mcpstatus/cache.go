@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/coalescer"
 )
 
 // Cache holds the most recent ServerStatus per Key, behind a TTL the
@@ -24,9 +26,8 @@ type Cache struct {
 	entries map[Key]cacheEntry
 	bus     EventBus
 
-	sfMu       sync.Mutex
-	sf         map[Key]*inflight
-	sfProvider map[Provider]*inflight
+	sf         coalescer.Group[Key, []ServerStatus]
+	sfProvider coalescer.Group[Provider, []ServerStatus]
 }
 
 type cacheEntry struct {
@@ -39,12 +40,6 @@ type cacheEntry struct {
 	// consecutive probes instead of evaporating on the second one.
 	// Zero when status.Error is empty.
 	errorFrom Source
-}
-
-type inflight struct {
-	done    chan struct{}
-	results []ServerStatus
-	err     error
 }
 
 // NewCache constructs a Cache pinned to wall-clock time. ttl ≤ 0
@@ -67,12 +62,10 @@ func NewWith(ttl time.Duration, bus EventBus, now func() time.Time) *Cache {
 		now = time.Now
 	}
 	return &Cache{
-		now:        now,
-		ttl:        ttl,
-		entries:    map[Key]cacheEntry{},
-		bus:        bus,
-		sf:         map[Key]*inflight{},
-		sfProvider: map[Provider]*inflight{},
+		now:     now,
+		ttl:     ttl,
+		entries: map[Key]cacheEntry{},
+		bus:     bus,
 	}
 }
 
@@ -263,27 +256,16 @@ func (c *Cache) GetOrFetch(ctx context.Context, k Key, fetcher Fetcher, force bo
 		}
 	}
 
-	c.sfMu.Lock()
-	flight, ok := c.sf[k]
-	if !ok {
-		flight = &inflight{done: make(chan struct{})}
-		c.sf[k] = flight
-		go c.runFetch(context.WithoutCancel(ctx), k.Provider, fetcher, flight, func() { delete(c.sf, k) })
+	results, err := c.sf.Do(ctx, k, func(flightCtx context.Context, _ *coalescer.Flight) ([]ServerStatus, error) {
+		return c.fetchAndStore(flightCtx, k.Provider, fetcher)
+	})
+	if err != nil && ctx.Err() != nil && results == nil {
+		return ServerStatus{}, err
 	}
-	c.sfMu.Unlock()
-	select {
-	case <-flight.done:
-	case <-ctx.Done():
-		return ServerStatus{}, ctx.Err()
-	}
-	return pickResult(flight.results, k), flight.err
+	return pickResult(results, k), err
 }
 
-// runFetch is one shared fetch. It belongs to no caller: it keeps the
-// first caller's values but not its cancellation and ends at the
-// fetcher's own timeout, because the CLI may be mid credential refresh.
-// Each caller waits on its own context. forget runs under sfMu.
-func (c *Cache) runFetch(ctx context.Context, p Provider, fetcher Fetcher, flight *inflight, forget func()) {
+func (c *Cache) fetchAndStore(ctx context.Context, p Provider, fetcher Fetcher) ([]ServerStatus, error) {
 	results, err := fetcher.Fetch(ctx, p)
 	for i := range results {
 		// Stamp source so callers can't accidentally Put a Source-less
@@ -295,12 +277,7 @@ func (c *Cache) runFetch(ctx context.Context, p Provider, fetcher Fetcher, fligh
 		}
 		results[i] = c.Put(results[i])
 	}
-	flight.results = results
-	flight.err = err
-	c.sfMu.Lock()
-	forget()
-	c.sfMu.Unlock()
-	close(flight.done)
+	return results, err
 }
 
 // RefreshProvider unconditionally re-fetches the provider's whole
@@ -312,20 +289,10 @@ func (c *Cache) runFetch(ctx context.Context, p Provider, fetcher Fetcher, fligh
 // caller-side mutation (e.g. sort.Slice) doesn't race with peers.
 // Every returned entry is Put so subscribers see the live update.
 func (c *Cache) RefreshProvider(ctx context.Context, p Provider, fetcher Fetcher) ([]ServerStatus, error) {
-	c.sfMu.Lock()
-	flight, ok := c.sfProvider[p]
-	if !ok {
-		flight = &inflight{done: make(chan struct{})}
-		c.sfProvider[p] = flight
-		go c.runFetch(context.WithoutCancel(ctx), p, fetcher, flight, func() { delete(c.sfProvider, p) })
-	}
-	c.sfMu.Unlock()
-	select {
-	case <-flight.done:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	return cloneStatuses(flight.results), flight.err
+	results, err := c.sfProvider.Do(ctx, p, func(flightCtx context.Context, _ *coalescer.Flight) ([]ServerStatus, error) {
+		return c.fetchAndStore(flightCtx, p, fetcher)
+	})
+	return cloneStatuses(results), err
 }
 
 // cloneStatuses copies in so every single-flight caller gets a slice it

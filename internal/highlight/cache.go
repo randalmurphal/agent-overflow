@@ -1,10 +1,11 @@
 package highlight
 
 import (
-	"container/list"
 	"crypto/sha256"
 	"encoding/binary"
 	"sync"
+
+	"agent-overflow/internal/boundedcache"
 
 	"golang.org/x/sync/singleflight"
 )
@@ -23,11 +24,8 @@ type Cache struct {
 	sem   chan struct{}
 	heap  heapRelease
 
-	mu       sync.Mutex
-	entries  map[[32]byte]*list.Element
-	lru      *list.List // front = most recently used
-	bytes    int
-	maxBytes int
+	mu  sync.Mutex
+	lru *boundedcache.LRU[[32]byte, Result]
 }
 
 const (
@@ -40,20 +38,19 @@ const (
 	computeConcurrency = 4
 )
 
-type cacheEntry struct {
-	key    [32]byte
-	result Result
-	size   int
-}
-
 // NewCache returns a Cache bounded to the default byte budget.
 func NewCache() *Cache {
+	return newCacheWithBudget(defaultCacheBytes)
+}
+
+func newCacheWithBudget(maxBytes int64) *Cache {
 	return &Cache{
-		sem:      make(chan struct{}, computeConcurrency),
-		heap:     heapRelease{release: releaseFreedMemory, maxDelay: releaseMaxDelay},
-		entries:  map[[32]byte]*list.Element{},
-		lru:      list.New(),
-		maxBytes: defaultCacheBytes,
+		sem:  make(chan struct{}, computeConcurrency),
+		heap: heapRelease{release: releaseFreedMemory, maxDelay: releaseMaxDelay},
+		lru: boundedcache.New(boundedcache.Config[[32]byte, Result]{
+			MaxBytes: maxBytes,
+			Size:     func(_ [32]byte, res Result) int64 { return int64(resultBytes(res)) },
+		}),
 	}
 }
 
@@ -153,17 +150,11 @@ func (c *Cache) getWith(key [32]byte, compute func() Result, memoize bool) Resul
 func (c *Cache) lookup(key [32]byte) (Result, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	elem, ok := c.entries[key]
-	if !ok {
-		return Result{}, false
-	}
-	c.lru.MoveToFront(elem)
-	return elem.Value.(*cacheEntry).result, true
+	return c.lru.Get(key)
 }
 
 func (c *Cache) insert(key [32]byte, res Result) {
-	size := resultBytes(res)
-	if size > c.maxBytes {
+	if int64(resultBytes(res)) > c.lru.MaxBytes() {
 		return // pathological single entry; recompute on demand
 	}
 	if _, ok := c.lookup(key); ok {
@@ -172,22 +163,10 @@ func (c *Cache) insert(key [32]byte, res Result) {
 	res = compactResult(res)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if elem, ok := c.entries[key]; ok {
-		c.lru.MoveToFront(elem)
+	if _, ok := c.lru.Get(key); ok {
 		return
 	}
-	c.entries[key] = c.lru.PushFront(&cacheEntry{key: key, result: res, size: size})
-	c.bytes += size
-	for c.bytes > c.maxBytes {
-		oldest := c.lru.Back()
-		if oldest == nil {
-			break
-		}
-		entry := oldest.Value.(*cacheEntry)
-		c.lru.Remove(oldest)
-		delete(c.entries, entry.key)
-		c.bytes -= entry.size
-	}
+	c.lru.Put(key, res)
 }
 
 // resultBytes is an entry's retained size once compactResult has laid it

@@ -1,10 +1,11 @@
 package git
 
 import (
-	"container/list"
 	"context"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/boundedcache"
 )
 
 // factCache holds answers by key and the reads in flight that will answer
@@ -17,15 +18,8 @@ import (
 // is held only while its owner reads it, so flights are bounded by the
 // keys of the calls in flight.
 type factCache[V any] struct {
-	maxEntries    int
-	maxBytes      int64
-	maxEntryBytes int64
-	size          func(key string, value V) int64
-
 	mu      sync.Mutex
-	lru     list.List // front is most recently used; values are *factEntry[V]
-	entries map[string]*list.Element
-	bytes   int64
+	lru     *boundedcache.LRU[string, factEntry[V]]
 	flights map[string]*factFlight[V]
 	// gen counts clears: a flight settles into the cache only in the
 	// generation it was claimed in.
@@ -36,10 +30,8 @@ type factCache[V any] struct {
 }
 
 type factEntry[V any] struct {
-	key     string
 	value   V
 	expires time.Time // zero never expires
-	bytes   int64
 }
 
 // factFlight is one key's read in flight. done is closed once value is
@@ -53,7 +45,18 @@ type factFlight[V any] struct {
 }
 
 func newFactCache[V any](maxEntries int, maxBytes int64, size func(string, V) int64) *factCache[V] {
-	return &factCache[V]{maxEntries: maxEntries, maxBytes: maxBytes, maxEntryBytes: maxBytes / 64, size: size}
+	return newFactCacheWithMaxEntry(maxEntries, maxBytes, maxBytes/64, size)
+}
+
+func newFactCacheWithMaxEntry[V any](maxEntries int, maxBytes, maxEntryBytes int64, size func(string, V) int64) *factCache[V] {
+	return &factCache[V]{
+		lru: boundedcache.New(boundedcache.Config[string, factEntry[V]]{
+			MaxEntries:    maxEntries,
+			MaxBytes:      maxBytes,
+			MaxEntryBytes: maxEntryBytes,
+			Size:          func(key string, entry factEntry[V]) int64 { return size(key, entry.value) },
+		}),
+	}
 }
 
 // claim answers key's held value (hit), the flight another caller reads
@@ -66,16 +69,15 @@ func newFactCache[V any](maxEntries int, maxBytes int64, size func(string, V) in
 func (c *factCache[V]) claim(key string, now time.Time, fresh bool) (value V, hit bool, wait, own *factFlight[V]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if element, ok := c.entries[key]; ok {
-		entry := element.Value.(*factEntry[V])
+	if entry, ok := c.lru.Peek(key); ok {
 		switch {
 		case entry.expires.IsZero():
-			c.lru.MoveToFront(element)
+			c.lru.Get(key)
 			return entry.value, true, nil, nil
 		case !now.Before(entry.expires):
-			c.removeLocked(element)
+			c.lru.Delete(key)
 		case !fresh:
-			c.lru.MoveToFront(element)
+			c.lru.Get(key)
 			return entry.value, true, nil, nil
 		}
 	}
@@ -97,13 +99,12 @@ func (c *factCache[V]) claim(key string, now time.Time, fresh bool) (value V, hi
 func (c *factCache[V]) get(key string, now time.Time) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if element, ok := c.entries[key]; ok {
-		entry := element.Value.(*factEntry[V])
+	if entry, ok := c.lru.Peek(key); ok {
 		if entry.expires.IsZero() || now.Before(entry.expires) {
-			c.lru.MoveToFront(element)
+			c.lru.Get(key)
 			return entry.value, true
 		}
-		c.removeLocked(element)
+		c.lru.Delete(key)
 	}
 	var zero V
 	return zero, false
@@ -114,25 +115,7 @@ func (c *factCache[V]) get(key string, now time.Time) (V, bool) {
 func (c *factCache[V]) put(key string, value V, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.putLocked(key, value, expires)
-}
-
-func (c *factCache[V]) putLocked(key string, value V, expires time.Time) {
-	bytes := c.size(key, value)
-	if bytes > c.maxEntryBytes {
-		return
-	}
-	if element, ok := c.entries[key]; ok {
-		c.removeLocked(element)
-	}
-	if c.entries == nil {
-		c.entries = map[string]*list.Element{}
-	}
-	for c.lru.Len() > 0 && (c.lru.Len() >= c.maxEntries || c.bytes+bytes > c.maxBytes) {
-		c.removeLocked(c.lru.Back())
-	}
-	c.entries[key] = c.lru.PushFront(&factEntry[V]{key: key, value: value, expires: expires, bytes: bytes})
-	c.bytes += bytes
+	c.lru.Put(key, factEntry[V]{value: value, expires: expires})
 }
 
 // settle ends flight, which the caller owns: waiters are answered value
@@ -143,7 +126,7 @@ func (c *factCache[V]) settle(key string, flight *factFlight[V], value V, ok, ke
 		delete(c.flights, key)
 	}
 	if ok && keep && flight.gen == c.gen {
-		c.putLocked(key, value, expires)
+		c.lru.Put(key, factEntry[V]{value: value, expires: expires})
 	}
 	c.mu.Unlock()
 	flight.value, flight.ok = value, ok
@@ -168,17 +151,8 @@ func (c *factCache[V]) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.lru.Init()
-	c.entries = nil
-	c.bytes = 0
+	c.lru.Clear()
 	c.flights = nil
-}
-
-func (c *factCache[V]) removeLocked(element *list.Element) {
-	entry := element.Value.(*factEntry[V])
-	c.lru.Remove(element)
-	delete(c.entries, entry.key)
-	c.bytes -= entry.bytes
 }
 
 // factBytes estimates what a held fact costs: its strings, a label list's

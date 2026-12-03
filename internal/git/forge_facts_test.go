@@ -1207,5 +1207,5 @@ func cachedFactKeys() []string {
 func (c *factCache[V]) held() (entries int, bytes int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.lru.Len(), c.bytes
+	return c.lru.Len(), c.lru.Bytes()
 }
