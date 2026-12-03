@@ -207,11 +207,16 @@ type Frame = {
   rows: number;
 };
 
-// A sample reads the state the previous frame painted (the sampler's rAF is
-// registered before the slide's), so the move between samples i-1 and i was
-// produced with the wall time between frames i-2 and i-1.
+// `animationFrameBatcher` re-arms its next rAF synchronously inside its own
+// callback while this sampler awaits a microtask before registering the next
+// rAF. Depending on whether the slide was already armed before the sampler's
+// frame or started mid-loop, the step visible between samples i-1 and i ran
+// with either frames[i-1] - frames[i-2] or frames[i] - frames[i-1].
 const paintedDt = (frames: Frame[], i: number): number =>
-  i >= 2 ? frames[i - 1]!.t - frames[i - 2]!.t : frames[i]!.t - frames[i - 1]!.t;
+  Math.max(
+    frames[i]!.t - frames[i - 1]!.t,
+    i >= 2 ? frames[i - 1]!.t - frames[i - 2]!.t : 0,
+  );
 
 describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, leadMs, sameStart }) => {
   it('keeps the rendered text, its retained rows and the line slide continuous', async () => {
