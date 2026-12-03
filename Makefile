@@ -444,7 +444,7 @@ frontend-deadcode: $(FRONTEND_DEPS)
 # idle WSL host (2026-08-25); before it, root alone hit 1800s. The
 # timeout stays 1800s for deadlock protection on loaded hosts —
 # tighten only if you've measured headroom.
-RACE_PKGS := ./internal/transport/... ./internal/triage/... ./internal/provider/... ./internal/wsllauncher/... ./internal/clientmode/... ./internal/editor/... ./internal/browser/... ./internal/app/... .
+RACE_PKGS := ./internal/transport/... ./internal/triage/... ./internal/provider/... ./internal/wsllauncher/... ./internal/clientmode/... ./internal/editor/... ./internal/browser/... ./internal/boundedcache ./internal/coalescer ./internal/codexmodels ./internal/codexskills ./internal/codexusage ./internal/logging ./internal/mcpstatus ./internal/providerlifecycleapp ./internal/app/... .
 test-race: netns-tool gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
 	$(call go-prefetch,$(GO_PACKAGE_ROOTS)); \

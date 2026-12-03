@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/contentcache"
 	"agent-overflow/internal/editor"
+	"agent-overflow/internal/logging"
 	"agent-overflow/internal/workspacefiles"
 )
 
@@ -85,7 +86,7 @@ type Original struct {
 type Service struct {
 	cache   *contentcache.Cache[entry]
 	disk    *diskStore
-	reports *reports
+	reports *logging.OnceReporter
 	// derive is attachment.Derive; a test hook that counts derivations.
 	derive func(key string, src []byte, mime string, maxWidth int) (attachment.Derived, error)
 }
@@ -142,7 +143,7 @@ func New(dir string) *Service {
 }
 
 func newService(dir string, diskBytes int64, logf func(format string, args ...any)) *Service {
-	reports := newReports(logf)
+	reports := logging.NewOnceReporter("localimage", logf)
 	return &Service{
 		cache: contentcache.New(contentcache.Config[entry]{
 			MaxBytes: CacheBytes,
@@ -215,7 +216,7 @@ func (s *Service) Resolve(path, workspacePath string, maxWidth int) (Image, erro
 			}
 			served.mime, served.width, served.height = derived.MimeType, derived.Width, derived.Height
 			if path, err := s.disk.put(fileKey, derived.MimeType, derived.Data); err != nil {
-				s.reports.report("store derivative, holding it in memory", err)
+				s.reports.Report("store derivative, holding it in memory", err)
 				served.data = derived.Data
 			} else {
 				served.file, served.fileKey = path, fileKey
@@ -237,7 +238,7 @@ func (s *Service) reuse(sourceFile *os.File, info fs.FileInfo, resolved string, 
 	}
 	mime, served, err := readDerivativeHeader(path)
 	if err != nil {
-		s.reports.report("reuse derivative", err)
+		s.reports.Report("reuse derivative", err)
 		s.disk.discard(key)
 		return entry{}, false
 	}

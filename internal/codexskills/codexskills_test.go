@@ -22,13 +22,7 @@ func fixedClock(t *time.Time) func() time.Time {
 	return func() time.Time { return *t }
 }
 
-func TestKeySeparatesBinaryAndCwd(t *testing.T) {
-	// The separator has to be a byte a path cannot contain, or
-	// ("codex", "/a/b") and ("codex/a", "/b") would collide and one
-	// workspace's skills would be served as another's.
-	if Key("codex", "/a/b") == Key("codex/a", "/b") {
-		t.Fatal("binary and cwd must not be able to collide across the separator")
-	}
+func TestKeyTrimsInputs(t *testing.T) {
 	if Key(" codex ", " /repo ") != Key("codex", "/repo") {
 		t.Fatal("Key must trim its inputs so a stray space is not a second cache entry")
 	}

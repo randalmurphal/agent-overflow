@@ -36,19 +36,32 @@ const (
 // sessions exist.
 type Fetch func(ctx context.Context) (codex.AccountUsage, error)
 
-// Cache TTLs account usage lookups per key and single-flights concurrent
+// CacheKey identifies whose account usage a cached report belongs to:
+// the codex binary plus the active account id. Dropping the account
+// dimension would serve one login's lifetime totals as another's after an
+// account switch.
+type CacheKey struct {
+	Binary    string
+	AccountID string
+}
+
+// Key normalizes binary and accountID into a comparable CacheKey.
+func Key(binary, accountID string) CacheKey {
+	return CacheKey{
+		Binary:    strings.TrimSpace(binary),
+		AccountID: strings.TrimSpace(accountID),
+	}
+}
+
+// Cache TTLs account usage lookups per CacheKey and single-flights concurrent
 // calls. Construct with New; the zero value is unusable.
-//
-// The key is the caller's identity for "whose usage is this" — the binary
-// plus the active account id. Dropping the account dimension would serve one
-// login's lifetime totals as another's after an account switch.
 type Cache struct {
 	mu       sync.Mutex
 	ttl      time.Duration
 	errorTTL time.Duration
 	now      func() time.Time
-	entries  map[string]entry
-	flights  coalescer.Group[string, codex.AccountUsage]
+	entries  map[CacheKey]entry
+	flights  coalescer.Group[CacheKey, codex.AccountUsage]
 }
 
 type entry struct {
@@ -75,7 +88,7 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 		ttl:      ttl,
 		errorTTL: errorTTL,
 		now:      now,
-		entries:  make(map[string]entry),
+		entries:  make(map[CacheKey]entry),
 	}
 }
 
@@ -87,8 +100,8 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 //
 // The returned value is a defensive copy: the daily-bucket slice is cloned so
 // a caller cannot mutate the cached entry other callers will be handed.
-func (c *Cache) Get(ctx context.Context, key string, fetch Fetch) (codex.AccountUsage, error) {
-	key = strings.TrimSpace(key)
+func (c *Cache) Get(ctx context.Context, key CacheKey, fetch Fetch) (codex.AccountUsage, error) {
+	key = Key(key.Binary, key.AccountID)
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && c.now().Before(e.expiresAt) {
 		usage := cloneUsage(e.usage)
@@ -110,11 +123,17 @@ func (c *Cache) Get(ctx context.Context, key string, fetch Fetch) (codex.Account
 		fetched, fetchErr := fetch(flightCtx)
 		c.mu.Lock()
 		if !f.Detached() && !errors.Is(fetchErr, context.Canceled) {
+			now := c.now()
+			for k, e := range c.entries {
+				if !now.Before(e.expiresAt) {
+					delete(c.entries, k)
+				}
+			}
 			ttl := c.ttl
 			if fetchErr != nil {
 				ttl = c.errorTTL
 			}
-			c.entries[key] = entry{usage: cloneUsage(fetched), err: fetchErr, expiresAt: c.now().Add(ttl)}
+			c.entries[key] = entry{usage: cloneUsage(fetched), err: fetchErr, expiresAt: now.Add(ttl)}
 		}
 		c.mu.Unlock()
 		return fetched, fetchErr

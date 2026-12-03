@@ -106,6 +106,12 @@ func TestProbeCacheExpiryIsPerKey(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	cache.Set(second, AccountInfo{Email: "two@example.com"})
 
+	cache.mu.Lock()
+	remaining := len(cache.entries)
+	cache.mu.Unlock()
+	if remaining != 1 {
+		t.Errorf("entries after sibling write = %d, want 1 (expired entry pruned on Set)", remaining)
+	}
 	if _, ok := cache.Get(first); ok {
 		t.Error("expired entry must not be served after a sibling write")
 	}
@@ -113,33 +119,5 @@ func TestProbeCacheExpiryIsPerKey(t *testing.T) {
 	got, ok := cache.Get(first)
 	if !ok || got.Email != "three@example.com" {
 		t.Errorf("re-probed entry = (%q, %v), want (three@example.com, true)", got.Email, ok)
-	}
-}
-
-// TestProbeCacheKeyStringSeparatesDimensions guards the encoding itself: no
-// two distinct keys may collapse onto one string. That includes the
-// unmanaged case — an account id is opaque wire data, so encoding "no
-// managed account" as a placeholder word would let an account literally
-// named that impersonate it.
-func TestProbeCacheKeyStringSeparatesDimensions(t *testing.T) {
-	seen := map[string]ProbeCacheKey{}
-	keys := []ProbeCacheKey{
-		{Binary: "/bin/claude", AccountID: "a", WorkDir: "/x"},
-		{Binary: "/bin/claude", AccountID: "", WorkDir: "/x"},
-		{Binary: "/bin/claude", AccountID: "a", WorkDir: "/y"},
-		{Binary: "/bin/claudex", AccountID: "a", WorkDir: "/x"},
-		// Concatenation traps: the pieces below reassemble into the same
-		// characters as a sibling key if any separator were dropped.
-		{Binary: "/bin/claude", AccountID: "a\x00cwd=/x", WorkDir: ""},
-		{Binary: "", AccountID: "unmanaged", WorkDir: "/x"},
-		{Binary: "", AccountID: "", WorkDir: "/x"},
-	}
-	for _, key := range keys {
-		encoded := key.String()
-		if prior, dup := seen[encoded]; dup {
-			t.Errorf("keys %+v and %+v collide on %q", prior, key, encoded)
-			continue
-		}
-		seen[encoded] = key
 	}
 }

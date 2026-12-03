@@ -31,8 +31,9 @@ func TestCacheServesWithinTTLAndRefetchesAfter(t *testing.T) {
 		return sampleUsage(), nil
 	}
 
+	k := Key("codex", "acct-1")
 	for i := 0; i < 3; i++ {
-		if _, err := cache.Get(context.Background(), "k", fetch); err != nil {
+		if _, err := cache.Get(context.Background(), k, fetch); err != nil {
 			t.Fatalf("Get: %v", err)
 		}
 	}
@@ -41,11 +42,23 @@ func TestCacheServesWithinTTLAndRefetchesAfter(t *testing.T) {
 	}
 
 	now = now.Add(time.Minute + time.Second)
-	if _, err := cache.Get(context.Background(), "k", fetch); err != nil {
+	if _, err := cache.Get(context.Background(), k, fetch); err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	if calls != 2 {
 		t.Fatalf("fetch called %d times after expiry, want 2", calls)
+	}
+
+	// Writing a sibling key after the previous entry expires prunes the expired entry.
+	now = now.Add(time.Minute + time.Second)
+	if _, err := cache.Get(context.Background(), Key("codex", "acct-2"), fetch); err != nil {
+		t.Fatalf("Get sibling: %v", err)
+	}
+	cache.mu.Lock()
+	remaining := len(cache.entries)
+	cache.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("entries after sibling write = %d, want 1 (expired entry pruned)", remaining)
 	}
 }
 
@@ -63,10 +76,11 @@ func TestCacheKeepsFailuresBrieflyAndSharesThem(t *testing.T) {
 		return codex.AccountUsage{}, wantErr
 	}
 
-	if _, err := cache.Get(context.Background(), "k", fetch); !errors.Is(err, wantErr) {
+	k := Key("codex", "acct-1")
+	if _, err := cache.Get(context.Background(), k, fetch); !errors.Is(err, wantErr) {
 		t.Fatalf("first Get err = %v, want %v", err, wantErr)
 	}
-	if _, err := cache.Get(context.Background(), "k", fetch); !errors.Is(err, wantErr) {
+	if _, err := cache.Get(context.Background(), k, fetch); !errors.Is(err, wantErr) {
 		t.Fatalf("cached Get err = %v, want the same error", err)
 	}
 	if calls != 1 {
@@ -74,7 +88,7 @@ func TestCacheKeepsFailuresBrieflyAndSharesThem(t *testing.T) {
 	}
 
 	now = now.Add(11 * time.Second)
-	if _, err := cache.Get(context.Background(), "k", fetch); !errors.Is(err, wantErr) {
+	if _, err := cache.Get(context.Background(), k, fetch); !errors.Is(err, wantErr) {
 		t.Fatalf("Get after error TTL err = %v", err)
 	}
 	if calls != 2 {
@@ -99,11 +113,12 @@ func TestCacheSingleFlightsConcurrentCallers(t *testing.T) {
 	const callers = 8
 	var wg sync.WaitGroup
 	results := make([]codex.AccountUsage, callers)
+	k := Key("codex", "acct-1")
 	for i := 0; i < callers; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			usage, err := cache.Get(context.Background(), "k", fetch)
+			usage, err := cache.Get(context.Background(), k, fetch)
 			if err != nil {
 				t.Errorf("Get: %v", err)
 			}
@@ -133,14 +148,15 @@ func TestCacheHandsOutIndependentCopies(t *testing.T) {
 	cache := New()
 	fetch := func(context.Context) (codex.AccountUsage, error) { return sampleUsage(), nil }
 
-	first, err := cache.Get(context.Background(), "k", fetch)
+	k := Key("codex", "acct-1")
+	first, err := cache.Get(context.Background(), k, fetch)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	*first.LifetimeTokens = 999
 	first.DailyBuckets[0].Tokens = 999
 
-	second, err := cache.Get(context.Background(), "k", fetch)
+	second, err := cache.Get(context.Background(), k, fetch)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -154,20 +170,22 @@ func TestCacheHandsOutIndependentCopies(t *testing.T) {
 
 func TestCacheKeysAreIndependent(t *testing.T) {
 	cache := New()
-	calls := map[string]int{}
-	fetchFor := func(key string) Fetch {
+	calls := map[CacheKey]int{}
+	fetchFor := func(key CacheKey) Fetch {
 		return func(context.Context) (codex.AccountUsage, error) {
 			calls[key]++
 			return sampleUsage(), nil
 		}
 	}
 
-	for _, key := range []string{"acct-a", "acct-b", "acct-a"} {
-		if _, err := cache.Get(context.Background(), key, fetchFor(key)); err != nil {
-			t.Fatalf("Get(%s): %v", key, err)
+	acctA := Key("codex", "acct-a")
+	acctB := Key("codex", "acct-b")
+	for _, key := range []CacheKey{acctA, acctB, Key(" codex ", " acct-a ")} {
+		if _, err := cache.Get(context.Background(), key, fetchFor(Key(key.Binary, key.AccountID))); err != nil {
+			t.Fatalf("Get(%+v): %v", key, err)
 		}
 	}
-	if calls["acct-a"] != 1 || calls["acct-b"] != 1 {
+	if calls[acctA] != 1 || calls[acctB] != 1 {
 		t.Fatalf("calls = %v, want one per distinct key", calls)
 	}
 }
@@ -192,10 +210,11 @@ func TestCallerLeavingEndsOnlyItsWaitAndCanceledFetchIsNotCached(t *testing.T) {
 		return sampleUsage(), nil
 	}
 
+	k1 := Key("codex", "acct-1")
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	err1 := make(chan error, 1)
 	go func() {
-		_, err := cache.Get(ctx1, "k", fetch)
+		_, err := cache.Get(ctx1, k1, fetch)
 		err1 <- err
 	}()
 	<-started
@@ -203,7 +222,7 @@ func TestCallerLeavingEndsOnlyItsWaitAndCanceledFetchIsNotCached(t *testing.T) {
 	res2 := make(chan codex.AccountUsage, 1)
 	err2 := make(chan error, 1)
 	go func() {
-		u, err := cache.Get(context.Background(), "k", fetch)
+		u, err := cache.Get(context.Background(), k1, fetch)
 		res2 <- u
 		err2 <- err
 	}()
@@ -235,10 +254,11 @@ func TestCallerLeavingEndsOnlyItsWaitAndCanceledFetchIsNotCached(t *testing.T) {
 		}
 		return sampleUsage(), nil
 	}
-	if _, err := cache.Get(context.Background(), "k2", canceledFetch); !errors.Is(err, context.Canceled) {
+	k2 := Key("codex", "acct-2")
+	if _, err := cache.Get(context.Background(), k2, canceledFetch); !errors.Is(err, context.Canceled) {
 		t.Fatalf("first Get(k2) err = %v, want context.Canceled", err)
 	}
-	if u, err := cache.Get(context.Background(), "k2", canceledFetch); err != nil || u.LifetimeTokens == nil || *u.LifetimeTokens != 42 {
+	if u, err := cache.Get(context.Background(), k2, canceledFetch); err != nil || u.LifetimeTokens == nil || *u.LifetimeTokens != 42 {
 		t.Fatalf("second Get(k2) = (%+v, %v), want fresh success (canceled error must not cache)", u, err)
 	}
 	if canceledCalls != 2 {

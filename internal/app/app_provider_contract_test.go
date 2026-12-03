@@ -55,7 +55,7 @@ func TestProviderLeafBindingDTOProjectionsAreFieldComplete(t *testing.T) {
 	app := NewApp()
 	value := int64(42)
 	usageCache := codexusage.New()
-	usageKey := "codex-test\x00account-1"
+	usageKey := codexusage.Key("codex-test", "account-1")
 	if _, err := usageCache.Get(context.Background(), usageKey, func(context.Context) (codex.AccountUsage, error) {
 		return codex.AccountUsage{
 			LifetimeTokens: &value,

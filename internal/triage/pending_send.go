@@ -1361,14 +1361,13 @@ type FlushStampToken struct {
 	prev        map[string]int
 	stampEpoch  uint64
 	threadEpoch uint64
-	// seq uniquely identifies the Mark call. Stamp epochs are REUSED
-	// after restores step them back, so epoch alone cannot tell a live
-	// token from a duplicate restore of an already-applied one — a
-	// duplicate would park and later chain-apply over a fresh mark
-	// sharing the recycled epoch (round-10, R10-3). Also keys this
-	// Mark's interruptMarks entry, which a failed interrupt's restore
-	// removes (round-11, R11-3).
+	// seq keys this Mark's interruptMarks entry so a failed interrupt's
+	// restore removes exactly its own entry in any order.
 	seq uint64
+	// applied is a shared consumed bit (guarded by Router.mu) across copies
+	// of this token, including parked unwinds, so duplicate restores are
+	// rejected without keeping a router-lifetime map of every failed interrupt.
+	applied *bool
 }
 
 // interruptMark is one live MarkFlushSendsInterrupted call in a
@@ -1422,6 +1421,7 @@ func (r *Router) MarkFlushSendsInterrupted(threadID string, interruptedTurnIndex
 		stampEpoch:  id.flushStampEpoch,
 		threadEpoch: id.epoch,
 		seq:         r.flushStampSeq,
+		applied:     new(bool),
 	}
 }
 
@@ -1455,10 +1455,10 @@ func (r *Router) RestoreFlushSendsInterrupted(threadID string, tok FlushStampTok
 	if id.epoch != tok.threadEpoch {
 		return
 	}
-	if _, applied := r.flushStampApplied[tok.seq]; applied {
+	if tok.applied != nil && *tok.applied {
 		// Duplicate restore of a token that already applied: parking it
 		// would let a recycled epoch chain-apply it over a fresh mark's
-		// live stamp (round-10, R10-3).
+		// live stamp.
 		return
 	}
 	// The thread-level mark list unwinds independently of the stamp
@@ -1487,7 +1487,7 @@ func (r *Router) RestoreFlushSendsInterrupted(threadID string, tok FlushStampTok
 		if parked.threadEpoch != id.epoch {
 			return
 		}
-		if _, applied := r.flushStampApplied[parked.seq]; applied {
+		if parked.applied != nil && *parked.applied {
 			return
 		}
 		r.applyFlushStampRestoreLocked(threadID, parked)
@@ -1508,7 +1508,9 @@ func (r *Router) applyFlushStampRestoreLocked(threadID string, tok FlushStampTok
 		}
 	}
 	r.identity(threadID).flushStampEpoch = tok.stampEpoch - 1
-	r.flushStampApplied[tok.seq] = struct{}{}
+	if tok.applied != nil {
+		*tok.applied = true
+	}
 	r.removeInterruptMarkLocked(threadID, tok.seq)
 }
 

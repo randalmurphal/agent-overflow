@@ -50,7 +50,7 @@ func (s *Store) open(key Key) (*entry, *version, *os.File, error) {
 
 func (s *Store) closeRead(v *version, file *os.File) {
 	if err := file.Close(); err != nil {
-		s.reports.report("close CI log", err)
+		s.reports.Report("close CI log", err)
 	}
 	s.release(v)
 }

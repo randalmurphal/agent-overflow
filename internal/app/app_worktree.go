@@ -660,6 +660,7 @@ func (a *App) finishWorktreeRemoval(removal *worktreeRemoval, reattached []store
 		// another thread's @-mention picker reaches for it.
 		a.workspaceFiles.Invalidate(removal.path)
 	}
+	a.forgetClaudeRetentionLog(removal.path)
 	var closeErr error
 	if a.terminals != nil {
 		// Each close reaches the exit callback, which drops the tab on every

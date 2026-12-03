@@ -120,7 +120,7 @@ func (s *Store) scan() error {
 		}
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				s.reports.report("read CI log metadata", err)
+				s.reports.Report("read CI log metadata", err)
 			}
 			s.remove("remove CI log metadata", filepath.Join(s.dir, name))
 			continue
@@ -254,7 +254,7 @@ func (s *Store) ensureLoaded(key Key, v *version) error {
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
-			s.reports.report("close CI log", err)
+			s.reports.Report("close CI log", err)
 		}
 	}()
 	b := newBuilder(io.Discard, key.github(), nil)

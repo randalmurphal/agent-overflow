@@ -130,7 +130,7 @@ func TestAccountUsagePreservesAbsenceErrorsAndAccountIdentity(t *testing.T) {
 	value := int64(42)
 	cache := codexusage.New()
 	selection := AccountSelection{ID: "account-1", Email: " user@example.com "}
-	key := "codex-test\x00" + selection.ID
+	key := codexusage.Key("codex-test", selection.ID)
 	if _, err := cache.Get(context.Background(), key, func(context.Context) (codex.AccountUsage, error) {
 		return codex.AccountUsage{
 			LifetimeTokens: &value,
@@ -177,7 +177,7 @@ func TestAccountUsagePreservesAbsenceErrorsAndAccountIdentity(t *testing.T) {
 
 func TestAccountUsageTreatsAnEmptySuccessfulReportAsAbsence(t *testing.T) {
 	cache := codexusage.New()
-	if _, err := cache.Get(context.Background(), "codex-test\x00account-1", func(context.Context) (codex.AccountUsage, error) {
+	if _, err := cache.Get(context.Background(), codexusage.Key("codex-test", "account-1"), func(context.Context) (codex.AccountUsage, error) {
 		return codex.AccountUsage{}, nil
 	}); err != nil {
 		t.Fatalf("prime cache: %v", err)

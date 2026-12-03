@@ -178,6 +178,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// dev-server preview scanner) before closing preview gateways,
 	// provider sessions, or SQLite.
 	a.bgLoops.Close()
+	a.stopThreadAgentActivityTimers()
 	// Cancel and join any in-flight app-update download and discard abandoned
 	// staging on both desktop and WSL backends.
 	if a.updater != nil {

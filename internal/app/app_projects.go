@@ -396,6 +396,8 @@ func (a *App) DeleteProject(id string) (ProjectDeletionResult, error) {
 				a.workspaceFiles.Invalidate(wt)
 			}
 		}
+		a.forgetClaudeRetentionLog(project.Path)
+		a.forgetClaudeRetentionLog(extraWorktrees...)
 	}
 	a.forgetProjectNewThreadDefaults(id)
 	a.broadcastProjectDeleted(id)

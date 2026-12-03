@@ -22,10 +22,10 @@ type threadAgentEmits struct {
 	draining bool
 	// activity is each running target's latest activity line, while it has
 	// a request running or is a worker not at rest; lastActivity and
-	// activityDue throttle the frames activity alone emits.
-	activity     map[string]string
-	lastActivity map[string]time.Time
-	activityDue  map[string]bool
+	// activityTimers throttle the frames activity alone emits.
+	activity       map[string]string
+	lastActivity   map[string]time.Time
+	activityTimers map[string]*time.Timer
 	// lastCall is the id of each target's latest tool call, so a new call
 	// frames its counts whatever its line says.
 	lastCall map[string]string
@@ -308,7 +308,7 @@ func (a *App) noteThreadAgentActivity(threadID string, item store.Item) {
 	e := &a.threadAgentEmits
 	e.mu.Lock()
 	if e.activity == nil {
-		e.activity, e.lastActivity, e.activityDue = map[string]string{}, map[string]time.Time{}, map[string]bool{}
+		e.activity, e.lastActivity, e.activityTimers = map[string]string{}, map[string]time.Time{}, map[string]*time.Timer{}
 		e.lastCall = map[string]string{}
 	}
 	sameCall := e.lastCall[threadID] == item.ID
@@ -332,10 +332,25 @@ func (a *App) noteThreadAgentCounts(threadID string) {
 	e := &a.threadAgentEmits
 	e.mu.Lock()
 	if e.activity == nil {
-		e.activity, e.lastActivity, e.activityDue = map[string]string{}, map[string]time.Time{}, map[string]bool{}
+		e.activity, e.lastActivity, e.activityTimers = map[string]string{}, map[string]time.Time{}, map[string]*time.Timer{}
 		e.lastCall = map[string]string{}
 	}
 	a.frameThreadAgentProgressLocked(threadID)
+}
+
+// queueThreadAgentTargetLocked records threadID as a changed target and starts
+// the drain worker while holding e.mu, releasing e.mu before returning.
+func (a *App) queueThreadAgentTargetLocked(threadID string) {
+	e := &a.threadAgentEmits
+	if a.store == nil {
+		e.mu.Unlock()
+		return
+	}
+	if e.tokens == nil {
+		e.threadAgentChanges = newThreadAgentChanges()
+	}
+	e.targets[threadID] = struct{}{}
+	a.startThreadAgentEmitsLocked()
 }
 
 // frameThreadAgentProgressLocked frames threadID as a target now, or once
@@ -343,25 +358,32 @@ func (a *App) noteThreadAgentCounts(threadID string) {
 // pending at a time. Caller holds e.mu, which this releases.
 func (a *App) frameThreadAgentProgressLocked(threadID string) {
 	e := &a.threadAgentEmits
-	if e.activityDue[threadID] {
+	if a.shuttingDown.Load() || e.activityTimers[threadID] != nil {
 		e.mu.Unlock()
 		return
 	}
 	wait := threadAgentActivityEvery - time.Since(e.lastActivity[threadID])
-	e.activityDue[threadID] = true
-	e.mu.Unlock()
-	emit := func() {
-		e.mu.Lock()
-		delete(e.activityDue, threadID)
-		e.lastActivity[threadID] = time.Now()
-		e.mu.Unlock()
-		a.queueThreadAgentEmit(func(e *threadAgentEmits) { e.targets[threadID] = struct{}{} })
-	}
 	if wait <= 0 {
-		emit()
+		e.lastActivity[threadID] = time.Now()
+		a.queueThreadAgentTargetLocked(threadID)
 		return
 	}
-	time.AfterFunc(wait, emit)
+	// Hold e.mu across registering the timer pointer so a callback firing
+	// immediately observes e.activityTimers[threadID] == timer, while a
+	// forget or shutdown clearing the slot cancels any callback waiting on e.mu.
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		e.mu.Lock()
+		if a.shuttingDown.Load() || e.activityTimers[threadID] != timer {
+			e.mu.Unlock()
+			return
+		}
+		delete(e.activityTimers, threadID)
+		e.lastActivity[threadID] = time.Now()
+		a.queueThreadAgentTargetLocked(threadID)
+	})
+	e.activityTimers[threadID] = timer
+	e.mu.Unlock()
 }
 
 // threadAgentActivity is a target's latest activity line, while it runs.
@@ -372,14 +394,31 @@ func (a *App) threadAgentActivity(threadID string) string {
 	return e.activity[threadID]
 }
 
-// forgetThreadAgentActivity drops a target's line once its turn ends.
+// forgetThreadAgentActivity drops a target's line and cancels any pending
+// throttled progress frame once its turn ends or the thread is deleted.
 func (a *App) forgetThreadAgentActivity(threadID string) {
 	e := &a.threadAgentEmits
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if timer := e.activityTimers[threadID]; timer != nil {
+		timer.Stop()
+		delete(e.activityTimers, threadID)
+	}
 	delete(e.activity, threadID)
 	delete(e.lastActivity, threadID)
 	delete(e.lastCall, threadID)
+}
+
+// stopThreadAgentActivityTimers cancels every pending progress throttle timer
+// during shutdown so no timer callback fires after Shutdown stops background work.
+func (a *App) stopThreadAgentActivityTimers() {
+	e := &a.threadAgentEmits
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for id, timer := range e.activityTimers {
+		timer.Stop()
+		delete(e.activityTimers, id)
+	}
 }
 
 // noteThreadAgentWait reports a call threadID parked on, or that left,

@@ -215,6 +215,7 @@ func (a *App) removeProjectRunWorktrees(
 		if a.workspaceFiles != nil {
 			a.workspaceFiles.Invalidate(target.Path)
 		}
+		a.forgetClaudeRetentionLog(target.Path)
 	}
 	return retained, nil
 }

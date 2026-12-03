@@ -54,17 +54,22 @@ var (
 // a waiting row until the first real sample arrives rather than a 2s
 // "0%" followed by the real number.
 //
-// The 2s heartbeat is always emitted rather than suppressed on steady
-// readings so cold connections, reconnects (which clear the sidebar
-// display), and overflowed event-bus subscribers recover within one tick;
-// frontend/src/lib/stores/systemStats.svelte.ts deduplicates unchanged
-// display values before triggering reactive updates.
+// The 2s heartbeat is emitted while at least one client is connected
+// (rather than suppressed on steady readings) so cold connections, reconnects
+// (which clear the sidebar display), and overflowed event-bus subscribers
+// recover within one tick; frontend/src/lib/stores/systemStats.svelte.ts
+// deduplicates unchanged display values before triggering reactive updates.
+// When no client is subscribed, ticks are skipped so an idle headless server
+// does not poll OS stats every 2s. Returning from an idle gap re-primes
+// gopsutil before emitting so the first CPU reading measures one interval
+// rather than the entire disconnected period.
 func (a *App) startSystemStatsSampler() {
 	ctx := a.lifeCtx()
 	a.bgLoops.Go(func() {
 		// Prime seeds gopsutil's per-process delta state so the first
 		// ticker emit has a meaningful window to compute against.
 		systemStatsPrimeFn(ctx)
+		primed := true
 
 		ticker := time.NewTicker(systemStatsInterval)
 		defer ticker.Stop()
@@ -73,10 +78,25 @@ func (a *App) startSystemStatsSampler() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				a.emitSystemStats(ctx)
+				primed = a.tickSystemStats(ctx, primed)
 			}
 		}
 	})
+}
+
+func (a *App) tickSystemStats(ctx context.Context, primed bool) bool {
+	if !a.clientConnected() {
+		return false
+	}
+	if !primed {
+		if a.shuttingDown.Load() {
+			return false
+		}
+		systemStatsPrimeFn(ctx)
+		return true
+	}
+	a.emitSystemStats(ctx)
+	return true
 }
 
 func (a *App) emitSystemStats(ctx context.Context) {

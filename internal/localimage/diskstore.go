@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/attachment"
+	"agent-overflow/internal/logging"
 )
 
 // DiskCacheBytes bounds the derivative files kept on disk. A 2160 tier of a
@@ -81,7 +82,7 @@ type diskFile struct {
 type diskStore struct {
 	dir      string
 	maxBytes int64
-	reports  *reports
+	reports  *logging.OnceReporter
 	// rename moves a finished temp file into place; a test hook.
 	rename func(oldpath, newpath string) error
 	// err is why the directory could not be opened; put fails with it, and
@@ -97,7 +98,7 @@ type diskStore struct {
 // openDiskStore opens dir, creating it owner-only, and scans it. A failure
 // is kept as the store's err rather than returned: the service still serves
 // every derivative from memory, and put reports the cause.
-func openDiskStore(dir string, maxBytes int64, reports *reports) *diskStore {
+func openDiskStore(dir string, maxBytes int64, reports *logging.OnceReporter) *diskStore {
 	s := &diskStore{
 		dir:      dir,
 		maxBytes: maxBytes,
@@ -149,7 +150,7 @@ func (s *diskStore) scan() error {
 		info, err := entry.Info()
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				s.reports.report("scan derivative cache", err)
+				s.reports.Report("scan derivative cache", err)
 			}
 			continue
 		}
@@ -159,7 +160,7 @@ func (s *diskStore) scan() error {
 		})
 	}
 	if unknown > 0 {
-		s.reports.logf("localimage: leaving %d unrecognized entries in %s", unknown, s.dir)
+		s.reports.Logf("localimage: leaving %d unrecognized entries in %s", unknown, s.dir)
 	}
 	// The store is not shared until openDiskStore returns, so the index is
 	// built and bounded here without the lock.
@@ -194,7 +195,7 @@ func (s *diskStore) use(key diskKey) (string, bool) {
 func (s *diskStore) touch(path string) {
 	now := time.Now()
 	if err := os.Chtimes(path, now, now); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.reports.report("touch derivative", err)
+		s.reports.Report("touch derivative", err)
 	}
 }
 
@@ -279,7 +280,7 @@ func (s *diskStore) dropLocked(element *list.Element) {
 
 func (s *diskStore) remove(op, path string) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.reports.report(op, err)
+		s.reports.Report(op, err)
 	}
 }
 
@@ -323,40 +324,6 @@ func writeSynced(file *os.File, data []byte) error {
 		err = closeErr
 	}
 	return err
-}
-
-// reports logs each distinct failure cause once. A cause is the operation
-// and the innermost wrapped error, which leaves out the path a
-// *fs.PathError carries, so one failure hitting every file logs one line.
-type reports struct {
-	logf func(format string, args ...any)
-	mu   sync.Mutex
-	seen map[string]bool
-}
-
-func newReports(logf func(format string, args ...any)) *reports {
-	return &reports{logf: logf, seen: make(map[string]bool)}
-}
-
-func (r *reports) report(op string, err error) {
-	cause := op + ": " + innermost(err).Error()
-	r.mu.Lock()
-	logged := r.seen[cause]
-	r.seen[cause] = true
-	r.mu.Unlock()
-	if !logged {
-		r.logf("localimage: %s: %v", op, err)
-	}
-}
-
-func innermost(err error) error {
-	for {
-		next := errors.Unwrap(err)
-		if next == nil {
-			return err
-		}
-		err = next
-	}
 }
 
 // storedExtension reports whether ext is one diskExtensions maps to.

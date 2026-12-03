@@ -33,13 +33,13 @@ const maxCacheEntries = 8
 // instead.
 type Cache struct {
 	mu      sync.Mutex
-	entries map[string][]provider.SlashCommand
-	order   []string
+	entries map[provider.ProbeCacheKey][]provider.SlashCommand
+	order   []provider.ProbeCacheKey
 }
 
 // NewCache returns an empty cache.
 func NewCache() *Cache {
-	return &Cache{entries: make(map[string][]provider.SlashCommand)}
+	return &Cache{entries: make(map[provider.ProbeCacheKey][]provider.SlashCommand)}
 }
 
 // Store records what one probe reported under its identity.
@@ -63,11 +63,10 @@ func (c *Cache) Store(key provider.ProbeCacheKey, commands []provider.SlashComma
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	encoded := key.String()
-	previous, existed := c.entries[encoded]
-	c.entries[encoded] = stored
+	previous, existed := c.entries[key]
+	c.entries[key] = stored
 	if !existed {
-		c.order = append(c.order, encoded)
+		c.order = append(c.order, key)
 		c.evictOldestLocked()
 		return len(stored) > 0
 	}
@@ -86,7 +85,7 @@ func (c *Cache) Store(key provider.ProbeCacheKey, commands []provider.SlashComma
 func (c *Cache) AnswerFor(key provider.ProbeCacheKey) ([]provider.SlashCommand, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	commands, reported := c.entries[key.String()]
+	commands, reported := c.entries[key]
 	return cloneCommands(commands), reported
 }
 

@@ -121,18 +121,10 @@ type Router struct {
 	identities   map[string]*threadIdentity
 	identitiesMu sync.RWMutex
 	// flushStampSeq (guarded by r.mu) gives each stamping
-	// MarkFlushSendsInterrupted call a router-unique identity. Stamp
-	// epochs alone can't provide one: an applied restore steps the
-	// epoch back down, so a later Mark reuses the number and a
-	// duplicate restore of an already-applied token would park under
-	// — and later clobber — the new call's live stamp.
+	// MarkFlushSendsInterrupted call a router-unique identity for its
+	// interruptMarks entry so overlapping failed interrupts remove only
+	// their own mark in any restore order.
 	flushStampSeq uint64
-	// flushStampApplied (guarded by r.mu) records the seq of every
-	// restore token that has applied, so duplicate restores are
-	// rejected instead of parked. Keyed by the router-unique seq, not by
-	// thread — one struct{} per FAILED interrupt ever, so growth is
-	// negligible and there is nothing per-thread to sweep.
-	flushStampApplied map[uint64]struct{}
 	// openAPIRetryCount counts threads whose threadState.openAPIRetryRow is
 	// currently true. Checked lock-free on every forward-progress event so
 	// the common case (0 open retry rows) skips r.mu completely.
@@ -405,7 +397,6 @@ func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
 		wireRefresh:                make(map[string]*wireItemRefresh),
 		settles:                    make(map[string]*threadSettles),
 		unknownSessionStatusLogged: make(map[string]struct{}),
-		flushStampApplied:          make(map[uint64]struct{}),
 		delays: routerDelays{
 			wireRefreshQuiet:     wireRefreshQuiet,
 			wireRefreshMaxWait:   wireRefreshMaxWait,

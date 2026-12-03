@@ -155,12 +155,12 @@ func TestProbeCacheKeyIncludesCustomEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := app.providerProbeCacheKey(string(provider.Claude), "claude")
-	if before.String() == after.String() {
-		t.Fatalf("probe cache key did not change with the custom environment: %q", after.String())
+	if before == after {
+		t.Fatalf("probe cache key did not change with the custom environment: %+v", after)
 	}
 	// The digest, not the value: a cache key outlives the call that built it.
-	if strings.Contains(after.String(), "gw.test") {
-		t.Fatalf("probe cache key embeds the environment verbatim: %q", after.String())
+	if strings.Contains(after.EnvFingerprint, "gw.test") {
+		t.Fatalf("probe cache key embeds the environment verbatim: %q", after.EnvFingerprint)
 	}
 }
 

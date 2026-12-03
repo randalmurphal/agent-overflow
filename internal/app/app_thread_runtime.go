@@ -307,6 +307,7 @@ func (a *App) threadDeletePorts(unstopped *deleteUnstopped) threadapp.DeletePort
 			a.forgetThreadMCP(threadID)
 			a.terminalThreads.forget(threadID)
 			a.forgetUnsavedThreadRows(threadID)
+			a.forgetThreadAgentActivity(threadID)
 		},
 		Dropped: func(thread store.Thread, spawned []string) {
 			// The delete announced the row gone when it committed

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,4 +104,83 @@ func TestThreadAgentActivityIgnoresThreadsNoRequestRuns(t *testing.T) {
 	if allocs := testing.AllocsPerRun(20, func() { a.noteThreadAgentActivity("idle-thread", item) }); allocs != 0 {
 		t.Fatalf("a row of a thread nothing runs on allocated %v times", allocs)
 	}
+}
+
+func TestForgetThreadAgentActivityCancelsPendingThrottleTimer(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+
+	var drains atomic.Int32
+	app.threadAgentDrainForTest = func() { drains.Add(1) }
+
+	const threadID = "worker-thread"
+	e := &app.threadAgentEmits
+	e.mu.Lock()
+	e.activity = map[string]string{threadID: "running tests"}
+	e.lastActivity = map[string]time.Time{threadID: time.Now()}
+	e.activityTimers = map[string]*time.Timer{}
+	e.lastCall = map[string]string{threadID: "call-1"}
+	app.frameThreadAgentProgressLocked(threadID)
+
+	e.mu.Lock()
+	if e.activityTimers[threadID] == nil {
+		e.mu.Unlock()
+		t.Fatal("expected pending activity timer to be registered")
+	}
+	e.mu.Unlock()
+
+	app.forgetThreadAgentActivity(threadID)
+
+	// Also prove that a timer callback already waiting on e.mu when forget
+	// clears the slot neither recreates lastActivity nor starts a drain.
+	e.mu.Lock()
+	e.lastActivity[threadID] = time.Now().Add(-threadAgentActivityEvery + 10*time.Millisecond)
+	app.frameThreadAgentProgressLocked(threadID)
+
+	e.mu.Lock()
+	time.Sleep(35 * time.Millisecond) // callback is now blocked on e.mu
+	if timer := e.activityTimers[threadID]; timer != nil {
+		timer.Stop()
+		delete(e.activityTimers, threadID)
+	}
+	delete(e.activity, threadID)
+	delete(e.lastActivity, threadID)
+	delete(e.lastCall, threadID)
+	e.mu.Unlock()
+
+	// Let the blocked callback acquire e.mu and exit cleanly.
+	time.Sleep(25 * time.Millisecond)
+
+	e.mu.Lock()
+	if _, leaked := e.lastActivity[threadID]; leaked {
+		e.mu.Unlock()
+		t.Fatal("cancelled progress timer recreated lastActivity entry")
+	}
+	if _, pending := e.activityTimers[threadID]; pending {
+		e.mu.Unlock()
+		t.Fatal("cancelled progress timer left entry in activityTimers")
+	}
+	if _, queued := e.targets[threadID]; queued {
+		e.mu.Unlock()
+		t.Fatal("cancelled progress timer queued a stale target emit")
+	}
+	if got := drains.Load(); got != 0 {
+		e.mu.Unlock()
+		t.Fatalf("cancelled progress timer triggered %d drains, want 0", got)
+	}
+
+	// A fresh turn starting after forget must emit immediately instead of
+	// being swallowed by stale throttle state.
+	app.frameThreadAgentProgressLocked(threadID)
+
+	e.mu.Lock()
+	if _, recorded := e.lastActivity[threadID]; !recorded {
+		e.mu.Unlock()
+		t.Fatal("new turn after forget did not emit immediately")
+	}
+	if e.activityTimers[threadID] != nil {
+		e.mu.Unlock()
+		t.Fatal("new turn after forget unexpectedly deferred behind a timer")
+	}
+	e.mu.Unlock()
 }

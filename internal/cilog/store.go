@@ -30,6 +30,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"agent-overflow/internal/logging"
 )
 
 // CacheBytes bounds the published log files the store keeps on disk.
@@ -79,7 +81,7 @@ func (k Key) github() bool { return k.Forge == "github" }
 type Store struct {
 	dir      string
 	maxBytes int64
-	reports  *reports
+	reports  *logging.OnceReporter
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -121,13 +123,13 @@ func Open(dir string, maxBytes int64, logf func(format string, args ...any)) *St
 	s := &Store{
 		dir:      dir,
 		maxBytes: maxBytes,
-		reports:  newReports(logf),
+		reports:  logging.NewOnceReporter("cilog", logf),
 		entries:  make(map[string]*entry),
 		lru:      list.New(),
 	}
 	if err := s.scan(); err != nil {
 		s.openErr = fmt.Errorf("open CI log cache %q: %w", dir, err)
-		s.reports.report("open CI log cache", err)
+		s.reports.Report("open CI log cache", err)
 	}
 	return s
 }
@@ -280,7 +282,7 @@ func (s *Store) lost(e *entry, v *version) {
 
 func (s *Store) remove(op, path string) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.reports.report(op, err)
+		s.reports.Report(op, err)
 	}
 }
 
@@ -289,38 +291,4 @@ func chargeFor(size int64) int64 {
 		return cacheBlock
 	}
 	return (size + cacheBlock - 1) / cacheBlock * cacheBlock
-}
-
-// reports logs each distinct failure cause once: the operation and the
-// innermost wrapped error, without the path a *fs.PathError carries, so
-// one failure hitting every file logs one line.
-type reports struct {
-	logf func(format string, args ...any)
-	mu   sync.Mutex
-	seen map[string]bool
-}
-
-func newReports(logf func(format string, args ...any)) *reports {
-	return &reports{logf: logf, seen: make(map[string]bool)}
-}
-
-func (r *reports) report(op string, err error) {
-	cause := op + ": " + innermost(err).Error()
-	r.mu.Lock()
-	logged := r.seen[cause]
-	r.seen[cause] = true
-	r.mu.Unlock()
-	if !logged {
-		r.logf("cilog: %s: %v", op, err)
-	}
-}
-
-func innermost(err error) error {
-	for {
-		next := errors.Unwrap(err)
-		if next == nil {
-			return err
-		}
-		err = next
-	}
 }
