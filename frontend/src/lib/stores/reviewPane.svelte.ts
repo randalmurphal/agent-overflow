@@ -1151,7 +1151,7 @@ export function createReviewPaneState(
     },
   };
   let edits: EditDiffEntryView[] = $state([]);
-  let editTurnLabels: ReadonlyMap<number, string> = $state(new Map());
+  let editTurnLabels = $state.raw<ReadonlyMap<number, string>>(new Map());
   let selectedEdit: EditSelection | null = $state(null);
   let pendingEditItemID: string | null = null;
   // A pinned review has no agent: its drafts only ever post to the PR.
@@ -1696,7 +1696,7 @@ export function createReviewPaneState(
   // The pr-scope load that failed, with the snapshot it ran against and
   // that snapshot's head: the watcher below retries when a newer snapshot
   // frame arrives.
-  // Raw so `snapshot` keeps the raw identity from `prReviewStore` (`rawValue: true`);
+  // Raw so `snapshot` keeps the raw identity from `prReviewStore` (`$state.raw`);
   // deep `$state` would wrap `failed.snapshot` in a proxy and break `live === failed.snapshot`.
   let failedPRLoad = $state.raw<{ snapshot: PRSnapshot; headSHA: string } | null>(null);
   const awaitingPR = $derived(awaitingPRDetail || awaitingPRStatus);

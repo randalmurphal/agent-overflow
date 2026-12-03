@@ -29,8 +29,10 @@
 // registry means hand-rolling the acquire/release/retry/reconnect machinery
 // per store, which is the drift the entity primitive exists to end.
 //
-// Boxes live for the session (bounded by distinct keys observed);
-// `drop` releases a key when its owner is discarded. Registry writes replace
+// Boxes persist until `drop(key)` or `reset()`. Stores keyed on entities
+// that can be created and permanently deleted (threads, tickets, requests)
+// must call `drop(key)` when an entity leaves or becomes empty so boxes do
+// not accumulate across a long session. Registry writes replace
 // values held in `$state.raw`, so writing the value a box already holds
 // (`===`) does not invalidate its readers. A domain owner that deliberately
 // mutates a boxed object without waking readers must validate that its other

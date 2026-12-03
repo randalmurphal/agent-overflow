@@ -14,7 +14,7 @@ import { getSidebarJumpThreadIds } from './sidebarThreadOrder';
 const HINT_SHOW_DELAY_MS = 100;
 
 let jumpHintsVisible: boolean = $state(false);
-let jumpLabelsByThreadId: ReadonlyMap<string, string> = $state(new Map());
+let jumpLabelsByThreadId = $state.raw<ReadonlyMap<string, string>>(new Map());
 let listenerCount = 0;
 let installed = false;
 let pendingTimer: ReturnType<typeof setTimeout> | null = null;

@@ -1,3 +1,4 @@
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Thread } from '../types/models';
 import { threadMachine } from './attachedBackends.svelte';
 import { getSettings } from './settings.svelte';
@@ -65,7 +66,7 @@ const LOCAL_INTENT: WorktreeIntent = {
   attachBranch: '',
 };
 
-let intents: Map<string, WorktreeIntent> = $state(new Map());
+const intents = new SvelteMap<string, WorktreeIntent>();
 
 export function worktreeIntentForThread(thread: Thread | null | undefined): WorktreeIntent {
   if (!thread) return LOCAL_INTENT;
@@ -79,7 +80,7 @@ export function worktreeIntentForThread(thread: Thread | null | undefined): Work
 export function seedDefaultWorktreeIntentForDraft(thread: Thread): void {
   if (thread.worktreePath || intents.has(thread.id)) return;
   if (getSettings().defaultThreadEnvMode !== 'worktree') return;
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     mode: 'new-worktree',
     creatingBranch: true,
     newBranchName: generateWorktreeBranchName(getSettings(threadMachine(thread.id, thread.projectId)).worktreeBranchPrefix),
@@ -92,11 +93,10 @@ export function seedDefaultWorktreeIntentForDraft(thread: Thread): void {
 // leaves creatingBranch=false: the user picks an existing branch from
 // BranchPicker, or clicks "+ new branch" to opt into creating one.
 export function setThreadEnvMode(thread: Thread, mode: WorktreeIntentMode): void {
-  const next = new Map(intents);
   if (mode === 'local') {
-    next.set(thread.id, LOCAL_INTENT);
+    intents.set(thread.id, LOCAL_INTENT);
   } else {
-    next.set(thread.id, {
+    intents.set(thread.id, {
       mode: 'new-worktree',
       creatingBranch: false,
       newBranchName: '',
@@ -104,7 +104,6 @@ export function setThreadEnvMode(thread: Thread, mode: WorktreeIntentMode): void
       attachBranch: '',
     });
   }
-  intents = next;
 }
 
 // Enters the create-branch flow for `thread`, keeping a staged base and
@@ -117,7 +116,7 @@ export function enterCreateBranchMode(thread: Thread, defaultBase: string): void
     current.mode === 'new-worktree'
       ? generateWorktreeBranchName(getSettings(threadMachine(thread.id, thread.projectId)).worktreeBranchPrefix)
       : '';
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     ...current,
     creatingBranch: true,
     newBranchName: current.newBranchName || seedName,
@@ -147,7 +146,7 @@ export function startNewBranch(pane: PaneCheckoutSource): void {
 export function startNewBranchFromHere(pane: PaneCheckoutSource): void {
   if (!pane.thread) return;
   const current = worktreeIntentForThread(pane.thread);
-  intents = new Map(intents).set(pane.thread.id, {
+  intents.set(pane.thread.id, {
     mode: 'local',
     creatingBranch: true,
     newBranchName: current.newBranchName,
@@ -162,7 +161,7 @@ export function startNewBranchFromHere(pane: PaneCheckoutSource): void {
 // were in.
 export function exitCreateBranchMode(thread: Thread): void {
   const current = worktreeIntentForThread(thread);
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     ...current,
     creatingBranch: false,
     newBranchName: '',
@@ -173,7 +172,7 @@ export function exitCreateBranchMode(thread: Thread): void {
 export function setNewBranchName(thread: Thread, name: string): void {
   const current = worktreeIntentForThread(thread);
   if (!current.creatingBranch) return;
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     ...current,
     newBranchName: name,
   });
@@ -182,7 +181,7 @@ export function setNewBranchName(thread: Thread, name: string): void {
 export function setNewBranchBase(thread: Thread, base: string): void {
   const current = worktreeIntentForThread(thread);
   if (!current.creatingBranch) return;
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     ...current,
     newBranchBase: base,
   });
@@ -196,7 +195,7 @@ export function setNewBranchBase(thread: Thread, base: string): void {
 export function setAttachBranch(thread: Thread, branch: string): void {
   const current = worktreeIntentForThread(thread);
   if (current.mode !== 'new-worktree' || current.creatingBranch) return;
-  intents = new Map(intents).set(thread.id, {
+  intents.set(thread.id, {
     ...current,
     attachBranch: branch,
   });
@@ -217,23 +216,18 @@ export function hasStagedWorktreeIntent(thread: Thread | null | undefined): bool
 }
 
 export function clearWorktreeIntent(threadId: string): void {
-  if (!intents.has(threadId)) return;
-  const next = new Map(intents);
-  next.delete(threadId);
-  intents = next;
+  intents.delete(threadId);
 }
 
 // Threads with a workspace RPC in flight against their persisted row.
 // Reactive so the composer's empty-draft cleanup cannot delete the row
 // while the backend is creating and binding its branch or worktree.
-let applyingThreadIds: ReadonlySet<string> = $state(new Set());
+const applyingThreadIds = new SvelteSet<string>();
 
 export function markWorktreeIntentApplying(threadId: string, applying: boolean): void {
-  if (threadId === '' || applyingThreadIds.has(threadId) === applying) return;
-  const next = new Set(applyingThreadIds);
-  if (applying) next.add(threadId);
-  else next.delete(threadId);
-  applyingThreadIds = next;
+  if (threadId === '') return;
+  if (applying) applyingThreadIds.add(threadId);
+  else applyingThreadIds.delete(threadId);
 }
 
 export function isWorktreeIntentApplying(threadId: string | null | undefined): boolean {
@@ -249,13 +243,11 @@ export function migrateWorktreeIntent(fromThreadId: string, toThreadId: string):
   if (fromThreadId === toThreadId) return;
   const existing = intents.get(fromThreadId);
   if (!existing) return;
-  const next = new Map(intents);
-  next.delete(fromThreadId);
-  next.set(toThreadId, existing);
-  intents = next;
+  intents.delete(fromThreadId);
+  intents.set(toThreadId, existing);
 }
 
 export function resetForTest(): void {
-  intents = new Map();
-  applyingThreadIds = new Set();
+  intents.clear();
+  applyingThreadIds.clear();
 }

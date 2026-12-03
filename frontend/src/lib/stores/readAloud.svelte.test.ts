@@ -6,6 +6,7 @@ import {
   readAloud,
   readAloudAvailable,
   readAloudPhase,
+  readAloudVoices,
   resetReadAloudForTest,
   restartReadAloud,
   resumeReadAloud,
@@ -13,6 +14,7 @@ import {
   watchReadAloudVoices,
 } from './readAloud.svelte';
 import { reloadReadAloudPreferencesForTest, setReadAloudPreference } from './readAloudPreferences.svelte';
+import { frontendErrorCaptureStateForTest, resetFrontendErrorCaptureForTest } from '../utils/frontendErrorCapture';
 import * as toast from './toast.svelte';
 import { fakeSpeechEngine } from '../../test/helpers/speech';
 
@@ -223,5 +225,58 @@ describe('read-aloud', () => {
     readAloud('a', '```\ncode only\n```', THREAD);
     expect(fake.playbacks).toHaveLength(0);
     expect(readAloudPhase('a')).toBe('idle');
+  });
+
+  it('disposes voice listener, stops playback, ignores late voice responses, and supports remount', async () => {
+    resetReadAloudForTest();
+    let resolveLate!: (list: { id: string; name: string; lang: string; isDefault: boolean }[]) => void;
+    let unsubscribed = 0;
+    const slowEngine: SpeechEngine = {
+      voices: () => new Promise((resolve) => { resolveLate = resolve; }),
+      onVoicesChanged: () => () => { unsubscribed += 1; },
+      speak: fake.engine.speak,
+    };
+
+    const stopFirst = watchReadAloudVoices(slowEngine);
+    // An overlapping call while active must be a no-op and not steal teardown.
+    const overlap = watchReadAloudVoices(fake.engine);
+    overlap();
+    expect(unsubscribed).toBe(0);
+
+    stopFirst();
+    expect(unsubscribed).toBe(1);
+
+    // A late voice enumeration from the disposed engine must not repopulate voices.
+    resolveLate([{ id: 'stale', name: 'Stale', lang: 'en-US', isDefault: true }]);
+    await settle();
+    expect(readAloudVoices()).toEqual([]);
+
+    // Remounting attaches cleanly and cancelling stops active playback.
+    const next = fakeEngine();
+    const stopSecond = watchReadAloudVoices(next.engine);
+    await settle();
+    expect(readAloudVoices()).toHaveLength(1);
+    readAloud('a', REPLY, THREAD);
+    expect(readAloudPhase('a')).toBe('playing');
+
+    stopSecond();
+    expect(next.playbacks[0].stopped).toBe(true);
+    expect(readAloudPhase('a')).toBe('idle');
+    expect(readAloudVoices()).toEqual([]);
+  });
+
+  it('reports rejected voice enumeration via frontend diagnostics', async () => {
+    resetReadAloudForTest();
+    resetFrontendErrorCaptureForTest();
+    const failingEngine: SpeechEngine = {
+      voices: () => Promise.reject(new Error('speech subsystem unavailable')),
+      onVoicesChanged: () => () => undefined,
+      speak: fake.engine.speak,
+    };
+    const before = frontendErrorCaptureStateForTest().pendingCount;
+    const stop = watchReadAloudVoices(failingEngine);
+    await settle();
+    expect(frontendErrorCaptureStateForTest().pendingCount).toBe(before + 1);
+    stop();
   });
 });

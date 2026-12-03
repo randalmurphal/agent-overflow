@@ -631,8 +631,9 @@
   // scrollEl persist — so detach here is driven by a `pane` prop swap, not a
   // remount.)
   $effect(() => {
-    pane.attachScrollController(paneScrollController);
-    return () => pane.detachScrollController(paneScrollController);
+    const currentPane = pane;
+    currentPane.attachScrollController(paneScrollController);
+    return () => currentPane.detachScrollController(paneScrollController);
   });
 
   // Bind the controller to the actual DOM elements. The content RO and

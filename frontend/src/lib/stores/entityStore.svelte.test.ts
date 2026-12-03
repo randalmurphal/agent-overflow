@@ -252,7 +252,7 @@ describe('createEntityStore — apply chokepoint', () => {
     const { source, calls } = makeSource<{ n: number }>();
     const seen: Array<[{ n: number }, { n: number } | null]> = [];
     const store = createEntityStore<{ n: number }, { tag: string }>({
-      backendForKey: () => '', name: 'test', rawValue: true, source,
+      backendForKey: () => '', name: 'test', source,
       onApply: (_key, value, prev) => seen.push([value, prev]),
     });
     const a = store.attach('k', { tag: 'a' });
@@ -1222,19 +1222,17 @@ describe('createEntityStore — reactivity boundary', () => {
 });
 
 /**
- * `rawValue` buys one signal per write by not proxying the value. The cost is
- * that the ONLY thing a reader can observe is the assignment, so a writer that
- * mutates the held object and applies it back writes a reference the signal
- * already holds: no reader wakes, the surface freezes on stale content, and
- * every gate stays green. The contract is enforced here rather than documented.
+ * Entries store values in `$state.raw` so large snapshots are never deep-proxied.
+ * Because readers only observe reference replacement, mutating a held object and
+ * reapplying the same reference wakes no reader; the store reports that defect.
  */
-describe('createEntityStore — the rawValue replace contract', () => {
+describe('createEntityStore — the replace contract', () => {
 
   function rawStore() {
     const { source, calls } = makeSource<{ n: number }>();
     const store = createEntityStore<{ n: number }, { tag: string }>({
       backendForKey: () => '',
-      name: 'raw', rawValue: true, source,
+      name: 'raw', source,
     });
     return { store, calls };
   }
@@ -1299,15 +1297,13 @@ describe('createEntityStore — the rawValue replace contract', () => {
     errors.mockRestore();
   });
 
-  it('does not fire for a store that did not opt into rawValue', async () => {
+  it('does not fire when re-applying the same primitive value', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { source, calls } = makeSource();
-    const store = createEntityStore<string, { tag: string }>({ backendForKey: () => '', name: 'proxied', source });
+    const store = createEntityStore<string, { tag: string }>({ backendForKey: () => '', name: 'primitive', source });
     const a = store.attach('k', { tag: 'a' });
     await flush();
 
-    // A proxied entry re-applied by reference is fine: the proxy reports the
-    // field writes underneath it, so readers already woke.
     calls[0].apply('v1');
     calls[0].apply('v1');
 

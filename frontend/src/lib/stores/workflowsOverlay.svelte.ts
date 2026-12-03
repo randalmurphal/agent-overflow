@@ -11,6 +11,7 @@
 // Persistence rides appStorage (the ui_state table), so the stack survives a
 // restart, not just a reload, and reopening the pane restores where you were.
 
+import { SvelteMap } from 'svelte/reactivity';
 import { appStorageGet, appStorageSet } from './appStorage';
 import { toolPaneIdFor } from './paneLayout.svelte';
 import {
@@ -262,9 +263,7 @@ export interface WorkflowRunMapExpansion {
 
 const RUN_MAP_EXPANSION_LIMIT = 8;
 
-// Replaced wholesale on every write (a handful of ids per run), so plain
-// `$state` reactivity covers it without a SvelteMap.
-let runMapExpansion = $state(new Map<string, WorkflowRunMapExpansion>());
+const runMapExpansion = new SvelteMap<string, WorkflowRunMapExpansion>();
 
 /**
  * A run with nothing expanded. FRESH each time, never a shared singleton: the
@@ -309,28 +308,24 @@ function touchRunMapExpansion(): void {
   const entry = runMapExpansion.get(top.itemId);
   if (!entry) return;
   const keys = [...runMapExpansion.keys()];
-  // Already the newest — rewriting would wake every reader to say nothing.
+  // Already the newest — rewriting would wake readers without changing order.
   if (keys[keys.length - 1] === top.itemId) return;
-  const next = new Map(runMapExpansion);
-  next.delete(top.itemId);
-  next.set(top.itemId, entry);
-  runMapExpansion = next;
+  runMapExpansion.delete(top.itemId);
+  runMapExpansion.set(top.itemId, entry);
 }
 
 /** Re-insert so the map orders least- to most-recently touched, then trim. */
 function writeExpansion(runId: string, entry: WorkflowRunMapExpansion): void {
-  const next = new Map(runMapExpansion);
-  next.delete(runId);
+  runMapExpansion.delete(runId);
   // A run that expanded something and then collapsed it again holds nothing —
   // and an entry holding nothing is indistinguishable from having no entry,
   // except that it occupies a slot and evicts a run that DOES have state.
-  if (entry.waves.size > 0 || entry.compositions.size > 0 || entry.lanes.size > 0) next.set(runId, entry);
-  while (next.size > RUN_MAP_EXPANSION_LIMIT) {
-    const oldest = next.keys().next();
+  if (entry.waves.size > 0 || entry.compositions.size > 0 || entry.lanes.size > 0) runMapExpansion.set(runId, entry);
+  while (runMapExpansion.size > RUN_MAP_EXPANSION_LIMIT) {
+    const oldest = runMapExpansion.keys().next();
     if (oldest.done) break;
-    next.delete(oldest.value);
+    runMapExpansion.delete(oldest.value);
   }
-  runMapExpansion = next;
 }
 
 export function toggleWorkflowRunMapWave(runId: string, waveItemId: string): void {
@@ -419,5 +414,5 @@ export function resetWorkflowsOverlayForTest(): void {
   sweepIndex = fresh.sweepIndex;
   dialog = null;
   armedAction = null;
-  runMapExpansion = new Map();
+  runMapExpansion.clear();
 }

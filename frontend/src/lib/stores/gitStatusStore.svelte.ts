@@ -167,8 +167,6 @@ function trackSubscribe(backend: BackendKey, signal: AbortSignal): () => void {
 const store = createEntityStore<GitStatus, GitStatusCtx>({
   name: 'gitStatus',
   backendForKey: workspaceKeyBackend,
-  // Every writer replaces the value: all of them go through applyStatus.
-  rawValue: true,
   source: async ({ key, getCtx, signal }) => {
     const owner: AliasOwner = Symbol(key);
     const backend = workspaceKeyBackend(key);

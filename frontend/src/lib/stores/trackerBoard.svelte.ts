@@ -73,7 +73,7 @@ import {
   TrackerBoardPatch,
   TrackerSectionRows,
 } from './bindings';
-import { createEntityStore } from './entityStore.svelte';
+import { createEntityStore, type EntitySourceArgs } from './entityStore.svelte';
 import { createPumpVotes } from './pumpVotes';
 import { takeTrackerBoardChannel, type TrackerBoardEvent } from './trackerBoardEvents';
 import { isTransportClassError } from './transportStatus.svelte';
@@ -258,7 +258,6 @@ export function trackerBoardOnComputer(ref: Omit<TrackerBoardRef, 'projectId'>):
 const store = createEntityStore<TrackerBoardState, TrackerBoardRef>({
   name: 'trackerBoard',
   backendForKey: workspaceKeyBackend,
-  rawValue: true,
   source: subscribe,
   onDrop: (key) => {
     const live = lives.get(key);
@@ -272,7 +271,7 @@ const store = createEntityStore<TrackerBoardState, TrackerBoardRef>({
   },
 });
 
-type SourceArgs = Parameters<Parameters<typeof createEntityStore<TrackerBoardState, TrackerBoardRef>>[0]['source']>[0];
+type SourceArgs = EntitySourceArgs<TrackerBoardState, TrackerBoardRef>;
 
 async function subscribe({ key, getCtx, apply, signal }: SourceArgs): Promise<() => Promise<void>> {
   const ref = getCtx();

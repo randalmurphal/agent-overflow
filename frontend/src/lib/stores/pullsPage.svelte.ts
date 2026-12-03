@@ -88,7 +88,6 @@ function admit(backend: BackendKey, seq: number): boolean {
 const listStore = createEntityStore<PRListSnapshot, BackendKey>({
   name: 'pullsList',
   backendForKey: (backend) => backend,
-  rawValue: true,
   source: (args) => {
     const run = subscribeList(args.key, args.apply, args.signal);
     sourceRunByBackend.set(args.key, run.then(() => undefined, () => undefined));

@@ -12,6 +12,7 @@
 // `themeTokens.test.ts` through `test/sourceScan.ts`.
 
 import { dirname, join, resolve, sep } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   SRC_ROOT,
@@ -818,12 +819,170 @@ const WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
     'retains rendered-height entries (keyed by math/mermaid source up to 512 KiB / 2 MiB) across idle trim so remounted blocks keep their measured height without layout jumps',
 };
 
+const REACTIVE_COLLECTION_CONSTRUCTORS = new Set(['Map', 'Set', 'SvelteMap', 'SvelteSet']);
+const NATIVE_COLLECTION_CONSTRUCTORS = new Set(['Map', 'Set']);
+const READONLY_COLLECTION_TYPES = new Set(['ReadonlyMap', 'ReadonlySet']);
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+
+function scriptBlocksOf(file: string, text: string): string[] {
+  if (!file.endsWith('.svelte')) return [text];
+  const withoutComments = text.replace(HTML_COMMENT_RE, '');
+  const blocks: string[] = [];
+  for (const match of withoutComments.matchAll(SCRIPT_BLOCK_RE)) blocks.push(match[1]);
+  return blocks;
+}
+
+function typeNodeContainsMutableNativeCollection(node: ts.TypeNode | undefined): string | null {
+  if (!node) return null;
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && NATIVE_COLLECTION_CONSTRUCTORS.has(node.typeName.text)) {
+    return node.typeName.text;
+  }
+  if (ts.isParenthesizedTypeNode(node)) return typeNodeContainsMutableNativeCollection(node.type);
+  if (ts.isUnionTypeNode(node)) {
+    for (const member of node.types) {
+      const found = typeNodeContainsMutableNativeCollection(member);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function typeNodeIsReadonlyCollection(node: ts.TypeNode | undefined): boolean {
+  if (!node) return false;
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    return READONLY_COLLECTION_TYPES.has(node.typeName.text);
+  }
+  if (ts.isParenthesizedTypeNode(node)) return typeNodeIsReadonlyCollection(node.type);
+  if (ts.isUnionTypeNode(node)) {
+    let hasReadonly = false;
+    for (const member of node.types) {
+      if (typeNodeIsReadonlyCollection(member)) {
+        hasReadonly = true;
+      } else if (
+        (ts.isLiteralTypeNode(member) && member.literal.kind === ts.SyntaxKind.NullKeyword)
+        || member.kind === ts.SyntaxKind.UndefinedKeyword
+      ) {
+        continue;
+      } else {
+        return false;
+      }
+    }
+    return hasReadonly;
+  }
+  return false;
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let cur = expr;
+  while (
+    ts.isParenthesizedExpression(cur)
+    || ts.isVoidExpression(cur)
+    || ts.isAsExpression(cur)
+    || ts.isSatisfiesExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function isDollarEffectRootCall(expr: ts.Expression): boolean {
+  const unwrapped = unwrapExpression(expr);
+  return (
+    ts.isCallExpression(unwrapped)
+    && ts.isPropertyAccessExpression(unwrapped.expression)
+    && ts.isIdentifier(unwrapped.expression.expression)
+    && unwrapped.expression.expression.text === '$effect'
+    && unwrapped.expression.name.text === 'root'
+  );
+}
+
+interface ReactiveAstScan {
+  readonly reactiveCollectionFindings: string[];
+  readonly discardedEffectRoots: string[];
+}
+
+function scanReactiveAst(file: string, text: string): ReactiveAstScan {
+  const reactiveCollectionFindings: string[] = [];
+  const discardedEffectRoots: string[] = [];
+
+  for (const code of scriptBlocksOf(file, text)) {
+    const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      if (ts.isExpressionStatement(node) && isDollarEffectRootCall(node.expression)) {
+        discardedEffectRoots.push('discards the disposer returned by a standalone $effect.root(...) statement');
+      }
+      if (ts.isCallExpression(node)) {
+        const firstArg = node.arguments[0] ? unwrapExpression(node.arguments[0]) : undefined;
+        const ctor =
+          firstArg
+          && ts.isNewExpression(firstArg)
+          && ts.isIdentifier(firstArg.expression)
+          && REACTIVE_COLLECTION_CONSTRUCTORS.has(firstArg.expression.text)
+            ? firstArg.expression.text
+            : null;
+        const parentType =
+          ts.isVariableDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)
+            ? node.parent.type
+            : undefined;
+        const explicitType = node.typeArguments?.[0] ?? parentType;
+
+        if (ts.isIdentifier(node.expression) && node.expression.text === '$state') {
+          if (ctor) {
+            reactiveCollectionFindings.push(
+              `wraps \`new ${ctor}()\` in \`$state(...)\` — use \`SvelteMap\`/\`SvelteSet\` directly or \`$state.raw<ReadonlyMap/ReadonlySet>(new Map/Set())\``,
+            );
+          } else {
+            const mutableType = typeNodeContainsMutableNativeCollection(explicitType);
+            if (mutableType) {
+              reactiveCollectionFindings.push(
+                `types \`$state(...)\` as a mutable \`${mutableType}\` — use \`Svelte${mutableType}\` or \`$state.raw<Readonly${mutableType}>(...)\``,
+              );
+            }
+          }
+        } else if (
+          ts.isPropertyAccessExpression(node.expression)
+          && ts.isIdentifier(node.expression.expression)
+          && node.expression.expression.text === '$state'
+          && node.expression.name.text === 'raw'
+        ) {
+          if (ctor && NATIVE_COLLECTION_CONSTRUCTORS.has(ctor)) {
+            const typedReadonly =
+              typeNodeIsReadonlyCollection(node.typeArguments?.[0])
+              || typeNodeIsReadonlyCollection(parentType);
+            if (!typedReadonly) {
+              reactiveCollectionFindings.push(
+                `types \`$state.raw(new ${ctor}())\` as a mutable \`${ctor}\` — annotate as \`Readonly${ctor}\` so in-place mutations fail type-checking`,
+              );
+            }
+          } else {
+            const mutableType = typeNodeContainsMutableNativeCollection(explicitType);
+            if (mutableType) {
+              reactiveCollectionFindings.push(
+                `types \`$state.raw(...)\` as a mutable \`${mutableType}\` — annotate as \`Readonly${mutableType}\` so in-place mutations fail type-checking`,
+              );
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  return {
+    reactiveCollectionFindings,
+    discardedEffectRoots,
+  };
+}
+
 describe('architecture', () => {
-  // Each file's text is read, reduced to the two facts the rules need, and
+  // Each file's text is read, reduced to the facts the rules need, and
   // dropped — holding ~800 whole sources for the lifetime of the suite bought
   // nothing but resident bytes.
   const sources = SCANNED.files(SOURCE_EXTENSIONS).map((file) => {
     const text = SCANNED.text(file);
+    const reactiveAst = scanReactiveAst(file, text);
     return {
       file,
       path: repoPath(file),
@@ -833,6 +992,8 @@ describe('architecture', () => {
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
       callsSetInterval: SET_INTERVAL_CALL.test(text),
       namesSendOptionsType: SEND_OPTIONS_TYPE.test(text),
+      reactiveCollectionFindings: reactiveAst.reactiveCollectionFindings,
+      discardedEffectRoots: reactiveAst.discardedEffectRoots,
       namesDispatchRefusalText: DISPATCH_REFUSAL_TEXT.test(text),
       inStores: file.startsWith(STORES_DIR + sep),
     };
@@ -1667,8 +1828,80 @@ describe('architecture', () => {
       COMPONENT_SET_INTERVAL_ALLOWLIST,
       'New violations.',
       'Use createSharedNowClock() or getMinuteNow() from stores/minuteClock.svelte.ts for UI clocks.'
-      + ' If a component genuinely needs a bounded RPC poll while open, document it in COMPONENT_SET_INTERVAL_ALLOWLIST.',
+      + ' Do not add new per-component setInterval timers; COMPONENT_SET_INTERVAL_ALLOWLIST is shrink-only.',
     );
+  });
+
+  // Svelte 5 does not proxy native Map/Set mutations. Wrapping one in `$state`
+  // or leaving a `$state.raw` Map/Set typed as mutable lets `.set()` / `.add()`
+  // compile while silently failing to notify readers.
+  it('uses SvelteMap/SvelteSet or readonly $state.raw for reactive collections', () => {
+    const offenders = new Map<string, string[]>();
+    for (const source of sources) {
+      if (source.reactiveCollectionFindings.length > 0) {
+        offenders.set(source.path, source.reactiveCollectionFindings);
+      }
+    }
+    expectAllowlistExact(
+      offenders,
+      {},
+      'New violations.',
+      'Use `new SvelteMap()` / `new SvelteSet()` for in-place keyed writes, or `$state.raw<ReadonlyMap/ReadonlySet>(...)` for wholesale snapshots.',
+    );
+  });
+
+  // Standalone `$effect.root(...)` statements in module/script blocks discard
+  // the returned disposer, leaking their reactive subscriptions permanently.
+  it('forbids standalone $effect.root statements that discard their disposer', () => {
+    const offenders = new Map<string, string[]>();
+    for (const source of sources) {
+      if (source.discardedEffectRoots.length > 0) {
+        offenders.set(source.path, source.discardedEffectRoots);
+      }
+    }
+    expectAllowlistExact(
+      offenders,
+      {},
+      'New violations.',
+      'Capture or return the disposer from `$effect.root(...)` and invoke it on teardown.',
+    );
+  });
+
+  it('catches non-raw collection state, mutable $state.raw collections, and standalone $effect.root in both .ts and .svelte files', () => {
+    const badTs = scanReactiveAst('sample.svelte.ts', `
+      let a = $state(new Map<string, number>());
+      let b = $state<Set<string>>(new Set());
+      let c = $state.raw(new Map<string, number>());
+      let d = $state.raw((new Map<string, number>()));
+      let e = $state.raw<Map<string, number> | null>(null);
+      $effect.root(() => {});
+      void $effect.root(() => {});
+    `);
+    expect(badTs.reactiveCollectionFindings).toHaveLength(5);
+    expect(badTs.discardedEffectRoots).toHaveLength(2);
+
+    const badSvelte = scanReactiveAst('Sample.svelte', `
+      <!-- <script lang="ts">$effect.root(() => {});</script> -->
+      <script lang="ts">
+        let open = $state(new SvelteSet<string>());
+        $effect.root(() => {});
+      </script>
+      <div>$state(new Map())</div>
+    `);
+    expect(badSvelte.reactiveCollectionFindings).toHaveLength(1);
+    expect(badSvelte.discardedEffectRoots).toHaveLength(1);
+
+    const ok = scanReactiveAst('ok.svelte.ts', `
+      // $state(new Map()) and $effect.root(() => {}) in comments are ignored
+      const live = new SvelteMap<string, number>();
+      let snap = $state.raw<ReadonlyMap<string, number>>(new Map());
+      let snap2: ReadonlySet<string> = $state.raw(new Set());
+      let snapNullable = $state.raw<ReadonlyMap<string, number> | null>(null);
+      const stop = $effect.root(() => {});
+      export { live, snap, snap2, snapNullable, stop };
+    `);
+    expect(ok.reactiveCollectionFindings).toEqual([]);
+    expect(ok.discardedEffectRoots).toEqual([]);
   });
 
   // Module-level weighted LRU caches must release cold entries on idle/hide

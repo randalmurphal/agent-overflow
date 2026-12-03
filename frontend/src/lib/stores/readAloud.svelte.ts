@@ -30,6 +30,8 @@ import { verifiedThreadMachine } from './attachedBackends.svelte';
 import { readAloudPreferences } from './readAloudPreferences.svelte';
 import { isReadAloudSwitchedOff, readAloudClipFetcher, readAloudSourceVoices, refreshReadAloudSource } from './readAloudSource.svelte';
 import { addErrorToast } from './toast.svelte';
+import { errString } from '../utils/errors';
+import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 
 export type ReadAloudPhase = 'idle' | 'playing' | 'paused';
 
@@ -94,6 +96,21 @@ let engine: SpeechEngine | null = null;
 // its place (it offers pause and resume).
 let playback: SpeechPlayback | null = null;
 let watchingVoices = false;
+let voiceGeneration = 0;
+let unwatchVoices: (() => void) | null = null;
+let stopAvailabilityWatch: (() => void) | null = null;
+
+function stopVoiceWatch(): void {
+  voiceGeneration += 1;
+  unwatchVoices?.();
+  unwatchVoices = null;
+  stopAvailabilityWatch?.();
+  stopAvailabilityWatch = null;
+  watchingVoices = false;
+  stopReadAloud();
+  engine = null;
+  voices.list = [];
+}
 
 const clipEngineFor = (backend: BackendKey): SpeechEngine => clipSpeechEngine({
   voices: () => readAloudSourceVoices(backend).map((voice) => ({ id: voice.id, name: voice.name, lang: '', isDefault: false })),
@@ -101,20 +118,54 @@ const clipEngineFor = (backend: BackendKey): SpeechEngine => clipSpeechEngine({
 });
 let openAIEngineFor: (backend: BackendKey) => SpeechEngine = clipEngineFor;
 
-/** Start listening for this device's voices. Idempotent; the app calls it
- * at boot. */
-export function watchReadAloudVoices(source: SpeechEngine | null = speechEngine()): void {
-  if (watchingVoices) return;
+/**
+ * Start listening for this device's voices and tracking playback availability.
+ * Returns a disposer that unsubscribes, stops active playback, and tears down
+ * the availability effect root. Idempotent while active.
+ */
+export function watchReadAloudVoices(source: SpeechEngine | null = speechEngine()): () => void {
+  if (watchingVoices) return () => {};
   watchingVoices = true;
+  const generation = ++voiceGeneration;
   engine = source;
-  if (!engine) return;
-  const refresh = (): void => {
-    void engine?.voices().then((list) => {
-      voices.list = list;
+
+  // Turning read-aloud off, the device losing its voices, or an OpenAI
+  // reading's computer no longer offering its voice or no longer owning its
+  // text stops a reading in progress and forgets its place. Installed even
+  // when this device has no local speech engine so remote OpenAI readings
+  // still stop when disabled or detached.
+  stopAvailabilityWatch = $effect.root(() => {
+    $effect(() => {
+      const route = player.route;
+      const owner = player.owner;
+      if (route && owner && !servable(route, owner)) untrack(stopReadAloud);
     });
+  });
+
+  if (engine) {
+    const activeEngine = engine;
+    const refresh = (): void => {
+      void activeEngine.voices().then(
+        (list) => {
+          if (generation !== voiceGeneration) return;
+          voices.list = list;
+        },
+        (err) => {
+          if (generation !== voiceGeneration) return;
+          reportFrontendDiagnostic('readAloud: failed to enumerate device voices', errString(err));
+        },
+      );
+    };
+    unwatchVoices = activeEngine.onVoicesChanged(refresh);
+    refresh();
+  }
+
+  let disposed = false;
+  return () => {
+    if (disposed || generation !== voiceGeneration) return;
+    disposed = true;
+    stopVoiceWatch();
   };
-  engine.onVoicesChanged(refresh);
-  refresh();
 }
 
 /** This device's voices; empty until known, and on a device with none. */
@@ -407,23 +458,9 @@ function reset(): void {
   layout = EMPTY_LAYOUT;
 }
 
-// Turning read-aloud off, the device losing its voices, or an OpenAI
-// reading's computer no longer offering its voice or no longer owning its
-// text stops a reading in progress and forgets its place.
-$effect.root(() => {
-  $effect(() => {
-    const route = player.route;
-    const owner = player.owner;
-    if (route && owner && !servable(route, owner)) untrack(stopReadAloud);
-  });
-});
-
 /** Forget everything, including the engine. Tests only. */
 export function resetReadAloudForTest(): void {
-  stopReadAloud();
-  engine = null;
-  watchingVoices = false;
-  voices.list = [];
+  stopVoiceWatch();
   openAIEngineFor = clipEngineFor;
 }
 

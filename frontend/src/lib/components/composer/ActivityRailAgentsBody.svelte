@@ -9,7 +9,8 @@
   // its cascade folded in, is one toast. Show in Sidebar is
   // SetThreadPlacement standalone on the computer that holds the row's
   // thread.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import {
     SetThreadPlacement,
     StopThreadAgentIncoming,
@@ -59,12 +60,12 @@
   // rows whose Stop is in flight, and what a Stop could not stop, each
   // dropped when its row leaves the list; threads whose Show in Sidebar is
   // in flight.
-  let expanded = $state<Set<string>>(new Set());
-  let placing = $state<Set<string>>(new Set());
+  const expanded = new SvelteSet<string>();
+  const placing = new SvelteSet<string>();
   let past = $derived(agents.past);
   const pastKey = (row: ThreadAgentRow) => `past:${row.token}`;
-  let stopping = $state<Set<string>>(new Set());
-  let stopErrors = $state<Map<string, string>>(new Map());
+  const stopping = new SvelteSet<string>();
+  const stopErrors = new SvelteMap<string, string>();
   let stopAllInFlight = $state(false);
 
   let liveKeys = $derived(new Set([
@@ -76,31 +77,25 @@
   onDestroy(() => agents.past.collapse());
   $effect(() => {
     const keys = liveKeys;
-    if ([...expanded].some((key) => !keys.has(key))) expanded = new Set([...expanded].filter((key) => keys.has(key)));
-    if ([...stopping].some((key) => !keys.has(key))) stopping = new Set([...stopping].filter((key) => keys.has(key)));
-    if ([...stopErrors.keys()].some((key) => !keys.has(key))) {
-      stopErrors = new Map([...stopErrors].filter(([key]) => keys.has(key)));
-    }
+    untrack(() => {
+      for (const key of expanded) if (!keys.has(key)) expanded.delete(key);
+      for (const key of stopping) if (!keys.has(key)) stopping.delete(key);
+      for (const key of stopErrors.keys()) if (!keys.has(key)) stopErrors.delete(key);
+    });
   });
 
   function mark(key: string, on: boolean): void {
-    const next = new Set(stopping);
-    if (on) next.add(key);
-    else next.delete(key);
-    stopping = next;
+    if (on && liveKeys.has(key)) stopping.add(key);
+    else stopping.delete(key);
   }
 
   function setStopError(key: string, error: string | null): void {
-    const next = new Map(stopErrors);
-    if (error) next.set(key, error);
-    else next.delete(key);
-    stopErrors = next;
+    if (error && liveKeys.has(key)) stopErrors.set(key, error);
+    else stopErrors.delete(key);
   }
 
   function toggleExpanded(key: string): void {
-    const next = new Set(expanded);
-    if (!next.delete(key)) next.add(key);
-    expanded = next;
+    if (!expanded.delete(key)) expanded.add(key);
   }
   const onToggleExpanded = (row: ThreadAgentRow) => toggleExpanded(row.token);
   const onTogglePastExpanded = (row: ThreadAgentRow) => toggleExpanded(pastKey(row));
@@ -165,7 +160,7 @@
     const id = row.threadId;
     const backend = placementBackend(row);
     if (!id || backend === null || placing.has(id)) return;
-    placing = new Set([...placing, id]);
+    placing.add(id);
     try {
       const mark = threadRowFrameMark();
       const rows = (await withBackendTarget(backend, () => SetThreadPlacement([id], 'standalone'))) as Thread[] | null;
@@ -176,9 +171,7 @@
     } catch (err) {
       addErrorToast(`Could not show ${row.title} in the sidebar: ${errString(err)}`, err);
     } finally {
-      const next = new Set(placing);
-      next.delete(id);
-      placing = next;
+      placing.delete(id);
     }
   }
 

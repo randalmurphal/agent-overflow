@@ -141,4 +141,20 @@ describe('Stop All in the background tray', () => {
     await waitFor(() => expect(terminate).toHaveBeenCalledWith('thread', '1000'));
     expect(stopByLaunch).toHaveBeenCalledTimes(1);
   });
+
+  it('does not attach a late Stop All failure to a task that settled while the call was in flight', async () => {
+    const a = shell('a');
+    let finish!: (results: Array<{ launchItemId: string; outcome: string; error?: string }>) => void;
+    setBindingMock('StopBackgroundTasks', () => new Promise((resolve) => { finish = resolve; }));
+    const view = renderBody([a]);
+
+    await fireEvent.click(view.getByRole('button', { name: 'Stop All Running Background Tasks' }));
+    await waitFor(() => expect(rowStop(view, 'a')).toHaveTextContent('Stopping…'));
+
+    await view.rerender({ tasks: trayTasks([a, killed(a)]), provider: 'claude', threadId: 'thread', runningCount: 0 });
+    finish([{ launchItemId: 'a', outcome: 'failed', error: 'refused' }]);
+
+    await waitFor(() => expect(toasts()).toEqual([['error', 'Failed to stop task: refused']]));
+    expect(stopError(view, 'a')).toBeNull();
+  });
 });

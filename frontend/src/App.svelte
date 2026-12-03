@@ -455,7 +455,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const cleanupUpdates = initUpdates();
     // Which voices this device can read replies aloud in; replies offer
     // read-aloud only once one is known.
-    watchReadAloudVoices();
+    const cleanupReadAloud = watchReadAloudVoices();
     // A build without remote access reaches no other computer, so the
     // machinery that serves only other computers is not started:
     // supervised-host updates, conversation transfers, preview ports,
@@ -670,6 +670,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupScreenPresence();
       cleanupActivityRecorder();
       cleanupDictationSources();
+      cleanupReadAloud();
       cleanupReadAloudSources();
       cleanupWorkingSprites();
       cleanupDeviceNames();

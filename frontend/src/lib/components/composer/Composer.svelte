@@ -14,6 +14,7 @@
   // rail.
 
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { paneWorkspacePath, type ThreadPane } from '../../stores/thread.svelte';
   import type { ComposerDraftStore, EmptyThreadCleanup } from '../../stores/composerDraft.svelte';
   import ComposerInputSurface from './ComposerInputSurface.svelte';
@@ -269,7 +270,7 @@
   let disposed = false;
   let preparingWorktree = $state(false);
   let releasePlanEvents: (() => void) | null = null;
-  let locallyImplementedPlanIds = $state<Set<string>>(new Set());
+  const locallyImplementedPlanIds = new SvelteSet<string>();
   let hasDraftContent = $derived(
     draft.content.trim().length > 0 ||
       draft.attachments.length > 0 ||
@@ -367,7 +368,7 @@
   $effect(() => {
     void pane.threadId;
     void pane.hasDraftPlaceholder;
-    locallyImplementedPlanIds = new Set();
+    untrack(() => locallyImplementedPlanIds.clear());
   });
 
   function draftHasContentOrSourceNow(): boolean {
@@ -743,7 +744,7 @@
           },
         );
         if (implemented && isCurrent()) {
-          locallyImplementedPlanIds = new Set([...locallyImplementedPlanIds, planSourceForImplement.itemId]);
+          locallyImplementedPlanIds.add(planSourceForImplement.itemId);
         }
       } finally {
         if (isCurrent()) preparingWorktree = false;

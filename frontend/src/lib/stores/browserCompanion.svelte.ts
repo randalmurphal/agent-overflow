@@ -339,7 +339,6 @@ const store = createEntityStore<BrowserPaneMount, void>({
   name: 'browserCompanion',
   // Native views and their mounts belong to this window's local execution host.
   backendForKey: () => HOME_BACKEND,
-  rawValue: true,
   source: async ({ key, apply, signal }) => {
     const refusal = nativeBrowserRefusal(key);
     if (refusal) throw refusal;

@@ -3,7 +3,7 @@
 // jump to a thread by index even when the sidebar isn't mounted.
 
 let query = $state('');
-let selected: Set<string> = $state(new Set());
+let selected = $state.raw<ReadonlySet<string>>(new Set());
 
 export function getThreadFilterQuery(): string {
   return query;
@@ -13,7 +13,7 @@ export function setThreadFilterQuery(next: string): void {
   query = next;
 }
 
-export function getSelectedThreadIds(): Set<string> {
+export function getSelectedThreadIds(): ReadonlySet<string> {
   return selected;
 }
 

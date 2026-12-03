@@ -60,11 +60,11 @@ export interface WorkflowLivePhase {
 
 let runs = $state.raw<WorkItem[]>([]);
 let costs = $state.raw<Record<string, number>>({});
-let catalogs = $state.raw(new Map<string, WorkflowDefinitionCatalog>());
-let details = $state.raw(new Map<string, WorkflowItemDetail>());
-let livePhases = $state.raw(new Map<string, WorkflowLivePhase>());
-let receipts = $state.raw(new Map<string, WorkflowResolvedReceipt>());
-let paused = $state.raw(new Map<BackendKey, boolean>());
+let catalogs = $state.raw<ReadonlyMap<string, WorkflowDefinitionCatalog>>(new Map());
+let details = $state.raw<ReadonlyMap<string, WorkflowItemDetail>>(new Map());
+let livePhases = $state.raw<ReadonlyMap<string, WorkflowLivePhase>>(new Map());
+let receipts = $state.raw<ReadonlyMap<string, WorkflowResolvedReceipt>>(new Map());
+let paused = $state.raw<ReadonlyMap<BackendKey, boolean>>(new Map());
 let overlayLoaded = $state(false);
 let loading = $state(false);
 let loadError = $state<string | null>(null);
@@ -461,23 +461,28 @@ onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
   const removed = new Set(workflowItemIds);
   runs = runs.filter((item) => !removed.has(item.id));
   const nextCosts = { ...costs };
+  const nextDetails = new Map(details);
+  const nextLivePhases = new Map(livePhases);
+  const nextReceipts = new Map(receipts);
   for (const id of removed) {
-    details.delete(id);
+    nextDetails.delete(id);
     detailLoads.delete(id);
     disposeDetailScheduler(id);
-    livePhases.delete(id);
-    receipts.delete(id);
+    nextLivePhases.delete(id);
+    nextReceipts.delete(id);
     delete nextCosts[id];
   }
   costs = nextCosts;
-  details = new Map(details);
-  livePhases = new Map(livePhases);
-  receipts = new Map(receipts);
-  for (const id of projectIds) catalogs.delete(id);
-  catalogs = new Map(catalogs);
-  paused.delete(backendId);
+  details = nextDetails;
+  livePhases = nextLivePhases;
+  receipts = nextReceipts;
+  const nextCatalogs = new Map(catalogs);
+  for (const id of projectIds) nextCatalogs.delete(id);
+  catalogs = nextCatalogs;
+  const nextPaused = new Map(paused);
+  nextPaused.delete(backendId);
   engineRevisions.delete(backendId);
-  paused = new Map(paused);
+  paused = nextPaused;
 });
 
 export function resetWorkflowRunsForTest(): void {

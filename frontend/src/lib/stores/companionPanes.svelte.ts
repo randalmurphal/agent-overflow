@@ -62,7 +62,7 @@ export interface CompanionPaneState {
   sourcePaneId: string;
 }
 
-let companionPanes: Map<string, CompanionPaneState> = $state(new Map());
+let companionPanes: ReadonlyMap<string, CompanionPaneState> = $state.raw(new Map());
 let unsubscribePaneDestroyed: (() => void) | null = null;
 
 function companionPaneIdFor(sourcePaneId: string, kind: CompanionKind): string {
@@ -84,13 +84,16 @@ export function getCompanionPane(paneId: string): CompanionPaneState | null {
 }
 
 function registerCompanionPane(state: CompanionPaneState): void {
-  companionPanes = new Map(companionPanes).set(state.paneId, state);
+  const next = new Map(companionPanes);
+  next.set(state.paneId, state);
+  companionPanes = next;
 }
 
 function unregisterCompanionPane(paneId: string): void {
   if (!companionPanes.has(paneId)) return;
-  companionPanes = new Map(companionPanes);
-  companionPanes.delete(paneId);
+  const next = new Map(companionPanes);
+  next.delete(paneId);
+  companionPanes = next;
 }
 
 // After the source and everything hanging from it, including the companions

@@ -115,7 +115,6 @@ function tailFromSnapshot(snapshot: BackgroundTaskOutputSnapshot): BackgroundTas
 const store = createEntityStore<BackgroundTaskOutputTail, void>({
   name: 'backgroundTaskOutput',
   backendForKey: (key) => threadBackend(splitBackgroundTaskOutputKey(key).threadId),
-  rawValue: true,
   source: async ({ key, apply, signal }) => {
     const { threadId, launchId } = splitBackgroundTaskOutputKey(key);
     const backend = threadBackend(threadId);

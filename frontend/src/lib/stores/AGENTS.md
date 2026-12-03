@@ -30,9 +30,14 @@ an allowlist entry when its exception is fixed.
   it numbers them (a per-process `Seq`) and the fold keeps the newest per
   launch through `createSequenceGate`. Never apply an answer over frames
   without one of these.
-- Entity values use deep `$state` by default. Set `rawValue: true` only when all
-  writers replace values wholesale. In-place mutation of a raw value does not
-  wake readers.
+- Entity values are stored in `$state.raw`. Writers must replace values
+  wholesale through `apply`; never mutate a held object in place.
+- Reactive collections: use `SvelteMap` / `SvelteSet` for keyed collections
+  mutated in place, or `$state.raw<ReadonlyMap<...>>` / `$state.raw<ReadonlySet<...>>`
+  for wholesale snapshots and registries whose entries are deleted in the same
+  flush that unmounts components reading them (`SvelteMap.delete` mutates the
+  backing map immediately, so teardown deriveds see `undefined` instead of
+  Svelte's `old_values` snapshot). Never wrap native `Map` or `Set` in `$state(...)`.
 
 Allocate reactive state at attachment or module setup boundaries, not lazily
 inside a getter read by `$derived`. Read fallback snapshots with `untrack` when a

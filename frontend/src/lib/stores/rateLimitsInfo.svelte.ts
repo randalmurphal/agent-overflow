@@ -14,10 +14,10 @@ const LEGACY_ACCOUNT = '__active__';
 const MAX_TIMER_DELAY = 2_147_000_000;
 const RESET_JITTER_TOLERANCE_SECONDS = 60;
 
-type LimitMap = Map<string, RateLimitEntry>;
-type AccountMap = Map<string, LimitMap>;
+type LimitMap = ReadonlyMap<string, RateLimitEntry>;
+type AccountMap = ReadonlyMap<string, LimitMap>;
 
-let limitsByProvider: Map<string, AccountMap> = $state(new Map());
+let limitsByProvider = $state.raw<ReadonlyMap<string, AccountMap>>(new Map());
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 // Bumped when a stored reset boundary passes so getter-driven $deriveds
 // re-read. The stored entries themselves are never rewritten at expiry —

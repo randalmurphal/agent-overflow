@@ -443,4 +443,21 @@ describe('read-aloud in OpenAI voices', () => {
       }
     });
   });
+
+  it('stops OpenAI playback when disabled even when the device has no speech engine', async () => {
+    resetReadAloudForTest();
+    const stop = watchReadAloudVoices(null);
+    clips = fakeClipEngines();
+    useOpenAIEngineForTest(clips.factory);
+    await offer('laptop', true);
+
+    readAloud('a', REPLY, LAPTOP, 'openai:marin');
+    expect(readAloudPhase('a')).toBe('playing');
+
+    setReadAloudPreference('enabled', false);
+    flushSync();
+    expect(clips.playbacks[0].stopped).toBe(true);
+    expect(readAloudPhase('a')).toBe('idle');
+    stop();
+  });
 });
