@@ -430,10 +430,12 @@ func TestStartupReporter_LauncherProbeJudgesProgressNotHeartbeat(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		started := time.Now()
-		// 50 ms polls stay inside the bootstrap route's per-peer burst for
-		// the longest case.
+		// 120 ms polls draw ~8.3 req/s against the bootstrap route's 4 req/s
+		// refill (~4.3 req/s net), so even with the probe's initial immediate
+		// and 25/50 ms ramp attempts (~169 total in 20 s), burst 120 + 80
+		// refilled tokens cover the full 20 s context timeout under -race.
 		err = wsllauncher.ProbeBootstrap(ctx, port, "test-token", wsllauncher.ProbeConfig{
-			Deadline: deadline, PollInterval: 50 * time.Millisecond, AttemptTimeout: time.Second,
+			Deadline: deadline, PollInterval: 120 * time.Millisecond, AttemptTimeout: time.Second,
 		})
 		return time.Since(started), err
 	}

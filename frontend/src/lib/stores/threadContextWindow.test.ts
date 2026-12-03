@@ -82,7 +82,9 @@ describe('threadContextWindow', () => {
   });
 
   it('drops malformed or incomplete persisted token usage', () => {
-    expect(seedContextWindow(makeThread({ lastTokenUsage: '{nope' }))).toBeNull();
+    for (const raw of ['{nope', 'null', '[]', '42', '"text"']) {
+      expect(seedContextWindow(makeThread({ lastTokenUsage: raw }))).toBeNull();
+    }
     expect(seedContextWindow(makeThread({
       lastTokenUsage: JSON.stringify({ maxTokens: 200000 }),
     }))).toBeNull();

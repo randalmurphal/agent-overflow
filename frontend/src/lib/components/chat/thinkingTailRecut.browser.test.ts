@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { wait, waitFor } from '../../../test/helpers/browserFrames';
+import { paintedSlideDt, sampleAnimationFrame } from '../../../test/helpers/tailSlideFrameDt';
 import {
   mountTimeline,
   setupTimelineHarness,
@@ -192,6 +193,7 @@ function lastLineStart(node: Text): number {
 
 type Frame = {
   t: number;
+  wall: number;
   /** Start of the live window the row renders from; 0 until it recuts. */
   windowStart: number;
   /** Stream offset of the rendered text's first character. */
@@ -207,17 +209,6 @@ type Frame = {
   rows: number;
 };
 
-// `animationFrameBatcher` re-arms its next rAF synchronously inside its own
-// callback while this sampler awaits a microtask before registering the next
-// rAF. Depending on whether the slide was already armed before the sampler's
-// frame or started mid-loop, the step visible between samples i-1 and i ran
-// with either frames[i-1] - frames[i-2] or frames[i] - frames[i-1].
-const paintedDt = (frames: Frame[], i: number): number =>
-  Math.max(
-    frames[i]!.t - frames[i - 1]!.t,
-    i >= 2 ? frames[i - 1]!.t - frames[i - 2]!.t : 0,
-  );
-
 describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, leadMs, sameStart }) => {
   it('keeps the rendered text, its retained rows and the line slide continuous', async () => {
     const seed = givenSeed ?? seedOf(stream);
@@ -228,7 +219,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
     const t0 = performance.now();
     const sampler = (async () => {
       while (!stop) {
-        const frameTime = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+        const { frameTime, wall } = await sampleAnimationFrame();
         const body = scrollEl.querySelector<HTMLElement>(
           `[data-item-id="${THINKING_ID}"] [data-testid="thinking-body"]`,
         );
@@ -247,6 +238,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
         const prev = frames[frames.length - 1];
         frames.push({
           t: frameTime - t0,
+          wall: wall - t0,
           windowStart: source.start,
           renderedStart,
           tracked,
@@ -298,7 +290,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
       const b = frames[i]!;
       if (b.yPrev === null || Number.isNaN(a.y)) continue;
       const dy = b.yPrev - a.y;
-      const legit = a.ty - stepSlide(a.ty, paintedDt(frames, i)) + GLYPH_SLACK_PX;
+      const legit = a.ty - stepSlide(a.ty, paintedSlideDt(frames, i)) + GLYPH_SLACK_PX;
       if (Math.abs(dy) > legit) {
         teleports.push(`frame ${i}${i === recut ? ' (recut)' : ''}: dy ${dy.toFixed(1)}, ty ${a.ty.toFixed(1)} -> ${b.ty.toFixed(1)}`);
       }

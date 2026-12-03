@@ -23,6 +23,7 @@ import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { wait } from '../../../test/helpers/browserFrames';
 import { seededFraction } from '../../../test/helpers/seededRandom';
+import { paintedSlideDt, sampleAnimationFrame } from '../../../test/helpers/tailSlideFrameDt';
 import {
   mountTimeline,
   setupTimelineHarness,
@@ -37,16 +38,7 @@ setupTimelineHarness();
 const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frameBudget: 480 };
 const LINE_PX = 19.5;
 const FRAME_MS = 1000 / 60;
-// The sampler's rAF is registered before every animation loop's (it starts
-// before the feed, and a loop a feed task restarts queues behind it), so a
-// sample reads the state the PREVIOUS frame painted, before this frame's
-// tracker steps run. The change between sample i-1 and sample i was
-// therefore produced in frame i-1 with the wall time since frame i-2:
-// under a steady 60Hz that is one frame, across a stalled main thread it
-// is the whole gap, which each tracker's own catch-up rule bounds.
-const paintedDt = (frames: Frame[], i: number): number =>
-  i >= 2 ? frames[i - 1]!.t - frames[i - 2]!.t : frames[i]!.t - frames[i - 1]!.t;
-// Between two samples the slide tracker moves a glyph by exactly one drain
+// Between two samples the slide tracker moves a glyph by at most one drain
 // step of the offset that was pending at the first sample; anything past
 // that (with slack for sub-pixel geometry) is a teleport.
 const GLYPH_SLACK_PX = 3;
@@ -188,6 +180,7 @@ function lineStartIndex(node: Text, idx: number): number {
 type Frame = {
   f: number;
   t: number;
+  wall: number;
   item: string;
   /** Tracked glyph's bottom, pane-relative: the start of the last line. */
   y: number | null;
@@ -247,7 +240,7 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
   const t0 = performance.now();
   const sampler = (async () => {
     while (!stop) {
-      const frameTime = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const { frameTime, wall } = await sampleAnimationFrame();
       const clips = host.querySelectorAll<HTMLElement>('[data-testid="activity-run-clip"]');
       const clip = clips[clips.length - 1] ?? null;
       const row = scrollEl.querySelector<HTMLElement>(`[data-item-id="${watched}"]`);
@@ -264,6 +257,7 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
       frames.push({
         f: f++,
         t: frameTime - t0,
+        wall: wall - t0,
         item: watched,
         y: r(node ? glyphRect(node, idx)?.bottom : null),
         idx,
@@ -335,7 +329,7 @@ function analyse(frames: Frame[]): Finding[] {
   const clipDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.clipTop - frames[i - 1]!.clipTop));
   const paneDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.paneTop - frames[i - 1]!.paneTop));
   const perFrame = (deltas: number[]): number[] =>
-    deltas.map((d, i) => (i === 0 ? 0 : (d * FRAME_MS) / Math.max(FRAME_MS, paintedDt(frames, i))));
+    deltas.map((d, i) => (i === 0 ? 0 : (d * FRAME_MS) / Math.max(FRAME_MS, paintedSlideDt(frames, i))));
   const clipPerFrame = perFrame(clipDeltas);
   const panePerFrame = perFrame(paneDeltas);
   let restFrames = 0;
@@ -347,7 +341,7 @@ function analyse(frames: Frame[]): Finding[] {
     //    glyph on screen legitimately, so they are factored out.
     if (a.item === b.item && a.y !== null && b.yPrevIdx !== null) {
       const dyContent = b.yPrevIdx - a.y + (clipDeltas[i] ?? 0) + (paneDeltas[i] ?? 0);
-      if (Math.abs(dyContent) > legitGlyphMove(a.ty, paintedDt(frames, i))) {
+      if (Math.abs(dyContent) > legitGlyphMove(a.ty, paintedSlideDt(frames, i))) {
         findings.push({ at: i, what: `glyph teleport dy=${dyContent.toFixed(1)} (ty ${a.ty.toFixed(1)}->${b.ty.toFixed(1)}, len ${a.len}->${b.len}, box ${a.boxH}->${b.boxH})` });
       }
     }
