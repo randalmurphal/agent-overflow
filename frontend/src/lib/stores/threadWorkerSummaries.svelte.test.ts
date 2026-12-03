@@ -9,6 +9,7 @@ import {
 } from './threadWorkerSummaries.svelte';
 import { applyThreadAgentRowsChanged, applyThreadAgentRowsGap } from './eventsThreadAgentRows';
 import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
+import { removeDeletedThread, removeThread } from './threads.svelte';
 import { DisconnectedError } from '../transport/wsClient';
 import type { ThreadWorkerSummary, ThreadWorkerSummaryPage } from './bindings';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -469,5 +470,19 @@ describe('thread worker summaries', () => {
     applyThreadDeleted('gone');
     expect(getThreadWorkerCounts('gone')).toEqual({ open: 0, needYou: 0 });
     expect(getThreadWorkerCounts('kept')).toEqual({ open: 1, needYou: 0 });
+  });
+
+  it('forgets counts on local removeDeletedThread without waiting for broadcast, while archive preserves them', async () => {
+    setBindingMock('ListThreadWorkerSummaries', async () => page([summary('deleted-local', 2, 1), summary('archived', 1)]));
+    await refreshThreadWorkerSummaries();
+
+    removeThread('archived');
+    expect(getThreadWorkerCounts('archived')).toEqual({ open: 1, needYou: 0 });
+
+    removeDeletedThread('deleted-local');
+    expect(getThreadWorkerCounts('deleted-local')).toEqual({ open: 0, needYou: 0 });
+    // Repeating permanent deletion is a safe no-op.
+    removeDeletedThread('deleted-local');
+    expect(getThreadWorkerCounts('deleted-local')).toEqual({ open: 0, needYou: 0 });
   });
 });

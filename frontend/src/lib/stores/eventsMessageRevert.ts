@@ -110,6 +110,12 @@ function clearResendRevertMarkersForThread(threadId: string): void {
   }
 }
 
+/** Drop pending resend markers and revert-revision bookkeeping for a permanently deleted thread. */
+export function forgetMessageRevertForThread(threadId: string): void {
+  clearResendRevertMarkersForThread(threadId);
+  appliedRevertRevByThread.delete(threadId);
+}
+
 /** A locked reconciliation has superseded earlier cut notifications. */
 export function acknowledgeConversationRevision(threadId: string, revision: number): void {
   if (Number.isFinite(revision)) appliedRevertRevByThread.set(threadId, Math.max(revision, appliedRevertRevByThread.get(threadId) ?? 0));

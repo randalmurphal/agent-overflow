@@ -14,6 +14,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { appStorageGet, appStorageSet } from './appStorage';
 import { toolPaneIdFor } from './paneLayout.svelte';
+import { addProjectDeletedObserver } from './projects.svelte';
 import {
   addToolPaneClosedObserver,
   focusedToolKind,
@@ -416,3 +417,7 @@ export function resetWorkflowsOverlayForTest(): void {
   armedAction = null;
   runMapExpansion.clear();
 }
+
+addProjectDeletedObserver((_key, projectId) => {
+  if (projectFilter === projectId) setWorkflowProjectFilter('');
+});

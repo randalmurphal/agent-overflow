@@ -8,8 +8,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyUserMessageReverted,
   consumeResendRevertMarker,
+  onUserMessageReverted,
   resetResendRevertMarkersForTest,
 } from './eventsMessageRevert';
+import { removeDeletedThread, removeThread } from './threads.svelte';
 import {
   registerComposerDraft,
 } from './composerDraftRegistry.svelte';
@@ -350,4 +352,37 @@ it('fences turn events that arrive after the RPC cut and allows the replacement 
   applyTurnCompleted({ threadId: 'thread-a', turnId: 'old', turnIndex: 1, startedAt: 1, completedAt: 3, aborted: true } as any, 7);
   expect(isThreadWorking('thread-a')).toBe(true);
   expect(pane.latestSettledTurn?.turnId).not.toBe('old');
+});
+
+it('drops resend markers and revert revision tracking on permanent delete, while archive preserves them', async () => {
+  resetThreadStatuses(); resetItemEventQueue(); resetResendRevertMarkersForTest();
+  await seedPane();
+  const seen: number[] = [];
+  const off = onUserMessageReverted((cut) => seen.push(cut.historyRev ?? 0));
+  try {
+    applyUserMessageReverted({
+      threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
+      historyEpoch: 1, historyRev: 10, draftPendingResend: true,
+    });
+    expect(seen).toEqual([10]);
+
+    // Archive preserves both the resend marker and the revision dedup watermark.
+    removeThread('thread-a');
+    applyUserMessageReverted({
+      threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
+      historyEpoch: 1, historyRev: 10,
+    });
+    expect(seen).toEqual([10]);
+
+    // Permanent delete clears both the pending resend marker and the applied revision.
+    removeDeletedThread('thread-a');
+    expect(consumeResendRevertMarker('thread-a', 'u:1')).toBe(false);
+    applyUserMessageReverted({
+      threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
+      historyEpoch: 1, historyRev: 10,
+    });
+    expect(seen).toEqual([10, 10]);
+  } finally {
+    off();
+  }
 });

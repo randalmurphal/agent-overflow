@@ -41,7 +41,8 @@ import { patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } fro
 import { readComputerRows, retainUnavailableComputerRows } from './computerRows';
 import { attachedBackends, backendById, onBackendDetached, onBackendsChanged, requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { noteProject, noteThread, noteWorkflowItem, projectBackend, workflowItemBackend } from '../transport/entityIndex';
+import { noteProject, noteThread, noteWorkflowItem, projectBackend, workflowItemBackend, workflowItemIdsForProject } from '../transport/entityIndex';
+import { addProjectDeletedObserver } from './projects.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
@@ -59,6 +60,7 @@ export interface WorkflowLivePhase {
 }
 
 let runs = $state.raw<WorkItem[]>([]);
+const costsByProject = new Map<string, Record<string, number>>();
 let costs = $state.raw<Record<string, number>>({});
 let catalogs = $state.raw<ReadonlyMap<string, WorkflowDefinitionCatalog>>(new Map());
 let details = $state.raw<ReadonlyMap<string, WorkflowItemDetail>>(new Map());
@@ -76,9 +78,18 @@ const detailRefreshSchedulers = new Map<string, RefreshScheduler>();
 const detailLastRefreshAt = new Map<string, number>();
 let overlayMountedCount = 0;
 let listRevision = 0;
+let runsReadsInFlight = 0;
 let projectRevision = 0;
 let attentionRequested = false;
 const engineRevisions = new Map<BackendKey, number>();
+
+function flattenCosts(): Record<string, number> {
+  const flat: Record<string, number> = {};
+  for (const projectCosts of costsByProject.values()) {
+    Object.assign(flat, projectCosts);
+  }
+  return flat;
+}
 
 export function getWorkflowRuns(): readonly WorkItem[] {
   return runs;
@@ -180,15 +191,20 @@ export async function hydrateWorkflowAttention(): Promise<void> {
 
 async function readRuns(all: boolean): Promise<void> {
   const revision = ++listRevision;
-  await readComputerRows<WorkItem>(
-    () => all ? WorkflowListItems('') : WorkflowListUnresolvedItems(''),
-    (item, backend) => {
-      noteWorkflowItem(item.id, backend);
-      if (item.projectId) noteProject(item.projectId, backend);
-      if (item.triageThreadId) noteThread(item.triageThreadId, backend);
-    }, (result) => {
-      if (revision === listRevision) runs = retainUnavailableComputerRows(runs, result, (item) => workflowItemBackend(item.id));
-    });
+  runsReadsInFlight += 1;
+  try {
+    await readComputerRows<WorkItem>(
+      () => all ? WorkflowListItems('') : WorkflowListUnresolvedItems(''),
+      (item, backend) => {
+        noteWorkflowItem(item.id, backend, item.projectId);
+        if (item.projectId) noteProject(item.projectId, backend);
+        if (item.triageThreadId) noteThread(item.triageThreadId, backend);
+      }, (result) => {
+        if (revision === listRevision) runs = retainUnavailableComputerRows(runs, result, (item) => workflowItemBackend(item.id));
+      });
+  } finally {
+    runsReadsInFlight -= 1;
+  }
 }
 
 /**
@@ -237,21 +253,27 @@ async function loadProjectScopedData(projectIds: readonly string[]): Promise<voi
   }));
   if (revision !== projectRevision) return;
   const nextCatalogs = new Map<string, WorkflowDefinitionCatalog>();
-  const nextCosts: Record<string, number> = {};
+  const nextCostsByProject = new Map<string, Record<string, number>>();
   for (const entry of loaded) {
     if (!entry) continue;
-    if (backendById(entry.backend) !== entry.computer) continue;
+    if (backendById(entry.backend) !== entry.computer || projectBackend(entry.projectId) !== entry.backend) continue;
     const catalog = entry.catalog ?? catalogs.get(entry.projectId);
     if (catalog) nextCatalogs.set(entry.projectId, catalog);
-    if (!entry.costs) {
-      for (const item of runs) if (item.projectId === entry.projectId && costs[item.id] !== undefined) nextCosts[item.id] = costs[item.id];
-    }
-    for (const [itemId, cost] of Object.entries(entry.costs ?? {})) {
-      if (typeof cost === 'number' && Number.isFinite(cost)) nextCosts[itemId] = cost;
+    if (entry.costs) {
+      const projectCosts: Record<string, number> = {};
+      for (const [itemId, cost] of Object.entries(entry.costs)) {
+        if (typeof cost === 'number' && Number.isFinite(cost)) projectCosts[itemId] = cost;
+      }
+      if (Object.keys(projectCosts).length > 0) nextCostsByProject.set(entry.projectId, projectCosts);
+    } else {
+      const prior = costsByProject.get(entry.projectId);
+      if (prior) nextCostsByProject.set(entry.projectId, prior);
     }
   }
+  costsByProject.clear();
+  for (const [projectId, projectCosts] of nextCostsByProject) costsByProject.set(projectId, projectCosts);
   catalogs = nextCatalogs;
-  costs = nextCosts;
+  costs = flattenCosts();
 }
 
 const runsRefreshScheduler = createRefreshScheduler({
@@ -457,28 +479,66 @@ onBackendsChanged(() => {
   if (attentionRequested || overlayLoaded) refreshWorkflowRunsSoon();
 });
 
-onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
-  const removed = new Set(workflowItemIds);
-  runs = runs.filter((item) => !removed.has(item.id));
-  const nextCosts = { ...costs };
-  const nextDetails = new Map(details);
-  const nextLivePhases = new Map(livePhases);
-  const nextReceipts = new Map(receipts);
-  for (const id of removed) {
-    nextDetails.delete(id);
-    detailLoads.delete(id);
-    disposeDetailScheduler(id);
-    nextLivePhases.delete(id);
-    nextReceipts.delete(id);
-    delete nextCosts[id];
+function dropWorkflowItems(removed: ReadonlySet<string>, removedProjectIds: readonly string[]): void {
+  let costsChanged = false;
+  if (removedProjectIds.length > 0) {
+    const droppedProjects = new Set(removedProjectIds);
+    lastProjectIds = lastProjectIds.filter((id) => !droppedProjects.has(id));
+    const nextCatalogs = new Map(catalogs);
+    let catalogChanged = false;
+    for (const id of removedProjectIds) {
+      if (nextCatalogs.delete(id)) catalogChanged = true;
+      if (costsByProject.delete(id)) costsChanged = true;
+    }
+    if (catalogChanged) catalogs = nextCatalogs;
   }
-  costs = nextCosts;
-  details = nextDetails;
-  livePhases = nextLivePhases;
-  receipts = nextReceipts;
-  const nextCatalogs = new Map(catalogs);
-  for (const id of projectIds) nextCatalogs.delete(id);
-  catalogs = nextCatalogs;
+  if (removed.size > 0) {
+    runs = runs.filter((item) => !removed.has(item.id));
+    const nextDetails = new Map(details);
+    const nextLivePhases = new Map(livePhases);
+    const nextReceipts = new Map(receipts);
+    for (const id of removed) {
+      nextDetails.delete(id);
+      detailLoads.delete(id);
+      disposeDetailScheduler(id);
+      nextLivePhases.delete(id);
+      nextReceipts.delete(id);
+    }
+    for (const [projectId, projectCosts] of costsByProject) {
+      let projectMutated = false;
+      for (const id of removed) {
+        if (id in projectCosts) {
+          delete projectCosts[id];
+          projectMutated = true;
+          costsChanged = true;
+        }
+      }
+      if (projectMutated && Object.keys(projectCosts).length === 0) costsByProject.delete(projectId);
+    }
+    details = nextDetails;
+    livePhases = nextLivePhases;
+    receipts = nextReceipts;
+  }
+  if (costsChanged) costs = flattenCosts();
+}
+
+addProjectDeletedObserver((_key, projectId) => {
+  const removed = new Set(workflowItemIdsForProject(projectId));
+  for (const item of runs) {
+    if (item.projectId === projectId) removed.add(item.id);
+  }
+  for (const [id, detail] of details) {
+    if (detail.item?.projectId === projectId) removed.add(id);
+  }
+  dropWorkflowItems(removed, [projectId]);
+  if (runsReadsInFlight > 0) {
+    listRevision += 1;
+    refreshWorkflowRunsSoon();
+  }
+});
+
+onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
+  dropWorkflowItems(new Set(workflowItemIds), projectIds);
   const nextPaused = new Map(paused);
   nextPaused.delete(backendId);
   engineRevisions.delete(backendId);
@@ -492,11 +552,13 @@ export function resetWorkflowRunsForTest(): void {
   inFlight = null;
   detailLoads.clear();
   listRevision++;
+  runsReadsInFlight = 0;
   projectRevision++;
   attentionRequested = false;
   engineRevisions.clear();
   lastProjectIds = [];
   runs = [];
+  costsByProject.clear();
   costs = {};
   catalogs = new Map();
   details = new Map();
@@ -518,6 +580,7 @@ registerIdleCacheTrimmer(() => {
   detailLoads.clear();
   if (catalogs.size > 0) catalogs = new Map();
   if (details.size > 0) details = new Map();
+  costsByProject.clear();
   if (Object.keys(costs).length > 0) costs = {};
   overlayLoaded = false;
 });

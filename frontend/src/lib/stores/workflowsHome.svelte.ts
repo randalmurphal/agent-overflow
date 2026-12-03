@@ -4,7 +4,7 @@
 // the home list find's (components/workflows/workflowsPaneFind.svelte.ts),
 // never persisted: it is '' whenever that find is closed or its pane gone.
 
-import { getProjectLabelText, getProjects } from './projects.svelte';
+import { addProjectDeletedObserver, getProjectLabelText, getProjects } from './projects.svelte';
 import { getWorkflowCatalog, getWorkflowRuns, isWorkflowOverlayMounted } from './workflowRuns.svelte';
 import { workflowHomeGroups, workflowHomeRowCount, type WorkflowHomeGroup } from './workflowData';
 import { getWorkflowProjectFilter } from './workflowsOverlay.svelte';
@@ -43,6 +43,10 @@ registerIdleCacheTrimmer(() => {
 // The projects whose Recent history the reader expanded. Held here, not in
 // the group component, so a group the filter removes and restores keeps it.
 const recentOpen = new SvelteSet<string>();
+
+addProjectDeletedObserver((_key, projectId) => {
+  recentOpen.delete(projectId);
+});
 
 /** Reactive: whether the reader expanded the project's Recent history. */
 export function isWorkflowRecentOpen(projectId: string): boolean {

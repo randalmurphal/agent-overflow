@@ -60,7 +60,7 @@ export async function resolveNotificationWorkflow(id: string, backendId?: string
   const results = await Promise.allSettled(targets.filter((target) => hasScope('threads:read', target.id)).map(async (target) => {
     const detail = await withBackendTarget(target.id, () => WorkflowGetItem(id));
     if (detail?.item?.id !== id || backendById(target.id) !== target) return false;
-    noteWorkflowItem(id, target.id);
+    noteWorkflowItem(id, target.id, detail.item.projectId);
     return true;
   }));
   if (results.some((result) => result.status === 'fulfilled' && result.value)) return true;

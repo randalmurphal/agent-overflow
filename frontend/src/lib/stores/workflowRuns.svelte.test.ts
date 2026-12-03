@@ -25,10 +25,26 @@ import {
   retainWorkflowDetails,
   retainWorkflowOverlay,
 } from './workflowRuns.svelte';
-import { getWorkflowsHomeGroups, resetWorkflowsHomeForTest } from './workflowsHome.svelte';
+import {
+  getWorkflowsHomeGroups,
+  isWorkflowRecentOpen,
+  resetWorkflowsHomeForTest,
+  toggleWorkflowRecent,
+} from './workflowsHome.svelte';
+import {
+  getWorkflowProjectFilter,
+  resetWorkflowsOverlayForTest,
+  setWorkflowProjectFilter,
+} from './workflowsOverlay.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { trimColdCaches } from '../utils/idleCacheTrim';
+import { addProjectLocal, deleteProjectLocal, resetProjectsForTest } from './projects.svelte';
+import { noteFamilyRowsFromCall, noteProject, workflowItemBackend } from '../transport/entityIndex';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { takePinnedBackend } from '../transport/backends';
+import { stageBackend } from '../../test/helpers/backends';
+import type { Project } from '../types/models';
 
 function item(id: string, over: Partial<WorkItem> = {}): WorkItem {
   return { id, projectId: 'p1', state: 'needs-human', reason: 'gate', createdAt: 1, ...over } as WorkItem;
@@ -388,6 +404,100 @@ describe('workflowRuns store', () => {
     trimColdCaches();
     expect(getWorkflowCatalog('p1')).toBeUndefined();
     expect(getWorkflowsHomeGroups()[0]?.definitions ?? []).toEqual([]);
+    resetWorkflowsHomeForTest();
+  });
+
+  it('drops workflow runs, caches, orphan costs, filter state, and entityIndex hints for a deleted project without touching sibling projects or other computers', async () => {
+    resetProjectsForTest();
+    resetWorkflowsOverlayForTest();
+    resetWorkflowsHomeForTest();
+    const projectRow = (id: string): Project => ({
+      id,
+      name: id,
+      path: `/${id}`,
+      sortPosition: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      archived: false,
+    });
+    const remoteId = 'remote-1';
+    stageBackend({ id: remoteId });
+    noteProject('p1', HOME_BACKEND);
+    noteProject('p2', HOME_BACKEND);
+    noteProject('p-remote', remoteId);
+    addProjectLocal(projectRow('p1'));
+    addProjectLocal(projectRow('p2'));
+    addProjectLocal(projectRow('p-remote'));
+
+    const run1 = item('run-p1', { projectId: 'p1' });
+    const run2 = item('run-p2', { projectId: 'p2' });
+    const runRemote = item('run-remote', { projectId: 'p-remote' });
+    setBindingMock('WorkflowListItems', async () => (takePinnedBackend() === remoteId ? [runRemote] : [run1, run2]));
+    setBindingMock('WorkflowListDefinitions', async (projectId: string) => ({ projectId, definitions: [], skipped: [] }));
+    setBindingMock('WorkflowListItemCosts', async (projectId: string) =>
+      projectId === 'p1'
+        ? { 'run-p1': 1.25, 'run-p1-pruned': 0.75 }
+        : projectId === 'p2'
+          ? { 'run-p2': 2.5 }
+          : { 'run-remote': 3.0 });
+    setBindingMock('WorkflowGetEngineState', async () => ({ paused: false }));
+    setBindingMock('WorkflowGetItem', async (itemId: string) => ({
+      ...detail(itemId, itemId === 'run-p1' ? ['run-p1-child'] : []),
+      item: { id: itemId, projectId: itemId === 'run-p1' ? 'p1' : itemId === 'run-p2' ? 'p2' : 'p-remote' },
+    }) as unknown as WorkflowItemDetail);
+
+    await loadWorkflowsOverlayData(['p1', 'p2', 'p-remote']);
+    await loadWorkflowDetail('run-p1');
+    await loadWorkflowDetail('run-p2');
+    await loadWorkflowDetail('run-remote');
+    // Simulate transport indexing of a newly started run and a WorkflowGetRunMap child.
+    noteFamilyRowsFromCall(1009082601, { id: 'run-p1-started', projectId: 'p1' }, HOME_BACKEND);
+    noteFamilyRowsFromCall(4156752389, {
+      rootItemId: 'run-p1',
+      runs: [{ itemId: 'run-p1' }, { itemId: 'run-p1-child' }],
+    }, HOME_BACKEND);
+    setWorkflowProjectFilter('p1');
+    toggleWorkflowRecent('p1');
+    toggleWorkflowRecent('p2');
+    applyWorkflowPhaseState({ itemId: 'run-p1', phaseId: 'build', attempt: 1, status: 'running', unitId: '', occurredAt: 1 });
+    applyWorkflowPhaseState({ itemId: 'run-p2', phaseId: 'build', attempt: 1, status: 'running', unitId: '', occurredAt: 2 });
+    applyWorkflowPhaseState({ itemId: 'run-remote', phaseId: 'build', attempt: 1, status: 'running', unitId: '', occurredAt: 3 });
+    recordWorkflowReceipt({ itemId: 'run-p1', kind: 'approved', message: 'Approved 1', costUsd: 1 });
+    recordWorkflowReceipt({ itemId: 'run-p2', kind: 'approved', message: 'Approved 2', costUsd: 2 });
+    recordWorkflowReceipt({ itemId: 'run-remote', kind: 'approved', message: 'Approved remote', costUsd: 3 });
+
+    expect(workflowItemBackend('run-p1')).toBe(HOME_BACKEND);
+    expect(workflowItemBackend('run-p1-started')).toBe(HOME_BACKEND);
+    expect(workflowItemBackend('run-p1-child')).toBe(HOME_BACKEND);
+    expect(workflowItemBackend('run-p2')).toBe(HOME_BACKEND);
+    expect(workflowItemBackend('run-remote')).toBe(remoteId);
+    expect(getWorkflowCosts()['run-p1-pruned']).toBe(0.75);
+
+    deleteProjectLocal('p1');
+
+    expect(workflowItemBackend('run-p1')).toBeUndefined();
+    expect(workflowItemBackend('run-p1-started')).toBeUndefined();
+    expect(workflowItemBackend('run-p1-child')).toBeUndefined();
+    expect(workflowItemBackend('run-p2')).toBe(HOME_BACKEND);
+    expect(workflowItemBackend('run-remote')).toBe(remoteId);
+    expect(getWorkflowRuns().map((r) => r.id)).toEqual(['run-p2', 'run-remote']);
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+    expect(getWorkflowCatalog('p2')).toBeDefined();
+    expect(getWorkflowCatalog('p-remote')).toBeDefined();
+    expect(getWorkflowDetail('run-p1')).toBeUndefined();
+    expect(getWorkflowDetail('run-p2')).toBeDefined();
+    expect(getWorkflowDetail('run-remote')).toBeDefined();
+    expect(getWorkflowCosts()).toEqual({ 'run-p2': 2.5, 'run-remote': 3.0 });
+    expect(getWorkflowLivePhase('run-p1')).toBeUndefined();
+    expect(getWorkflowLivePhase('run-p2')).toBeDefined();
+    expect(getWorkflowLivePhase('run-remote')).toBeDefined();
+    expect(getWorkflowReceipt('run-p1')).toBeUndefined();
+    expect(getWorkflowReceipt('run-p2')).toBeDefined();
+    expect(getWorkflowReceipt('run-remote')).toBeDefined();
+    expect(getWorkflowProjectFilter()).toBe('');
+    expect(isWorkflowRecentOpen('p1')).toBe(false);
+    expect(isWorkflowRecentOpen('p2')).toBe(true);
+    resetWorkflowsOverlayForTest();
     resetWorkflowsHomeForTest();
   });
 });
