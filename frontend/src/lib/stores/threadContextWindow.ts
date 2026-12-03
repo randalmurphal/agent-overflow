@@ -2,6 +2,7 @@ import { threadMachine } from './attachedBackends.svelte';
 import { getProviderDefinition, providerHasFeature } from '../providers/catalog';
 import type { ContextWindow } from '../types/events';
 import type { Thread } from '../types/models';
+import { parseJsonObject } from '../utils/parseJsonObject';
 import { getSettings } from './settings.svelte';
 
 interface PersistedTokenUsage {
@@ -94,19 +95,8 @@ export function resetLiveUsageSnapshotsForTest(): void {
   liveUsageGlobalRev = 0;
 }
 
-let lastParsedRaw = '';
-let lastParsedUsage: PersistedTokenUsage | null = null;
-
 function parsePersistedTokenUsage(raw: string): PersistedTokenUsage | null {
-  if (raw === lastParsedRaw) return lastParsedUsage;
-  try {
-    const parsed = JSON.parse(raw) as PersistedTokenUsage;
-    lastParsedRaw = raw;
-    lastParsedUsage = parsed;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return parseJsonObject(raw) as PersistedTokenUsage | null;
 }
 
 export function sameContextWindow(a: ContextWindow | null, b: ContextWindow | null): boolean {
