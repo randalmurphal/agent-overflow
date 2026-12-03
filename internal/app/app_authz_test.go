@@ -373,7 +373,7 @@ var threadDriveBoundaries = map[string]string{
 	"(*agent-overflow/internal/workflowapp.Service).deliverWorkflowWake":   "tells a run's bound thread about the workflow run it is bound to",
 	appMethodKey + "giveBackToOwners":                                      "gives the answers, reminders and completions a queue drop took back to the threads that are owed them",
 	appMethodKey + "giveBackTeardownRequests":                              "gives the requests and wakes a teardown took back to their queues; the calls that made them were admitted",
-	appMethodKey + "settleNotTakenIn":                                      "gives what the app wrote into a message the provider never took in back to its owners",
+	appMethodKey + "settleNotTakenInWithLock":                              "gives what the app wrote into a message the provider never took in back to its owners",
 	"field:agent-overflow/internal/app.queuedOwner.settle":                 "settles a withdrawn message with the owner that wrote it",
 	appMethodKey + "tellSpawnerOfUserStop":                                 "answers the spawn the told thread's own agent made, with the stop as the outcome",
 	appMethodKey + "recoverAssistantSessionLoss":                           "moves an assistant whose provider session is gone to a next thread in the old thread's mode and opens it with the handoff block; the start that found the loss may be a person's, whose autonomy nothing checks",

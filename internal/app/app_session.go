@@ -276,7 +276,7 @@ func (a *App) startSessionNow(threadID string) error {
 	if err := a.stopExistingSessionLocked(threadID); err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
-	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
 	// The transcript must sit under the workspace's project slug before
@@ -407,7 +407,7 @@ func (a *App) startSessionNow(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
-	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
 	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, opts, browserServers, agent, mem, place, onEvent)
