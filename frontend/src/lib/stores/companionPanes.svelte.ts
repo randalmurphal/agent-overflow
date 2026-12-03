@@ -17,7 +17,6 @@
 // companion lasts the session. The other kinds are persisted and restored by
 // paneLayoutPersistence.ts.
 
-import { SvelteMap } from 'svelte/reactivity';
 import {
   addPaneLayoutItem,
   averagePaneWidthPx,
@@ -63,7 +62,7 @@ export interface CompanionPaneState {
   sourcePaneId: string;
 }
 
-const companionPanes = new SvelteMap<string, CompanionPaneState>();
+let companionPanes: ReadonlyMap<string, CompanionPaneState> = $state.raw(new Map());
 let unsubscribePaneDestroyed: (() => void) | null = null;
 
 function companionPaneIdFor(sourcePaneId: string, kind: CompanionKind): string {
@@ -85,11 +84,16 @@ export function getCompanionPane(paneId: string): CompanionPaneState | null {
 }
 
 function registerCompanionPane(state: CompanionPaneState): void {
-  companionPanes.set(state.paneId, state);
+  const next = new Map(companionPanes);
+  next.set(state.paneId, state);
+  companionPanes = next;
 }
 
 function unregisterCompanionPane(paneId: string): void {
-  companionPanes.delete(paneId);
+  if (!companionPanes.has(paneId)) return;
+  const next = new Map(companionPanes);
+  next.delete(paneId);
+  companionPanes = next;
 }
 
 // After the source and everything hanging from it, including the companions
@@ -315,7 +319,7 @@ export function installCompanionPanes(): void {
 }
 
 export function resetCompanionPanesForTest(): void {
-  companionPanes.clear();
+  companionPanes = new Map();
   unsubscribePaneDestroyed?.();
   unsubscribePaneDestroyed = null;
 }
