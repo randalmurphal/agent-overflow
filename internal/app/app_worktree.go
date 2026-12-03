@@ -730,7 +730,11 @@ func pathWithin(path, root string) bool {
 // were emitted under. Caller holds the thread action lock.
 func (a *App) detachSessionForRemovedWorkspace(threadID string) func() error {
 	if startState, ok := a.sessionManager().startState(threadID); ok {
-		<-startState.Done
+		select {
+		case <-startState.Done:
+		case <-a.lifeCtx().Done():
+			return nil
+		}
 	}
 	if !a.hasActiveSession(threadID) {
 		return nil
@@ -741,7 +745,7 @@ func (a *App) detachSessionForRemovedWorkspace(threadID string) func() error {
 		if a.stopSessionFn != nil {
 			return a.stopSessionFn(threadID)
 		}
-		return a.teardownAndCloseSessionRestoringQueue(threadID, sess)
+		return a.teardownAndCloseSessionRestoringQueueCtx(a.lifeCtx(), threadID, sess)
 	}
 }
 
@@ -789,7 +793,15 @@ func (a *App) reattachThreadsFromRemovedWorktree(removal *worktreeRemoval, mutab
 	reattached := make([]store.Thread, 0, len(mutable))
 	var sweepErrs []error
 	for _, id := range mutable {
+		if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+			break
+		}
+		doneRead, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+		if !ok {
+			break
+		}
 		t, err := a.store.GetThread(id)
+		doneRead()
 		if err != nil {
 			sweepErrs = append(sweepErrs, fmt.Errorf("thread %s not refreshed: %w", id, err))
 			continue
@@ -800,7 +812,16 @@ func (a *App) reattachThreadsFromRemovedWorktree(removal *worktreeRemoval, mutab
 		}
 		// The row moves and is announced before the process stops, so no
 		// surface reads the deleted path while the CLI takes its time to exit.
+		// Never hold activeStoreWG across git branch lookup, session drain, or
+		// stop(), so Shutdown cannot block behind them.
 		stop := a.detachSessionForRemovedWorkspace(id)
+		doneWrite, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+		if !ok {
+			if stop != nil {
+				_ = stop()
+			}
+			break
+		}
 		// Only the triple, so a write to another column since the read above
 		// survives.
 		write, updateErr := a.store.UpdateThreadCheckout(id, t.WorkspacePath, t.WorktreePath, t.Branch)
@@ -814,8 +835,12 @@ func (a *App) reattachThreadsFromRemovedWorktree(removal *worktreeRemoval, mutab
 				a.announceThread(triage.ThreadActionFull, id)
 			}
 		}
+		doneWrite()
 		if stop != nil {
 			if err := stop(); err != nil {
+				if errors.Is(err, ErrShuttingDown) || errors.Is(err, context.Canceled) {
+					break
+				}
 				sweepErrs = append(sweepErrs, fmt.Errorf("thread %s session stop failed: %w", id, err))
 			}
 		}
@@ -845,8 +870,11 @@ func (a *App) reattachThreadsFromRemovedWorktree(removal *worktreeRemoval, mutab
 			}
 		}
 		if text, kind, ok := removal.notice(stop != nil); ok {
-			if err := a.emitNoticeToThread(id, kind, text); err != nil {
-				sweepErrs = append(sweepErrs, err)
+			if doneNotice, admitted := a.beginActiveStoreRestore(a.lifeCtx(), true); admitted {
+				if err := a.emitNoticeToThread(id, kind, text); err != nil {
+					sweepErrs = append(sweepErrs, err)
+				}
+				doneNotice()
 			}
 		}
 		reattached = append(reattached, t)

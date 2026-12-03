@@ -255,14 +255,15 @@ func (a *App) giveBackTeardownRequests(threadID string, owed teardownRequests) {
 			UserItemIDs:  userItemIDs,
 		}))
 	}
-	requeued := false
+	requeuedTargets := make(map[string]struct{})
 	for _, r := range requests {
-		if err := a.threadTools().requeueRequest(r.token, threadID, r.message); err != nil {
-			log.Printf("thread tools: give request %s back to %s after its session's end: %v", r.token, threadID, err)
-			settled = append(settled, a.settleReceiptNotRead(threadID, r.token, store.ThreadReceiptAccepted, threadtools.CauseSessionEndedUnread))
+		actualTarget, err := a.threadTools().requeueRequestWithLock(r.token, threadID, r.message, false)
+		if err != nil {
+			log.Printf("thread tools: give request %s back to %s after its session's end: %v", r.token, actualTarget, err)
+			settled = append(settled, a.settleReceiptNotRead(actualTarget, r.token, store.ThreadReceiptAccepted, threadtools.CauseSessionEndedUnread))
 			continue
 		}
-		requeued = true
+		requeuedTargets[actualTarget] = struct{}{}
 	}
 	a.runThreadSettlementWorksDetached(settled)
 	// The torn-down session left the registry before the teardown, so a
@@ -270,9 +271,11 @@ func (a *App) giveBackTeardownRequests(threadID string, owed teardownRequests) {
 	// waited on, its start flushed the queue before these were back on it.
 	// Idle, it has no turn boundary coming to send them. A turn in flight
 	// sends them at its end.
-	if requeued && a.triage != nil {
-		if _, live := a.sessionManager().get(threadID); live && !a.threadTurnInFlight(threadID) {
-			a.triage.FlushQueuedItems(threadID)
+	if a.triage != nil {
+		for targetID := range requeuedTargets {
+			if _, live := a.sessionManager().get(targetID); live && !a.threadTurnInFlight(targetID) {
+				a.triage.FlushQueuedItems(targetID)
+			}
 		}
 	}
 }
@@ -325,8 +328,13 @@ type appMessageOutcome struct {
 // settleNotTakenIn applies what agentPartsNotTakenIn found, for every item of
 // one restore, once that restore has committed.
 func (a *App) settleNotTakenIn(threadID string, owed []notTakenIn) {
+	a.settleNotTakenInWithLock(threadID, owed, false)
+}
+
+func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutationsHeld bool) {
 	var owned []ownedMessage
 	var settled []threadSettlementWork
+	retargetedTargets := make(map[string]struct{})
 	for _, item := range owed {
 		for _, m := range item.messages {
 			switch {
@@ -334,7 +342,7 @@ func (a *App) settleNotTakenIn(threadID string, owed []notTakenIn) {
 			case strings.HasPrefix(m.sendID, agentSendIDRoot):
 				a.outsideSendNotTakenIn(threadID, m.message, m.sendWhy)
 			case strings.HasPrefix(m.sendID, assistantSendIDRoot):
-				a.requeueAssistantMessage(threadID, m.sendID, m.message.Text())
+				a.requeueAssistantMessageWithLock(threadID, m.sendID, m.message.Text(), mutationsHeld)
 			default:
 				if wakeID, _, ok := agentWakeFromSendID(m.sendID); ok {
 					a.noteAgentWakeUndelivered(threadID, wakeID, m.wakeOutcome, m.message.Text())
@@ -348,7 +356,11 @@ func (a *App) settleNotTakenIn(threadID string, owed []notTakenIn) {
 		}
 		owned = append(owned, item.owned...)
 		for _, r := range item.requests {
-			settled = append(settled, a.giveBackRequestWork(threadID, r.token, r.message))
+			actualTarget, requeued, work := a.giveBackRequestWorkWithLock(threadID, r.token, r.message, mutationsHeld)
+			settled = append(settled, work)
+			if requeued && actualTarget != threadID {
+				retargetedTargets[actualTarget] = struct{}{}
+			}
 		}
 		for _, r := range item.unread {
 			settled = append(settled, a.settleReceiptNotRead(threadID, r.token, store.ThreadReceiptRunning, r.why))
@@ -357,6 +369,9 @@ func (a *App) settleNotTakenIn(threadID string, owed []notTakenIn) {
 	// Together, so a caller with several requests in this restore is told
 	// once.
 	a.runThreadSettlementWorksDetached(settled)
+	for targetID := range retargetedTargets {
+		a.flushIdleRetargetedSuccessor(targetID)
+	}
 	if len(owned) > 0 {
 		a.giveBackToOwners(threadID, owned)
 	}

@@ -44,9 +44,12 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { noteProject, noteThread, noteWorkflowItem, projectBackend, workflowItemBackend } from '../transport/entityIndex';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
 
 const REFRESH_DEBOUNCE_MS = 200;
+const REFRESH_MAX_WAIT_MS = REFRESH_DEBOUNCE_MS;
 const DETAIL_REFRESH_DEBOUNCE_MS = 150;
+const DETAIL_REFRESH_MAX_WAIT_MS = 1_000;
 
 export interface WorkflowLivePhase {
   phaseId: string;
@@ -67,10 +70,10 @@ let loading = $state(false);
 let loadError = $state<string | null>(null);
 
 let lastProjectIds: string[] = [];
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlight: Promise<void> | null = null;
 const detailLoads = new Map<string, { promise: Promise<WorkflowItemDetail | null> | null }>();
-const detailRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const detailRefreshSchedulers = new Map<string, RefreshScheduler>();
+const detailLastRefreshAt = new Map<string, number>();
 let overlayMountedCount = 0;
 let listRevision = 0;
 let projectRevision = 0;
@@ -143,6 +146,10 @@ export function recordWorkflowReceipt(receipt: WorkflowResolvedReceipt): void {
 export function clearWorkflowReceipts(): void {
   if (receipts.size === 0) return;
   receipts = new Map();
+}
+
+export function isWorkflowOverlayMounted(): boolean {
+  return overlayMountedCount > 0;
 }
 
 /** Tracks whether any WorkflowsPane surface is mounted so background refreshes
@@ -247,48 +254,77 @@ async function loadProjectScopedData(projectIds: readonly string[]): Promise<voi
   costs = nextCosts;
 }
 
-/** Re-list runs without re-fetching catalogs. Coalesced across event bursts. */
-export function refreshWorkflowRunsSoon(): void {
-  if (refreshTimer !== null) return;
-  refreshTimer = setTimeout(() => {
-    refreshTimer = null;
+const runsRefreshScheduler = createRefreshScheduler({
+  name: 'workflowRuns',
+  delayMs: REFRESH_DEBOUNCE_MS,
+  maxWaitMs: REFRESH_MAX_WAIT_MS,
+  run: async () => {
     if (!overlayLoaded && !attentionRequested) return;
     const readAll = overlayLoaded && overlayMountedCount > 0;
-    void (async () => {
-      try {
-        await readRuns(readAll);
-      } catch (err) {
-        console.warn('workflows: run refresh failed:', err);
-      }
-    })();
-  }, REFRESH_DEBOUNCE_MS);
+    try {
+      await readRuns(readAll);
+    } catch (err) {
+      console.warn('workflows: run refresh failed:', err);
+    }
+  },
+});
+
+function disposeDetailScheduler(itemId: string): void {
+  const scheduler = detailRefreshSchedulers.get(itemId);
+  if (scheduler !== undefined) {
+    scheduler.dispose();
+    detailRefreshSchedulers.delete(itemId);
+  }
+  detailLastRefreshAt.delete(itemId);
 }
 
-/** Leading-edge + trailing debounce for high-frequency phase-state reloads
- * (e.g. fan-out waves): runs immediately when idle, coalescing bursts while
- * a reload is already in flight. */
-function scheduleWorkflowDetailRefresh(itemId: string): void {
-  if (!details.has(itemId)) return;
-  if (!detailLoads.has(itemId) && !detailRefreshTimers.has(itemId)) {
-    void loadWorkflowDetail(itemId, true);
-    return;
+function disposeAllDetailSchedulers(): void {
+  for (const scheduler of detailRefreshSchedulers.values()) scheduler.dispose();
+  detailRefreshSchedulers.clear();
+  detailLastRefreshAt.clear();
+}
+
+function getOrCreateDetailScheduler(itemId: string): RefreshScheduler {
+  let scheduler = detailRefreshSchedulers.get(itemId);
+  if (scheduler === undefined) {
+    scheduler = createRefreshScheduler({
+      name: `workflowDetail:${itemId}`,
+      delayMs: DETAIL_REFRESH_DEBOUNCE_MS,
+      maxWaitMs: DETAIL_REFRESH_MAX_WAIT_MS,
+      run: async () => {
+        if (!details.has(itemId) && !detailLoads.has(itemId)) return;
+        detailLastRefreshAt.set(itemId, Date.now());
+        await loadWorkflowDetail(itemId, true);
+      },
+    });
+    detailRefreshSchedulers.set(itemId, scheduler);
   }
-  const existing = detailRefreshTimers.get(itemId);
-  if (existing !== undefined) clearTimeout(existing);
-  const timer = setTimeout(() => {
-    detailRefreshTimers.delete(itemId);
-    if (details.has(itemId)) void loadWorkflowDetail(itemId, true);
-  }, DETAIL_REFRESH_DEBOUNCE_MS);
-  detailRefreshTimers.set(itemId, timer);
+  return scheduler;
+}
+
+/** Re-list runs without re-fetching catalogs. Coalesced and serialized across bursts. */
+export function refreshWorkflowRunsSoon(): void {
+  runsRefreshScheduler.request();
+}
+
+/** Leading-edge + rate-bounded trailing refresh for high-frequency phase-state
+ * reloads (e.g. fan-out waves): runs immediately after a quiet period,
+ * coalescing bursts within `DETAIL_REFRESH_MAX_WAIT_MS` without starving open
+ * run detail. */
+function scheduleWorkflowDetailRefresh(itemId: string): void {
+  if (!details.has(itemId) && !detailLoads.has(itemId)) return;
+  const lastAt = detailLastRefreshAt.get(itemId) ?? 0;
+  const idle = !detailLoads.has(itemId) && Date.now() - lastAt >= DETAIL_REFRESH_DEBOUNCE_MS;
+  const scheduler = getOrCreateDetailScheduler(itemId);
+  scheduler.request(idle ? { immediate: true } : undefined);
 }
 
 function refreshWorkflowDetailNow(itemId: string): void {
-  const existing = detailRefreshTimers.get(itemId);
-  if (existing !== undefined) {
-    clearTimeout(existing);
-    detailRefreshTimers.delete(itemId);
+  detailRefreshSchedulers.get(itemId)?.reset();
+  if (details.has(itemId) || detailLoads.has(itemId)) {
+    detailLastRefreshAt.set(itemId, Date.now());
+    void loadWorkflowDetail(itemId, true);
   }
-  if (details.has(itemId)) void loadWorkflowDetail(itemId, true);
 }
 
 /**
@@ -338,10 +374,8 @@ export async function loadWorkflowDetail(itemId: string, force = false): Promise
  */
 export function retainWorkflowDetails(rootItemId: string | null): void {
   for (const id of detailLoads.keys()) if (id !== rootItemId) detailLoads.delete(id);
-  for (const [id, timer] of detailRefreshTimers) {
-    if (id === rootItemId) continue;
-    clearTimeout(timer);
-    detailRefreshTimers.delete(id);
+  for (const id of Array.from(detailRefreshSchedulers.keys())) {
+    if (id !== rootItemId) disposeDetailScheduler(id);
   }
   if (details.size === 0) return;
   const kept = rootItemId !== null ? details.get(rootItemId) : undefined;
@@ -430,11 +464,7 @@ onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
   for (const id of removed) {
     details.delete(id);
     detailLoads.delete(id);
-    const timer = detailRefreshTimers.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      detailRefreshTimers.delete(id);
-    }
+    disposeDetailScheduler(id);
     livePhases.delete(id);
     receipts.delete(id);
     delete nextCosts[id];
@@ -451,12 +481,8 @@ onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
 });
 
 export function resetWorkflowRunsForTest(): void {
-  if (refreshTimer !== null) {
-    clearTimeout(refreshTimer);
-    refreshTimer = null;
-  }
-  for (const timer of detailRefreshTimers.values()) clearTimeout(timer);
-  detailRefreshTimers.clear();
+  runsRefreshScheduler.reset();
+  disposeAllDetailSchedulers();
   overlayMountedCount = 0;
   inFlight = null;
   detailLoads.clear();
@@ -483,8 +509,7 @@ export function resetWorkflowRunsForTest(): void {
 registerIdleCacheTrimmer(() => {
   if (overlayMountedCount > 0 || inFlight !== null) return;
   projectRevision++;
-  for (const timer of detailRefreshTimers.values()) clearTimeout(timer);
-  detailRefreshTimers.clear();
+  disposeAllDetailSchedulers();
   detailLoads.clear();
   if (catalogs.size > 0) catalogs = new Map();
   if (details.size > 0) details = new Map();

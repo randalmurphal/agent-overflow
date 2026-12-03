@@ -76,12 +76,7 @@
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { installTapHold } from '../../utils/tapHold';
   import { transportBannerReason } from './transportBannerReason';
-
-  // Tick once per second so the countdown stays in sync. We only mount
-  // when the banner is visible; on a steady-state connection the
-  // interval never starts.
-  let tick = $state(Date.now());
-  let timer: ReturnType<typeof setInterval> | null = null;
+  import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
 
   let snapshot = $derived(backend === HOME_BACKEND ? getTransportStatus() : getTransportStatusFor(backend));
   let removed = $derived(backend !== HOME_BACKEND && !attachedBackendEntry(backend));
@@ -196,32 +191,13 @@
   });
 
   // A paired computer's strip says one still sentence while it is down
-  // (`pairedOffline`), so only this page's own computer needs the tick.
-  $effect(() => {
-    if (!visible || backend !== HOME_BACKEND) {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-      return;
-    }
-    if (timer === null) {
-      timer = setInterval(() => {
-        tick = Date.now();
-      }, 1000);
-    }
-    return () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-  });
+  // (`pairedOffline`), so only this page's own computer needs the 1Hz tick.
+  const clock = createSharedNowClock(() => visible && backend === HOME_BACKEND);
 
   let countdown = $derived.by(() => {
     if (snapshot.status !== 'reconnecting') return null;
     if (snapshot.nextAttemptAt === null) return null;
-    const remainingMs = snapshot.nextAttemptAt - tick;
+    const remainingMs = snapshot.nextAttemptAt - clock.now;
     if (remainingMs <= 0) return null;
     return Math.ceil(remainingMs / 1000);
   });
@@ -262,7 +238,7 @@
     if (!snapshot.dormant) return null;
     const at = snapshot.lastConnectedAt ?? null;
     if (at === null) return null;
-    void tick;
+    void clock.now;
     return relativeTime(at);
   });
 

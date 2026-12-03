@@ -15,6 +15,7 @@
   //   - Failure stays, with the failed step highlighted and Retry in reach,
   //     until the user retries or dismisses it. Dismiss retires the failure
   //     in the backend, so it is gone from every client for good.
+  import { untrack } from 'svelte';
   import AnsiText from './AnsiText.svelte';
   import WorktreeSetupSteps from './WorktreeSetupSteps.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
@@ -24,6 +25,7 @@
     retryWorktreeSetup,
   } from '../../stores/worktreeSetup.svelte';
   import { userFacingError } from '../../utils/userFacingError';
+  import { createSharedNowClock } from './useRunningElapsed.svelte';
 
   // Setup state is owned by the persisted thread that owns the worktree.
   let { setupKey }: { setupKey: string } = $props();
@@ -33,19 +35,13 @@
   const failed = $derived(view?.state === 'failed');
 
   let retrying = $state(false);
-  // Self-ticking clock for the elapsed readout. Only advances while a run is
-  // in flight, so a settled card costs nothing.
-  let now = $state(Date.now());
-
-  $effect(() => {
-    if (!running) return;
-    const timer = setInterval(() => { now = Date.now(); }, 1000);
-    return () => clearInterval(timer);
-  });
+  // Shared 1Hz clock for the elapsed readout. Only ticks while a run is
+  // in flight, so a settled card holds no subscription.
+  const clock = createSharedNowClock(() => running);
 
   const elapsedLabel = $derived.by(() => {
     if (!view?.startedAt) return '';
-    const end = view.finishedAt || now;
+    const end = view.finishedAt || (running ? clock.now : untrack(() => clock.now));
     const seconds = Math.max(0, Math.round((end - view.startedAt) / 1000));
     if (seconds < 60) return `${seconds}s`;
     return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;

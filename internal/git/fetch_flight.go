@@ -26,9 +26,34 @@ type fetchFlight struct {
 // do joins key's fetch or starts fn as it. The fetch keeps the starting
 // caller's values, not its cancellation.
 func (f *fetchFlights) do(ctx context.Context, key string, fn func(context.Context) (bool, error)) (bool, error) {
+	return f.doGuarded(ctx, key, nil, fn)
+}
+
+// doGuarded joins key's flight or starts fn as a new flight only if admit
+// permits it while f.mu is held. admit receives creating=true when a new flight
+// worker is being spawned and may return a workerRelease closure held for the
+// worker goroutine's entire lifetime (so cancelling all waiters cannot release
+// the worker's epoch before publication). Calling admit under f.mu serializes
+// flight admission with detachWith.
+func (f *fetchFlights) doGuarded(
+	ctx context.Context,
+	key string,
+	admit func(creating bool) (workerRelease func(), ok bool),
+	fn func(context.Context) (bool, error),
+) (bool, error) {
 	f.mu.Lock()
 	flight := f.flights[key]
-	if flight == nil {
+	creating := flight == nil
+	var workerRelease func()
+	if admit != nil {
+		var ok bool
+		workerRelease, ok = admit(creating)
+		if !ok {
+			f.mu.Unlock()
+			return false, nil
+		}
+	}
+	if creating {
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		flight = &fetchFlight{done: make(chan struct{}), cancel: cancel}
 		if f.flights == nil {
@@ -36,7 +61,12 @@ func (f *fetchFlights) do(ctx context.Context, key string, fn func(context.Conte
 		}
 		f.flights[key] = flight
 		go func() {
-			fetched, err := fn(runCtx)
+			fetched, err := func() (bool, error) {
+				if workerRelease != nil {
+					defer workerRelease()
+				}
+				return fn(runCtx)
+			}()
 			cancel()
 			f.mu.Lock()
 			f.forget(key, flight)
@@ -63,6 +93,28 @@ func (f *fetchFlights) do(ctx context.Context, key string, fn func(context.Conte
 		f.mu.Unlock()
 		return false, ctx.Err()
 	}
+}
+
+// detachWith removes key's active flight and runs onDetach while f.mu is held,
+// serializing flight detachment and epoch advancement against doGuarded.
+func (f *fetchFlights) detachWith(key string, onDetach func()) {
+	f.mu.Lock()
+	delete(f.flights, key)
+	if onDetach != nil {
+		onDetach()
+	}
+	f.mu.Unlock()
+}
+
+// detachAllWith removes every active flight and runs onDetach while f.mu is
+// held, serializing flight detachment and epoch advancement against doGuarded.
+func (f *fetchFlights) detachAllWith(onDetach func()) {
+	f.mu.Lock()
+	clear(f.flights)
+	if onDetach != nil {
+		onDetach()
+	}
+	f.mu.Unlock()
 }
 
 // forget drops flight from the table if it is still key's. Callers hold mu.

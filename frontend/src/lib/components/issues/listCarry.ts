@@ -69,6 +69,9 @@ export interface Carry {
   /** Let go at (x, y). */
   up(x: number, y: number): void;
   cancel(): void;
+  /** Immediately abort any active drag or post-drop landing glide without
+   *  calling back into a destroyed host. */
+  abort(): void;
 }
 
 /** How the copy hangs: `grab` pins its top center (a press on the Board
@@ -147,7 +150,9 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
   let spot: CarrySpot | null = host.layout.at(x, y);
   let last = performance.now();
   let frame = 0;
+  let landFrame = 0;
   let done = false;
+  let aborted = false;
 
   /** The list whose rows are under (x, y) on screen now: empty for an
    * area whose list is the layout's; null over none. */
@@ -199,6 +204,7 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
 
   /** Glides the copy to `to` and upright, then removes it. */
   function land(to: DOMRect | null): void {
+    if (aborted) return;
     if (!to || calm) {
       copy.remove();
       host.end();
@@ -209,16 +215,18 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
     const fromAng = plate.ang;
     const t0 = performance.now();
     const glide = (now: number) => {
+      landFrame = 0;
+      if (aborted) return;
       const k = Math.min(1, (now - t0) / LAND_MS);
       const e = 1 - (1 - k) ** 3;
       place(fromX + (to.left - fromX) * e, fromY + (to.top - fromY) * e, fromAng * (1 - e));
-      if (k < 1) requestAnimationFrame(glide);
+      if (k < 1) landFrame = requestAnimationFrame(glide);
       else {
         copy.remove();
         host.end();
       }
     };
-    requestAnimationFrame(glide);
+    landFrame = requestAnimationFrame(glide);
   }
 
   const carry: Carry = {
@@ -240,6 +248,16 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
       if (done) return;
       finish();
       land(r);
+    },
+    abort() {
+      if (aborted) return;
+      aborted = true;
+      if (!done) finish();
+      if (landFrame !== 0) {
+        cancelAnimationFrame(landFrame);
+        landFrame = 0;
+      }
+      copy.remove();
     },
   };
   place(x - hx - gx, y - hy - gy, 0);

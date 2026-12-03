@@ -1,12 +1,19 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,19 +23,26 @@ import (
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/closer"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/forgeattach"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitwatch"
 	"agent-overflow/internal/logging"
 	obsotel "agent-overflow/internal/observability/otel"
 	"agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
+	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/usermessage"
 	"agent-overflow/internal/workflow/engine"
+	"agent-overflow/internal/workspacefiles"
+	"agent-overflow/internal/worktreewatch"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -2861,4 +2875,1470 @@ func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleResto
 	if !found || strings.Count(draft.Content, turn1Text) != 1 {
 		t.Fatalf("reopened composer draft = (found=%v, content=%q), want %q exactly once", found, draft.Content, turn1Text)
 	}
+}
+
+func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
+	t.Run("joins_bgLoops_before_subsequent_steps_and_clears_all_warm_caches", func(t *testing.T) {
+		app := newTestAppWithStore(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		reachedCancelStep := make(chan struct{})
+		reachedStoreClose := make(chan struct{})
+		var exited atomic.Bool
+		var exitedAtStoreClose atomic.Bool
+		if !app.bgLoops.Go(func() {
+			close(entered)
+			<-release
+			exited.Store(true)
+		}) {
+			t.Fatal("bgLoops.Go refused before Shutdown")
+		}
+		<-entered
+
+		app.shutdownStepFn = func(step string, _ error) {
+			switch step {
+			case "cancel app context":
+				close(reachedCancelStep)
+			case "close store":
+				exitedAtStoreClose.Store(exited.Load())
+				close(reachedStoreClose)
+			}
+		}
+
+		// Warm EVERY shutdown-cleared cache so removing any single Clear()/Close()
+		// call causes this test to fail.
+		root := t.TempDir()
+		filePath := filepath.Join(root, "file.txt")
+		if err := os.WriteFile(filePath, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write file: %v", err)
+		}
+		app.workspaceFiles = workspacefiles.NewSearcher(workspacefiles.Config{TTL: time.Hour})
+		if files, _, err := app.workspaceFiles.Search(root, "file", 10); err != nil || len(files) != 1 {
+			t.Fatalf("Search before Shutdown = (%v, %v), want 1 file", files, err)
+		}
+		if err := os.Remove(filePath); err != nil {
+			t.Fatalf("remove file: %v", err)
+		}
+		if files, _, err := app.workspaceFiles.Search(root, "file", 10); err != nil || len(files) != 1 {
+			t.Fatalf("expected warm workspaceFiles cache hit before Shutdown, got (%v, %v)", files, err)
+		}
+
+		reviewEntry, err := app.reviewDiffImages().Load(context.Background(), "blob\x00shutdown-test", 4, func(buf []byte) (string, error) {
+			copy(buf, "data")
+			return "image/png", nil
+		})
+		if err != nil {
+			t.Fatalf("reviewDiffImages.Load: %v", err)
+		}
+		if app.reviewDiffImages().Held() == 0 {
+			t.Fatal("reviewDiffImages should hold bytes before Shutdown")
+		}
+
+		forgeEntry, err := app.forgeAttachments().Put("shutdown-attach", forgeattach.Attachment{
+			Data:     []byte("hello"),
+			MimeType: "text/plain",
+			Kind:     "file",
+			Filename: "note.txt",
+		})
+		if err != nil {
+			t.Fatalf("forgeAttachments.Put: %v", err)
+		}
+		if _, ok := app.forgeAttachments().Get(forgeEntry.ID); !ok {
+			t.Fatal("forgeAttachments should hit before Shutdown")
+		}
+
+		pngPath := filepath.Join(root, "pixel.png")
+		imgFile, err := os.Create(pngPath)
+		if err != nil {
+			t.Fatalf("create png: %v", err)
+		}
+		pix := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		pix.Set(0, 0, color.RGBA{R: 1, G: 2, B: 3, A: 255})
+		if err := png.Encode(imgFile, pix); err != nil {
+			_ = imgFile.Close()
+			t.Fatalf("encode png: %v", err)
+		}
+		if err := imgFile.Close(); err != nil {
+			t.Fatalf("close png: %v", err)
+		}
+		resolvedImg, err := app.localImages().Resolve(pngPath, root, 0)
+		if err != nil {
+			t.Fatalf("localImages.Resolve: %v", err)
+		}
+		openedImg, err := app.localImages().Open(resolvedImg.ContentID)
+		if err != nil {
+			t.Fatalf("localImages.Open before Shutdown: %v", err)
+		}
+		_ = openedImg.Content.Close()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Shutdown(context.Background())
+		}()
+
+		// Wait deterministically until Shutdown actually parks in bgLoops.Wait()
+		// (observable join barrier, zero time.After sleep). If bgLoops.Close()
+		// were downgraded to Stop(), Shutdown would reach close store and exit
+		// without ever registering a waiter on bgLoops.
+		<-reachedCancelStep
+		waitDeadline := time.Now().Add(3 * time.Second)
+		for !app.bgLoops.hasWaiters() {
+			select {
+			case <-reachedStoreClose:
+				close(release)
+				t.Fatal("Shutdown reached close store before parking in bgLoops.Close()")
+			case err := <-done:
+				close(release)
+				t.Fatalf("Shutdown returned (%v) before parking in bgLoops.Close()", err)
+			default:
+			}
+			if time.Now().After(waitDeadline) {
+				close(release)
+				t.Fatal("Shutdown did not enter bgLoops.Wait()")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		select {
+		case <-reachedStoreClose:
+			close(release)
+			t.Fatal("Shutdown reached close store while bgLoops was still running")
+		default:
+		}
+
+		close(release)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Shutdown did not finish after bgLoops released")
+		}
+
+		if !exited.Load() {
+			t.Fatal("bgLoops member had not exited when Shutdown returned")
+		}
+		if !exitedAtStoreClose.Load() {
+			t.Fatal("bgLoops member had not exited before Shutdown reached close store")
+		}
+		if app.bgLoops.Go(func() {}) {
+			t.Fatal("bgLoops admitted work after Shutdown")
+		}
+		if files, _, err := app.workspaceFiles.Search(root, "file", 10); err != nil || len(files) != 0 {
+			t.Fatalf("Search after Shutdown = (%v, %v), want 0 (cached index must be cleared)", files, err)
+		}
+		if held := app.reviewDiffImages().Held(); held != 0 {
+			t.Fatalf("reviewDiffImages held %d bytes after Shutdown, want 0", held)
+		}
+		if _, ok := app.reviewDiffImages().Open(reviewEntry.ID); ok {
+			t.Fatal("reviewDiffImages still served entry after Shutdown")
+		}
+		if _, ok := app.forgeAttachments().Get(forgeEntry.ID); ok {
+			t.Fatal("forgeAttachments still served entry after Shutdown")
+		}
+		if c, err := app.localImages().Open(resolvedImg.ContentID); err == nil {
+			_ = c.Content.Close()
+			t.Fatal("localImages still served entry after Shutdown")
+		}
+		// Late writes finishing after Shutdown must be rejected so no cache can
+		// retain entries or re-arm a 30-minute sweep timer.
+		if _, err := app.reviewDiffImages().Load(context.Background(), "late-review", 8, func(buf []byte) (string, error) {
+			return "image/png", nil
+		}); err == nil {
+			t.Fatal("reviewDiffImages accepted a late Load after Shutdown")
+		}
+		if _, err := app.forgeAttachments().Put("late-forge", forgeattach.Attachment{Data: []byte("late")}); err == nil {
+			t.Fatal("forgeAttachments accepted a late Put after Shutdown")
+		}
+		if _, err := app.localImages().Resolve(pngPath, root, 0); err == nil {
+			t.Fatal("localImages accepted a late Resolve after Shutdown")
+		}
+		if held := app.reviewDiffImages().Held(); held != 0 {
+			t.Fatalf("reviewDiffImages held %d bytes after late Load, want 0", held)
+		}
+		if bytes := app.forgeAttachments().Bytes(); bytes != 0 {
+			t.Fatalf("forgeAttachments held %d bytes after late Put, want 0", bytes)
+		}
+	})
+
+	t.Run("does_not_initialize_unused_lazy_caches", func(t *testing.T) {
+		app := newTestAppWithStore(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		if err := app.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown error: %v", err)
+		}
+		if app.reviewDiffImageStore.Load() != nil || app.forgeAttachCache.Load() != nil || app.localImageService.Load() != nil {
+			t.Fatal("Shutdown initialized unused lazy caches")
+		}
+	})
+}
+
+func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
+	t.Run("waiting_on_thread_action_lock", func(t *testing.T) {
+		// Not parallel: mutates package-level pendingConfigReconnectLockHook.
+		app := newTestAppWithStore(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
+
+		const threadID = "thread-pending-config-shutdown"
+		app.sessionManager().put(threadID, session{Provider: "claude", Token: "tok-1"})
+
+		reachedLock := make(chan struct{})
+		var reachedOnce sync.Once
+		prevHook := pendingConfigReconnectLockHook
+		pendingConfigReconnectLockHook = func(id string) {
+			if id == threadID {
+				reachedOnce.Do(func() { close(reachedLock) })
+			}
+		}
+		t.Cleanup(func() { pendingConfigReconnectLockHook = prevHook })
+
+		unlock := app.threadLocks().Lock(threadID)
+		defer func() {
+			if unlock != nil {
+				unlock()
+			}
+		}()
+
+		app.schedulePendingConfigReconnect(threadID)
+		select {
+		case <-reachedLock:
+		case <-time.After(2 * time.Second):
+			t.Fatal("pendingConfigReconnectWatcher did not reach threadLocks().LockCtx")
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Shutdown(context.Background())
+		}()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			unlock()
+			unlock = nil
+			t.Fatal("Shutdown hung while pendingConfigReconnectWatcher waited for the thread action lock")
+		}
+
+		unlock()
+		unlock = nil
+	})
+
+	t.Run("leader_parked_on_thread_mutation_lock_during_queue_restore", func(t *testing.T) {
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
+
+		const threadID = "thread-pending-config-leader-mutation-lock"
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Leader mutation lock",
+			Provider:      string(provider.ClaudeTUI),
+			WorkspacePath: t.TempDir(),
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     time.Now().UnixMilli(),
+			UpdatedAt:     time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		app.sessionManager().put(threadID, session{Provider: string(provider.ClaudeTUI), Token: "tok-1"})
+		app.triage.ReaddUndeliveredSends(threadID, []triage.UnconfirmedFlushItem{
+			{
+				QueueItemID: "q-unsent",
+				Message:     "unsent message",
+				EnqueuedAt:  1,
+				QueueMembers: []triage.FlushQueueMember{
+					{QueueItemID: "q-unsent"},
+				},
+			},
+		})
+
+		// Hold the thread mutation lock BEFORE the deferred reconnect watcher
+		// becomes the startSession leader and enters restoreUndeliveredSendsLockedCtx
+		// (which acquires LockMutationsCtx(a.lifeCtx(), threadID) because the item
+		// carries a row-bearing QueueMember). Keep it held until AFTER Shutdown returns.
+		unlockMut := app.threadApplication().LockMutations(threadID)
+		defer func() {
+			if unlockMut != nil {
+				unlockMut()
+			}
+		}()
+
+		app.schedulePendingConfigReconnect(threadID)
+
+		// Wait deterministically until the watcher has become startSession
+		// leader and taken the old session inside stopExistingSessionLocked.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok := app.sessionManager().get(threadID); !ok {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if _, ok := app.sessionManager().get(threadID); ok {
+			t.Fatal("pendingConfigReconnectWatcher did not become startSession leader and take the old session")
+		}
+		// Prove the leader is actively parked on unlockMut (not already exited
+		// or past restore): the watcher is still running and the undelivered item
+		// is still queued awaiting the mutation lock.
+		if app.configReconnectLoops.Idle() {
+			t.Fatal("pendingConfigReconnectWatcher exited before blocking on thread mutation lock")
+		}
+		if got := len(app.triage.PeekUndeliveredSends(threadID)); got != 1 {
+			t.Fatalf("undelivered sends before Shutdown = %d, want 1 (restore must still be waiting on mutation lock)", got)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Shutdown(context.Background())
+		}()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			unlockMut()
+			unlockMut = nil
+			t.Fatal("Shutdown hung while pendingConfigReconnectWatcher leader was parked on the thread mutation lock")
+		}
+
+		// Still holding unlockMut: prove the watcher actually exited on appCtx
+		// cancellation, released the thread action lock, registered no replacement,
+		// and late PutIfOpen is refused after Step 4's CloseAndSnapshot.
+		if !app.configReconnectLoops.Idle() {
+			t.Fatal("configReconnectLoops remained active after Shutdown returned")
+		}
+		actionLockDone := make(chan func(), 1)
+		go func() {
+			actionLockDone <- app.threadLocks().Lock(threadID)
+		}()
+		select {
+		case unlockAction := <-actionLockDone:
+			unlockAction()
+		case <-time.After(time.Second):
+			t.Fatal("thread action lock remained held by reconnect watcher after Shutdown")
+		}
+		if app.hasActiveSession(threadID) {
+			t.Fatal("reconnect watcher registered a replacement session during Shutdown")
+		}
+		if app.sessionManager().putIfOpen(threadID, session{Provider: string(provider.ClaudeTUI), Token: "late"}) {
+			t.Fatal("sessionManager admitted late registration after Shutdown")
+		}
+
+		unlockMut()
+		unlockMut = nil
+	})
+
+	t.Run("leader_timed_out_in_provider_close_reports_timeout_and_never_touches_closed_sqlite", func(t *testing.T) {
+		// Not parallel: temporarily shortens package-level sessionShutdownTimeout
+		// and inspects log output to verify zero closed-database settlement errors.
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 25 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
+
+		const threadID = "thread-pending-config-provider-close-timeout"
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Provider close timeout",
+			Provider:      string(provider.ClaudeTUI),
+			WorkspacePath: t.TempDir(),
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     time.Now().UnixMilli(),
+			UpdatedAt:     time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		closeEntered := make(chan struct{})
+		releaseClose := make(chan struct{})
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.ClaudeTUI),
+			Token:    "tok-close-hang",
+			Session: &shutdownStubProviderSession{
+				closeFn: func() error {
+					close(closeEntered)
+					<-releaseClose
+					return nil
+				},
+			},
+		})
+
+		app.schedulePendingConfigReconnect(threadID)
+		select {
+		case <-closeEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("reconnect leader did not enter provider Close()")
+		}
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		shutdownErr := app.Shutdown(context.Background())
+		if shutdownErr == nil || !strings.Contains(shutdownErr.Error(), "config reconnect watchers did not finish") {
+			close(releaseClose)
+			t.Fatalf("Shutdown err = %v, want config reconnect timeout error", shutdownErr)
+		}
+		// Prove SQLite is already closed before releasing the hung provider Close.
+		if _, err := app.store.GetThread(threadID); err == nil {
+			close(releaseClose)
+			t.Fatal("expected SQLite store to be closed after Shutdown")
+		}
+
+		// Release the hung provider Close AFTER store.Close(): the reconnect
+		// leader must exit cleanly without running settlement or flush against
+		// closed SQLite.
+		close(releaseClose)
+		waitDeadline := time.Now().Add(3 * time.Second)
+		for !app.configReconnectLoops.Idle() {
+			if time.Now().After(waitDeadline) {
+				t.Fatal("reconnect leader did not exit after provider Close unblocked")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		logged := logBuf.String()
+		if strings.Contains(logged, "settle background launches") || strings.Contains(logged, "database is closed") {
+			t.Fatalf("timed-out reconnect touched closed SQLite after store.Close(): %s", logged)
+		}
+	})
+
+	t.Run("deferred_claude_worktree_exit_resweep_does_not_touch_closed_sqlite", func(t *testing.T) {
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		const threadID = "thread-deferred-exit-worktree-shutdown"
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Deferred exit worktree",
+			Provider:      string(provider.Claude),
+			WorkspacePath: t.TempDir(),
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     time.Now().UnixMilli(),
+			UpdatedAt:     time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		// Register a live Claude session with a claimed (deferred) ExitWorktree
+		// call: Step 4's closeProviderSession calls settlePendingWorktreeExit,
+		// which must not spawn an untracked resweep goroutine past store.Close().
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-exit-wt",
+			Session:  &shutdownStubProviderSession{},
+		})
+		app.pendingWorktreeExits.start(threadID, "tok-exit-wt", "tool-exit-1")
+		if !app.pendingWorktreeExits.claim(threadID, "tok-exit-wt") {
+			t.Fatal("failed to claim pending worktree exit")
+		}
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		if err := app.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+		if !app.flushDispatch.activeStoreWG.Idle() {
+			t.Fatal("activeStoreWG remained non-idle after Shutdown")
+		}
+		logged := logBuf.String()
+		if strings.Contains(logged, "database is closed") || strings.Contains(logged, "ExitWorktree") {
+			t.Fatalf("deferred worktree resweep touched closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("late_startup_assistant_session_loss_after_shutdown_does_not_touch_closed_sqlite", func(t *testing.T) {
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 25 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
+
+		const threadID = "thread-late-startup-session-loss"
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Late startup session loss",
+			Provider:      string(provider.ClaudeTUI),
+			WorkspacePath: t.TempDir(),
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     time.Now().UnixMilli(),
+			UpdatedAt:     time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.ClaudeTUI),
+			Token:    "tok-old",
+			Session:  &shutdownStubProviderSession{},
+		})
+
+		startEntered := make(chan struct{})
+		releaseStart := make(chan struct{})
+		app.startSessionFn = func(id string) error {
+			if id == threadID {
+				close(startEntered)
+				<-releaseStart
+				return fmt.Errorf("start session: %w", errAssistantSessionGone)
+			}
+			return nil
+		}
+
+		app.schedulePendingConfigReconnect(threadID)
+		select {
+		case <-startEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("reconnect leader did not enter startSessionFn")
+		}
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		shutdownErr := app.Shutdown(context.Background())
+		if shutdownErr == nil || !strings.Contains(shutdownErr.Error(), "config reconnect watchers did not finish") {
+			close(releaseStart)
+			t.Fatalf("Shutdown err = %v, want config reconnect timeout error", shutdownErr)
+		}
+		if _, err := app.store.GetThread(threadID); err == nil {
+			close(releaseStart)
+			t.Fatal("expected SQLite store to be closed after Shutdown")
+		}
+
+		// Release the hung provider startup with errAssistantSessionGone AFTER
+		// SQLite closed: recoverAssistantSessionLoss must be skipped so it never
+		// calls a.store.GetStandingAgent on a closed database.
+		close(releaseStart)
+		waitDeadline := time.Now().Add(3 * time.Second)
+		for !app.configReconnectLoops.Idle() {
+			if time.Now().After(waitDeadline) {
+				t.Fatal("reconnect leader did not exit after startSessionFn unblocked")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		logged := logBuf.String()
+		if strings.Contains(logged, "database is closed") || strings.Contains(logged, "lost its provider session") {
+			t.Fatalf("late startup assistant-session-loss touched closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("deferred_worktree_resweep_in_teardown_with_held_mutation_lock_does_not_block_shutdown", func(t *testing.T) {
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		repo := initMainGitRepo(t)
+		wtPath := filepath.Join(t.TempDir(), "removed-wt")
+		testutil.RunGit(t, repo, "worktree", "add", "-b", "wt-gone", wtPath)
+		if err := os.RemoveAll(wtPath); err != nil {
+			t.Fatalf("remove wtPath: %v", err)
+		}
+
+		const projID = "proj-resweep-shutdown"
+		const threadID = "thread-resweep-shutdown"
+		now := time.Now().UnixMilli()
+		if _, err := app.store.CreateProject(store.Project{
+			ID:        projID,
+			Name:      "Resweep Shutdown",
+			Path:      repo,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateProject: %v", err)
+		}
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     projID,
+			Title:         "Removed worktree",
+			Provider:      string(provider.Claude),
+			WorkspacePath: wtPath,
+			WorktreePath:  wtPath,
+			Branch:        "wt-gone",
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-resweep",
+			Session:  &shutdownStubProviderSession{},
+		})
+
+		// Hold the thread's mutation lock BEFORE launching resweepThreadProject
+		// so the sweep detaches the live session and parks inside teardown's
+		// LockMutationsCtx(a.lifeCtx(), threadID) wait.
+		unlockMut := app.threadApplication().LockMutations(threadID)
+		defer func() {
+			if unlockMut != nil {
+				unlockMut()
+			}
+		}()
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		resweepDone := make(chan struct{})
+		go func() {
+			defer close(resweepDone)
+			app.resweepThreadProject(threadID)
+		}()
+
+		// Wait deterministically until resweepThreadProject has taken the live
+		// session off sessionManager and updated checkout before entering stop().
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok := app.sessionManager().get(threadID); !ok {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if _, ok := app.sessionManager().get(threadID); ok {
+			t.Fatal("resweepThreadProject did not detach the thread's session")
+		}
+
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err != nil {
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			unlockMut()
+			unlockMut = nil
+			t.Fatal("Shutdown blocked behind deferred worktree resweep waiting on thread mutation lock")
+		}
+
+		select {
+		case <-resweepDone:
+		case <-time.After(3 * time.Second):
+			unlockMut()
+			unlockMut = nil
+			t.Fatal("resweepThreadProject did not exit on appCtx cancellation")
+		}
+		unlockMut()
+		unlockMut = nil
+
+		if !app.flushDispatch.activeStoreWG.Idle() {
+			t.Fatal("activeStoreWG remained non-idle after Shutdown")
+		}
+		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+			t.Fatalf("deferred worktree resweep touched closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("deferred_worktree_resweep_hung_in_provider_close_does_not_block_shutdown_or_touch_closed_sqlite", func(t *testing.T) {
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		repo := initMainGitRepo(t)
+		wtPath := filepath.Join(t.TempDir(), "removed-wt-close")
+		testutil.RunGit(t, repo, "worktree", "add", "-b", "wt-gone-close", wtPath)
+		if err := os.RemoveAll(wtPath); err != nil {
+			t.Fatalf("remove wtPath: %v", err)
+		}
+
+		const projID = "proj-resweep-close"
+		const threadID = "thread-resweep-close"
+		now := time.Now().UnixMilli()
+		if _, err := app.store.CreateProject(store.Project{
+			ID:        projID,
+			Name:      "Resweep Close",
+			Path:      repo,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateProject: %v", err)
+		}
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     projID,
+			Title:         "Removed worktree close",
+			Provider:      string(provider.Claude),
+			WorkspacePath: wtPath,
+			WorktreePath:  wtPath,
+			Branch:        "wt-gone-close",
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		closeEntered := make(chan struct{})
+		releaseClose := make(chan struct{})
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-resweep-close",
+			Session: &shutdownStubProviderSession{
+				closeFn: func() error {
+					close(closeEntered)
+					<-releaseClose
+					return nil
+				},
+			},
+		})
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		resweepDone := make(chan struct{})
+		go func() {
+			defer close(resweepDone)
+			app.resweepThreadProject(threadID)
+		}()
+
+		select {
+		case <-closeEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("resweepThreadProject did not enter provider Close()")
+		}
+
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err != nil {
+				close(releaseClose)
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			close(releaseClose)
+			t.Fatal("Shutdown blocked behind deferred worktree resweep hung in provider Close()")
+		}
+
+		if _, err := app.store.GetThread(threadID); err == nil {
+			close(releaseClose)
+			t.Fatal("expected SQLite store to be closed after Shutdown")
+		}
+		close(releaseClose)
+		select {
+		case <-resweepDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("resweepThreadProject did not finish after provider Close() returned")
+		}
+		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+			t.Fatalf("post-close resweep touched closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("resumed_codex_reconcile_post_probe_does_not_touch_closed_sqlite", func(t *testing.T) {
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		const threadID = "thread-codex-reconcile-shutdown"
+		now := time.Now().UnixMilli()
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Codex reconcile shutdown",
+			Provider:      string(provider.Codex),
+			WorkspacePath: t.TempDir(),
+			Model:         "gpt-5.4",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		_ = seedRunningBackgroundTool(t, app.store, threadID, "tool-bg-codex-shutdown")
+
+		probeEntered := make(chan struct{})
+		releaseProbe := make(chan struct{})
+		putCodexSession(app, threadID, "tok-codex-rec", func(_ context.Context) (codex.ProbeResult, error) {
+			// Intentionally ignore ctx cancellation to reproduce a successful
+			// thread/read response arriving right after Shutdown closes SQLite.
+			close(probeEntered)
+			<-releaseProbe
+			return codex.ProbeResult{Status: codex.ThreadStatusSystemError}, nil
+		}, nil)
+		started := registeredSession(t, app, threadID)
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		reconcileDone := make(chan struct{})
+		go func() {
+			defer close(reconcileDone)
+			app.reconcileCodexAfterStart(threadID, started)
+		}()
+
+		select {
+		case <-probeEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("reconcileCodexAfterStart did not enter Probe()")
+		}
+
+		if err := app.Shutdown(context.Background()); err != nil {
+			close(releaseProbe)
+			t.Fatalf("Shutdown error: %v", err)
+		}
+		if _, err := app.store.GetThread(threadID); err == nil {
+			close(releaseProbe)
+			t.Fatal("expected SQLite store to be closed after Shutdown")
+		}
+
+		close(releaseProbe)
+		select {
+		case <-reconcileDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("reconcileCodexAfterStart did not exit after Probe() returned")
+		}
+		if !app.flushDispatch.activeStoreWG.Idle() {
+			t.Fatal("activeStoreWG remained non-idle after Shutdown")
+		}
+		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+			t.Fatalf("late Codex reconcile queried closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("worktree_watcher_callback_hung_in_provider_close_does_not_hang_shutdown", func(t *testing.T) {
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 40 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.startWorktreeWatch()
+
+		repo := initMainGitRepo(t)
+		wtPath := filepath.Join(t.TempDir(), "watched-removed-wt")
+		testutil.RunGit(t, repo, "worktree", "add", "-b", "wt-watched-gone", wtPath)
+		if err := os.RemoveAll(wtPath); err != nil {
+			t.Fatalf("remove wtPath: %v", err)
+		}
+
+		const projID = "proj-watch-close-hang"
+		const threadID = "thread-watch-close-hang"
+		now := time.Now().UnixMilli()
+		if _, err := app.store.CreateProject(store.Project{
+			ID:        projID,
+			Name:      "Watch Close Hang",
+			Path:      repo,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateProject: %v", err)
+		}
+		if err := app.store.CreateThread(store.Thread{
+			ID:            threadID,
+			ProjectID:     projID,
+			Title:         "Watched removed worktree",
+			Provider:      string(provider.Claude),
+			WorkspacePath: wtPath,
+			WorktreePath:  wtPath,
+			Branch:        "wt-watched-gone",
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+
+		closeEntered := make(chan struct{})
+		releaseClose := make(chan struct{})
+		app.sessionManager().put(threadID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-watch-close",
+			Session: &shutdownStubProviderSession{
+				closeFn: func() error {
+					close(closeEntered)
+					<-releaseClose
+					return nil
+				},
+			},
+		})
+
+		var logBuf bytes.Buffer
+		prevLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(prevLogOut) })
+
+		// Trigger the real worktreewatch.Manager callback via SetProjects.
+		app.worktreeWatch.SetProjects([]string{repo})
+		select {
+		case <-closeEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("real worktree watcher callback did not enter provider Close()")
+		}
+
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err == nil || !strings.Contains(err.Error(), "worktree watcher did not finish closing") {
+				close(releaseClose)
+				t.Fatalf("Shutdown err = %v, want worktree watcher timeout error", err)
+			}
+		case <-time.After(3 * time.Second):
+			close(releaseClose)
+			t.Fatal("Shutdown hung waiting for real worktree watcher callback in provider Close()")
+		}
+
+		if _, err := app.store.GetThread(threadID); err == nil {
+			close(releaseClose)
+			t.Fatal("expected SQLite store to be closed after Shutdown")
+		}
+		close(releaseClose)
+		// Wait for the manager's dispatch goroutine to finish cleanly.
+		app.worktreeWatch.Close()
+		if logged := logBuf.String(); strings.Contains(logged, "database is closed") {
+			t.Fatalf("post-close worktree watcher callback touched closed SQLite: %s", logged)
+		}
+	})
+
+	t.Run("hung_provider_close_during_shutdown_flushes_committed_queue_restore_obligations", func(t *testing.T) {
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 40 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, dbPath := newTestAppWithStorePath(t)
+		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		const threadID = "thread-restore-oblig-shutdown"
+		now := time.Now().UnixMilli()
+		thread := store.Thread{
+			ID:            threadID,
+			ProjectID:     defaultTestProjectID,
+			Title:         "Restore obligations shutdown",
+			Provider:      string(provider.Claude),
+			WorkspacePath: t.TempDir(),
+			Model:         "sonnet",
+			Mode:          threadmode.ModeChat,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		if err := app.store.CreateThread(thread); err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		app.startSessionFn = func(string) error { return nil }
+		holdFlushQueue(app)
+
+		wake := holdAgentWake(t, app, thread, store.AgentWakeLoop, "deploy")
+		// Attach onDurable to the person's message: writeFlushDraft invokes
+		// settlement.Settle("") immediately AFTER restoreQueuedDraft commits
+		// (retiring the old queue rows) and BEFORE requeueRequest runs.
+		// Spawning a contending LockMutations(threadID) holder there proves no
+		// lock-release gap exists between committed restore and requeue.
+		mutLocked := make(chan struct{})
+		var unlockMutOnce sync.Once
+		var releaseMutFn func()
+		if _, err := app.registerQueueItem(threadID, "my own words", SendMessageOptions{
+			SendID: "person-send",
+		}, injectedQueueOptions{
+			onDurable: func(string) {
+				go func() {
+					unlock := app.threadApplication().LockMutations(threadID)
+					releaseMutFn = unlock
+					close(mutLocked)
+				}()
+				// Wait until the contender has actually registered on
+				// LockMutations(threadID) (refs >= 2) while this goroutine
+				// still holds the lock, proving no release gap exists between
+				// committed restore and requeue.
+				deadline := time.Now().Add(5 * time.Second)
+				for app.threadApplication().MutationLockRefs(threadID) < 2 {
+					if time.Now().After(deadline) {
+						t.Errorf("contender did not register waiter on LockMutations(%q)", threadID)
+						return
+					}
+					time.Sleep(2 * time.Millisecond)
+				}
+			},
+		}); err != nil {
+			t.Fatalf("registerQueueItem person: %v", err)
+		}
+		defer func() {
+			select {
+			case <-mutLocked:
+				unlockMutOnce.Do(releaseMutFn)
+			default:
+			}
+		}()
+
+		reqToken := uuid.NewString()
+		if _, _, err := app.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+			Token:              reqToken,
+			OwnerDeviceID:      "device-desk",
+			SourceComputerID:   "c-desk",
+			SourceComputerName: "desk",
+			SourceThreadID:     "t-lead",
+			SourceThreadTitle:  "Lead",
+			Kind:               store.ThreadRequestSend,
+			TargetThreadID:     threadID,
+		}); err != nil {
+			t.Fatalf("AcceptThreadRequestReceipt: %v", err)
+		}
+		reqMsg, err := usermessage.Request(
+			store.ThreadRequestSend,
+			usermessage.Sender{ComputerID: "c-desk", ComputerName: "desk", ThreadID: "t-lead", Title: "Lead"},
+			threadtools.Footer{Title: "Lead", ThreadID: "t-lead", Computer: "desk", Token: reqToken},
+			"Fix the nil check.",
+		)
+		if err != nil {
+			t.Fatalf("usermessage.Request: %v", err)
+		}
+		if err := app.threadTools().requeueRequest(reqToken, threadID, reqMsg); err != nil {
+			t.Fatalf("requeueRequest: %v", err)
+		}
+
+		closeEntered := make(chan struct{})
+		releaseClose := make(chan struct{})
+		sess := session{
+			Provider: string(provider.Claude),
+			Token:    "tok-oblig",
+			Session: &shutdownStubProviderSession{
+				closeFn: func() error {
+					close(closeEntered)
+					<-releaseClose
+					return nil
+				},
+			},
+		}
+		app.sessionManager().put(threadID, sess)
+
+		teardownDone := make(chan error, 1)
+		go func() {
+			unlock := app.threadLocks().Lock(threadID)
+			defer unlock()
+			taken, _ := app.sessionManager().take(threadID)
+			teardownDone <- app.teardownAndCloseSessionRestoringQueueCtx(app.lifeCtx(), threadID, taken)
+		}()
+
+		select {
+		case <-closeEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("teardown did not enter provider Close()")
+		}
+		select {
+		case <-mutLocked:
+		case <-time.After(3 * time.Second):
+			t.Fatal("contending goroutine did not acquire LockMutations after teardown entered provider Close()")
+		}
+
+		// Shutdown runs and closes SQLite while BOTH provider Close() and
+		// LockMutations(threadID) stay blocked.
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err != nil {
+				close(releaseClose)
+				t.Fatalf("Shutdown error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			unlockMutOnce.Do(releaseMutFn)
+			close(releaseClose)
+			t.Fatal("Shutdown hung while target thread mutation lock and provider Close() were held")
+		}
+
+		// Reopen the SQLite file while provider Close() is STILL blocked to prove
+		// committed restore obligations were durably written before Shutdown closed SQLite.
+		reopened, err := store.New(dbPath)
+		if err != nil {
+			close(releaseClose)
+			t.Fatalf("reopen store: %v", err)
+		}
+		defer func() { _ = reopened.Close() }()
+
+		savedWake, found, err := reopened.GetAgentWake(wake.ID)
+		if err != nil || !found {
+			close(releaseClose)
+			t.Fatalf("GetAgentWake after Shutdown: found=%v err=%v", found, err)
+		}
+		if savedWake.Undelivered != agentWakeOutcomeSessionEnded {
+			close(releaseClose)
+			t.Fatalf("wake Undelivered = %q, want %q", savedWake.Undelivered, agentWakeOutcomeSessionEnded)
+		}
+		draft, _, err := reopened.GetThreadDraft(threadID)
+		if err != nil {
+			close(releaseClose)
+			t.Fatalf("GetThreadDraft: %v", err)
+		}
+		if draft.Content != "my own words" {
+			close(releaseClose)
+			t.Fatalf("composer draft = %q, want %q", draft.Content, "my own words")
+		}
+		rows, err := reopened.ListFlushQueueItems(threadID)
+		if err != nil {
+			close(releaseClose)
+			t.Fatalf("ListFlushQueueItems: %v", err)
+		}
+		if len(rows) != 1 || rows[0].SendID != threadRequestSendID(reqToken) {
+			close(releaseClose)
+			t.Fatalf("flush queue after Shutdown = %+v, want only requeued request %q", rows, threadRequestSendID(reqToken))
+		}
+		receipt, found, err := reopened.GetThreadRequestReceipt(reqToken)
+		if err != nil || !found {
+			close(releaseClose)
+			t.Fatalf("GetThreadRequestReceipt: found=%v err=%v", found, err)
+		}
+		if receipt.State != store.ThreadReceiptAccepted {
+			close(releaseClose)
+			t.Fatalf("receipt State = %q, want %q", receipt.State, store.ThreadReceiptAccepted)
+		}
+
+		close(releaseClose)
+		<-teardownDone
+	})
+
+	t.Run("shutdown_settles_retargeted_unread_request_when_successor_mutation_lock_held", func(t *testing.T) {
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 80 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, dbPath := newTestAppWithStorePath(t)
+		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		app.startSessionFn = func(string) error { return nil }
+		holdFlushQueue(app)
+
+		home := filepath.Join(t.TempDir(), "ops-home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		oldID := "thread-handoff-old"
+		nextID := "thread-handoff-next"
+		now := time.Now().UnixMilli()
+		for i, id := range []string{oldID, nextID} {
+			if err := app.store.CreateThread(store.Thread{
+				ID:            id,
+				Title:         "Ops",
+				Provider:      string(provider.Claude),
+				RuntimeMode:   string(provider.RuntimeApprovalRequired),
+				WorkspacePath: home,
+				CreatedAt:     now + int64(i),
+				UpdatedAt:     now + int64(i),
+			}); err != nil {
+				t.Fatalf("CreateThread(%s): %v", id, err)
+			}
+		}
+		if err := app.store.CreateStandingAgent(store.StandingAgent{
+			ID:        "agent-ops-shutdown",
+			ThreadID:  oldID,
+			Home:      home,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateStandingAgent: %v", err)
+		}
+
+		reqToken := uuid.NewString()
+		if _, _, err := app.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+			Token:              reqToken,
+			OwnerDeviceID:      "device-desk",
+			SourceComputerID:   "c-desk",
+			SourceComputerName: "desk",
+			SourceThreadID:     "t-lead",
+			SourceThreadTitle:  "Lead",
+			Kind:               store.ThreadRequestSend,
+			TargetThreadID:     oldID,
+		}); err != nil {
+			t.Fatalf("AcceptThreadRequestReceipt: %v", err)
+		}
+		reqMsg, err := usermessage.Request(
+			store.ThreadRequestSend,
+			usermessage.Sender{ComputerID: "c-desk", ComputerName: "desk", ThreadID: "t-lead", Title: "Lead"},
+			threadtools.Footer{Title: "Lead", ThreadID: "t-lead", Computer: "desk", Token: reqToken},
+			"Investigate alert.",
+		)
+		if err != nil {
+			t.Fatalf("usermessage.Request: %v", err)
+		}
+		if err := app.threadTools().requeueRequest(reqToken, oldID, reqMsg); err != nil {
+			t.Fatalf("requeueRequest: %v", err)
+		}
+		// Mark the receipt running with no bound turn (the exact pre-delivery
+		// state where teardown returns it to accepted and retargets it on handoff).
+		if _, err := app.store.MarkThreadReceiptDispatched(reqToken, ""); err != nil {
+			t.Fatalf("MarkThreadReceiptDispatched: %v", err)
+		}
+		if _, err := app.store.HandOffAssistant(oldID, nextID, now+10); err != nil {
+			t.Fatalf("HandOffAssistant: %v", err)
+		}
+
+		// Hold the successor's mutation lock across teardown and Shutdown.
+		unlockNext := app.threadApplication().LockMutations(nextID)
+		var unlockNextOnce sync.Once
+		defer func() { unlockNextOnce.Do(unlockNext) }()
+
+		sess := session{
+			Provider: string(provider.Claude),
+			Token:    "tok-handoff-old",
+			Session:  &shutdownStubProviderSession{},
+		}
+		app.sessionManager().put(oldID, sess)
+
+		teardownDone := make(chan error, 1)
+		go func() {
+			unlock := app.threadLocks().Lock(oldID)
+			defer unlock()
+			taken, _ := app.sessionManager().take(oldID)
+			teardownDone <- app.teardownAndCloseSessionRestoringQueueCtx(app.lifeCtx(), oldID, taken)
+		}()
+
+		// Wait deterministically until teardown has returned the receipt to
+		// accepted, retargeted it to nextID, and registered on nextID's
+		// mutation lock (refs >= 2).
+		deadline := time.Now().Add(5 * time.Second)
+		for app.threadApplication().MutationLockRefs(nextID) < 2 {
+			if time.Now().After(deadline) {
+				t.Fatal("teardown did not retarget and queue on successor mutation lock")
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err != nil {
+				t.Fatalf("Shutdown returned unexpected error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Shutdown hung while successor mutation lock was held")
+		}
+
+		unlockNextOnce.Do(unlockNext)
+		select {
+		case <-teardownDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("teardown did not finish after Shutdown")
+		}
+
+		reopened, err := store.New(dbPath)
+		if err != nil {
+			t.Fatalf("reopen store: %v", err)
+		}
+		defer func() { _ = reopened.Close() }()
+
+		receipt, found, err := reopened.GetThreadRequestReceipt(reqToken)
+		if err != nil || !found {
+			t.Fatalf("GetThreadRequestReceipt: found=%v err=%v", found, err)
+		}
+		if receipt.TargetThreadID != nextID {
+			t.Fatalf("receipt.TargetThreadID = %q, want %q", receipt.TargetThreadID, nextID)
+		}
+		if receipt.State != store.ThreadReceiptInterrupted {
+			t.Fatalf("receipt.State = %q, want %q (must not strand accepted receipt without queued message)", receipt.State, store.ThreadReceiptInterrupted)
+		}
+		if receipt.Cause != threadtools.CauseSessionEndedUnread {
+			t.Fatalf("receipt.Cause = %q, want %q", receipt.Cause, threadtools.CauseSessionEndedUnread)
+		}
+		rows, err := reopened.ListFlushQueueItems(nextID)
+		if err != nil {
+			t.Fatalf("ListFlushQueueItems(%s): %v", nextID, err)
+		}
+		if len(rows) != 0 {
+			t.Fatalf("successor flush queue = %+v, want empty", rows)
+		}
+	})
+
+	t.Run("restore_teardown_handoff_flushes_retargeted_request_to_idle_successor", func(t *testing.T) {
+		app, _ := newTestAppWithStorePath(t)
+		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+		t.Cleanup(app.appCancel)
+		app.startSessionFn = func(string) error { return nil }
+
+		dispatched := make(chan []triage.QueuedFlushItem, 4)
+		app.triage.SetFlushDispatcher(func(threadID string, batch []triage.QueuedFlushItem) {
+			if threadID == "thread-handoff-idle-next" {
+				dispatched <- batch
+			}
+		})
+
+		home := filepath.Join(t.TempDir(), "ops-idle-home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		oldID := "thread-handoff-idle-old"
+		nextID := "thread-handoff-idle-next"
+		now := time.Now().UnixMilli()
+		for i, id := range []string{oldID, nextID} {
+			if err := app.store.CreateThread(store.Thread{
+				ID:            id,
+				Title:         "Ops",
+				Provider:      string(provider.Claude),
+				RuntimeMode:   string(provider.RuntimeApprovalRequired),
+				WorkspacePath: home,
+				CreatedAt:     now + int64(i),
+				UpdatedAt:     now + int64(i),
+			}); err != nil {
+				t.Fatalf("CreateThread(%s): %v", id, err)
+			}
+		}
+		if err := app.store.CreateStandingAgent(store.StandingAgent{
+			ID:        "agent-ops-idle-flush",
+			ThreadID:  oldID,
+			Home:      home,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateStandingAgent: %v", err)
+		}
+
+		reqToken := uuid.NewString()
+		if _, _, err := app.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
+			Token:              reqToken,
+			OwnerDeviceID:      "device-desk",
+			SourceComputerID:   "c-desk",
+			SourceComputerName: "desk",
+			SourceThreadID:     "t-lead",
+			SourceThreadTitle:  "Lead",
+			Kind:               store.ThreadRequestSend,
+			TargetThreadID:     oldID,
+		}); err != nil {
+			t.Fatalf("AcceptThreadRequestReceipt: %v", err)
+		}
+		reqMsg, err := usermessage.Request(
+			store.ThreadRequestSend,
+			usermessage.Sender{ComputerID: "c-desk", ComputerName: "desk", ThreadID: "t-lead", Title: "Lead"},
+			threadtools.Footer{Title: "Lead", ThreadID: "t-lead", Computer: "desk", Token: reqToken},
+			"Run idle check.",
+		)
+		if err != nil {
+			t.Fatalf("usermessage.Request: %v", err)
+		}
+		if err := app.threadTools().requeueRequest(reqToken, oldID, reqMsg); err != nil {
+			t.Fatalf("requeueRequest: %v", err)
+		}
+		if _, err := app.store.MarkThreadReceiptDispatched(reqToken, ""); err != nil {
+			t.Fatalf("MarkThreadReceiptDispatched: %v", err)
+		}
+		if _, err := app.store.HandOffAssistant(oldID, nextID, now+10); err != nil {
+			t.Fatalf("HandOffAssistant: %v", err)
+		}
+
+		// Put a live, idle session on nextID and leave its mutation lock free.
+		app.sessionManager().put(nextID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-handoff-idle-next",
+			Session:  &shutdownStubProviderSession{},
+		})
+		app.sessionManager().put(oldID, session{
+			Provider: string(provider.Claude),
+			Token:    "tok-handoff-idle-old",
+			Session:  &shutdownStubProviderSession{},
+		})
+
+		unlock := app.threadLocks().Lock(oldID)
+		taken, _ := app.sessionManager().take(oldID)
+		err = app.teardownAndCloseSessionRestoringQueueCtx(app.lifeCtx(), oldID, taken)
+		unlock()
+		if err != nil {
+			t.Fatalf("teardownAndCloseSessionRestoringQueueCtx: %v", err)
+		}
+
+		select {
+		case batch := <-dispatched:
+			if len(batch) != 1 || !strings.Contains(batch[0].Message, "Run idle check.") || !strings.Contains(batch[0].Message, reqToken) {
+				t.Fatalf("dispatched batch on idle successor = %+v, want requeued request %q", batch, reqToken)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("retargeted request stayed parked on live idle successor without flushing")
+		}
+	})
+
+	t.Run("armWorktreeWatch_blocked_first_snapshot_does_not_hang_shutdown", func(t *testing.T) {
+		prevTimeout := sessionShutdownTimeout
+		sessionShutdownTimeout = 40 * time.Millisecond
+		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
+
+		app, _ := newFullyWiredTestApp(t)
+		app.appCtx, app.appCancel = context.WithCancel(context.Background())
+
+		repo := initMainGitRepo(t)
+		now := time.Now().UnixMilli()
+		if _, err := app.store.CreateProject(store.Project{
+			ID:        "proj-arm-watch-hang",
+			Name:      "Arm Watch Hang",
+			Path:      repo,
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateProject: %v", err)
+		}
+
+		extraEntered := make(chan struct{})
+		releaseExtra := make(chan struct{})
+		var enterOnce sync.Once
+		app.worktreeWatch = worktreewatch.NewManager(worktreewatch.Config{
+			OnChange: app.reconcileProjectWorktrees,
+			ExtraDir: func(string) string {
+				enterOnce.Do(func() { close(extraEntered) })
+				<-releaseExtra
+				return ""
+			},
+		})
+		app.firstReads.expire()
+		app.armWorktreeWatch()
+
+		select {
+		case <-extraEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("armWorktreeWatch did not enter ExtraDir during initial SetProjects")
+		}
+
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- app.Shutdown(context.Background())
+		}()
+		select {
+		case err := <-shutdownDone:
+			if err == nil || !strings.Contains(err.Error(), "worktree watcher did not finish closing") {
+				close(releaseExtra)
+				t.Fatalf("Shutdown err = %v, want worktree watcher close timeout", err)
+			}
+		case <-time.After(3 * time.Second):
+			close(releaseExtra)
+			t.Fatal("Shutdown hung in unattendedLoops.Close() while armWorktreeWatch initial snapshot was blocked")
+		}
+
+		close(releaseExtra)
+		app.worktreeWatch.Close()
+	})
 }

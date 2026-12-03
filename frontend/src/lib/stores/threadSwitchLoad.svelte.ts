@@ -1333,8 +1333,9 @@ export function createThreadSwitchLoad(
     );
 
     const liveStatePromise = (async () => {
+      let liveState: Awaited<typeof liveStateFetch> | null = null;
       try {
-        const liveState = await liveStateFetch;
+        liveState = await liveStateFetch;
         await loadItemsPromise;
         liveState.apply(() => refreshScheduler.request({ immediate: true }));
         if (gen === options.getSwitchGeneration() && liveState.error && !failedHistoryLoad
@@ -1342,6 +1343,7 @@ export function createThreadSwitchLoad(
           options.setPaneError(`Could not synchronize live conversation state: ${errString(liveState.error)}`, 'general', liveState.error);
         }
       } finally {
+        liveState?.dispose();
         // apply() consumes the token on every path it runs (its own
         // finally), so by the time we get here the token is consumed.
         // Flag it so the outer switchThread finally doesn't
@@ -1647,8 +1649,9 @@ export function createThreadSwitchLoad(
       currentThread.id,
     );
     let liveStateApplied = false;
+    let liveStatePromise: ReturnType<ThreadLiveStateHydration['startLiveStateFetch']> | null = null;
     try {
-      const liveStatePromise = options.liveStateHydration.startLiveStateFetch(
+      liveStatePromise = options.liveStateHydration.startLiveStateFetch(
         currentThread.id,
         gen,
         liveStateHydrationToken,
@@ -1777,6 +1780,7 @@ export function createThreadSwitchLoad(
           currentThread.id,
           liveStateHydrationToken,
         );
+        void liveStatePromise?.then((res) => res.dispose(), () => {});
       }
     }
   }

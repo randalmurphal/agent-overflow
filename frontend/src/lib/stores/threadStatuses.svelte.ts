@@ -317,6 +317,8 @@ export function getEffectiveThreadStatus(
   });
 }
 
+let nextLiveStateHydrationToken = 0;
+
 /**
  * Mark that the frontend has asked the backend for this thread's live
  * state and is waiting on the authoritative answer. During this gap the
@@ -329,7 +331,9 @@ export function getEffectiveThreadStatus(
  */
 export function beginThreadLiveStateHydration(threadId: string): number {
   if (!threadId) return 0;
-  const token = (liveStateHydrationTokenByThread.get(threadId) ?? 0) + 1;
+  // Globally monotonic so a deleted/finished older visit can never collide
+  // with a later hydration token for the same thread.
+  const token = ++nextLiveStateHydrationToken;
   liveStateHydrationTokenByThread.set(threadId, token);
   liveStateHydratingThreads.set(threadId, true);
   return token;

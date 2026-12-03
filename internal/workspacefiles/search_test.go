@@ -470,3 +470,61 @@ func TestInvalidateOnlyDropsMatchingRootInFlight(t *testing.T) {
 		t.Fatal("unrelated in-flight build for rootB was dropped by Invalidate(rootA)")
 	}
 }
+
+func TestSearcherCloseStopsExpiryTimersAndClearsIndices(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "alpha.go"), []byte("package alpha\n"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	var scheduled []*time.Timer
+	var callbacks []func()
+	s := NewSearcher(Config{TTL: time.Hour})
+	s.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+		callbacks = append(callbacks, fn)
+		tm := time.AfterFunc(d, fn)
+		scheduled = append(scheduled, tm)
+		return tm
+	}
+
+	files, _, err := s.Search(root, "alpha", 10)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("Search = (%v, %v), want 1 match", files, err)
+	}
+	if len(scheduled) != 1 {
+		t.Fatalf("scheduled timers = %d, want 1", len(scheduled))
+	}
+
+	// Simulate a replacement build (index #2) while old callback #1 starts
+	// racing with Timer.Stop(). Even if index #2 is already TTL-old, old
+	// callback #1 must NOT clear index #2 or drop timer #2.
+	s.Invalidate(root)
+	if _, _, err := s.Search(root, "alpha", 10); err != nil {
+		t.Fatalf("second Search: %v", err)
+	}
+	if len(scheduled) != 2 {
+		t.Fatalf("scheduled timers after rebuild = %d, want 2", len(scheduled))
+	}
+	s.mu.Lock()
+	s.indices[root].scannedAt = time.Now().Add(-2 * time.Hour)
+	s.mu.Unlock()
+	callbacks[0]()
+	s.mu.Lock()
+	stillHasIndex := s.indices[root] != nil
+	s.mu.Unlock()
+	if !stillHasIndex {
+		t.Fatal("stale callback clobbered replacement index")
+	}
+
+	// Close must actually stop timer #2 (Stop() returns false when already
+	// stopped; if Close omitted Stop(), Stop() would return true here).
+	s.Close()
+	if scheduled[1].Stop() {
+		t.Fatal("timer #2 was still armed after Close()")
+	}
+	s.mu.Lock()
+	afterIndices := len(s.indices)
+	s.mu.Unlock()
+	if afterIndices != 0 {
+		t.Fatalf("after Close: indices=%d, want 0", afterIndices)
+	}
+}

@@ -23,21 +23,38 @@ type Bridge interface {
 // A lost bridge closes the relay before its next bounded retry. A build
 // without remote access never binds and never polls.
 func Run(ctx context.Context, bridge Bridge) {
+	runWithInterval(ctx, bridge, 3*time.Second)
+}
+
+func runWithInterval(ctx context.Context, bridge Bridge, interval time.Duration) {
+	runWithDeps(ctx, bridge, interval, LANAddresses)
+}
+
+func runWithDeps(ctx context.Context, bridge Bridge, interval time.Duration, lanAddresses func() ([]string, error)) {
 	if !buildvariant.RemoteAccess {
 		return
 	}
-	host := hostNetwork{}
+	host := hostNetwork{lanAddresses: lanAddresses}
 	defer host.close()
-	ticker := time.NewTicker(3 * time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var reported bool
+	var lastReported State
 	for {
 		config, err := bridge.GetNativeNetworkConfig(ctx)
 		if err != nil {
 			host.close()
+			reported = false
 		} else {
 			state := host.reconcile(ctx, config)
-			if err := bridge.ReportNativeNetworkState(ctx, state); err != nil {
-				host.close()
+			if !reported || !statesEqual(state, lastReported) {
+				if err := bridge.ReportNativeNetworkState(ctx, state); err != nil {
+					host.close()
+					reported = false
+				} else {
+					reported = true
+					lastReported = cloneState(state)
+				}
 			}
 		}
 		select {
@@ -48,12 +65,27 @@ func Run(ctx context.Context, bridge Bridge) {
 	}
 }
 
+func statesEqual(a, b State) bool {
+	return a.Generation == b.Generation &&
+		a.ScanID == b.ScanID &&
+		a.Error == b.Error &&
+		slices.Equal(a.Addresses, b.Addresses) &&
+		slices.Equal(a.Nearby, b.Nearby)
+}
+
+func cloneState(s State) State {
+	s.Addresses = slices.Clone(s.Addresses)
+	s.Nearby = slices.Clone(s.Nearby)
+	return s
+}
+
 type hostNetwork struct {
-	relay      *Relay
-	advertiser *nearby.Server
-	config     Config
-	interfaces []string
-	state      State
+	lanAddresses func() ([]string, error)
+	relay        *Relay
+	advertiser   *nearby.Server
+	config       Config
+	interfaces   []string
+	state        State
 }
 
 func (h *hostNetwork) close() {
@@ -70,10 +102,18 @@ func (h *hostNetwork) close() {
 	h.state = State{}
 }
 func (h *hostNetwork) reconcile(ctx context.Context, config Config) State {
-	interfaces, err := LANAddresses()
-	if err != nil {
-		h.close()
-		return State{Error: err.Error(), ScanID: config.ScanID, Generation: config.Generation}
+	var interfaces []string
+	var err error
+	if config.Enabled {
+		readAddrs := h.lanAddresses
+		if readAddrs == nil {
+			readAddrs = LANAddresses
+		}
+		interfaces, err = readAddrs()
+		if err != nil {
+			h.close()
+			return State{Error: err.Error(), ScanID: config.ScanID, Generation: config.Generation}
+		}
 	}
 	changed := config.Generation != h.config.Generation || config.Enabled != h.config.Enabled || config.Target != h.config.Target || !slices.Equal(interfaces, h.interfaces)
 	if changed {

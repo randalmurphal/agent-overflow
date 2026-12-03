@@ -44,4 +44,16 @@ describe('boundary detector fast rejection', () => {
     expect(closed.inFencedCode).toBe(false);
     expect(fenceBody.inFencedCode).toBe(true);
   });
+
+  it('detects backtick and tilde fence closing lines', async () => {
+    const { detectFenceEnd } = await import('./detector');
+    const samples = ['````', '   `````   \t', '    ````', '```', '```` extra', '   ~~~   ', '\u00a0````\u2003'];
+    for (const [fenceChar, fenceLength] of [['`', 4], ['~', 3]] as const) {
+      const ctx = { ...createInitialContext(), inFencedCode: true, fenceChar, fenceLength };
+      const reference = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLength},}\\s*$`);
+      for (const line of samples) {
+        expect(detectFenceEnd(line, ctx)).toBe(reference.test(line));
+      }
+    }
+  });
 });

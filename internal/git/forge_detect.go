@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -18,6 +19,7 @@ import (
 const forgeDetectionTTL = 5 * time.Minute
 
 type forgeCacheEntry struct {
+	canonical string
 	origin    originIdentity
 	expiresAt time.Time
 }
@@ -63,8 +65,12 @@ const gitNoSuchRemoteExit = 2
 // Callers go through originRemote (repo_meta_cache.go), which fronts this
 // read with the per-repository TTL cache.
 func (c *Core) readOriginRemote(cwd string) originIdentity {
+	return c.readOriginRemoteContext(context.Background(), cwd)
+}
+
+func (c *Core) readOriginRemoteContext(ctx context.Context, cwd string) originIdentity {
 	// C locale: the non-repo branch below matches git's English message.
-	spec := commandSpec{binary: "git", cwd: cwd, extraEnv: localeCEnv, args: []string{"remote", "get-url", "origin"}}
+	spec := commandSpec{ctx: ctx, binary: "git", cwd: cwd, extraEnv: localeCEnv, args: []string{"remote", "get-url", "origin"}}
 	result, err := c.runSpec(spec)
 	switch {
 	case err != nil:
@@ -110,17 +116,47 @@ func (c *Core) DetectForge(cwd string) string {
 		return c.classifyOrigin(entry.origin)
 	}
 
-	return c.recordOrigin(cwd, c.originRemote(cwd), now)
+	canonical, epoch, endRead := c.beginForgeRead(cwd)
+	defer endRead()
+	return c.recordOriginIfEpoch(cwd, canonical, c.originRemote(cwd), now, epoch)
+}
+
+func (c *Core) beginForgeRead(cwd string) (string, uint64, func()) {
+	canonical := CanonicalPath(cwd)
+	c.forgeCacheMu.Lock()
+	epoch := c.forgeEpochs.begin(cwd, canonical)
+	c.forgeCacheMu.Unlock()
+	return canonical, epoch, func() {
+		c.forgeCacheMu.Lock()
+		c.forgeEpochs.end(cwd, canonical)
+		c.forgeCacheMu.Unlock()
+	}
 }
 
 // recordOrigin memoizes the observed origin identity for cwd and classifies it
-// against the current forgeHostCatalog snapshot. Called by both DetectForge
-// (on cache miss) and Status (each refresh) so the two paths share the same
-// origin TTL window. Sweeps expired sibling entries on write so the map's
-// footprint stays bounded by active workspaces.
+// against the current forgeHostCatalog snapshot. Called by tests and direct
+// warmups; Status and DetectForge use recordOriginIfEpoch so reads that started
+// before ForgetWorktree cannot repopulate an evicted path.
 func (c *Core) recordOrigin(cwd string, origin originIdentity, now time.Time) string {
+	canonical := CanonicalPath(cwd)
 	c.forgeCacheMu.Lock()
+	c.recordOriginLocked(cwd, canonical, origin, now)
+	c.forgeCacheMu.Unlock()
+	return c.classifyOrigin(origin)
+}
+
+func (c *Core) recordOriginIfEpoch(cwd, canonical string, origin originIdentity, now time.Time, epoch uint64) string {
+	c.forgeCacheMu.Lock()
+	if c.forgeEpochs.current(cwd, epoch) {
+		c.recordOriginLocked(cwd, canonical, origin, now)
+	}
+	c.forgeCacheMu.Unlock()
+	return c.classifyOrigin(origin)
+}
+
+func (c *Core) recordOriginLocked(cwd, canonical string, origin originIdentity, now time.Time) {
 	c.forgeCache[cwd] = forgeCacheEntry{
+		canonical: canonical,
 		origin:    origin,
 		expiresAt: now.Add(forgeDetectionTTL),
 	}
@@ -129,8 +165,6 @@ func (c *Core) recordOrigin(cwd string, origin originIdentity, now time.Time) st
 			delete(c.forgeCache, k)
 		}
 	}
-	c.forgeCacheMu.Unlock()
-	return c.classifyOrigin(origin)
 }
 
 // classifyOrigin classifies an origin identity against the current
@@ -169,6 +203,7 @@ func (c *Core) cachedOrigin(cwd string) originIdentity {
 // gh/glab logins immediately.
 func (c *Core) InvalidateForgeCache(cwd string) {
 	c.forgeCacheMu.Lock()
+	c.forgeEpochs.bump(cwd)
 	delete(c.forgeCache, cwd)
 	c.forgeCacheMu.Unlock()
 	c.invalidateRepoMeta(cwd)
@@ -179,6 +214,9 @@ func (c *Core) InvalidateForgeCache(cwd string) {
 // next custom-host lookup to re-stat CLI configs.
 func (c *Core) InvalidateAllForgeCache() {
 	c.forgeCacheMu.Lock()
+	for k := range c.forgeEpochs.inFlight {
+		c.forgeEpochs.bump(k)
+	}
 	clear(c.forgeCache)
 	c.forgeCacheMu.Unlock()
 	c.forgeHosts.forceRefresh()

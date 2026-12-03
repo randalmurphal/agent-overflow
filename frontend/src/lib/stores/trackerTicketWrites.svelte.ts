@@ -152,9 +152,10 @@ import { LossConsent, refusalSentence, sendWrite, TICKET_SUBJECT, type WriteOutc
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { TransferInterruptedError, TransferRefusedError, UploadNotSentError, uploadTrackerAttachmentBytes } from '../transport/attachmentTransfer';
 import type { BackendKey } from '../transport/backendKey';
-import { withBackendTarget } from '../transport/backends';
+import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 import { FORM_READ_AGE_MS } from '../pageTiming';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 
 /** The ticket a write is made to, as the screen holds it. */
 export interface TicketWriteContext {
@@ -180,8 +181,10 @@ export interface TicketWrite {
 
 // Each ticket's writes by target, one box per ticket, so a write wakes the
 // readers of its own ticket only (a Board card reads one box for every
-// target it draws). A box is made by the ticket's first write and kept,
-// empty once its writes settle, while the page lives.
+// target it draws). A box is created on the ticket's first write and kept
+// warm across repeat writes so re-editing the same ticket does not bump
+// `creationVersion` and wake every boxless board card; settled empty boxes
+// are pruned on idle trim and backend detach.
 const NO_WRITES: ReadonlyMap<string, TicketWrite> = new Map();
 const writes = createKeyedSignalRegistry<ReadonlyMap<string, TicketWrite>>(NO_WRITES);
 
@@ -912,6 +915,21 @@ export function readOnFormRefresh(of: () => { readonly backend: BackendKey; read
 onBackendStatusChange((backend, status) => {
   if (status.status !== 'connected') return;
   for (const key of heldReads.keys()) if (workspaceKeyBackend(key) === backend) heldReads.delete(key);
+});
+
+onBackendDetached(({ backendId }) => {
+  for (const key of heldReads.keys()) if (workspaceKeyBackend(key) === backendId) heldReads.delete(key);
+  for (const key of formRefreshes.keys()) if (workspaceKeyBackend(key) === backendId) formRefreshes.delete(key);
+  for (const key of Array.from(writes.keys())) {
+    if (workspaceKeyBackend(key) !== backendId) continue;
+    if (untrack(() => writes.get(key)).size === 0) writes.drop(key);
+  }
+});
+
+registerIdleCacheTrimmer(() => {
+  for (const key of Array.from(writes.keys())) {
+    if (untrack(() => writes.get(key)).size === 0) writes.drop(key);
+  }
 });
 
 function readKey(backend: BackendKey, ...parts: string[]): string {

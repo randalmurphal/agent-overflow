@@ -119,7 +119,7 @@ func (c *Core) trackedChurn(cwd string, status porcelainStatus, in *churnInputs)
 	// churn is zero, which is what the panel shows there.
 	if len(entries) == 0 || !status.hasCommit() {
 		next.warm = true
-		c.trackedChurnMemos.store(cwd, next, in.start)
+		c.trackedChurnMemos.storeIfEpoch(cwd, in.memoCanonical, next, in.start, in.memoEpoch)
 		return totals, nil
 	}
 	next.context, next.sources, next.warm = c.churnContext(cwd, in)
@@ -203,7 +203,7 @@ func (c *Core) trackedChurn(cwd string, status porcelainStatus, in *churnInputs)
 		}
 	}
 	if len(pathspecs) == 0 {
-		c.trackedChurnMemos.store(cwd, next, in.start)
+		c.trackedChurnMemos.storeIfEpoch(cwd, in.memoCanonical, next, in.start, in.memoEpoch)
 		return totals, nil
 	}
 
@@ -284,7 +284,7 @@ func (c *Core) trackedChurn(cwd string, status porcelainStatus, in *churnInputs)
 			}
 		}
 	}
-	c.trackedChurnMemos.store(cwd, next, in.start)
+	c.trackedChurnMemos.storeIfEpoch(cwd, in.memoCanonical, next, in.start, in.memoEpoch)
 	return totals, nil
 }
 

@@ -285,6 +285,13 @@ type App struct {
 	// the provider binary watcher, the domain certificate loop and the
 	// tailnet loop. Each ends with the app context.
 	unattendedLoops workGroup
+	// bgLoops joins long-lived App background goroutines (system stats sampler,
+	// dev-server preview scanner) so Shutdown joins them before closing gateways,
+	// provider sessions, or SQLite.
+	bgLoops workGroup
+	// configReconnectLoops joins deferred config-reconnect watchers before Step 4
+	// snapshots provider sessions (bounded by sessionShutdownTimeout).
+	configReconnectLoops workGroup
 	// permissionModeFollowWG joins the goroutines that move a thread onto
 	// the permission mode Claude moved to (followClaudePermissionMode). They
 	// start from the provider event worker while shutdown waits on them. It
@@ -427,17 +434,17 @@ type App struct {
 	// and theme use: a bare App{} in a test is usable, and a boot that
 	// never opens a review pane allocates nothing.
 	forgeAttachOnce  sync.Once
-	forgeAttachCache *forgeattach.Cache
+	forgeAttachCache atomic.Pointer[forgeattach.Cache]
 	// localImageService resolves markdown-referenced image files and holds
 	// them for the same byte route family (app_local_images.go). Lazy for
 	// the reason forgeAttachCache is.
 	localImageOnce    sync.Once
-	localImageService *localimage.Service
+	localImageService atomic.Pointer[localimage.Service]
 	// reviewDiffImageStore holds the image bytes of review diff files for
 	// the same byte route (app_review_diff_files.go). Lazy for the reason
 	// forgeAttachCache is.
 	reviewDiffImageOnce  sync.Once
-	reviewDiffImageStore *reviewimage.Store
+	reviewDiffImageStore atomic.Pointer[reviewimage.Store]
 	// reviewDiffFiles remembers what each git-backed review diff open
 	// pinned, for its file reads (app_review_diff_records.go).
 	reviewDiffFiles reviewDiffRecords
@@ -624,10 +631,10 @@ type App struct {
 	prUpdates appPRUpdateState
 	// prManage runs one PR's management writes one at a time
 	// (app_pr_manage.go).
-	prManage keyedLocks
+	prManage keyedlock.Registry
 	// startWork runs one ticket's Start work in one project at a time, so
 	// a second finds the thread the first made (app_ticket_threads.go).
-	startWork keyedLocks
+	startWork keyedlock.Registry
 	// mergedPRs removes a thread's worktree once its pull request merges
 	// (`app_worktree_merge_cleanup.go`).
 	mergedPRs mergedPRCleanupState

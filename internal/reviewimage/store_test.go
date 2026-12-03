@@ -500,3 +500,33 @@ func TestBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) {
 	}
 	t.Fatalf("rearmed background sweep did not reclaim B and C: held=%d", store.Held())
 }
+
+func TestStoreCloseRejectsInFlightAndLateLoadsWithNoSweepTimer(t *testing.T) {
+	t.Parallel()
+	store := New(1<<20, 30*time.Minute, time.Second)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := store.Load(context.Background(), "in-flight", 4096, func(buf []byte) (string, error) {
+			close(entered)
+			<-release
+			return "image/png", nil
+		})
+		errCh <- err
+	}()
+	<-entered
+	store.Close()
+	close(release)
+	if err := <-errCh; !errors.Is(err, ErrClosed) {
+		t.Fatalf("in-flight Load across Close = %v, want ErrClosed", err)
+	}
+	if _, err := store.Load(context.Background(), "after-close", 4096, fillWith(1)); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Load after Close = %v, want ErrClosed", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.used != 0 || store.sweepTimer != nil {
+		t.Fatalf("closed store retained state: used=%d timerNil=%v", store.used, store.sweepTimer == nil)
+	}
+}

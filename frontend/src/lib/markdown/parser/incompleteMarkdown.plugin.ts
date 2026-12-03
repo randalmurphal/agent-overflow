@@ -5,8 +5,8 @@
  * plugins over the streaming volatile tail: a `preprocess` pass may rewrite
  * the whole text and publish state, a per-line `handler` rewrites one line,
  * and a `postprocess` pass closes what is still open at the end. Plugin
- * FAMILIES live in the three sibling modules (`.context`, `.inline`,
- * `.structural`); nothing here parses anything itself.
+ * families live in the sibling modules (`.context`, `.structural`); nothing
+ * here parses anything itself.
  */
 export interface Plugin {
     name: string;
@@ -72,48 +72,4 @@ export const findEndOfCellOrLineContaining = (text: string, position: number): n
         endPos++;
     }
     return endPos;
-};
-export const isWithinMathBlock = (text: string, position: number): boolean => {
-    let inInlineMath = false;
-    let inBlockMath = false;
-    for (let i = 0; i < text.length && i < position; i++) {
-        if (text[i] === '\\' && text[i + 1] === '$') {
-            i++;
-            continue;
-        }
-        if (text[i] === '$') {
-            if (text[i + 1] === '$') {
-                inBlockMath = !inBlockMath;
-                i++;
-                inInlineMath = false;
-            }
-            else if (!inBlockMath) {
-                inInlineMath = !inInlineMath;
-            }
-        }
-    }
-    return inInlineMath || inBlockMath;
-};
-export const isWithinFootnoteRef = (text: string, position: number): boolean => {
-    let openBracketPos = -1;
-    let caretPos = -1;
-    for (let i = position; i >= 0; i--) {
-        if (text[i] === ']')
-            return false;
-        if (text[i] === '^' && caretPos === -1)
-            caretPos = i;
-        if (text[i] === '[') {
-            openBracketPos = i;
-            break;
-        }
-    }
-    if (openBracketPos !== -1 && caretPos === openBracketPos + 1 && position >= caretPos) {
-        for (let i = position + 1; i < text.length; i++) {
-            if (text[i] === ']')
-                return true;
-            if (text[i] === '[' || text[i] === '\n')
-                break;
-        }
-    }
-    return false;
 };

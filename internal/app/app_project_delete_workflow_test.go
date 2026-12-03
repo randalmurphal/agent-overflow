@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -14,6 +15,7 @@ import (
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/engine"
@@ -448,4 +450,201 @@ func findCleanupWorktree(
 	}
 	t.Fatalf("preview has no row for %q; rows = %+v", path, preview.Worktrees)
 	return ProjectCleanupWorktree{}
+}
+
+// When project A's former workflow checkout path now holds a separate
+// repository B (reported as retainedNotRegistered), DeleteProject(A) must not
+// pass B into ForgetProject or invalidate B's fetch epoch, sign-in state, or
+// caches.
+func TestDeleteProjectDoesNotInvalidateSeparateRepoAtRetainedNotRegisteredPath(t *testing.T) {
+	t.Parallel()
+	f := newProjectDeleteFixture(t, "retained-not-reg-b")
+	reusedPath := f.root.WorktreePath
+
+	// Detach A's old workflow checkout and create an unrelated separate repo B
+	// (with a failing auth origin remote) at the exact same path.
+	testutil.RunGit(t, f.project.Path, "worktree", "remove", "--force", reusedPath)
+	if err := os.MkdirAll(reusedPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, reusedPath, "init", "-b", "main")
+	testutil.RunGit(t, reusedPath, "config", "user.email", "t@t")
+	testutil.RunGit(t, reusedPath, "config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(reusedPath, "b.txt"), []byte("repo-b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, reusedPath, "add", "b.txt")
+	testutil.RunGit(t, reusedPath, "commit", "-m", "init B")
+	// Add a non-existent origin so unattended background fetch records a real
+	// failure on B's common dir, and warm B's CommonDir cache.
+	testutil.RunGit(t, reusedPath, "remote", "add", "origin", filepath.Join(t.TempDir(), "missing-origin.git"))
+	gc := f.app.gitCore()
+	commonB, err := gc.CommonDir(reusedPath)
+	if err != nil || commonB == "" {
+		t.Fatalf("CommonDir(B) = (%q, %v)", commonB, err)
+	}
+	_, _ = gc.FetchRemotesBackground(context.Background(), reusedPath)
+
+	// Run a real origin fetch against a separate valid origin to confirm B's
+	// fetch epoch and caches are NOT disturbed by DeleteProject(A).
+	originB := filepath.Join(t.TempDir(), "origin-b.git")
+	testutil.RunGit(t, filepath.Dir(originB), "init", "--bare", originB)
+	testutil.RunGit(t, reusedPath, "remote", "set-url", "origin", originB)
+	testutil.RunGit(t, reusedPath, "push", "origin", "HEAD")
+
+	if err := gc.FetchOrigin(context.Background(), reusedPath); err != nil {
+		t.Fatalf("FetchOrigin(B) before DeleteProject(A): %v", err)
+	}
+
+	result, err := f.app.DeleteProject(f.project.ID)
+	if err != nil {
+		t.Fatalf("DeleteProject(A): %v", err)
+	}
+	foundRetained := false
+	for _, r := range result.RetainedWorktrees {
+		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == retainedNotRegistered {
+			foundRetained = true
+		}
+	}
+	if !foundRetained {
+		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, retainedNotRegistered)
+	}
+
+	// B's fetch timestamp must remain fresh (so background fetch is throttled
+	// and does NOT re-fetch) and B's directory & CommonDir cache must survive.
+	fetchedAgain, bgErr := gc.FetchRemotesBackground(context.Background(), reusedPath)
+	if bgErr != nil || fetchedAgain {
+		t.Fatalf("DeleteProject(A) evicted B's fetch cache: fetchedAgain=%v err=%v", fetchedAgain, bgErr)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(reusedPath, "b.txt")); readErr != nil || string(data) != "repo-b\n" {
+		t.Fatalf("repo B files damaged: (%q, %v)", string(data), readErr)
+	}
+}
+
+// Even when project A's root checkout is already deleted (retainedRepositoryGone)
+// and A's former workflow checkout path now holds a linked checkout of an
+// unrelated bare repository B.git, DeleteProject(A) must not invalidate B.
+func TestDeleteProjectGoneRootDoesNotInvalidateBareRepoLinkedCheckoutAtFormerPath(t *testing.T) {
+	t.Parallel()
+	f := newProjectDeleteFixture(t, "retained-gone-bare-b")
+	reusedPath := f.root.WorktreePath
+
+	testutil.RunGit(t, f.project.Path, "worktree", "remove", "--force", reusedPath)
+	// Remove project A's root so DeleteProject sees retainedRepositoryGone.
+	if err := os.RemoveAll(f.project.Path); err != nil {
+		t.Fatal(err)
+	}
+	originB := filepath.Join(t.TempDir(), "origin-bare-b.git")
+	testutil.RunGit(t, filepath.Dir(originB), "init", "--bare", originB)
+	seedB := filepath.Join(t.TempDir(), "seed-b")
+	if err := os.MkdirAll(seedB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, seedB, "init", "-b", "main")
+	testutil.RunGit(t, seedB, "config", "user.email", "t@t")
+	testutil.RunGit(t, seedB, "config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(seedB, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, seedB, "add", "b.txt")
+	testutil.RunGit(t, seedB, "commit", "-m", "init B")
+	testutil.RunGit(t, seedB, "remote", "add", "origin", originB)
+	testutil.RunGit(t, seedB, "push", "origin", "HEAD")
+
+	bareB := filepath.Join(t.TempDir(), "B.git")
+	testutil.RunGit(t, filepath.Dir(bareB), "clone", "--bare", originB, bareB)
+	testutil.RunGit(t, bareB, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	testutil.RunGit(t, bareB, "worktree", "add", "-b", "linked-b", reusedPath, "main")
+
+	gc := f.app.gitCore()
+	if err := gc.FetchOrigin(context.Background(), reusedPath); err != nil {
+		t.Fatalf("FetchOrigin(B linked): %v", err)
+	}
+
+	result, err := f.app.DeleteProject(f.project.ID)
+	if err != nil {
+		t.Fatalf("DeleteProject(A): %v", err)
+	}
+	foundGone := false
+	for _, r := range result.RetainedWorktrees {
+		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == retainedRepositoryGone {
+			foundGone = true
+		}
+	}
+	if !foundGone {
+		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, retainedRepositoryGone)
+	}
+
+	fetchedAgain, bgErr := gc.FetchRemotesBackground(context.Background(), reusedPath)
+	if bgErr != nil || fetchedAgain {
+		t.Fatalf("DeleteProject(A gone root) evicted bare B.git fetch cache: fetchedAgain=%v err=%v", fetchedAgain, bgErr)
+	}
+}
+
+func TestDeleteProjectDoesNotEvictEnclosingRepoWhenNestedGitMissing(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	parentRepo := initMainGitRepo(t)
+	nestedDir := filepath.Join(parentRepo, "nested-proj")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	testutil.RunGit(t, nestedDir, "init")
+
+	now := time.Now().UnixMilli()
+	if _, err := app.store.CreateProject(store.Project{
+		ID:        "proj-parent",
+		Name:      "Parent",
+		Path:      parentRepo,
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateProject parent: %v", err)
+	}
+	if _, err := app.store.CreateProject(store.Project{
+		ID:        "proj-nested",
+		Name:      "Nested",
+		Path:      nestedDir,
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateProject nested: %v", err)
+	}
+
+	parentWT := filepath.Join(t.TempDir(), "parent-wt")
+	testutil.RunGit(t, parentRepo, "worktree", "add", "-b", "parent-wt-branch", parentWT)
+
+	gc := app.gitCore()
+	parentCommon, err := gc.CommonDir(parentRepo)
+	if err != nil {
+		t.Fatalf("CommonDir(parentRepo): %v", err)
+	}
+	wtCommon, err := gc.CommonDir(parentWT)
+	if err != nil {
+		t.Fatalf("CommonDir(parentWT): %v", err)
+	}
+	if parentCommon != wtCommon {
+		t.Fatalf("parentCommon=%q != wtCommon=%q", parentCommon, wtCommon)
+	}
+
+	if err := os.RemoveAll(filepath.Join(nestedDir, ".git")); err != nil {
+		t.Fatalf("remove nested .git: %v", err)
+	}
+
+	if _, err := app.DeleteProject("proj-nested"); err != nil {
+		t.Fatalf("DeleteProject(nested): %v", err)
+	}
+
+	if err := os.RemoveAll(parentWT); err != nil {
+		t.Fatalf("remove parentWT: %v", err)
+	}
+	if err := os.RemoveAll(parentRepo); err != nil {
+		t.Fatalf("remove parentRepo: %v", err)
+	}
+	gotWT, err := gc.CommonDir(parentWT)
+	if err != nil || gotWT != parentCommon {
+		t.Fatalf("enclosing repo worktree CommonDir cache was evicted by nested DeleteProject: got (%q, %v), want (%q, nil)", gotWT, err, parentCommon)
+	}
+	gotParent, err := gc.CommonDir(parentRepo)
+	if err != nil || gotParent != parentCommon {
+		t.Fatalf("enclosing repo CommonDir cache was evicted by nested DeleteProject: got (%q, %v), want (%q, nil)", gotParent, err, parentCommon)
+	}
 }

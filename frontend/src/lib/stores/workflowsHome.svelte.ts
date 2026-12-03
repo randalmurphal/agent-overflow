@@ -5,10 +5,11 @@
 // never persisted: it is '' whenever that find is closed or its pane gone.
 
 import { getProjectLabelText, getProjects } from './projects.svelte';
-import { getWorkflowCatalog, getWorkflowRuns } from './workflowRuns.svelte';
+import { getWorkflowCatalog, getWorkflowRuns, isWorkflowOverlayMounted } from './workflowRuns.svelte';
 import { workflowHomeGroups, workflowHomeRowCount, type WorkflowHomeGroup } from './workflowData';
 import { getWorkflowProjectFilter } from './workflowsOverlay.svelte';
 import { findNeedle } from '../utils/findMatch';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import { SvelteSet } from 'svelte/reactivity';
 
 class WorkflowsHomeList {
@@ -30,7 +31,14 @@ class WorkflowsHomeList {
   readonly rowCount = $derived(workflowHomeRowCount(this.groups));
 }
 
-const home = new WorkflowsHomeList();
+let home = $state.raw(new WorkflowsHomeList());
+
+// Release Svelte's cached `$derived` groups (including displayed workflow
+// definitions) when idle trim clears catalogs while the overlay is closed.
+registerIdleCacheTrimmer(() => {
+  if (isWorkflowOverlayMounted()) return;
+  home = new WorkflowsHomeList();
+});
 
 // The projects whose Recent history the reader expanded. Held here, not in
 // the group component, so a group the filter removes and restores keeps it.
@@ -47,7 +55,7 @@ export function toggleWorkflowRecent(projectId: string): void {
 
 export function resetWorkflowsHomeForTest(): void {
   recentOpen.clear();
-  home.query = '';
+  home = new WorkflowsHomeList();
 }
 
 /** Reactive: home's groups, filtered by the project filter and the query. */

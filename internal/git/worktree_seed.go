@@ -133,10 +133,13 @@ func (c *Core) CreateWorktreeFromFreshRef(
 // The 5 second bound ends this caller's wait, and the fetch only when no
 // other caller waits for it (fetch_flight.go).
 func (c *Core) fetchOriginForSeed(ctx context.Context, cwd string) (bool, error) {
-	key, err := c.CommonDir(cwd)
+	key, err := c.CommonDirContext(ctx, cwd)
 	if err != nil {
 		return false, err
 	}
+	fetchEpoch, endFetch := c.beginFetchWrite(key)
+	defer endFetch()
+
 	if c.fetchIsFresh(key) {
 		return true, nil
 	}
@@ -146,10 +149,13 @@ func (c *Core) fetchOriginForSeed(ctx context.Context, cwd string) (bool, error)
 
 	ctx, cancel := context.WithTimeout(ctx, worktreeSeedFetchTimeout)
 	defer cancel()
-	_, err = c.fetchFlight.do(ctx, key, func(ctx context.Context) (bool, error) {
+	admitted, _, err := c.runFetchFlight(ctx, key, fetchEpoch, func(ctx context.Context, workerEpoch uint64) (bool, error) {
 		// Re-check inside the flight: a caller that queued behind a
 		// just-finished fetch must not spawn a second one.
 		if c.fetchIsFresh(key) {
+			return false, nil
+		}
+		if !c.fetchEpochCurrent(key, workerEpoch) {
 			return false, nil
 		}
 		// A failure here starts no backoff and marks nothing: the cut
@@ -159,9 +165,11 @@ func (c *Core) fetchOriginForSeed(ctx context.Context, cwd string) (bool, error)
 		if err := c.fetchFn(ctx, cwd); err != nil {
 			return false, err
 		}
-		c.stampFetchCache(key)
-		return true, nil
+		return c.stampFetchCacheIfEpoch(key, workerEpoch), nil
 	})
+	if !admitted {
+		return false, nil
+	}
 	if err != nil && ctx.Err() != nil {
 		// Our own bound, or the caller shutting down. Either way the refs
 		// are unverified and the cut proceeds from the local base.
@@ -170,7 +178,7 @@ func (c *Core) fetchOriginForSeed(ctx context.Context, cwd string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return c.fetchEpochCurrent(key, fetchEpoch), nil
 }
 
 // BaseBranchKnown reports whether branch can seed a worktree cut: as a

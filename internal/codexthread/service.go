@@ -24,8 +24,12 @@ type Deps struct {
 	// LockThread takes the thread's action lock, which a session restart
 	// holds from its stop through its start.
 	LockThread func(ctx context.Context, threadID string) (unlock func(), err error)
-	Store      *store.Store
-	Emit       func(eventchan.Event)
+	// BeginStoreWork, when set, admits post-probe SQLite work against the
+	// app's shutdown store barrier so Shutdown joins it before closing SQLite
+	// and refuses it once store teardown begins.
+	BeginStoreWork func(ctx context.Context) (done func(), ok bool)
+	Store          *store.Store
+	Emit           func(eventchan.Event)
 }
 
 // Service owns Codex provider-thread reconciliation and cumulative-cost reads.

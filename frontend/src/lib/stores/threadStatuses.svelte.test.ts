@@ -766,5 +766,24 @@ describe('threadStatuses store', () => {
       finishThreadLiveStateHydration('thread-1', token);
       expect(isThreadLiveStateHydrating('thread-1')).toBe(false);
     });
+
+    it('issues monotonic hydration tokens so an older visit settling late cannot cancel a newer hydration on the same thread', () => {
+      const firstVisitToken = beginThreadLiveStateHydration('thread-a');
+      const secondVisitToken = beginThreadLiveStateHydration('thread-a');
+      finishThreadLiveStateHydration('thread-a', secondVisitToken);
+
+      const thirdRefreshToken = beginThreadLiveStateHydration('thread-a');
+      expect(thirdRefreshToken).not.toBe(firstVisitToken);
+      expect(thirdRefreshToken).toBeGreaterThan(secondVisitToken);
+
+      // The first visit settles late and runs its finally finish; it must NOT
+      // clear or invalidate the active third refresh token.
+      finishThreadLiveStateHydration('thread-a', firstVisitToken);
+      expect(isThreadLiveStateHydrationCurrent('thread-a', thirdRefreshToken)).toBe(true);
+      expect(isThreadLiveStateHydrating('thread-a')).toBe(true);
+
+      finishThreadLiveStateHydration('thread-a', thirdRefreshToken);
+      expect(isThreadLiveStateHydrating('thread-a')).toBe(false);
+    });
   });
 });

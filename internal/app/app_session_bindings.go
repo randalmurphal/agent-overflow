@@ -438,12 +438,20 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 			start = a.startSessionFn
 		}
 		if err := start(threadID); err != nil {
-			if errors.Is(err, errAssistantSessionGone) {
-				a.recoverAssistantSessionLoss(threadID)
+			if errors.Is(err, errAssistantSessionGone) && !a.shuttingDown.Load() {
+				if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+					a.recoverAssistantSessionLoss(threadID)
+					doneStore()
+				}
 			}
 			return err
 		}
-		a.noteSessionStarted(threadID)
+		if !a.shuttingDown.Load() {
+			if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+				a.noteSessionStarted(threadID)
+				doneStore()
+			}
+		}
 		return nil
 	})
 }

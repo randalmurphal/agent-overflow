@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -51,8 +52,34 @@ func (a *App) armWorktreeWatch() {
 		if err := a.awaitFirstReadsSettled(a.lifeCtx()); err != nil {
 			return
 		}
-		a.syncWorktreeWatch()
+		gen := a.worktreeWatch.Generation()
+		paths, ok := a.worktreeWatchProjectPaths()
+		if !ok {
+			return
+		}
+		// Hand the initial filesystem snapshot to worktreeWatch outside
+		// unattendedLoops so a stalled first registry/ExtraDir read cannot
+		// block unattendedLoops.Close() before Shutdown reaches the bounded
+		// closeWorktreeWatch deadline. The generation check prevents a delayed
+		// initial snapshot from overwriting a newer syncWorktreeWatch update.
+		a.worktreeWatch.SetProjectsAsyncIfGen(paths, gen)
 	})
+}
+
+func (a *App) worktreeWatchProjectPaths() ([]string, bool) {
+	if a.worktreeWatch == nil || a.store == nil || !a.worktreeWatchArmed.Load() {
+		return nil, false
+	}
+	projects, err := a.store.ListAllProjects()
+	if err != nil {
+		log.Printf("worktree watch: list projects: %v", err)
+		return nil, false
+	}
+	paths := make([]string, 0, len(projects))
+	for _, project := range projects {
+		paths = append(paths, project.Path)
+	}
+	return paths, true
 }
 
 // syncWorktreeWatch makes the watched set equal to the project rows,
@@ -61,25 +88,18 @@ func (a *App) armWorktreeWatch() {
 // so a project created or deleted by any binding is followed without that
 // binding knowing the watcher exists.
 func (a *App) syncWorktreeWatch() {
-	if a.worktreeWatch == nil || a.store == nil || !a.worktreeWatchArmed.Load() {
+	paths, ok := a.worktreeWatchProjectPaths()
+	if !ok {
 		return
-	}
-	projects, err := a.store.ListAllProjects()
-	if err != nil {
-		log.Printf("worktree watch: list projects: %v", err)
-		return
-	}
-	paths := make([]string, 0, len(projects))
-	for _, project := range projects {
-		paths = append(paths, project.Path)
 	}
 	a.worktreeWatch.SetProjects(paths)
 }
 
-func (a *App) closeWorktreeWatch() {
-	if a.worktreeWatch != nil {
-		a.worktreeWatch.Close()
+func (a *App) closeWorktreeWatch(ctx context.Context) error {
+	if a.worktreeWatch == nil {
+		return nil
 	}
+	return a.worktreeWatch.CloseContext(ctx)
 }
 
 // reconcileProjectWorktrees reattaches every thread of the project whose
@@ -98,10 +118,15 @@ func (a *App) closeWorktreeWatch() {
 // the path it had and is never reattached, so it does not make a path gone:
 // it would otherwise run the sweep again on every registry change.
 func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
-	if a.shuttingDown.Load() {
+	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+		return
+	}
+	doneProj, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+	if !ok {
 		return
 	}
 	project, err := a.store.GetProjectByPath(projectPath)
+	doneProj()
 	if err != nil {
 		// Deleted between the registry event and this callback; the
 		// deletion reattached or removed its threads itself.
@@ -126,7 +151,12 @@ func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
 			live[gitops.CanonicalPath(path)] = struct{}{}
 		}
 	}
+	doneRefs, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+	if !ok {
+		return
+	}
 	refs, err := a.store.ListThreadWorkspaceRefsByProject(project.ID)
+	doneRefs()
 	if err != nil {
 		log.Printf("worktree watch: project %s: %v", project.Path, err)
 		return
@@ -135,7 +165,15 @@ func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
 	// sweep and its announcement use. A reported removal keeps git's
 	// spelling, the one the worktree list gives clients; a row's own
 	// spelling, which can differ through a symlink, matches it canonically.
+	// goneSpellings retains every observed spelling per canonical path so
+	// ForgetWorktree clears symlink aliases alongside canonical keys.
 	gone := make(map[string]string)
+	goneSpellings := make(map[string][]string)
+	addSpelling := func(canonical, path string) {
+		if path != "" {
+			goneSpellings[canonical] = append(goneSpellings[canonical], path)
+		}
+	}
 	announced := make(map[string]struct{}, len(removed))
 	for _, path := range removed {
 		canonical := gitops.CanonicalPath(path)
@@ -145,6 +183,7 @@ func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
 		}
 		announced[canonical] = struct{}{}
 		gone[canonical] = path
+		addSpelling(canonical, path)
 	}
 	for _, ref := range refs {
 		for _, path := range []string{ref.WorktreePath, ref.WorkspacePath} {
@@ -156,10 +195,16 @@ func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
 			if _, ok := live[canonical]; ok {
 				continue
 			}
+			addSpelling(canonical, path)
 			if _, ok := gone[canonical]; ok {
 				continue
 			}
+			doneClean, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+			if !ok {
+				return
+			}
 			retired, err := a.threadApplication().CheckCleanup(ref.ID)
+			doneClean()
 			if err == nil && retired {
 				continue
 			}
@@ -176,10 +221,12 @@ func (a *App) reconcileProjectWorktrees(projectPath string, removed []string) {
 	core := a.gitCore()
 	for _, canonical := range canonicals {
 		path := gone[canonical]
-		// The git core keys its open-PR answers by the spelling a lookup
-		// used; RemoveWorktreeForce forgets them for removals the app makes.
-		core.ForgetPRCache(path)
-		core.ForgetPRCache(canonical)
+		// Clear git-dir, common-dir, forge, churn, and open-PR caches together
+		// across all observed spellings (matching RemoveWorktreeForce) so a
+		// worktree recreated at the same path never resolves to the removed
+		// checkout's admin directory.
+		spellings := append([]string{path, canonical}, goneSpellings[canonical]...)
+		core.ForgetWorktree(spellings...)
 		_, announce := announced[canonical]
 		removal := &worktreeRemoval{projectID: project.ID, project: project.Path, path: path, cause: removedOutsideCause}
 		if a.appWorktreeRemovals.contains(path) {
@@ -220,10 +267,21 @@ func (a *App) reclaimRemovedWorktree(removal *worktreeRemoval, exitingThreadID s
 		return
 	}
 	worktreePath := removal.path
+	if a.lifeCtx().Err() != nil {
+		return
+	}
 	a.cancelWorktreeSetupsForPath(worktreePath)
+	doneOcc, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+	if !ok {
+		return
+	}
 	occupants, err := a.threadsReferencingWorkspace(worktreePath)
+	doneOcc()
 	if err != nil {
-		report(nil, fmt.Sprintf("the threads attached to it could not be listed: %v", err))
+		if doneRep, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			report(nil, fmt.Sprintf("the threads attached to it could not be listed: %v", err))
+			doneRep()
+		}
 		return
 	}
 	others := make([]string, 0, len(occupants))
@@ -266,20 +324,40 @@ func (a *App) reclaimRemovedWorktree(removal *worktreeRemoval, exitingThreadID s
 		}
 		return exiting
 	})
+	doneMut, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+	if !ok {
+		return
+	}
 	mutable, err := a.mutableWorkspaceThreads(others)
+	doneMut()
 	if err != nil {
-		report(others, fmt.Sprintf("the threads attached to it could not be checked: %v", err))
+		if doneRep, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			report(others, fmt.Sprintf("the threads attached to it could not be checked: %v", err))
+			doneRep()
+		}
 		return
 	}
 	for _, id := range mutable {
+		if a.lifeCtx().Err() != nil {
+			return
+		}
 		a.cancelThreadWorktreeSetup(id)
 	}
 	reattached, sweepErr := a.reattachThreadsFromRemovedWorktree(removal, mutable)
 	if sweepErr != nil {
-		report(mutable, sweepErr.Error())
+		if doneRep, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			report(mutable, sweepErr.Error())
+			doneRep()
+		}
 	}
+	// Never hold activeStoreWG across finishWorktreeRemoval (which closes
+	// terminals and runs git branch lookups); acquire store admission only when
+	// reporting an error back to SQLite.
 	if err := a.finishWorktreeRemoval(removal, reattached, announce); err != nil {
-		report(mutable, err.Error())
+		if doneRep, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
+			report(mutable, err.Error())
+			doneRep()
+		}
 	}
 }
 

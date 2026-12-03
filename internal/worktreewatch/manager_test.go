@@ -1,6 +1,8 @@
 package worktreewatch
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -453,5 +455,130 @@ func TestRemovalUnderSymlinkedRootIsReportedInRegistrySpelling(t *testing.T) {
 	rec.waitCount(t, project, 2, 5*time.Second)
 	if got := rec.removals(project)[1]; len(got) != 1 || got[0] != recorded {
 		t.Fatalf("removals under a symlinked root = %v, want [%s]", got, recorded)
+	}
+}
+
+func TestCloseContextBoundsBlockedExtraDirAndSharesCompletionSignal(t *testing.T) {
+	extraEntered := make(chan struct{})
+	releaseExtra := make(chan struct{})
+	onChangeCalled := make(chan struct{}, 1)
+
+	m := NewManager(Config{
+		OnChange: func(string, []string) {
+			select {
+			case onChangeCalled <- struct{}{}:
+			default:
+			}
+		},
+		ExtraDir: func(string) string {
+			close(extraEntered)
+			<-releaseExtra
+			return ""
+		},
+	})
+
+	setDone := make(chan struct{})
+	go func() {
+		defer close(setDone)
+		m.SetProjects([]string{t.TempDir()})
+	}()
+
+	select {
+	case <-extraEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("SetProjects did not enter ExtraDir")
+	}
+
+	// Already-canceled context must return immediately even while SetProjects
+	// holds m.mu inside ExtraDir.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 5 {
+		if err := m.CloseContext(canceledCtx); !errors.Is(err, context.Canceled) {
+			close(releaseExtra)
+			<-setDone
+			t.Fatalf("CloseContext(canceled) = %v, want context.Canceled", err)
+		}
+	}
+
+	// Short timeout must also return promptly without spawning new close waiters.
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	if err := m.CloseContext(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		close(releaseExtra)
+		<-setDone
+		t.Fatalf("CloseContext(short) = %v, want context.DeadlineExceeded", err)
+	}
+
+	close(releaseExtra)
+	<-setDone
+
+	// Once ExtraDir returns, the single shared close finishes and repeated calls
+	// return nil even with a canceled context.
+	finishCtx, cancelFinish := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelFinish()
+	if err := m.CloseContext(finishCtx); err != nil {
+		t.Fatalf("CloseContext after unblock = %v, want nil", err)
+	}
+	if err := m.CloseContext(canceledCtx); err != nil {
+		t.Fatalf("CloseContext(canceled) after completion = %v, want nil", err)
+	}
+	select {
+	case <-onChangeCalled:
+		t.Fatal("OnChange ran after CloseContext initiated close")
+	default:
+	}
+}
+
+func TestSetProjectsAsyncIfGenDropsStaleSnapshot(t *testing.T) {
+	p1 := t.TempDir()
+	p2 := t.TempDir()
+	extraEntered := make(chan struct{})
+	releaseExtra := make(chan struct{})
+	var enterOnce sync.Once
+	m := NewManager(Config{
+		disableFSWatch: true,
+		OnChange:       func(string, []string) {},
+		ExtraDir: func(string) string {
+			enterOnce.Do(func() { close(extraEntered) })
+			<-releaseExtra
+			return ""
+		},
+	})
+	defer m.Close()
+
+	staleGen := m.Generation()
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		m.SetProjects([]string{p1, p2})
+	}()
+
+	select {
+	case <-extraEntered:
+	case <-time.After(3 * time.Second):
+		close(releaseExtra)
+		t.Fatal("SetProjects did not enter ExtraDir")
+	}
+
+	// While synchronous SetProjects holds m.mu, staleGen is already obsolete.
+	// Call setProjects directly on a goroutine too so we exercise both the
+	// pre-spawn fast path and the post-lock generation guard.
+	m.SetProjectsAsyncIfGen([]string{p1}, staleGen)
+	staleDone := make(chan struct{})
+	go func() {
+		defer close(staleDone)
+		m.setProjects([]string{p1}, true, staleGen)
+	}()
+
+	close(releaseExtra)
+	<-syncDone
+	<-staleDone
+
+	got := m.Projects()
+	want := []string{p1, p2}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Projects() = %v, want %v", got, want)
 	}
 }

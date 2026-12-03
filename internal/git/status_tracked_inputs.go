@@ -15,10 +15,13 @@ import (
 // whole-tree diff.
 type churnInputs struct {
 	// start is a time before status ran.
-	start time.Time
-	prev  trackedChurnMemo
-	root  worktreeRootProof
-	index indexSnapshot
+	start         time.Time
+	prev          trackedChurnMemo
+	memoCanonical string
+	memoEpoch     uint64
+	endMemo       func()
+	root          worktreeRootProof
+	index         indexSnapshot
 
 	// done closes when config and early are set.
 	done chan struct{}
@@ -34,8 +37,15 @@ type churnInputs struct {
 // choose paths by diffs the whole tree then, so it costs the longer of
 // the status read and the diff, not their sum.
 func (c *Core) startChurnInputs(cwd string, start time.Time) *churnInputs {
-	prev, _ := c.trackedChurnMemos.snapshot(cwd)
-	in := &churnInputs{start: start, prev: prev, done: make(chan struct{})}
+	prev, _, memoCanonical, memoEpoch, endMemo := c.trackedChurnMemos.beginRead(cwd)
+	in := &churnInputs{
+		start:         start,
+		prev:          prev,
+		memoCanonical: memoCanonical,
+		memoEpoch:     memoEpoch,
+		endMemo:       endMemo,
+		done:          make(chan struct{}),
+	}
 	in.root = c.worktreeRoot(cwd, prev.root)
 	in.index = snapshotIndex(in.root.indexPath, start)
 	unnamed := c.attributeFilesUnnamed.Load()
@@ -56,6 +66,13 @@ func (c *Core) startChurnInputs(cwd string, start time.Time) *churnInputs {
 // wait blocks until config and early are set.
 func (in *churnInputs) wait() {
 	<-in.done
+}
+
+// end releases the active tracked-churn memo epoch registration.
+func (in *churnInputs) end() {
+	if in.endMemo != nil {
+		in.endMemo()
+	}
 }
 
 // gitConfig is git's effective config for a cwd, includes resolved, as

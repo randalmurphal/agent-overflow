@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -407,7 +408,7 @@ func startWorktreeWatchForTest(t *testing.T, app *App) {
 		PollInterval:     50 * time.Millisecond,
 		LivenessInterval: time.Hour,
 	})
-	t.Cleanup(app.closeWorktreeWatch)
+	t.Cleanup(func() { _ = app.closeWorktreeWatch(context.Background()) })
 	app.worktreeWatchArmed.Store(true)
 	app.syncWorktreeWatch()
 }
@@ -448,7 +449,7 @@ func TestSyncWorktreeWatchWaitsForActivation(t *testing.T) {
 	t.Parallel()
 	f := newWatchFixture(t)
 	f.app.startWorktreeWatch()
-	t.Cleanup(f.app.closeWorktreeWatch)
+	t.Cleanup(func() { _ = f.app.closeWorktreeWatch(context.Background()) })
 
 	f.app.syncWorktreeWatch()
 	if got := f.app.worktreeWatch.Projects(); len(got) != 0 {
@@ -556,5 +557,57 @@ func TestReconcileProjectWorktreesMovesLiveTranscriptAfterTheStop(t *testing.T) 
 	}
 	if located, err := sessionfork.LocateSessionFile(testProviderProjectsDir(t, f.app), sessionID, f.repo); err != nil || !samePath(located, dest) {
 		t.Errorf("LocateSessionFile from root = %q, %v; want %q", located, err, dest)
+	}
+}
+
+func TestReconcileProjectWorktreesEvictsGitCachesForRemovedWorktree(t *testing.T) {
+	t.Parallel()
+	f := newWatchFixture(t)
+	// Install one persistent git.Core on the fixture so warmup, sweep eviction,
+	// and post-sweep assertions share the exact same cache.
+	f.app.git = f.app.gitCore()
+	worktree := f.worktree(t, "feature-cache-evict")
+	aliasDir := t.TempDir()
+	aliasPath := filepath.Join(aliasDir, "wt-link")
+	if err := os.Symlink(worktree, aliasPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	f.thread(t, "thread-cache-evict", aliasPath, "feature-cache-evict")
+
+	if _, err := f.app.git.CommonDir(worktree); err != nil {
+		t.Fatalf("CommonDir(worktree) before removal: %v", err)
+	}
+	if _, err := f.app.git.CommonDir(aliasPath); err != nil {
+		t.Fatalf("CommonDir(aliasPath) before removal: %v", err)
+	}
+
+	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
+	// Before the sweep runs, the warmed cache still returns the stale common dir
+	// even though the worktree is already gone on disk (proving cache warmth).
+	if _, err := f.app.git.CommonDir(worktree); err != nil {
+		t.Fatalf("expected warmed cache hit before sweep, got err: %v", err)
+	}
+	if _, err := f.app.git.CommonDir(aliasPath); err != nil {
+		t.Fatalf("expected warmed alias cache hit before sweep, got err: %v", err)
+	}
+
+	f.app.reconcileProjectWorktrees(f.repo, []string{worktree})
+
+	if common, err := f.app.git.CommonDir(worktree); err == nil {
+		t.Fatalf("CommonDir(removed worktree) = %q, nil; want cache eviction error", common)
+	}
+	if common, err := f.app.git.CommonDir(aliasPath); err == nil {
+		t.Fatalf("CommonDir(removed symlink alias) = %q, nil; want cache eviction error", common)
+	}
+
+	// CLI-reported ExitWorktree remove path must also evict git caches directly.
+	cliWT := f.worktree(t, "feature-cli-evict")
+	if _, err := f.app.git.CommonDir(cliWT); err != nil {
+		t.Fatalf("CommonDir(cliWT) before removal: %v", err)
+	}
+	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", cliWT)
+	f.app.reclaimProviderRemovedWorktree(f.project.ID, f.repo, cliWT, "exiting-thread")
+	if common, err := f.app.git.CommonDir(cliWT); err == nil {
+		t.Fatalf("CommonDir(CLI-removed worktree) = %q, nil; want cache eviction error", common)
 	}
 }

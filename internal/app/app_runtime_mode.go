@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+
 	"agent-overflow/internal/provider"
 )
 
@@ -64,11 +66,15 @@ func (a *App) applyRuntimeModeLocked(threadID string, mode provider.RuntimeMode)
 	return nil
 }
 
-func (a *App) waitForStartingSession(threadID string) (bool, error) {
+func (a *App) waitForStartingSessionCtx(ctx context.Context, threadID string) (bool, error) {
 	startState, _ := a.sessionManager().startState(threadID)
 	if startState == nil {
 		return false, nil
 	}
-	<-startState.Done
-	return true, startState.Err
+	select {
+	case <-startState.Done:
+		return true, startState.Err
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 }

@@ -7,9 +7,11 @@ import { onWatchedThreadsComposed } from './watchedThreads';
 import { itemsAreEqual } from './threadItems';
 import { threadMachine } from './attachedBackends.svelte';
 import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
 import type { BackendKey } from '../transport/backendKey';
 
 const REFRESH_DEBOUNCE_MS = 100;
+const REFRESH_MAX_WAIT_MS = 1_000;
 const MAX_CACHED_THREADS = 64;
 const MAX_CACHED_PLAN_COMMENTS = 32;
 const MAX_CACHED_PLAN_MARKDOWN = 8;
@@ -17,11 +19,6 @@ const MAX_CACHED_PLAN_MARKDOWN = 8;
 interface ProposedPlanCacheEntry {
   items: Item[];
   fetchSeq: number;
-  // Increments on every sync upsert. Compared in refreshThreadProposedPlans
-  // to detect upserts that arrived while the RPC was in flight; if any did,
-  // the server response is considered stale-relative-to-local and is not
-  // allowed to wipe the locally-observed items.
-  upsertSeq: number;
   loaded: boolean;
 }
 
@@ -33,7 +30,8 @@ interface ProposedPlanCommentCacheEntry {
 
 const cache = $state<Record<string, ProposedPlanCacheEntry>>({});
 const entryAccess = new WeakMap<object, number>();
-const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const entryInFlightUpserts = new WeakMap<ProposedPlanCacheEntry, Set<string>>();
+const refreshSchedulers = new Map<string, RefreshScheduler>();
 let listenerRefCount = 0;
 let cancelItemUpsert: (() => void) | null = null;
 const listenerThreadScopes = new Set<() => string | null | undefined>();
@@ -131,7 +129,6 @@ function entryForThread(threadId: string): ProposedPlanCacheEntry {
     cache[threadId] = {
       items: [],
       fetchSeq: 0,
-      upsertSeq: 0,
       loaded: false,
     };
   }
@@ -195,6 +192,13 @@ export function getPlanComments(
   return entry.comments;
 }
 
+function disposeRefreshScheduler(threadId: string): void {
+  const scheduler = refreshSchedulers.get(threadId);
+  if (scheduler === undefined) return;
+  scheduler.dispose();
+  refreshSchedulers.delete(threadId);
+}
+
 // Each call starts its own fetch and uses `fetchSeq` to discard stale
 // resolutions. With both Composer and PlanSidebar registering refresh on
 // thread-switch, the worst case is one redundant fetch per switch — the
@@ -204,24 +208,34 @@ export async function refreshThreadProposedPlans(threadId: string | null | undef
   const entry = entryForThread(threadId);
   const seq = entry.fetchSeq + 1;
   entry.fetchSeq = seq;
-  const upsertSeqAtFetchStart = entry.upsertSeq;
+  const upsertedIds = new Set<string>();
+  entryInFlightUpserts.set(entry, upsertedIds);
   try {
     const items = ((await ListThreadProposedPlans(threadId)) as Item[] | null) ?? [];
     if (cache[threadId] !== entry || entry.fetchSeq !== seq) return;
-    // If a sync upsert landed during the fetch, the local cache holds items
-    // the server response may not yet reflect (e.g. server-side eventual
-    // consistency between the upsert event and the list query). Skip the
-    // wholesale replace — the upserted items stay, and a subsequent
-    // refresh (debounced after the latest upsert) will reconcile.
-    if (entry.upsertSeq !== upsertSeqAtFetchStart) {
-      entryAccess.set(entry, Date.now());
-      return;
+    const serverItems = items.filter((item) => item.threadId === threadId);
+    const hadConcurrentUpsert = upsertedIds.size > 0;
+    let nextItems: Item[];
+    if (hadConcurrentUpsert) {
+      // Preserve items upserted while the RPC was in flight without discarding
+      // server-only plans, so sustained upsert streams never starve the list.
+      const byId = new Map<string, Item>();
+      for (const item of serverItems) byId.set(item.id, item);
+      for (const local of entry.items) {
+        if (upsertedIds.has(local.id)) {
+          byId.set(local.id, local);
+        }
+      }
+      nextItems = Array.from(byId.values()).sort(comparePlanItemPosition);
+    } else {
+      nextItems = serverItems;
     }
-    const nextItems = items.filter((item) => item.threadId === threadId);
     if (!itemListsAreEqual(entry.items, nextItems)) {
       entry.items = nextItems;
     }
-    entry.loaded = listenerRefCount > 0;
+    if (!hadConcurrentUpsert) {
+      entry.loaded = listenerRefCount > 0;
+    }
     entryAccess.set(entry, Date.now());
     evictOldPlanCacheEntries();
   } catch (err) {
@@ -229,7 +243,7 @@ export async function refreshThreadProposedPlans(threadId: string | null | undef
     console.error('proposedPlans: ListThreadProposedPlans failed:', err);
     // Same upsert-during-fetch guard: don't blank locally-observed items
     // because the RPC happened to fail.
-    if (entry.upsertSeq !== upsertSeqAtFetchStart) {
+    if (upsertedIds.size > 0) {
       entryAccess.set(entry, Date.now());
       return;
     }
@@ -237,6 +251,10 @@ export async function refreshThreadProposedPlans(threadId: string | null | undef
       entry.items = [];
     }
     entryAccess.set(entry, Date.now());
+  } finally {
+    if (entryInFlightUpserts.get(entry) === upsertedIds) {
+      entryInFlightUpserts.delete(entry);
+    }
   }
 }
 
@@ -314,6 +332,7 @@ function evictOldPlanCacheEntries(): void {
     .sort(([, a], [, b]) => (entryAccess.get(a) ?? 0) - (entryAccess.get(b) ?? 0));
   for (const [threadId] of evictionCandidates.slice(0, entries.length - MAX_CACHED_THREADS)) {
     delete cache[threadId];
+    disposeRefreshScheduler(threadId);
   }
 }
 
@@ -344,7 +363,7 @@ function upsertItemIntoCache(item: Item): boolean {
   } else {
     entry.items = [...entry.items, item].sort(comparePlanItemPosition);
   }
-  entry.upsertSeq += 1;
+  entryInFlightUpserts.get(entry)?.add(item.id);
   // Sync upserts can land for any thread the backend pushes events for,
   // including threads with no observer. Without this, the cache could grow
   // past MAX_CACHED_THREADS in a long-running session because eviction
@@ -355,13 +374,19 @@ function upsertItemIntoCache(item: Item): boolean {
 
 export function scheduleThreadProposedPlansRefresh(threadId: string | null | undefined): void {
   if (!threadId) return;
-  const existing = refreshTimers.get(threadId);
-  if (existing) clearTimeout(existing);
-  const timer = setTimeout(() => {
-    refreshTimers.delete(threadId);
-    void refreshThreadProposedPlans(threadId);
-  }, REFRESH_DEBOUNCE_MS);
-  refreshTimers.set(threadId, timer);
+  let scheduler = refreshSchedulers.get(threadId);
+  if (!scheduler) {
+    scheduler = createRefreshScheduler({
+      name: `proposedPlans:${threadId}`,
+      delayMs: REFRESH_DEBOUNCE_MS,
+      maxWaitMs: REFRESH_MAX_WAIT_MS,
+      run: async () => {
+        await refreshThreadProposedPlans(threadId);
+      },
+    });
+    refreshSchedulers.set(threadId, scheduler);
+  }
+  scheduler.request();
 }
 
 // Module-level handler, NOT defined inside retainProposedPlanEventListener:
@@ -411,6 +436,9 @@ export function retainProposedPlanEventListener(threadIdScope?: () => string | n
     if (listenerRefCount > 0) return;
     cancelItemUpsert?.();
     cancelItemUpsert = null;
+    for (const threadId of refreshSchedulers.keys()) {
+      disposeRefreshScheduler(threadId);
+    }
     for (const entry of Object.values(cache)) {
       entry.loaded = false;
     }
@@ -449,10 +477,10 @@ export function proposedPlanCacheStats(): {
 }
 
 export function resetProposedPlanCacheForTests(): void {
-  for (const timer of refreshTimers.values()) {
-    clearTimeout(timer);
+  for (const scheduler of refreshSchedulers.values()) {
+    scheduler.dispose();
   }
-  refreshTimers.clear();
+  refreshSchedulers.clear();
   for (const key of Object.keys(cache)) {
     delete cache[key];
   }
@@ -468,11 +496,7 @@ export function resetProposedPlanCacheForTests(): void {
 }
 
 export function clearProposedPlansForThread(threadId: string): void {
-  const timer = refreshTimers.get(threadId);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    refreshTimers.delete(threadId);
-  }
+  disposeRefreshScheduler(threadId);
   delete cache[threadId];
   for (const [key, meta] of commentMetaByKey) {
     if (meta.threadId !== threadId) continue;
@@ -492,10 +516,10 @@ registerIdleCacheTrimmer(() => {
     if (activeThreads.has(threadId)) continue;
     delete cache[threadId];
   }
-  for (const [threadId, timer] of refreshTimers) {
+  for (const [threadId, scheduler] of refreshSchedulers) {
     if (activeThreads.has(threadId)) continue;
-    clearTimeout(timer);
-    refreshTimers.delete(threadId);
+    scheduler.dispose();
+    refreshSchedulers.delete(threadId);
   }
   for (const [key, meta] of commentMetaByKey) {
     if (activeThreads.has(meta.threadId)) continue;

@@ -18,6 +18,12 @@ func (a *App) codexThreadService() *codexthread.Service {
 			LockThread: func(ctx context.Context, threadID string) (func(), error) {
 				return a.threadLocks().LockCtx(ctx, threadID)
 			},
+			BeginStoreWork: func(ctx context.Context) (func(), bool) {
+				if a.shuttingDown.Load() {
+					return nil, false
+				}
+				return a.beginActiveStoreRestore(ctx, true)
+			},
 			Session: func(threadID string) (codexthread.LiveSession, bool) {
 				sess, ok := a.sessionManager().get(threadID)
 				if !ok {

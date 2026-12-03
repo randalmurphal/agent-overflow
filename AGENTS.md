@@ -22,6 +22,13 @@ bounded memory and simple code that is easy to maintain.
 - Keep changes cohesive. Improve adjacent code when it makes the solution
   simpler; discuss larger refactors first. Do not add speculative modes,
   compatibility layers or duplicated implementations.
+- Keep fixes proportional to the real risk. Weigh likelihood in normal use,
+  severity and cost of recovery against the code, bug surface and tests the
+  fix adds. Data loss, corruption and security exposure are never negligible.
+  For a contrived, unreachable or negligible-impact case, do not add state
+  machines, race guards, bounds on small collections or synthetic test
+  harnesses; decline it with the tradeoff, including when a reviewer (human
+  or AI) flags it. A guard that is not worth its test is not worth adding.
 - Preserve visible behavior unless the requested change includes it.
   Ask before accepting a workaround or a product tradeoff the user has not
   approved. A question from the user is not approval to edit.
@@ -123,8 +130,8 @@ record it as pre-existing.
 
 After opening a pull request, check it for bot comments (code scanning,
 dependency review, review bots) once its checks have run. Fix a finding
-that is real; where it is not, use a better pattern if one exists,
-otherwise dismiss it with the reason. Do not merge with one unsettled.
+that is real and proportional; where it is not, use a better pattern if one
+exists, otherwise dismiss it with the reason. Do not merge with one unsettled.
 
 Reproduce a flaky test by constraining the test, never by loading the
 machine. The developer is working on this machine while tests run.

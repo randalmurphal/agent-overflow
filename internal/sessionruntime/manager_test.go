@@ -137,6 +137,23 @@ func TestSnapshotAndClearRemovesAllEntries(t *testing.T) {
 	}
 }
 
+func TestCloseAndSnapshotRefusesLaterPutIfOpen(t *testing.T) {
+	manager := New()
+	if !manager.PutIfOpen("live", Entry{Provider: string(provider.Claude), Token: "tok-1"}) {
+		t.Fatal("PutIfOpen refused before CloseAndSnapshot")
+	}
+	snap := manager.CloseAndSnapshot()
+	if len(snap) != 1 || snap["live"].Token != "tok-1" {
+		t.Fatalf("CloseAndSnapshot = %+v, want live tok-1", snap)
+	}
+	if manager.PutIfOpen("late", Entry{Provider: string(provider.Claude), Token: "tok-2"}) {
+		t.Fatal("PutIfOpen admitted late registration after CloseAndSnapshot")
+	}
+	if got := len(manager.Snapshot()); got != 0 {
+		t.Fatalf("remaining sessions after late PutIfOpen = %d, want 0", got)
+	}
+}
+
 func TestMCPSnapshotsRespectProviderAndWorkspaceOwnership(t *testing.T) {
 	manager := New()
 	manager.Put("claude-root", Entry{

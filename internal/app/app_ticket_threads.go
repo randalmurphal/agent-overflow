@@ -91,7 +91,7 @@ func (a *App) StartTicketThread(ctx context.Context, projectID string, req Start
 	}
 	ticket := store.TicketRef{Kind: conn.Kind, Site: conn.Site, IssueID: req.IssueID}
 	if req.Origin == store.TicketOriginStartWork {
-		release, err := a.startWork.acquire(ctx, strings.Join([]string{project.ID, ticket.Kind, ticket.Site, ticket.IssueID}, "\n"))
+		release, err := a.startWork.LockCtx(ctx, strings.Join([]string{project.ID, ticket.Kind, ticket.Site, ticket.IssueID}, "\n"))
 		if err != nil {
 			return store.Thread{}, err
 		}

@@ -151,12 +151,6 @@ func (a *App) restoreUndeliveredSends(threadID string) {
 	a.restoreUndeliveredSendsLockedCtx(restoreCtx, threadID)
 }
 
-// restoreUndeliveredSendsLocked is restoreUndeliveredSends for a caller that
-// holds the thread action lock.
-func (a *App) restoreUndeliveredSendsLocked(threadID string) {
-	a.restoreUndeliveredSendsLockedCtx(context.Background(), threadID)
-}
-
 func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID string) {
 	if a.triage == nil || a.flushDispatch.restoreAborted.Load() {
 		return
@@ -299,6 +293,10 @@ type flushRestore struct {
 // tells the thread why a failed one queued them again. The caller holds the
 // thread action lock and not its mutation lock.
 func (a *App) finishFlushRestore(threadID string, restore flushRestore) {
+	a.finishFlushRestoreWithMutationsHeld(threadID, restore, false)
+}
+
+func (a *App) finishFlushRestoreWithMutationsHeld(threadID string, restore flushRestore, mutationsHeld bool) {
 	a.finishRequeue(threadID, restore.requeueFailed)
 	if restore.failed != nil {
 		a.emitWireErrorToThread(threadID, "Could not restore queued messages: "+restore.failed.Error())
@@ -308,7 +306,7 @@ func (a *App) finishFlushRestore(threadID string, restore flushRestore) {
 	if !restore.restored {
 		return
 	}
-	a.settleNotTakenIn(threadID, restore.owed)
+	a.settleNotTakenInWithLock(threadID, restore.owed, mutationsHeld)
 	a.emit(triage.AsyncQuestionsChangedChannel.With(triage.AsyncQuestionsChangedEvent{ThreadID: threadID}))
 	a.emitQueueStateChanged(threadID)
 	a.emit(providerQueueRestoredChannel.With(restore.event))

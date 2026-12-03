@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rjeczalik/notify"
+
 	gitops "agent-overflow/internal/git"
 )
 
@@ -114,7 +116,9 @@ func TestOfferedChangeWaitsOutAHoldBeforeReinstalling(t *testing.T) {
 		},
 	})
 	installs := &countingInstall{}
-	mgr.installFn = installs.fn()
+	// Isolate the Publish/Suppress hold path from macOS FSEvents delivering
+	// makeRepoDir's initial directory creation asynchronously during the hold.
+	mgr.installFn = installs.wrap(func([]gitops.WatchRoot, chan<- notify.EventInfo) error { return nil })
 	t.Cleanup(mgr.Close)
 	dir := makeRepoDir(t)
 	sub, err := mgr.Subscribe(t.Context(), dir)

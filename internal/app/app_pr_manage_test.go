@@ -108,112 +108,16 @@ func overlappingDescriptionEdits(t *testing.T, firstPR, secondPR gitops.PRRefere
 	}
 }
 
-// The lock is held per PR, waits for its holder, gives up with the
-// caller's context, and forgets a PR nobody holds.
-func TestPRManageLocks(t *testing.T) {
+// A management call whose context has already ended takes no lock and runs no
+// forge write. Low-level keyedlock concurrency/refcounting lives in
+// internal/keyedlock/keyedlock_test.go.
+func TestPRManageRefusesAnEndedContext(t *testing.T) {
 	t.Parallel()
-	var locks keyedLocks
-	release, err := locks.acquire(context.Background(), "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := locks.acquire(context.Background(), "b")
-	if err != nil {
-		t.Fatalf("another PR waited: %v", err)
-	}
-	other()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := locks.acquire(ctx, "a"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a held lock = %v, want the context's end", err)
-	}
-	got := make(chan error, 1)
-	go func() {
-		next, err := locks.acquire(context.Background(), "a")
-		if err == nil {
-			next()
-		}
-		got <- err
-	}()
-	release()
-	if err := <-got; err != nil {
-		t.Fatalf("the waiter: %v", err)
-	}
-	if n := locks.size(); n != 0 {
-		t.Fatalf("entries after every release = %d", n)
-	}
-}
-
-// A caller whose context ended takes no lock and starts no write, with
-// the slot free before it asked or freed as its context ended; its entry
-// is forgotten.
-func TestPRManageLocksRefuseAnEndedContext(t *testing.T) {
-	t.Parallel()
-	var locks keyedLocks
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	// It never enters the wait, so it can never take the slot.
-	locks.woke = func() { t.Error("a call whose context had ended waited for the lock") }
-	for range 20 {
-		if _, err := locks.acquire(canceled, "a"); !errors.Is(err, context.Canceled) {
-			t.Fatalf("an ended context on a free lock = %v, want its error", err)
-		}
-	}
-	if n := locks.size(); n != 0 {
-		t.Fatalf("entries after a refused call = %d", n)
-	}
-	locks.woke = nil
-	// The context ends as the waiter takes the slot its holder released.
-	release, err := locks.acquire(context.Background(), "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	locks.woke = cancel
-	got := make(chan error, 1)
-	go func() {
-		next, err := locks.acquire(ctx, "a")
-		if err == nil {
-			next()
-		}
-		got <- err
-	}()
-	for locks.users("a") < 2 {
-		time.Sleep(time.Millisecond)
-	}
-	release()
-	if err := <-got; !errors.Is(err, context.Canceled) {
-		t.Fatalf("a waiter whose context ended as it took the slot = %v, want its error", err)
-	}
-	if n := locks.size(); n != 0 {
-		t.Fatalf("entries after the waiter left = %d", n)
-	}
-	if next, err := locks.acquire(context.Background(), "a"); err != nil {
-		t.Fatalf("the lock after the waiter left = %v", err)
-	} else {
-		next()
-	}
 	var app App
 	wrote := false
 	if _, err := app.runPRManage(canceled, testGitLabPR, gitops.ActionEditPR, func(context.Context) error { wrote = true; return nil }); !errors.Is(err, context.Canceled) || wrote {
 		t.Fatalf("a canceled management call = %v, wrote %v", err, wrote)
 	}
-}
-
-// users is how many callers hold or await key's lock.
-func (l *keyedLocks) users(key string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if entry := l.entries[key]; entry != nil {
-		return entry.users
-	}
-	return 0
-}
-
-// size is the number of PRs with a held or awaited lock.
-func (l *keyedLocks) size() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.entries)
 }

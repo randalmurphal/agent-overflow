@@ -74,35 +74,53 @@ func fetchRetryDelay(failures int) time.Duration {
 	return min(delay, fetchRetryMax)
 }
 
-// fetchBackingOff returns the repository's last unattended fetch failure
-// while its retry is not due, nil otherwise. origin is the repository's
-// origin URL now: a record made against another, or one since removed,
-// ends here.
-func (c *Core) fetchBackingOff(key, origin string) error {
+// fetchBackingOffIfEpoch returns the repository's last unattended fetch failure
+// while its retry is not due, nil otherwise. Reports stale=true if key's fetch
+// epoch changed. origin is the repository's origin URL now: a record made
+// against another, or one since removed, ends here.
+func (c *Core) fetchBackingOffIfEpoch(key, origin string, epoch uint64) (error, bool) {
 	c.fetchCacheMu.RLock()
+	if !c.fetchEpochs.current(key, epoch) {
+		c.fetchCacheMu.RUnlock()
+		return nil, true
+	}
 	failure, ok := c.fetchFailures[key]
 	c.fetchCacheMu.RUnlock()
 	if !ok {
-		return nil
+		return nil, false
 	}
 	if origin != failure.origin {
-		c.forgetFetchFailure(key)
-		return nil
+		c.fetchCacheMu.Lock()
+		if !c.fetchEpochs.current(key, epoch) {
+			c.fetchCacheMu.Unlock()
+			return nil, true
+		}
+		var signInCleared bool
+		if current, stillOK := c.fetchFailures[key]; stillOK && origin != current.origin {
+			signInCleared = c.forgetFetchFailureLocked(key)
+		}
+		c.fetchCacheMu.Unlock()
+		if signInCleared {
+			c.notifyRemoteSignIn(key)
+		}
+		return nil, false
 	}
 	if c.nowFn().Before(failure.retryAt) {
-		return failure.err
+		return failure.err, false
 	}
-	return nil
+	return nil, false
 }
 
-// recordFetchFailure records that the unattended fetch of origin a caller
-// began waiting for at started failed with err. Anything recorded after
-// started already answered for the remote: a fetch that succeeded since
-// makes this failure stale, and a failure recorded since is the same fetch
-// reported by another of its waiters.
-func (c *Core) recordFetchFailure(key, origin string, started time.Time, err error) {
+// recordFetchFailureIfEpoch records that the unattended fetch of origin a caller
+// began waiting for at started failed with err, unless key's fetch epoch
+// changed. Anything recorded after started already answered for the remote.
+func (c *Core) recordFetchFailureIfEpoch(key, origin string, started time.Time, err error, epoch uint64) {
 	now := c.nowFn()
 	c.fetchCacheMu.Lock()
+	if !c.fetchEpochs.current(key, epoch) {
+		c.fetchCacheMu.Unlock()
+		return
+	}
 	previous := c.fetchFailures[key]
 	if c.fetchCache[key].After(started) || previous.recordedAt.After(started) {
 		c.fetchCacheMu.Unlock()
@@ -149,17 +167,6 @@ func (c *Core) retryFetchNow(key string) {
 		failure.retryAt = c.nowFn()
 		failure.expedited = true
 		c.fetchFailures[key] = failure
-	}
-}
-
-// forgetFetchFailure ends key's failure record: the next unattended fetch
-// is due at once and the sign-in mark goes.
-func (c *Core) forgetFetchFailure(key string) {
-	c.fetchCacheMu.Lock()
-	signInCleared := c.forgetFetchFailureLocked(key)
-	c.fetchCacheMu.Unlock()
-	if signInCleared {
-		c.notifyRemoteSignIn(key)
 	}
 }
 

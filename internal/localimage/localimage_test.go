@@ -3,6 +3,7 @@ package localimage
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/attachment"
+	"agent-overflow/internal/contentcache"
 )
 
 func pngBytes(t *testing.T, width, height int) []byte {
@@ -421,5 +423,40 @@ func TestReadOriginalReturnsTheValidatedFile(t *testing.T) {
 	}
 	if got.Path != path || got.MimeType != "image/png" || !bytes.Equal(got.Data, payload) {
 		t.Fatalf("ReadOriginal = (%s, %s, %d bytes), want the file", got.Path, got.MimeType, len(got.Data))
+	}
+}
+
+func TestServiceClosePreventsLateResolveFromRetainingOrRearmingSweepTimer(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	path := writeFile(t, workspace, "wide.png", pngBytes(t, 1200, 800))
+	svc := newTestService(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	svc.derive = func(key string, src []byte, mime string, maxWidth int) (attachment.Derived, error) {
+		close(entered)
+		<-release
+		return attachment.Derive(key, src, mime, maxWidth)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := svc.Resolve(path, workspace, 320)
+		errCh <- err
+	}()
+
+	<-entered
+	svc.Close()
+	close(release)
+
+	err := <-errCh
+	if !errors.Is(err, contentcache.ErrClosed) {
+		t.Fatalf("late Resolve finishing after Close = %v, want contentcache.ErrClosed", err)
+	}
+	if got := svc.cache.Bytes(); got != 0 {
+		t.Fatalf("closed localimage cache retained %d bytes, want 0", got)
+	}
+	if !svc.cache.Closed() {
+		t.Fatal("expected localimage cache to remain closed")
 	}
 }

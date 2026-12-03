@@ -962,6 +962,89 @@ func TestMergedPRWatchedReadRunsWithTheSettingOff(t *testing.T) {
 	}
 }
 
+// TestMergedPRObserverPreservesAcceptanceOrder verifies end-to-end through
+// git.Core.RefreshOpenPR, SetOpenPRObserver, App.observeOpenPR and SQLite that
+// a second same-branch refresh cannot overtake an earlier in-flight observer
+// callback and leave the older PR persisted.
+func TestMergedPRObserverPreservesAcceptanceOrder(t *testing.T) {
+	t.Parallel()
+	m := newMergeCase(t, "feature/pr-order")
+	m.app.mergedPRs.interval = 20 * time.Millisecond
+	m.app.maintenance.firstReadsFallback = time.Millisecond
+	// Ensure origin/<branch> exists locally so lookupOpenPR asks the fake forge.
+	headRaw, _, err := m.app.gitCore().Execute(m.path, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatalf("rev-parse HEAD: %v", err)
+	}
+	testutil.RunGit(t, m.path, "update-ref", "refs/remotes/origin/"+m.branch(), strings.TrimSpace(headRaw))
+
+	if _, err := m.engine.Seed(forgefake.Fixture{Repos: []forgefake.Repo{{Forge: "github", Project: "acme/widgets", Pulls: []forgefake.Pull{
+		{Number: 10, Title: "Older PR", HeadRef: m.branch(), State: "open", NodeID: "PR_old_10"},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var delivered []int
+	var mu sync.Mutex
+	m.app.gitCore().SetOpenPRObserver(func(obs gitops.OpenPRObservation) {
+		if obs.PR != nil && obs.PR.Number == 10 {
+			close(firstEntered)
+			<-releaseFirst
+		}
+		mu.Lock()
+		if obs.PR != nil {
+			delivered = append(delivered, obs.PR.Number)
+		}
+		mu.Unlock()
+		m.app.observeOpenPR(obs)
+	})
+
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		m.app.gitCore().RefreshOpenPR(context.Background(), m.path)
+	}()
+	select {
+	case <-firstEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first RefreshOpenPR did not reach openPRObserver")
+	}
+
+	// Re-seed forge with PR #20 and launch a second same-branch refresh while
+	// callback #10 is still in flight: FIFO handoff must deliver #10 then #20
+	// so PR #20 wins in SQLite.
+	if _, err := m.engine.Seed(forgefake.Fixture{Repos: []forgefake.Repo{{Forge: "github", Project: "acme/widgets", Pulls: []forgefake.Pull{
+		{Number: 20, Title: "Newer PR", HeadRef: m.branch(), State: "open", NodeID: "PR_new_20"},
+	}}}}); err != nil {
+		close(releaseFirst)
+		<-firstDone
+		t.Fatal(err)
+	}
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		m.app.gitCore().RefreshOpenPR(context.Background(), m.path)
+	}()
+	// Wait briefly for #20 to finish its forge lookup and queue behind #10.
+	time.Sleep(50 * time.Millisecond)
+	close(releaseFirst)
+	<-firstDone
+	<-secondDone
+	m.app.mergedPRDrain(context.Background())
+
+	mu.Lock()
+	got := append([]int(nil), delivered...)
+	mu.Unlock()
+	if len(got) < 2 || got[0] != 10 || got[1] != 20 {
+		t.Fatalf("delivered order = %v, want [10 20 ...]", got)
+	}
+	if row := m.row(t, m.thread.ID); row.Number != 20 {
+		t.Fatalf("persisted PR = #%d, want #20", row.Number)
+	}
+}
+
 // mergedPRPollRunning reports whether the poll goroutine is running.
 func (c *mergedPRCleanupState) mergedPRPollRunning() bool {
 	c.pollMu.Lock()

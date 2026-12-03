@@ -525,9 +525,13 @@ func (a *App) mintReviewDiffSide(held reviewimage.Entry, size int64, err error) 
 
 func (a *App) reviewDiffImages() *reviewimage.Store {
 	a.reviewDiffImageOnce.Do(func() {
-		a.reviewDiffImageStore = reviewimage.New(reviewDiffImageBudget, reviewDiffImageTTL, reviewDiffImageMaxWait)
+		a.reviewDiffImageStore.Store(reviewimage.New(reviewDiffImageBudget, reviewDiffImageTTL, reviewDiffImageMaxWait))
 	})
-	return a.reviewDiffImageStore
+	store := a.reviewDiffImageStore.Load()
+	if a.shuttingDown.Load() {
+		store.Close()
+	}
+	return store
 }
 
 func (a *App) reviewDiffPinWait() time.Duration {

@@ -74,8 +74,21 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 		c.prCacheMu.RUnlock()
 		return entry.url, entry.number, entry.lookupError
 	}
-	epoch := c.prCacheEpochs[cwd]
 	c.prCacheMu.RUnlock()
+
+	canonicalCwd := CanonicalPath(cwd)
+	c.prCacheMu.Lock()
+	if entry, ok := c.prCache[key]; ok && entry.expiresAt.After(now) && (entry.forge == "" || currentForge == "" || entry.forge == currentForge) {
+		c.prCacheMu.Unlock()
+		return entry.url, entry.number, entry.lookupError
+	}
+	epoch := c.prEpochs.begin(cwd, canonicalCwd)
+	c.prCacheMu.Unlock()
+	defer func() {
+		c.prCacheMu.Lock()
+		c.prEpochs.end(cwd, canonicalCwd)
+		c.prCacheMu.Unlock()
+	}()
 
 	pushed, err := c.originHasBranch(ctx, cwd, branch)
 	if err != nil && ctx.Err() != nil {
@@ -83,8 +96,24 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 	}
 	if err == nil && !pushed {
 		origin := c.cachedOrigin(cwd)
-		c.storePRLookup(cwd, key, epoch, now, prCacheEntry{expiresAt: now.Add(prLookupTTL), origin: origin, forge: c.classifyOrigin(origin)})
-		c.observeOpenPR(cwd, branch, nil)
+		c.prCacheMu.Lock()
+		stored := c.storePRLookupLocked(cwd, key, epoch, now, prCacheEntry{
+			canonicalCwd: canonicalCwd,
+			expiresAt:    now.Add(prLookupTTL),
+			origin:       origin,
+			forge:        c.classifyOrigin(origin),
+		})
+		if stored {
+			c.prObserveQueue = append(c.prObserveQueue, OpenPRObservation{
+				Cwd:          cwd,
+				CanonicalCwd: canonicalCwd,
+				Branch:       branch,
+			})
+		}
+		c.prCacheMu.Unlock()
+		if stored {
+			c.flushOpenPRObservations()
+		}
 		return "", 0, ""
 	}
 	// A failed local check says nothing about the branch; the forge
@@ -153,20 +182,49 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 			}
 		}
 	}
-	c.storePRLookupLocked(cwd, key, epoch, answered, prCacheEntry{
-		url:         url,
-		number:      number,
-		lookupError: lookupError,
-		expiresAt:   expiresAt,
-		origin:      origin,
-		forge:       forge,
-		failures:    failures,
+	stored := c.storePRLookupLocked(cwd, key, epoch, answered, prCacheEntry{
+		canonicalCwd: canonicalCwd,
+		url:          url,
+		number:       number,
+		lookupError:  lookupError,
+		expiresAt:    expiresAt,
+		origin:       origin,
+		forge:        forge,
+		failures:     failures,
 	})
+	if stored && lookupError == "" {
+		c.prObserveQueue = append(c.prObserveQueue, OpenPRObservation{
+			Cwd:          cwd,
+			CanonicalCwd: canonicalCwd,
+			Branch:       branch,
+			PR:           open,
+		})
+	}
 	c.prCacheMu.Unlock()
-	if lookupError == "" {
-		c.observeOpenPR(cwd, branch, open)
+	if stored && lookupError == "" {
+		c.flushOpenPRObservations()
 	}
 	return url, number, lookupError
+}
+
+// flushOpenPRObservations delivers accepted open-PR answers in FIFO commit
+// order without holding prCacheMu during observer callbacks.
+func (c *Core) flushOpenPRObservations() {
+	c.prObserveMu.Lock()
+	defer c.prObserveMu.Unlock()
+	for {
+		c.prCacheMu.Lock()
+		if len(c.prObserveQueue) == 0 {
+			c.prCacheMu.Unlock()
+			return
+		}
+		batch := c.prObserveQueue
+		c.prObserveQueue = nil
+		c.prCacheMu.Unlock()
+		for _, obs := range batch {
+			c.observeOpenPR(obs)
+		}
+	}
 }
 
 // prLookupErrorDelay is how long the failures-th consecutive failed
@@ -202,24 +260,17 @@ func (c *Core) originHasBranch(ctx context.Context, cwd, branch string) (bool, e
 }
 
 func (c *Core) storePRLookup(cwd, key string, epoch uint64, now time.Time, entry prCacheEntry) {
+	if entry.canonicalCwd == "" {
+		entry.canonicalCwd = CanonicalPath(cwd)
+	}
 	c.prCacheMu.Lock()
 	defer c.prCacheMu.Unlock()
 	c.storePRLookupLocked(cwd, key, epoch, now, entry)
 }
 
-// storePRLookupLocked caches one lookup answer. An entry outlives its
-// expiry as the last thing known about its branch: it is never served as
-// a current answer then (both lookup paths gate on expiresAt), but a
-// failed lookup carries its PR forward and StatusFast shows it while the
-// next lookup runs. So no entry is dropped for its age. The map is bounded
-// by prCacheMaxEntries instead, evicting the entry stored longest ago, and
-// a removed worktree's entries go with it (ForgetPRCache). Callers hold
-// prCacheMu. epoch is cwd's prCacheEpochs count when the lookup started;
-// an invalidation of cwd since then discards the answer, which may
-// predate it.
-func (c *Core) storePRLookupLocked(cwd, key string, epoch uint64, now time.Time, entry prCacheEntry) {
-	if epoch != c.prCacheEpochs[cwd] {
-		return
+func (c *Core) storePRLookupLocked(cwd, key string, epoch uint64, now time.Time, entry prCacheEntry) bool {
+	if !c.prEpochs.current(cwd, epoch) {
+		return false
 	}
 	if _, ok := c.prCache[key]; !ok && len(c.prCache) >= prCacheMaxEntries {
 		oldestKey, oldest := "", time.Time{}
@@ -232,6 +283,7 @@ func (c *Core) storePRLookupLocked(cwd, key string, epoch uint64, now time.Time,
 	}
 	entry.storedAt = now
 	c.prCache[key] = entry
+	return true
 }
 
 // InvalidatePRCache makes every cached open-PR answer for cwd stale, so the
@@ -245,7 +297,7 @@ func (c *Core) InvalidatePRCache(cwd string) {
 	prefix := cwd + "\x00"
 	c.prCacheMu.Lock()
 	defer c.prCacheMu.Unlock()
-	c.prCacheEpochs[cwd]++
+	c.prEpochs.bump(cwd)
 	for key, entry := range c.prCache {
 		if strings.HasPrefix(key, prefix) {
 			entry.expiresAt = time.Time{}
@@ -262,9 +314,34 @@ func (c *Core) ForgetPRCache(cwd string) {
 	prefix := cwd + "\x00"
 	c.prCacheMu.Lock()
 	defer c.prCacheMu.Unlock()
-	c.prCacheEpochs[cwd]++
+	c.prEpochs.bump(cwd)
 	for key := range c.prCache {
 		if strings.HasPrefix(key, prefix) {
+			delete(c.prCache, key)
+		}
+	}
+}
+
+func (c *Core) discoverPRCacheMatching(seen map[string]struct{}, add func(string)) {
+	c.prCacheMu.RLock()
+	defer c.prCacheMu.RUnlock()
+	for key, entry := range c.prCache {
+		cwd, _, _ := strings.Cut(key, "\x00")
+		if matchesPathSet(seen, cwd, entry.canonicalCwd) {
+			add(cwd)
+			add(entry.canonicalCwd)
+		}
+	}
+	c.prEpochs.discoverMatching(seen, add)
+}
+
+func (c *Core) forgetPRCacheMatching(seen map[string]struct{}) {
+	c.prCacheMu.Lock()
+	defer c.prCacheMu.Unlock()
+	c.prEpochs.bumpMatching(seen)
+	for key, entry := range c.prCache {
+		cwd, _, _ := strings.Cut(key, "\x00")
+		if matchesPathSet(seen, cwd, entry.canonicalCwd) {
 			delete(c.prCache, key)
 		}
 	}

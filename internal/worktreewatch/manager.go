@@ -1,7 +1,9 @@
 package worktreewatch
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -92,9 +95,13 @@ type Manager struct {
 	polling bool
 	closed  bool
 
-	done     chan struct{}
-	loopDone chan struct{}
-	dispatch sync.WaitGroup
+	closing   atomic.Bool
+	setGen    atomic.Uint64
+	closeOnce sync.Once
+	closeDone chan struct{}
+	done      chan struct{}
+	loopDone  chan struct{}
+	dispatch  sync.WaitGroup
 	// pending is the set of project keys whose watches delivered an event
 	// since the last read; the loop owns it.
 	pending map[string]struct{}
@@ -129,12 +136,13 @@ func NewManager(cfg Config) *Manager {
 		cfg.LivenessInterval = DefaultLivenessInterval
 	}
 	m := &Manager{
-		cfg:      cfg,
-		projects: make(map[string]*projectWatch),
-		byDir:    make(map[string]map[string]struct{}),
-		done:     make(chan struct{}),
-		loopDone: make(chan struct{}),
-		pending:  make(map[string]struct{}),
+		cfg:       cfg,
+		projects:  make(map[string]*projectWatch),
+		byDir:     make(map[string]map[string]struct{}),
+		closeDone: make(chan struct{}),
+		done:      make(chan struct{}),
+		loopDone:  make(chan struct{}),
+		pending:   make(map[string]struct{}),
 	}
 	if !cfg.disableFSWatch {
 		fs, err := fsnotify.NewWatcher()
@@ -151,17 +159,44 @@ func NewManager(cfg Config) *Manager {
 	return m
 }
 
+// Generation returns the monotonic count of applied SetProjects updates.
+func (m *Manager) Generation() uint64 {
+	return m.setGen.Load()
+}
+
 // SetProjects makes the watched set equal to projects. Paths are compared
 // verbatim, so a caller must spell a project the same way every time; the
 // store's project row is that spelling. Newly added projects are read at
 // once and reported through OnChange; removed ones stop being watched and
 // receive no further calls after any call already running returns.
 func (m *Manager) SetProjects(projects []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
+	m.setProjects(projects, false, 0)
+}
+
+// SetProjectsAsyncIfGen runs SetProjects on a goroutine outside the caller's
+// shutdown wait group (such as App.unattendedLoops) so a stalled initial
+// filesystem snapshot or ExtraDir callback does not block Shutdown from
+// reaching CloseContext's bounded deadline. If close has already started or a
+// newer SetProjects call has already advanced Generation past expectedGen, the
+// stale snapshot is dropped without overwriting the newer watched set.
+func (m *Manager) SetProjectsAsyncIfGen(projects []string, expectedGen uint64) {
+	if m.closing.Load() || m.setGen.Load() != expectedGen {
 		return
 	}
+	copied := slices.Clone(projects)
+	go m.setProjects(copied, true, expectedGen)
+}
+
+func (m *Manager) setProjects(projects []string, checkGen bool, expectedGen uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.closing.Load() {
+		return
+	}
+	if checkGen && m.setGen.Load() != expectedGen {
+		return
+	}
+	m.setGen.Add(1)
 	want := make(map[string]struct{}, len(projects))
 	for _, project := range projects {
 		if strings.TrimSpace(project) == "" {
@@ -185,6 +220,9 @@ func (m *Manager) SetProjects(projects []string) {
 			if pw.extraDir == "." {
 				pw.extraDir = ""
 			}
+		}
+		if m.closed || m.closing.Load() {
+			return
 		}
 		m.projects[key] = pw
 		m.evaluateLocked(pw)
@@ -214,21 +252,47 @@ func (m *Manager) Polling() bool {
 // Close stops the loop, drops every watch and waits for OnChange calls in
 // flight to return. Idempotent.
 func (m *Manager) Close() {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return
+	_ = m.CloseContext(context.Background())
+}
+
+// CloseContext stops the loop, drops every watch and waits for OnChange calls
+// in flight until they finish or ctx ends. A single shared close goroutine and
+// completion signal cover the entire close operation (including acquiring m.mu,
+// draining loopDone, closing fs, and waiting on in-flight callbacks), so
+// repeated timed-out calls never spawn extra waiters and a stalled filesystem
+// call or hung callback cannot block Shutdown past ctx.
+func (m *Manager) CloseContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	m.closed = true
-	close(m.done)
-	m.mu.Unlock()
-	<-m.loopDone
-	if m.fs != nil {
-		if err := m.fs.Close(); err != nil {
-			log.Printf("worktreewatch: close fs watcher: %v", err)
-		}
+	m.closeOnce.Do(func() {
+		m.closing.Store(true)
+		close(m.done)
+		go func() {
+			defer close(m.closeDone)
+			m.mu.Lock()
+			m.closed = true
+			m.mu.Unlock()
+			<-m.loopDone
+			if m.fs != nil {
+				if err := m.fs.Close(); err != nil {
+					log.Printf("worktreewatch: close fs watcher: %v", err)
+				}
+			}
+			m.dispatch.Wait()
+		}()
+	})
+	select {
+	case <-m.closeDone:
+		return nil
+	default:
 	}
-	m.dispatch.Wait()
+	select {
+	case <-m.closeDone:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("worktree watcher did not finish closing: %w", ctx.Err())
+	}
 }
 
 func (m *Manager) forgetLocked(pw *projectWatch) {
@@ -329,7 +393,7 @@ func (m *Manager) armWatchesLocked(pw *projectWatch) {
 }
 
 func (m *Manager) dispatchLocked(pw *projectWatch) {
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return
 	}
 	if pw.running {
@@ -389,7 +453,7 @@ func (m *Manager) run(pw *projectWatch) {
 	for {
 		m.cfg.OnChange(pw.key, removed)
 		m.mu.Lock()
-		if pw.rerun && !m.closed {
+		if pw.rerun && !m.closed && !m.closing.Load() {
 			pw.rerun = false
 			removed = pw.takeRemovedLocked()
 			m.mu.Unlock()
@@ -438,6 +502,9 @@ func (m *Manager) projectsForEvent(name string) []string {
 func (m *Manager) evaluateAll() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed || m.closing.Load() {
+		return
+	}
 	for _, pw := range m.projects {
 		m.evaluateLocked(pw)
 	}
@@ -446,6 +513,10 @@ func (m *Manager) evaluateAll() {
 func (m *Manager) evaluatePending() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed || m.closing.Load() {
+		clear(m.pending)
+		return
+	}
 	for key := range m.pending {
 		if pw, ok := m.projects[key]; ok {
 			m.evaluateLocked(pw)

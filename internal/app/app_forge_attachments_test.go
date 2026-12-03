@@ -386,12 +386,12 @@ func TestForgeAttachmentDerivativeFollowsARefetchedOriginal(t *testing.T) {
 	app.git = core
 	now := time.Unix(1_700_000_000, 0)
 	app.forgeAttachOnce.Do(func() {
-		app.forgeAttachCache = contentcache.New(contentcache.Config[forgeattach.Attachment]{
+		app.forgeAttachCache.Store(contentcache.New(contentcache.Config[forgeattach.Attachment]{
 			MaxBytes: forgeattach.DefaultCacheBytes,
 			TTL:      time.Minute,
 			Size:     func(a forgeattach.Attachment) int64 { return int64(len(a.Data)) },
 			Now:      func() time.Time { return now },
-		})
+		}))
 	})
 
 	if _, err := app.FetchForgeAttachment(t.Context(), testGitLabPR, testUploadHref(), 0); err != nil {

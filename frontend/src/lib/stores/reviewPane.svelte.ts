@@ -1102,7 +1102,7 @@ export function createReviewPaneState(
   let conflictReconcilePermit: { key: string; release: () => void } | null = null;
   // Mounted surfaces by the layout pane that hosts them.
   const surfacePanes = new SvelteMap<string, number>();
-  let conflictCollapsedPaths: SvelteSet<string> = $state(new SvelteSet<string>());
+  let conflictCollapsedPaths: SvelteSet<string> = $state.raw(new SvelteSet<string>());
   // Expanded fold ids per path. Entries are replaced wholesale on expand
   // so the SvelteMap write re-derives conflictFiles.
   const conflictExpandedFolds = new SvelteMap<string, ReadonlySet<number>>();
@@ -1111,7 +1111,7 @@ export function createReviewPaneState(
   // following that job; this pane holds its own follow on it.
   const ci = createCISubjectState(() => (scope === 'pr' && prRef ? { kind: 'pr', backend, pr: prRef } : null));
   let submitTarget: 'agent' | 'pr' = $state('agent');
-  const resolvingThreadIds: SvelteSet<string> = $state(new SvelteSet<string>());
+  const resolvingThreadIds = new SvelteSet<string>();
   const resolveErrors = new SvelteMap<string, string>();
   let descriptionOpen = $state(false);
   let mergeOpen = $state(false);
@@ -1119,7 +1119,7 @@ export function createReviewPaneState(
   const overviewScrollTops = new SvelteMap<ReviewSectionId, number>();
   let unresolvedCursor: string | null = $state(null);
   let pendingConversationThreadId: string | null = $state(null);
-  let expandedPRThreadIds: SvelteSet<string> = $state(new SvelteSet<string>());
+  const expandedPRThreadIds = new SvelteSet<string>();
   let commits: BranchCommit[] = $state([]);
   let commitsTotal: number | null = $state(0);
   let selectedCommitSHA: string | null = $state(null);
@@ -1222,7 +1222,7 @@ export function createReviewPaneState(
   // the editor's mount effect. Without it, an editor row remounting as
   // it re-enters the render buffer would steal focus mid-scroll.
   let pendingEditorFocusId: string | null = null;
-  let collapsedPaths: SvelteSet<string> = $state(new SvelteSet<string>());
+  let collapsedPaths: SvelteSet<string> = $state.raw(new SvelteSet<string>());
   // Explicit user collapse/expand choices, by path. Reloads re-derive
   // the DEFAULT collapse set from the fresh patch but must not undo
   // what the user deliberately opened or closed mid-read; overrides

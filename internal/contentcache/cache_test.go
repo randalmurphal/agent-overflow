@@ -368,3 +368,29 @@ func TestCacheBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) 
 	defer cache.mu.Unlock()
 	t.Fatalf("rearmed background sweep did not reclaim B and C: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
 }
+
+func TestCacheCloseRejectsLatePutAndLeavesNoSweepTimer(t *testing.T) {
+	t.Parallel()
+	cache := New(Config[[]byte]{
+		MaxBytes: 1 << 20,
+		TTL:      30 * time.Minute,
+		Size:     func(v []byte) int64 { return int64(len(v)) },
+	})
+	entry := put(t, cache, "before-close", 1024)
+	cache.Close()
+
+	if _, ok := cache.Get(entry.ID); ok {
+		t.Fatal("Get returned entry after Close")
+	}
+	if _, ok := cache.Lookup("before-close"); ok {
+		t.Fatal("Lookup returned entry after Close")
+	}
+	if _, err := cache.Put("after-close", make([]byte, 1024)); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Put after Close = %v, want ErrClosed", err)
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.bytes != 0 || cache.sweepTimer != nil {
+		t.Fatalf("closed cache retained state: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
+	}
+}

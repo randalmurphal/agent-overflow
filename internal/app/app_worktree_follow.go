@@ -178,6 +178,7 @@ func (a *App) resolveProviderWorkspaceTarget(project, cwd string) (GitWorkspaceS
 // failure is reported on the exiting thread, whose tool
 // result this reaction belongs to.
 func (a *App) reclaimProviderRemovedWorktree(projectID, project, worktreePath, exitingThreadID string) {
+	a.gitCore().ForgetWorktree(worktreePath, gitops.CanonicalPath(worktreePath))
 	removal := &worktreeRemoval{projectID: projectID, project: project, path: worktreePath, cause: removedByClaudeCause}
 	a.reclaimRemovedWorktree(removal, exitingThreadID, true, func(_ []string, problem string) {
 		a.emitWireErrorToThread(exitingThreadID, fmt.Sprintf("Claude removed worktree %s, but %s", worktreePath, problem))
@@ -287,24 +288,35 @@ func (a *App) settlePendingWorktreeExit(threadID, sessionToken string, followed 
 	if !a.pendingWorktreeExits.settle(threadID, sessionToken) || followed {
 		return
 	}
+	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
+		return
+	}
 	go a.resweepThreadProject(threadID)
 }
 
 // resweepThreadProject reconciles the worktrees of threadID's project
 // against the registry, reattaching the thread if its worktree is gone.
+// Store admission is scoped strictly to the SQLite reads here (never held
+// across session teardown or provider close so Shutdown cannot block).
 func (a *App) resweepThreadProject(threadID string) {
-	thread, err := a.store.GetThread(threadID)
-	if err == nil && thread.ProjectID == "" {
-		// A thread outside every project has no worktrees to sweep.
+	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
 		return
 	}
-	if err == nil {
-		var project store.Project
-		project, err = a.store.GetProject(thread.ProjectID)
-		if err == nil {
-			a.reconcileProjectWorktrees(project.Path, nil)
-			return
-		}
+	doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true)
+	if !ok {
+		return
 	}
-	a.emitErrorToThread(threadID, fmt.Sprintf("AO could not recheck this thread's worktree after Claude's ExitWorktree call: %v", err))
+	thread, err := a.store.GetThread(threadID)
+	var project store.Project
+	if err == nil && thread.ProjectID != "" {
+		project, err = a.store.GetProject(thread.ProjectID)
+	}
+	if err != nil {
+		a.emitErrorToThread(threadID, fmt.Sprintf("AO could not recheck this thread's worktree after Claude's ExitWorktree call: %v", err))
+	}
+	doneStore()
+	if err != nil || thread.ProjectID == "" {
+		return
+	}
+	a.reconcileProjectWorktrees(project.Path, nil)
 }

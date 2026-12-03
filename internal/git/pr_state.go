@@ -16,9 +16,10 @@ import (
 // the forge, or the local check that origin lacks the branch, was asked,
 // not the cache. PR is the branch's open PR, nil when it has none.
 type OpenPRObservation struct {
-	Cwd    string
-	Branch string
-	PR     *GitPR
+	Cwd          string
+	CanonicalCwd string
+	Branch       string
+	PR           *GitPR
 }
 
 // SetOpenPRObserver installs fn to receive every fresh open-PR answer
@@ -33,9 +34,9 @@ func (c *Core) SetOpenPRObserver(fn func(OpenPRObservation)) {
 	c.openPRObserver.Store(&fn)
 }
 
-func (c *Core) observeOpenPR(cwd, branch string, pr *GitPR) {
+func (c *Core) observeOpenPR(obs OpenPRObservation) {
 	if fn := c.openPRObserver.Load(); fn != nil {
-		(*fn)(OpenPRObservation{Cwd: cwd, Branch: branch, PR: pr})
+		(*fn)(obs)
 	}
 }
 

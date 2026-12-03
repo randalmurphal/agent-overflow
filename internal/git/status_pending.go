@@ -72,8 +72,22 @@ func (c *Core) resolveGitDir(cwd string) string {
 	cached, ok := c.gitDirCache[cwd]
 	c.gitDirCacheMu.RUnlock()
 	if ok {
-		return cached
+		return cached.dir
 	}
+
+	canonical := CanonicalPath(cwd)
+	c.gitDirCacheMu.Lock()
+	if cached, ok := c.gitDirCache[cwd]; ok {
+		c.gitDirCacheMu.Unlock()
+		return cached.dir
+	}
+	epoch := c.gitDirEpochs.begin(cwd, canonical)
+	c.gitDirCacheMu.Unlock()
+	defer func() {
+		c.gitDirCacheMu.Lock()
+		c.gitDirEpochs.end(cwd, canonical)
+		c.gitDirCacheMu.Unlock()
+	}()
 
 	result, err := c.run(cwd, "rev-parse", "--git-dir")
 	if err != nil || result.exitCode != 0 {
@@ -86,8 +100,11 @@ func (c *Core) resolveGitDir(cwd string) string {
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(cwd, gitDir)
 	}
+	commonDir := gitDirToCommonDirClean(CanonicalPath(gitDir))
 	c.gitDirCacheMu.Lock()
-	c.gitDirCache[cwd] = gitDir
+	if c.gitDirEpochs.current(cwd, epoch) {
+		c.gitDirCache[cwd] = dirCacheEntry{dir: gitDir, commonDir: commonDir, canonical: canonical}
+	}
 	c.gitDirCacheMu.Unlock()
 	return gitDir
 }

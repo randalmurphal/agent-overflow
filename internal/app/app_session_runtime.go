@@ -38,6 +38,13 @@ func (m sessionManager) put(threadID string, entry session) {
 	m.runtime.Put(threadID, entry)
 	m.changed(threadID)
 }
+func (m sessionManager) putIfOpen(threadID string, entry session) bool {
+	if !m.runtime.PutIfOpen(threadID, entry) {
+		return false
+	}
+	m.changed(threadID)
+	return true
+}
 func (m sessionManager) take(threadID string) (session, bool) {
 	entry, ok := m.runtime.Take(threadID)
 	m.changed(threadID)
@@ -106,6 +113,13 @@ func (m sessionManager) takeIdle(threadID string, cutoffNano int64) (session, bo
 func (m sessionManager) snapshot() map[string]session { return m.runtime.Snapshot() }
 func (m sessionManager) snapshotAndClear() map[string]session {
 	cleared := m.runtime.SnapshotAndClear()
+	for threadID := range cleared {
+		m.changed(threadID)
+	}
+	return cleared
+}
+func (m sessionManager) closeAndSnapshot() map[string]session {
+	cleared := m.runtime.CloseAndSnapshot()
 	for threadID := range cleared {
 		m.changed(threadID)
 	}
@@ -181,10 +195,15 @@ func (a *App) closeProviderSession(threadID string, sess session) error {
 	// events (the session's own "disconnected" among them) queued rather
 	// than handled. Callers rely on those being handled when this returns;
 	// any a stalled worker still holds are refused once a replacement
-	// start commits the thread to its own session.
-	a.drainProviderEvents(threadID, "close provider session")
-	a.reportClaudeLostWrites(threadID, sess)
-	a.settlePendingWorktreeExit(threadID, sess.Token, false)
+	// start commits the thread to its own session. Gate behind activeStoreWG
+	// so a close that hung past Shutdown Step 4's timeout and returns after
+	// Step 4a2 / Step 9 closed SQLite does not touch a closed store.
+	if doneStore, ok := a.beginActiveStoreRestore(context.Background(), false); ok {
+		a.drainProviderEvents(threadID, "close provider session")
+		a.reportClaudeLostWrites(threadID, sess)
+		a.settlePendingWorktreeExit(threadID, sess.Token, false)
+		doneStore()
+	}
 	if closeErr != nil {
 		return fmt.Errorf("close %s session for thread %s: %w", sess.Provider, threadID, closeErr)
 	}

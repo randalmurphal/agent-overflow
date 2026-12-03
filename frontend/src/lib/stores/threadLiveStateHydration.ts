@@ -2,10 +2,8 @@ import { isPendingFlushRow } from '../utils/userMessageMeta';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { threadBackend } from '../transport/entityIndex';
 import {
-  codexAgentRevision,
-  hydrateCodexAgents,
-  hydrateSubagentProgress,
-  subagentProgressRevision,
+  beginSubagentSnapshotRead,
+  type SubagentSnapshotRead,
 } from './subagentProgress.svelte';
 import { threadHasScope } from '../transport/entityScopes';
 import { pageGrantsKnown } from '../transport/scopes';
@@ -103,6 +101,8 @@ export interface LiveStateFetchResult {
    * queue events overtook this read without restating pending dispatches.
    */
   apply(onStaleQueue: () => void): void;
+  /** Release per-read invalidation handles if the caller cancels before apply(). */
+  dispose(): void;
 }
 
 export interface ThreadLiveStateHydration {
@@ -155,15 +155,12 @@ export function createThreadLiveStateHydration(
     snapshot: ThreadLiveState,
     threadID: string,
     guard: LiveStateHydrationGuard,
+    subagentRead: SubagentSnapshotRead,
     applyInteractive: (snapshot: PendingInteractiveRequests | null | undefined) => void,
   ): void {
     if (snapshot.threadId !== threadID) return;
-    hydrateCodexAgents(threadID, (snapshot.codexAgents ?? []) as Item[], guard.codexAgentRevisionAtRequest);
-    hydrateSubagentProgress(
-      threadID,
-      (snapshot.subagentProgress ?? []) as SubagentProgressEvent[],
-      guard.subagentProgressRevisionAtRequest,
-    );
+    subagentRead.hydrateCodexAgents((snapshot.codexAgents ?? []) as Item[]);
+    subagentRead.hydrateProgress((snapshot.subagentProgress ?? []) as SubagentProgressEvent[]);
     applyActiveTurnSnapshot(snapshot, threadID, guard.activeTurnAtRequest);
 
     if (getQueueRevisionForThread(threadID) === guard.queueRevisionAtRequest) {
@@ -248,6 +245,7 @@ export function createThreadLiveStateHydration(
     // single-phase form: apply-time comparisons against these detect
     // registries that moved while the snapshot was in flight.
     const backend = requireEntityBackend(threadBackend(threadID));
+    const subagentRead = beginSubagentSnapshotRead(threadID);
     const reconcileInteractive = options.pendingInteractiveState.beginSnapshot();
     const applyInteractive = (snapshot: PendingInteractiveRequests | null | undefined): void => {
       replaceInteractiveRequestsForThread(threadID, reconcileInteractive(snapshot));
@@ -255,8 +253,6 @@ export function createThreadLiveStateHydration(
     const guard: LiveStateHydrationGuard = {
       compactingRevisionAtRequest: compactingRevision(threadID),
       shellRunRevisionAtRequest: shellRunRevision(threadID),
-      codexAgentRevisionAtRequest: codexAgentRevision(threadID),
-      subagentProgressRevisionAtRequest: subagentProgressRevision(threadID),
       activeTurnAtRequest: getActiveTurn(threadID),
       queueRevisionAtRequest: getQueueRevisionForThread(threadID),
       liveTodoRevisionAtRequest: options.liveTodoState.revision,
@@ -356,6 +352,10 @@ export function createThreadLiveStateHydration(
 
     await unsavedRowsRead;
 
+    if (snapshot === null) {
+      subagentRead.release();
+    }
+
     let tokenConsumed = false;
     return {
       error: snapshotError ?? unsavedRowsError,
@@ -368,7 +368,7 @@ export function createThreadLiveStateHydration(
           }
           if (snapshot) {
             const queueStale = getQueueRevisionForThread(threadID) !== guard.queueRevisionAtRequest;
-            applyThreadLiveStateSnapshot(snapshot, threadID, guard, applyInteractive);
+            applyThreadLiveStateSnapshot(snapshot, threadID, guard, subagentRead, applyInteractive);
             // Queue events do not restate pending dispatches. A superseded
             // snapshot still owes recovery of a potentially missed flush.
             if (queueStale) onStaleQueue();
@@ -381,9 +381,13 @@ export function createThreadLiveStateHydration(
             options.unsavedRows.hydrateSnapshotIfUnchanged(unsavedRows, guard.unsavedRowsRevisionAtRequest);
           }
         } finally {
+          subagentRead.release();
           tokenConsumed = true;
           finishThreadLiveStateHydration(threadID, hydrationToken);
         }
+      },
+      dispose(): void {
+        subagentRead.release();
       },
     };
   }

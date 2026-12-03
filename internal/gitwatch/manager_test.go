@@ -805,12 +805,16 @@ func TestFailedInitialFetchRemovesItsWatches(t *testing.T) {
 	if _, err := mgr.Subscribe(t.Context(), dir); err == nil {
 		t.Fatalf("expected initial fetch error to propagate")
 	}
+	// Baseline any event already queued before notify.Stop ran (for example an
+	// initial macOS FSEvents root-create event) so the check tests only
+	// post-failure delivery.
+	_, beforeEvents := watched.queued()
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if channels, events := watched.queued(); channels != 1 || events != 0 {
-		t.Fatalf("%d installs hold %d events after a failed Subscribe, want 1 install and no event", channels, events)
+	if channels, events := watched.queued(); channels != 1 || events != beforeEvents {
+		t.Fatalf("%d installs gained %d events after a failed Subscribe (before=%d after=%d), want 1 install and no new event", channels, events-beforeEvents, beforeEvents, events)
 	}
 }
 
@@ -858,14 +862,18 @@ func TestRacingSubscribesKeepOneSetOfWatches(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("%d watchers, want 1", count)
 	}
-	// With the winner stopped too, no channel may still be watched.
+	// With the winner stopped too, no channel may still be watched. Baseline
+	// any event queued on the losing channel before notify.Stop ran (for
+	// example an initial FSEvents root-create event on macOS) so the check
+	// tests only post-Close delivery.
 	mgr.Close()
+	_, beforeEvents := watched.queued()
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if channels, events := watched.queued(); channels != 2 || events != 0 {
-		t.Fatalf("%d installs hold %d events after both watchers ended, want 2 installs and no event", channels, events)
+	if channels, events := watched.queued(); channels != 2 || events != beforeEvents {
+		t.Fatalf("%d installs gained %d events after both watchers ended (before=%d after=%d), want 2 installs and no new event", channels, events-beforeEvents, beforeEvents, events)
 	}
 }
 

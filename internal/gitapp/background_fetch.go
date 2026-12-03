@@ -176,8 +176,11 @@ func (s *Service) RunBackgroundFetchPass(ctx context.Context) {
 		if ctx.Err() != nil || s.shuttingDown() {
 			return
 		}
-		commonDir, err := s.core.CommonDir(path)
+		commonDir, err := s.core.CommonDirContext(ctx, path)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			key := backgroundFetchPathKey + path
 			live[key] = struct{}{}
 			if s.fetch.errors.shouldLog(key, err.Error()) {

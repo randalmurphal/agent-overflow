@@ -38,12 +38,32 @@ func repoMetaGet[T any](mu *sync.RWMutex, m map[string]repoMetaEntry[T], key str
 	return entry.value, true
 }
 
-// repoMetaPut stores value and sweeps expired sibling entries so the map
-// stays bounded by the number of active repositories, mirroring
-// recordOrigin's sweep-on-write.
-func repoMetaPut[T any](mu *sync.RWMutex, m map[string]repoMetaEntry[T], key string, value T, now time.Time) {
+func (c *Core) beginRepoMetaRead(key string) (uint64, func()) {
+	c.repoMetaMu.Lock()
+	epoch := c.repoMetaEpochs.begin(key, "")
+	c.repoMetaMu.Unlock()
+	return epoch, func() {
+		c.repoMetaMu.Lock()
+		c.repoMetaEpochs.end(key, "")
+		c.repoMetaMu.Unlock()
+	}
+}
+
+func (c *Core) repoMetaEpochCurrent(key string, epoch uint64) bool {
+	c.repoMetaMu.RLock()
+	defer c.repoMetaMu.RUnlock()
+	return c.repoMetaEpochs.current(key, epoch)
+}
+
+// repoMetaPut stores value when key's per-repo epoch still matches (no project
+// eviction raced this probe) and sweeps expired sibling entries so the map
+// stays bounded by the number of active repositories.
+func repoMetaPut[T any](mu *sync.RWMutex, epochs *keyEpochs, expectedEpoch uint64, m map[string]repoMetaEntry[T], key string, value T, now time.Time) {
 	mu.Lock()
 	defer mu.Unlock()
+	if !epochs.current(key, expectedEpoch) {
+		return
+	}
 	m[key] = repoMetaEntry[T]{value: value, expiresAt: now.Add(repoMetaTTL)}
 	for k, entry := range m {
 		if entry.expiresAt.Before(now) {
@@ -77,14 +97,18 @@ func (c *Core) repoMetaKey(cwd string) string {
 func (c *Core) defaultBranchName(cwd string) (string, error) {
 	key := c.repoMetaKey(cwd)
 	now := c.nowFn()
+	var metaEpoch uint64
 	if key != "" {
 		if branch, ok := repoMetaGet(&c.repoMetaMu, c.defaultBranchCache, key, now); ok {
 			return branch, nil
 		}
+		var endRead func()
+		metaEpoch, endRead = c.beginRepoMetaRead(key)
+		defer endRead()
 	}
 	branch, err := c.readDefaultBranchName(cwd)
-	if err == nil && branch != "" && key != "" {
-		repoMetaPut(&c.repoMetaMu, c.defaultBranchCache, key, branch, now)
+	if err == nil && branch != "" && key != "" && c.repoMetaEpochCurrent(key, metaEpoch) && c.commonDirMatches(cwd, key) {
+		repoMetaPut(&c.repoMetaMu, &c.repoMetaEpochs, metaEpoch, c.defaultBranchCache, key, branch, now)
 	}
 	return branch, err
 }
@@ -100,14 +124,18 @@ func (c *Core) defaultBranchName(cwd string) (string, error) {
 func (c *Core) originRemote(cwd string) originIdentity {
 	key := c.repoMetaKey(cwd)
 	now := c.nowFn()
+	var metaEpoch uint64
 	if key != "" {
 		if origin, ok := repoMetaGet(&c.repoMetaMu, c.originCache, key, now); ok {
 			return origin
 		}
+		var endRead func()
+		metaEpoch, endRead = c.beginRepoMetaRead(key)
+		defer endRead()
 	}
 	origin := c.readOriginRemote(cwd)
-	if origin.known && key != "" {
-		repoMetaPut(&c.repoMetaMu, c.originCache, key, origin, now)
+	if origin.known && key != "" && c.repoMetaEpochCurrent(key, metaEpoch) && c.commonDirMatches(cwd, key) {
+		repoMetaPut(&c.repoMetaMu, &c.repoMetaEpochs, metaEpoch, c.originCache, key, origin, now)
 	}
 	return origin
 }
@@ -122,6 +150,7 @@ func (c *Core) invalidateRepoMeta(cwd string) {
 		return
 	}
 	c.repoMetaMu.Lock()
+	c.repoMetaEpochs.bump(key)
 	delete(c.defaultBranchCache, key)
 	delete(c.originCache, key)
 	c.repoMetaMu.Unlock()

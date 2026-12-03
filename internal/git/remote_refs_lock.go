@@ -26,13 +26,16 @@ func (c *Core) lockRemoteRefs(spec commandSpec) (commonDir string, unlock func()
 	if !spec.updatesRemoteRefs && (spec.binary != "git" || !isRemoteRefsCommand(spec.args)) {
 		return "", func() {}, nil
 	}
-	commonDir, err = c.CommonDir(spec.cwd)
-	if err != nil {
-		return "", func() {}, nil
-	}
 	ctx := spec.ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	commonDir, err = c.CommonDirContext(ctx, spec.cwd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", func() {}, ctx.Err()
+		}
+		return "", func() {}, nil
 	}
 	unlock, err = remoteRefsLocks.LockCtx(ctx, commonDir)
 	return commonDir, unlock, err

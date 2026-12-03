@@ -21,6 +21,7 @@ import {
   resetProposedPlanCacheForTests,
 } from './proposedPlans.svelte';
 import { trimColdCaches } from '../utils/idleCacheTrim';
+import { applyItemStreamEvent } from './eventsItemStream';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
 import { noteThread } from '../transport/entityIndex';
@@ -325,6 +326,77 @@ describe('proposed-plan refresh / sync upsert race', () => {
       expect(getPlanComments('thread-cold-race', 'plan-1').map((c) => c.id)).toEqual(['c-fresh']);
     } finally {
       errorSpy.mockRestore();
+    }
+  });
+
+  it('surfaces server-only plans during sustained 50ms upserts against a 100ms RPC without losing concurrent upserts', async () => {
+    vi.useFakeTimers();
+    const release = retainProposedPlanEventListener(() => 'thread-starve');
+    try {
+      const serverOnly = planItem({ id: 'plan-server', threadId: 'thread-starve', turnIndex: 1, itemIndex: 0 });
+      setBindingMock('ListThreadProposedPlans', () => new Promise<Item[]>((resolve) => {
+        setTimeout(() => resolve([serverOnly]), 100);
+      }));
+
+      // Drive real onItemUpsert traffic every 50ms (< 100ms debounce) while the
+      // 100ms RPC is in flight. Even though a fresh upsert lands mid-RPC, the
+      // server-only plan must appear and the latest upserted plan must survive.
+      for (let i = 1; i <= 26; i += 1) {
+        const next = planItem({
+          id: 'plan-live',
+          threadId: 'thread-starve',
+          turnIndex: 2,
+          itemIndex: 0,
+          updatedAt: i,
+          summary: `Rev ${i}`,
+        });
+        applyItemStreamEvent({ action: 'upsert', threadId: next.threadId, item: next });
+        await vi.advanceTimersByTimeAsync(50);
+      }
+
+      const ids = getThreadProposedPlans('thread-starve').map((p) => p.id);
+      expect(ids).toEqual(['plan-server', 'plan-live']);
+      expect(getThreadCurrentProposedPlan('thread-starve')?.summary).toBe('Rev 26');
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+  });
+
+  it('disposes per-thread refresh schedulers on 64-thread LRU eviction and listener release without test resets', async () => {
+    vi.useFakeTimers();
+    const fetchedThreads: string[] = [];
+    setBindingMock('ListThreadProposedPlans', async (threadId: string) => {
+      fetchedThreads.push(threadId);
+      return [];
+    });
+
+    const release = retainProposedPlanEventListener();
+    try {
+      // Push 80 distinct threads past the 64-thread LRU cap before their
+      // 100ms refresh timers fire: evicted threads must have their schedulers
+      // disposed rather than firing stale RPCs later.
+      for (let i = 0; i < 80; i += 1) {
+        vi.setSystemTime(10_000 + i);
+        const next = planItem({ id: `p-${i}`, threadId: `t-${i}` });
+        applyItemStreamEvent({ action: 'upsert', threadId: next.threadId, item: next });
+      }
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(fetchedThreads).not.toContain('t-0');
+      expect(fetchedThreads).not.toContain('t-15');
+      expect(fetchedThreads).toContain('t-79');
+
+      // Releasing the last listener disposes pending schedulers immediately.
+      fetchedThreads.length = 0;
+      const tail = planItem({ id: 'p-tail', threadId: 't-79', updatedAt: 99, summary: 'tail' });
+      applyItemStreamEvent({ action: 'upsert', threadId: tail.threadId, item: tail });
+      release();
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(fetchedThreads).toEqual([]);
+    } finally {
+      release();
+      vi.useRealTimers();
     }
   });
 });

@@ -144,21 +144,35 @@ func (t threadToolsApp) returnRequestLocked(token string) bool {
 // superseded: its request moves to the assistant's current thread, receipt
 // and all, and is queued there.
 func (t threadToolsApp) requeueRequest(token, targetThreadID string, message usermessage.AgentMessage) error {
+	_, err := t.requeueRequestWithLock(token, targetThreadID, message, false)
+	return err
+}
+
+// requeueRequestWithLock returns the thread ID that currently owns the receipt
+// (after any assistant handoff retargeting) so callers settling a failed
+// requeue settle against the receipt's current target rather than a superseded
+// thread ID.
+func (t threadToolsApp) requeueRequestWithLock(token, targetThreadID string, message usermessage.AgentMessage, targetMutationsHeld bool) (string, error) {
 	if current, ok := t.app.assistantCurrentThread(targetThreadID); ok {
 		moved, err := t.app.store.RetargetThreadReceipt(token, targetThreadID, current)
 		if err != nil {
-			return fmt.Errorf("requeue request %s on the assistant's current thread: %w", token, err)
+			return targetThreadID, fmt.Errorf("requeue request %s on the assistant's current thread: %w", token, err)
 		}
 		if moved {
 			targetThreadID = current
+			targetMutationsHeld = false
 		}
 	}
 	receipt, found, err := t.app.store.GetThreadRequestReceipt(token)
 	if err != nil {
-		return fmt.Errorf("requeue request %s: %w", token, err)
+		return targetThreadID, fmt.Errorf("requeue request %s: %w", token, err)
 	}
 	if !found || receipt.State != store.ThreadReceiptAccepted {
-		return nil
+		return targetThreadID, nil
+	}
+	if receipt.TargetThreadID != "" && receipt.TargetThreadID != targetThreadID {
+		targetThreadID = receipt.TargetThreadID
+		targetMutationsHeld = false
 	}
 	origin := &agentmeta.OriginThread{
 		ComputerID:   receipt.SourceComputerID,
@@ -172,18 +186,20 @@ func (t threadToolsApp) requeueRequest(token, targetThreadID string, message use
 		origin.Facts = written.Facts
 	}
 	_, err = t.app.registerQueueItem(targetThreadID, message.Text(), SendMessageOptions{SendID: threadRequestSendID(token)}, injectedQueueOptions{
-		preserveDraft:     true,
-		held:              true,
-		appWritten:        true,
-		heldWhileArchived: true,
-		origin:            agentmeta.OriginAgentThread,
-		originThread:      origin,
-		onDurable:         func(session string) { t.requestDispatched(token, targetThreadID, session) },
+		preserveDraft:       true,
+		held:                true,
+		appWritten:          true,
+		heldWhileArchived:   true,
+		allowDuringShutdown: true,
+		mutationsHeld:       targetMutationsHeld,
+		origin:              agentmeta.OriginAgentThread,
+		originThread:        origin,
+		onDurable:           func(session string) { t.requestDispatched(token, targetThreadID, session) },
 	})
 	if err != nil {
-		return fmt.Errorf("requeue request %s: %w", token, err)
+		return targetThreadID, fmt.Errorf("requeue request %s: %w", token, err)
 	}
-	return nil
+	return targetThreadID, nil
 }
 
 // markRequestDispatched moves the receipt to `running` once its queued
