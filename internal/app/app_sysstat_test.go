@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/sysstat"
+	"agent-overflow/internal/transport"
 )
 
 // TestEmitSystemStats_HappyPath confirms a successful sample lands on
@@ -140,5 +141,53 @@ func TestStartSystemStatsSampler_ExitsOnAppCtxCancel(t *testing.T) {
 	case <-sampled:
 		t.Fatal("Sample fired after appCancel — loop did not honour ctx.Done()")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestTickSystemStats_GatesOnConnectedClient(t *testing.T) {
+	app := newTestAppWithStore(t)
+	bus := transport.NewEventBus(8)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+
+	origSample := systemStatsSampleFn
+	origPrime := systemStatsPrimeFn
+	t.Cleanup(func() {
+		systemStatsSampleFn = origSample
+		systemStatsPrimeFn = origPrime
+	})
+	primes := 0
+	systemStatsPrimeFn = func(context.Context) { primes++ }
+	samples := 0
+	systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
+		samples++
+		return sysstat.Reading{CPUPercent: 12.5, MemUsedBytes: 2 << 30, MemTotalBytes: 8 << 30}, nil
+	}
+
+	// Connected right after boot prime -> samples immediately on first tick.
+	sub0 := bus.Subscribe()
+	primed := app.tickSystemStats(context.Background(), true)
+	if !primed || primes != 0 || samples != 1 {
+		t.Fatalf("connected boot tick: primed=%v primes=%d samples=%d, want true/0/1", primed, primes, samples)
+	}
+
+	// Last subscriber disconnects -> tick drops primed and skips sampling.
+	sub0.Close()
+	primed = app.tickSystemStats(context.Background(), primed)
+	if primed || primes != 0 || samples != 1 {
+		t.Fatalf("idle tick: primed=%v primes=%d samples=%d, want false/0/1", primed, primes, samples)
+	}
+
+	// Reconnecting after idle re-primes first, then samples fresh 2s windows.
+	sub1 := bus.Subscribe()
+	t.Cleanup(sub1.Close)
+	primed = app.tickSystemStats(context.Background(), primed)
+	if !primed || primes != 1 || samples != 1 {
+		t.Fatalf("reconnect prime tick: primed=%v primes=%d samples=%d, want true/1/1", primed, primes, samples)
+	}
+	primed = app.tickSystemStats(context.Background(), primed)
+	primed = app.tickSystemStats(context.Background(), primed)
+	if !primed || primes != 1 || samples != 3 {
+		t.Fatalf("post-prime ticks: primed=%v primes=%d samples=%d, want true/1/3", primed, primes, samples)
 	}
 }

@@ -213,7 +213,7 @@ func (s *Store) discard(e *entry, d *download) {
 	s.mu.Unlock()
 	d.releasePrev(s)
 	if err := d.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-		s.reports.report("close unfinished CI log", err)
+		s.reports.Report("close unfinished CI log", err)
 	}
 	s.remove("remove unfinished CI log", d.file.Name())
 }
@@ -223,7 +223,7 @@ func (d *download) releasePrev(s *Store) {
 		return
 	}
 	if err := d.prevFile.Close(); err != nil {
-		s.reports.report("close CI log", err)
+		s.reports.Report("close CI log", err)
 	}
 	s.release(d.prev)
 	d.prev, d.prevFile = nil, nil

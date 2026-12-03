@@ -549,16 +549,13 @@ type Catalog struct {
 	// baseSlugs answers "is this slug the hand catalog's or learned from the
 	// wire" without a scan per stored row.
 	baseSlugs map[string]bool
-	entries   map[string]catalogEntry
-	order     []string
+	entries   map[provider.ProbeCacheKey]catalogEntry
+	order     []provider.ProbeCacheKey
 }
 
 type catalogEntry struct {
 	models []provider.ModelInfo
 	drift  string
-	// binary is the ProbeCacheKey.Binary this entry was learned from, kept
-	// so DropBinary can void every claim about a binary that changed.
-	binary string
 	// learned is what this identity's answers have reported beyond the
 	// shipped catalog: wire-only models, and shipped models carrying a flag
 	// only the wire states (fast mode, a known auto-mode answer). It holds
@@ -598,7 +595,7 @@ func NewCatalogWith(base []provider.ModelInfo) *Catalog {
 	return &Catalog{
 		base:      provider.CloneModels(base),
 		baseSlugs: baseSlugs,
-		entries:   make(map[string]catalogEntry),
+		entries:   make(map[provider.ProbeCacheKey]catalogEntry),
 	}
 }
 
@@ -631,13 +628,12 @@ func (c *Catalog) Store(key provider.ProbeCacheKey, wire []claude.WireModel, wir
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	encoded := key.String()
-	previous, existed := c.entries[encoded]
+	previous, existed := c.entries[key]
 
 	if len(wire) == 0 && existed {
 		notice := !previous.wireEmpty && (len(previous.learned) > 0 || previous.drift != "")
 		previous.wireEmpty = true
-		c.entries[encoded] = previous
+		c.entries[key] = previous
 		if !notice {
 			return nil
 		}
@@ -650,14 +646,13 @@ func (c *Catalog) Store(key provider.ProbeCacheKey, wire []claude.WireModel, wir
 	models, learned, drift := c.mergeRetainingLocked(wire, previous.learned)
 	report := FormatDrift(drift)
 
-	c.entries[encoded] = catalogEntry{
+	c.entries[key] = catalogEntry{
 		models:  models,
 		drift:   report,
-		binary:  key.Binary,
 		learned: learned,
 		wire:    claude.CloneWireModels(wire),
 	}
-	c.touchOrderLocked(encoded, existed)
+	c.touchOrderLocked(key, existed)
 	if existed && previous.drift == report {
 		return nil
 	}
@@ -739,7 +734,7 @@ type Snapshot struct {
 func (c *Catalog) Export(key provider.ProbeCacheKey) (Snapshot, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.entries[key.String()]
+	entry, ok := c.entries[key]
 	if !ok {
 		return Snapshot{}, false
 	}
@@ -772,16 +767,14 @@ func (c *Catalog) Seed(key provider.ProbeCacheKey, snapshot Snapshot) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	encoded := key.String()
-	_, existed := c.entries[encoded]
+	_, existed := c.entries[key]
 	models, learned, _ := c.mergeRetainingLocked(snapshot.Wire, snapshot.Learned)
-	c.entries[encoded] = catalogEntry{
+	c.entries[key] = catalogEntry{
 		models:  models,
-		binary:  key.Binary,
 		learned: learned,
 		wire:    claude.CloneWireModels(snapshot.Wire),
 	}
-	c.touchOrderLocked(encoded, existed)
+	c.touchOrderLocked(key, existed)
 }
 
 // DropBinary forgets every entry learned from one configured binary path and
@@ -795,28 +788,28 @@ func (c *Catalog) DropBinary(binary string) int {
 	defer c.mu.Unlock()
 	dropped := 0
 	kept := c.order[:0]
-	for _, encoded := range c.order {
-		if entry, ok := c.entries[encoded]; ok && entry.binary == binary {
-			delete(c.entries, encoded)
+	for _, key := range c.order {
+		if _, ok := c.entries[key]; ok && key.Binary == binary {
+			delete(c.entries, key)
 			dropped++
 			continue
 		}
-		kept = append(kept, encoded)
+		kept = append(kept, key)
 	}
 	c.order = kept
 	return dropped
 }
 
-// touchOrderLocked makes encoded the newest entry: appended when first
-// stored, moved to the end when re-stored, so eviction and the same-binary
-// fallback both read c.order as least-recently-stored first.
-func (c *Catalog) touchOrderLocked(encoded string, existed bool) {
+// touchOrderLocked makes key the newest entry: appended when first stored,
+// moved to the end when re-stored, so eviction and the same-binary fallback
+// both read c.order as least-recently-stored first.
+func (c *Catalog) touchOrderLocked(key provider.ProbeCacheKey, existed bool) {
 	if existed {
-		if i := slices.Index(c.order, encoded); i >= 0 {
+		if i := slices.Index(c.order, key); i >= 0 {
 			c.order = slices.Delete(c.order, i, i+1)
 		}
 	}
-	c.order = append(c.order, encoded)
+	c.order = append(c.order, key)
 	c.evictOldestLocked()
 }
 
@@ -859,7 +852,7 @@ func (c *Catalog) ModelsFor(
 	c.mu.Lock()
 	source := c.base
 	var wire []claude.WireModel
-	entry, ok := c.entries[key.String()]
+	entry, ok := c.entries[key]
 	found := BackedByIdentity
 	if !ok {
 		entry, ok = c.newestForBinaryLocked(key.Binary)
@@ -941,7 +934,7 @@ func markListed(models []provider.ModelInfo, wire []claude.WireModel) []provider
 func (c *Catalog) AliasesFor(key provider.ProbeCacheKey) map[string]string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if entry, ok := c.entries[key.String()]; ok {
+	if entry, ok := c.entries[key]; ok {
 		return claude.ModelAliases(entry.wire)
 	}
 	if entry, ok := c.newestForBinaryLocked(key.Binary); ok {
@@ -954,7 +947,8 @@ func (c *Catalog) AliasesFor(key provider.ProbeCacheKey) map[string]string {
 // binary path. Caller holds mu.
 func (c *Catalog) newestForBinaryLocked(binary string) (catalogEntry, bool) {
 	for i := len(c.order) - 1; i >= 0; i-- {
-		if entry, ok := c.entries[c.order[i]]; ok && entry.binary == binary {
+		key := c.order[i]
+		if entry, ok := c.entries[key]; ok && key.Binary == binary {
 			return entry, true
 		}
 	}

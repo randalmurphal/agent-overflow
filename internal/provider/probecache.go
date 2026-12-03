@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -53,24 +52,6 @@ func (k ProbeCacheKey) WithAccount(accountID string) ProbeCacheKey {
 	return k
 }
 
-// String renders the map key. NUL separators because no path, binary, or
-// account id can contain one, so no two distinct keys can collide by
-// concatenation. Every field is written verbatim — an empty AccountID
-// encodes as empty rather than as a placeholder word, so no real account
-// id can ever be mistaken for "no managed account".
-func (k ProbeCacheKey) String() string {
-	var b strings.Builder
-	b.Grow(len(k.Binary) + len(k.AccountID) + len(k.WorkDir) + len(k.EnvFingerprint) + 32)
-	b.WriteString(k.Binary)
-	b.WriteString("\x00account=")
-	b.WriteString(k.AccountID)
-	b.WriteString("\x00cwd=")
-	b.WriteString(k.WorkDir)
-	b.WriteString("\x00env=")
-	b.WriteString(k.EnvFingerprint)
-	return b.String()
-}
-
 // EnvFingerprint digests an override environment into the stable, secret-free
 // value ProbeCacheKey carries. Sorted so map iteration order can't produce two
 // fingerprints for one environment, and length-prefixed so no pair of
@@ -104,7 +85,7 @@ func EnvFingerprint(env map[string]string) string {
 type ProbeCache struct {
 	mu      sync.Mutex
 	ttl     time.Duration
-	entries map[string]probeCacheEntry
+	entries map[ProbeCacheKey]probeCacheEntry
 }
 
 type probeCacheEntry struct {
@@ -116,35 +97,39 @@ type probeCacheEntry struct {
 func NewProbeCache(ttl time.Duration) *ProbeCache {
 	return &ProbeCache{
 		ttl:     ttl,
-		entries: make(map[string]probeCacheEntry),
+		entries: make(map[ProbeCacheKey]probeCacheEntry),
 	}
 }
 
-// Get returns a cached AccountInfo for the key, if present and not
-// expired. Stale entries are deleted on read so the cache stays bounded
-// under heavy expiration.
+// Get returns a cached AccountInfo for the key, if present and not expired.
+// Stale entries are deleted on read and pruned on Set.
 func (c *ProbeCache) Get(key ProbeCacheKey) (AccountInfo, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	encoded := key.String()
-	entry, ok := c.entries[encoded]
+	entry, ok := c.entries[key]
 	if !ok {
 		return AccountInfo{}, false
 	}
 	if time.Since(entry.storeAt) > c.ttl {
-		delete(c.entries, encoded)
+		delete(c.entries, key)
 		return AccountInfo{}, false
 	}
 	return entry.info, true
 }
 
-// Set stores an AccountInfo under the given key.
+// Set stores an AccountInfo under the given key and prunes expired entries.
 func (c *ProbeCache) Set(key ProbeCacheKey, info AccountInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.entries[key.String()] = probeCacheEntry{info: info, storeAt: time.Now()}
+	now := time.Now()
+	for k, e := range c.entries {
+		if now.Sub(e.storeAt) > c.ttl {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[key] = probeCacheEntry{info: info, storeAt: now}
 }
 
 // Invalidate removes the entry for a single key. Called from
@@ -155,5 +140,5 @@ func (c *ProbeCache) Invalidate(key ProbeCacheKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	delete(c.entries, key.String())
+	delete(c.entries, key)
 }

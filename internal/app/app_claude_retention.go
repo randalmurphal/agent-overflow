@@ -6,9 +6,17 @@ package app
 import (
 	"log"
 
+	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/settings"
 )
+
+func claudeRetentionLogKey(workDir string) string {
+	if workDir == "" {
+		return ""
+	}
+	return gitops.CanonicalPath(workDir)
+}
 
 // ClaudeTranscriptRetention reports how Claude Code's transcript cleanup on
 // this backend relates to a retention window.
@@ -73,16 +81,17 @@ func (a *App) claudeCleanupPeriodDays(workDir string) int {
 	if err != nil {
 		problem = err.Error()
 	}
+	key := claudeRetentionLogKey(workDir)
 	a.claudeRetentionLogMu.Lock()
-	changed := problem != a.claudeRetentionLogged[workDir]
+	changed := problem != a.claudeRetentionLogged[key]
 	switch {
 	case problem == "":
-		delete(a.claudeRetentionLogged, workDir)
+		delete(a.claudeRetentionLogged, key)
 	case changed:
 		if a.claudeRetentionLogged == nil {
 			a.claudeRetentionLogged = make(map[string]string)
 		}
-		a.claudeRetentionLogged[workDir] = problem
+		a.claudeRetentionLogged[key] = problem
 	}
 	a.claudeRetentionLogMu.Unlock()
 	if changed && problem != "" {
@@ -90,6 +99,25 @@ func (a *App) claudeCleanupPeriodDays(workDir string) int {
 			problem, workDir, claude.CleanupPeriodDaysSetting)
 	}
 	return state.SessionDays
+}
+
+// forgetClaudeRetentionLog drops cached retention-failure notices for deleted
+// project or worktree paths so removed directories do not remain in memory.
+func (a *App) forgetClaudeRetentionLog(paths ...string) {
+	keys := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if path != "" {
+			keys = append(keys, claudeRetentionLogKey(path))
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	a.claudeRetentionLogMu.Lock()
+	for _, key := range keys {
+		delete(a.claudeRetentionLogged, key)
+	}
+	a.claudeRetentionLogMu.Unlock()
 }
 
 // GetClaudeTranscriptRetention reports how Claude Code's transcript cleanup

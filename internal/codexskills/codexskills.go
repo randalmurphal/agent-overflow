@@ -131,8 +131,18 @@ func (c CwdSkills) Clone() CwdSkills {
 // switching logins replaces auth.json and nothing a skill scan reads. If
 // AO ever starts pointing skill reads at a per-account home, this key has
 // to grow with it.
-func Key(binary, cwd string) string {
-	return strings.TrimSpace(binary) + "\x00" + strings.TrimSpace(cwd)
+// CacheKey is the comparable cache identity of a skills lookup.
+type CacheKey struct {
+	Binary string
+	Cwd    string
+}
+
+// Key normalizes binary and cwd into a comparable CacheKey.
+func Key(binary, cwd string) CacheKey {
+	return CacheKey{
+		Binary: strings.TrimSpace(binary),
+		Cwd:    strings.TrimSpace(cwd),
+	}
 }
 
 // Fetch reads the skills for one working directory. The Cache never
@@ -150,8 +160,8 @@ type Cache struct {
 	ttl      time.Duration
 	errorTTL time.Duration
 	now      func() time.Time
-	entries  map[string]entry
-	flights  coalescer.Group[string, CwdSkills]
+	entries  map[CacheKey]entry
+	flights  coalescer.Group[CacheKey, CwdSkills]
 }
 
 type entry struct {
@@ -178,7 +188,7 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 		ttl:      ttl,
 		errorTTL: errorTTL,
 		now:      now,
-		entries:  make(map[string]entry),
+		entries:  make(map[CacheKey]entry),
 	}
 }
 
@@ -191,7 +201,7 @@ func NewWith(ttl, errorTTL time.Duration, now func() time.Time) *Cache {
 // allowed to look like one.
 //
 // The returned value is a defensive copy.
-func (c *Cache) Get(ctx context.Context, key string, fetch Fetch) (CwdSkills, error) {
+func (c *Cache) Get(ctx context.Context, key CacheKey, fetch Fetch) (CwdSkills, error) {
 	return c.get(ctx, key, fetch, false)
 }
 
@@ -200,12 +210,12 @@ func (c *Cache) Get(ctx context.Context, key string, fetch Fetch) (CwdSkills, er
 // read) and repopulates the entry. This is the AO-side half of a forced
 // reload; the Codex-side half is the `forceReload` flag the caller's Fetch
 // closure sets, which bypasses the app-server's own on-disk skill cache.
-func (c *Cache) Refresh(ctx context.Context, key string, fetch Fetch) (CwdSkills, error) {
+func (c *Cache) Refresh(ctx context.Context, key CacheKey, fetch Fetch) (CwdSkills, error) {
 	return c.get(ctx, key, fetch, true)
 }
 
-func (c *Cache) get(ctx context.Context, key string, fetch Fetch, bypass bool) (CwdSkills, error) {
-	key = strings.TrimSpace(key)
+func (c *Cache) get(ctx context.Context, key CacheKey, fetch Fetch, bypass bool) (CwdSkills, error) {
+	key = Key(key.Binary, key.Cwd)
 	if !bypass {
 		c.mu.Lock()
 		if e, ok := c.entries[key]; ok && c.now().Before(e.expiresAt) {
@@ -263,6 +273,6 @@ func (c *Cache) get(ctx context.Context, key string, fetch Fetch, bypass bool) (
 func (c *Cache) Reset() {
 	c.mu.Lock()
 	c.flights.Reset()
-	c.entries = make(map[string]entry)
+	c.entries = make(map[CacheKey]entry)
 	c.mu.Unlock()
 }

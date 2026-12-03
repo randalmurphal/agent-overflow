@@ -423,3 +423,36 @@ func TestRunProviderUpdateGroupAppliesTheCommandsClears(t *testing.T) {
 		t.Fatalf("child saw %q, want unset|kept", out.Text)
 	}
 }
+
+func TestForgetClaudeRetentionLogRemovesOnlyTargetPaths(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	setTestRetentionDays(t, app, 90)
+
+	goneProject := writeTestWorkspaceClaudeSettings(t, `not json`)
+	goneWorktree := writeTestWorkspaceClaudeSettings(t, `not json`)
+	keptProject := writeTestWorkspaceClaudeSettings(t, `not json`)
+	symlinkParent := t.TempDir()
+	symlinkWorktree := filepath.Join(symlinkParent, "wt-alias")
+	if err := os.Symlink(goneWorktree, symlinkWorktree); err != nil {
+		t.Fatalf("symlink worktree: %v", err)
+	}
+
+	app.claudeCleanupPeriodDays(goneProject)
+	app.claudeCleanupPeriodDays(symlinkWorktree)
+	app.claudeCleanupPeriodDays(keptProject)
+
+	app.forgetClaudeRetentionLog(goneProject, goneWorktree, "")
+
+	app.claudeRetentionLogMu.Lock()
+	defer app.claudeRetentionLogMu.Unlock()
+	if _, ok := app.claudeRetentionLogged[claudeRetentionLogKey(goneProject)]; ok {
+		t.Fatalf("deleted project path %q stayed in claudeRetentionLogged", goneProject)
+	}
+	if _, ok := app.claudeRetentionLogged[claudeRetentionLogKey(goneWorktree)]; ok {
+		t.Fatalf("deleted worktree alias %q stayed in claudeRetentionLogged", symlinkWorktree)
+	}
+	if app.claudeRetentionLogged[claudeRetentionLogKey(keptProject)] == "" {
+		t.Fatalf("surviving project path %q was removed from claudeRetentionLogged", keptProject)
+	}
+}
