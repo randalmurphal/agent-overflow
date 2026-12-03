@@ -2,12 +2,16 @@
 // window Agent Overflow opens.
 package uikeys
 
-import "github.com/wailsapp/wails/v3/pkg/application"
+import (
+	"runtime"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
 
 // Browser returns the standard browser-style keybindings (reload,
-// fullscreen, and zoom-key suppression). The zoom entries are no-ops
-// that prevent the webview's native viewport zoom — font scaling is
-// handled in the frontend via the fontSize setting. Used by every
+// fullscreen, and non-macOS history-navigation suppression). Font scaling
+// (CmdOrCtrl + / = / - / 0) is handled in the frontend via the fontSize
+// setting, so zoom keys are intentionally left unbound here. Used by every
 // WebviewWindow constructor so a new shortcut lands here instead of
 // drifting between call sites.
 func Browser() map[string]func(application.Window) {
@@ -24,10 +28,10 @@ func Browser() map[string]func(application.Window) {
 // reloadURL is called on every reload, not captured at construction,
 // because the launcher has no URL until the WSL backend has booted.
 func BrowserWithReload(reloadURL func() string) map[string]func(application.Window) {
-	// Zoom is handled in the frontend via the fontSize setting
-	// (Ctrl/Cmd+Plus/Minus adjusts by 1px). The keybindings here
-	// are no-ops that suppress the webview's native viewport zoom.
-	suppressZoom := func(application.Window) {}
+	return browserBindingsForOS(runtime.GOOS, reloadURL)
+}
+
+func browserBindingsForOS(goos string, reloadURL func() string) map[string]func(application.Window) {
 	suppressHistoryNavigation := func(application.Window) {}
 	toggleFullscreen := func(window application.Window) { window.ToggleFullscreen() }
 
@@ -54,17 +58,21 @@ func BrowserWithReload(reloadURL func() string) map[string]func(application.Wind
 		window.ForceReload()
 	}
 
-	return map[string]func(application.Window){
-		"CmdOrCtrl+plus":    suppressZoom,
-		"CmdOrCtrl+=":       suppressZoom,
-		"CmdOrCtrl+-":       suppressZoom,
+	bindings := map[string]func(application.Window){
 		"CmdOrCtrl+r":       reload,
 		"CmdOrCtrl+Shift+r": forceReload,
-		"Alt+Left":          suppressHistoryNavigation,
-		"Alt+Right":         suppressHistoryNavigation,
 		"F11":               toggleFullscreen,
 		"Ctrl+Command+F":    toggleFullscreen,
 	}
+	// On Windows and Linux webviews, Alt+Left/Right triggers browser history
+	// navigation even inside text fields. On macOS, Wails normalizes Alt to
+	// Option and intercepts KeyBindings in performKeyEquivalent: before
+	// WKWebView sees them, where Option+Arrow is word-caret navigation.
+	if goos != "darwin" {
+		bindings["Alt+Left"] = suppressHistoryNavigation
+		bindings["Alt+Right"] = suppressHistoryNavigation
+	}
+	return bindings
 }
 
 // WithDevTools adds the F12 → OpenDevTools binding to bindings and

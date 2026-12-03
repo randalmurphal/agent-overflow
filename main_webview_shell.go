@@ -8,6 +8,7 @@ package main
 import (
 	"errors"
 	"log"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -140,6 +141,7 @@ func (s webviewShell) run() error {
 		s.withWindow(getWindow)
 	}
 	app := application.New(appOpts)
+	installDesktopMenu(app.Menu, runtime.GOOS)
 	if s.beforeRun != nil && !s.beforeRun(app) {
 		return nil
 	}

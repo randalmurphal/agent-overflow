@@ -82,6 +82,7 @@ func runClient(rawURL string) {
 	// Native services are supplied through narrow hooks. Execution remains on
 	// the independently connected computers, so no App receiver is registered.
 	app := application.New(desktopApplicationOptions(title))
+	installDesktopMenu(app.Menu, runtime.GOOS)
 	var window *application.WebviewWindow
 	var updates *appupdate.Service
 	stub, err := serveClientWindow(cfg, clientWindowHooks{
@@ -375,6 +376,58 @@ func desktopApplicationOptions(title string) application.Options {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+	}
+}
+
+// installDesktopMenu sets the macOS application menu without Wails's default
+// native viewport zoom items (Actual Size, Zoom In, Zoom Out). On darwin,
+// Wails installs DefaultApplicationMenu when no menu is set, and those items
+// claim Cmd+0, Cmd++, and Cmd+- in AppKit before WKWebView delivers them to
+// the frontend fontSize zoom handler (frontend/src/lib/utils/zoom.ts). Other
+// platforms keep no application menu because Linux renders one as an
+// in-window menu bar. Must run after application.New, which names AppMenu.
+func installDesktopMenu(menus applicationMenus, goos string) {
+	if goos != "darwin" {
+		return
+	}
+	menu := application.DefaultApplicationMenu()
+	stripNativeZoomMenuItems(menu)
+	menus.Set(menu)
+}
+
+func stripNativeZoomMenuItems(menu *application.Menu) {
+	for _, role := range []application.Role{application.ResetZoom, application.ZoomIn, application.ZoomOut} {
+		if item := menu.FindByRole(role); item != nil {
+			menu.RemoveMenuItem(item)
+		}
+	}
+	view := menu.FindByRole(application.ViewMenu)
+	if view == nil {
+		return
+	}
+	collapseAdjacentSeparators(view.GetSubmenu())
+}
+
+func collapseAdjacentSeparators(menu *application.Menu) {
+	if menu == nil {
+		return
+	}
+	prevSeparator := false
+	for i := 0; ; {
+		item := menu.ItemAt(i)
+		if item == nil {
+			return
+		}
+		if item.IsSeparator() {
+			if prevSeparator {
+				menu.RemoveMenuItem(item)
+				continue
+			}
+			prevSeparator = true
+		} else {
+			prevSeparator = false
+		}
+		i++
 	}
 }
 

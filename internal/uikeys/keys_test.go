@@ -1,41 +1,104 @@
 package uikeys
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// TestBrowserBindings pins the keybinding shape so an accidental
-// deletion or rename in keys.go reaches CI rather than a user finding
-// out Ctrl+R stopped working. The map is the single source for three
-// WebviewWindow surfaces (desktop, --connect client, WSL launcher);
-// drift here re-introduces the bug the package was extracted to fix.
+// TestBrowserBindings pins the per-OS keybinding shape so an accidental
+// deletion, rename, or platform leak reaches CI. The map is the single
+// source for three WebviewWindow surfaces (desktop, --connect client,
+// WSL launcher).
 func TestBrowserBindings(t *testing.T) {
-	want := []string{
-		"CmdOrCtrl+plus",
-		"CmdOrCtrl+=",
-		"CmdOrCtrl+-",
-		"CmdOrCtrl+r",
-		"CmdOrCtrl+Shift+r",
-		"Alt+Left",
-		"Alt+Right",
-		"F11",
-		"Ctrl+Command+F",
+	cases := []struct {
+		goos      string
+		want      []string
+		forbidden []string
+	}{
+		{
+			goos: "darwin",
+			want: []string{
+				"CmdOrCtrl+r",
+				"CmdOrCtrl+Shift+r",
+				"F11",
+				"Ctrl+Command+F",
+			},
+			forbidden: []string{
+				"Alt+Left",
+				"Alt+Right",
+				"CmdOrCtrl+plus",
+				"CmdOrCtrl+=",
+				"CmdOrCtrl+-",
+			},
+		},
+		{
+			goos: "windows",
+			want: []string{
+				"CmdOrCtrl+r",
+				"CmdOrCtrl+Shift+r",
+				"Alt+Left",
+				"Alt+Right",
+				"F11",
+				"Ctrl+Command+F",
+			},
+			forbidden: []string{
+				"CmdOrCtrl+plus",
+				"CmdOrCtrl+=",
+				"CmdOrCtrl+-",
+			},
+		},
+		{
+			goos: "linux",
+			want: []string{
+				"CmdOrCtrl+r",
+				"CmdOrCtrl+Shift+r",
+				"Alt+Left",
+				"Alt+Right",
+				"F11",
+				"Ctrl+Command+F",
+			},
+			forbidden: []string{
+				"CmdOrCtrl+plus",
+				"CmdOrCtrl+=",
+				"CmdOrCtrl+-",
+			},
+		},
 	}
 
-	got := Browser()
-	if len(got) != len(want) {
-		t.Fatalf("Browser() returned %d bindings, want %d (%v)", len(got), len(want), keys(got))
+	for _, tc := range cases {
+		t.Run(tc.goos, func(t *testing.T) {
+			got := browserBindingsForOS(tc.goos, nil)
+			if len(got) != len(tc.want) {
+				t.Fatalf("browserBindingsForOS(%q) returned %d bindings, want %d (%v)", tc.goos, len(got), len(tc.want), keys(got))
+			}
+			for _, k := range tc.want {
+				fn, ok := got[k]
+				if !ok {
+					t.Errorf("browserBindingsForOS(%q) missing binding %q", tc.goos, k)
+					continue
+				}
+				if fn == nil {
+					t.Errorf("browserBindingsForOS(%q)[%q] is nil", tc.goos, k)
+				}
+			}
+			for _, k := range tc.forbidden {
+				if _, ok := got[k]; ok {
+					t.Errorf("browserBindingsForOS(%q) must not bind %q", tc.goos, k)
+				}
+			}
+		})
 	}
-	for _, k := range want {
-		fn, ok := got[k]
-		if !ok {
-			t.Errorf("Browser() missing binding %q", k)
-			continue
-		}
-		if fn == nil {
-			t.Errorf("Browser()[%q] is nil", k)
+
+	hostGot := Browser()
+	hostWant := browserBindingsForOS(runtime.GOOS, nil)
+	if len(hostGot) != len(hostWant) {
+		t.Fatalf("Browser() returned %d bindings, want %d for %s (%v)", len(hostGot), len(hostWant), runtime.GOOS, keys(hostGot))
+	}
+	for k := range hostWant {
+		if hostGot[k] == nil {
+			t.Errorf("Browser() missing binding %q for %s", k, runtime.GOOS)
 		}
 	}
 }

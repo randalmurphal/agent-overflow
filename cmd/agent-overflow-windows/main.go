@@ -1517,8 +1517,9 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 	})
 	a.wails = app
 
-	// Without KeyBindings the WebView2 swallows zoom/reload/fullscreen
-	// and there's no menu bar to fall back on. `make dev-wsl` makes
+	// Without KeyBindings the WebView2 swallows reload/fullscreen and leaves
+	// Alt+Left/Right history navigation active, with no menu bar to fall back
+	// on. `make dev-wsl` makes
 	// this the only window the user touches, so the missing bindings
 	// were the most user-visible symptom. BrowserWithReload asks
 	// currentBackendURL on each reload, so Ctrl+R navigates to the
