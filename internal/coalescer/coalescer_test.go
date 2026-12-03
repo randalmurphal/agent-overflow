@@ -148,21 +148,31 @@ func TestGroupResetDetachesActiveFlights(t *testing.T) {
 	}
 }
 
-func TestGroupAlreadyCancelledContextSkipsLaunch(t *testing.T) {
+func TestGroupAlreadyCancelledContextStartsDetachedFlight(t *testing.T) {
 	t.Parallel()
+	type ctxKey struct{}
 	var g Group[string, int]
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "marker"))
 	cancel()
 
-	called := false
-	_, err := g.Do(ctx, "k", func(context.Context, *Flight) (int, error) {
-		called = true
+	started := make(chan any, 1)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	_, err := g.Do(ctx, "k", func(flightCtx context.Context, _ *Flight) (int, error) {
+		defer close(done)
+		if flightCtx.Err() != nil {
+			t.Errorf("flightCtx.Err() = %v, want nil", flightCtx.Err())
+		}
+		started <- flightCtx.Value(ctxKey{})
+		<-release
 		return 1, nil
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Do(cancelled) err = %v, want context.Canceled", err)
 	}
-	if called {
-		t.Fatal("fn ran for an already-cancelled context")
+	if got := <-started; got != "marker" {
+		t.Fatalf("flightCtx value = %v, want marker", got)
 	}
+	close(release)
+	<-done
 }

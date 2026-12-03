@@ -41,11 +41,10 @@ type Group[K comparable, V any] struct {
 
 // Do joins an active call for key or starts fn in a detached goroutine
 // receiving context.WithoutCancel(ctx). Each caller waits on its own ctx.
+// An already-cancelled ctx still starts or joins the detached flight (carrying
+// ctx's values) before returning ctx.Err(), so callers can trigger a lookup
+// without blocking.
 func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context, *Flight) (V, error)) (V, error) {
-	if err := ctx.Err(); err != nil {
-		var zero V
-		return zero, err
-	}
 	g.mu.Lock()
 	c, joined := g.flights[key]
 	if joined {
