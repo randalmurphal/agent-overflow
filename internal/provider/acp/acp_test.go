@@ -2331,6 +2331,1249 @@ for line in sys.stdin:
 	})
 }
 
+func TestACPSteeredHeadPromptRetainedAcrossBackToBackFinishSteer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("step-anchored back-to-back steers confirm in FIFO order with native anchors", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &gatedStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			canVerify:     true,
+			anchorByID:    map[string]string{},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-back-to-back"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		c0 := &pendingPromptConfirm{uuid: "u0", content: "initial"}
+		c0.confirmed.Store(true)
+		c1 := &pendingPromptConfirm{uuid: "u1", content: "fable reply", beforeToken: 10283, requireStepAnchor: true}
+		c2 := &pendingPromptConfirm{uuid: "u2", content: "sol reply", beforeToken: 10284, requireStepAnchor: true}
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{c0, c1}
+
+		settle0 := s.makeWirePromptSettler(c0)
+		settle1 := s.makeWirePromptSettler(c1)
+		settle2 := s.makeWirePromptSettler(c2)
+
+		// FinishSteer settles c0 and arms c1 before c1 produces any stream chunks.
+		settle0([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 10280, c0)
+
+		// Second steer c2 arrives before c1 streams its first chunk; FinishSteer settles c1 as head.
+		s.mu.Lock()
+		s.inFlightPrompts++
+		s.activeFinishers++
+		s.wireInFlightPrompts++
+		s.inFlightConfirms = append(s.inFlightConfirms, c2)
+		s.mu.Unlock()
+
+		settle1([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 10283, c1)
+
+		s.mu.Lock()
+		if len(s.armedConfirms) != 2 || s.armedConfirms[0] != c1 || s.armedConfirms[1] != c2 {
+			got := append([]*pendingPromptConfirm(nil), s.armedConfirms...)
+			s.mu.Unlock()
+			t.Fatalf("armedConfirms after c1 FinishSteer = %v, want [c1 c2]", got)
+		}
+		s.mu.Unlock()
+
+		// c1's USER_INPUT step lands before c2's; first thinking chunk confirms only c1.
+		fl.mu.Lock()
+		fl.anchorByID["fable reply"] = "agy-step:10284:hash1"
+		fl.mu.Unlock()
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_thought_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"thinking on fable"}`),
+		})
+
+		// c2's USER_INPUT step lands; next thinking chunk confirms c2.
+		fl.mu.Lock()
+		fl.anchorByID["sol reply"] = "agy-step:10287:hash2"
+		fl.mu.Unlock()
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_thought_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"thinking on sol"}`),
+		})
+
+		settle2([]byte(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 10284, c2)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var idxU1, idxT1, idxU2, idxT2 = -1, -1, -1, -1
+		userCount := map[string]int{}
+		anchors := map[string]string{}
+		for i, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				var meta map[string]any
+				_ = json.Unmarshal(ev.Meta, &meta)
+				pid, _ := meta["provider_item_id"].(string)
+				anchor, _ := meta["parent_uuid"].(string)
+				userCount[pid]++
+				anchors[pid] = anchor
+				if pid == "u1" {
+					idxU1 = i
+				} else if pid == "u2" {
+					idxU2 = i
+				}
+			} else if ev.Kind == provider.EventThinking {
+				if strings.Contains(ev.Content, "thinking on fable") {
+					idxT1 = i
+				}
+				if strings.Contains(ev.Content, "thinking on sol") {
+					idxT2 = i
+				}
+			}
+		}
+		if userCount["u1"] != 1 || userCount["u2"] != 1 {
+			t.Fatalf("unexpected EventUserText counts: %v (events=%+v)", userCount, events)
+		}
+		if anchors["u1"] != "agy-step:10284:hash1" || anchors["u2"] != "agy-step:10287:hash2" {
+			t.Fatalf("unexpected step anchors: %v", anchors)
+		}
+		if idxU1 < 0 || idxU1 >= idxT1 || idxT1 >= idxU2 || idxU2 >= idxT2 {
+			t.Fatalf("wrong event order u1=%d t1=%d u2=%d t2=%d", idxU1, idxT1, idxU2, idxT2)
+		}
+	})
+
+	t.Run("unanchored initial head prompt settled before first chunk stays armed ahead of steer", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &gatedStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			canVerify:     true,
+			anchorByID:    map[string]string{},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-init-head"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		c0 := &pendingPromptConfirm{uuid: "u0", content: "initial unconfirmed", beforeToken: 10}
+		c1 := &pendingPromptConfirm{uuid: "u1", content: "steered second", beforeToken: 10, requireStepAnchor: true}
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{c0, c1}
+		s.armedConfirms = []*pendingPromptConfirm{c0}
+
+		settle0 := s.makeWirePromptSettler(c0)
+		settle1 := s.makeWirePromptSettler(c1)
+
+		settle0([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 10, c0)
+
+		// First chunk confirms c0 immediately while holding c1 until its step anchor lands.
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_message_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"reply to c0"}`),
+		})
+		mu.Lock()
+		var sawU0, sawU1 bool
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				if ev.Content == "initial unconfirmed" {
+					sawU0 = true
+				}
+				if ev.Content == "steered second" {
+					sawU1 = true
+				}
+			}
+		}
+		mu.Unlock()
+		if !sawU0 || sawU1 {
+			t.Fatalf("after first chunk sawU0=%v sawU1=%v, want true false", sawU0, sawU1)
+		}
+
+		settle1([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 10, c1)
+
+		mu.Lock()
+		defer mu.Unlock()
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText && ev.Content == "steered second" {
+				sawU1 = true
+			}
+		}
+		if !sawU1 {
+			t.Fatalf("expected fallback EventUserText for c1 on clean turn end, got %+v", events)
+		}
+	})
+
+	t.Run("out-of-order finishPrompt confirms last unconfirmed wire prompt", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &gatedStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			canVerify:     true,
+			anchorByID:    map[string]string{},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-ooo-finish"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		c0 := &pendingPromptConfirm{uuid: "u0", content: "first"}
+		c0.confirmed.Store(true)
+		c1 := &pendingPromptConfirm{uuid: "u1", content: "second", beforeToken: 40, requireStepAnchor: true}
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{c0, c1}
+
+		settle0 := s.makeWirePromptSettler(c0)
+		settle1 := s.makeWirePromptSettler(c1)
+
+		// Both wire RPCs settle cleanly in order (wireInFlightPrompts drops to 0).
+		settle0([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		settle1([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+
+		// c1's finishPrompt beats c0's to s.mu (remaining=1), then c0 finishes last (remaining=0).
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 40, c1)
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 39, c0)
+
+		mu.Lock()
+		defer mu.Unlock()
+		idxU1, idxComplete := -1, -1
+		for i, ev := range events {
+			if ev.Kind == provider.EventUserText && ev.Content == "second" {
+				idxU1 = i
+			}
+			if ev.Kind == provider.EventTurnComplete {
+				idxComplete = i
+			}
+		}
+		if idxU1 < 0 || idxComplete < 0 || idxU1 >= idxComplete {
+			t.Fatalf("expected EventUserText for u1 before EventTurnComplete (u1=%d complete=%d), events=%+v", idxU1, idxComplete, events)
+		}
+	})
+}
+
+func TestACPUnconfirmedSiblingResolvedOnErrorOrCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		canVerify    bool
+		c1Anchor     string
+		wantUserText bool
+		wantCancelC1 bool
+	}{
+		{name: "rpc error confirms sibling persisted in DB", canVerify: true, c1Anchor: "agy-step:200:h200", wantUserText: true},
+		{name: "rpc error cancels sibling absent from DB", canVerify: true, c1Anchor: "", wantCancelC1: true},
+		{name: "rpc error cancels sibling when flavor cannot verify steps", canVerify: false, c1Anchor: "ignored", wantCancelC1: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var events []provider.ProviderEvent
+			anchors := map[string]string{}
+			if tc.c1Anchor != "" {
+				anchors["msg-1"] = tc.c1Anchor
+			}
+			fl := &gatedStepAnchorFlavor{
+				DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+				canVerify:     tc.canVerify,
+				anchorByID:    anchors,
+			}
+			s := newUnitSession(fl, &events, &mu)
+			s.sessionID = "sess-err-sibling"
+			s.turnOpen = true
+			s.activeTurnID = "turn-1"
+
+			c1 := &pendingPromptConfirm{uuid: "u1", content: "msg-1", beforeToken: 199, requireStepAnchor: tc.canVerify}
+			c2 := &pendingPromptConfirm{uuid: "u2", content: "msg-2", beforeToken: 199, requireStepAnchor: tc.canVerify}
+			s.inFlightPrompts = 2
+			s.activeFinishers = 2
+			s.wireInFlightPrompts = 2
+			s.inFlightConfirms = []*pendingPromptConfirm{c1, c2}
+			s.armedConfirms = []*pendingPromptConfirm{c1}
+
+			settle1 := s.makeWirePromptSettler(c1)
+			settle2 := s.makeWirePromptSettler(c2)
+
+			settle1([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+			s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 199, c1)
+
+			settle2([]byte(`{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"upstream failed"}}`))
+			s.finishPrompt(nil, errors.New("upstream failed"), 199, c2)
+
+			mu.Lock()
+			defer mu.Unlock()
+			idxC1, idxErr, idxComplete := -1, -1, -1
+			var gotUserText, gotCancelC1 bool
+			var gotAnchor, gotFailedID string
+			for i, ev := range events {
+				if ev.Kind == provider.EventUserText {
+					if ev.Content == "msg-1" {
+						gotUserText = true
+						idxC1 = i
+						var meta map[string]any
+						_ = json.Unmarshal(ev.Meta, &meta)
+						gotAnchor, _ = meta["parent_uuid"].(string)
+					}
+				} else if ev.Kind == provider.EventCommandLifecycle {
+					var meta provider.CommandLifecycleMeta
+					if json.Unmarshal(ev.Meta, &meta) == nil && meta.CommandUUID == "u1" && meta.State == provider.CommandCancelled {
+						gotCancelC1 = true
+						idxC1 = i
+					}
+				} else if ev.Kind == provider.EventError {
+					idxErr = i
+					var meta map[string]any
+					_ = json.Unmarshal(ev.Meta, &meta)
+					gotFailedID, _ = meta["failed_provider_item_id"].(string)
+				} else if ev.Kind == provider.EventTurnComplete {
+					idxComplete = i
+				}
+			}
+			if gotUserText != tc.wantUserText || gotCancelC1 != tc.wantCancelC1 {
+				t.Fatalf("gotUserText=%v want=%v, gotCancelC1=%v want=%v (events=%+v)", gotUserText, tc.wantUserText, gotCancelC1, tc.wantCancelC1, events)
+			}
+			if tc.wantUserText && gotAnchor != tc.c1Anchor {
+				t.Fatalf("parent_uuid = %q, want %q", gotAnchor, tc.c1Anchor)
+			}
+			if gotFailedID != "u2" {
+				t.Fatalf("failed_provider_item_id = %q, want u2", gotFailedID)
+			}
+			if idxC1 < 0 || idxErr <= idxC1 || idxComplete <= idxErr {
+				t.Fatalf("expected c1 outcome before EventError and EventTurnComplete (c1=%d err=%d complete=%d)", idxC1, idxErr, idxComplete)
+			}
+		})
+	}
+
+	t.Run("non-interrupt cancel verifies armed step-anchored sibling instead of wiping it", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &gatedStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			canVerify:     true,
+			anchorByID:    map[string]string{"persisted-a": "agy-step:300:h300"},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-cancel-sibling"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		c1 := &pendingPromptConfirm{uuid: "u1", content: "persisted-a", beforeToken: 299, requireStepAnchor: true}
+		c2 := &pendingPromptConfirm{uuid: "u2", content: "unwritten-b", beforeToken: 299, requireStepAnchor: true}
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{c1, c2}
+		s.armedConfirms = []*pendingPromptConfirm{c1}
+
+		settle1 := s.makeWirePromptSettler(c1)
+		settle2 := s.makeWirePromptSettler(c2)
+
+		settle1([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 299, c1)
+
+		settle2([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"cancelled"}}`))
+		if len(s.armedConfirms) != 0 {
+			t.Fatalf("expected armedConfirms to be empty after cancelled response, got %v", s.armedConfirms)
+		}
+		s.finishPrompt(json.RawMessage(`{"stopReason":"cancelled"}`), nil, 299, c2)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var confirmedU1, cancelledU1, cancelledU2 bool
+		var anchorU1 string
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				var meta map[string]any
+				_ = json.Unmarshal(ev.Meta, &meta)
+				if meta["provider_item_id"] == "u1" {
+					confirmedU1 = true
+					anchorU1, _ = meta["parent_uuid"].(string)
+				}
+			} else if ev.Kind == provider.EventCommandLifecycle {
+				var meta provider.CommandLifecycleMeta
+				if json.Unmarshal(ev.Meta, &meta) == nil && meta.State == provider.CommandCancelled {
+					if meta.CommandUUID == "u1" {
+						cancelledU1 = true
+					}
+					if meta.CommandUUID == "u2" {
+						cancelledU2 = true
+					}
+				}
+			}
+		}
+		if !confirmedU1 || cancelledU1 || anchorU1 != "agy-step:300:h300" || !cancelledU2 {
+			t.Fatalf("unexpected outcomes confirmedU1=%v cancelledU1=%v anchorU1=%q cancelledU2=%v events=%+v", confirmedU1, cancelledU1, anchorU1, cancelledU2, events)
+		}
+	})
+
+	t.Run("pre-wire settleWire(nil) preserves earlier unconfirmed prompt and rearms successor", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		c0 := &pendingPromptConfirm{uuid: "u0", content: "settled-earlier", requireStepAnchor: true}
+		c1 := &pendingPromptConfirm{uuid: "u1", content: "failed-write", requireStepAnchor: true}
+		c2 := &pendingPromptConfirm{uuid: "u2", content: "next-steer", requireStepAnchor: true}
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{c1, c2}
+		s.armedConfirms = []*pendingPromptConfirm{c0, c1}
+
+		settle1 := s.makeWirePromptSettler(c1)
+		settle2 := s.makeWirePromptSettler(c2)
+		settle1(nil)
+
+		if len(s.armedConfirms) != 2 || s.armedConfirms[0] != c0 || s.armedConfirms[1] != c2 {
+			t.Fatalf("armedConfirms after settleWire(nil) = %v, want [c0 c2]", s.armedConfirms)
+		}
+		// Settling c2 delivers terminal EventUserText for both c0 and c2 before EventTurnComplete.
+		s.inFlightPrompts = 1
+		s.activeFinishers = 1
+		settle2([]byte(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, nil, c2)
+		mu.Lock()
+		defer mu.Unlock()
+		var sawU0, sawU2, sawComplete bool
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				if ev.Content == "settled-earlier" {
+					sawU0 = !sawComplete
+				}
+				if ev.Content == "next-steer" {
+					sawU2 = !sawComplete
+				}
+			} else if ev.Kind == provider.EventTurnComplete {
+				sawComplete = true
+			}
+		}
+		if !sawU0 || !sawU2 || !sawComplete {
+			t.Fatalf("expected u0 and u2 confirmed before turn complete: u0=%v u2=%v complete=%v", sawU0, sawU2, sawComplete)
+		}
+	})
+
+	t.Run("RespondToUserInput follow-up prompt preserves and settles armed confirm", func(t *testing.T) {
+		t.Parallel()
+		serverPath := writeFakeACPServer(t, `#!/usr/bin/env python3
+import json, sys, threading
+write_lock = threading.Lock()
+def send(obj):
+    with write_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sess-q-keep"}})
+    elif method in ("session/set_mode", "session/set_config_option", "session/close"):
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+`)
+		evLog := newEventCollector()
+		conn, err := Dial(context.Background(), ConnConfig{
+			Binary:       serverPath,
+			WorkDir:      t.TempDir(),
+			Reaper:       procutiltest.Reaper(),
+			ProviderName: "acp",
+		})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+		s, err := conn.OpenPooled(context.Background(), "thr-q-keep", SessionConfig{
+			WorkDir: t.TempDir(),
+			Flavor:  DefaultFlavor{Kind: provider.Agy},
+		}, evLog.record, nil)
+		if err != nil {
+			t.Fatalf("OpenPooled: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+
+		prior := &pendingPromptConfirm{seq: 1, uuid: "u-prior", content: "concurrent steer", requireStepAnchor: true}
+		q := []provider.UserInputQuestion{{ID: "q1", Question: "Proceed?"}}
+		s.approvals.Track("req-1", provider.EventUserInputResolved, q)
+		s.mu.Lock()
+		s.confirmSeq = 1
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+		s.armedConfirms = []*pendingPromptConfirm{prior}
+		s.pendingToolQuestions["req-1"] = pendingToolQuestion{toolCallID: "tool-q1", questions: q}
+		s.mu.Unlock()
+
+		if err := s.RespondToUserInput(context.Background(), provider.UserInputResponse{
+			RequestID: "req-1",
+			Decision:  "accept",
+			Answers:   map[string]provider.UserInputAnswer{"q1": {"yes"}},
+		}); err != nil {
+			t.Fatalf("RespondToUserInput: %v", err)
+		}
+		evLog.waitFor(t, 3*time.Second, func(e provider.ProviderEvent) bool { return e.Kind == provider.EventTurnComplete })
+
+		evLog.mu.Lock()
+		idxPrior, idxDone := -1, -1
+		for i, ev := range evLog.events {
+			if ev.Kind == provider.EventUserText && ev.Content == "concurrent steer" {
+				idxPrior = i
+			} else if ev.Kind == provider.EventTurnComplete && idxDone < 0 {
+				idxDone = i
+			}
+		}
+		evLog.mu.Unlock()
+		if idxPrior < 0 || idxDone < 0 || idxPrior >= idxDone {
+			t.Fatalf("expected concurrent steer confirmed before turn complete (prior=%d done=%d)", idxPrior, idxDone)
+		}
+
+		// Empty-uuid prompt sent with priorWireInFlight==0 also preserves and settles an armed confirm.
+		prior2 := &pendingPromptConfirm{seq: 2, uuid: "u-prior-2", content: "earlier settled steer", requireStepAnchor: true}
+		s.mu.Lock()
+		s.confirmSeq = 2
+		s.turnOpen = true
+		s.activeTurnID = "turn-2"
+		s.armedConfirms = []*pendingPromptConfirm{prior2}
+		s.mu.Unlock()
+
+		if err := s.Send(context.Background(), "synthetic", provider.SendOptions{}); err != nil {
+			t.Fatalf("Send empty-uuid prompt: %v", err)
+		}
+		evLog.waitFor(t, 3*time.Second, func(e provider.ProviderEvent) bool {
+			return e.Kind == provider.EventTurnComplete && e.TurnID == "turn-2"
+		})
+		evLog.mu.Lock()
+		defer evLog.mu.Unlock()
+		idxPrior2, idxDone2 := -1, -1
+		for i, ev := range evLog.events {
+			if ev.Kind == provider.EventUserText && ev.Content == "earlier settled steer" {
+				idxPrior2 = i
+			} else if ev.Kind == provider.EventTurnComplete && ev.TurnID == "turn-2" {
+				idxDone2 = i
+			}
+		}
+		if idxPrior2 < 0 || idxDone2 < 0 || idxPrior2 >= idxDone2 {
+			t.Fatalf("expected earlier settled steer confirmed before turn-2 complete (prior2=%d done2=%d)", idxPrior2, idxDone2)
+		}
+	})
+
+	t.Run("mixed out-of-order finishPrompt waiters match in-order cancel and error outcomes", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name       string
+			secondErr  bool
+			bPersisted bool
+			reverse    bool
+			wantStop   string
+			wantAUser  bool
+			wantACanc  bool
+			wantBUser  bool
+			wantBCanc  bool
+			wantBErrID string
+		}{
+			{name: "cancel in-order with persisted B", bPersisted: true, wantStop: "cancelled", wantACanc: true, wantBUser: true},
+			{name: "cancel reverse-order with persisted B", bPersisted: true, reverse: true, wantStop: "cancelled", wantACanc: true, wantBUser: true},
+			{name: "cancel reverse-order with unpersisted B", reverse: true, wantStop: "cancelled", wantACanc: true, wantBCanc: true},
+			{name: "error in-order verifies unpersisted A", secondErr: true, wantStop: "error", wantACanc: true, wantBErrID: "uB"},
+			{name: "error reverse-order verifies unpersisted A", secondErr: true, reverse: true, wantStop: "error", wantACanc: true, wantBErrID: "uB"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var mu sync.Mutex
+				var events []provider.ProviderEvent
+				anchors := map[string]string{}
+				if tc.bPersisted {
+					anchors["prompt-B"] = "agy-step:502:h502"
+				}
+				fl := &gatedStepAnchorFlavor{
+					DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+					canVerify:     true,
+					anchorByID:    anchors,
+				}
+				s := newUnitSession(fl, &events, &mu)
+				s.sessionID = "sess-mixed-ooo"
+				s.turnOpen = true
+				s.activeTurnID = "turn-1"
+
+				cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "prompt-A", beforeToken: 500, requireStepAnchor: true}
+				cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "prompt-B", beforeToken: 500, requireStepAnchor: true}
+				s.confirmSeq = 2
+				s.inFlightPrompts = 2
+				s.activeFinishers = 2
+				s.wireInFlightPrompts = 2
+				s.inFlightConfirms = []*pendingPromptConfirm{cA, cB}
+				s.armedConfirms = []*pendingPromptConfirm{cA}
+
+				settleA := s.makeWirePromptSettler(cA)
+				settleB := s.makeWirePromptSettler(cB)
+				settleA([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+				if tc.secondErr {
+					settleB([]byte(`{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"boom"}}`))
+				} else {
+					settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"cancelled"}}`))
+				}
+
+				finishA := func() { s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 500, cA) }
+				finishB := func() {
+					if tc.secondErr {
+						s.finishPrompt(nil, errors.New("boom"), 500, cB)
+					} else {
+						s.finishPrompt(json.RawMessage(`{"stopReason":"cancelled"}`), nil, 500, cB)
+					}
+				}
+				if tc.reverse {
+					finishB()
+					finishA()
+				} else {
+					finishA()
+					finishB()
+				}
+
+				mu.Lock()
+				defer mu.Unlock()
+				var aUser, aCanc, bUser, bCanc bool
+				var bErrID, stopReason, errMsg string
+				idxComplete := -1
+				idxLastConfirm := -1
+				for i, ev := range events {
+					if ev.Kind == provider.EventUserText {
+						idxLastConfirm = i
+						if ev.Content == "prompt-A" {
+							aUser = true
+						}
+						if ev.Content == "prompt-B" {
+							bUser = true
+						}
+					} else if ev.Kind == provider.EventCommandLifecycle {
+						idxLastConfirm = i
+						var meta provider.CommandLifecycleMeta
+						if json.Unmarshal(ev.Meta, &meta) == nil && meta.State == provider.CommandCancelled {
+							if meta.CommandUUID == "uA" {
+								aCanc = true
+							}
+							if meta.CommandUUID == "uB" {
+								bCanc = true
+							}
+						}
+					} else if ev.Kind == provider.EventError {
+						var meta map[string]any
+						_ = json.Unmarshal(ev.Meta, &meta)
+						bErrID, _ = meta["failed_provider_item_id"].(string)
+					} else if ev.Kind == provider.EventTurnComplete {
+						idxComplete = i
+						if wc, ok := ev.TurnComplete.(*provider.WireTurnCompleteMeta); ok {
+							stopReason = wc.StopReason
+							errMsg = wc.ErrorMessage
+						}
+					}
+				}
+				if aUser != tc.wantAUser || aCanc != tc.wantACanc || bUser != tc.wantBUser || bCanc != tc.wantBCanc || bErrID != tc.wantBErrID {
+					t.Fatalf("got aUser=%v aCanc=%v bUser=%v bCanc=%v bErrID=%q; want %v %v %v %v %q",
+						aUser, aCanc, bUser, bCanc, bErrID, tc.wantAUser, tc.wantACanc, tc.wantBUser, tc.wantBCanc, tc.wantBErrID)
+				}
+				if stopReason != tc.wantStop {
+					t.Fatalf("StopReason = %q, want %q", stopReason, tc.wantStop)
+				}
+				if tc.secondErr && errMsg != "boom" {
+					t.Fatalf("ErrorMessage = %q, want boom", errMsg)
+				}
+				if idxComplete < 0 || idxLastConfirm >= idxComplete {
+					t.Fatalf("expected all confirm/cancel events before EventTurnComplete (last=%d complete=%d)", idxLastConfirm, idxComplete)
+				}
+			})
+		}
+	})
+
+	t.Run("monotonic step cursor resolves unanchored predecessor before step-gated steer", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name        string
+			textA       string
+			textB       string
+			steps       []monotonicStep
+			wantAnchorA string
+			wantAnchorB string
+			wantBArmed  bool
+		}{
+			{
+				name:  "distinct texts both persisted",
+				textA: "alpha",
+				textB: "beta",
+				steps: []monotonicStep{
+					{idx: 10, text: "alpha", anchor: "agy-step:10:ha"},
+					{idx: 12, text: "beta", anchor: "agy-step:12:hb"},
+				},
+				wantAnchorA: "agy-step:10:ha",
+				wantAnchorB: "agy-step:12:hb",
+			},
+			{
+				name:  "identical texts both persisted keep distinct ordered anchors",
+				textA: "go",
+				textB: "go",
+				steps: []monotonicStep{
+					{idx: 10, text: "go", anchor: "agy-step:10:h1"},
+					{idx: 12, text: "go", anchor: "agy-step:12:h2"},
+				},
+				wantAnchorA: "agy-step:10:h1",
+				wantAnchorB: "agy-step:12:h2",
+			},
+			{
+				name:  "identical texts with only first step persisted holds steer B",
+				textA: "go",
+				textB: "go",
+				steps: []monotonicStep{
+					{idx: 10, text: "go", anchor: "agy-step:10:h1"},
+				},
+				wantAnchorA: "agy-step:10:h1",
+				wantBArmed:  true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var mu sync.Mutex
+				var events []provider.ProviderEvent
+				fl := &monotonicStepAnchorFlavor{
+					DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+					steps:         tc.steps,
+				}
+				s := newUnitSession(fl, &events, &mu)
+				s.sessionID = "sess-mono"
+				s.turnOpen = true
+				s.activeTurnID = "turn-1"
+
+				cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: tc.textA, beforeToken: 9}
+				cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: tc.textB, beforeToken: 9, requireStepAnchor: true}
+				s.confirmSeq = 2
+				s.inFlightPrompts = 2
+				s.activeFinishers = 2
+				s.wireInFlightPrompts = 2
+				s.inFlightConfirms = []*pendingPromptConfirm{cA, cB}
+				s.armedConfirms = []*pendingPromptConfirm{cA}
+
+				settleA := s.makeWirePromptSettler(cA)
+				settleA([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+				s.handleUpdate(SessionUpdate{
+					SessionUpdate: "agent_thought_chunk",
+					Content:       json.RawMessage(`{"type":"text","text":"thinking"}`),
+				})
+
+				mu.Lock()
+				gotAnchors := map[string]string{}
+				var order []string
+				for _, ev := range events {
+					if ev.Kind == provider.EventUserText {
+						var meta map[string]any
+						_ = json.Unmarshal(ev.Meta, &meta)
+						pid, _ := meta["provider_item_id"].(string)
+						anc, _ := meta["parent_uuid"].(string)
+						gotAnchors[pid] = anc
+						order = append(order, pid)
+					}
+				}
+				mu.Unlock()
+				if gotAnchors["uA"] != tc.wantAnchorA {
+					t.Fatalf("uA anchor = %q, want %q", gotAnchors["uA"], tc.wantAnchorA)
+				}
+				if tc.wantBArmed {
+					if _, exists := gotAnchors["uB"]; exists {
+						t.Fatalf("uB confirmed prematurely with anchor %q", gotAnchors["uB"])
+					}
+					if len(s.armedConfirms) != 1 || s.armedConfirms[0] != cB {
+						t.Fatalf("expected cB to remain armed, got %v", s.armedConfirms)
+					}
+				} else {
+					if gotAnchors["uB"] != tc.wantAnchorB {
+						t.Fatalf("uB anchor = %q, want %q", gotAnchors["uB"], tc.wantAnchorB)
+					}
+					if len(order) != 2 || order[0] != "uA" || order[1] != "uB" {
+						t.Fatalf("confirmation order = %v, want [uA uB]", order)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("non-head early clean settle stays ordered behind earlier waiting steer", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &monotonicStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			steps: []monotonicStep{
+				{idx: 20, text: "steer-B", anchor: "agy-step:20:hb"},
+				{idx: 21, text: "steer-C", anchor: "agy-step:21:hc"},
+			},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-nonhead-order"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "first"}
+		cA.confirmed.Store(true)
+		cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "steer-B", beforeToken: 19, requireStepAnchor: true}
+		cC := &pendingPromptConfirm{seq: 3, uuid: "uC", content: "steer-C", beforeToken: 19, requireStepAnchor: true}
+		s.confirmSeq = 3
+		s.inFlightPrompts = 3
+		s.activeFinishers = 3
+		s.wireInFlightPrompts = 3
+		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB, cC}
+
+		settleA := s.makeWirePromptSettler(cA)
+		settleC := s.makeWirePromptSettler(cC)
+
+		// C settles early while B is still waiting behind A.
+		settleC([]byte(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`))
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_thought_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"still on A"}`),
+		})
+		mu.Lock()
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				mu.Unlock()
+				t.Fatalf("steer-C confirmed ahead of still-in-flight steer-B: %+v", ev)
+			}
+		}
+		mu.Unlock()
+
+		// A settles next -> B inserts ahead of C in dispatch order.
+		settleA([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		if len(s.armedConfirms) != 2 || s.armedConfirms[0] != cB || s.armedConfirms[1] != cC {
+			t.Fatalf("armedConfirms = %v, want [cB cC]", s.armedConfirms)
+		}
+
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_thought_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"reacting"}`),
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		var order []string
+		anchors := map[string]string{}
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				var meta map[string]any
+				_ = json.Unmarshal(ev.Meta, &meta)
+				pid, _ := meta["provider_item_id"].(string)
+				anc, _ := meta["parent_uuid"].(string)
+				order = append(order, pid)
+				anchors[pid] = anc
+			}
+		}
+		if len(order) != 2 || order[0] != "uB" || order[1] != "uC" {
+			t.Fatalf("order = %v, want [uB uC]", order)
+		}
+		if anchors["uB"] != "agy-step:20:hb" || anchors["uC"] != "agy-step:21:hc" {
+			t.Fatalf("anchors = %v, want uB=20 uC=21", anchors)
+		}
+	})
+
+	t.Run("timed-out Interrupt preserves retained unconfirmed sibling for later completion", func(t *testing.T) {
+		t.Parallel()
+		serverPath := writeFakeACPServer(t, `#!/usr/bin/env python3
+import json, sys, threading
+write_lock = threading.Lock()
+def send(obj):
+    with write_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sess-int-timeout"}})
+    elif method in ("session/set_mode", "session/set_config_option", "session/close"):
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/cancel":
+        # Intentionally ignore cancel so Interrupt hits its deadline.
+        pass
+`)
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		conn, err := Dial(context.Background(), ConnConfig{
+			Binary:       serverPath,
+			WorkDir:      t.TempDir(),
+			Reaper:       procutiltest.Reaper(),
+			ProviderName: "acp",
+		})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+		s, err := conn.OpenPooled(context.Background(), "thr-int-timeout", SessionConfig{
+			WorkDir: t.TempDir(),
+			Flavor:  DefaultFlavor{Kind: provider.Agy},
+		}, func(ev provider.ProviderEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}, nil)
+		if err != nil {
+			t.Fatalf("OpenPooled: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "settled-before-interrupt", requireStepAnchor: true}
+		cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "still-in-flight", requireStepAnchor: true}
+		s.mu.Lock()
+		s.confirmSeq = 2
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+		s.inFlightPrompts = 1
+		s.activeFinishers = 1
+		s.wireInFlightPrompts = 1
+		s.inFlightConfirms = []*pendingPromptConfirm{cB}
+		s.armedConfirms = []*pendingPromptConfirm{cA, cB}
+		s.mu.Unlock()
+
+		intCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		defer cancel()
+		if err := s.Interrupt(intCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Interrupt err = %v, want context.DeadlineExceeded", err)
+		}
+
+		// B later completes cleanly after the failed Interrupt; both A and B must confirm.
+		settleB := s.makeWirePromptSettler(cB)
+		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, nil, cB)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var sawA, sawB, sawComplete bool
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				if ev.Content == "settled-before-interrupt" {
+					sawA = !sawComplete
+				}
+				if ev.Content == "still-in-flight" {
+					sawB = !sawComplete
+				}
+			} else if ev.Kind == provider.EventTurnComplete {
+				sawComplete = true
+			}
+		}
+		if !sawA || !sawB || !sawComplete {
+			t.Fatalf("expected A and B confirmed after timed-out Interrupt: A=%v B=%v complete=%v", sawA, sawB, sawComplete)
+		}
+	})
+
+	t.Run("older errored waiter does not overwrite newer clean wire response", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &gatedStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			canVerify:     true,
+			anchorByID:    map[string]string{},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-older-err"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "bad-A", beforeToken: 1}
+		cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "good-B", beforeToken: 1, requireStepAnchor: true}
+		s.confirmSeq = 2
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB}
+		s.armedConfirms = []*pendingPromptConfirm{cA}
+
+		settleA := s.makeWirePromptSettler(cA)
+		settleB := s.makeWirePromptSettler(cB)
+		// A errors first on the wire, then B ends cleanly before either waiter runs.
+		settleA([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"bad A"}}`))
+		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+
+		s.finishPrompt(nil, errors.New("bad A"), 1, cA)
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, 1, cB)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var sawBUser, sawBCancel bool
+		var stopReason string
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText && ev.Content == "good-B" {
+				sawBUser = true
+			} else if ev.Kind == provider.EventCommandLifecycle {
+				var meta provider.CommandLifecycleMeta
+				if json.Unmarshal(ev.Meta, &meta) == nil && meta.CommandUUID == "uB" {
+					sawBCancel = true
+				}
+			} else if ev.Kind == provider.EventTurnComplete {
+				if wc, ok := ev.TurnComplete.(*provider.WireTurnCompleteMeta); ok {
+					stopReason = wc.StopReason
+				}
+			}
+		}
+		if !sawBUser || sawBCancel || stopReason != "end_turn" {
+			t.Fatalf("got sawBUser=%v sawBCancel=%v stopReason=%q, want true false end_turn", sawBUser, sawBCancel, stopReason)
+		}
+	})
+
+	t.Run("reverse waiter preserves final refusal stop reason", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+		s.sessionID = "sess-refusal-ooo"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "first"}
+		cA.confirmed.Store(true)
+		cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "refused-B"}
+		s.confirmSeq = 2
+		s.inFlightPrompts = 2
+		s.activeFinishers = 2
+		s.wireInFlightPrompts = 2
+		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB}
+
+		settleA := s.makeWirePromptSettler(cA)
+		settleB := s.makeWirePromptSettler(cB)
+		settleA([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"refusal"}}`))
+
+		s.finishPrompt(json.RawMessage(`{"stopReason":"refusal"}`), nil, nil, cB)
+		s.finishPrompt(json.RawMessage(`{"stopReason":"end_turn"}`), nil, nil, cA)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var sawErr bool
+		var stopReason string
+		for _, ev := range events {
+			if ev.Kind == provider.EventError && strings.Contains(ev.Content, "refused") {
+				sawErr = true
+			} else if ev.Kind == provider.EventTurnComplete {
+				if wc, ok := ev.TurnComplete.(*provider.WireTurnCompleteMeta); ok {
+					stopReason = wc.StopReason
+				}
+			}
+		}
+		if !sawErr || stopReason != "refusal" {
+			t.Fatalf("got sawErr=%v stopReason=%q, want true refusal", sawErr, stopReason)
+		}
+	})
+
+	t.Run("early-settled staged predecessor is not overtaken when head settles and closes block", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		fl := &monotonicStepAnchorFlavor{
+			DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+			steps: []monotonicStep{
+				{idx: 30, text: "staged-B", anchor: "agy-step:30:hb"},
+				{idx: 31, text: "armed-C", anchor: "agy-step:31:hc"},
+			},
+		}
+		s := newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-staged-fifo"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "first"}
+		cA.confirmed.Store(true)
+		cB := &pendingPromptConfirm{seq: 2, uuid: "uB", content: "staged-B", beforeToken: 29}
+		cC := &pendingPromptConfirm{seq: 3, uuid: "uC", content: "armed-C", beforeToken: 29, requireStepAnchor: true}
+		s.confirmSeq = 3
+		s.inFlightPrompts = 3
+		s.activeFinishers = 3
+		s.wireInFlightPrompts = 3
+		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB, cC}
+
+		// A has an open streaming block when B settles early -> B goes to stagedSteerConfirms.
+		s.bufferChunk(provider.EventTextDelta, "stream A")
+		settleA := s.makeWirePromptSettler(cA)
+		settleB := s.makeWirePromptSettler(cB)
+		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
+		if len(s.stagedSteerConfirms) != 1 || s.stagedSteerConfirms[0] != cB {
+			t.Fatalf("expected cB staged while A block open, got staged=%v", s.stagedSteerConfirms)
+		}
+
+		// A settles while block stays deferred because C requires step anchor -> C must wait behind staged B.
+		settleA([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_message_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":" tail A"}`),
+		})
+		mu.Lock()
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				mu.Unlock()
+				t.Fatalf("cC overtook staged cB: %+v", ev)
+			}
+		}
+		mu.Unlock()
+
+		// Once A's block closes and B promotes, both confirm in strict dispatch order with exact anchors.
+		s.closeActiveContentBlock()
+		s.mu.Lock()
+		s.promoteStagedSteersLocked()
+		s.mu.Unlock()
+		s.handleUpdate(SessionUpdate{
+			SessionUpdate: "agent_message_chunk",
+			Content:       json.RawMessage(`{"type":"text","text":"after"}`),
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		var order []string
+		anchors := map[string]string{}
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText {
+				var meta map[string]any
+				_ = json.Unmarshal(ev.Meta, &meta)
+				pid, _ := meta["provider_item_id"].(string)
+				anc, _ := meta["parent_uuid"].(string)
+				order = append(order, pid)
+				anchors[pid] = anc
+			}
+		}
+		if len(order) != 2 || order[0] != "uB" || order[1] != "uC" {
+			t.Fatalf("order = %v, want [uB uC]", order)
+		}
+		if anchors["uB"] != "agy-step:30:hb" || anchors["uC"] != "agy-step:31:hc" {
+			t.Fatalf("anchors = %v, want uB=30 uC=31", anchors)
+		}
+	})
+
+	t.Run("cached step anchor survives Interrupt parking after cursor advances", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var events []provider.ProviderEvent
+		var s *Session
+		fl := &hookedMonotonicFlavor{
+			monotonicStepAnchorFlavor: monotonicStepAnchorFlavor{
+				DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
+				steps:         []monotonicStep{{idx: 42, text: "parked-prompt", anchor: "agy-step:42:h42"}},
+			},
+			onResolved: func() {
+				// Simulate Interrupt parking armedConfirms right after AGY's cursor advanced.
+				s.mu.Lock()
+				s.cancelling = true
+				s.parkArmedConfirmsLocked()
+				s.mu.Unlock()
+			},
+		}
+		s = newUnitSession(fl, &events, &mu)
+		s.sessionID = "sess-cached-anchor"
+		s.turnOpen = true
+		s.activeTurnID = "turn-1"
+
+		cA := &pendingPromptConfirm{seq: 1, uuid: "uA", content: "parked-prompt", beforeToken: 41, requireStepAnchor: true}
+		s.confirmSeq = 1
+		s.inFlightPrompts = 1
+		s.activeFinishers = 1
+		s.wireInFlightPrompts = 1
+		s.inFlightConfirms = []*pendingPromptConfirm{cA}
+		s.armedConfirms = []*pendingPromptConfirm{cA}
+
+		// Lookup resolves step 42 and advances cursor to 42, then hook parks cA so this call skips emission.
+		s.confirmArmedPrompt()
+		mu.Lock()
+		if len(events) != 0 {
+			mu.Unlock()
+			t.Fatalf("expected parked prompt not to emit during interrupt, got %+v", events)
+		}
+		mu.Unlock()
+
+		// Interrupt times out and restores cA; even though cursor is now 42, cancel verification retains anchor 42.
+		s.mu.Lock()
+		s.restoreConfirmsAfterInterruptAbortLocked()
+		s.mu.Unlock()
+		s.finishPrompt(json.RawMessage(`{"stopReason":"cancelled"}`), nil, 41, cA)
+
+		mu.Lock()
+		defer mu.Unlock()
+		var gotAnchor string
+		var sawCancel bool
+		for _, ev := range events {
+			if ev.Kind == provider.EventUserText && ev.Content == "parked-prompt" {
+				var meta map[string]any
+				_ = json.Unmarshal(ev.Meta, &meta)
+				gotAnchor, _ = meta["parent_uuid"].(string)
+			} else if ev.Kind == provider.EventCommandLifecycle {
+				sawCancel = true
+			}
+		}
+		if gotAnchor != "agy-step:42:h42" || sawCancel {
+			t.Fatalf("gotAnchor=%q sawCancel=%v, want agy-step:42:h42 false", gotAnchor, sawCancel)
+		}
+	})
+}
+
+type hookedMonotonicFlavor struct {
+	monotonicStepAnchorFlavor
+	onResolved func()
+}
+
+func (f *hookedMonotonicFlavor) ResolvePromptStepAnchor(ctx context.Context, sessionID, content string, beforeToken any) string {
+	anc := f.monotonicStepAnchorFlavor.ResolvePromptStepAnchor(ctx, sessionID, content, beforeToken)
+	if anc != "" && f.onResolved != nil {
+		fn := f.onResolved
+		f.onResolved = nil
+		fn()
+	}
+	return anc
+}
+
+type monotonicStep struct {
+	idx    int
+	text   string
+	anchor string
+}
+
+type monotonicStepAnchorFlavor struct {
+	DefaultFlavor
+	mu      sync.Mutex
+	steps   []monotonicStep
+	lastIdx int
+}
+
+func (f *monotonicStepAnchorFlavor) CanVerifyPromptStep(sessionID string, beforeToken any) bool {
+	_, ok := beforeToken.(int)
+	return sessionID != "" && ok
+}
+
+func (f *monotonicStepAnchorFlavor) ResolvePromptStepAnchor(_ context.Context, _ string, content string, beforeToken any) string {
+	sinceIdx, ok := beforeToken.(int)
+	if !ok {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lastIdx > sinceIdx {
+		sinceIdx = f.lastIdx
+	}
+	for _, st := range f.steps {
+		if st.idx > sinceIdx && st.text == content {
+			f.lastIdx = st.idx
+			return st.anchor
+		}
+	}
+	return ""
+}
+
 func TestSessionModeUpdatesViaConfigOptionAndStaleEchoReset(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

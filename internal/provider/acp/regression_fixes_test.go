@@ -363,6 +363,7 @@ func TestACPOnResponseMultiSteerArmsNextConfirmAndSkipsCancelled(t *testing.T) {
 	s.activeTurnID = "turn-1"
 
 	c0 := &pendingPromptConfirm{uuid: "u0", content: "first"}
+	c0.confirmed.Store(true)
 	c1 := &pendingPromptConfirm{uuid: "u1", content: "second"}
 	c2 := &pendingPromptConfirm{uuid: "u2", content: "third"}
 	s.wireInFlightPrompts = 3
