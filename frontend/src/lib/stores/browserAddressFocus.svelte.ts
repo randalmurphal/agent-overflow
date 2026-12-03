@@ -84,7 +84,18 @@ function publish(threadId: string): void {
   if (held.length > 0) requests.set(threadId, held);
   else requests.delete(threadId);
   const wanted = held.filter((request) => request.wanted);
-  addressFocusIntents.set(threadId, wanted.length > 0 ? wanted.flatMap((request) => request.opened) : null);
+  if (wanted.length > 0) {
+    addressFocusIntents.set(threadId, wanted.flatMap((request) => request.opened));
+  } else {
+    addressFocusIntents.drop(threadId);
+  }
+  if (![...requests.values()].some((list) => list.some((request) => request.wanted))) stopListeningForMovingOn();
+}
+
+/** Drop pending focus requests and reactive signal state for a removed thread. */
+export function forgetAddressFocusForThread(threadId: string): void {
+  requests.delete(threadId);
+  addressFocusIntents.drop(threadId);
   if (![...requests.values()].some((list) => list.some((request) => request.wanted))) stopListeningForMovingOn();
 }
 
@@ -177,4 +188,12 @@ export function resetBrowserAddressFocusForTest(): void {
   stopListeningForMovingOn();
   addressFocusIntents.reset();
   addressBars.clear();
+}
+
+/** Whether `threadId` currently holds a reactive intent box. Tests only. */
+export function hasAddressFocusBoxForTest(threadId: string): boolean {
+  for (const key of addressFocusIntents.keys()) {
+    if (key === threadId) return true;
+  }
+  return false;
 }

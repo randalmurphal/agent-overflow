@@ -9,8 +9,8 @@
 // that fallback. Higher epochs supersede old cached rows and invalidate
 // thread history/read state through the ownership notification.
 //
-// Bounded by the metadata rows already held by the frontend. Thread/project
-// ownership also drives mounted controls, so these two maps track keyed reads.
+// Thread/project ownership drives mounted controls, so those two maps track
+// keyed reads. Routing hints are dropped on permanent delete and backend detach.
 
 import { SvelteMap } from 'svelte/reactivity';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
@@ -81,6 +81,9 @@ const projects = new SvelteMap<string, BackendKey>();
 // may never have listed, and a terminal is a live
 // process on one machine. ./methodFamilies.ts names which methods take each.
 const workflowItems = new Map<string, BackendKey>();
+// Optional project ownership for workflow items learned from full WorkItem /
+// WorkflowItemDetail rows, so permanent project deletion drops their hints.
+const workflowItemProjects = new Map<string, string>();
 // A terminal lives as long as its process: its entry goes when its backend
 // reports the exit, starts a new launch, or is detached (../stores/events.ts).
 // A dropped connection ends no terminal.
@@ -174,9 +177,30 @@ export function noteProject(projectId: string, backendId: BackendKey): void {
   projects.set(projectId, backendId);
 }
 
-export function noteWorkflowItem(itemId: string, backendId: BackendKey): void {
+export function noteWorkflowItem(itemId: string, backendId: BackendKey, projectId?: string): void {
   if (itemId === '') return;
   workflowItems.set(itemId, backendId);
+  if (projectId) workflowItemProjects.set(itemId, projectId);
+}
+
+/** Workflow item ids currently known to belong to `projectId`. */
+export function workflowItemIdsForProject(projectId: string): string[] {
+  if (projectId === '') return [];
+  const owned: string[] = [];
+  for (const [itemId, ownerProject] of workflowItemProjects) {
+    if (ownerProject === projectId) owned.push(itemId);
+  }
+  return owned;
+}
+
+/** Forget routing hints for every workflow item known to belong to `projectId`. */
+export function forgetProjectWorkflowItems(projectId: string): string[] {
+  const owned = workflowItemIdsForProject(projectId);
+  for (const itemId of owned) {
+    workflowItems.delete(itemId);
+    workflowItemProjects.delete(itemId);
+  }
+  return owned;
 }
 
 export function noteTerminal(terminalId: string, backendId: BackendKey): void {
@@ -272,6 +296,7 @@ export function forgetBackendEntities(backendId: BackendKey): ForgottenEntities 
   const projectIds = takeOwned(projects, backendId);
   const threadGroupIds = takeOwned(threadGroups, backendId);
   const workflowItemIds = takeOwned(workflowItems, backendId);
+  for (const itemId of workflowItemIds) workflowItemProjects.delete(itemId);
   takeOwned(terminals, backendId);
   return { threadIds, projectIds, threadGroupIds, workflowItemIds };
 }
@@ -453,31 +478,39 @@ export function noteFamilyRowsFromCall(
   // may contain arbitrary user data and must never be traversed for IDs.
   if (methodId === 70120675 && result && typeof result === 'object') { // WorkflowGetItem
     const detail = result as WorkflowItemDetail;
-    if (detail.item?.id) noteWorkflowItem(detail.item.id, backendId);
-    if (detail.item?.projectId) noteProject(detail.item.projectId, backendId);
+    const projectId = detail.item?.projectId;
+    if (detail.item?.id) noteWorkflowItem(detail.item.id, backendId, projectId);
+    if (projectId) noteProject(projectId, backendId);
     if (detail.item?.triageThreadId) noteThread(detail.item.triageThreadId, backendId);
     noteWorkflowThreads(detail, backendId);
   } else if (methodId === 4156752389 && result && typeof result === 'object') { // WorkflowGetRunMap
     const view = result as WorkflowRunMapView;
+    const projectId = view.rootItemId ? workflowItemProjects.get(view.rootItemId) : undefined;
     for (const run of view.runs ?? []) {
-      if (run.itemId) noteWorkflowItem(run.itemId, backendId);
+      if (run.itemId) noteWorkflowItem(run.itemId, backendId, projectId);
       noteWorkflowThreads(run, backendId);
     }
   }
   const spec = RESULT_FAMILIES[methodId];
   if (spec === undefined || result === null || typeof result !== 'object') return;
-  const note = FAMILY_NOTERS[spec.family];
+  const noteRow = (row: unknown): void => {
+    if (row === null || typeof row !== 'object') return;
+    const rec = row as Record<string, unknown>;
+    const id = rec[spec.key];
+    if (typeof id !== 'string' || id === '') return;
+    if (spec.family === 'workflowItem') {
+      const projectId = typeof rec.projectId === 'string' && rec.projectId !== '' ? rec.projectId : undefined;
+      noteWorkflowItem(id, backendId, projectId);
+      return;
+    }
+    FAMILY_NOTERS[spec.family](id, backendId);
+  };
   if (spec.single) {
-    const id = (result as Record<string, unknown>)[spec.key];
-    if (typeof id === 'string' && id !== '') note(id, backendId);
+    noteRow(result);
     return;
   }
   if (!Array.isArray(result)) return;
-  for (const row of result) {
-    if (row === null || typeof row !== 'object') continue;
-    const id = (row as Record<string, unknown>)[spec.key];
-    if (typeof id === 'string' && id !== '') note(id, backendId);
-  }
+  for (const row of result) noteRow(row);
 }
 
 function noteWorkflowThreads(row: { phases?: { threadId?: string }[]; units?: { threadId?: string }[] }, backend: BackendKey): void {
@@ -514,6 +547,7 @@ export function __resetEntityIndexForTest(): void {
   threads.clear();
   projects.clear();
   workflowItems.clear();
+  workflowItemProjects.clear();
   terminals.clear();
   threadGroups.clear();
 }

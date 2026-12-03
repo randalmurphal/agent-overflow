@@ -18,7 +18,8 @@ import {
   browserActionError,
   browserThreadState,
 } from './browserCompanion.svelte';
-import { addressFocusIntent, armAddressFocus, settleAddressFocus, takeAddressFocus } from './browserAddressFocus.svelte';
+import { addressFocusIntent, armAddressFocus, focusBrowserAddressBar, hasAddressFocusBoxForTest, registerBrowserAddressBar, settleAddressFocus, takeAddressFocus } from './browserAddressFocus.svelte';
+import { removeDeletedThread } from './threads.svelte';
 import { closeCompanion, companionForSource, installCompanionPanes } from './companionPanes.svelte';
 import { getPromotedPaneId, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { REVEAL_PANE_EVENT } from './eventNames';
@@ -831,6 +832,34 @@ describe('numbering the user\'s tab selections', () => {
   it('sends a new tab opened with no pane mounted unnumbered', () => {
     void openBrowserTab(THREAD);
     expect(sent.map(order)).toEqual([{ kind: 'new', mount: '', select: 0 }]);
+  });
+
+  it('drops address-focus signal boxes on settle and thread deletion without removing mounted bar ownership', () => {
+    const focus = vi.fn();
+    const unregister = registerBrowserAddressBar(THREAD, focus);
+    try {
+      const ticket = armAddressFocus(THREAD, 'new-tab');
+      expect(hasAddressFocusBoxForTest(THREAD)).toBe(true);
+      settleAddressFocus(ticket, '');
+      expect(addressFocusIntent(THREAD)).toBeNull();
+      expect(hasAddressFocusBoxForTest(THREAD)).toBe(false);
+
+      // An unsettled request and box are dropped on thread deletion; a late settle is ignored.
+      const pending = armAddressFocus(THREAD, 'new-tab');
+      expect(hasAddressFocusBoxForTest(THREAD)).toBe(true);
+      removeDeletedThread(THREAD);
+      expect(addressFocusIntent(THREAD)).toBeNull();
+      expect(hasAddressFocusBoxForTest(THREAD)).toBe(false);
+      settleAddressFocus(pending, 'page-late');
+      expect(addressFocusIntent(THREAD)).toBeNull();
+      expect(hasAddressFocusBoxForTest(THREAD)).toBe(false);
+
+      // Mounted address-bar ownership stays with the component disposer.
+      expect(focusBrowserAddressBar(THREAD)).toBe(true);
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 });
 

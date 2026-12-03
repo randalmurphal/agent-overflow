@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { workflowItemBackend, HOME_BACKEND } from '../../transport/entityIndex';
   // Run detail (UI-SPEC §4) — the resolution surface. Header block, the
   // two-row digest, per-state evidence, the run map, the outputs block, and
@@ -47,7 +48,10 @@
   let expandFirstDiff = $state(false);
 
   $effect(() => {
-    void loadWorkflowDetail(itemId);
+    const id = itemId;
+    untrack(() => {
+      void loadWorkflowDetail(id);
+    });
   });
 
   // Enter's expansion is per-run: stepping the sweep to the next run must not

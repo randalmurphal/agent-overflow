@@ -22,7 +22,7 @@ import {
 } from '../utils/pathDisplay';
 import { groupRepositories } from '../utils/repoKey';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { forgetProject, projectBackend, noteProject } from '../transport/entityIndex';
+import { forgetProject, forgetProjectWorkflowItems, projectBackend, noteProject } from '../transport/entityIndex';
 import { onBackendDetached } from '../transport/backends';
 import { hasMultipleBackends } from './attachedBackends.svelte';
 import { clearBranchSelections } from './branchMru';
@@ -476,13 +476,15 @@ export function getProjectLiveActivityAt(p: ProjectWithCounts): number {
   return Math.max(p.lastActive ?? 0, liveActivityAt.get(p.project.id));
 }
 
-let projectDeletedObservers: Array<(key: string) => void> = [];
+let projectDeletedObservers: Array<(key: string, projectId: string) => void> = [];
 
 /**
- * Run `observer` after every `deleteProjectLocal`, with the entry key the
- * project wore: state kept by that key must go when nothing wears it now.
+ * Run `observer` after every `deleteProjectLocal`, with the sidebar entry key
+ * the project wore and its project id. Note that `key` may still be shared by
+ * another surviving project on another computer; check before dropping
+ * key-scoped continuity state.
  */
-export function addProjectDeletedObserver(observer: (key: string) => void): () => void {
+export function addProjectDeletedObserver(observer: (key: string, projectId: string) => void): () => void {
   projectDeletedObservers = [...projectDeletedObservers, observer];
   return () => {
     projectDeletedObservers = projectDeletedObservers.filter((existing) => existing !== observer);
@@ -491,15 +493,16 @@ export function addProjectDeletedObserver(observer: (key: string) => void): () =
 
 /**
  * The project was deleted, not archived and not left unlisted by its
- * computer: drop its row, tell what keeps state by its entry key, then
- * forget which computer owned it. Forgetting comes last so the removal
- * reaches the owner's catalog.
+ * computer: drop its row, tell observers holding per-project state, then
+ * forget its workflow hints and project ownership. Forgetting comes last so
+ * the removal reaches the owner's catalog.
  */
 export function deleteProjectLocal(id: string): void {
   const key = untrack(() => projectEntryKey(id));
   removeProjectLocal(id);
   clearBranchSelections(id);
-  for (const observer of projectDeletedObservers) observer(key);
+  for (const observer of projectDeletedObservers) observer(key, id);
+  forgetProjectWorkflowItems(id);
   forgetProject(id);
 }
 

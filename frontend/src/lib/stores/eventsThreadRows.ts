@@ -25,7 +25,7 @@ import { closePanesShowingThread, findPaneShowingThread, followDeletedThread, it
 import { touchProjectActivity } from './projects.svelte';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
 import { refreshAgentWakes } from './threadWakes.svelte';
-import { forgetThreadWorkerSummary, refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
+import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { followAssistantHandOffInStash, followAssistantHandOffsInStash } from './companionStash';
 import { addErrorToast, addToast } from './toast.svelte';
 import { getThreadById, getThreadLiveActivityAt, getThreads, listThread, removeDeletedThread, removeThread, replaceAllThreads, replaceThread, touchThreadActivity, unlistThread } from './threads.svelte';
@@ -466,7 +466,6 @@ export function applyThreadErrorNotice(evt: ThreadErrorNoticeEvent): void {
  */
 export function applyThreadDeleted(id: string): void {
   removeDeletedThread(id);
-  forgetThreadWorkerSummary(id);
   if (!deferEmptyDraftDeletion(id, () => followDeletedThread(id))) followDeletedThread(id);
   // Last, so the removal reached the owner's catalog.
   forgetThread(id);

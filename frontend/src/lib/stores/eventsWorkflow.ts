@@ -69,9 +69,9 @@ export function applyWorkflowEngineStateEvent(event: WorkflowEngineStateEvent, o
   applyWorkflowEngineState(event, backendKeyForOrigin(origin?.backendId ?? ''));
 }
 
-function noteEventOwner(event: { itemId?: string; threadId?: string }, origin?: EventOrigin): void {
+function noteEventOwner(event: { itemId?: string; projectId?: string; threadId?: string }, origin?: EventOrigin): void {
   const backend = backendKeyForOrigin(origin?.backendId ?? '');
-  if (event?.itemId) noteWorkflowItem(event.itemId, backend);
+  if (event?.itemId) noteWorkflowItem(event.itemId, backend, event.projectId);
   if (event?.threadId) noteThread(event.threadId, backend);
 }
 

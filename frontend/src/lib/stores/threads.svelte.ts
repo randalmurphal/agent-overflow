@@ -22,6 +22,9 @@ import { invalidateReplicaCatalog } from '../replica/session';
 
 import { forgetLiveUsageSnapshot } from './threadContextWindow';
 import { clearThreadStatus } from './threadStatuses.svelte';
+import { forgetThreadWorkerSummary } from './threadWorkerSummaries.svelte';
+import { forgetMessageRevertForThread } from './eventsMessageRevert';
+import { forgetAddressFocusForThread } from './browserAddressFocus.svelte';
 import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
 import { releaseThreadTerminalState } from '../components/terminal/terminalStore.svelte';
@@ -289,11 +292,15 @@ function removeThreadInternal(id: string, permanent: boolean): void {
   evictDiffSpansForThread(id);
   clearItemProjectionSourcesForThread(id);
   clearPayloadCacheForThread(id);
+  forgetAddressFocusForThread(id);
   if (permanent) {
-    // Durable review scope/base-branch preferences and whole-row frame tracking
-    // must survive archive/unarchive and are cleared only on permanent deletion.
+    // Durable review scope/base-branch preferences, whole-row frame tracking,
+    // worker summary watermarks, and revert-revision dedup must survive
+    // archive/unarchive and are cleared only on permanent deletion.
     clearPersistedScope(id);
     forgetThreadRowFrames(id);
+    forgetThreadWorkerSummary(id);
+    forgetMessageRevertForThread(id);
   }
   clearProposedPlansForThread(id);
   clearActiveDiffReviewSourceForThread(id);
