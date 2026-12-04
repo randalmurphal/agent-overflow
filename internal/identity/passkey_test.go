@@ -1048,48 +1048,127 @@ func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T)
 	}
 }
 
-// Holding permitMu (as during a slow SQLite registration commit) must not
-// block PasskeyRelyingParties, BeginPasskeyStepUp, FinishPasskeyStepUp, or
-// SpendStepUpToken.
+// A permit-backed FinishPasskeyRegistration blocked on its SQLite write inside
+// commitPasskeyRegistration must hold permitMu rather than passkeyMu, so
+// PasskeyRelyingParties, BeginPasskeyStepUp (with a warm Live cache), and
+// SpendStepUpToken all make progress without waiting on the registration write.
+// Moving commitPasskeyRegistration back to passkeyMu deadlocks this test.
 func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
-	sessions, _, _, owner := newPasskeyFixture(t)
+	sessions, _, raw, owner, _ := stragglerFixture(t)
+	sessions.SetRelyingParties(testRelyingParties)
+
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
-	session := signedInSession(t, sessions, auth)
+	sessionA := signedInSession(t, sessions, auth)
+	// Warm sessionA in the in-memory Live cache and pre-issue a step-up token
+	// before blocking SQLite writers.
+	if _, reason := sessions.Live(sessionA.ID); reason.Refused() {
+		t.Fatalf("Live(sessionA): %s", reason)
+	}
+	preStepUpCh, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyStepUp(pre): %s", reason)
+	}
+	preGrant, reason := sessions.FinishPasskeyStepUp(preStepUpCh.CeremonyID, sessionA.ID, auth.assert(t, preStepUpCh, testOrigin), "")
+	if reason.Refused() {
+		t.Fatalf("FinishPasskeyStepUp(pre): %s", reason)
+	}
 
-	sessions.permitMu.Lock()
-	defer sessions.permitMu.Unlock()
+	// Pair and host-confirm sessB so it receives a passkey enrollment permit,
+	// and begin its permit-backed registration ceremony.
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DeviceBrowser, BindingClass: BindingDeviceBound,
+		Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	redemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: link.Token, Proof: bearerProof("thumb-permit-gate"), Label: "Browser",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing: %s", reason)
+	}
+	confirmed, err := sessions.ConfirmPairingAsOwner(redemption.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner: %v", err)
+	}
+	sessB := confirmed.SessionID
+	regCh, reason := sessions.BeginPairedPasskeyRegistration(owner.ID, sessB, "Permit Key", testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPairedPasskeyRegistration: %s", reason)
+	}
+	regResp := newSoftAuthenticator(t).register(t, regCh, testOrigin)
 
-	done := make(chan error, 1)
+	// Hold SQLite's write lock on raw so commitPasskeyRegistration blocks inside
+	// s.store.CreatePasskey while holding its lock.
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatalf("raw.Begin: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE users SET display_name = display_name WHERE id = ?`, owner.ID); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("acquire SQLite write lock: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	regDone := make(chan Reason, 1)
+	go func() {
+		_, r := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessB, regResp)
+		regDone <- r
+	}()
+
+	// Wait until FinishPasskeyRegistration has actually entered
+	// commitPasskeyRegistration and acquired permitMu (blocked on SQLite).
+	deadline := time.Now().Add(3 * time.Second)
+	for sessions.permitMu.TryLock() {
+		sessions.permitMu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("FinishPasskeyRegistration never acquired permitMu")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// While commitPasskeyRegistration is blocked on SQLite, resolver reads,
+	// ceremony creation (with warm Live cache), and spending a pre-issued
+	// step-up token must all complete without blocking.
+	opsDone := make(chan error, 1)
 	go func() {
 		if rps := sessions.PasskeyRelyingParties(); len(rps) == 0 {
-			done <- errTest("PasskeyRelyingParties returned empty")
+			opsDone <- errTest("PasskeyRelyingParties returned empty")
 			return
 		}
-		ch, reason := sessions.BeginPasskeyStepUp(session.ID, testRPID)
-		if reason.Refused() {
-			done <- errTest("BeginPasskeyStepUp: " + reason.Code())
+		if _, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID); reason.Refused() {
+			opsDone <- errTest("BeginPasskeyStepUp: " + reason.Code())
 			return
 		}
-		grant, reason := sessions.FinishPasskeyStepUp(ch.CeremonyID, session.ID, auth.assert(t, ch, testOrigin), "")
-		if reason.Refused() {
-			done <- errTest("FinishPasskeyStepUp: " + reason.Code())
+		if !sessions.SpendStepUpToken(sessionA.ID, preGrant.Token) {
+			opsDone <- errTest("SpendStepUpToken returned false")
 			return
 		}
-		if !sessions.SpendStepUpToken(session.ID, grant.Token) {
-			done <- errTest("SpendStepUpToken returned false")
-			return
-		}
-		done <- nil
+		opsDone <- nil
 	}()
 
 	select {
-	case err := <-done:
+	case err := <-opsDone:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("passkey ceremonies or step-up blocked while permitMu was held")
+		t.Fatal("passkey ceremonies or step-up blocked while commitPasskeyRegistration was blocked on SQLite")
+	}
+
+	// Release SQLite's write lock and confirm the blocked registration completes cleanly.
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("raw rollback: %v", err)
+	}
+	select {
+	case reason := <-regDone:
+		if reason.Refused() {
+			t.Fatalf("FinishPasskeyRegistration after releasing write lock: %s", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("FinishPasskeyRegistration did not complete after releasing SQLite write lock")
 	}
 }
 

@@ -679,19 +679,46 @@ func TestRecordRefusalSuppressesPendingAndBoundsFloods(t *testing.T) {
 		t.Fatalf("audit count after single-peer flood = %d, want %d", got, refusalAuditPerPeerBurst)
 	}
 
-	// Distributed flood across distinct peers is capped at refusalAuditGlobalBurst.
+	// Distributed unauthenticated flood across distinct peers is capped at refusalAuditGlobalBurst.
 	for i := range 50 {
 		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("198.51.100.%d:3000", i+1), "")
 	}
 	if got := countRefusals(); got != refusalAuditGlobalBurst {
-		t.Fatalf("audit count after multi-peer flood = %d, want %d", got, refusalAuditGlobalBurst)
+		t.Fatalf("audit count after multi-peer unauth flood = %d, want %d", got, refusalAuditGlobalBurst)
 	}
 
-	// Advancing past the window allows new refusals to be recorded again.
+	// Even during a saturated unauthenticated window, a session-attributed
+	// refusal (such as a wrong device proof on a real session) uses its own
+	// budget and is still recorded.
+	sessions.RecordRefusal(ReasonKeyMismatch, "192.0.2.2:9000", "sess-real")
+	if got := countRefusals(); got != refusalAuditGlobalBurst+1 {
+		t.Fatalf("session-attributed refusal starved by unauth flood: count = %d, want %d", got, refusalAuditGlobalBurst+1)
+	}
+
+	// Advancing past the window allows new unauthenticated refusals again
+	// (the store's independent unauth ring cap keeps at most 20 unauth rows
+	// while preserving the attributed refusal).
 	c.advance(refusalAuditWindow + time.Second)
 	sessions.RecordRefusal(ReasonInvalidSignature, "203.0.113.5:4000", "")
-	if got := countRefusals(); got != refusalAuditGlobalBurst+1 {
-		t.Fatalf("audit count after window reset = %d, want %d", got, refusalAuditGlobalBurst+1)
+	rows, err := st.ListRecentAuthAudit(50)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	foundAfterReset := false
+	foundAttributed := false
+	for _, r := range rows {
+		if r.Peer == "203.0.113.5:4000" && r.Reason == ReasonInvalidSignature.Code() {
+			foundAfterReset = true
+		}
+		if r.SessionID == "sess-real" && r.Reason == ReasonKeyMismatch.Code() {
+			foundAttributed = true
+		}
+	}
+	if !foundAfterReset {
+		t.Fatal("refusal after window reset was not recorded")
+	}
+	if !foundAttributed {
+		t.Fatal("attributed refusal was displaced by unauthenticated refusal")
 	}
 }
 

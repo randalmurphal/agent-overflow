@@ -753,7 +753,7 @@ func TestAuthAuditPrunesToItsBound(t *testing.T) {
 	total := maxAuthAuditRows + 2*authAuditPruneEvery
 	for i := range total {
 		if _, err := s.AppendAuthAudit(AuthAuditEntry{
-			At: int64(i + 1), Event: "verification-refused", Outcome: AuthAuditOutcomeRefused,
+			At: int64(i + 1), Event: "verification-refused", Outcome: AuthAuditOutcomeRefused, SessionID: "sess-1",
 		}); err != nil {
 			t.Fatalf("AppendAuthAudit #%d: %v", i, err)
 		}
@@ -776,6 +776,38 @@ func TestAuthAuditPrunesToItsBound(t *testing.T) {
 	}
 	if oldest == 1 {
 		t.Fatal("the prune kept the oldest rows")
+	}
+}
+
+func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleEvents(t *testing.T) {
+	s := newTestStore(t)
+	// Seed a lifecycle event first so it has the lowest id.
+	if _, err := s.AppendAuthAudit(AuthAuditEntry{
+		At: 1, Event: "device-revoked", Outcome: AuthAuditOutcomeAllowed, DeviceID: "dev-1",
+	}); err != nil {
+		t.Fatalf("AppendAuthAudit(lifecycle): %v", err)
+	}
+	// Flood far more unauthenticated verification-refused rows than both
+	// maxUnauthRefusalAuditRows and authAuditPruneEvery.
+	for i := range 200 {
+		if _, err := s.AppendAuthAudit(AuthAuditEntry{
+			At: int64(i + 10), Event: authAuditEventVerificationRefused, Outcome: AuthAuditOutcomeRefused,
+		}); err != nil {
+			t.Fatalf("AppendAuthAudit(unauth #%d): %v", i, err)
+		}
+	}
+	var unauthCount, lifecycleCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = ? AND session_id = ''`, authAuditEventVerificationRefused).Scan(&unauthCount); err != nil {
+		t.Fatalf("count unauth: %v", err)
+	}
+	if unauthCount != maxUnauthRefusalAuditRows {
+		t.Fatalf("unauth refusal count = %d, want %d", unauthCount, maxUnauthRefusalAuditRows)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = 'device-revoked'`).Scan(&lifecycleCount); err != nil {
+		t.Fatalf("count lifecycle: %v", err)
+	}
+	if lifecycleCount != 1 {
+		t.Fatalf("lifecycle event count = %d, want 1 (unauth refusals displaced lifecycle row)", lifecycleCount)
 	}
 }
 

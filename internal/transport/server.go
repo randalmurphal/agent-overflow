@@ -2241,14 +2241,18 @@ func (s *Server) requestPasskeyOrigin(r *http.Request, trustOriginHeader bool) s
 	if rawHost == "" {
 		return ""
 	}
-	host := hostLabel(rawHost)
+	// Preserve any trailing dot on r.Host so originless /healthz and
+	// /bootstrap.json probes agree with go-webauthn's dotted-origin check
+	// (while Host admission still normalizes DNS dots separately).
+	u, err := url.Parse("http://" + rawHost)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
 		return ""
 	}
-	port := ""
-	if _, p, err := net.SplitHostPort(rawHost); err == nil {
-		port = p
-	}
+	port := u.Port()
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"

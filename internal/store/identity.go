@@ -204,12 +204,17 @@ const (
 	AuthAuditOutcomeRefused = "refused"
 )
 
-// maxAuthAuditRows bounds the credential log. A refusal writes a row, and
-// a peer that keeps presenting a dead credential would otherwise grow the
-// table without limit; the rate limiter caps the arrival rate and this
-// caps the residue. Ten thousand rows is months of ordinary use (a mint, a
-// refresh, a revocation) and a few hours of a wedged client retrying.
+// maxAuthAuditRows bounds lifecycle and session-attributed audit rows.
 const maxAuthAuditRows = 10000
+
+// maxUnauthRefusalAuditRows bounds unauthenticated verification-refused rows
+// (event="verification-refused" with empty session_id) independently of
+// credential lifecycle rows so an unauthenticated flood can never displace
+// grants, revocations, or fill the 50-row Access overview.
+const (
+	maxUnauthRefusalAuditRows         = 20
+	authAuditEventVerificationRefused = "verification-refused"
+)
 
 // authAuditPruneEvery is how often an append also prunes. Pruning on every
 // insert would put a second statement on every credential event for a
@@ -962,6 +967,11 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: append auth audit: last insert id: %w", err)
 	}
+	if entry.Event == authAuditEventVerificationRefused && entry.SessionID == "" {
+		if err := s.pruneUnauthRefusalAudit(); err != nil {
+			return id, err
+		}
+	}
 	if id%authAuditPruneEvery == 0 {
 		if err := s.pruneAuthAudit(); err != nil {
 			return id, err
@@ -970,14 +980,40 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 	return id, nil
 }
 
-// pruneAuthAudit drops the oldest rows past maxAuthAuditRows. Keyed on the
-// AUTOINCREMENT id rather than a timestamp because id order is insert
-// order regardless of what any clock did, and a backwards clock jump must
-// not decide which history survives.
-func (s *Store) pruneAuthAudit() error {
+// pruneUnauthRefusalAudit keeps at most maxUnauthRefusalAuditRows newest
+// unauthenticated verification-refused entries so unauthenticated traffic
+// never displaces lifecycle events or crowds out the Access overview.
+func (s *Store) pruneUnauthRefusalAudit() error {
 	if _, err := s.db.Exec(
 		`DELETE FROM auth_audit
-		 WHERE id <= (SELECT MAX(id) FROM auth_audit) - ?`, maxAuthAuditRows,
+		 WHERE event = '` + authAuditEventVerificationRefused + `' AND session_id = ''
+		   AND id NOT IN (
+		     SELECT id FROM auth_audit
+		     WHERE event = '` + authAuditEventVerificationRefused + `' AND session_id = ''
+		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxUnauthRefusalAuditRows) + `
+		   )`,
+	); err != nil {
+		return fmt.Errorf("store: prune unauth refusal audit: %w", err)
+	}
+	return nil
+}
+
+// pruneAuthAudit drops the oldest lifecycle/attributed rows past
+// maxAuthAuditRows by actual surviving row count (never MAX(id) arithmetic,
+// which unauthenticated refusal inserts would advance) and also enforces the
+// independent unauthenticated-refusal cap.
+func (s *Store) pruneAuthAudit() error {
+	if err := s.pruneUnauthRefusalAudit(); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM auth_audit
+		 WHERE NOT (event = '` + authAuditEventVerificationRefused + `' AND session_id = '')
+		   AND id NOT IN (
+		     SELECT id FROM auth_audit
+		     WHERE NOT (event = '` + authAuditEventVerificationRefused + `' AND session_id = '')
+		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxAuthAuditRows) + `
+		   )`,
 	); err != nil {
 		return fmt.Errorf("store: prune auth audit: %w", err)
 	}

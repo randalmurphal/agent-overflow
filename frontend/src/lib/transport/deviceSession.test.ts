@@ -171,6 +171,7 @@ describe('parsePairingFragment', () => {
     expect(() => parsePairingFragment('#pair=%%%%')).toThrow(/damaged/);
     expect(() => parsePairingFragment('#pair=')).toThrow(/damaged/);
     expect(() => parsePairingFragment(`#pair=${encodePayload({ v: 1 })}`)).toThrow(/damaged/);
+    expect(() => parsePairingFragment(`#pair=${encodePayload({ ...PAYLOAD, purpose: 'bogus' })}`)).toThrow(/damaged/);
   });
 });
 

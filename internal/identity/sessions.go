@@ -115,13 +115,19 @@ type Sessions struct {
 	// gate is the SetPairingGate gate; nil admits every link.
 	gate atomic.Pointer[PairingGate]
 
-	// refusalAuditMu bounds RecordRefusal writes so unauthenticated credential
-	// floods cannot fill auth_audit (evicting revocations/grants) or contend
-	// with SQLite application writes.
-	refusalAuditMu          sync.Mutex
-	refusalAuditWindowStart int64
-	refusalAuditGlobalCount int
-	refusalAuditPeers       map[string]int
+	// refusalAuditMu bounds RecordRefusal writes separately for
+	// unauthenticated (sessionID == "") and session-attributed (sessionID != "")
+	// refusals so unauthenticated floods never starve attributed refusals or
+	// contend with SQLite application writes.
+	refusalAuditMu         sync.Mutex
+	refusalAuditUnauth     refusalAuditBucket
+	refusalAuditAttributed refusalAuditBucket
+}
+
+type refusalAuditBucket struct {
+	windowStart int64
+	globalCount int
+	peers       map[string]int
 }
 
 // PairingGate decides whether a pairing link may move forward, for a link
@@ -719,12 +725,12 @@ const (
 	refusalAuditWindow       = time.Minute
 	refusalAuditPerPeerBurst = 5
 	refusalAuditGlobalBurst  = 20
-	refusalAuditPeerCap      = 128
 )
 
 // allowRefusalAudit reports whether a refusal audit entry for peer is within
-// the per-peer and global rate caps for the current window.
-func (s *Sessions) allowRefusalAudit(peer string) bool {
+// the per-peer and global rate caps for its bucket (unauthenticated vs
+// session-attributed) in the current window.
+func (s *Sessions) allowRefusalAudit(peer, sessionID string) bool {
 	peerKey := peer
 	if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
 		peerKey = host
@@ -732,25 +738,26 @@ func (s *Sessions) allowRefusalAudit(peer string) bool {
 	now := s.now().UnixMilli()
 	s.refusalAuditMu.Lock()
 	defer s.refusalAuditMu.Unlock()
-	if s.refusalAuditWindowStart == 0 || now-s.refusalAuditWindowStart >= refusalAuditWindow.Milliseconds() {
-		s.refusalAuditWindowStart = now
-		s.refusalAuditGlobalCount = 0
-		s.refusalAuditPeers = nil
+	bucket := &s.refusalAuditUnauth
+	if sessionID != "" {
+		bucket = &s.refusalAuditAttributed
 	}
-	if s.refusalAuditGlobalCount >= refusalAuditGlobalBurst {
+	if bucket.windowStart == 0 || now-bucket.windowStart >= refusalAuditWindow.Milliseconds() {
+		bucket.windowStart = now
+		bucket.globalCount = 0
+		bucket.peers = nil
+	}
+	if bucket.globalCount >= refusalAuditGlobalBurst {
 		return false
 	}
-	if s.refusalAuditPeers == nil {
-		s.refusalAuditPeers = make(map[string]int)
+	if bucket.peers == nil {
+		bucket.peers = make(map[string]int)
 	}
-	if s.refusalAuditPeers[peerKey] >= refusalAuditPerPeerBurst {
+	if bucket.peers[peerKey] >= refusalAuditPerPeerBurst {
 		return false
 	}
-	if _, exists := s.refusalAuditPeers[peerKey]; !exists && len(s.refusalAuditPeers) >= refusalAuditPeerCap {
-		return false
-	}
-	s.refusalAuditPeers[peerKey]++
-	s.refusalAuditGlobalCount++
+	bucket.peers[peerKey]++
+	bucket.globalCount++
 	return true
 }
 
@@ -759,13 +766,14 @@ func (s *Sessions) allowRefusalAudit(peer string) bool {
 // and the surface that was reached — supplies the attribution this package
 // cannot see. Expected confirmation polling (ReasonPendingConfirmation) and
 // transient storage unavailability are never audited as security refusals,
-// and bursts are bounded per peer and globally so unauthenticated floods
-// cannot evict revocations/grants or contend with SQLite writes.
+// and bursts are bounded per peer and globally (separately for
+// unauthenticated vs session-attributed refusals) so unauthenticated floods
+// cannot starve attributed refusals or contend with SQLite writes.
 func (s *Sessions) RecordRefusal(reason Reason, peer, sessionID string) {
 	if !reason.Refused() || reason == ReasonPendingConfirmation || reason == ReasonTemporarilyUnavailable {
 		return
 	}
-	if !s.allowRefusalAudit(peer) {
+	if !s.allowRefusalAudit(peer, sessionID) {
 		return
 	}
 	s.audit(store.AuthAuditEntry{

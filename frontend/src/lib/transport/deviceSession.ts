@@ -263,6 +263,15 @@ export function parsePairingFragment(hash: string): PairingPayload | null {
   if (payload.v !== PAIRING_PAYLOAD_VERSION) {
     throw new Error('This pairing link came from a newer version of the app. Update this page and try again.');
   }
+  const rawPurpose: unknown = payload.purpose;
+  if (
+    rawPurpose !== undefined
+    && rawPurpose !== ''
+    && rawPurpose !== 'own-device'
+    && rawPurpose !== 'own-introduction'
+  ) {
+    throw new Error('This pairing link is damaged. Ask for a new one.');
+  }
   if (!payload.token) {
     throw new Error('This pairing link is damaged. Ask for a new one.');
   }

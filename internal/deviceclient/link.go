@@ -91,6 +91,11 @@ func DecodeLink(raw string) (Link, error) {
 			"deviceclient: this pairing link is version %d and this build reads version %d; update both sides",
 			link.Version, LinkVersion)
 	}
+	switch link.Purpose {
+	case "", "own-device", "own-introduction":
+	default:
+		return Link{}, fmt.Errorf("deviceclient: this pairing link has an unknown purpose; ask for a new one")
+	}
 	if link.Token == "" {
 		return Link{}, fmt.Errorf("deviceclient: this pairing link carries no token; ask for a new one")
 	}

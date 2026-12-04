@@ -1090,6 +1090,29 @@ func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
 	if got := srv.requestPasskeyOrigin(plainPortReq, false); got != "http://ao.example.test:8080" {
 		t.Fatalf("requestPasskeyOrigin(plain HTTP :8080) = %q, want http://ao.example.test:8080", got)
 	}
+	// Originless dotted Host preserves the trailing dot so /healthz and
+	// /bootstrap.json do not advertise passkeys that go-webauthn would refuse.
+	dottedTLSReq := httptest.NewRequest(http.MethodGet, "https://ao.example.test./healthz", nil)
+	dottedTLSReq.TLS = &tls.ConnectionState{}
+	dottedTLSReq.RemoteAddr = "198.51.100.10:50000"
+	if got := srv.requestPasskeyOrigin(dottedTLSReq, false); got != "https://ao.example.test." {
+		t.Fatalf("requestPasskeyOrigin(originless dotted TLS Host) = %q, want https://ao.example.test.", got)
+	}
+	dottedLoopbackReq := httptest.NewRequest(http.MethodGet, "http://ao.example.test./healthz", nil)
+	dottedLoopbackReq.RemoteAddr = "127.0.0.1:50000"
+	if got := srv.requestPasskeyOrigin(dottedLoopbackReq, false); got != "http://ao.example.test." {
+		t.Fatalf("requestPasskeyOrigin(originless dotted loopback Host) = %q, want http://ao.example.test.", got)
+	}
+	dottedAuth := &stubAuth{passkeyHosts: map[string]bool{"https://ao.example.test": true}}
+	dottedFixture := newServerFixtureWith(t, func(cfg *Config) { cfg.AuthEndpoints = dottedAuth })
+	dottedFixture.srv.SetCanonicalHost("ao.example.test")
+	dottedFixture.srv.MarkReady()
+	if dottedFixture.srv.passkeysAvailableFor(dottedTLSReq, false) {
+		t.Fatal("originless dotted TLS Host advertised passkeysAvailable")
+	}
+	if dottedFixture.srv.passkeysAvailableFor(dottedTLSReq, true) {
+		t.Fatal("originless dotted TLS /bootstrap.json advertised passkeysAvailable")
+	}
 
 	// Live /ws upgrade with Host=127.0.0.1:<port> and Origin=https://AO.Example.Test:443:
 	// the Origin differs from Host, so ignoring Origin would return 127.0.0.1:<port>.
