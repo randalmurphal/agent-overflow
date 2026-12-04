@@ -163,7 +163,7 @@ func TestTurnOutcomeDetectsStepType17Errors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO steps (idx, step_type, error_details) VALUES (4, 17, ?)`, []byte("\x0a\x1eQUOTA_EXHAUSTED: try again later")); err != nil {
+	if _, err := db.Exec(`INSERT INTO steps (idx, step_type, error_details) VALUES (4, 17, ?)`, appendProtoBytesField(nil, 1, []byte("QUOTA_EXHAUSTED: try again later"))); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()

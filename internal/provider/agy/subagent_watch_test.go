@@ -446,18 +446,21 @@ func TestLookupBackgroundCommandsCorrelatesConcurrentCommands(t *testing.T) {
 	}
 
 	logPath := filepath.Join(appDataDir, "brain", sessionID, ".system_generated", "tasks", "task-12.log")
-	taskBlob := []byte("\x0a." + sessionID + "/task-12\x12|file://" + filepath.ToSlash(logPath) + "\x1a\x04logs")
+	var taskBlob []byte
+	taskBlob = appendProtoBytesField(taskBlob, 1, []byte(sessionID+"/task-12"))
+	taskBlob = appendProtoBytesField(taskBlob, 2, []byte("file://"+filepath.ToSlash(logPath)))
+	taskBlob = appendProtoBytesField(taskBlob, 10, []byte("logs"))
 	// Step 11: inline running command (no task_details).
 	if _, err := db.Exec(
 		`INSERT INTO steps (idx, step_type, status, metadata, task_details, error_details, step_payload) VALUES (11, 132, ?, ?, NULL, X'', X'')`,
-		cortexStepStatusRunning, []byte("\x0a\x09call_1234\x12\x0brun_command"),
+		cortexStepStatusRunning, appendProtoBytesField(appendProtoBytesField(nil, 1, []byte("call_1234")), 2, []byte("run_command")),
 	); err != nil {
 		t.Fatal(err)
 	}
 	// Step 12: backgrounded running command (task_details populated).
 	if _, err := db.Exec(
 		`INSERT INTO steps (idx, step_type, status, metadata, task_details, error_details, step_payload) VALUES (12, 132, ?, ?, ?, X'', X'')`,
-		cortexStepStatusRunning, []byte("\x0a\x08call_123\x12\x0brun_command"), taskBlob,
+		cortexStepStatusRunning, appendProtoBytesField(appendProtoBytesField(nil, 1, []byte("call_123")), 2, []byte("run_command")), taskBlob,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +547,10 @@ func TestLookupBackgroundCommandsStatGateSkipsUnchangedDB(t *testing.T) {
 
 	// Writing task_details modifies the WAL/DB and invalidates the stat gate.
 	logPath := filepath.Join(appDataDir, "brain", sessionID, ".system_generated", "tasks", "task-1.log")
-	taskBlob := []byte("\x0a." + sessionID + "/task-1\x12|file://" + filepath.ToSlash(logPath) + "\x1a\x04logs")
+	var taskBlob []byte
+	taskBlob = appendProtoBytesField(taskBlob, 1, []byte(sessionID+"/task-1"))
+	taskBlob = appendProtoBytesField(taskBlob, 2, []byte("file://"+filepath.ToSlash(logPath)))
+	taskBlob = appendProtoBytesField(taskBlob, 10, []byte("logs"))
 	if _, err := db.Exec(`UPDATE steps SET task_details = ? WHERE idx = 1`, taskBlob); err != nil {
 		t.Fatal(err)
 	}

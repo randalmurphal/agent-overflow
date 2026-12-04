@@ -1,7 +1,6 @@
 package agy
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -463,13 +463,7 @@ func (f *Flavor) LookupBackgroundCommands(ctx context.Context, sessionID string,
 		if err := rows.Scan(&idx, &metaBlob, &taskBlob); err != nil {
 			continue
 		}
-		matchedID := ""
-		for id := range remaining {
-			if containsToolCallIDToken(metaBlob, id) {
-				matchedID = id
-				break
-			}
-		}
+		matchedID := matchToolCallIDInBlob(metaBlob, remaining)
 		if matchedID == "" {
 			continue
 		}
@@ -498,23 +492,63 @@ func (f *Flavor) LookupBackgroundCommands(ctx context.Context, sessionID string,
 	return found
 }
 
-// containsToolCallIDToken reports whether callID appears in a protobuf metadata
-// blob bounded by non-identifier bytes (so "call_123" never matches "call_1234").
+// containsToolCallIDToken reports whether callID appears as a standalone token
+// in a protobuf metadata blob (or plain-text fallback) so "call_123" never
+// matches "call_1234" and printable protobuf tag/length bytes never break
+// boundary checks.
 func containsToolCallIDToken(blob []byte, callID string) bool {
 	if len(blob) == 0 || callID == "" {
 		return false
 	}
-	needle := []byte(callID)
+	if fields, ok := extractProtoStrings(blob); ok {
+		return matchToolCallIDInStrings(fields, callID)
+	}
+	return containsDelimitedCallID(string(blob), callID)
+}
+
+// matchToolCallIDInBlob decodes blob once per candidate SQLite row and checks
+// every pending call ID against the decoded strings (or plain-text fallback).
+func matchToolCallIDInBlob(blob []byte, candidates map[string]struct{}) string {
+	if len(blob) == 0 || len(candidates) == 0 {
+		return ""
+	}
+	if fields, ok := extractProtoStrings(blob); ok {
+		for id := range candidates {
+			if matchToolCallIDInStrings(fields, id) {
+				return id
+			}
+		}
+		return ""
+	}
+	text := string(blob)
+	for id := range candidates {
+		if containsDelimitedCallID(text, id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func matchToolCallIDInStrings(fields []string, callID string) bool {
+	for _, field := range fields {
+		if field == callID || containsDelimitedCallID(field, callID) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsDelimitedCallID(text, callID string) bool {
 	offset := 0
 	for {
-		pos := bytes.Index(blob[offset:], needle)
+		pos := strings.Index(text[offset:], callID)
 		if pos < 0 {
 			return false
 		}
 		start := offset + pos
-		end := start + len(needle)
-		leftOK := start == 0 || !isCallIDByte(blob[start-1])
-		rightOK := end == len(blob) || !isCallIDByte(blob[end])
+		end := start + len(callID)
+		leftOK := start == 0 || !isCallIDByte(text[start-1])
+		rightOK := end == len(text) || !isCallIDByte(text[end])
 		if leftOK && rightOK {
 			return true
 		}
@@ -548,13 +582,47 @@ func parseTaskDetailsBlob(appDataDir, sessionID string, stepIdx int, taskBlob []
 
 func extractFileURI(blob []byte) string {
 	const prefix = "file://"
-	idx := bytes.Index(blob, []byte(prefix))
+	if len(blob) == 0 {
+		return ""
+	}
+	if fields, ok := extractProtoStrings(blob); ok {
+		var embedded string
+		for _, field := range fields {
+			trimmed := strings.TrimSpace(field)
+			if strings.HasPrefix(trimmed, prefix) && len(trimmed) > len(prefix) {
+				return trimmed
+			}
+			if embedded == "" && strings.Contains(field, prefix) {
+				embedded = extractFileURIFromText(field)
+			}
+		}
+		return embedded
+	}
+	return extractFileURIFromText(string(blob))
+}
+
+func extractFileURIFromText(text string) string {
+	const (
+		prefix    = "file://"
+		logPrefix = "Task logs are available at:"
+	)
+	if logIdx := strings.Index(text, logPrefix); logIdx >= 0 {
+		rest := text[logIdx+len(logPrefix):]
+		if nl := strings.IndexAny(rest, "\r\n"); nl >= 0 {
+			rest = rest[:nl]
+		}
+		rest = strings.TrimSpace(rest)
+		if strings.HasPrefix(rest, prefix) && len(rest) > len(prefix) {
+			return rest
+		}
+	}
+	idx := strings.Index(text, prefix)
 	if idx < 0 {
 		return ""
 	}
 	end := idx + len(prefix)
-	for end < len(blob) {
-		b := blob[end]
+	for end < len(text) {
+		b := text[end]
 		if b < 0x20 || b >= 0x7f || b == '"' || b == '\'' || b == ' ' || b == '\t' || b == '\r' || b == '\n' {
 			break
 		}
@@ -563,27 +631,32 @@ func extractFileURI(blob []byte) string {
 	if end <= idx+len(prefix) {
 		return ""
 	}
-	return string(blob[idx:end])
+	return text[idx:end]
 }
 
-// extractReadableErrorText pulls printable UTF-8/ASCII segments from either
-// protobuf-encoded or JSON/text step payloads, returning a bounded summary.
+// extractReadableErrorText extracts human-readable error copy from protobuf
+// step payloads (decoding wire fields so tag/length bytes cannot leak into the
+// text) or falls back to ASCII scanning for plain-text/JSON payloads.
 func extractReadableErrorText(raw []byte) string {
 	if len(raw) == 0 {
 		return ""
 	}
-	if len(raw) > maxErrorPayloadScanBytes {
-		raw = raw[:maxErrorPayloadScanBytes]
+	segments, isProto := extractProtoStrings(raw)
+	if !isProto {
+		scan := raw
+		if len(scan) > maxErrorPayloadScanBytes {
+			scan = scan[:maxErrorPayloadScanBytes]
+		}
+		segments = reHumanReadableASCII.FindAllString(string(scan), -1)
 	}
-	matches := reHumanReadableASCII.FindAllString(string(raw), -1)
-	if len(matches) == 0 {
+	if len(segments) == 0 {
 		return ""
 	}
 	// Prefer the most descriptive segment mentioning a known error code or
 	// sentence, skipping bare protobuf type URLs like google.rpc.ErrorInfo.
 	var bestCode, bestSentence, bestFallback string
-	for _, m := range matches {
-		m = strings.TrimSpace(m)
+	for _, m := range segments {
+		m = normalizeErrorTextSegment(m)
 		if m == "" || isProtobufMetadataToken(m) {
 			continue
 		}
@@ -599,7 +672,7 @@ func extractReadableErrorText(raw []byte) string {
 			bestSentence = m
 			continue
 		}
-		if len(m) > len(bestFallback) {
+		if len(m) >= 6 && len(m) > len(bestFallback) {
 			bestFallback = m
 		}
 	}
@@ -610,8 +683,24 @@ func extractReadableErrorText(raw []byte) string {
 	if best == "" {
 		best = bestFallback
 	}
-	if len(best) > 320 {
-		best = best[:317] + "..."
+	return truncateErrorText(best, 320)
+}
+
+func normalizeErrorTextSegment(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
 	}
-	return best
+	if strings.ContainsAny(s, "\r\n\t") {
+		s = strings.Join(strings.Fields(s), " ")
+	}
+	return s
+}
+
+func truncateErrorText(s string, maxRunes int) string {
+	if len(s) <= maxRunes || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes-3]) + "..."
 }
