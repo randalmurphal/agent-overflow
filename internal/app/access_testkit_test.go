@@ -10,7 +10,6 @@ import (
 
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/transport"
 
 	"github.com/coder/websocket"
@@ -170,16 +169,6 @@ func redeem(t *testing.T, app *App, token, label, thumbprint string) identity.Re
 		t.Fatalf("RedeemPairing: %s", reason.Code())
 	}
 	return redemption
-}
-
-// mintSessionFor issues a second session on an EXISTING device row.
-func mintSessionFor(t *testing.T, app *App, device store.Device) store.Session {
-	t.Helper()
-	scopes := make([]string, 0, len(identity.Scopes))
-	for _, scope := range identity.Scopes {
-		scopes = append(scopes, string(scope))
-	}
-	return storetest.LiveSession(t, app.store, device, scopes, time.Hour)
 }
 
 // pairSessionWithScopes mints a device session holding exactly scopes, so a
