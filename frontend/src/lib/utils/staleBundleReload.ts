@@ -41,7 +41,6 @@ export interface StaleBundleReloadOptions {
   fetcher?: typeof fetch;
   reload?: () => void;
   now?: () => number;
-  isOnline?: () => boolean;
   currentEntryScript?: () => string;
 }
 
@@ -99,7 +98,6 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
   const now = opts.now ?? (() => Date.now());
   const reload = opts.reload ?? (() => window.location.reload());
   const fetcher = opts.fetcher ?? globalThis.fetch.bind(globalThis);
-  const isOnline = opts.isOnline ?? (() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const currentEntryScript = opts.currentEntryScript ?? documentEntryScriptSrc;
   const subscribeHello =
     opts.onHelloChange
@@ -138,7 +136,11 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
       event.preventDefault();
       return;
     }
-    if (probing || !isOnline()) return;
+    // Always verify reachability with a live no-store fetch rather than
+    // gating on navigator.onLine: Linux WebKitGTK and LAN/Tailscale-only
+    // peers can report navigator.onLine === false while the host is reachable,
+    // and conversely navigator.onLine can stay true on a dropped link.
+    if (probing) return;
     probing = true;
     void (async () => {
       try {

@@ -64,7 +64,6 @@ describe('installStaleBundleReload', () => {
     const bus = makeHelloBus();
     const reload = vi.fn();
     let reachable = false;
-    let online = true;
     const fetcher = vi.fn(async () => {
       if (!reachable) throw new TypeError('Failed to fetch');
       return new Response(indexHtml('/assets/index-new.js'), { status: 200 });
@@ -75,22 +74,13 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => online,
       currentEntryScript: () => '/assets/index-old.js',
     });
 
     bus.emit(helloWith('bundle-1'));
     bus.emit(helloWith('bundle-2'));
 
-    // Offline (navigator.onLine = false): must not reload even though hello B arrived earlier.
-    online = false;
-    dispatchPreloadError();
-    await flushAsync();
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(reload).not.toHaveBeenCalled();
-
-    // Online according to navigator, but host unreachable: must still not reload.
-    online = true;
+    // Host unreachable after hello B arrived earlier: must not reload.
     reachable = false;
     dispatchPreloadError();
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
@@ -114,7 +104,6 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
     bus.emit(helloWith('bundle-1'));
@@ -136,7 +125,6 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
 
@@ -157,7 +145,6 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
     dispatchPreloadError();
@@ -179,7 +166,6 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
 
@@ -197,7 +183,6 @@ describe('installStaleBundleReload', () => {
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
     dispatchPreloadError();
@@ -206,31 +191,30 @@ describe('installStaleBundleReload', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('does not probe or reload when the browser is offline or running in the native shell', async () => {
+  it('does not probe or reload when running in the native shell or when /index.html returns an error status', async () => {
     const bus = makeHelloBus();
     const reload = vi.fn();
-    const fetcher = vi.fn();
+    const fetcher = vi.fn(async () => new Response('unavailable', { status: 503 }));
 
     installStaleBundleReload({
       isNative: () => false,
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => false,
       currentEntryScript: () => '/assets/index-old.js',
     });
 
     dispatchPreloadError();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     await flushAsync();
-    expect(fetcher).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
 
+    fetcher.mockClear();
     installStaleBundleReload({
       isNative: () => true,
       onHelloChange: bus.subscribe,
       fetcher,
       reload,
-      isOnline: () => true,
       currentEntryScript: () => '/assets/index-old.js',
     });
 
