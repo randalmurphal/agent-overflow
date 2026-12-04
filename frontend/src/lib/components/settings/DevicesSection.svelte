@@ -355,6 +355,13 @@
                 <p class="text-[0.71875rem] leading-snug text-fg-muted">
                   Allow it only if it shows this exact number.
                 </p>
+                {#if link.allowsDeviceStepUpEnrollment}
+                  <p class="text-[0.6875rem] leading-snug text-fg-hint">
+                    Allowing this full-access phone pairing also lets the redeeming device enroll a step-up
+                    confirmation key to approve protected changes remotely; this computer trusts the app on
+                    that phone to enforce biometric or screen-lock verification.
+                  </p>
+                {/if}
               </div>
               <p
                 class="text-2xl font-semibold tracking-[0.2em] tabular-nums text-fg"

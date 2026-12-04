@@ -109,6 +109,19 @@ type Sessions struct {
 	// satisfies general //ao:stepup gates.
 	enrollmentPermits map[string]passkeyEnrollmentPermit
 
+	// deviceStepUpWriteMu serializes hardware step-up key persistence, removal,
+	// and consistent status reads (device row + open enrollment ceremonies) so
+	// a delayed Finish can never re-enable a key after RemoveDeviceStepUpKey.
+	// Lock order: deviceStepUpWriteMu -> deviceStepUpMu; deviceStepUpWriteMu ->
+	// confirmPermitMu -> permitMu.
+	deviceStepUpWriteMu sync.Mutex
+
+	// deviceStepUpMu guards in-flight Android hardware step-up enrollment and
+	// proof ceremonies independently of passkeyMu and permitMu. Never held
+	// across SQLite writes.
+	deviceStepUpMu         sync.Mutex
+	deviceStepUpCeremonies map[string]deviceStepUpCeremony
+
 	// releasedTo is the OnLinksReleased function.
 	releasedTo atomic.Pointer[func(threadIDs []string)]
 
@@ -185,15 +198,16 @@ func NewSessions(st *store.Store, backendID string) (*Sessions, error) {
 		return nil, errors.New("identity: a backend id is required")
 	}
 	return &Sessions{
-		store:             st,
-		backendID:         backendID,
-		now:               time.Now,
-		live:              make(map[string]store.Session),
-		keys:              make(map[string]*secret.Bytes),
-		proofs:            newProofReplay(),
-		ceremonies:        make(map[string]passkeyCeremony),
-		stepUps:           make(map[string]stepUpGrant),
-		enrollmentPermits: make(map[string]passkeyEnrollmentPermit),
+		store:                  st,
+		backendID:              backendID,
+		now:                    time.Now,
+		live:                   make(map[string]store.Session),
+		keys:                   make(map[string]*secret.Bytes),
+		proofs:                 newProofReplay(),
+		ceremonies:             make(map[string]passkeyCeremony),
+		stepUps:                make(map[string]stepUpGrant),
+		enrollmentPermits:      make(map[string]passkeyEnrollmentPermit),
+		deviceStepUpCeremonies: make(map[string]deviceStepUpCeremony),
 	}, nil
 }
 

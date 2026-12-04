@@ -1,4 +1,5 @@
 import { HOME_BACKEND, type BackendKey } from './backendKey';
+import { biometricStepUpUsable } from './biometricStepUpState';
 import { TransportError } from './wsClient';
 import { passkeysUsable } from './passkey';
 import { isScope, type ControlAccess, type GrantableScope } from './scopes';
@@ -126,13 +127,24 @@ export const STEP_UP_PASSKEY_REFUSAL: ScopeRefusalPresentation = {
 };
 
 /**
+ * The same refusal where an enrolled hardware biometric key on the native
+ * mobile shell is the second proof (native/biometricStepUp.ts).
+ */
+export const STEP_UP_BIOMETRIC_REFUSAL: ScopeRefusalPresentation = {
+  title: 'That change needs you to confirm it is you.',
+  hint: 'Try again and confirm with biometrics on this device, or make the change at the computer running Agent Overflow.',
+};
+
+/**
  * Which step-up sentence this backend can honestly show, asked per
- * refusal rather than resolved once: the canonical domain is a live
- * setting, so a page open across the change would otherwise keep naming
- * a remedy that stopped (or started) existing.
+ * refusal rather than resolved once: the canonical domain and hardware
+ * biometric enrollment are live states, so a surface open across a change
+ * would otherwise keep naming a remedy that stopped (or started) existing.
  */
 function stepUpRefusal(backend: BackendKey = HOME_BACKEND): ScopeRefusalPresentation {
-  return passkeysUsable(backend) ? STEP_UP_PASSKEY_REFUSAL : STEP_UP_REFUSAL;
+  if (passkeysUsable(backend)) return STEP_UP_PASSKEY_REFUSAL;
+  if (biometricStepUpUsable(backend)) return STEP_UP_BIOMETRIC_REFUSAL;
+  return STEP_UP_REFUSAL;
 }
 
 /**

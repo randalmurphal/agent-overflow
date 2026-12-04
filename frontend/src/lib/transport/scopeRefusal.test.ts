@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TransportError, DisconnectedError } from './wsClient';
 import {
   SESSION_REFUSAL,
+  STEP_UP_BIOMETRIC_REFUSAL,
   STEP_UP_PASSKEY_REFUSAL,
   STEP_UP_REFUSAL,
   UNKNOWN_SCOPE_REFUSAL,
@@ -14,6 +15,10 @@ import {
 } from './scopeRefusal';
 import { HOME_BACKEND } from './backendKey';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from './passkey';
+import {
+  __resetBiometricStepUpStateForTest,
+  setBiometricStepUpState,
+} from './biometricStepUpState';
 import { allOfGrants, anyOfGrants } from './scopes';
 
 function refusal(scope?: string): TransportError {
@@ -114,12 +119,24 @@ describe('scopeRefusal', () => {
       setPasskeysAvailableFromBootstrap(true, 'remote-b');
       expect(scopeRefusalPresentation(remoteErr)).toEqual(STEP_UP_PASSKEY_REFUSAL);
       expect(scopeRefusalPresentation(homeErr)).toEqual(STEP_UP_REFUSAL);
+
+      // Hardware biometric step-up is shown when usable on that backend and passkeys are absent.
+      setBiometricStepUpState(HOME_BACKEND, {
+        hardwareAvailable: true,
+        enrolledOnBackend: true,
+        localKeyPresent: true,
+        invalidated: false,
+        synced: true,
+      });
+      expect(scopeRefusalPresentation(homeErr)).toEqual(STEP_UP_BIOMETRIC_REFUSAL);
+      expect(scopeRefusalPresentation(remoteErr)).toEqual(STEP_UP_PASSKEY_REFUSAL);
     } finally {
       if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
       else Reflect.deleteProperty(window, 'PublicKeyCredential');
       if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
       else Reflect.deleteProperty(navigator, 'credentials');
       __resetPasskeyOfferForTest();
+      __resetBiometricStepUpStateForTest();
     }
   });
 

@@ -726,7 +726,7 @@ func (s *Sessions) confirmPairing(linkID string, ownerPresent bool) (store.Pairi
 			return now + RenewablePolicyFor(DeviceClass(class)).Access.Milliseconds()
 		})
 		if err == nil && ownerPresent && eligibleForPasskeyEnrollmentPermit(confirmation.Link) {
-			s.grantPasskeyEnrollmentPermit(confirmation.Link.SessionID)
+			s.grantPasskeyEnrollmentPermit(confirmation.Link.SessionID, PairingLinkAllowsDeviceStepUpEnrollment(confirmation.Link))
 			grantOffered = true
 		}
 		return nil

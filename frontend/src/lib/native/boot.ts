@@ -108,14 +108,21 @@ export function adoptPairingEndpoint(payload: PairingPayload): string {
 export async function installNativeShell(
   onLockChange: (locked: boolean) => void,
 ): Promise<AppLock> {
-  const [{ installNativeLifecycle }, { installAppLock }, bundles, push, presenter] =
-    await Promise.all([
-      import('./lifecycle'),
-      import('./lock'),
-      import('./bundleSync'),
-      import('./push'),
-      import('../stores/pushPresenter.svelte'),
-    ]);
+  const [
+    { installNativeLifecycle },
+    { installAppLock },
+    bundles,
+    push,
+    presenter,
+    biometricStepUp,
+  ] = await Promise.all([
+    import('./lifecycle'),
+    import('./lock'),
+    import('./bundleSync'),
+    import('./push'),
+    import('../stores/pushPresenter.svelte'),
+    import('./biometricStepUp'),
+  ]);
   await installNativeLifecycle();
   // None of these is awaited, and none may be. The update channel is
   // background work behind a lock screen that is already up: a download
@@ -138,11 +145,13 @@ export async function installNativeShell(
   void push.watchPushTaps((target) => {
     void routeNotificationTap(target);
   });
+  void biometricStepUp.startBiometricStepUpSync();
   // The step that has to run while a connection is still open. Installed
   // once, on the shell only, and the two removal doors call it
   // (transport/detachSteps.ts).
   onBeforeBackendDetach((backend) => {
     void push.unregisterPushFrom(backend);
+    void biometricStepUp.cleanupBiometricStepUpOnDetach(backend);
   });
   // Registration waits for the GATE. Its first act is the platform's
   // notification-permission prompt, and a prompt raised while the lock's

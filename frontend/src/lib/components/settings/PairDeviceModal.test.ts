@@ -174,6 +174,42 @@ describe('<PairDeviceModal>', () => {
     expect(changed.length).toBeGreaterThan(1);
   });
 
+  it('discloses delegated phone step-up trust strictly from the server invitation policy', async () => {
+    vi.useFakeTimers();
+    setBindingMock('MintDevicePairing', async () => INVITE);
+    let allowsStepUp = true;
+    setBindingMock('DevicePairingStatus', async () => ({
+      linkId: 'link-1',
+      state: 'redeemed',
+      verificationNumber: '135 791',
+      deviceLabel: 'Pixel 9',
+      expiresAtMs: INVITE.expiresAtMs,
+      allowsDeviceStepUpEnrollment: allowsStepUp,
+    }));
+
+    const first = renderModal();
+    await fireEvent.click(await first.findByRole('button', { name: /Phone or tablet/ }));
+    await first.findByLabelText('Pairing link');
+    await vi.advanceTimersByTimeAsync(2_100);
+    await first.findByText('135 791');
+    expect(
+      first.getByText(/trusts the app on that phone to enforce biometric or screen-lock verification/),
+    ).toBeTruthy();
+    first.unmount();
+
+    // When the server policy says false, no disclosure appears even if the user
+    // clicked Phone or tablet with Full access.
+    allowsStepUp = false;
+    const second = renderModal();
+    await fireEvent.click(await second.findByRole('button', { name: /Phone or tablet/ }));
+    await second.findByLabelText('Pairing link');
+    await vi.advanceTimersByTimeAsync(2_100);
+    await second.findByText('135 791');
+    expect(
+      second.queryByText(/trusts the app on that phone to enforce biometric or screen-lock verification/),
+    ).toBeNull();
+  });
+
   it('lands on the ended stage when the link runs out unopened', async () => {
     vi.useFakeTimers();
     setBindingMock('MintDevicePairing', async () => INVITE);

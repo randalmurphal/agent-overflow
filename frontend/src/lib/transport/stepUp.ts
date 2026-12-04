@@ -35,6 +35,10 @@
 // are the same session by construction.
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { installStepUpProverEverywhere } from './backends';
+import {
+  biometricStepUpUsable,
+  getBiometricStepUpSigner,
+} from './biometricStepUpState';
 import { answerChallenge, passkeysUsable, type PasskeyChallenge } from './passkey';
 import { isStepUpRefusal } from './scopeRefusal';
 import type { StepUpTarget } from './wsClient';
@@ -49,6 +53,8 @@ import type { StepUpTarget } from './wsClient';
 // the same tripwire `methodFamilies.test.ts` is for the route families.
 export const BEGIN_PASSKEY_STEP_UP_ID = 3214812657;
 export const FINISH_PASSKEY_STEP_UP_ID = 1569276637;
+export const BEGIN_DEVICE_STEP_UP_ID = 1636383463;
+export const FINISH_DEVICE_STEP_UP_ID = 1264610035;
 
 /**
  * The shape BeginPasskeyStepUp answers with (app.PasskeyChallengeResult),
@@ -57,7 +63,13 @@ export const FINISH_PASSKEY_STEP_UP_ID = 1569276637;
  */
 type BegunCeremony = PasskeyChallenge;
 
-/** The shape FinishPasskeyStepUp answers with (app.PasskeyStepUpGrant). */
+/** The shape BeginDeviceStepUp answers with (app.DeviceStepUpChallengeResult). */
+interface BegunDeviceStepUp {
+  ceremonyId: string;
+  challenge: string;
+}
+
+/** The shape FinishPasskeyStepUp and FinishDeviceStepUp answer with (app.PasskeyStepUpGrant). */
 interface StepUpGrant {
   token: string;
 }
@@ -89,7 +101,9 @@ export function installStepUpProof(): void {
  * (./scopeRefusal.ts).
  */
 function canProve(err: unknown, backend: BackendKey = HOME_BACKEND): boolean {
-  return isStepUpRefusal(err) && passkeysUsable(backend);
+  if (!isStepUpRefusal(err)) return false;
+  if (passkeysUsable(backend)) return true;
+  return biometricStepUpUsable(backend) && getBiometricStepUpSigner() !== null;
 }
 
 /**
@@ -106,14 +120,30 @@ function canProve(err: unknown, backend: BackendKey = HOME_BACKEND): boolean {
  * Rejecting means there was nothing to try: an abandoned prompt
  * (`PasskeyAbandonedError`), or a backend that refused the ceremony. The
  * transport turns either into the original refusal, so nobody is shown a
- * WebAuthn error for a change that simply did not go through.
+ * WebAuthn or biometric error for a change that simply did not go through.
  */
-async function proveStepUp(target: StepUpTarget): Promise<string> {
-  const begun = (await target.callByID(BEGIN_PASSKEY_STEP_UP_ID, [])) as BegunCeremony;
-  const response = await answerChallenge(begun, 'get');
-  const grant = (await target.callByID(FINISH_PASSKEY_STEP_UP_ID, [
-    begun.ceremonyId,
-    JSON.parse(response) as unknown,
-  ])) as StepUpGrant;
-  return grant.token;
+async function proveStepUp(
+  target: StepUpTarget,
+  backend: BackendKey = HOME_BACKEND,
+): Promise<string> {
+  if (passkeysUsable(backend)) {
+    const begun = (await target.callByID(BEGIN_PASSKEY_STEP_UP_ID, [])) as BegunCeremony;
+    const response = await answerChallenge(begun, 'get');
+    const grant = (await target.callByID(FINISH_PASSKEY_STEP_UP_ID, [
+      begun.ceremonyId,
+      JSON.parse(response) as unknown,
+    ])) as StepUpGrant;
+    return grant.token;
+  }
+  const signer = getBiometricStepUpSigner();
+  if (biometricStepUpUsable(backend) && signer !== null) {
+    const begun = (await target.callByID(BEGIN_DEVICE_STEP_UP_ID, [])) as BegunDeviceStepUp;
+    const signature = await signer(backend, begun.challenge);
+    const grant = (await target.callByID(FINISH_DEVICE_STEP_UP_ID, [
+      begun.ceremonyId,
+      signature,
+    ])) as StepUpGrant;
+    return grant.token;
+  }
+  throw new Error('no step-up proof mechanism available');
 }

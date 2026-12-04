@@ -45,6 +45,8 @@ export {
     DeleteDependents,
     DeleteThreadResult,
     DeviceRevocationResult,
+    DeviceStepUpChallengeResult,
+    DeviceStepUpStatusResult,
     DictationSources,
     DiffContextRequest,
     DiffContextResult,

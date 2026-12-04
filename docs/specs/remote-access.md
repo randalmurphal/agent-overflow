@@ -511,8 +511,9 @@ mechanism gap.
 
 ### Step-up (mandatory, not optional)
 
-A per-call fresh passkey (or host-presence) proof, never an ambient
-standing scope, is required for: minting pairing links (including opening a
+A per-call fresh passkey, hardware biometric step-up key (on the Android shell),
+or host-presence proof, never an ambient standing scope, is required for:
+minting pairing links (including opening a
 nearby/address pairing window with `OpenComputerPairing`), enrolling the selected
 computer with an agent peer, network bind /
 exposure changes, provider custom-env writes, MCP config writes, WSL
@@ -523,6 +524,63 @@ running a provider CLI's update command (`RunProviderUpdate`), which
 replaces the provider binary the host runs.
 These calls require step-up because they change credentials, prompt
 routing, or commands the host will execute.
+
+### Hardware-backed biometric step-up keys (Android shell)
+
+Because the Capacitor Android shell loads the SPA from a fixed local origin and
+native OS passkeys (`CredentialManager` / `/.well-known/assetlinks.json`) are
+deferred for per-machine Tailscale MagicDNS hosts (with a future custom-domain
+option remaining open), the Android shell satisfies `//ao:stepup` gates using a
+per-backend hardware-backed EC P-256 signing key managed by `BiometricKeyPlugin`:
+
+- **Key generation, staging, and unlock**: one Android Keystore `secp256r1`
+  key per paired backend alias, preferring StrongBox
+  (`FEATURE_STRONGBOX_KEYSTORE`) with TEE fallback, hardware backing verified
+  via `KeyInfo` (`SECURITY_LEVEL_STRONGBOX` / `SECURITY_LEVEL_TRUSTED_ENVIRONMENT`
+  on API 31+, `isInsideSecureHardware()` on API 26-30; software-only keys are
+  rejected), and `setUserAuthenticationRequired(true)`. API 30+ configures
+  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)`
+  so every signature requires fresh user verification (Android exempts keys
+  permitting `AUTH_DEVICE_CREDENTIAL` from biometric-enrollment invalidation,
+  while lock-screen removal still invalidates the key); API 26-29 configures
+  validity duration `-1` with `BIOMETRIC_STRONG`, a `BiometricPrompt.CryptoObject`
+  cancel button, and `setInvalidatedByBiometricEnrollment(true)`. Replacement
+  enrollments stage under a separate candidate alias and promote only on
+  `commitEnrollment` after server persistence is confirmed, reconciling
+  ambiguous finish failures by matching `publicKeyThumbprint`.
+- **Ceremonies**: `BeginDeviceStepUpEnrollment` and
+  `FinishDeviceStepUpEnrollment` (`access:admin`, `//ao:remote`) are restricted
+  to `DevicePhone` rows (invitations minted as phone pairings, excluding
+  browser-class pairing rows), verify a fresh domain-separated challenge
+  signature over canonical RFC 4648 base64url P-256 coordinates, reject reuse
+  of the device's ordinary session key (checked across all 16 RFC 4648
+  trailing-bit base64url encodings of the EC P-256 point for compatibility with
+  legacy rows paired before strict base64url decoding was enforced in
+  `decodeProofKey`),
+  and store the canonical RFC 7638 JWK, unique thumbprint, and key level
+  (`strongbox` or `tee`) on the non-revoked `devices` row (authorized by either
+  a single-use host-confirmed phone pairing permit or a fresh step-up proof).
+  `BeginDeviceStepUp` and `FinishDeviceStepUp` (`session`, `//ao:remote`)
+  verify a fresh challenge signature and issue the same single-use,
+  session-bound `StepUpGrant` consumed by `SpendStepUpToken`.
+  `DeviceStepUpStatus` exposes the enrolled `publicKeyThumbprint` for
+  local/server reconciliation; `RemoveDeviceStepUpKey` is subtractive and
+  requires no step-up.
+- **Enrollment trust boundary**: the backend enforces phone-class invitation
+  binding, canonical EC point distinctness from the ordinary session key,
+  cryptographic possession via a fresh server-minted challenge signature,
+  unique thumbprint binding on one live device row, and clearing of all
+  step-up columns on `RevokeDevice` (never revived by `RestoreDevice`).
+  Because the backend does not verify Android hardware-attestation certificate
+  chains against Google root CAs, any client that redeems a host-confirmed
+  phone-class pairing link could present a software EC P-256 key and declare
+  `strongbox` or `tee`. Confirming a full-access phone pairing link on the host
+  explicitly discloses this delegation, while the official Android shell
+  (`BiometricKeyPlugin` + `KeyInfo` + `BiometricPrompt.CryptoObject`) enforces
+  local StrongBox/TEE backing and per-signature user verification.
+- **Separation of responsibilities**: `LockScreen` remains strictly local and
+  offline, and ordinary WebView IndexedDB device-key session proofs remain
+  untouched so OTA bundle rollback cannot break an existing paired session.
 
 ### Browser content lock
 

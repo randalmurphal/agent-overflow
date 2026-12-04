@@ -640,6 +640,12 @@ export const MintPasskeySetupPairing = dispatch('MintPasskeySetupPairing');
 export const DeletePasskey = dispatch('DeletePasskey');
 export const BeginPasskeyStepUp = dispatch('BeginPasskeyStepUp');
 export const FinishPasskeyStepUp = dispatch('FinishPasskeyStepUp');
+export const DeviceStepUpStatus = dispatch('DeviceStepUpStatus');
+export const BeginDeviceStepUpEnrollment = dispatch('BeginDeviceStepUpEnrollment');
+export const FinishDeviceStepUpEnrollment = dispatch('FinishDeviceStepUpEnrollment');
+export const BeginDeviceStepUp = dispatch('BeginDeviceStepUp');
+export const FinishDeviceStepUp = dispatch('FinishDeviceStepUp');
+export const RemoveDeviceStepUpKey = dispatch('RemoveDeviceStepUpKey');
 
 // WSL distro switcher (Settings → Remote access → WSL distro).
 // IsWSL gates whether the section renders at all; the other three
