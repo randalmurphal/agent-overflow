@@ -95,6 +95,13 @@ func TestAppDeviceStepUpEnrollmentAndStepUpRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginDeviceStepUpEnrollment: %v", err)
 	}
+	stPending, err := app.DeviceStepUpStatus(phoneCtx)
+	if err != nil {
+		t.Fatalf("DeviceStepUpStatus(pending): %v", err)
+	}
+	if len(stPending.PendingEnrollmentCeremonyIDs) != 1 || stPending.PendingEnrollmentCeremonyIDs[0] != enrollCh.CeremonyID {
+		t.Fatalf("PendingEnrollmentCeremonyIDs = %v, want [%s]", stPending.PendingEnrollmentCeremonyIDs, enrollCh.CeremonyID)
+	}
 	priv, jwk := testDeviceStepUpKeyPair(t)
 	enrolled, err := app.FinishDeviceStepUpEnrollment(
 		phoneCtx,
@@ -106,8 +113,8 @@ func TestAppDeviceStepUpEnrollmentAndStepUpRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FinishDeviceStepUpEnrollment: %v", err)
 	}
-	if !enrolled.Enrolled || enrolled.KeyLevel != identity.StepUpKeyLevelStrongBox {
-		t.Fatalf("enrolled = %+v, want strongbox", enrolled)
+	if !enrolled.Enrolled || enrolled.KeyLevel != identity.StepUpKeyLevelStrongBox || len(enrolled.PendingEnrollmentCeremonyIDs) != 0 {
+		t.Fatalf("enrolled = %+v, want strongbox with no open ceremonies", enrolled)
 	}
 
 	// 3. Permit is spent; re-enrolling without a step-up proof returns StepUpRequired.

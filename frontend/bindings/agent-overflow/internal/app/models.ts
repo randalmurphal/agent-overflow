@@ -1995,6 +1995,7 @@ export class DeviceStepUpStatusResult {
     "enrolledAtMs"?: number;
     "publicKeyThumbprint"?: string;
     "canEnroll": boolean;
+    "pendingEnrollmentCeremonyIds": string[];
 
     /** Creates a new DeviceStepUpStatusResult instance. */
     constructor($$source: Partial<DeviceStepUpStatusResult> = {}) {
@@ -2004,6 +2005,9 @@ export class DeviceStepUpStatusResult {
         if (!("canEnroll" in $$source)) {
             this["canEnroll"] = false;
         }
+        if (!("pendingEnrollmentCeremonyIds" in $$source)) {
+            this["pendingEnrollmentCeremonyIds"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -2012,7 +2016,11 @@ export class DeviceStepUpStatusResult {
      * Creates a new DeviceStepUpStatusResult instance from a string or object.
      */
     static createFrom($$source: any = {}): DeviceStepUpStatusResult {
+        const $$createField5_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("pendingEnrollmentCeremonyIds" in $$parsedSource) {
+            $$parsedSource["pendingEnrollmentCeremonyIds"] = $$createField5_0($$parsedSource["pendingEnrollmentCeremonyIds"]);
+        }
         return new DeviceStepUpStatusResult($$parsedSource as Partial<DeviceStepUpStatusResult>);
     }
 }

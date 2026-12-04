@@ -205,11 +205,15 @@ export async function syncBiometricStepUpStatus(
     let localThumb = keyInfo.publicKeyThumbprint ?? '';
 
     // Reconcile staged candidates only when no enrollment is currently in flight.
-    // Never delete unresolved pending candidates based on non-authoritative
-    // wall clocks or an older server key: only promote a candidate when the
-    // server reports its exact thumbprint. Candidates are deleted only on a
-    // definitive Finish refusal or explicit key removal / computer detach.
+    // Resolution is strictly server-authoritative (no wall-clock heuristics):
+    // - exact server thumbprint match -> promote candidate;
+    // - ceremonyId still listed in status.pendingEnrollmentCeremonyIds -> retain;
+    // - authoritative ceremony list omits ceremonyId -> discard (Finish refused,
+    //   removed, server-expired, or server restarted so it can never commit).
     const pendingList = keyInfo.pendingCandidates ?? [];
+    const openCeremonies = Array.isArray(status.pendingEnrollmentCeremonyIds)
+      ? new Set(status.pendingEnrollmentCeremonyIds)
+      : null;
     if (pendingList.length > 0 && !hasInFlightEnrollment(backend)) {
       for (const pending of pendingList) {
         if (enrolled && serverThumb !== '' && pending.publicKeyThumbprint === serverThumb) {
@@ -223,6 +227,18 @@ export async function syncBiometricStepUpStatus(
           } catch (err) {
             console.warn('biometricStepUp: could not commit reconciled pending key', err);
           }
+          continue;
+        }
+        if (
+          openCeremonies !== null &&
+          (!pending.ceremonyId || !openCeremonies.has(pending.ceremonyId))
+        ) {
+          await plugin
+            .discardEnrollment({
+              alias: backend,
+              candidateId: pending.candidateId,
+            })
+            .catch(() => {});
         }
       }
       if (isStale()) return biometricStepUpSnapshot(backend);
@@ -301,6 +317,7 @@ export async function enrollBiometricStepUp(
       signed = await plugin.enrollKey({
         alias: backend,
         challenge: challenge.challenge,
+        ceremonyId: challenge.ceremonyId,
         title: 'Enable biometric confirmation',
         subtitle: 'Verify to bind a hardware step-up key for this computer',
       });
@@ -376,10 +393,14 @@ export async function enrollBiometricStepUp(
             synced: true,
           });
         }
-        // Only discard the candidate when Finish returned a definitive server
-        // refusal. On a transport drop/timeout, an in-flight Finish may still
-        // commit on the server; retain the candidate for later sync recovery.
-        if (definitiveRefusal) {
+        // Discard only when Finish returned a definitive server refusal OR the
+        // server authoritatively reports that this ceremony is no longer open.
+        // If the ceremony is still listed as open on the server, retain it for
+        // later sync recovery in case a delayed Finish still commits.
+        const ceremonyClosed =
+          Array.isArray(reconciled.pendingEnrollmentCeremonyIds) &&
+          !reconciled.pendingEnrollmentCeremonyIds.includes(challenge.ceremonyId);
+        if (definitiveRefusal || ceremonyClosed) {
           await plugin.discardEnrollment({ alias: backend, candidateId: signed.candidateId }).catch(() => {});
         }
       } catch {

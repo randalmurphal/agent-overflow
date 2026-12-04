@@ -136,7 +136,7 @@ public class BiometricKeyPlugin extends Plugin {
                 Set<String> retained = new HashSet<>();
                 boolean pruned = false;
                 for (String entry : rawEntries) {
-                    PendingEntry parsed = parsePendingEntry(entry);
+                    BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(entry);
                     if (parsed == null) {
                         pruned = true;
                         continue;
@@ -149,6 +149,9 @@ public class BiometricKeyPlugin extends Plugin {
                             item.put("candidateId", parsed.candidateId);
                             item.put("publicKeyThumbprint", BiometricKeyCodec.jwkThumbprint(pendingPub));
                             item.put("createdAtMs", parsed.createdAtMs);
+                            if (!parsed.ceremonyId.isEmpty()) {
+                                item.put("ceremonyId", parsed.ceremonyId);
+                            }
                             pendingArray.put(item);
                             retained.add(entry);
                         } else {
@@ -179,15 +182,17 @@ public class BiometricKeyPlugin extends Plugin {
         }
         String logicalAlias = call.getString("alias", "");
         String challengeB64 = call.getString("challenge", "");
+        String ceremonyId = call.getString("ceremonyId", "");
         String title = call.getString("title", "Confirm sensitive action");
         String subtitle = call.getString("subtitle", "Enable hardware-backed biometric confirmation");
 
         byte[] challengeBytes;
         try {
             challengeBytes = BiometricKeyCodec.decodeBase64Url(challengeB64);
+            BiometricKeyCodec.encodePendingEntry("0123456789abcdef0123456789abcdef", 0L, ceremonyId);
         } catch (IllegalArgumentException e) {
             promptGate.release();
-            call.reject("invalid enrollment challenge", ERR_FAILED, e);
+            call.reject("invalid enrollment challenge or ceremonyId", ERR_FAILED, e);
             return;
         }
 
@@ -252,7 +257,7 @@ public class BiometricKeyPlugin extends Plugin {
                     long createdAtMs = System.currentTimeMillis();
                     boolean persisted;
                     synchronized (slotLock) {
-                        persisted = addPendingCandidateDurable(logicalAlias, candidateId, createdAtMs);
+                        persisted = addPendingCandidateDurable(logicalAlias, candidateId, createdAtMs, ceremonyId);
                         if (!persisted) {
                             deleteAliasQuietly(candidateAlias);
                         }
@@ -471,7 +476,7 @@ public class BiometricKeyPlugin extends Plugin {
                     Set<String> retainedPending = new HashSet<>();
                     boolean pendingChanged = false;
                     for (String entry : getPendingEntries(logicalAlias)) {
-                        PendingEntry parsed = parsePendingEntry(entry);
+                        BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(entry);
                         if (parsed == null) {
                             pendingChanged = true;
                             continue;
@@ -522,7 +527,7 @@ public class BiometricKeyPlugin extends Plugin {
                         }
                     }
                     for (String entry : getPendingEntries(logicalAlias)) {
-                        PendingEntry parsed = parsePendingEntry(entry);
+                        BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(entry);
                         if (parsed == null || parsed.candidateId.equals(activeId)) {
                             continue;
                         }
@@ -652,16 +657,6 @@ public class BiometricKeyPlugin extends Plugin {
         GeneratedKey(KeyPair keyPair, String keyLevel) {
             this.keyPair = keyPair;
             this.keyLevel = keyLevel;
-        }
-    }
-
-    private static final class PendingEntry {
-        final String candidateId;
-        final long createdAtMs;
-
-        PendingEntry(String candidateId, long createdAtMs) {
-            this.candidateId = candidateId;
-            this.createdAtMs = createdAtMs;
         }
     }
 
@@ -822,16 +817,16 @@ public class BiometricKeyPlugin extends Plugin {
         return editor.commit();
     }
 
-    private boolean addPendingCandidateDurable(String logicalAlias, String candidateId, long createdAtMs) {
+    private boolean addPendingCandidateDurable(String logicalAlias, String candidateId, long createdAtMs, String ceremonyId) {
         Set<String> next = getPendingEntries(logicalAlias);
-        next.add(candidateId + ":" + createdAtMs);
+        next.add(BiometricKeyCodec.encodePendingEntry(candidateId, createdAtMs, ceremonyId));
         return commitPendingEntries(logicalAlias, next);
     }
 
     private boolean removePendingCandidateDurable(String logicalAlias, String candidateId) {
         Set<String> next = new HashSet<>();
         for (String entry : getPendingEntries(logicalAlias)) {
-            PendingEntry parsed = parsePendingEntry(entry);
+            BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(entry);
             if (parsed != null && !parsed.candidateId.equals(candidateId)) {
                 next.add(entry);
             }
@@ -843,7 +838,7 @@ public class BiometricKeyPlugin extends Plugin {
         String base = BiometricKeyCodec.keystoreAlias(logicalAlias);
         Set<String> nextPending = new HashSet<>();
         for (String entry : getPendingEntries(logicalAlias)) {
-            PendingEntry parsed = parsePendingEntry(entry);
+            BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(entry);
             if (parsed != null && !parsed.candidateId.equals(candidateId)) {
                 nextPending.add(entry);
             }
@@ -864,18 +859,6 @@ public class BiometricKeyPlugin extends Plugin {
                 .remove(PREF_ACTIVE_PREFIX + base)
                 .remove(PREF_PENDING_SET_PREFIX + base)
                 .commit();
-    }
-
-    private static PendingEntry parsePendingEntry(String entry) {
-        if (entry == null) return null;
-        int sep = entry.indexOf(':');
-        if (sep <= 0 || sep >= entry.length() - 1) return null;
-        try {
-            long createdAtMs = Long.parseLong(entry.substring(sep + 1));
-            return new PendingEntry(entry.substring(0, sep), createdAtMs);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     private String resolveActiveKeystoreAlias(String logicalAlias, KeyStore ks) throws Exception {

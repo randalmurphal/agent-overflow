@@ -321,6 +321,7 @@ export interface BiometricKeyPendingCandidate {
   candidateId: string;
   publicKeyThumbprint: string;
   createdAtMs: number;
+  ceremonyId?: string;
 }
 
 /** Result from `BiometricKeyPlugin.hasKey()`. */
@@ -356,6 +357,7 @@ export interface BiometricKeyPlugin {
   enrollKey(options: {
     alias: string;
     challenge: string;
+    ceremonyId?: string;
     title?: string;
     subtitle?: string;
   }): Promise<BiometricKeyEnrollResult>;

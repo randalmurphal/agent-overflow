@@ -109,6 +109,13 @@ type Sessions struct {
 	// satisfies general //ao:stepup gates.
 	enrollmentPermits map[string]passkeyEnrollmentPermit
 
+	// deviceStepUpWriteMu serializes hardware step-up key persistence, removal,
+	// and consistent status reads (device row + open enrollment ceremonies) so
+	// a delayed Finish can never re-enable a key after RemoveDeviceStepUpKey.
+	// Lock order: deviceStepUpWriteMu -> deviceStepUpMu; deviceStepUpWriteMu ->
+	// confirmPermitMu -> permitMu.
+	deviceStepUpWriteMu sync.Mutex
+
 	// deviceStepUpMu guards in-flight Android hardware step-up enrollment and
 	// proof ceremonies independently of passkeyMu and permitMu. Never held
 	// across SQLite writes.

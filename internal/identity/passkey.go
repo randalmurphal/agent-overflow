@@ -179,10 +179,13 @@ type passkeyCeremony struct {
 	expiresAt            int64
 }
 
-// passkeyEnrollmentPermit is a purpose-scoped, single-use passkey enrollment
-// grant bound to one freshly host-confirmed session.
+// passkeyEnrollmentPermit is a purpose-scoped, single-use enrollment grant
+// bound to one freshly host-confirmed session. allowDeviceStepUp is true only
+// when the confirmed invitation itself authorized phone hardware step-up
+// enrollment (never for a browser invitation, even if it adopted a phone row).
 type passkeyEnrollmentPermit struct {
-	expiresAt int64
+	expiresAt         int64
+	allowDeviceStepUp bool
 }
 
 // stepUpGrant is one proven step-up waiting to be spent.
@@ -1096,7 +1099,7 @@ func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
 	return link.SessionID != "" && pairingLinkGrantsEnrollmentPermit(link)
 }
 
-func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string) {
+func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string, allowDeviceStepUp bool) {
 	if sessionID == "" {
 		return
 	}
@@ -1115,7 +1118,8 @@ func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string) {
 		dropOldest(s.enrollmentPermits, func(p passkeyEnrollmentPermit) int64 { return p.expiresAt }, nil)
 	}
 	s.enrollmentPermits[sessionID] = passkeyEnrollmentPermit{
-		expiresAt: now + PasskeyEnrollmentPermitTTL.Milliseconds(),
+		expiresAt:         now + PasskeyEnrollmentPermitTTL.Milliseconds(),
+		allowDeviceStepUp: allowDeviceStepUp,
 	}
 }
 
@@ -1138,6 +1142,28 @@ func (s *Sessions) HasPasskeyEnrollmentPermit(sessionID string) bool {
 		return false
 	}
 	return true
+}
+
+// HasDeviceStepUpEnrollmentPermit reports whether sessionID currently holds an
+// unspent, unexpired post-pairing permit whose confirmed invitation explicitly
+// authorized phone hardware step-up enrollment.
+func (s *Sessions) HasDeviceStepUpEnrollmentPermit(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	s.confirmPermitMu.RLock()
+	defer s.confirmPermitMu.RUnlock()
+	s.permitMu.Lock()
+	defer s.permitMu.Unlock()
+	permit, ok := s.enrollmentPermits[sessionID]
+	if !ok {
+		return false
+	}
+	if permit.expiresAt <= s.now().UnixMilli() {
+		delete(s.enrollmentPermits, sessionID)
+		return false
+	}
+	return permit.allowDeviceStepUp
 }
 
 // commitPasskeyRegistration atomically enforces permit validity, session and

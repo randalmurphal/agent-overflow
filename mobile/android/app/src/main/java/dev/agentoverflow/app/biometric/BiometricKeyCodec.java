@@ -236,6 +236,56 @@ public final class BiometricKeyCodec {
     }
 
     /**
+     * Durable pending-candidate metadata stored in {@code SharedPreferences}:
+     * {@code <candidateId>:<createdAtMs>[:<ceremonyId>]}.
+     */
+    public static final class PendingEntry {
+        public final String candidateId;
+        public final long createdAtMs;
+        public final String ceremonyId;
+
+        public PendingEntry(String candidateId, long createdAtMs, String ceremonyId) {
+            this.candidateId = candidateId;
+            this.createdAtMs = createdAtMs;
+            this.ceremonyId = ceremonyId == null ? "" : ceremonyId;
+        }
+    }
+
+    public static String encodePendingEntry(String candidateId, long createdAtMs, String ceremonyId) {
+        if (candidateId == null || candidateId.isEmpty() || candidateId.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("invalid candidateId");
+        }
+        String cleanCeremony = ceremonyId == null ? "" : ceremonyId.trim();
+        for (int i = 0; i < cleanCeremony.length(); i++) {
+            char c = cleanCeremony.charAt(i);
+            if (c == ':' || c <= 0x20 || c >= 0x7f) {
+                throw new IllegalArgumentException("invalid ceremonyId");
+            }
+        }
+        if (cleanCeremony.isEmpty()) {
+            return candidateId + ":" + createdAtMs;
+        }
+        return candidateId + ":" + createdAtMs + ":" + cleanCeremony;
+    }
+
+    public static PendingEntry parsePendingEntry(String entry) {
+        if (entry == null) return null;
+        int first = entry.indexOf(':');
+        if (first <= 0 || first >= entry.length() - 1) return null;
+        String candidateId = entry.substring(0, first);
+        int second = entry.indexOf(':', first + 1);
+        String createdStr = second < 0 ? entry.substring(first + 1) : entry.substring(first + 1, second);
+        String ceremonyId = second < 0 ? "" : entry.substring(second + 1);
+        if (ceremonyId.indexOf(':') >= 0) return null;
+        try {
+            long createdAtMs = Long.parseLong(createdStr);
+            return new PendingEntry(candidateId, createdAtMs, ceremonyId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
      * Single-prompt concurrency gate preventing stacked {@code BiometricPrompt}
      * invocations from overlapping on the Android activity.
      */

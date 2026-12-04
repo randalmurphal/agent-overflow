@@ -12,11 +12,12 @@ import (
 // an enrolled hardware-backed biometric step-up key and whether this session is
 // currently authorized to enroll one.
 type DeviceStepUpStatusResult struct {
-	Enrolled            bool   `json:"enrolled"`
-	KeyLevel            string `json:"keyLevel,omitempty"`
-	EnrolledAtMs        int64  `json:"enrolledAtMs,omitempty"`
-	PublicKeyThumbprint string `json:"publicKeyThumbprint,omitempty"`
-	CanEnroll           bool   `json:"canEnroll"`
+	Enrolled                     bool     `json:"enrolled"`
+	KeyLevel                     string   `json:"keyLevel,omitempty"`
+	EnrolledAtMs                 int64    `json:"enrolledAtMs,omitempty"`
+	PublicKeyThumbprint          string   `json:"publicKeyThumbprint,omitempty"`
+	CanEnroll                    bool     `json:"canEnroll"`
+	PendingEnrollmentCeremonyIDs []string `json:"pendingEnrollmentCeremonyIds"`
 }
 
 // DeviceStepUpChallengeResult is the wire payload returned by
@@ -29,11 +30,12 @@ type DeviceStepUpChallengeResult struct {
 
 func deviceStepUpStatusResult(st identity.DeviceStepUpStatus) DeviceStepUpStatusResult {
 	return DeviceStepUpStatusResult{
-		Enrolled:            st.Enrolled,
-		KeyLevel:            st.KeyLevel,
-		EnrolledAtMs:        st.EnrolledAtMillis,
-		PublicKeyThumbprint: st.PublicKeyThumbprint,
-		CanEnroll:           st.CanEnroll,
+		Enrolled:                     st.Enrolled,
+		KeyLevel:                     st.KeyLevel,
+		EnrolledAtMs:                 st.EnrolledAtMillis,
+		PublicKeyThumbprint:          st.PublicKeyThumbprint,
+		CanEnroll:                    st.CanEnroll,
+		PendingEnrollmentCeremonyIDs: st.PendingEnrollmentCeremonyIDs,
 	}
 }
 
@@ -84,7 +86,7 @@ func (a *App) BeginDeviceStepUpEnrollment(ctx context.Context) (DeviceStepUpChal
 		return DeviceStepUpChallengeResult{}, err
 	}
 	stepUpProven := transport.StepUpProvenFromContext(ctx)
-	if !stepUpProven && !state.sessions.HasPasskeyEnrollmentPermit(sessionID) {
+	if !stepUpProven && !state.sessions.HasDeviceStepUpEnrollmentPermit(sessionID) {
 		return DeviceStepUpChallengeResult{}, transport.StepUpRequired("enrolling a hardware step-up key")
 	}
 	ch, reason := state.sessions.BeginDeviceStepUpEnrollment(sessionID, stepUpProven)

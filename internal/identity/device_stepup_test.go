@@ -436,3 +436,176 @@ func TestDeviceStepUpRejectsBrowserSameKeyAndNonCanonicalJWK(t *testing.T) {
 		t.Fatalf("signed phone enrolling its own ordinary device key = %s, want %s", reason, ReasonPasskeyRefused)
 	}
 }
+
+func TestDeviceStepUpBrowserInviteAdoptingPhoneRowCannotEnrollWithoutDisclosure(t *testing.T) {
+	t.Parallel()
+	sessions, _, _, owner := newPasskeyFixture(t)
+	phoneKey := newSigningDevice(t)
+
+	// 1. Pair the phone key first as a DevicePhone so the stored device row has class="phone".
+	phoneInvite, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DevicePhone,
+		BindingClass: BindingDeviceBound,
+		Scopes:       Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(phone): %v", err)
+	}
+	phoneRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token:    phoneInvite.Token,
+		Proof:    phoneKey.proof(t, "POST", "/auth/pair", "jti-phone-1", sessions.now()),
+		Label:    "Pixel 9",
+		Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(phone): %s", reason)
+	}
+	if _, err := sessions.ConfirmPairingAsOwner(phoneRedeem.PairingID, true); err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(phone): %v", err)
+	}
+
+	// 2. Now mint a full-access BROWSER invitation and redeem it with the SAME phone key.
+	// Redemption adopts the existing DevicePhone row, while host confirmation displays
+	// AllowsDeviceStepUpEnrollment=false for the browser invitation.
+	browserInvite, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DeviceBrowser,
+		BindingClass: BindingDeviceBound,
+		Scopes:       Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(browser): %v", err)
+	}
+	browserRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token:    browserInvite.Token,
+		Proof:    phoneKey.proof(t, "POST", "/auth/pair", "jti-browser-adopt", sessions.now()),
+		Label:    "Pixel Browser",
+		Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(browser adopt): %s", reason)
+	}
+	storedBrowserLink, err := sessions.PairingLink(browserInvite.Link.ID)
+	if err != nil {
+		t.Fatalf("PairingLink(browser adopt): %v", err)
+	}
+	if PairingLinkAllowsDeviceStepUpEnrollment(storedBrowserLink) {
+		t.Fatal("browser invitation must not report AllowsDeviceStepUpEnrollment")
+	}
+	browserConfirm, err := sessions.ConfirmPairingAsOwner(browserRedeem.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(browser adopt): %v", err)
+	}
+
+	// The adopted browser session holds a generic passkey permit, NOT a device step-up permit.
+	if !sessions.HasPasskeyEnrollmentPermit(browserConfirm.SessionID) {
+		t.Fatal("expected browser invitation to still grant generic passkey enrollment permit")
+	}
+	if sessions.HasDeviceStepUpEnrollmentPermit(browserConfirm.SessionID) {
+		t.Fatal("browser invitation adopting a phone device row must NOT grant device step-up enrollment permit")
+	}
+	st, reason := sessions.DeviceStepUpStatusForSession(browserConfirm.SessionID, false)
+	if reason.Refused() {
+		t.Fatalf("DeviceStepUpStatusForSession: %s", reason)
+	}
+	if st.CanEnroll {
+		t.Fatal("adopted phone session from browser invitation must report CanEnroll=false")
+	}
+	if _, reason := sessions.BeginDeviceStepUpEnrollment(browserConfirm.SessionID, false); reason != ReasonPasskeyRefused {
+		t.Fatalf("BeginDeviceStepUpEnrollment(browser adopt) = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+}
+
+func TestDeviceStepUpRemoveInvalidatesPendingEnrollmentAndTracksOpenCeremonies(t *testing.T) {
+	t.Parallel()
+	sessions, _, _, owner := newPasskeyFixture(t)
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DevicePhone,
+		BindingClass: BindingDeviceBound,
+		Scopes:       Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	redemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token:    link.Token,
+		Proof:    DeviceProof{Value: "thumb-phone-remove-race"},
+		Label:    "Pixel 9",
+		Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing: %s", reason)
+	}
+	confirmed, err := sessions.ConfirmPairingAsOwner(redemption.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner: %v", err)
+	}
+	phoneSess := confirmed.SessionID
+
+	// Start enrollment ceremony #1 (simulating an enrollment whose Finish is delayed).
+	ch1, reason := sessions.BeginDeviceStepUpEnrollment(phoneSess, false)
+	if reason.Refused() {
+		t.Fatalf("BeginDeviceStepUpEnrollment(1): %s", reason)
+	}
+	priv1, jwk1 := generateTestStepUpKey(t)
+	sig1 := signTestStepUpChallenge(t, priv1, ch1.Challenge)
+
+	// Status authoritatively reports ch1 as open while in flight.
+	stOpen, reason := sessions.DeviceStepUpStatusForSession(phoneSess, false)
+	if reason.Refused() {
+		t.Fatalf("DeviceStepUpStatusForSession(open): %s", reason)
+	}
+	if len(stOpen.PendingEnrollmentCeremonyIDs) != 1 || stOpen.PendingEnrollmentCeremonyIDs[0] != ch1.CeremonyID {
+		t.Fatalf("PendingEnrollmentCeremonyIDs = %v, want [%s]", stOpen.PendingEnrollmentCeremonyIDs, ch1.CeremonyID)
+	}
+
+	// Enroll an initial key (using step-up proven) so RemoveDeviceStepUpKey clears a real stored key,
+	// while ch1 remains pending in flight.
+	chInit, reason := sessions.BeginDeviceStepUpEnrollment(phoneSess, true)
+	if reason.Refused() {
+		t.Fatalf("BeginDeviceStepUpEnrollment(init): %s", reason)
+	}
+	privInit, jwkInit := generateTestStepUpKey(t)
+	if _, reason := sessions.FinishDeviceStepUpEnrollment(
+		chInit.CeremonyID, phoneSess, jwkInit,
+		signTestStepUpChallenge(t, privInit, chInit.Challenge),
+		StepUpKeyLevelTEE,
+	); reason.Refused() {
+		t.Fatalf("FinishDeviceStepUpEnrollment(init): %s", reason)
+	}
+
+	// Explicit removal succeeds while ch1 is still unresolved.
+	cleared, reason := sessions.RemoveDeviceStepUpKey(phoneSess)
+	if reason.Refused() || !cleared {
+		t.Fatalf("RemoveDeviceStepUpKey = %v, %s; want true, none", cleared, reason)
+	}
+
+	// Status reports Enrolled=false AND PendingEnrollmentCeremonyIDs=[] (ch1 canceled).
+	stAfterRemove, reason := sessions.DeviceStepUpStatusForSession(phoneSess, false)
+	if reason.Refused() {
+		t.Fatalf("DeviceStepUpStatusForSession(after remove): %s", reason)
+	}
+	if stAfterRemove.Enrolled {
+		t.Fatal("expected Enrolled=false immediately after RemoveDeviceStepUpKey")
+	}
+	if len(stAfterRemove.PendingEnrollmentCeremonyIDs) != 0 {
+		t.Fatalf("PendingEnrollmentCeremonyIDs after remove = %v, want empty", stAfterRemove.PendingEnrollmentCeremonyIDs)
+	}
+
+	// Delayed Finish for ch1 arrives AFTER RemoveDeviceStepUpKey: MUST be refused
+	// and MUST NOT re-enable the key in SQLite!
+	if _, reason := sessions.FinishDeviceStepUpEnrollment(
+		ch1.CeremonyID, phoneSess, jwk1, sig1, StepUpKeyLevelStrongBox,
+	); reason != ReasonPasskeyChallengeUnknown {
+		t.Fatalf("delayed FinishDeviceStepUpEnrollment after remove = %s, want %s", reason, ReasonPasskeyChallengeUnknown)
+	}
+	stFinal, reason := sessions.DeviceStepUpStatusForSession(phoneSess, false)
+	if reason.Refused() {
+		t.Fatalf("DeviceStepUpStatusForSession(final): %s", reason)
+	}
+	if stFinal.Enrolled {
+		t.Fatal("delayed Finish re-enabled biometric confirmation after explicit removal")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,13 +71,16 @@ type DeviceStepUpChallenge struct {
 	ExpiresAtMillis int64  `json:"expiresAtMs"`
 }
 
-// DeviceStepUpStatus reports the hardware step-up key state for a device.
+// DeviceStepUpStatus reports the hardware step-up key state for a device,
+// including the authoritative list of enrollment ceremony IDs still open on
+// this server for the device.
 type DeviceStepUpStatus struct {
-	Enrolled            bool   `json:"enrolled"`
-	KeyLevel            string `json:"keyLevel,omitempty"`
-	EnrolledAtMillis    int64  `json:"enrolledAtMs,omitempty"`
-	PublicKeyThumbprint string `json:"publicKeyThumbprint,omitempty"`
-	CanEnroll           bool   `json:"canEnroll"`
+	Enrolled                     bool     `json:"enrolled"`
+	KeyLevel                     string   `json:"keyLevel,omitempty"`
+	EnrolledAtMillis             int64    `json:"enrolledAtMs,omitempty"`
+	PublicKeyThumbprint          string   `json:"publicKeyThumbprint,omitempty"`
+	CanEnroll                    bool     `json:"canEnroll"`
+	PendingEnrollmentCeremonyIDs []string `json:"pendingEnrollmentCeremonyIds"`
 }
 
 func validStepUpKeyLevel(level string) bool {
@@ -93,12 +97,15 @@ func PairingLinkAllowsDeviceStepUpEnrollment(link store.PairingLink) bool {
 
 // DeviceStepUpStatusForSession returns the hardware step-up key status for
 // the caller's live device session, including whether an unspent host-confirmed
-// enrollment permit currently authorizes enrolling a key.
+// phone enrollment permit currently authorizes enrolling a key and which
+// enrollment ceremonies remain open on this server for the device.
 func (s *Sessions) DeviceStepUpStatusForSession(sessionID string, stepUpProven bool) (DeviceStepUpStatus, Reason) {
 	session, reason := s.Live(sessionID)
 	if reason.Refused() {
 		return DeviceStepUpStatus{}, reason
 	}
+	s.deviceStepUpWriteMu.Lock()
+	defer s.deviceStepUpWriteMu.Unlock()
 	device, err := s.store.GetDevice(session.DeviceID)
 	if err != nil {
 		log.Printf("identity: read device %s for step-up status: %v", session.DeviceID, err)
@@ -110,13 +117,15 @@ func (s *Sessions) DeviceStepUpStatusForSession(sessionID string, stepUpProven b
 	if device.Class != string(DevicePhone) {
 		return DeviceStepUpStatus{}, ReasonNone
 	}
-	canEnroll := stepUpProven || s.HasPasskeyEnrollmentPermit(sessionID)
+	now := s.now().UnixMilli()
+	canEnroll := stepUpProven || s.HasDeviceStepUpEnrollmentPermit(sessionID)
 	return DeviceStepUpStatus{
-		Enrolled:            device.StepUpPublicKey != "",
-		KeyLevel:            device.StepUpKeyLevel,
-		EnrolledAtMillis:    device.StepUpEnrolledAt,
-		PublicKeyThumbprint: device.StepUpKeyThumbprint,
-		CanEnroll:           canEnroll,
+		Enrolled:                     device.StepUpPublicKey != "",
+		KeyLevel:                     device.StepUpKeyLevel,
+		EnrolledAtMillis:             device.StepUpEnrolledAt,
+		PublicKeyThumbprint:          device.StepUpKeyThumbprint,
+		CanEnroll:                    canEnroll,
+		PendingEnrollmentCeremonyIDs: s.openDeviceStepUpEnrollCeremonies(device.ID, now),
 	}, ReasonNone
 }
 
@@ -143,7 +152,7 @@ func (s *Sessions) BeginDeviceStepUpEnrollment(sessionID string, stepUpProven bo
 		return DeviceStepUpChallenge{}, ReasonPasskeyUnavailable
 	}
 	usesPermit := !stepUpProven
-	if usesPermit && !s.HasPasskeyEnrollmentPermit(sessionID) {
+	if usesPermit && !s.HasDeviceStepUpEnrollmentPermit(sessionID) {
 		return DeviceStepUpChallenge{}, ReasonPasskeyRefused
 	}
 
@@ -190,42 +199,54 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 		return DeviceStepUpStatus{}, ReasonMalformedProof
 	}
 
+	s.deviceStepUpWriteMu.Lock()
 	ceremony, reason := s.takeDeviceStepUpCeremony(ceremonyID, deviceStepUpEnroll, callerSessionID)
 	if reason.Refused() {
+		s.deviceStepUpWriteMu.Unlock()
 		return DeviceStepUpStatus{}, reason
 	}
 	if !verifyP256RawSignature(pub, ceremony.challenge, sig) {
+		s.deviceStepUpWriteMu.Unlock()
 		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonInvalidSignature, "enroll-signature")
 		return DeviceStepUpStatus{}, ReasonInvalidSignature
 	}
 	session, reason := s.Live(callerSessionID)
 	if reason.Refused() {
+		s.deviceStepUpWriteMu.Unlock()
 		return DeviceStepUpStatus{}, reason
 	}
 	if session.DeviceID != ceremony.deviceID {
+		s.deviceStepUpWriteMu.Unlock()
 		return DeviceStepUpStatus{}, ReasonPasskeyRefused
 	}
 	device, err := s.store.GetDevice(session.DeviceID)
 	if err != nil {
+		s.deviceStepUpWriteMu.Unlock()
 		log.Printf("identity: read device %s for finish enrollment: %v", session.DeviceID, err)
 		return DeviceStepUpStatus{}, ReasonTemporarilyUnavailable
 	}
 	if device.RevokedAt != 0 || device.Channel != "" {
+		s.deviceStepUpWriteMu.Unlock()
 		return DeviceStepUpStatus{}, ReasonRevokedDevice
 	}
 	if device.Class != string(DevicePhone) {
+		s.deviceStepUpWriteMu.Unlock()
 		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyUnavailable, "non-phone-device")
 		return DeviceStepUpStatus{}, ReasonPasskeyUnavailable
 	}
 	if sameDevicePublicKey(device.KeyThumbprint, pub) {
+		s.deviceStepUpWriteMu.Unlock()
 		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyRefused, "same-as-device-key")
 		return DeviceStepUpStatus{}, ReasonPasskeyRefused
 	}
 
 	now := s.now().UnixMilli()
 	if reason := s.commitDeviceStepUpEnrollment(ceremony, callerSessionID, canonicalJWK, thumbprint, keyLevel, now); reason.Refused() {
+		s.deviceStepUpWriteMu.Unlock()
 		return DeviceStepUpStatus{}, reason
 	}
+	openCeremonies := s.openDeviceStepUpEnrollCeremonies(ceremony.deviceID, now)
+	s.deviceStepUpWriteMu.Unlock()
 	s.audit(store.AuthAuditEntry{
 		Event:     AuditDeviceStepUpEnrolled,
 		Outcome:   store.AuthAuditOutcomeAllowed,
@@ -235,11 +256,12 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 		Detail:    keyLevel,
 	})
 	return DeviceStepUpStatus{
-		Enrolled:            true,
-		KeyLevel:            keyLevel,
-		EnrolledAtMillis:    now,
-		PublicKeyThumbprint: thumbprint,
-		CanEnroll:           false,
+		Enrolled:                     true,
+		KeyLevel:                     keyLevel,
+		EnrolledAtMillis:             now,
+		PublicKeyThumbprint:          thumbprint,
+		CanEnroll:                    false,
+		PendingEnrollmentCeremonyIDs: openCeremonies,
 	}, ReasonNone
 }
 
@@ -343,13 +365,18 @@ func (s *Sessions) FinishDeviceStepUp(ceremonyID, callerSessionID, signatureB64 
 }
 
 // RemoveDeviceStepUpKey removes the hardware step-up key for the caller's live
-// device session. Removing a key is subtractive and requires no step-up.
+// device session and invalidates all pending enrollment ceremonies for that
+// device so an earlier delayed Finish cannot re-enable the key afterward.
+// Removing a key is subtractive and requires no step-up.
 func (s *Sessions) RemoveDeviceStepUpKey(sessionID string) (bool, Reason) {
 	session, reason := s.Live(sessionID)
 	if reason.Refused() {
 		return false, reason
 	}
+	s.deviceStepUpWriteMu.Lock()
+	s.cancelDeviceStepUpEnrollCeremonies(session.DeviceID)
 	cleared, err := s.store.ClearDeviceStepUpKey(session.DeviceID)
+	s.deviceStepUpWriteMu.Unlock()
 	if err != nil {
 		log.Printf("identity: remove device step-up key for %s: %v", session.DeviceID, err)
 		return false, ReasonTemporarilyUnavailable
@@ -377,6 +404,9 @@ func (s *Sessions) commitDeviceStepUpEnrollment(
 		permit, ok := s.enrollmentPermits[callerSessionID]
 		if !ok || permit.expiresAt <= now {
 			delete(s.enrollmentPermits, callerSessionID)
+			return ReasonPasskeyRefused
+		}
+		if !permit.allowDeviceStepUp {
 			return ReasonPasskeyRefused
 		}
 		saved, err := s.store.SetDeviceStepUpKeyForLiveSession(ceremony.deviceID, callerSessionID, canonicalJWK, thumbprint, keyLevel, now)
@@ -433,6 +463,33 @@ func (s *Sessions) putDeviceStepUpCeremony(id string, c deviceStepUpCeremony, no
 		dropOldest(s.deviceStepUpCeremonies, func(c deviceStepUpCeremony) int64 { return c.expiresAt }, nil)
 	}
 	s.deviceStepUpCeremonies[id] = c
+}
+
+func (s *Sessions) openDeviceStepUpEnrollCeremonies(deviceID string, now int64) []string {
+	s.deviceStepUpMu.Lock()
+	defer s.deviceStepUpMu.Unlock()
+	open := make([]string, 0)
+	for id, c := range s.deviceStepUpCeremonies {
+		if c.expiresAt <= now {
+			delete(s.deviceStepUpCeremonies, id)
+			continue
+		}
+		if c.kind == deviceStepUpEnroll && c.deviceID == deviceID {
+			open = append(open, id)
+		}
+	}
+	slices.Sort(open)
+	return open
+}
+
+func (s *Sessions) cancelDeviceStepUpEnrollCeremonies(deviceID string) {
+	s.deviceStepUpMu.Lock()
+	defer s.deviceStepUpMu.Unlock()
+	for id, c := range s.deviceStepUpCeremonies {
+		if c.kind == deviceStepUpEnroll && c.deviceID == deviceID {
+			delete(s.deviceStepUpCeremonies, id)
+		}
+	}
 }
 
 // takeDeviceStepUpCeremony checks kind and callerSessionID BEFORE deleting so

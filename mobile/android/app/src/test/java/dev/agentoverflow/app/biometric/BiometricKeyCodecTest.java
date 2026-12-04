@@ -16,6 +16,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -134,6 +135,31 @@ public class BiometricKeyCodecTest {
         assertFalse(encoded.contains("+"));
         assertFalse(encoded.contains("/"));
         assertArrayEquals(data, BiometricKeyCodec.decodeBase64Url(encoded));
+    }
+
+    @Test
+    public void pendingEntryRoundTripsCeremonyIdAndAcceptsLegacyFormat() {
+        String encoded = BiometricKeyCodec.encodePendingEntry(
+                "0123456789abcdef0123456789abcdef",
+                1_700_000_000_000L,
+                "cer-uuid-123"
+        );
+        BiometricKeyCodec.PendingEntry parsed = BiometricKeyCodec.parsePendingEntry(encoded);
+        assertNotNull(parsed);
+        assertEquals("0123456789abcdef0123456789abcdef", parsed.candidateId);
+        assertEquals(1_700_000_000_000L, parsed.createdAtMs);
+        assertEquals("cer-uuid-123", parsed.ceremonyId);
+
+        BiometricKeyCodec.PendingEntry legacy = BiometricKeyCodec.parsePendingEntry(
+                "0123456789abcdef0123456789abcdef:42"
+        );
+        assertNotNull(legacy);
+        assertEquals("0123456789abcdef0123456789abcdef", legacy.candidateId);
+        assertEquals(42L, legacy.createdAtMs);
+        assertEquals("", legacy.ceremonyId);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                BiometricKeyCodec.encodePendingEntry("0123456789abcdef0123456789abcdef", 1L, "bad:id"));
     }
 
     @Test

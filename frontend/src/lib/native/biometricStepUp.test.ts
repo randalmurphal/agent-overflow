@@ -29,6 +29,7 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs?: number;
     publicKeyThumbprint?: string;
     canEnroll: boolean;
+    pendingEnrollmentCeremonyIds?: string[];
   }>(),
   statusHook: null as ((backend: string) => Promise<{
     enrolled: boolean;
@@ -36,6 +37,7 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs?: number;
     publicKeyThumbprint?: string;
     canEnroll: boolean;
+    pendingEnrollmentCeremonyIds?: string[];
   }>) | null,
   finishHook: null as ((backend: string, keyLevel: string) => Promise<{
     enrolled: boolean;
@@ -43,6 +45,7 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs: number;
     publicKeyThumbprint: string;
     canEnroll: boolean;
+    pendingEnrollmentCeremonyIds?: string[];
   }>) | null,
   pluginHook: null as (() => Promise<MockBridge | null>) | null,
   removeHook: null as ((backend: string) => Promise<boolean>) | null,
@@ -304,22 +307,23 @@ describe('biometricStepUp native lifecycle', () => {
     });
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // 2. Transport disconnect where status still returns the OLD key BEFORE a
-    // delayed server Finish commits: MUST NOT discard candidate!
+    // 2. Transport disconnect where status still returns the OLD key AND the
+    // server authoritatively reports cer-enroll-1 is still open: MUST NOT discard!
     seam.pairedSessions.set('mac-2', 'sess-2');
     seam.finishEnrollError = new Error('socket closed mid-reply');
     seam.statusByBackend.set('mac-2', {
       enrolled: true,
       keyLevel: 'tee',
-      enrolledAtMs: Date.now() + 60_000, // even if host clock is ahead of phone clock
+      enrolledAtMs: Date.now() + 60_000,
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
+      pendingEnrollmentCeremonyIds: ['cer-enroll-1'],
     });
     await expect(enrollBiometricStepUp('mac-2')).rejects.toThrow('socket closed mid-reply');
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // Intermediate sync BEFORE delayed Finish commits still sees the old key
-    // and an old candidate timestamp; must NOT discard the unresolved candidate!
+    // Intermediate sync while cer-enroll-1 is still open on the server retains
+    // the candidate even with an old client timestamp (no clock heuristics).
     seam.bridge!.hasKey.mockResolvedValueOnce({
       exists: true,
       publicKeyThumbprint: 'thumb-old-active',
@@ -328,6 +332,7 @@ describe('biometricStepUp native lifecycle', () => {
           candidateId: '0123456789abcdef0123456789abcdef',
           publicKeyThumbprint: 'thumb-new',
           createdAtMs: 1,
+          ceremonyId: 'cer-enroll-1',
         },
       ],
     });
@@ -343,6 +348,7 @@ describe('biometricStepUp native lifecycle', () => {
       enrolledAtMs: Date.now(),
       publicKeyThumbprint: 'thumb-new',
       canEnroll: false,
+      pendingEnrollmentCeremonyIds: [],
     });
     seam.bridge!.hasKey.mockResolvedValueOnce({
       exists: true,
@@ -352,6 +358,7 @@ describe('biometricStepUp native lifecycle', () => {
           candidateId: '0123456789abcdef0123456789abcdef',
           publicKeyThumbprint: 'thumb-new',
           createdAtMs: 1,
+          ceremonyId: 'cer-enroll-1',
         },
       ],
     });
@@ -363,7 +370,29 @@ describe('biometricStepUp native lifecycle', () => {
       candidateId: '0123456789abcdef0123456789abcdef',
     });
 
+    // 2b. Abandoned attempt whose ceremony is NO LONGER open on the server
+    // (server TTL expired, removed, or restarted) is authoritatively discarded
+    // on sync so Keystore candidates never accumulate indefinitely.
+    seam.bridge!.hasKey.mockResolvedValueOnce({
+      exists: true,
+      publicKeyThumbprint: 'thumb-new',
+      pendingCandidates: [
+        {
+          candidateId: 'fedcba9876543210fedcba9876543210',
+          publicKeyThumbprint: 'thumb-abandoned',
+          createdAtMs: Date.now(),
+          ceremonyId: 'cer-expired-or-removed',
+        },
+      ],
+    });
+    await syncBiometricStepUpStatus('mac-2');
+    expect(seam.bridge!.discardEnrollment).toHaveBeenCalledWith({
+      alias: 'mac-2',
+      candidateId: 'fedcba9876543210fedcba9876543210',
+    });
+
     // 3. Definitive server RPC refusal discards ONLY the candidate without deleting active.
+    seam.bridge!.discardEnrollment.mockClear();
     seam.pairedSessions.set('mac-3', 'sess-3');
     seam.finishEnrollError = new TransportError('auth_failed', 'enrollment refused');
     seam.statusByBackend.set('mac-3', {
@@ -371,6 +400,7 @@ describe('biometricStepUp native lifecycle', () => {
       keyLevel: 'tee',
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
+      pendingEnrollmentCeremonyIds: [],
     });
     await expect(enrollBiometricStepUp('mac-3')).rejects.toBeInstanceOf(TransportError);
     expect(seam.bridge!.discardEnrollment).toHaveBeenCalledWith({
