@@ -183,20 +183,142 @@ func TestDeviceStepUpKeyEnrollmentAndProofLifecycle(t *testing.T) {
 		t.Fatalf("RestoreDevice revived StepUpPublicKey: %q", reloaded.StepUpPublicKey)
 	}
 
-	// 7. RemoveDeviceStepUpKey works for an enrolled active device.
+	// 7. RemoveDeviceStepUpKey works for an enrolled active device and clears PublicKeyThumbprint.
 	otherPriv, otherJWK := generateTestStepUpKey(t)
 	enroll2, reason := sessions.BeginDeviceStepUpEnrollment(otherSess, true)
 	if reason.Refused() {
 		t.Fatalf("BeginDeviceStepUpEnrollment(other2): %s", reason)
 	}
-	if _, reason := sessions.FinishDeviceStepUpEnrollment(enroll2.CeremonyID, otherSess, otherJWK, signTestStepUpChallenge(t, otherPriv, enroll2.Challenge), StepUpKeyLevelTEE); reason.Refused() {
-		t.Fatalf("FinishDeviceStepUpEnrollment(other2): %s", reason)
+	enrolled2, reason := sessions.FinishDeviceStepUpEnrollment(enroll2.CeremonyID, otherSess, otherJWK, signTestStepUpChallenge(t, otherPriv, enroll2.Challenge), StepUpKeyLevelTEE)
+	if reason.Refused() || enrolled2.PublicKeyThumbprint == "" {
+		t.Fatalf("FinishDeviceStepUpEnrollment(other2) = %+v, %s", enrolled2, reason)
+	}
+	status2, reason := sessions.DeviceStepUpStatusForSession(otherSess, false)
+	if reason.Refused() || !status2.Enrolled || status2.PublicKeyThumbprint != enrolled2.PublicKeyThumbprint {
+		t.Fatalf("DeviceStepUpStatusForSession(other2) = %+v, %s", status2, reason)
 	}
 	removed, reason := sessions.RemoveDeviceStepUpKey(otherSess)
 	if reason.Refused() || !removed {
 		t.Fatalf("RemoveDeviceStepUpKey = %v, %s; want true, none", removed, reason)
 	}
+	afterRemove, reason := sessions.DeviceStepUpStatusForSession(otherSess, false)
+	if reason.Refused() || afterRemove.Enrolled || afterRemove.PublicKeyThumbprint != "" {
+		t.Fatalf("status after remove = %+v, %s", afterRemove, reason)
+	}
 	if _, reason := sessions.BeginDeviceStepUp(otherSess); reason != ReasonPasskeyUnavailable {
 		t.Fatalf("BeginDeviceStepUp after remove = %s, want %s", reason, ReasonPasskeyUnavailable)
+	}
+}
+
+func TestDeviceStepUpRejectsBrowserSameKeyAndNonCanonicalJWK(t *testing.T) {
+	sessions, st, _, owner := newPasskeyFixture(t)
+
+	// 1. A host-confirmed full-access browser holds an enrollment permit for
+	// WebAuthn passkeys, NOT for device step-up keys.
+	browserLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DeviceBrowser, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(browser): %v", err)
+	}
+	browserRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: browserLink.Token, Proof: DeviceProof{Value: "thumb-browser-1"}, Label: "Chrome", Platform: "mac",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(browser): %s", reason)
+	}
+	browserConfirm, err := sessions.ConfirmPairingAsOwner(browserRedeem.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(browser): %v", err)
+	}
+	if !sessions.HasPasskeyEnrollmentPermit(browserConfirm.SessionID) {
+		t.Fatal("expected browser pairing to hold passkey enrollment permit")
+	}
+	bStatus, reason := sessions.DeviceStepUpStatusForSession(browserConfirm.SessionID, true)
+	if reason.Refused() || bStatus.CanEnroll || bStatus.Enrolled {
+		t.Fatalf("browser DeviceStepUpStatusForSession = %+v, %s; want Enrolled=false CanEnroll=false", bStatus, reason)
+	}
+	if _, reason := sessions.BeginDeviceStepUpEnrollment(browserConfirm.SessionID, false); reason != ReasonPasskeyUnavailable {
+		t.Fatalf("browser BeginDeviceStepUpEnrollment(permit) = %s, want %s", reason, ReasonPasskeyUnavailable)
+	}
+	if _, reason := sessions.BeginDeviceStepUpEnrollment(browserConfirm.SessionID, true); reason != ReasonPasskeyUnavailable {
+		t.Fatalf("browser BeginDeviceStepUpEnrollment(stepUp) = %s, want %s", reason, ReasonPasskeyUnavailable)
+	}
+
+	// 2. A phone cannot enroll its own ordinary session proof key as its step-up key.
+	sessionKeyPriv, sessionKeyJWK := generateTestStepUpKey(t)
+	_, _, sessionKeyThumb, reason := parseDeviceStepUpJWK(sessionKeyJWK)
+	if reason.Refused() {
+		t.Fatalf("parseDeviceStepUpJWK(sessionKey): %s", reason)
+	}
+	phoneLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DevicePhone, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(phone): %v", err)
+	}
+	phoneRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: phoneLink.Token, Proof: DeviceProof{Value: sessionKeyThumb}, Label: "Pixel 9", Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(phone): %s", reason)
+	}
+	phoneConfirm, err := sessions.ConfirmPairingAsOwner(phoneRedeem.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(phone): %v", err)
+	}
+	enrollCh, reason := sessions.BeginDeviceStepUpEnrollment(phoneConfirm.SessionID, false)
+	if reason.Refused() {
+		t.Fatalf("BeginDeviceStepUpEnrollment(phone): %s", reason)
+	}
+	if _, reason := sessions.FinishDeviceStepUpEnrollment(
+		enrollCh.CeremonyID,
+		phoneConfirm.SessionID,
+		sessionKeyJWK,
+		signTestStepUpChallenge(t, sessionKeyPriv, enrollCh.Challenge),
+		StepUpKeyLevelStrongBox,
+	); reason != ReasonPasskeyRefused {
+		t.Fatalf("enrolling own session proof key = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	// Verify the store also rejected persistence.
+	sess, err := st.GetSession(phoneConfirm.SessionID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	dev, err := st.GetDevice(sess.DeviceID)
+	if err != nil {
+		t.Fatalf("GetDevice: %v", err)
+	}
+	if dev.StepUpPublicKey != "" {
+		t.Fatalf("same-key enrollment persisted StepUpPublicKey: %q", dev.StepUpPublicKey)
+	}
+
+	// 3. Non-canonical RFC 4648 base64url coordinates (non-zero unused trailing
+	// bits on 32-byte coordinate -> 43-char encoding) must be rejected.
+	var jwkMap map[string]string
+	if err := json.Unmarshal([]byte(sessionKeyJWK), &jwkMap); err != nil {
+		t.Fatalf("unmarshal jwk: %v", err)
+	}
+	const b64url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := jwkMap["x"][len(jwkMap["x"])-1]
+	idx := -1
+	for i := 0; i < len(b64url); i++ {
+		if b64url[i] == last {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("unexpected base64url char %q", last)
+	}
+	// Flip bit 0 (one of the 2 unused trailing bits in a 43-char encoding of 32 bytes).
+	mutatedX := jwkMap["x"][:len(jwkMap["x"])-1] + string(b64url[idx^1])
+	jwkMap["x"] = mutatedX
+	nonCanonical, err := json.Marshal(jwkMap)
+	if err != nil {
+		t.Fatalf("marshal nonCanonical: %v", err)
+	}
+	if _, _, _, reason := parseDeviceStepUpJWK(string(nonCanonical)); reason != ReasonMalformedProof {
+		t.Fatalf("parseDeviceStepUpJWK(non-canonical) = %s, want %s", reason, ReasonMalformedProof)
 	}
 }

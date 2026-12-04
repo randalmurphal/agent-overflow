@@ -129,7 +129,11 @@ protected by Android's app sandbox and disk encryption rather than a
 user-authenticated Keystore key, keeping `LockScreen` offline and OTA bundle
 rollback safe. Do not describe the app lock as encrypting stored data. Step-up
 signing uses a separate per-backend Android Keystore key (`BiometricKeyPlugin`,
-StrongBox with TEE fallback, `setInvalidatedByBiometricEnrollment(true)`).
+hardware backing verified via `KeyInfo` with StrongBox preferred and TEE
+fallback; API 30+ allows `AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL` with
+timeout `0`, which Android exempts from biometric-enrollment invalidation while
+still invalidating on lock-screen removal; API 26-29 uses `BIOMETRIC_STRONG`
+with `setInvalidatedByBiometricEnrollment(true)`).
 
 ## Verification boundaries
 
@@ -137,10 +141,11 @@ StrongBox with TEE fallback, `setInvalidatedByBiometricEnrollment(true)`).
 `make e2e-android` proves WebView boot and native plugin integration only when an
 emulator is actually attached; a no-device skip is not evidence. Signed APK
 lifecycle and real push delivery are separate explicit manual modes.
-`BiometricKeyCodecTest` verifies JWK encoding, DER-to-raw-64 ECDSA conversion,
-alias derivation, and single-prompt serialization on the JVM; real Android
-Keystore StrongBox/TEE generation and `BiometricPrompt.CryptoObject` unlock
-require a physical Android device or biometric-enrolled emulator.
+`BiometricKeyCodecTest` verifies JWK encoding, RFC 7638 thumbprints, strict
+DER-to-raw-64 ECDSA conversion, staged alias derivation, and single-prompt
+serialization on the JVM. An enrolled Android emulator can exercise the
+`BiometricPrompt` flow; genuine StrongBox or TEE hardware backing requires
+verification on physical Android hardware.
 
 Native network changes require JVM tests for certificate failures, late upload
 errors, bounded reads, and socket framing, plus the emulator path when WebView or

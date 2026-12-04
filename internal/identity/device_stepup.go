@@ -72,10 +72,11 @@ type DeviceStepUpChallenge struct {
 
 // DeviceStepUpStatus reports the hardware step-up key state for a device.
 type DeviceStepUpStatus struct {
-	Enrolled         bool   `json:"enrolled"`
-	KeyLevel         string `json:"keyLevel,omitempty"`
-	EnrolledAtMillis int64  `json:"enrolledAtMs,omitempty"`
-	CanEnroll        bool   `json:"canEnroll"`
+	Enrolled            bool   `json:"enrolled"`
+	KeyLevel            string `json:"keyLevel,omitempty"`
+	EnrolledAtMillis    int64  `json:"enrolledAtMs,omitempty"`
+	PublicKeyThumbprint string `json:"publicKeyThumbprint,omitempty"`
+	CanEnroll           bool   `json:"canEnroll"`
 }
 
 func validStepUpKeyLevel(level string) bool {
@@ -98,19 +99,24 @@ func (s *Sessions) DeviceStepUpStatusForSession(sessionID string, stepUpProven b
 	if device.RevokedAt != 0 || device.Channel != "" {
 		return DeviceStepUpStatus{}, ReasonRevokedDevice
 	}
+	if device.Class != string(DevicePhone) {
+		return DeviceStepUpStatus{}, ReasonNone
+	}
 	canEnroll := stepUpProven || s.HasPasskeyEnrollmentPermit(sessionID)
 	return DeviceStepUpStatus{
-		Enrolled:         device.StepUpPublicKey != "",
-		KeyLevel:         device.StepUpKeyLevel,
-		EnrolledAtMillis: device.StepUpEnrolledAt,
-		CanEnroll:        canEnroll,
+		Enrolled:            device.StepUpPublicKey != "",
+		KeyLevel:            device.StepUpKeyLevel,
+		EnrolledAtMillis:    device.StepUpEnrolledAt,
+		PublicKeyThumbprint: device.StepUpKeyThumbprint,
+		CanEnroll:           canEnroll,
 	}, ReasonNone
 }
 
 // BeginDeviceStepUpEnrollment starts a challenge ceremony to enroll a hardware
-// step-up EC P-256 key on the caller's device. Requires either an active
-// step-up proof (stepUpProven == true) or an unspent host-confirmed pairing
-// enrollment permit for sessionID.
+// step-up EC P-256 key on the caller's paired phone. Non-phone device classes
+// (such as browsers) are refused. Requires either an active step-up proof
+// (stepUpProven == true) or an unspent host-confirmed pairing enrollment permit
+// for sessionID.
 func (s *Sessions) BeginDeviceStepUpEnrollment(sessionID string, stepUpProven bool) (DeviceStepUpChallenge, Reason) {
 	session, reason := s.Live(sessionID)
 	if reason.Refused() {
@@ -123,6 +129,10 @@ func (s *Sessions) BeginDeviceStepUpEnrollment(sessionID string, stepUpProven bo
 	}
 	if device.RevokedAt != 0 || device.Channel != "" {
 		return DeviceStepUpChallenge{}, ReasonRevokedDevice
+	}
+	if device.Class != string(DevicePhone) {
+		s.auditDeviceStepUpRefused(session.UserID, device.ID, sessionID, ReasonPasskeyUnavailable, "non-phone-device")
+		return DeviceStepUpChallenge{}, ReasonPasskeyUnavailable
 	}
 	usesPermit := !stepUpProven
 	if usesPermit && !s.HasPasskeyEnrollmentPermit(sessionID) {
@@ -187,6 +197,22 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 	if session.DeviceID != ceremony.deviceID {
 		return DeviceStepUpStatus{}, ReasonPasskeyRefused
 	}
+	device, err := s.store.GetDevice(session.DeviceID)
+	if err != nil {
+		log.Printf("identity: read device %s for finish enrollment: %v", session.DeviceID, err)
+		return DeviceStepUpStatus{}, ReasonTemporarilyUnavailable
+	}
+	if device.RevokedAt != 0 || device.Channel != "" {
+		return DeviceStepUpStatus{}, ReasonRevokedDevice
+	}
+	if device.Class != string(DevicePhone) {
+		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyUnavailable, "non-phone-device")
+		return DeviceStepUpStatus{}, ReasonPasskeyUnavailable
+	}
+	if device.KeyThumbprint != "" && device.KeyThumbprint == thumbprint {
+		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyRefused, "same-as-device-key")
+		return DeviceStepUpStatus{}, ReasonPasskeyRefused
+	}
 
 	now := s.now().UnixMilli()
 	if reason := s.commitDeviceStepUpEnrollment(ceremony, callerSessionID, canonicalJWK, thumbprint, keyLevel, now); reason.Refused() {
@@ -201,10 +227,11 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 		Detail:    keyLevel,
 	})
 	return DeviceStepUpStatus{
-		Enrolled:         true,
-		KeyLevel:         keyLevel,
-		EnrolledAtMillis: now,
-		CanEnroll:        false,
+		Enrolled:            true,
+		KeyLevel:            keyLevel,
+		EnrolledAtMillis:    now,
+		PublicKeyThumbprint: thumbprint,
+		CanEnroll:           false,
 	}, ReasonNone
 }
 
@@ -445,17 +472,29 @@ func parseDeviceStepUpJWK(raw string) (*ecdsa.PublicKey, string, string, Reason)
 	if reason.Refused() {
 		return nil, "", "", reason
 	}
+	// Require canonical RFC 4648 base64url encodings of the 32-byte P-256
+	// coordinates so non-canonical trailing bits cannot bypass thumbprint
+	// uniqueness for the same EC point.
+	var xBuf, yBuf [p256CoordBytes]byte
+	pub.X.FillBytes(xBuf[:])
+	pub.Y.FillBytes(yBuf[:])
+	canonX := base64.RawURLEncoding.EncodeToString(xBuf[:])
+	canonY := base64.RawURLEncoding.EncodeToString(yBuf[:])
+	if jwk.X != canonX || jwk.Y != canonY {
+		return nil, "", "", ReasonMalformedProof
+	}
+	canonicalKey := deviceProofKey{Crv: "P-256", Kty: "EC", X: canonX, Y: canonY}
 	// Canonical RFC 7638 key order matches jwkThumbprint.
 	canonical, err := json.Marshal(struct {
 		Crv string `json:"crv"`
 		Kty string `json:"kty"`
 		X   string `json:"x"`
 		Y   string `json:"y"`
-	}{Crv: jwk.Crv, Kty: jwk.Kty, X: jwk.X, Y: jwk.Y})
+	}{Crv: canonicalKey.Crv, Kty: canonicalKey.Kty, X: canonicalKey.X, Y: canonicalKey.Y})
 	if err != nil {
 		return nil, "", "", ReasonMalformedProof
 	}
-	return pub, string(canonical), jwkThumbprint(jwk), ReasonNone
+	return pub, string(canonical), jwkThumbprint(canonicalKey), ReasonNone
 }
 
 func verifyP256RawSignature(pub *ecdsa.PublicKey, message, sig []byte) bool {

@@ -1993,6 +1993,7 @@ export class DeviceStepUpStatusResult {
     "enrolled": boolean;
     "keyLevel"?: string;
     "enrolledAtMs"?: number;
+    "publicKeyThumbprint"?: string;
     "canEnroll": boolean;
 
     /** Creates a new DeviceStepUpStatusResult instance. */

@@ -611,8 +611,10 @@ func (s *Store) SetDeviceStepUpKeyForLiveSession(deviceID, sessionID, publicKeyJ
 		        step_up_key_level = ?,
 		        step_up_enrolled_at = ?
 		  WHERE id = ?
+		    AND class = 'phone'
 		    AND revoked_at IS NULL
 		    AND channel = ''
+		    AND key_thumbprint != ?
 		    AND EXISTS (
 		        SELECT 1 FROM sessions s
 		         WHERE s.id = ?
@@ -621,7 +623,7 @@ func (s *Store) SetDeviceStepUpKeyForLiveSession(deviceID, sessionID, publicKeyJ
 		           AND s.revoked_at IS NULL
 		           AND ((s.binding_class = 'loopback-only' AND s.expires_at = 0) OR s.expires_at > ?)
 		    )`,
-		publicKeyJWK, thumbprint, level, now, deviceID, sessionID, now,
+		publicKeyJWK, thumbprint, level, now, deviceID, thumbprint, sessionID, now,
 	)
 	if err != nil {
 		return false, fmt.Errorf("store: set device step-up key: %w", err)

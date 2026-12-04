@@ -308,7 +308,12 @@
       if (destroyed || connected === false) return false;
       const result = await Promise.race<boolean>([
         syncBiometricStepUpStatus(backend)
-          .then((snap) => snap.hardwareAvailable && snap.canEnroll && !snap.enrolledOnBackend)
+          .then(
+            (snap) =>
+              snap.hardwareAvailable &&
+              snap.canEnroll &&
+              (!snap.enrolledOnBackend || snap.invalidated),
+          )
           .catch(() => false),
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), OFFER_LOOKUP_TIMEOUT_MS);

@@ -424,12 +424,16 @@ describe('<PasskeysBlock>', () => {
         strongBoxSupported: true,
         reason: 'ok',
       })),
-      hasKey: vi.fn(async () => ({ exists: enrolled })),
+      hasKey: vi.fn(async () => ({ exists: enrolled, publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined })),
       enrollKey: vi.fn(async () => ({
+        candidateId: '0123456789abcdef0123456789abcdef',
         publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+        publicKeyThumbprint: 'thumb-s1',
         signature: 'sig-1',
         keyLevel: 'strongbox' as const,
       })),
+      commitEnrollment: vi.fn(async () => ({ committed: true })),
+      discardEnrollment: vi.fn(async () => ({ discarded: true })),
       signChallenge: vi.fn(async () => ({ signature: 'sig-2' })),
       deleteKey,
     };
@@ -438,6 +442,7 @@ describe('<PasskeysBlock>', () => {
       enrolled,
       keyLevel: enrolled ? 'strongbox' : undefined,
       enrolledAtMs: enrolled ? Date.now() - 1_000 : undefined,
+      publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined,
       canEnroll: !enrolled,
     }));
     setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
@@ -451,6 +456,7 @@ describe('<PasskeysBlock>', () => {
         enrolled: true,
         keyLevel: 'strongbox',
         enrolledAtMs: Date.now(),
+        publicKeyThumbprint: 'thumb-s1',
         canEnroll: false,
       };
     });

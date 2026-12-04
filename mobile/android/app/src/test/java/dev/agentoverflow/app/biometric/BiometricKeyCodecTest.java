@@ -7,6 +7,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
@@ -82,6 +83,34 @@ public class BiometricKeyCodecTest {
         // Negative r integer (high bit set without leading 0x00).
         byte[] neg = new byte[]{0x30, 0x06, 0x02, 0x01, (byte) 0x80, 0x02, 0x01, 0x01};
         assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(neg));
+        // BER long-form length for a short P-256 SEQUENCE must be rejected.
+        byte[] berLongLen = new byte[]{0x30, (byte) 0x81, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01};
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(berLongLen));
+        // Redundant leading 0x00 on a positive integer whose next byte has high bit clear.
+        byte[] redundantZero = new byte[]{0x30, 0x07, 0x02, 0x02, 0x00, 0x01, 0x02, 0x01, 0x01};
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(redundantZero));
+    }
+
+    @Test
+    public void jwkThumbprintMatchesSha256OfCanonicalJson() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        ECPublicKey pub = (ECPublicKey) kpg.generateKeyPair().getPublic();
+
+        String canonical = BiometricKeyCodec.ecPublicKeyToJwkJson(pub);
+        byte[] expected = MessageDigest.getInstance("SHA-256")
+                .digest(canonical.getBytes(StandardCharsets.UTF_8));
+        assertEquals(BiometricKeyCodec.encodeBase64Url(expected), BiometricKeyCodec.jwkThumbprint(pub));
+    }
+
+    @Test
+    public void candidateKeystoreAliasValidatesAndIsolatesFromBaseAlias() {
+        String base = BiometricKeyCodec.keystoreAlias("mac-1");
+        String candidate = BiometricKeyCodec.candidateKeystoreAlias("mac-1", "0123456789abcdef0123456789abcdef");
+        assertTrue(candidate.startsWith(base + "_c_"));
+        assertNotEquals(base, candidate);
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.candidateKeystoreAlias("mac-1", "short"));
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.candidateKeystoreAlias("mac-1", "0123456789ABCDEF0123456789abcdef"));
     }
 
     @Test

@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Android Keystore {@code SHA256withECDSA} produces ASN.1 DER signatures,
  * while Agent Overflow's backend verifies fixed-width 64-byte raw {@code r||s}
  * P-256 signatures and canonical RFC 7638 JWK public keys. Keeping the encoding,
- * alias derivation, and single-prompt gate free of Android runtime calls allows
- * full JVM unit test coverage under {@code testDebugUnitTest}.
+ * alias derivation, thumbprint hashing, and single-prompt gate free of Android
+ * runtime calls allows full JVM unit test coverage under {@code testDebugUnitTest}.
  */
 public final class BiometricKeyCodec {
 
@@ -28,7 +28,7 @@ public final class BiometricKeyCodec {
     private BiometricKeyCodec() {}
 
     /**
-     * Derives a safe, collision-resistant Android Keystore alias from an
+     * Derives a safe, collision-resistant Android Keystore alias root from an
      * arbitrary backend key (including empty string for HOME_BACKEND).
      */
     public static String keystoreAlias(String backendKey) {
@@ -45,6 +45,25 @@ public final class BiometricKeyCodec {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
+    }
+
+    /**
+     * Derives a staged candidate Android Keystore alias for {@code backendKey}
+     * and a lower-case hex {@code candidateId}. Keeps replacement enrollments
+     * isolated from the active signing alias until the backend confirms commit.
+     */
+    public static String candidateKeystoreAlias(String backendKey, String candidateId) {
+        if (candidateId == null || candidateId.length() < 16 || candidateId.length() > 64) {
+            throw new IllegalArgumentException("invalid candidateId length");
+        }
+        for (int i = 0; i < candidateId.length(); i++) {
+            char c = candidateId.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) {
+                throw new IllegalArgumentException("candidateId must be lowercase hex");
+            }
+        }
+        return keystoreAlias(backendKey) + "_c_" + candidateId;
     }
 
     public static String encodeBase64Url(byte[] bytes) {
@@ -79,6 +98,20 @@ public final class BiometricKeyCodec {
                 + "\"}";
     }
 
+    /**
+     * Computes the RFC 7638 SHA-256 JWK thumbprint (unpadded base64url) matching
+     * Go's {@code identity.jwkThumbprint}.
+     */
+    public static String jwkThumbprint(ECPublicKey pub) {
+        String canonical = ecPublicKeyToJwkJson(pub);
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return encodeBase64Url(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
     static byte[] toFixedUnsigned32(BigInteger value) {
         if (value == null || value.signum() < 0) {
             throw new IllegalArgumentException("coordinate must be non-negative");
@@ -99,9 +132,10 @@ public final class BiometricKeyCodec {
     }
 
     /**
-     * Converts an ASN.1 DER encoded ECDSA P-256 signature
+     * Converts a strict ASN.1 DER encoded ECDSA P-256 signature
      * ({@code SEQUENCE { INTEGER r, INTEGER s }}) into a 64-byte raw {@code r||s}
-     * signature. Rejects malformed lengths, negative integers, or trailing bytes.
+     * signature. Rejects BER long-form short lengths, redundant leading zero
+     * bytes, negative integers, or trailing bytes.
      */
     public static byte[] derToRaw64(byte[] der) {
         if (der == null || der.length < 8) {
@@ -112,12 +146,10 @@ public final class BiometricKeyCodec {
             throw new IllegalArgumentException("DER signature missing SEQUENCE tag");
         }
         int seqLen = der[pos++] & 0xff;
+        // For P-256 ECDSA, r and s are at most 33 bytes each, so the SEQUENCE
+        // content length is at most 70 (< 0x80) and must use DER short form.
         if ((seqLen & 0x80) != 0) {
-            int lenBytes = seqLen & 0x7f;
-            if (lenBytes != 1 || pos >= der.length) {
-                throw new IllegalArgumentException("unsupported DER SEQUENCE length encoding");
-            }
-            seqLen = der[pos++] & 0xff;
+            throw new IllegalArgumentException("non-canonical DER SEQUENCE length encoding");
         }
         if (pos + seqLen != der.length) {
             throw new IllegalArgumentException("DER SEQUENCE length mismatch");
@@ -142,16 +174,19 @@ public final class BiometricKeyCodec {
             throw new IllegalArgumentException("DER signature missing INTEGER tag");
         }
         int len = der[pos + 1] & 0xff;
-        if (len == 0 || pos + 2 + len > der.length) {
+        if ((len & 0x80) != 0 || len == 0 || pos + 2 + len > der.length) {
             throw new IllegalArgumentException("invalid DER INTEGER length");
         }
         int start = pos + 2;
         if ((der[start] & 0x80) != 0) {
             throw new IllegalArgumentException("DER INTEGER must be non-negative");
         }
+        if (len > 1 && der[start] == 0x00 && (der[start + 1] & 0x80) == 0) {
+            throw new IllegalArgumentException("non-canonical leading zero in DER INTEGER");
+        }
         int trimmedStart = start;
         int trimmedLen = len;
-        while (trimmedLen > 1 && der[trimmedStart] == 0) {
+        if (trimmedLen > 1 && der[trimmedStart] == 0x00) {
             trimmedStart++;
             trimmedLen--;
         }

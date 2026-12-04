@@ -43,6 +43,11 @@
   import { backendHasCapability } from '../../stores/transportStatus.svelte';
   import { isNativeShell } from '../../native/platform';
   import {
+    enrollBiometricStepUp,
+    syncBiometricStepUpStatus,
+  } from '../../native/biometricStepUp';
+  import { PasskeyAbandonedError } from '../../transport/passkey';
+  import {
     attachBackendFromLink,
     awaitAttachedActivation,
     detachAttachedBackend,
@@ -106,6 +111,8 @@
   // conversations would be discarded. The refusal toast says what confirming
   // costs, so the next click carries the abandon the host asked for.
   let armedAbandon: string | null = $state(null);
+  let biometricOffer: { backendId: string; name: string } | null = $state(null);
+  let biometricEnrolling = $state(false);
 
   onMount(() => {
     if (hostList) void loadSystems().catch((err) => addErrorToast(errString(err), err));
@@ -132,7 +139,7 @@
         // to compare is on the row rather than in a toast that scrolls
         // away before they get there.
         void awaitAttachedActivation(attached.id)
-          .then((outcome) => {
+          .then(async (outcome) => {
             // A pairing withdrawn from this page (Cancel below, or a
             // second link for the same computer) ended by a choice, and a
             // choice gets no warning.
@@ -143,6 +150,20 @@
                 ? `${attached.name} is attached.`
                 : `${attached.name} was not confirmed in time. Ask for a new pairing link.`,
             );
+            if (outcome === 'attached') {
+              try {
+                const snap = await syncBiometricStepUpStatus(attached.id);
+                if (
+                  snap.hardwareAvailable &&
+                  snap.canEnroll &&
+                  (!snap.enrolledOnBackend || snap.invalidated)
+                ) {
+                  biometricOffer = { backendId: attached.id, name: attached.name };
+                }
+              } catch {
+                // Optional post-attachment offer; user can still enable in Settings -> Devices.
+              }
+            }
           })
           // Outside the try below, which has already returned: a failure
           // to open the socket after the confirmation still has somebody
@@ -238,6 +259,23 @@
     }
   }
 
+  async function enableOfferedBiometric(): Promise<void> {
+    if (!biometricOffer || biometricEnrolling) return;
+    const offer = biometricOffer;
+    biometricEnrolling = true;
+    try {
+      await enrollBiometricStepUp(offer.backendId);
+      addToast('success', `Enabled biometric confirmation for ${offer.name}.`);
+      if (biometricOffer?.backendId === offer.backendId) biometricOffer = null;
+    } catch (err) {
+      if (!(err instanceof PasskeyAbandonedError)) {
+        addErrorToast(`Failed to enable biometric confirmation: ${errString(err)}`, err);
+      }
+    } finally {
+      biometricEnrolling = false;
+    }
+  }
+
   function statusText(id: string, lastReachedMs = 0): string {
     return backendReachable(id) ? 'Connected' : backendOfflineLabel(id, lastReachedMs);
   }
@@ -254,6 +292,37 @@
 
 <section data-testid={unavailable ? 'systems-section-unavailable' : 'systems-section'}>
   <div class="mb-4"><DeviceNameField /></div>
+  {#if nativeShell && biometricOffer}
+    <div
+      data-testid="systems-biometric-offer"
+      class="mb-4 flex items-center justify-between gap-3 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-2.5"
+    >
+      <div class="min-w-0 flex-1">
+        <p class="text-xs font-medium text-fg">Enable biometric confirmation for {biometricOffer.name}?</p>
+        <p class="mt-0.5 text-[0.6875rem] text-fg-muted">
+          Approve protected changes on {biometricOffer.name} from this device without returning to your computer.
+        </p>
+      </div>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <Button
+          variant="primary"
+          size="xs"
+          disabled={biometricEnrolling}
+          onclick={() => void enableOfferedBiometric()}
+        >
+          {biometricEnrolling ? 'Enabling…' : 'Enable'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={biometricEnrolling}
+          onclick={() => { biometricOffer = null; }}
+        >
+          Not now
+        </Button>
+      </div>
+    </div>
+  {/if}
   {#if nativeShell && ownDeviceConnectionsWaiting().length}
     <p class="mb-4 text-xs text-fg-muted" role="status">Waiting to connect your devices: {ownDeviceConnectionsWaiting().join(', ')}. Retrying automatically.</p>
   {/if}

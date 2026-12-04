@@ -21,6 +21,8 @@ import {
 } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import {
+  biometricStepUpEpoch,
+  biometricStepUpSnapshot,
   clearAllBiometricStepUpStates,
   forgetBiometricStepUpState,
   markBiometricStepUpInvalidated,
@@ -29,7 +31,7 @@ import {
   type BiometricKeyLevel,
   type BiometricStepUpSnapshot,
 } from '../transport/biometricStepUpState';
-import { hasPairedSession } from '../transport/deviceSession';
+import { hasPairedSession, pairedSessionId } from '../transport/deviceSession';
 import { onPairedSessionChanged } from '../transport/pairedSessionEvents';
 import { PasskeyAbandonedError } from '../transport/passkey';
 import { isNativeShell } from './platform';
@@ -78,10 +80,18 @@ async function signChallengeWithPlugin(
 /**
  * Inspect local Keystore availability/presence and fetch backend enrollment
  * status for `backend`, updating the reactive snapshot in `biometricStepUpState`.
+ *
+ * Captures the backend's state epoch and paired session ID before awaiting so
+ * a slow response cannot undo a detach, session replacement, or invalidation.
  */
 export async function syncBiometricStepUpStatus(
   backend: BackendKey = HOME_BACKEND,
 ): Promise<BiometricStepUpSnapshot> {
+  const startEpoch = biometricStepUpEpoch(backend);
+  const startSession = pairedSessionId(backend);
+  const isStale = (): boolean =>
+    biometricStepUpEpoch(backend) !== startEpoch || pairedSessionId(backend) !== startSession;
+
   if (!isNativeShell()) {
     return setBiometricStepUpState(backend, {
       hardwareAvailable: false,
@@ -90,12 +100,14 @@ export async function syncBiometricStepUpStatus(
       localKeyPresent: false,
       keyLevel: '',
       enrolledAtMs: 0,
+      publicKeyThumbprint: '',
       canEnroll: false,
       invalidated: false,
       synced: true,
     });
   }
   const plugin = await biometricKeyPlugin();
+  if (isStale()) return biometricStepUpSnapshot(backend);
   if (plugin === null) {
     return setBiometricStepUpState(backend, {
       hardwareAvailable: false,
@@ -104,6 +116,7 @@ export async function syncBiometricStepUpStatus(
       localKeyPresent: false,
       keyLevel: '',
       enrolledAtMs: 0,
+      publicKeyThumbprint: '',
       canEnroll: false,
       invalidated: false,
       synced: true,
@@ -114,6 +127,7 @@ export async function syncBiometricStepUpStatus(
   try {
     availability = await plugin.isAvailable();
   } catch {
+    if (isStale()) return biometricStepUpSnapshot(backend);
     return setBiometricStepUpState(backend, {
       hardwareAvailable: false,
       strongBoxSupported: false,
@@ -121,39 +135,83 @@ export async function syncBiometricStepUpStatus(
       localKeyPresent: false,
       keyLevel: '',
       enrolledAtMs: 0,
+      publicKeyThumbprint: '',
       canEnroll: false,
       invalidated: false,
       synced: true,
     });
   }
+  if (isStale()) return biometricStepUpSnapshot(backend);
 
-  let localKeyPresent = false;
+  let keyInfo: {
+    exists: boolean;
+    publicKeyThumbprint?: string;
+    pendingCandidateId?: string;
+    pendingPublicKeyThumbprint?: string;
+  } = { exists: false };
   try {
-    const keyInfo = await plugin.hasKey({ alias: backend });
-    localKeyPresent = keyInfo.exists === true;
+    keyInfo = await plugin.hasKey({ alias: backend });
   } catch {
-    localKeyPresent = false;
+    keyInfo = { exists: false };
   }
+  if (isStale()) return biometricStepUpSnapshot(backend);
 
   try {
     const status = await withBackendTarget(backend, () => DeviceStepUpStatus());
+    if (isStale()) return biometricStepUpSnapshot(backend);
+
     const enrolled = status.enrolled === true;
+    const serverThumb = status.publicKeyThumbprint ?? '';
+    let localExists = keyInfo.exists === true;
+    let localThumb = keyInfo.publicKeyThumbprint ?? '';
+
+    // Reconcile any staged candidate left behind by an interrupted enrollment finish.
+    if (keyInfo.pendingCandidateId) {
+      if (enrolled && serverThumb !== '' && keyInfo.pendingPublicKeyThumbprint === serverThumb) {
+        try {
+          await plugin.commitEnrollment({
+            alias: backend,
+            candidateId: keyInfo.pendingCandidateId,
+          });
+          localExists = true;
+          localThumb = serverThumb;
+        } catch (err) {
+          console.warn('biometricStepUp: could not commit reconciled pending key', err);
+        }
+      } else {
+        await plugin
+          .discardEnrollment({
+            alias: backend,
+            candidateId: keyInfo.pendingCandidateId,
+          })
+          .catch(() => {});
+      }
+      if (isStale()) return biometricStepUpSnapshot(backend);
+    }
+
+    const localKeyMatches =
+      localExists && (serverThumb === '' || localThumb === '' || localThumb === serverThumb);
     return setBiometricStepUpState(backend, {
       hardwareAvailable: availability.available === true,
       strongBoxSupported: availability.strongBoxSupported === true,
       enrolledOnBackend: enrolled,
-      localKeyPresent,
+      localKeyPresent: localKeyMatches,
       keyLevel: normalizeKeyLevel(status.keyLevel),
       enrolledAtMs: status.enrolledAtMs ?? 0,
+      publicKeyThumbprint: serverThumb,
       canEnroll: status.canEnroll === true,
-      invalidated: enrolled && !localKeyPresent,
+      invalidated: enrolled && !localKeyMatches,
       synced: true,
     });
   } catch {
+    if (isStale()) return biometricStepUpSnapshot(backend);
+    // Never advertise a stale enrollment permit across a failed status read.
     return setBiometricStepUpState(backend, {
       hardwareAvailable: availability.available === true,
       strongBoxSupported: availability.strongBoxSupported === true,
-      localKeyPresent,
+      localKeyPresent: keyInfo.exists === true,
+      canEnroll: false,
+      synced: false,
     });
   }
 }
@@ -161,8 +219,11 @@ export async function syncBiometricStepUpStatus(
 /**
  * Enroll a new hardware-backed biometric step-up EC P-256 key on `backend`.
  *
- * Cleans up the freshly generated Android Keystore alias if the backend
- * refuses `FinishDeviceStepUpEnrollment` so local and server state stay aligned.
+ * Stages the candidate key in Android Keystore without touching any active key.
+ * Promotes the candidate only after the backend confirms persistence, and
+ * reconciles ambiguous finish failures against `DeviceStepUpStatus()` before
+ * discarding the candidate so a lost reply after commit never destroys the
+ * only matching private key.
  */
 export async function enrollBiometricStepUp(
   backend: BackendKey = HOME_BACKEND,
@@ -181,15 +242,22 @@ export async function enrollBiometricStepUp(
   }
 
   const challenge = await withBackendTarget(backend, () => BeginDeviceStepUpEnrollment());
-  let enrolledLocally = false;
+  let signed: Awaited<ReturnType<BiometricKeyPlugin['enrollKey']>>;
   try {
-    const signed = await plugin.enrollKey({
+    signed = await plugin.enrollKey({
       alias: backend,
       challenge: challenge.challenge,
       title: 'Enable biometric confirmation',
       subtitle: 'Verify to bind a hardware step-up key for this computer',
     });
-    enrolledLocally = true;
+  } catch (err) {
+    if (pluginErrorCode(err) === 'cancelled') {
+      throw new PasskeyAbandonedError();
+    }
+    throw err;
+  }
+
+  try {
     const status = await withBackendTarget(backend, () =>
       FinishDeviceStepUpEnrollment(
         challenge.ceremonyId,
@@ -198,6 +266,7 @@ export async function enrollBiometricStepUp(
         signed.keyLevel,
       ),
     );
+    await plugin.commitEnrollment({ alias: backend, candidateId: signed.candidateId });
     return setBiometricStepUpState(backend, {
       hardwareAvailable: true,
       strongBoxSupported: availability.strongBoxSupported === true,
@@ -205,16 +274,41 @@ export async function enrollBiometricStepUp(
       localKeyPresent: true,
       keyLevel: normalizeKeyLevel(status.keyLevel ?? signed.keyLevel),
       enrolledAtMs: status.enrolledAtMs ?? Date.now(),
+      publicKeyThumbprint: status.publicKeyThumbprint ?? signed.publicKeyThumbprint,
       canEnroll: status.canEnroll === true,
       invalidated: false,
       synced: true,
     });
   } catch (err) {
-    if (enrolledLocally) {
-      await plugin.deleteKey({ alias: backend }).catch(() => {});
-    }
-    if (pluginErrorCode(err) === 'cancelled') {
-      throw new PasskeyAbandonedError();
+    // Reconcile before discarding: if SQLite committed before a transport drop,
+    // the server already holds signed.publicKeyThumbprint and we must commit
+    // rather than destroy the private key.
+    try {
+      const reconciled = await withBackendTarget(backend, () => DeviceStepUpStatus());
+      if (
+        reconciled.enrolled === true &&
+        reconciled.publicKeyThumbprint &&
+        reconciled.publicKeyThumbprint === signed.publicKeyThumbprint
+      ) {
+        await plugin.commitEnrollment({ alias: backend, candidateId: signed.candidateId });
+        return setBiometricStepUpState(backend, {
+          hardwareAvailable: true,
+          strongBoxSupported: availability.strongBoxSupported === true,
+          enrolledOnBackend: true,
+          localKeyPresent: true,
+          keyLevel: normalizeKeyLevel(reconciled.keyLevel ?? signed.keyLevel),
+          enrolledAtMs: reconciled.enrolledAtMs ?? Date.now(),
+          publicKeyThumbprint: reconciled.publicKeyThumbprint,
+          canEnroll: reconciled.canEnroll === true,
+          invalidated: false,
+          synced: true,
+        });
+      }
+      // Server definitively does not hold the candidate key; safe to discard.
+      await plugin.discardEnrollment({ alias: backend, candidateId: signed.candidateId }).catch(() => {});
+    } catch {
+      // Status reconciliation itself failed (offline/ambiguous): keep candidate
+      // staged and active key untouched; syncBiometricStepUpStatus reconciles later.
     }
     throw err;
   }
@@ -222,21 +316,25 @@ export async function enrollBiometricStepUp(
 
 /**
  * Remove the hardware biometric step-up key from `backend` and Android Keystore.
- * Removing is subtractive and requires no step-up proof.
+ * Removing is subtractive and requires no step-up proof. Native deletion errors
+ * are surfaced so cleanup failures remain observable.
  */
 export async function removeBiometricStepUp(backend: BackendKey = HOME_BACKEND): Promise<void> {
   await withBackendTarget(backend, () => RemoveDeviceStepUpKey());
-  const plugin = await biometricKeyPlugin();
-  if (plugin !== null) {
-    await plugin.deleteKey({ alias: backend }).catch(() => {});
-  }
   setBiometricStepUpState(backend, {
     enrolledOnBackend: false,
-    localKeyPresent: false,
     keyLevel: '',
     enrolledAtMs: 0,
+    publicKeyThumbprint: '',
     invalidated: false,
     synced: true,
+  });
+  const plugin = await biometricKeyPlugin();
+  if (plugin !== null) {
+    await plugin.deleteKey({ alias: backend });
+  }
+  setBiometricStepUpState(backend, {
+    localKeyPresent: false,
   });
 }
 
@@ -321,6 +419,7 @@ export async function startBiometricStepUpSync(): Promise<() => void> {
       forgetBiometricStepUpState(backend);
       return;
     }
+    forgetBiometricStepUpState(backend);
     void syncBiometricStepUpStatus(backend);
   });
 

@@ -18,6 +18,7 @@ export interface BiometricStepUpSnapshot {
   readonly localKeyPresent: boolean;
   readonly keyLevel: BiometricKeyLevel;
   readonly enrolledAtMs: number;
+  readonly publicKeyThumbprint: string;
   readonly canEnroll: boolean;
   readonly invalidated: boolean;
   readonly synced: boolean;
@@ -35,12 +36,15 @@ const EMPTY_SNAPSHOT: BiometricStepUpSnapshot = Object.freeze({
   localKeyPresent: false,
   keyLevel: '',
   enrolledAtMs: 0,
+  publicKeyThumbprint: '',
   canEnroll: false,
   invalidated: false,
   synced: false,
 });
 
 const states = new Map<BackendKey, BiometricStepUpSnapshot>();
+const epochs = new Map<BackendKey, number>();
+let globalEpoch = 0;
 let signer: BiometricStepUpSigner | null = null;
 let notifyChanged: (() => void) | null = null;
 const subscribeState = createSubscriber((update) => {
@@ -50,6 +54,18 @@ const subscribeState = createSubscriber((update) => {
   };
 });
 
+function bumpEpoch(backend: BackendKey): void {
+  epochs.set(backend, (epochs.get(backend) ?? 0) + 1);
+}
+
+/**
+ * Monotonic generation token for `backend` (including global clears). Async
+ * sync reads capture this before awaiting and drop stale results if it moves.
+ */
+export function biometricStepUpEpoch(backend: BackendKey = HOME_BACKEND): string {
+  return `${globalEpoch}:${epochs.get(backend) ?? 0}`;
+}
+
 function sameSnapshot(a: BiometricStepUpSnapshot, b: BiometricStepUpSnapshot): boolean {
   return (
     a.hardwareAvailable === b.hardwareAvailable &&
@@ -58,6 +74,7 @@ function sameSnapshot(a: BiometricStepUpSnapshot, b: BiometricStepUpSnapshot): b
     a.localKeyPresent === b.localKeyPresent &&
     a.keyLevel === b.keyLevel &&
     a.enrolledAtMs === b.enrolledAtMs &&
+    a.publicKeyThumbprint === b.publicKeyThumbprint &&
     a.canEnroll === b.canEnroll &&
     a.invalidated === b.invalidated &&
     a.synced === b.synced
@@ -86,6 +103,7 @@ export function setBiometricStepUpState(
   backend: BackendKey,
   patch: Partial<BiometricStepUpSnapshot>,
 ): BiometricStepUpSnapshot {
+  bumpEpoch(backend);
   const prev = states.get(backend) ?? EMPTY_SNAPSHOT;
   const next: BiometricStepUpSnapshot = {
     hardwareAvailable: patch.hardwareAvailable ?? prev.hardwareAvailable,
@@ -94,6 +112,7 @@ export function setBiometricStepUpState(
     localKeyPresent: patch.localKeyPresent ?? prev.localKeyPresent,
     keyLevel: patch.keyLevel ?? prev.keyLevel,
     enrolledAtMs: patch.enrolledAtMs ?? prev.enrolledAtMs,
+    publicKeyThumbprint: patch.publicKeyThumbprint ?? prev.publicKeyThumbprint,
     canEnroll: patch.canEnroll ?? prev.canEnroll,
     invalidated: patch.invalidated ?? prev.invalidated,
     synced: patch.synced ?? prev.synced,
@@ -109,6 +128,7 @@ export function setBiometricStepUpState(
  * reports `key_invalidated` or `key_missing`.
  */
 export function markBiometricStepUpInvalidated(backend: BackendKey): void {
+  bumpEpoch(backend);
   const prev = states.get(backend);
   if (!prev) return;
   setBiometricStepUpState(backend, {
@@ -119,12 +139,15 @@ export function markBiometricStepUpInvalidated(backend: BackendKey): void {
 
 /** Drop cached state for a detached or cleared backend. */
 export function forgetBiometricStepUpState(backend: BackendKey): void {
+  bumpEpoch(backend);
   if (!states.delete(backend)) return;
   notifyChanged?.();
 }
 
 /** Drop cached state for all backends (e.g. global session storage clear). */
 export function clearAllBiometricStepUpStates(): void {
+  globalEpoch += 1;
+  epochs.clear();
   if (states.size === 0) return;
   states.clear();
   notifyChanged?.();
@@ -147,6 +170,8 @@ export function getBiometricStepUpSigner(): BiometricStepUpSigner | null {
 export function __resetBiometricStepUpStateForTest(): void {
   const had = states.size > 0 || signer !== null;
   states.clear();
+  epochs.clear();
+  globalEpoch += 1;
   signer = null;
   if (had) notifyChanged?.();
 }

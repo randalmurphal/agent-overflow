@@ -320,11 +320,16 @@ export interface BiometricKeyAvailability {
 export interface BiometricKeyHasKeyResult {
   exists: boolean;
   publicKeyJwk?: string;
+  publicKeyThumbprint?: string;
+  pendingCandidateId?: string;
+  pendingPublicKeyThumbprint?: string;
 }
 
 /** Result from `BiometricKeyPlugin.enrollKey()`. */
 export interface BiometricKeyEnrollResult {
+  candidateId: string;
   publicKeyJwk: string;
+  publicKeyThumbprint: string;
   signature: string;
   keyLevel: 'strongbox' | 'tee';
 }
@@ -348,6 +353,8 @@ export interface BiometricKeyPlugin {
     title?: string;
     subtitle?: string;
   }): Promise<BiometricKeyEnrollResult>;
+  commitEnrollment(options: { alias: string; candidateId: string }): Promise<{ committed: boolean }>;
+  discardEnrollment(options: { alias: string; candidateId: string }): Promise<{ discarded: boolean }>;
   signChallenge(options: {
     alias: string;
     challenge: string;

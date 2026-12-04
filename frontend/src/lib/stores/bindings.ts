@@ -289,8 +289,6 @@ export {
   DeviceStepUpStatus,
   BeginDeviceStepUpEnrollment,
   FinishDeviceStepUpEnrollment,
-  BeginDeviceStepUp,
-  FinishDeviceStepUp,
   RemoveDeviceStepUpKey,
 
   // WSL distro switcher — exposed only when the backend is running
@@ -969,8 +967,6 @@ export type {
   DeviceRevocationResult,
   PasskeyHost,
   PasskeySummary,
-  DeviceStepUpChallengeResult,
-  DeviceStepUpStatusResult,
   PushSenderStatus,
   ServiceUpdateStatus,
 } from '../../../bindings/agent-overflow/internal/app/models.js';

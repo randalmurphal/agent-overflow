@@ -544,10 +544,13 @@ describe('PairingScreen', () => {
       value: { isNativePlatform: () => true, getPlatform: () => 'android' },
     });
     const enrollKey = vi.fn(async () => ({
+      candidateId: '0123456789abcdef0123456789abcdef',
       publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+      publicKeyThumbprint: 'thumb-bio-1',
       signature: 'sig-enroll',
       keyLevel: 'strongbox' as const,
     }));
+    const commitEnrollment = vi.fn(async () => ({ committed: true }));
     biometricBridge.current = {
       isAvailable: vi.fn(async () => ({
         available: true,
@@ -556,6 +559,8 @@ describe('PairingScreen', () => {
       })),
       hasKey: vi.fn(async () => ({ exists: false })),
       enrollKey,
+      commitEnrollment,
+      discardEnrollment: vi.fn(async () => ({ discarded: true })),
       signChallenge: vi.fn(async () => ({ signature: 'sig-proof' })),
       deleteKey: vi.fn(async () => ({ deleted: true })),
     };

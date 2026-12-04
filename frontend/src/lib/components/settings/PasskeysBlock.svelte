@@ -91,6 +91,11 @@
   const hasUsableHere = $derived(passkeys.some((p) => p.usableHere));
   const webAuthnAvailable = $derived(passkeysSupported());
   const legacyUsable = $derived(passkeysUsable(backend));
+  const canEnableBiometric = $derived(
+    biometricSnap.hardwareAvailable &&
+      (!biometricSnap.enrolledOnBackend || biometricStale) &&
+      (biometricSnap.canEnroll || legacyUsable),
+  );
 
   type AddMode = 'direct' | 'setup-modal' | 'need-host' | 'wrong-origin' | 'unsupported' | 'none';
   const addMode = $derived.by((): AddMode => {
@@ -206,7 +211,7 @@
   }
 
   async function enableBiometric(): Promise<void> {
-    if (acting || !biometricSnap.hardwareAvailable || !biometricSnap.canEnroll) return;
+    if (acting || !canEnableBiometric) return;
     acting = true;
     try {
       await enrollBiometricStepUp(backend);
@@ -308,33 +313,38 @@
             {#if biometricActive}
               Active on this device{biometricMeta() ? ` · ${biometricMeta()}` : ''}.
             {:else if biometricStale}
-              Hardware key unavailable on this device. Remove it before enrolling a new one.
-            {:else if biometricSnap.canEnroll}
+              Hardware key unavailable on this device. {canEnableBiometric
+                ? 'Re-enable or remove it.'
+                : 'Remove it or pair this device again to enroll a new one.'}
+            {:else if canEnableBiometric}
               Confirm protected changes on this device with a hardware-backed biometric key.
             {:else}
               Pair this device again to enable hardware biometric confirmation.
             {/if}
           </p>
         </div>
-        {#if biometricSnap.enrolledOnBackend}
-          <Button
-            variant={armed === BIOMETRIC_ARM_ID ? 'danger' : 'danger-ghost'}
-            size="xs"
-            disabled={acting}
-            onclick={removeBiometric}
-          >
-            {armed === BIOMETRIC_ARM_ID ? 'Confirm remove' : 'Remove'}
-          </Button>
-        {:else if biometricSnap.hardwareAvailable && biometricSnap.canEnroll}
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={acting}
-            onclick={() => void enableBiometric()}
-          >
-            Enable
-          </Button>
-        {/if}
+        <div class="flex shrink-0 items-center gap-1.5">
+          {#if canEnableBiometric}
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={acting}
+              onclick={() => void enableBiometric()}
+            >
+              {biometricStale ? 'Re-enable' : 'Enable'}
+            </Button>
+          {/if}
+          {#if biometricSnap.enrolledOnBackend}
+            <Button
+              variant={armed === BIOMETRIC_ARM_ID ? 'danger' : 'danger-ghost'}
+              size="xs"
+              disabled={acting}
+              onclick={removeBiometric}
+            >
+              {armed === BIOMETRIC_ARM_ID ? 'Confirm remove' : 'Remove'}
+            </Button>
+          {/if}
+        </div>
       </div>
     </div>
   {/if}

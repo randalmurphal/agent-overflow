@@ -61,6 +61,8 @@ var notPerConnectionMethods = map[string]string{
 	"BeginPasskeyRegistration":       "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
 	"BeginPairedPasskeyRegistration": "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
 	"BeginPasskeyStepUp":             "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
+	"BeginDeviceStepUpEnrollment":    "starts a bounded, single-use, expiring device step-up enrollment ceremony held by identity.Sessions",
+	"BeginDeviceStepUp":              "starts a bounded, single-use, expiring device step-up proof ceremony held by identity.Sessions",
 	"OpenAIKeyFile":                  "\"OpenAI\" is the vendor; it reads the key file's state",
 	"EditOpenAIKeyFile":              "creates the key file and opens it in the user's editor, a process of its own",
 	"OpenExternalURL":                "hands an address to the system browser",

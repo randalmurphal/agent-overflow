@@ -12,10 +12,11 @@ import (
 // an enrolled hardware-backed biometric step-up key and whether this session is
 // currently authorized to enroll one.
 type DeviceStepUpStatusResult struct {
-	Enrolled     bool   `json:"enrolled"`
-	KeyLevel     string `json:"keyLevel,omitempty"`
-	EnrolledAtMs int64  `json:"enrolledAtMs,omitempty"`
-	CanEnroll    bool   `json:"canEnroll"`
+	Enrolled            bool   `json:"enrolled"`
+	KeyLevel            string `json:"keyLevel,omitempty"`
+	EnrolledAtMs        int64  `json:"enrolledAtMs,omitempty"`
+	PublicKeyThumbprint string `json:"publicKeyThumbprint,omitempty"`
+	CanEnroll           bool   `json:"canEnroll"`
 }
 
 // DeviceStepUpChallengeResult is the wire payload returned by
@@ -28,10 +29,11 @@ type DeviceStepUpChallengeResult struct {
 
 func deviceStepUpStatusResult(st identity.DeviceStepUpStatus) DeviceStepUpStatusResult {
 	return DeviceStepUpStatusResult{
-		Enrolled:     st.Enrolled,
-		KeyLevel:     st.KeyLevel,
-		EnrolledAtMs: st.EnrolledAtMillis,
-		CanEnroll:    st.CanEnroll,
+		Enrolled:            st.Enrolled,
+		KeyLevel:            st.KeyLevel,
+		EnrolledAtMs:        st.EnrolledAtMillis,
+		PublicKeyThumbprint: st.PublicKeyThumbprint,
+		CanEnroll:           st.CanEnroll,
 	}
 }
 
