@@ -93,7 +93,7 @@ func (a *App) OpenComputerPairing(ctx context.Context, networkChoice, access str
 	if err != nil {
 		return ComputerPairingWindow{}, err
 	}
-	return a.openComputerPairing(conn, networkChoice, access, "", nil)
+	return a.openComputerPairing(conn, networkChoice, access, identity.PairingPurposeStandard, nil)
 }
 
 const computerPairingCleanupKey = "computer-pairing"
@@ -109,7 +109,7 @@ const computerPairingCleanupKey = "computer-pairing"
 // The window is admitted under the current publication, from which its
 // address comes: a publication between the eligibility check and the
 // admission changes which address the window shows, not whether it opens.
-func (a *App) openComputerPairing(conn *transport.ConnState, networkChoice, access, purpose string, prepare func() error) (ComputerPairingWindow, error) {
+func (a *App) openComputerPairing(conn *transport.ConnState, networkChoice, access string, purpose identity.PairingPurpose, prepare func() error) (ComputerPairingWindow, error) {
 	if err := checkPairingNetwork(networkChoice); err != nil {
 		return ComputerPairingWindow{}, err
 	}

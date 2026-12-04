@@ -1499,10 +1499,10 @@ export function FinishPasskeyRegistration(ceremonyID: string, response: json$0.R
  * FinishPasskeyStepUp verifies the assertion and answers the single-use
  * token the caller attaches to its next call.
  * 
- * The session the token binds to is the one the CEREMONY recorded, not
- * one this call names, so a caller cannot obtain a proof for somebody
- * else's session — and the token is judged against the presenting
- * connection's session when it is spent (transport.Config.StepUpProof).
+ * The caller's connection session MUST match the session that began the
+ * ceremony (checked before consuming the ceremony so another session cannot
+ * burn or hijack an in-flight step-up), and the resulting token is bound to
+ * that same session when spent (transport.Config.StepUpProof).
  */
 export function FinishPasskeyStepUp(ceremonyID: string, response: json$0.RawMessage): $CancellablePromise<app$0.PasskeyStepUpGrant> {
     return $Call.ByID(1569276637, ceremonyID, response).then(($result: any) => {
@@ -4511,7 +4511,7 @@ export function ParseCommentSuggestions(body: string): $CancellablePromise<mdsug
 /**
  * PasskeyEnrollmentOffered reports whether this caller's session holds an
  * unspent, unexpired post-pairing passkey enrollment permit AND this caller's
- * connection host supports passkey ceremonies right now. Non-spending read.
+ * connection origin supports passkey ceremonies right now. Non-spending read.
  */
 export function PasskeyEnrollmentOffered(): $CancellablePromise<boolean> {
     return $Call.ByID(3202244122);

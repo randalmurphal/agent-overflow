@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -511,4 +512,298 @@ func (s *Sessions) cachedCount() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.live)
+}
+
+func TestStoreErrorsReturnTemporarilyUnavailableNotKeyMismatch(t *testing.T) {
+	sessions, st, _, owner, device := newFixture(t)
+	session, credential := mustMint(t, sessions, owner, device, time.Hour)
+
+	// Force signing-key cache miss so Verify must read from SQLite.
+	sessions.mu.Lock()
+	clear(sessions.keys)
+	sessions.mu.Unlock()
+
+	if err := st.Close(); err != nil {
+		t.Fatalf("st.Close: %v", err)
+	}
+
+	if _, reason := sessions.Verify(credential); reason != ReasonTemporarilyUnavailable {
+		t.Fatalf("Verify on closed store = %s, want %s", reason, ReasonTemporarilyUnavailable)
+	}
+	if reason := sessions.CheckDeviceProof(session, DeviceProof{Value: "thumb-any"}); reason != ReasonTemporarilyUnavailable {
+		t.Fatalf("CheckDeviceProof on closed store = %s, want %s", reason, ReasonTemporarilyUnavailable)
+	}
+}
+
+func TestRevokeDeviceAndRetireOwnIsAtomic(t *testing.T) {
+	sessions, st, raw, owner, _ := stragglerFixture(t)
+	conns := &recordingConns{}
+	sessions.AttachConns(conns)
+
+	// Pair an own-device member and confirm as local host so it also receives
+	// a passkey enrollment permit.
+	dev := newSigningDevice(t)
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DevicePhone,
+		BindingClass: BindingDeviceBound,
+		Scopes:       Scopes,
+		Purpose:      PairingPurposeOwnDevice,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	redemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: link.Token,
+		Proof: dev.proof(t, "POST", "/auth/pair", link.Token, sessions.now()),
+		Label: "Phone",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing: %s", reason)
+	}
+	confirmed, err := sessions.ConfirmPairingAsOwner(redemption.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner: %v", err)
+	}
+	sessRow, err := st.GetSession(confirmed.SessionID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	// Prime the in-memory live cache before testing rollback and commit.
+	if _, reason := sessions.Live(sessRow.ID); reason.Refused() {
+		t.Fatalf("Live before revoke: %s", reason)
+	}
+	if !sessions.HasPasskeyEnrollmentPermit(sessRow.ID) {
+		t.Fatal("expected enrollment permit before revocation")
+	}
+
+	// 1. Inject a deterministic SQLite error AFTER mergeOwnDevicesTx retires
+	//    own_devices (when revokeDeviceTx updates devices). The whole SQLite TX
+	//    must roll back and no runtime teardown (cache, permit, sockets) may run.
+	if _, err := raw.Exec(`CREATE TRIGGER fail_device_revoke BEFORE UPDATE ON devices BEGIN SELECT RAISE(ABORT, 'injected device revoke failure'); END;`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if _, err := sessions.RevokeDeviceAndRetireOwn(sessRow.DeviceID); err == nil {
+		t.Fatal("RevokeDeviceAndRetireOwn succeeded despite injected device-update abort")
+	}
+	if _, err := raw.Exec(`DROP TRIGGER fail_device_revoke;`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	memberAfterAbort, err := st.OwnDevice(dev.thumbprint())
+	if err != nil {
+		t.Fatalf("OwnDevice after rollback: %v", err)
+	}
+	if memberAfterAbort.Removed {
+		t.Fatal("own-device retirement persisted despite device-revocation rollback")
+	}
+	if _, reason := sessions.Live(sessRow.ID); reason.Refused() {
+		t.Fatalf("session cache invalidated despite rollback: %s", reason)
+	}
+	if !sessions.HasPasskeyEnrollmentPermit(sessRow.ID) {
+		t.Fatal("enrollment permit dropped despite rollback")
+	}
+	if conns.closed(sessRow.ID) {
+		t.Fatal("connection closed despite rollback")
+	}
+
+	// 2. Corrupt the own_devices row JSON so own-device lookup/decode fails:
+	//    RevokeDeviceAndRetireOwn must fail loudly instead of swallowing it.
+	var savedMember string
+	if err := raw.QueryRow(`SELECT member FROM own_devices WHERE key_thumbprint = ?`, dev.thumbprint()).Scan(&savedMember); err != nil {
+		t.Fatalf("read raw member: %v", err)
+	}
+	if _, err := raw.Exec(`UPDATE own_devices SET member = '[]' WHERE key_thumbprint = ?`, dev.thumbprint()); err != nil {
+		t.Fatalf("corrupt own_devices: %v", err)
+	}
+	if _, err := sessions.RevokeDeviceAndRetireOwn(sessRow.DeviceID); err == nil {
+		t.Fatal("RevokeDeviceAndRetireOwn swallowed own-device decode failure")
+	}
+	if _, err := raw.Exec(`UPDATE own_devices SET member = ? WHERE key_thumbprint = ?`, savedMember, dev.thumbprint()); err != nil {
+		t.Fatalf("restore own_devices: %v", err)
+	}
+
+	// 3. Clean atomic revocation retires own-device membership, revokes device
+	//    and session, invalidates cache, drops permit, and closes connections.
+	revoked, err := sessions.RevokeDeviceAndRetireOwn(sessRow.DeviceID)
+	if err != nil {
+		t.Fatalf("RevokeDeviceAndRetireOwn: %v", err)
+	}
+	if !revoked.DeviceMoved || !revoked.OwnRetired || revoked.SessionsEnded != 1 || revoked.ConnectionsClosed != 1 {
+		t.Fatalf("RevokeDeviceAndRetireOwn = %+v, want DeviceMoved=true OwnRetired=true SessionsEnded=1 ConnectionsClosed=1", revoked)
+	}
+	conns.mustHaveClosed(t, sessRow.ID)
+	if sessions.HasPasskeyEnrollmentPermit(sessRow.ID) {
+		t.Fatal("RevokeDeviceAndRetireOwn left enrollment permit in memory")
+	}
+	if _, reason := sessions.Live(sessRow.ID); reason != ReasonRevokedSession {
+		t.Fatalf("Live after RevokeDeviceAndRetireOwn = %s, want %s", reason, ReasonRevokedSession)
+	}
+	member, err := st.OwnDevice(dev.thumbprint())
+	if err != nil {
+		t.Fatalf("OwnDevice: %v", err)
+	}
+	if !member.Removed {
+		t.Fatalf("own-device member was not retired: %+v", member)
+	}
+}
+
+func TestRecordRefusalSuppressesPendingAndBoundsFloods(t *testing.T) {
+	sessions, st, c, _, _ := newFixture(t)
+	countRefusals := func() int {
+		t.Helper()
+		rows, err := st.ListRecentAuthAudit(200)
+		if err != nil {
+			t.Fatalf("ListRecentAuthAudit: %v", err)
+		}
+		n := 0
+		for _, r := range rows {
+			if r.Event == string(AuditVerificationRefused) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Expected confirmation polling and transient unavailability are never audited.
+	sessions.RecordRefusal(ReasonPendingConfirmation, "192.0.2.1:1000", "sess-pending")
+	sessions.RecordRefusal(ReasonTemporarilyUnavailable, "192.0.2.1:1001", "sess-unavail")
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("audit count after suppressed reasons = %d, want 0", got)
+	}
+
+	// Single-peer flood is capped at refusalAuditPerPeerBurst.
+	for i := range 25 {
+		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("192.0.2.2:%d", 2000+i), "")
+	}
+	if got := countRefusals(); got != refusalAuditPerPeerBurst {
+		t.Fatalf("audit count after single-peer flood = %d, want %d", got, refusalAuditPerPeerBurst)
+	}
+
+	// Distributed unauthenticated flood across distinct peers is capped at
+	// refusalAuditGlobalBurst. Assert BOTH retained row count AND that the
+	// audit autoincrement ID stops advancing once the window is full (proving
+	// RecordRefusal itself suppressed SQLite writes rather than relying on the
+	// store's ring cap).
+	for i := range refusalAuditGlobalBurst - refusalAuditPerPeerBurst {
+		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("198.51.100.%d:3000", i+1), "")
+	}
+	if got := countRefusals(); got != refusalAuditGlobalBurst {
+		t.Fatalf("audit count at global burst = %d, want %d", got, refusalAuditGlobalBurst)
+	}
+	beforeExcess, err := st.ListRecentAuthAudit(1)
+	if err != nil || len(beforeExcess) != 1 {
+		t.Fatalf("ListRecentAuthAudit(1) at global burst: %+v, %v", beforeExcess, err)
+	}
+	for i := range 35 {
+		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("198.51.100.%d:3000", 100+i), "")
+	}
+	afterExcess, err := st.ListRecentAuthAudit(1)
+	if err != nil || len(afterExcess) != 1 {
+		t.Fatalf("ListRecentAuthAudit(1) after excess flood: %+v, %v", afterExcess, err)
+	}
+	if afterExcess[0].ID != beforeExcess[0].ID {
+		t.Fatalf("global refusal rate limiter failed to stop SQLite writes: max audit id advanced %d -> %d", beforeExcess[0].ID, afterExcess[0].ID)
+	}
+
+	// Even during a saturated unauthenticated window, a session-attributed
+	// refusal (such as a wrong device proof on a real session) uses its own
+	// budget and is still recorded.
+	sessions.RecordRefusal(ReasonKeyMismatch, "192.0.2.2:9000", "sess-real")
+	if got := countRefusals(); got != refusalAuditGlobalBurst+1 {
+		t.Fatalf("session-attributed refusal starved by unauth flood: count = %d, want %d", got, refusalAuditGlobalBurst+1)
+	}
+
+	// Advancing past the window allows new unauthenticated refusals again
+	// (the store's independent unauth ring cap keeps at most 20 unauth rows
+	// while preserving the attributed refusal).
+	c.advance(refusalAuditWindow + time.Second)
+	sessions.RecordRefusal(ReasonInvalidSignature, "203.0.113.5:4000", "")
+	rows, err := st.ListRecentAuthAudit(50)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	foundAfterReset := false
+	foundAttributed := false
+	for _, r := range rows {
+		if r.Peer == "203.0.113.5:4000" && r.Reason == ReasonInvalidSignature.Code() {
+			foundAfterReset = true
+		}
+		if r.SessionID == "sess-real" && r.Reason == ReasonKeyMismatch.Code() {
+			foundAttributed = true
+		}
+	}
+	if !foundAfterReset {
+		t.Fatal("refusal after window reset was not recorded")
+	}
+	if !foundAttributed {
+		t.Fatal("attributed refusal was displaced by unauthenticated refusal")
+	}
+}
+
+func TestPairingPayloadValidatesPurpose(t *testing.T) {
+	bad := PairingPayload{
+		Version: PairingPayloadVersion,
+		Purpose: PairingPurpose("bogus"),
+		Token:   "tok-1",
+	}
+	if _, err := bad.Encode(); err == nil {
+		t.Fatal("Encode accepted unknown pairing purpose")
+	}
+	// Hand-encoded JSON carrying an unknown purpose must be rejected by DecodePairingPayload.
+	raw := `{"v":1,"purpose":"bogus","token":"tok-1"}`
+	encoded := "eyJ2IjoxLCJwdXJwb3NlIjoiYm9ndXMiLCJ0b2tlbiI6InRvay0xIn0"
+	_ = raw
+	if _, err := DecodePairingPayload(encoded); err == nil {
+		t.Fatal("DecodePairingPayload accepted unknown pairing purpose")
+	}
+	for _, purpose := range []PairingPurpose{PairingPurposeStandard, PairingPurposeOwnDevice, PairingPurposeOwnIntroduction} {
+		good := PairingPayload{Version: PairingPayloadVersion, Purpose: purpose, Token: "tok-ok"}
+		enc, err := good.Encode()
+		if err != nil {
+			t.Fatalf("Encode(%q): %v", purpose, err)
+		}
+		dec, err := DecodePairingPayload(enc)
+		if err != nil || dec.Purpose != purpose {
+			t.Fatalf("DecodePairingPayload(%q) = %+v, %v", purpose, dec, err)
+		}
+	}
+}
+
+func TestRedeemPairingPostSpendDeviceLookupFailureNeverSaysRetrySameLink(t *testing.T) {
+	sessions, _, raw, owner, _ := stragglerFixture(t)
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DevicePhone,
+		BindingClass: BindingDeviceBound,
+		Scopes:       []Scope{ScopeThreadsRead},
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	// Corrupt the devices table schema's read by dropping devices? No — create
+	// a view/rename isn't safe with FKs; instead drop an index? Simplest:
+	// insert a device row with NULL created_at isn't possible (NOT NULL), so
+	// test via a trigger on pairing_links UPDATE? Wait: a trigger on
+	// pairing_links AFTER UPDATE that drops nothing won't fail SELECT. Instead
+	// we can insert a device with wrong type in an integer column (SQLite
+	// dynamic typing lets created_at hold text, causing Scan into int64 to fail
+	// cleanly on DeviceByKeyThumbprint!).
+	if _, err := raw.Exec(
+		`INSERT INTO devices (id, user_id, label, class, platform, key_thumbprint, proof_kind, created_at) VALUES ('bad-dev', ?, 'Broken', 'phone', 'ios', 'thumb-corrupt-scan', 'bearer', 'not-an-int')`,
+		owner.ID,
+	); err != nil {
+		t.Fatalf("insert corrupt device row: %v", err)
+	}
+
+	_, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: link.Token,
+		Proof: bearerProof("thumb-corrupt-scan"),
+		Label: "Phone",
+	})
+	if reason == ReasonTemporarilyUnavailable {
+		t.Fatalf("post-spend resolveDevice error returned %s (which tells the user to retry the spent link), want %s", reason, ReasonUnknownCredential)
+	}
+	if reason != ReasonUnknownCredential {
+		t.Fatalf("post-spend resolveDevice error returned %s, want %s", reason, ReasonUnknownCredential)
+	}
 }

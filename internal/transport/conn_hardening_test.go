@@ -100,7 +100,6 @@ func TestHandleReplayPreFiltersUnsubscribedAndUnscopedChannels(t *testing.T) {
 				}
 				return SessionStatus{Refusal: "unknown_session"}
 			},
-			admits: func(string, string) bool { return true },
 		}
 	})
 

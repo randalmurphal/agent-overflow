@@ -111,7 +111,7 @@ func (s *Sessions) ownIntroductionLive(link store.PairingLink) (bool, error) {
 }
 func (s *Sessions) MintOwnIntroduction(req PairingRequest) (PairingLink, error) {
 	s.ownMu.Lock()
-	if req.Purpose != "own-introduction" || !owndevices.ValidKey(req.ExpectedKey) {
+	if req.Purpose != PairingPurposeOwnIntroduction || !owndevices.ValidKey(req.ExpectedKey) {
 		s.ownMu.Unlock()
 		return PairingLink{}, errOwnIntroductionRefused
 	}

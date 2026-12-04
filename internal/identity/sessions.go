@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,18 +78,18 @@ type Sessions struct {
 	// publication against permit reads and revocation drops so a newly
 	// activated session cannot observe a false negative before publication
 	// and a concurrent revocation cannot be overwritten by a late grant.
-	// Lock order: confirmPermitMu -> pairingGate -> passkeyMu.
+	// Lock order: confirmPermitMu -> pairingGate -> permitMu.
 	confirmPermitMu sync.RWMutex
 
-	// passkeyMu guards the passkey fields below. A lock of its own
-	// rather than `mu`, because `mu` is held on the per-RPC fast path and
-	// must never be waiting behind a ceremony book being scanned.
-	passkeyMu sync.Mutex
 	// relyingParties resolves every relying party a passkey ceremony may run
 	// under right now, from live in-memory network/tailnet state (passkey.go).
-	// Nil until the boot calls SetRelyingParties, and a nil resolver means
-	// every passkey surface refuses rather than guessing a domain.
-	relyingParties func() []RelyingParty
+	// Stored atomically so /healthz and ceremony begins never contend with
+	// SQLite writes or ceremony book operations.
+	relyingParties atomic.Pointer[func() []RelyingParty]
+
+	// passkeyMu guards ONLY the in-memory ceremonies and stepUps maps. Never
+	// held across database I/O so step-up spends and ceremonies stay fast.
+	passkeyMu sync.Mutex
 	// ceremonies is the outstanding-challenge book: bounded, expiring, and
 	// single-use. The library accepts SessionData replay, so this map is
 	// the only thing that makes a challenge answerable once.
@@ -97,6 +98,12 @@ type Sessions struct {
 	// session that proved it. Process-local and short-lived on purpose: a
 	// step-up that survived a restart would be standing elevation.
 	stepUps map[string]stepUpGrant
+
+	// permitMu guards enrollmentPermits and serializes permit-backed passkey
+	// registration commits against concurrent finishes and revocation drops.
+	// Separated from passkeyMu so SQLite writes during registration never
+	// stall /healthz, ceremonies, or step-up token spends.
+	permitMu sync.Mutex
 	// enrollmentPermits holds purpose-scoped, single-use passkey registration
 	// permits granted to freshly host-confirmed full-access sessions. Never
 	// satisfies general //ao:stepup gates.
@@ -107,6 +114,20 @@ type Sessions struct {
 
 	// gate is the SetPairingGate gate; nil admits every link.
 	gate atomic.Pointer[PairingGate]
+
+	// refusalAuditMu bounds RecordRefusal writes separately for
+	// unauthenticated (sessionID == "") and session-attributed (sessionID != "")
+	// refusals so unauthenticated floods never starve attributed refusals or
+	// contend with SQLite application writes.
+	refusalAuditMu         sync.Mutex
+	refusalAuditUnauth     refusalAuditBucket
+	refusalAuditAttributed refusalAuditBucket
+}
+
+type refusalAuditBucket struct {
+	windowStart int64
+	globalCount int
+	peers       map[string]int
 }
 
 // PairingGate decides whether a pairing link may move forward, for a link
@@ -339,7 +360,7 @@ func (s *Sessions) Verify(credential string) (store.Session, Reason) {
 			return store.Session{}, ReasonKeyMismatch
 		}
 		log.Printf("identity: read signing key %s: %v", claims.KeyID, err)
-		return store.Session{}, ReasonKeyMismatch
+		return store.Session{}, ReasonTemporarilyUnavailable
 	}
 	want := claimsMAC(payload[:], keySecret.Reveal(), s.backendID)
 	if !hmac.Equal(mac[:], want[:]) {
@@ -537,6 +558,9 @@ type DeviceRevocation struct {
 	SessionsEnded int
 	// ConnectionsClosed is how many live sockets it force-closed.
 	ConnectionsClosed int
+	// OwnRetired reports whether an active own-device membership was retired
+	// atomically with this device revocation.
+	OwnRetired bool
 }
 
 // RevokeDevice ends a device and every session it holds. The store writes
@@ -565,7 +589,35 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 	if err != nil {
 		return DeviceRevocation{}, err
 	}
+	return s.finishDeviceRevocation(deviceID, revoked), nil
+}
+
+// RevokeDeviceAndRetireOwn atomically retires any active own-device membership
+// for deviceID and revokes the device and its sessions in ONE store
+// transaction, then invalidates caches, drops permits, closes live sockets,
+// releases spawn links, and records the audit row.
+func (s *Sessions) RevokeDeviceAndRetireOwn(deviceID string) (DeviceRevocation, error) {
+	if deviceID == "" {
+		return DeviceRevocation{}, nil
+	}
+	s.ownMu.Lock()
+	revoked, err := s.store.RevokeDeviceWithOwn(deviceID, s.now().UnixMilli(), s.backendID)
+	if err == nil {
+		s.forgetAll(revoked.SessionIDs)
+	}
+	s.ownMu.Unlock()
+	if err != nil {
+		return DeviceRevocation{}, err
+	}
+	return s.finishDeviceRevocationAfterForget(deviceID, revoked), nil
+}
+
+func (s *Sessions) finishDeviceRevocation(deviceID string, revoked store.DeviceRevocation) DeviceRevocation {
 	s.forgetAll(revoked.SessionIDs)
+	return s.finishDeviceRevocationAfterForget(deviceID, revoked)
+}
+
+func (s *Sessions) finishDeviceRevocationAfterForget(deviceID string, revoked store.DeviceRevocation) DeviceRevocation {
 	s.dropPasskeyEnrollmentPermits(revoked.SessionIDs)
 	closed := 0
 	for _, id := range revoked.SessionIDs {
@@ -576,8 +628,9 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 		DeviceMoved:       revoked.DeviceMoved,
 		SessionsEnded:     len(revoked.SessionIDs),
 		ConnectionsClosed: closed,
+		OwnRetired:        revoked.OwnRetired,
 	}
-	if revoked.DeviceMoved || result.SessionsEnded > 0 {
+	if revoked.DeviceMoved || result.SessionsEnded > 0 || revoked.OwnRetired {
 		s.audit(store.AuthAuditEntry{
 			Event: string(AuditDeviceRevoked), Outcome: store.AuthAuditOutcomeAllowed,
 			DeviceID: deviceID,
@@ -585,7 +638,7 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 				revoked.DeviceMoved, result.SessionsEnded, closed),
 		})
 	}
-	return result, nil
+	return result
 }
 
 // RestoreDevice re-admits a revoked device's key to pairing. Its sessions
@@ -668,12 +721,59 @@ func (s *Sessions) ForgetDevice(deviceID string) (bool, error) {
 	return forgotten, nil
 }
 
+const (
+	refusalAuditWindow       = time.Minute
+	refusalAuditPerPeerBurst = 5
+	refusalAuditGlobalBurst  = 20
+)
+
+// allowRefusalAudit reports whether a refusal audit entry for peer is within
+// the per-peer and global rate caps for its bucket (unauthenticated vs
+// session-attributed) in the current window.
+func (s *Sessions) allowRefusalAudit(peer, sessionID string) bool {
+	peerKey := peer
+	if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
+		peerKey = host
+	}
+	now := s.now().UnixMilli()
+	s.refusalAuditMu.Lock()
+	defer s.refusalAuditMu.Unlock()
+	bucket := &s.refusalAuditUnauth
+	if sessionID != "" {
+		bucket = &s.refusalAuditAttributed
+	}
+	if bucket.windowStart == 0 || now-bucket.windowStart >= refusalAuditWindow.Milliseconds() {
+		bucket.windowStart = now
+		bucket.globalCount = 0
+		bucket.peers = nil
+	}
+	if bucket.globalCount >= refusalAuditGlobalBurst {
+		return false
+	}
+	if bucket.peers == nil {
+		bucket.peers = make(map[string]int)
+	}
+	if bucket.peers[peerKey] >= refusalAuditPerPeerBurst {
+		return false
+	}
+	bucket.peers[peerKey]++
+	bucket.globalCount++
+	return true
+}
+
 // RecordRefusal writes one refused presentation to the credential log.
 // Kept separate from Verify so the caller — which knows the peer address
 // and the surface that was reached — supplies the attribution this package
-// cannot see.
+// cannot see. Expected confirmation polling (ReasonPendingConfirmation) and
+// transient storage unavailability are never audited as security refusals,
+// and bursts are bounded per peer and globally (separately for
+// unauthenticated vs session-attributed refusals) so unauthenticated floods
+// cannot starve attributed refusals or contend with SQLite writes.
 func (s *Sessions) RecordRefusal(reason Reason, peer, sessionID string) {
-	if !reason.Refused() {
+	if !reason.Refused() || reason == ReasonPendingConfirmation || reason == ReasonTemporarilyUnavailable {
+		return
+	}
+	if !s.allowRefusalAudit(peer, sessionID) {
 		return
 	}
 	s.audit(store.AuthAuditEntry{

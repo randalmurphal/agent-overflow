@@ -1642,10 +1642,6 @@ func (s *Server) sessionStillLive(sessionID string) bool {
 	return s.checkSession(sessionID).Refusal == ""
 }
 
-func (s *Server) sessionAdmitsPeer(sessionID, remoteAddr string) bool {
-	return sessionID != "" && s.cfg.Sessions != nil && s.cfg.Sessions.AdmitsPeer(sessionID, remoteAddr)
-}
-
 // SessionLive is the exported form of the same conjunction every path in
 // here consults: a session admits work only while its own row and its
 // DEVICE's row are both unrevoked. Exported for the preview gateway,
@@ -1869,9 +1865,16 @@ func (s *Server) handlePageURL(w http.ResponseWriter, r *http.Request) {
 	// An ambient page cookie riding alongside a live paired session cookie
 	// must not mint a local host page URL. A validated explicit launch token
 	// (Authorization Bearer / ?token=) still succeeds.
-	if !s.cred.AuthenticateExplicit(r) && s.hasAdmittedPairedSession(r) {
-		http.NotFound(w, r)
-		return
+	if !s.cred.AuthenticateExplicit(r) {
+		blocked, unavailable := s.pairedSessionBlocksHostHTTP(r)
+		if unavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if blocked {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	if r.URL.Query().Get(pagehost.Param) == pagehost.Webview {
 		s.writeWebviewPageURL(w, r)
@@ -1947,12 +1950,20 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// attachments, or host-window privileges — even when proxied over
 		// loopback. Resolve once so single-use device-proof replay protection
 		// is not spent twice.
-		id, ok := s.resolveSession(r)
-		if !ok || id == "" {
+		res := s.resolveSession(r)
+		if res.Outcome == SessionAuthUnavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if res.Outcome != SessionAuthAdmitted || res.SessionID == "" {
 			http.NotFound(w, r)
 			return
 		}
-		status := s.checkSession(id)
+		status := s.checkSession(res.SessionID)
+		if status.Refusal == "temporarily_unavailable" {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		if status.Refusal != "" {
 			http.NotFound(w, r)
 			return
@@ -1971,8 +1982,17 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// ambient page cookie cannot elevate to local host or overwrite the
 		// paired session cookie.
 		var localSession *SessionStatus
-		if id, ok := s.resolveSession(r); ok && id != "" {
-			status := s.checkSession(id)
+		res := s.resolveSession(r)
+		if res.Outcome == SessionAuthUnavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if res.Outcome == SessionAuthAdmitted && res.SessionID != "" {
+			status := s.checkSession(res.SessionID)
+			if status.Refusal == "temporarily_unavailable" {
+				http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if status.Refusal == "" {
 				if !status.LocalChannel {
 					localHost = false
@@ -2099,26 +2119,22 @@ func (s *Server) hostWindowPeer(r *http.Request) bool {
 	return s.hostWindow(r, s.cred.Authenticate(r), s.cred.HostWindow(r))
 }
 
-// hasAdmittedPairedSession reports whether r carries a live non-local
-// (paired) durable session credential. Used by host-only HTTP routes to
-// refuse requests where an ambient page cookie rides alongside a paired
-// session cookie.
-func (s *Server) hasAdmittedPairedSession(r *http.Request) bool {
-	id, ok := s.resolveSession(r)
-	if !ok || id == "" {
-		return false
+// pairedSessionBlocksHostHTTP reports whether r carries a live paired
+// (non-local) durable session credential that must block host-only HTTP
+// routes, or whether session verification was temporarily unavailable.
+func (s *Server) pairedSessionBlocksHostHTTP(r *http.Request) (blocked, unavailable bool) {
+	res := s.resolveSession(r)
+	if res.Outcome == SessionAuthUnavailable {
+		return false, true
 	}
-	status := s.checkSession(id)
-	return status.Refusal == "" && !status.LocalChannel
-}
-
-// sessionAdmitsRequest reports whether the request presents a durable
-// session credential the session core verifies as live. The resolver
-// treats "no credential presented" as ok-with-empty-id, so the id check
-// is what distinguishes an anonymous request from an authenticated one.
-func (s *Server) sessionAdmitsRequest(r *http.Request) bool {
-	id, ok := s.resolveSession(r)
-	return ok && id != ""
+	if res.Outcome != SessionAuthAdmitted || res.SessionID == "" {
+		return false, false
+	}
+	status := s.checkSession(res.SessionID)
+	if status.Refusal == "temporarily_unavailable" {
+		return false, true
+	}
+	return status.Refusal == "" && !status.LocalChannel, false
 }
 
 // HealthPath is the one route on this listener that consults no
@@ -2154,64 +2170,97 @@ type Health struct {
 }
 
 // requestPasskeyHost extracts the normalized host label a passkey ceremony or
-// availability probe targets: the Origin header's host when present (so a
-// cross-origin shell gets a clean passkey_unavailable instead of a browser
-// SecurityError), otherwise r.Host. Selection only; security relies on the
-// WebAuthn ceremony's pinned RelyingParty origins and signed rpIdHash.
+// availability probe targets: the Origin header's host when present (validated
+// as a strict web origin so a malformed Origin never falls back to r.Host),
+// otherwise r.Host. Selection only; security relies on the WebAuthn ceremony's
+// pinned RelyingParty origins and signed rpIdHash.
 func requestPasskeyHost(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		if u, err := url.Parse(origin); err == nil && u.Host != "" {
-			return hostLabel(u.Host)
+		normalized := normalizeWebOrigin(origin)
+		if normalized == "" {
+			return ""
+		}
+		if u, err := url.Parse(normalized); err == nil && u.Host != "" {
+			return strings.ToLower(strings.TrimSpace(u.Hostname()))
 		}
 		return ""
 	}
 	return hostLabel(r.Host)
 }
 
-// requestPasskeyOrigin resolves the scheme://host[:port] origin for passkey
-// availability and sign-in checks. Unauthenticated GET /healthz passes
-// trustOriginHeader=false so a caller on another admitted Host cannot probe
-// arbitrary Origin headers. Authenticated /bootstrap.json and Origin-checked
-// POST /auth/passkey/signin/begin may consult a valid Origin header.
+// normalizeWebOrigin canonicalizes an HTTP(S) origin string to
+// "scheme://host" or "scheme://host:port" (stripping default ports :443/:80
+// and lowercasing scheme and host, while preserving any trailing dot so
+// selection agrees with go-webauthn's origin comparison). Rejects non-http(s)
+// schemes, userinfo, paths, queries, fragments, and bare ?/# delimiters.
+func normalizeWebOrigin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "?#") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return ""
+	}
+	port := u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host
+}
+
+// requestPasskeyOrigin resolves the canonical scheme://host[:port] origin for
+// passkey availability and ceremony checks. Unauthenticated GET /healthz
+// passes trustOriginHeader=false so a caller on another admitted Host cannot
+// probe arbitrary Origin headers. Authenticated /bootstrap.json, Origin-checked
+// POST /auth/passkey/begin, and /ws upgrades may consult a valid Origin header.
 func (s *Server) requestPasskeyOrigin(r *http.Request, trustOriginHeader bool) string {
 	if r == nil {
 		return ""
 	}
 	if trustOriginHeader {
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-			u, err := url.Parse(origin)
-			if err != nil || u.Scheme == "" || u.Host == "" {
-				return ""
-			}
-			scheme := strings.ToLower(u.Scheme)
-			if scheme != "https" && scheme != "http" {
-				return ""
-			}
-			return origin
+			return normalizeWebOrigin(origin)
 		}
 	}
 	rawHost := strings.TrimSpace(r.Host)
 	if rawHost == "" {
 		return ""
 	}
-	host := hostLabel(rawHost)
+	// Preserve any trailing dot on r.Host so originless /healthz and
+	// /bootstrap.json probes agree with go-webauthn's dotted-origin check
+	// (while Host admission still normalizes DNS dots separately).
+	u, err := url.Parse("http://" + rawHost)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
 		return ""
 	}
-	port := ""
-	if _, p, err := net.SplitHostPort(rawHost); err == nil {
-		port = p
-	}
+	port := u.Port()
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	} else if loopback.PeerAddress(r.RemoteAddr) {
-		// A same-host TLS-terminating reverse proxy forwards the canonical
-		// domain over loopback HTTP for default port 443.
-		if canon := s.CanonicalHost(); canon != "" && host == canon && (port == "" || port == "443") {
+		// A same-host TLS-terminating reverse proxy forwards a non-localhost
+		// canonical domain over loopback HTTP for default port 443.
+		isLocalhost := host == "localhost" || strings.HasSuffix(host, ".localhost")
+		if canon := s.CanonicalHost(); canon != "" && !isLocalhost && host == canon && (port == "" || port == "443") {
 			scheme = "https"
 		}
 	}
@@ -2445,6 +2494,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// that address sits on a loopback interface.
 	isLoopback := loopback.PeerAddress(r.RemoteAddr)
 
+	// Reject disallowed origins before resolving sessions or consuming
+	// tickets so unauthenticated cross-origin probes cannot trigger session
+	// lookups, refusal audit writes, or ticket burns.
+	originPatterns := s.currentOriginPatterns()
+	if !OriginAllowed(r, originPatterns) {
+		refuse()
+		return
+	}
+
 	// Resolve the durable session BEFORE the upgrade, so a credential
 	// that has been revoked is refused with the same unfingerprintable
 	// 404 a bad launch credential gets. Refusing after the upgrade would
@@ -2476,7 +2534,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if queryValues.Has(WSTicketParam) {
 		ticket := queryValues.Get(WSTicketParam)
 		subject, spent := s.wsTickets.consume(ticket)
-		if !spent || !s.sessionStillLive(subject) || !s.sessionAdmitsPeer(subject, r.RemoteAddr) {
+		if !spent {
+			refuse()
+			return
+		}
+		status := s.checkSession(subject)
+		if status.Refusal == "temporarily_unavailable" {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, logging.StatusOutcome(http.StatusServiceUnavailable))
+			return
+		}
+		if status.Refusal != "" || (status.LoopbackOnly && !isLoopback) {
 			refuse()
 			return
 		}
@@ -2489,12 +2557,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// per-connection proof.
 		ticketProven = true
 	} else {
-		id, ok := s.resolveSession(r)
-		if !ok {
+		res := s.resolveSession(r)
+		if res.Outcome == SessionAuthUnavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, logging.StatusOutcome(http.StatusServiceUnavailable))
+			return
+		}
+		if res.Outcome == SessionAuthRefused {
 			refuse()
 			return
 		}
-		sessionID = id
+		sessionID = res.SessionID
 	}
 
 	// A peer that is not on this machine must NAME a session (spec §4,
@@ -2525,7 +2598,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// A LAN-bind toggle rotates the allow-list under the same mu-guarded
 	// swap as the listener; the upgrader must see whichever policy was
 	// in effect when this handshake began.
-	conn, err := upgrade(w, r, s.cred, s.currentOriginPatterns(), !isLoopback, ticketProven)
+	conn, err := upgrade(w, r, s.cred, originPatterns, !isLoopback, ticketProven)
 	if err != nil {
 		// upgrade has already written the HTTP error code.
 		logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, "refused")
@@ -2539,9 +2612,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// Read from the pre-upgrade request: websocket.Conn does not
 		// re-expose the handshake URL, and the identity has to be in place
 		// before the first RPC is dispatched.
-		client:      ParseClientIdentity(r.URL.Query()),
-		hostWindow:  s.hostWindowPeer(r),
-		requestHost: requestPasskeyHost(r),
+		client:        ParseClientIdentity(r.URL.Query()),
+		hostWindow:    s.hostWindowPeer(r),
+		requestHost:   requestPasskeyHost(r),
+		requestOrigin: s.requestPasskeyOrigin(r, true),
 	}
 
 	backendID := ""

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/identity"
@@ -108,27 +109,24 @@ func TestALoopbackOnlySessionNamesNothingOffHost(t *testing.T) {
 		t.Fatal("the local page channel produced no credential")
 	}
 
-	sessionID, ok := SessionForRequest(app, requestFrom(t, loopbackPeerAddr, credential, ""))
-	if !ok || sessionID == "" {
-		t.Fatalf("the local credential resolved to (%q, %t) from this machine", sessionID, ok)
+	got := SessionForRequest(app, requestFrom(t, loopbackPeerAddr, credential, ""))
+	if got.Outcome != transport.SessionAuthAdmitted || got.SessionID == "" {
+		t.Fatalf("the local credential resolved to %+v from this machine", got)
 	}
 
 	// Off-host the same credential names nothing. The request is not
 	// refused outright: it carries no session as far as this backend is
 	// concerned, and the sessionless rules decide from there — which for
 	// the /ws upgrade is the unfingerprintable 404.
-	offHost, ok := SessionForRequest(app, requestFrom(t, offHostPeerAddr, credential, ""))
-	if offHost != "" {
-		t.Fatalf("a loopback-only session resolved to %q for an off-host peer", offHost)
-	}
-	if !ok {
-		t.Fatal("the off-host presentation was refused outright; it must fall to the sessionless path")
+	offHost := SessionForRequest(app, requestFrom(t, offHostPeerAddr, credential, ""))
+	if offHost.Outcome != transport.SessionAuthAnonymous || offHost.SessionID != "" {
+		t.Fatalf("a loopback-only session resolved to %+v for an off-host peer, want anonymous", offHost)
 	}
 
 	// A peer address this backend cannot read is treated as off-host, the
 	// same fail-closed direction loopback.PeerAddress takes everywhere else.
-	if unreadable, _ := SessionForRequest(app, requestFrom(t, "", credential, "")); unreadable != "" {
-		t.Fatalf("a session resolved to %q for a peer with no readable address", unreadable)
+	if unreadable := SessionForRequest(app, requestFrom(t, "", credential, "")); unreadable.Outcome != transport.SessionAuthAnonymous || unreadable.SessionID != "" {
+		t.Fatalf("a session resolved to %+v for a peer with no readable address", unreadable)
 	}
 }
 
@@ -141,9 +139,9 @@ func TestAPairedDeviceSessionIsAdmittedOffHost(t *testing.T) {
 	grant := pairedDeviceGrant(t, app, "thumb-phone")
 
 	for _, peer := range []string{loopbackPeerAddr, offHostPeerAddr} {
-		sessionID, ok := SessionForRequest(app, requestFrom(t, peer, grant.Credential, "thumb-phone"))
-		if !ok || sessionID != grant.SessionID {
-			t.Fatalf("the paired device resolved to (%q, %t) from %s", sessionID, ok, peer)
+		got := SessionForRequest(app, requestFrom(t, peer, grant.Credential, "thumb-phone"))
+		if got.Outcome != transport.SessionAuthAdmitted || got.SessionID != grant.SessionID {
+			t.Fatalf("the paired device resolved to %+v from %s", got, peer)
 		}
 	}
 }
@@ -155,12 +153,9 @@ func TestAPairedDeviceSessionIsAdmittedOffHost(t *testing.T) {
 func TestARequestCarryingNoSessionStillProceeds(t *testing.T) {
 	t.Parallel()
 	app := identityApp(t)
-	sessionID, ok := SessionForRequest(app, requestWith(t, "", ""))
-	if !ok {
-		t.Fatal("a launch-credential request was refused")
-	}
-	if sessionID != "" {
-		t.Fatalf("a request naming no session resolved to %q", sessionID)
+	got := SessionForRequest(app, requestWith(t, "", ""))
+	if got.Outcome != transport.SessionAuthAnonymous || got.SessionID != "" {
+		t.Fatalf("a launch-credential request resolved to %+v, want anonymous", got)
 	}
 }
 
@@ -171,11 +166,11 @@ func TestTheLocalPageChannelNamesItsSession(t *testing.T) {
 	if credential == "" {
 		t.Fatal("the local page channel produced no credential")
 	}
-	sessionID, ok := SessionForRequest(app, requestWith(t, credential, ""))
-	if !ok || sessionID == "" {
-		t.Fatalf("the local credential resolved to (%q, %t)", sessionID, ok)
+	got := SessionForRequest(app, requestWith(t, credential, ""))
+	if got.Outcome != transport.SessionAuthAdmitted || got.SessionID == "" {
+		t.Fatalf("the local credential resolved to %+v", got)
 	}
-	if !SessionLive(app, sessionID) {
+	if !SessionLive(app, got.SessionID) {
 		t.Fatal("the local session is not live")
 	}
 	// Stable across calls: the page refetches its manifest on every
@@ -190,17 +185,17 @@ func TestARevokedSessionIsRefusedBeforeTheUpgrade(t *testing.T) {
 	t.Parallel()
 	app := identityApp(t)
 	credential := PageSessionCredential(app)
-	sessionID, ok := SessionForRequest(app, requestWith(t, credential, ""))
-	if !ok {
-		t.Fatal("the local credential was refused while live")
+	got := SessionForRequest(app, requestWith(t, credential, ""))
+	if got.Outcome != transport.SessionAuthAdmitted {
+		t.Fatalf("the local credential was refused while live: %+v", got)
 	}
-	if _, err := app.identityState().sessions.RevokeSession(sessionID); err != nil {
+	if _, err := app.identityState().sessions.RevokeSession(got.SessionID); err != nil {
 		t.Fatalf("RevokeSession: %v", err)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, credential, "")); ok {
-		t.Fatal("a revoked credential was admitted; the connection would name a dead session")
+	if after := SessionForRequest(app, requestWith(t, credential, "")); after.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("a revoked credential resolved to %+v, want refused", after)
 	}
-	if SessionLive(app, sessionID) {
+	if SessionLive(app, got.SessionID) {
 		t.Fatal("a revoked session still reports live")
 	}
 }
@@ -236,15 +231,15 @@ func TestADeviceBoundSessionPresentsItsKeyOnEveryRequest(t *testing.T) {
 		t.Fatalf("ConfirmPairing: %v", err)
 	}
 
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, "")); ok {
-		t.Fatal("a device-bound session was admitted with no key presented")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, "")); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("a device-bound session with no key resolved to %+v, want refused", got)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, "thumb-someone-else")); ok {
-		t.Fatal("a device-bound session was admitted with the wrong key")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, "thumb-someone-else")); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("a device-bound session with the wrong key resolved to %+v, want refused", got)
 	}
-	sessionID, ok := SessionForRequest(app, requestWith(t, grant.Credential, "thumb-phone"))
-	if !ok || sessionID != grant.SessionID {
-		t.Fatalf("the paired device resolved to (%q, %t)", sessionID, ok)
+	got := SessionForRequest(app, requestWith(t, grant.Credential, "thumb-phone"))
+	if got.Outcome != transport.SessionAuthAdmitted || got.SessionID != grant.SessionID {
+		t.Fatalf("the paired device resolved to %+v", got)
 	}
 }
 
@@ -302,11 +297,11 @@ func TestRenewalRotatesThroughTheTransportAdapter(t *testing.T) {
 func TestAnAppWithNoIdentityCoreRefusesACredentialItCannotJudge(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	if _, ok := SessionForRequest(app, requestWith(t, "ao1.something", "")); ok {
-		t.Fatal("a credential was admitted with nothing able to judge it")
+	if got := SessionForRequest(app, requestWith(t, "ao1.something", "")); got.Outcome != transport.SessionAuthUnavailable {
+		t.Fatalf("a credential with no identity core resolved to %+v, want unavailable", got)
 	}
-	if sessionID, ok := SessionForRequest(app, requestWith(t, "", "")); !ok || sessionID != "" {
-		t.Fatalf("a launch-credential request resolved to (%q, %t)", sessionID, ok)
+	if got := SessionForRequest(app, requestWith(t, "", "")); got.Outcome != transport.SessionAuthAnonymous || got.SessionID != "" {
+		t.Fatalf("a launch-credential request resolved to %+v, want anonymous", got)
 	}
 	if PageSessionCredential(app) != "" {
 		t.Fatal("an App with no identity core produced a page credential")
@@ -360,17 +355,16 @@ func TestTheSessionCookieCarriesTheLocalCredential(t *testing.T) {
 		// of the real one must still resolve the live session.
 		shadowed := requestWith(t, "", "")
 		shadowed.Header.Set("Cookie", cookie.Name+"=garbage; "+cookie.Name+"="+credential)
-		sid, ok := SessionForRequest(app, shadowed)
-		if !ok || sid == "" {
-			t.Fatalf("SessionForRequest with shadowed session cookie = (%q, %v), want live session", sid, ok)
+		if got := SessionForRequest(app, shadowed); got.Outcome != transport.SessionAuthAdmitted || got.SessionID == "" {
+			t.Fatalf("SessionForRequest with shadowed session cookie = %+v, want live session", got)
 		}
 
 		// A refused X-AO-Session header is authoritative and must NEVER fall
 		// back to a valid ambient cookie on the same request.
 		badHeader := requestWith(t, "revoked-or-invalid-header", "")
 		badHeader.AddCookie(cookie)
-		if sid, ok := SessionForRequest(app, badHeader); ok || sid != "" {
-			t.Fatalf("SessionForRequest with bad X-AO-Session + valid cookie = (%q, %v), want refused", sid, ok)
+		if got := SessionForRequest(app, badHeader); got.Outcome != transport.SessionAuthRefused || got.SessionID != "" {
+			t.Fatalf("SessionForRequest with bad X-AO-Session + valid cookie = %+v, want refused", got)
 		}
 
 		// Cookie-only request where the first cookie is a live session whose
@@ -379,8 +373,8 @@ func TestTheSessionCookieCarriesTheLocalCredential(t *testing.T) {
 		deviceGrant := pairedDeviceGrant(t, app, "device-thumbprint-A")
 		wrongProofFirst := requestWith(t, "", "")
 		wrongProofFirst.Header.Set("Cookie", cookie.Name+"="+deviceGrant.Credential+"; "+cookie.Name+"="+credential)
-		if sid, ok := SessionForRequest(app, wrongProofFirst); !ok || sid == "" || sid == deviceGrant.SessionID {
-			t.Fatalf("SessionForRequest(wrong-proof cookie first, valid loopback cookie second) = (%q, %v), want loopback session", sid, ok)
+		if got := SessionForRequest(app, wrongProofFirst); got.Outcome != transport.SessionAuthAdmitted || got.SessionID == "" || got.SessionID == deviceGrant.SessionID {
+			t.Fatalf("SessionForRequest(wrong-proof cookie first, valid loopback cookie second) = %+v, want loopback session", got)
 		}
 
 		// Cookie-only off-host request where the first cookie is a live
@@ -389,8 +383,8 @@ func TestTheSessionCookieCarriesTheLocalCredential(t *testing.T) {
 		// device proof: must authenticate as the second cookie.
 		offHostCookie := requestFrom(t, offHostPeerAddr, "", "device-thumbprint-A")
 		offHostCookie.Header.Set("Cookie", cookie.Name+"="+credential+"; "+cookie.Name+"="+deviceGrant.Credential)
-		if sid, ok := SessionForRequest(app, offHostCookie); !ok || sid != deviceGrant.SessionID {
-			t.Fatalf("SessionForRequest(loopback cookie first, admissible device cookie second) = (%q, %v), want %q", sid, ok, deviceGrant.SessionID)
+		if got := SessionForRequest(app, offHostCookie); got.Outcome != transport.SessionAuthAdmitted || got.SessionID != deviceGrant.SessionID {
+			t.Fatalf("SessionForRequest(loopback cookie first, admissible device cookie second) = %+v, want %q", got, deviceGrant.SessionID)
 		}
 		return
 	}
@@ -525,4 +519,108 @@ func SessionLive(a *App, sessionID string) bool {
 	}
 	_, reason := state.sessions.Live(sessionID)
 	return !reason.Refused()
+}
+
+func TestSessionForRequestAuditsSingleRefusalOnlyOnFinalAuthRefusal(t *testing.T) {
+	t.Parallel()
+	app := identityApp(t)
+	credential := PageSessionCredential(app)
+
+	countRefusals := func() int {
+		t.Helper()
+		rows, err := app.store.ListRecentAuthAudit(100)
+		if err != nil {
+			t.Fatalf("ListRecentAuthAudit: %v", err)
+		}
+		n := 0
+		for _, row := range rows {
+			if row.Event == string(identity.AuditVerificationRefused) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. Anonymous request produces no audit row.
+	if got := SessionForRequest(app, requestWith(t, "", "")); got.Outcome != transport.SessionAuthAnonymous {
+		t.Fatalf("anonymous = %+v, want anonymous", got)
+	}
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("refusal audit count after anonymous = %d, want 0", got)
+	}
+
+	// 2. Off-host loopback-only cookie resolves anonymous with no refusal audit.
+	if got := SessionForRequest(app, requestFrom(t, offHostPeerAddr, credential, "")); got.Outcome != transport.SessionAuthAnonymous {
+		t.Fatalf("off-host loopback = %+v, want anonymous", got)
+	}
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("refusal audit count after off-host loopback = %d, want 0", got)
+	}
+
+	// 2b. A genuine pending-confirmation credential is refused on the wire
+	//     but must NOT record a security refusal audit row.
+	state := app.identityState()
+	pendingLink, err := state.sessions.MintPairingLink(identity.PairingRequest{
+		UserID:       state.owner.ID,
+		DeviceClass:  identity.DevicePhone,
+		BindingClass: identity.BindingDeviceBound,
+		Scopes:       []identity.Scope{identity.ScopeThreadsRead},
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	pendingGrant, pendingReason := AuthEndpoints(app).RedeemPairing(transport.PairingRedemption{
+		Token: pendingLink.Token, DeviceProof: "thumb-pending-audit",
+	})
+	if pendingReason != "" {
+		t.Fatalf("RedeemPairing: %s", pendingReason)
+	}
+	if got := SessionForRequest(app, requestWith(t, pendingGrant.Credential, "thumb-pending-audit")); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("pending confirmation = %+v, want refused", got)
+	}
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("refusal audit count after pending_confirmation poll = %d, want 0", got)
+	}
+
+	// 3. Shadowed cookie fallback (invalid first cookie, valid second cookie)
+	//    succeeds without recording a refusal audit.
+	rec := httptest.NewRecorder()
+	transport.WriteSessionCookie(rec, requestWith(t, "", ""), credential)
+	cookieName := rec.Result().Cookies()[0].Name
+	shadowed := requestWith(t, "", "")
+	shadowed.Header.Set("Cookie", cookieName+"=garbage; "+cookieName+"="+credential)
+	if got := SessionForRequest(app, shadowed); got.Outcome != transport.SessionAuthAdmitted {
+		t.Fatalf("shadowed cookie = %+v, want admitted", got)
+	}
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("refusal audit count after cookie fallback = %d, want 0", got)
+	}
+
+	// 4. Final header refusal records exactly ONE audit row and never logs the raw credential.
+	const secretCred = "ao1.do-not-log-this-raw-secret-value"
+	if got := SessionForRequest(app, requestWith(t, secretCred, "")); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("invalid header = %+v, want refused", got)
+	}
+	if got := countRefusals(); got != 1 {
+		t.Fatalf("refusal audit count after header refusal = %d, want 1", got)
+	}
+	rows, err := app.store.ListRecentAuthAudit(10)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	for _, row := range rows {
+		if row.Event == string(identity.AuditVerificationRefused) && strings.Contains(row.Detail, secretCred) {
+			t.Fatalf("audit detail leaked raw credential: %q", row.Detail)
+		}
+	}
+
+	// 5. Multiple bad cookies on one request produce at most ONE refusal audit.
+	multiBad := requestWith(t, "", "")
+	multiBad.Header.Set("Cookie", cookieName+"=bad1; "+cookieName+"=bad2")
+	if got := SessionForRequest(app, multiBad); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("multi bad cookies = %+v, want refused", got)
+	}
+	if got := countRefusals(); got != 2 {
+		t.Fatalf("refusal audit count after multi-cookie refusal = %d, want 2 (1 per refused request)", got)
+	}
 }

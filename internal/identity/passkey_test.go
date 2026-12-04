@@ -263,7 +263,7 @@ func TestPasskeySignInRefusesWithoutADeviceProof(t *testing.T) {
 }
 
 func TestPasskeySignInRefusesARevokedDevice(t *testing.T) {
-	sessions, _, _, owner := newPasskeyFixture(t)
+	sessions, st, _, owner := newPasskeyFixture(t)
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
 
@@ -276,6 +276,13 @@ func TestPasskeySignInRefusesARevokedDevice(t *testing.T) {
 	}
 	if _, reason := signIn(t, sessions, auth, "thumb-laptop"); reason != ReasonRevokedDevice {
 		t.Fatalf("a revoked device signed back in with a passkey: %s", reason)
+	}
+	rows, err := st.ListRecentAuthAudit(10)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	if len(rows) == 0 || rows[0].Event != string(AuditPasskeyRefused) || rows[0].Reason != ReasonRevokedDevice.Code() || rows[0].UserID != owner.ID {
+		t.Fatalf("revoked-device passkey refusal audit = %+v, want event=%q reason=%q user_id=%q", rows, AuditPasskeyRefused, ReasonRevokedDevice.Code(), owner.ID)
 	}
 }
 
@@ -314,7 +321,7 @@ func TestAPasskeyCounterThatDoesNotAdvanceIsFlaggedAndAdmitted(t *testing.T) {
 // credential's UV bit latches at registration, so a credential enrolled
 // with verification would answer yes forever.
 func TestStepUpCeremonyDemandsVerificationOfThisTouch(t *testing.T) {
-	sessions, _, _, owner := newPasskeyFixture(t)
+	sessions, st, _, owner := newPasskeyFixture(t)
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
 	session := signedInSession(t, sessions, auth)
@@ -327,8 +334,15 @@ func TestStepUpCeremonyDemandsVerificationOfThisTouch(t *testing.T) {
 
 	// The same credential, presented without verifying the person.
 	auth.userVerified = false
-	if _, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), ""); reason != ReasonPasskeyRefused {
+	if _, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), ""); reason != ReasonPasskeyRefused {
 		t.Fatalf("a presence-only assertion proved step-up: %s", reason)
+	}
+	rows, err := st.ListRecentAuthAudit(10)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	if len(rows) == 0 || rows[0].Event != string(AuditPasskeyRefused) || rows[0].SessionID != session.ID {
+		t.Fatalf("denied step-up audit = %+v, want event=%q session_id=%q", rows, AuditPasskeyRefused, session.ID)
 	}
 }
 
@@ -375,7 +389,7 @@ func TestStepUpTokenIsSpentOnceAndBoundToItsSession(t *testing.T) {
 	if reason.Refused() {
 		t.Fatalf("BeginPasskeyStepUp: %s", reason)
 	}
-	grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), "")
+	grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), "")
 	if reason.Refused() {
 		t.Fatalf("FinishPasskeyStepUp: %s", reason)
 	}
@@ -399,7 +413,7 @@ func TestStepUpTokenProvesOneCall(t *testing.T) {
 		if reason.Refused() {
 			t.Fatalf("BeginPasskeyStepUp: %s", reason)
 		}
-		grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), "")
+		grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), "")
 		if reason.Refused() {
 			t.Fatalf("FinishPasskeyStepUp: %s", reason)
 		}
@@ -447,7 +461,7 @@ func TestAPasskeyChallengeCannotChangeItsPurpose(t *testing.T) {
 	if reason.Refused() {
 		t.Fatalf("BeginPasskeySignIn: %s", reason)
 	}
-	if _, reason := sessions.FinishPasskeyStepUp(signInChallenge.CeremonyID, auth.assert(t, signInChallenge, testOrigin), ""); reason != ReasonPasskeyChallengeUnknown {
+	if _, reason := sessions.FinishPasskeyStepUp(signInChallenge.CeremonyID, session.ID, auth.assert(t, signInChallenge, testOrigin), ""); reason != ReasonPasskeyChallengeUnknown {
 		t.Fatalf("a sign-in challenge was finished as a step-up: %s", reason)
 	}
 }
@@ -725,7 +739,7 @@ func TestPasskeyMultiRPSelectsMatchingHost(t *testing.T) {
 }
 
 func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
-	pairAndConfirm := func(t *testing.T, s *Sessions, owner store.User, class DeviceClass, scopes []Scope, purpose string, ownerPresent bool, thumb string) string {
+	pairAndConfirm := func(t *testing.T, s *Sessions, owner store.User, class DeviceClass, scopes []Scope, purpose PairingPurpose, ownerPresent bool, thumb string) string {
 		t.Helper()
 		link, err := s.MintPairingLink(PairingRequest{
 			UserID: owner.ID, DeviceClass: class, BindingClass: BindingDeviceBound,
@@ -735,7 +749,7 @@ func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
 			t.Fatalf("MintPairingLink: %v", err)
 		}
 		proof := bearerProof(thumb)
-		if purpose == "own-device" {
+		if purpose == PairingPurposeOwnDevice {
 			dev := newSigningDevice(t)
 			proof = dev.proof(t, "POST", "/auth/pair", link.Token, s.now())
 		}
@@ -925,3 +939,265 @@ func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
 		}
 	})
 }
+
+// A wrong-session or wrong-purpose finish must NOT burn the owner's live
+// ceremony: takeCeremony checks expiry, purpose, and session ownership before
+// deleting so another session cannot DoS or probe away an active challenge.
+func TestWrongSessionAndWrongPurposeDoNotBurnCeremonies(t *testing.T) {
+	sessions, _, _, owner := newPasskeyFixture(t)
+	auth := newSoftAuthenticator(t)
+	enroll(t, sessions, owner.ID, auth)
+	sessionA := signedInSession(t, sessions, auth)
+	sessionB := signedInSession(t, sessions, auth)
+
+	// 1. Step-up ceremony bound to sessionA survives wrong-session, empty-session,
+	//    and wrong-purpose finish attempts, then succeeds for sessionA.
+	stepUp, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyStepUp: %s", reason)
+	}
+	assertion := auth.assert(t, stepUp, testOrigin)
+	if _, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, sessionB.ID, assertion, ""); reason != ReasonPasskeyRefused {
+		t.Fatalf("wrong-session FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, "", assertion, ""); reason != ReasonPasskeyRefused {
+		t.Fatalf("empty-session FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeySignIn(PasskeySignInRequest{
+		CeremonyID: stepUp.CeremonyID,
+		Response:   assertion,
+		Proof:      bearerProof("thumb-wrong-purpose"),
+	}); reason != ReasonPasskeyChallengeUnknown {
+		t.Fatalf("wrong-purpose FinishPasskeySignIn = %s, want %s", reason, ReasonPasskeyChallengeUnknown)
+	}
+	grant, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, sessionA.ID, assertion, "")
+	if reason.Refused() {
+		t.Fatalf("owner FinishPasskeyStepUp failed after rejected wrong-session/purpose attempts: %s", reason)
+	}
+	if !sessions.SpendStepUpToken(sessionA.ID, grant.Token) {
+		t.Fatal("owner step-up grant did not spend for sessionA")
+	}
+
+	// 2. Session-bound registration ceremony survives wrong-session and
+	//    wrong-purpose finish attempts, then succeeds for sessionA.
+	regAuth := newSoftAuthenticator(t)
+	regCh, reason := sessions.BeginPasskeyRegistration(owner.ID, sessionA.ID, "Second Key", testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyRegistration: %s", reason)
+	}
+	regResp := regAuth.register(t, regCh, testOrigin)
+	if _, reason := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessionB.ID, regResp); reason != ReasonPasskeyRefused {
+		t.Fatalf("wrong-session FinishPasskeyRegistration = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeyStepUp(regCh.CeremonyID, sessionA.ID, regResp, ""); reason != ReasonPasskeyChallengeUnknown {
+		t.Fatalf("wrong-purpose FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyChallengeUnknown)
+	}
+	if _, reason := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessionA.ID, regResp); reason.Refused() {
+		t.Fatalf("owner FinishPasskeyRegistration failed after rejected attempts: %s", reason)
+	}
+}
+
+func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T) {
+	sessions, _, _, owner := newPasskeyFixture(t)
+	const domain = "ao.example.test"
+	sessions.SetRelyingParties(func() []RelyingParty {
+		return []RelyingParty{{
+			ID:          domain,
+			DisplayName: "Agent Overflow",
+			Origins:     []string{"https://" + domain},
+		}}
+	})
+	for _, bad := range []string{
+		"http://" + domain,
+		"http://" + domain + ":8080",
+		"https://" + domain + ":9443",
+		"https://" + domain + "/path",
+		"https://" + domain + "?q=1",
+		"https://" + domain + "?",
+		"https://" + domain + "#frag",
+		"https://" + domain + "#",
+		"https://user@" + domain,
+		"ftp://" + domain,
+		// Trailing dot must NOT match https://ao.example.test because
+		// go-webauthn preserves the dot when checking clientDataJSON.origin.
+		"https://" + domain + ".",
+		"HTTPS://" + domain + ".",
+	} {
+		if rp := sessions.PasskeyRelyingPartyFor(bad); rp.Configured() {
+			t.Fatalf("PasskeyRelyingPartyFor(%q) matched %+v, want empty", bad, rp)
+		}
+	}
+	for _, good := range []string{
+		"https://" + domain,
+		"https://" + domain + ":443",
+		"HTTPS://" + domain,
+		domain,
+	} {
+		if rp := sessions.PasskeyRelyingPartyFor(good); rp.ID != domain {
+			t.Fatalf("PasskeyRelyingPartyFor(%q) = %+v, want %q", good, rp, domain)
+		}
+	}
+
+	// Prove a full registration + sign-in ceremony succeeds with the normalized
+	// default-port origin ("https://ao.example.test:443") and that a trailing-dot
+	// clientDataJSON origin is rejected at verification.
+	auth := newSoftAuthenticator(t)
+	ch, reason := sessions.BeginPasskeyRegistration(owner.ID, "", "Phone", "https://"+domain+":443")
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyRegistration(:443): %s", reason)
+	}
+	if _, reason := sessions.FinishPasskeyRegistration(ch.CeremonyID, "", auth.register(t, ch, "https://"+domain+":443")); reason.Refused() {
+		t.Fatalf("FinishPasskeyRegistration(:443): %s", reason)
+	}
+	badCh, reason := sessions.BeginPasskeySignIn("https://" + domain)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeySignIn: %s", reason)
+	}
+	if _, reason := sessions.FinishPasskeySignIn(PasskeySignInRequest{
+		CeremonyID: badCh.CeremonyID,
+		Response:   auth.assert(t, badCh, "https://"+domain+"."),
+		Proof:      bearerProof("thumb-dotted"),
+	}); reason != ReasonPasskeyRefused {
+		t.Fatalf("FinishPasskeySignIn with dotted origin = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+}
+
+// A permit-backed FinishPasskeyRegistration blocked on its SQLite write inside
+// commitPasskeyRegistration must hold permitMu rather than passkeyMu, so
+// PasskeyRelyingParties, BeginPasskeyStepUp (with a warm Live cache), and
+// SpendStepUpToken all make progress without waiting on the registration write.
+// Moving commitPasskeyRegistration back to passkeyMu deadlocks this test.
+func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
+	sessions, _, raw, owner, _ := stragglerFixture(t)
+	sessions.SetRelyingParties(testRelyingParties)
+
+	auth := newSoftAuthenticator(t)
+	enroll(t, sessions, owner.ID, auth)
+	sessionA := signedInSession(t, sessions, auth)
+	// Warm sessionA in the in-memory Live cache and pre-issue a step-up token
+	// before blocking SQLite writers.
+	if _, reason := sessions.Live(sessionA.ID); reason.Refused() {
+		t.Fatalf("Live(sessionA): %s", reason)
+	}
+	preStepUpCh, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyStepUp(pre): %s", reason)
+	}
+	preGrant, reason := sessions.FinishPasskeyStepUp(preStepUpCh.CeremonyID, sessionA.ID, auth.assert(t, preStepUpCh, testOrigin), "")
+	if reason.Refused() {
+		t.Fatalf("FinishPasskeyStepUp(pre): %s", reason)
+	}
+
+	// Pair and host-confirm sessB so it receives a passkey enrollment permit,
+	// and begin its permit-backed registration ceremony.
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DeviceBrowser, BindingClass: BindingDeviceBound,
+		Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	redemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: link.Token, Proof: bearerProof("thumb-permit-gate"), Label: "Browser",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing: %s", reason)
+	}
+	confirmed, err := sessions.ConfirmPairingAsOwner(redemption.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner: %v", err)
+	}
+	sessB := confirmed.SessionID
+	row := store.Passkey{
+		ID:           "pk-permit-gate",
+		UserID:       owner.ID,
+		Label:        "Permit Key",
+		CredentialID: []byte("cred-permit-gate"),
+		PublicKey:    []byte("pubkey-permit-gate"),
+		RPID:         testRPID,
+		CreatedAt:    sessions.now().UnixMilli(),
+	}
+
+	// Hold SQLite's write lock on raw so commitPasskeyRegistration blocks inside
+	// s.store.CreatePasskey while holding permitMu (calling commitPasskeyRegistration
+	// directly avoids any preliminary HasPasskeyEnrollmentPermit TryLock ambiguity).
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatalf("raw.Begin: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE users SET display_name = display_name WHERE id = ?`, owner.ID); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("acquire SQLite write lock: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	regDone := make(chan Reason, 1)
+	go func() {
+		regDone <- sessions.commitPasskeyRegistration(row, passkeyCeremony{
+			userID:               owner.ID,
+			forSessionID:         sessB,
+			usesEnrollmentPermit: true,
+		}, sessB, sessions.now().UnixMilli())
+	}()
+
+	// Wait until commitPasskeyRegistration has acquired permitMu (and is now
+	// blocked inside s.store.CreatePasskey waiting on SQLite's write lock).
+	deadline := time.Now().Add(3 * time.Second)
+	for sessions.permitMu.TryLock() {
+		sessions.permitMu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("commitPasskeyRegistration never acquired permitMu")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// While commitPasskeyRegistration is blocked on SQLite, resolver reads,
+	// ceremony creation (with warm Live cache), and spending a pre-issued
+	// step-up token must all complete without blocking.
+	opsDone := make(chan error, 1)
+	go func() {
+		if rps := sessions.PasskeyRelyingParties(); len(rps) == 0 {
+			opsDone <- errTest("PasskeyRelyingParties returned empty")
+			return
+		}
+		if _, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID); reason.Refused() {
+			opsDone <- errTest("BeginPasskeyStepUp: " + reason.Code())
+			return
+		}
+		if !sessions.SpendStepUpToken(sessionA.ID, preGrant.Token) {
+			opsDone <- errTest("SpendStepUpToken returned false")
+			return
+		}
+		opsDone <- nil
+	}()
+
+	select {
+	case err := <-opsDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("passkey ceremonies or step-up blocked while commitPasskeyRegistration was blocked on SQLite")
+	}
+
+	// Release SQLite's write lock and confirm the blocked commit completes
+	// cleanly and consumes the enrollment permit.
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("raw rollback: %v", err)
+	}
+	select {
+	case reason := <-regDone:
+		if reason.Refused() {
+			t.Fatalf("commitPasskeyRegistration after releasing write lock: %s", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("commitPasskeyRegistration did not complete after releasing SQLite write lock")
+	}
+	if sessions.HasPasskeyEnrollmentPermit(sessB) {
+		t.Fatal("permit survived commitPasskeyRegistration")
+	}
+}
+
+type errTest string
+
+func (e errTest) Error() string { return string(e) }

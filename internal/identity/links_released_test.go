@@ -138,6 +138,7 @@ func TestEverySessionEndThatReleasesALinkHandsItOver(t *testing.T) {
 var linkReleasingWrites = map[string]int{
 	"RevokeSession":               1,
 	"RevokeDevice":                0, // DeviceRevocation.ReleasedThreads
+	"RevokeDeviceWithOwn":         0, // DeviceRevocation.ReleasedThreads
 	"DeleteDevice":                1,
 	"MergeOwnDevices":             2,
 	"RetireOwnIntroductions":      1,

@@ -150,25 +150,43 @@ func (a *App) identityState() *identityState {
 //   - a live credential whose BINDING CLASS does not reach this peer →
 //     proceed, naming none (bindingAdmitsPeer, below).
 //   - a credential it admits → proceed, naming the session.
-func SessionForRequest(a *App, r *http.Request) (string, bool) {
+func SessionForRequest(a *App, r *http.Request) transport.SessionAuthResult {
 	credentials := transport.SessionCredentials(r)
 	if len(credentials) == 0 {
-		return "", true
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthAnonymous}
 	}
 	state := a.identityState()
 	if state == nil {
-		// A credential was presented and nothing can judge it. Proceeding
-		// would name a session this process cannot revoke.
-		return "", false
+		// A credential was presented and nothing can judge it yet. Returning
+		// unavailable lets the client keep healthy credentials and retry.
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthUnavailable}
 	}
 	proof := deviceProofFrom(r)
 	bindingRejected := false
+	unavailable := false
+	firstRefusal := identity.ReasonNone
+	refusedSessionID := ""
 	for _, credential := range credentials {
 		session, reason := state.sessions.Verify(credential)
+		if reason == identity.ReasonTemporarilyUnavailable {
+			unavailable = true
+			continue
+		}
 		if reason.Refused() {
+			if reason != identity.ReasonPendingConfirmation && !firstRefusal.Refused() {
+				firstRefusal = reason
+			}
 			continue
 		}
 		if refused := state.sessions.CheckDeviceProof(session, proof); refused.Refused() {
+			if refused == identity.ReasonTemporarilyUnavailable {
+				unavailable = true
+				continue
+			}
+			if !firstRefusal.Refused() {
+				firstRefusal = refused
+				refusedSessionID = session.ID
+			}
 			// On a forwarded header there is only one candidate so this
 			// refuses immediately. On cookie-only requests, keep trying later
 			// same-named cookies so a shadowed cookie for another device
@@ -179,12 +197,21 @@ func SessionForRequest(a *App, r *http.Request) (string, bool) {
 			bindingRejected = true
 			continue
 		}
-		return session.ID, true
+		return transport.SessionAuthResult{SessionID: session.ID, Outcome: transport.SessionAuthAdmitted}
+	}
+	if unavailable {
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthUnavailable}
 	}
 	if bindingRejected {
-		return "", true
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthAnonymous}
 	}
-	return "", false
+	if firstRefusal.Refused() {
+		// Audit at most once per finally-refused credential (never on anonymous
+		// scans, successful cookie fallbacks, or transient DB outages; never
+		// logging the raw credential).
+		state.sessions.RecordRefusal(firstRefusal, r.RemoteAddr, refusedSessionID)
+	}
+	return transport.SessionAuthResult{Outcome: transport.SessionAuthRefused}
 }
 
 // deviceProofFrom reads a request's proof of possession.
@@ -245,32 +272,6 @@ func bindingAdmitsPeer(session store.Session, remoteAddr string) bool {
 		return true
 	}
 	return loopback.PeerAddress(remoteAddr)
-}
-
-// SessionAdmitsPeer reports whether a session id may be presented from
-// this peer address. Satisfies transport.SessionAuthority.AdmitsPeer.
-//
-// The same comparison SessionForRequest makes, asked by the one path that
-// does not go through it: a `/ws` upgrade whose session came off a spent
-// ticket. Without it the ticket route was the way a loopback-only session
-// reached a peer that is not on this machine, and the binding class the
-// store has recorded since wave 5b would have gone uncompared on exactly
-// the credential the backend mints for its own page.
-//
-// It resolves through Live rather than a plain row read, so a session that
-// stopped being live between the ticket's mint and its spend answers false
-// here too. That is a second answer to a question the caller already asked
-// through SessionLive, and re-asking is the cheaper mistake.
-func SessionAdmitsPeer(a *App, sessionID, remoteAddr string) bool {
-	state := a.identityState()
-	if state == nil {
-		return false
-	}
-	session, reason := state.sessions.Live(sessionID)
-	if reason.Refused() {
-		return false
-	}
-	return bindingAdmitsPeer(session, remoteAddr)
 }
 
 // SessionScopes reports the grants a session holds right now, or the
