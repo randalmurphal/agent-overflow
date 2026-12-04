@@ -263,7 +263,7 @@ func TestPasskeySignInRefusesWithoutADeviceProof(t *testing.T) {
 }
 
 func TestPasskeySignInRefusesARevokedDevice(t *testing.T) {
-	sessions, _, _, owner := newPasskeyFixture(t)
+	sessions, st, _, owner := newPasskeyFixture(t)
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
 
@@ -276,6 +276,13 @@ func TestPasskeySignInRefusesARevokedDevice(t *testing.T) {
 	}
 	if _, reason := signIn(t, sessions, auth, "thumb-laptop"); reason != ReasonRevokedDevice {
 		t.Fatalf("a revoked device signed back in with a passkey: %s", reason)
+	}
+	rows, err := st.ListRecentAuthAudit(10)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	if len(rows) == 0 || rows[0].Event != string(AuditPasskeyRefused) || rows[0].Reason != ReasonRevokedDevice.Code() || rows[0].UserID != owner.ID {
+		t.Fatalf("revoked-device passkey refusal audit = %+v, want event=%q reason=%q user_id=%q", rows, AuditPasskeyRefused, ReasonRevokedDevice.Code(), owner.ID)
 	}
 }
 
@@ -314,7 +321,7 @@ func TestAPasskeyCounterThatDoesNotAdvanceIsFlaggedAndAdmitted(t *testing.T) {
 // credential's UV bit latches at registration, so a credential enrolled
 // with verification would answer yes forever.
 func TestStepUpCeremonyDemandsVerificationOfThisTouch(t *testing.T) {
-	sessions, _, _, owner := newPasskeyFixture(t)
+	sessions, st, _, owner := newPasskeyFixture(t)
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
 	session := signedInSession(t, sessions, auth)
@@ -329,6 +336,13 @@ func TestStepUpCeremonyDemandsVerificationOfThisTouch(t *testing.T) {
 	auth.userVerified = false
 	if _, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), ""); reason != ReasonPasskeyRefused {
 		t.Fatalf("a presence-only assertion proved step-up: %s", reason)
+	}
+	rows, err := st.ListRecentAuthAudit(10)
+	if err != nil {
+		t.Fatalf("ListRecentAuthAudit: %v", err)
+	}
+	if len(rows) == 0 || rows[0].Event != string(AuditPasskeyRefused) || rows[0].SessionID != session.ID {
+		t.Fatalf("denied step-up audit = %+v, want event=%q session_id=%q", rows, AuditPasskeyRefused, session.ID)
 	}
 }
 
