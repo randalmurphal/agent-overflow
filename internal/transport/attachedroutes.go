@@ -245,7 +245,7 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 		http.NotFound(w, r)
 		return nil
 	}
-	if !s.cred.HasExplicitProof(r) && s.hasAdmittedPairedSession(r) {
+	if !s.cred.AuthenticateExplicit(r) && s.hasAdmittedPairedSession(r) {
 		http.NotFound(w, r)
 		return nil
 	}

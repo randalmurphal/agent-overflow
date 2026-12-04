@@ -185,18 +185,29 @@ func (c *Credential) AuthenticateExplicit(r *http.Request) bool {
 	return ConstantTimeEqual(c.token, r.URL.Query().Get(SessionTokenParam)) == nil
 }
 
-// HasExplicitProof reports whether r carries a deliberate non-cookie launch
-// carrier (a ?t= page/window ticket, an Authorization Bearer token, or a
-// ?token= query parameter). Used to distinguish deliberate local launch
-// recovery from ambient page cookies riding alongside a paired session cookie.
-func (c *Credential) HasExplicitProof(r *http.Request) bool {
-	if r.URL.Query().Get(PageTicketParam) != "" {
-		return true
+// ExchangeExplicit authenticates ONLY a deliberate non-cookie launch carrier
+// (valid Authorization Bearer / ?token=, or a valid fresh ?t= page/window
+// ticket, issuing the page/window cookies on ticket consumption). It NEVER
+// accepts an ambient page cookie. Used by /bootstrap.json so a bogus or spent
+// ?t= or token alongside an ambient page cookie cannot bypass a live paired
+// session cookie, while a valid fresh ticket or launch token always recovers
+// local host posture.
+func (c *Credential) ExchangeExplicit(w http.ResponseWriter, r *http.Request) (authed, hostWindow bool) {
+	if c.AuthenticateExplicit(r) {
+		return true, false
 	}
-	if bearerToken(r.Header.Get("Authorization")) != "" {
-		return true
+	subject, ok := c.tickets.consume(r.URL.Query().Get(PageTicketParam))
+	if !ok {
+		return false, false
 	}
-	return r.URL.Query().Get(SessionTokenParam) != ""
+	http.SetCookie(w, c.pageCookie(r))
+	if subject != windowTicketSubject {
+		return true, false
+	}
+	window := c.pageCookie(r)
+	window.Name, window.Value = cookieNameForHost(windowCookiePrefix, r.Host), c.window
+	http.SetCookie(w, window)
+	return true, true
 }
 
 // Exchange authenticates a page load and issues the page cookie when

@@ -25,6 +25,8 @@ import { getBackendIdentity } from './backendIdentity';
 import { manifestBackendDescriptors } from './manifestBackends';
 import { BackendStartingError, STARTUP_REPORT_LIMIT_BYTES } from './startupProgress';
 import { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable } from './passkey';
+import { HOME_BACKEND } from './backendKey';
+import { __resetScopesForTest, grantedScopes, hasScope } from './scopes';
 
 describe('isLoopbackHostname', () => {
   it('accepts every host that names this machine', () => {
@@ -214,6 +216,54 @@ describe('defaultBootstrap', () => {
     vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS })));
     await defaultBootstrap();
     expect(isHostWindow()).toBe(false);
+  });
+
+  it('applies carried sessionScopes on HOME for paired --connect manifests, denies host, and clears on refetch', async () => {
+    __resetScopesForTest();
+    // 1. Paired --connect manifest: remote=true + sessionScopes (including
+    //    malformed 'host' which must be stripped).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        manifestResponse({
+          wsUrl: SAME_ORIGIN_WS,
+          remote: true,
+          sessionScopes: ['threads:read', 'files:read', 'host'],
+        }),
+      ),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(grantedScopes().onHost).toBe(false);
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(true);
+    expect(hasScope('files:read', HOME_BACKEND)).toBe(true);
+    expect(hasScope('threads:operate', HOME_BACKEND)).toBe(false);
+    expect(hasScope('host')).toBe(false);
+
+    // 2. Explicitly empty sessionScopes resolves as paired-session with zero grants.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        manifestResponse({
+          wsUrl: SAME_ORIGIN_WS,
+          remote: true,
+          sessionScopes: [],
+        }),
+      ),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(false);
+
+    // 3. Refetch without sessionScopes clears the carried grants on HOME.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, remote: true })),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(false);
+    __resetScopesForTest();
   });
 
   // Only a manifest that says harness can shorten a frontend timer; an

@@ -703,7 +703,7 @@ func encodeEventFrame(evt Event) ([]byte, error) {
 // invoke Replay(lastSeqByChannel) which returns a slice of missed
 // events plus gap markers.
 func (b *EventBus) Subscribe() *Subscriber {
-	s, _ := b.subscribe(false, false, nil)
+	s, _ := b.subscribe(false, false, false, nil)
 	return s
 }
 
@@ -712,26 +712,27 @@ func (b *EventBus) Subscribe() *Subscriber {
 // while the client is disconnected. Reading heads after subscribing would
 // let the baseline skip buffered events; reading before would leave a gap.
 func (b *EventBus) SubscribeWithReplayBaseline() (*Subscriber, map[string]uint64) {
-	return b.subscribe(true, false, nil)
+	return b.subscribe(true, false, false, nil)
 }
 
-// SubscribeWithReplayBaselineFiltered arms the subscriber's origin and scope
-// filters BEFORE publishing it to the bus under the same lock that captures
-// the replay baseline, so denied events can never enter the queue between
-// subscription and filter setup.
+// SubscribeWithReplayBaselineFiltered arms the subscriber's origin (both
+// loopback and remote) and scope filters BEFORE publishing it to the bus
+// under the same lock that captures the replay baseline, so denied events
+// can never enter the queue and RemoteReceiverCount immediately sees remote
+// subscribers.
 func (b *EventBus) SubscribeWithReplayBaselineFiltered(originLoopback bool, scopes eventScopeFilter) (*Subscriber, map[string]uint64) {
-	return b.subscribe(true, originLoopback, &scopes)
+	return b.subscribe(true, true, originLoopback, &scopes)
 }
 
-func (b *EventBus) subscribe(captureBaseline, originLoopback bool, scopes *eventScopeFilter) (*Subscriber, map[string]uint64) {
+func (b *EventBus) subscribe(captureBaseline, setOrigin, originLoopback bool, scopes *eventScopeFilter) (*Subscriber, map[string]uint64) {
 	s := &Subscriber{
 		ch:         make(chan Event, b.subBuf),
 		done:       make(chan struct{}),
 		gapped:     make(map[string]map[string]struct{}),
 		latestWake: make(chan struct{}, 1),
 	}
-	if originLoopback {
-		s.SetOriginLoopback(true)
+	if setOrigin {
+		s.SetOriginLoopback(originLoopback)
 	}
 	if scopes != nil {
 		s.SetScopeFilter(*scopes)

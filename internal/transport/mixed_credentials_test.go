@@ -237,7 +237,69 @@ func TestMixedCredentialsBootstrapPageURLAndAttachedRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("fresh launch ticket recovers local host posture despite stale or paired ambient session cookie", func(t *testing.T) {
+	t.Run("invalid or spent explicit ticket or bad launch token with both live cookies keeps paired posture", func(t *testing.T) {
+		spentTicket, err := f.srv.MintPageTicket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spentResp := bootstrapWithTicket(t, f.srv.Addr(), spentTicket)
+		_ = spentResp.Body.Close()
+
+		cases := []struct {
+			name   string
+			query  string
+			bearer string
+		}{
+			{"invalid page ticket", "?t=not-a-real-ticket", ""},
+			{"spent page ticket", "?t=" + spentTicket, ""},
+			{"invalid query token", "?token=wrong-token", ""},
+			{"invalid bearer token", "", "Bearer wrong-token"},
+		}
+		for _, tc := range cases {
+			req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+BootstrapPath+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range pageAndWindowCookies {
+				req.AddCookie(c)
+			}
+			req.AddCookie(&http.Cookie{Name: sessCookieName, Value: "paired-cred"})
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", tc.bearer)
+			}
+			resp := do(t, req)
+			setCookies := resp.Cookies()
+			manifest := decodeBootstrapBody(t, resp)
+			if !manifest.Remote || manifest.HostWindow || len(manifest.Backends) != 0 || len(setCookies) != 0 {
+				t.Errorf("%s with live paired+page cookies = %+v (cookies=%d), want paired posture with no Set-Cookie",
+					tc.name, manifest, len(setCookies))
+			}
+		}
+
+		// Same invalid explicit carriers on /pageurl and attached routes MUST refuse 404.
+		for _, p := range []string{PageURLPath, "/bootstrap/mini.json", "/ws/backend/mini", "/backend/mini/attachments/x"} {
+			for _, tc := range cases {
+				req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+p+tc.query, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, c := range pageAndWindowCookies {
+					req.AddCookie(c)
+				}
+				req.AddCookie(&http.Cookie{Name: sessCookieName, Value: "paired-cred"})
+				if tc.bearer != "" {
+					req.Header.Set("Authorization", tc.bearer)
+				}
+				resp := do(t, req)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusNotFound {
+					t.Errorf("%s (%s) with live paired+page cookies answered %d, want 404", p, tc.name, resp.StatusCode)
+				}
+			}
+		}
+	})
+
+	t.Run("fresh page or window ticket recovers local host posture despite stale or live paired cookie", func(t *testing.T) {
 		for _, cookieVal := range []string{"stale-cookie", "paired-cred"} {
 			ticket, err := f.srv.MintPageTicket()
 			if err != nil {
@@ -247,12 +309,34 @@ func TestMixedCredentialsBootstrapPageURLAndAttachedRoutes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			for _, c := range pageAndWindowCookies {
+				req.AddCookie(c)
+			}
 			req.AddCookie(&http.Cookie{Name: sessCookieName, Value: cookieVal})
 			resp := do(t, req)
 			manifest := decodeBootstrapBody(t, resp)
 			if manifest.Remote || len(manifest.Backends) != 1 {
-				t.Errorf("fresh ticket with ambient cookie %q = %+v, want Remote=false 1 backend", cookieVal, manifest)
+				t.Errorf("fresh page ticket with ambient cookie %q = %+v, want Remote=false 1 backend", cookieVal, manifest)
 			}
+		}
+
+		// Fresh window ticket with both live paired + page cookies recovers HostWindow=true.
+		freshWinTicket, err := f.srv.MintWindowTicket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+BootstrapPath+"?t="+freshWinTicket, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range pageAndWindowCookies {
+			req.AddCookie(c)
+		}
+		req.AddCookie(&http.Cookie{Name: sessCookieName, Value: "paired-cred"})
+		resp := do(t, req)
+		manifest := decodeBootstrapBody(t, resp)
+		if manifest.Remote || !manifest.HostWindow || len(manifest.Backends) != 1 {
+			t.Errorf("fresh window ticket with live paired+page cookies = %+v, want Remote=false HostWindow=true 1 backend", manifest)
 		}
 	})
 
@@ -573,10 +657,12 @@ func TestPairedSessionOnLoopbackHoldsRemoteTrustBoundary(t *testing.T) {
 	}
 
 	// 6. Explicit replay requesting BOTH retained HarnessForge AND retained
-	//    ProviderItemEvent: wait until the ProviderItemEvent replay completes
-	//    and assert zero HarnessForge frames arrive.
+	//    ProviderItemEvent: wait for the matching replay completion marker
+	//    AND the retained ProviderItemEvent before testing live delivery, so
+	//    a live marker can never preempt the replay assertion.
 	replayReq, _ := json.Marshal(ClientFrame{
 		Type: frameTypeReplay,
+		ID:   "replay-1",
 		LastSeqByChannel: map[string]uint64{
 			string(eventchan.HarnessForge):      0,
 			string(eventchan.ProviderItemEvent): 0,
@@ -585,9 +671,29 @@ func TestPairedSessionOnLoopbackHoldsRemoteTrustBoundary(t *testing.T) {
 	if err := conn.Write(ctx, websocket.MessageText, replayReq); err != nil {
 		t.Fatalf("write replay: %v", err)
 	}
-	// Also emit live events AFTER sending replay: host-only first, then a
-	// distinct live granted marker so draining until the live marker drains
-	// the entire replay reply ahead of it.
+	sawGrantedReplay := false
+	sawReplayDone := false
+	for !sawReplayDone {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read replay: %v", err)
+		}
+		if strings.Contains(string(data), string(eventchan.HarnessForge)) {
+			t.Fatalf("replay leaked host-only channel %s: %s", eventchan.HarnessForge, string(data))
+		}
+		if strings.Contains(string(data), "granted-replay") {
+			sawGrantedReplay = true
+		}
+		var frame ServerFrame
+		if err := json.Unmarshal(data, &frame); err == nil && frame.Type == frameTypeReplay && frame.ID == "replay-1" {
+			sawReplayDone = true
+		}
+	}
+	if !sawGrantedReplay {
+		t.Fatal("replay completed without delivering the retained granted ProviderItemEvent")
+	}
+
+	// 7. Live delivery after replay: host-only first, then a granted marker.
 	if _, err := bus.Emit(eventchan.HarnessForge, map[string]any{"live": "secret"}); err != nil {
 		t.Fatal(err)
 	}
@@ -598,10 +704,10 @@ func TestPairedSessionOnLoopbackHoldsRemoteTrustBoundary(t *testing.T) {
 	for !sawLiveMarker {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			t.Fatalf("read event/replay: %v", err)
+			t.Fatalf("read live event: %v", err)
 		}
 		if strings.Contains(string(data), string(eventchan.HarnessForge)) {
-			t.Fatalf("leaked host-only channel %s: %s", eventchan.HarnessForge, string(data))
+			t.Fatalf("live delivery leaked host-only channel %s: %s", eventchan.HarnessForge, string(data))
 		}
 		if strings.Contains(string(data), "final-marker") {
 			sawLiveMarker = true
@@ -784,7 +890,7 @@ func TestWSUpgradeMixedCarrierPrecedence(t *testing.T) {
 		}
 		_ = c.Close(websocket.StatusNormalClosure, "")
 
-		for _, badTicket := range []string{spent, "bogus-ticket", ""} {
+		for _, badTicket := range []string{spent, "bogus-ticket", "", "%ZZ"} {
 			_, resp, err := websocket.Dial(context.Background(),
 				"ws://"+srv.Addr()+WSPath+"?token=matrix-token&"+WSTicketParam+"="+badTicket,
 				&websocket.DialOptions{HTTPHeader: http.Header{

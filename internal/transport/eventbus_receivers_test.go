@@ -69,3 +69,39 @@ func TestRemoteReceiverCountIgnoresChannelSubscription(t *testing.T) {
 		t.Fatalf("ChannelSubscriberCount = %d, want 0 — the two questions are different", got)
 	}
 }
+
+// TestSubscribeWithReplayBaselineFilteredClassifiesRemoteOrigin pins that
+// filtered subscription initializes originLoopback=false explicitly as remote
+// (not unset), so RemoteReceiverCount counts remote preview-granted sockets
+// and AudienceLoopbackOnly events are dropped at enqueue time.
+func TestSubscribeWithReplayBaselineFilteredClassifiesRemoteOrigin(t *testing.T) {
+	bus := NewEventBus(8)
+	defer bus.Close()
+
+	hostSub, _ := bus.SubscribeWithReplayBaselineFiltered(true, sessionScopeFilter([]string{string(ScopePreviewOpen)}, true))
+	defer hostSub.Close()
+	if got := bus.RemoteReceiverCount(eventchan.DevServerList.String()); got != 0 {
+		t.Fatalf("host filtered subscriber counted as remote: %d", got)
+	}
+
+	remoteSub, _ := bus.SubscribeWithReplayBaselineFiltered(false, sessionScopeFilter([]string{string(ScopePreviewOpen)}, false))
+	defer remoteSub.Close()
+	if got := bus.RemoteReceiverCount(eventchan.DevServerList.String()); got != 1 {
+		t.Fatalf("remote filtered subscriber RemoteReceiverCount = %d, want 1", got)
+	}
+
+	// Enqueue-time audience filtering must drop AudienceLoopbackOnly events
+	// on the remote filtered subscriber even with an inactive scope filter.
+	unscopedRemote, _ := bus.SubscribeWithReplayBaselineFiltered(false, eventScopeFilter{})
+	defer unscopedRemote.Close()
+	if _, err := bus.Emit(eventchan.HarnessForge, "host-only"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bus.Emit(eventchan.DevServerList, "allowed"); err != nil {
+		t.Fatal(err)
+	}
+	ev := <-unscopedRemote.Events()
+	if ev.Channel != eventchan.DevServerList.String() {
+		t.Fatalf("unscoped remote filtered subscriber received %q, want %q", ev.Channel, eventchan.DevServerList)
+	}
+}

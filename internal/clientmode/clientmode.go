@@ -554,13 +554,15 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var upstream struct {
-		Remote        bool     `json:"remote"`
-		SessionScopes []string `json:"sessionScopes"`
+		Remote        bool      `json:"remote"`
+		SessionScopes *[]string `json:"sessionScopes"`
 	}
 	_ = json.Unmarshal(body, &upstream)
 	remote := s.remote || upstream.Remote
-	scopes := s.carrier.SessionScopes()
-	if len(scopes) == 0 && len(upstream.SessionScopes) > 0 {
+	var scopes *[]string
+	if carrierScopes := s.carrier.SessionScopes(); carrierScopes != nil {
+		scopes = &carrierScopes
+	} else if upstream.SessionScopes != nil {
 		scopes = upstream.SessionScopes
 	}
 
@@ -655,12 +657,12 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 // client-side replica rather than pointing it at another backend's
 // database). That is its own change; the workflow is served today by
 // opening the harness URL directly.
-func (s *Server) manifestJSON(r *http.Request, remote bool, sessionScopes []string) ([]byte, error) {
+func (s *Server) manifestJSON(r *http.Request, remote bool, sessionScopes *[]string) ([]byte, error) {
 	manifest, err := json.Marshal(struct {
-		WSURL         string   `json:"wsUrl"`
-		LaunchID      string   `json:"launchId,omitempty"`
-		Remote        bool     `json:"remote,omitempty"`
-		SessionScopes []string `json:"sessionScopes,omitempty"`
+		WSURL         string    `json:"wsUrl"`
+		LaunchID      string    `json:"launchId,omitempty"`
+		Remote        bool      `json:"remote,omitempty"`
+		SessionScopes *[]string `json:"sessionScopes,omitempty"`
 	}{
 		WSURL:         transport.DeriveWSURL(r),
 		LaunchID:      s.launchID,

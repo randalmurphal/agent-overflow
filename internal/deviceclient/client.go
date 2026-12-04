@@ -376,8 +376,14 @@ func (c *Client) Session() Session {
 
 // SessionScopes returns a copy of the paired session's granted scopes so
 // carriers forwarding a paired upstream can populate manifest sessionScopes.
+// Always non-nil so callers distinguish an explicitly empty grant set from
+// an unpaired launch-credential carrier.
 func (c *Client) SessionScopes() []string {
-	return c.Session().Scopes
+	scopes := c.Session().Scopes
+	if scopes == nil {
+		return []string{}
+	}
+	return scopes
 }
 
 // Endpoint is the stable base callers address, promoted to HTTPS when pinned.
