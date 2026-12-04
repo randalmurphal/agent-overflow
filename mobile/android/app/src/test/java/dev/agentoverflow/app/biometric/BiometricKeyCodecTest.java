@@ -167,6 +167,54 @@ public class BiometricKeyCodecTest {
     }
 
     @Test
+    public void hardwareAvailabilityGateProtectsExistingKeysAndCachesDefiniteVerdicts() {
+        // 1. Existing hardware key returns true without invoking fresh key generation,
+        //    even when fresh generation would throw a transient Keystore error.
+        BiometricKeyCodec.HardwareAvailabilityGate enrolledGate = new BiometricKeyCodec.HardwareAvailabilityGate();
+        int[] freshCalls = {0};
+        assertTrue(enrolledGate.check(() -> true, () -> {
+            freshCalls[0]++;
+            throw new RuntimeException("transient keystore failure");
+        }));
+        assertEquals(0, freshCalls[0]);
+        assertTrue(enrolledGate.check(() -> false, () -> {
+            freshCalls[0]++;
+            return false;
+        }));
+        assertEquals(0, freshCalls[0]);
+
+        // 2. Definite software-only verdict is cached so subsequent calls do not re-probe.
+        BiometricKeyCodec.HardwareAvailabilityGate swGate = new BiometricKeyCodec.HardwareAvailabilityGate();
+        int[] swProbes = {0};
+        assertFalse(swGate.check(() -> false, () -> {
+            swProbes[0]++;
+            return false;
+        }));
+        assertFalse(swGate.check(() -> false, () -> {
+            swProbes[0]++;
+            return true;
+        }));
+        assertEquals(1, swProbes[0]);
+
+        // 3. Transient probe exception returns false without caching, so recovery succeeds on retry.
+        BiometricKeyCodec.HardwareAvailabilityGate transientGate = new BiometricKeyCodec.HardwareAvailabilityGate();
+        int[] attempts = {0};
+        assertFalse(transientGate.check(() -> false, () -> {
+            attempts[0]++;
+            throw new RuntimeException("keystore busy");
+        }));
+        assertTrue(transientGate.check(() -> false, () -> {
+            attempts[0]++;
+            return true;
+        }));
+        assertTrue(transientGate.check(() -> false, () -> {
+            attempts[0]++;
+            return false;
+        }));
+        assertEquals(2, attempts[0]);
+    }
+
+    @Test
     public void promptGateSerializesConcurrentAttempts() {
         BiometricKeyCodec.PromptGate gate = new BiometricKeyCodec.PromptGate();
         assertFalse(gate.isActive());

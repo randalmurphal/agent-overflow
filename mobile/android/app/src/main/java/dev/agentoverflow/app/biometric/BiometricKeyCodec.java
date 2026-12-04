@@ -313,6 +313,52 @@ public final class BiometricKeyCodec {
     }
 
     /**
+     * Caches hardware-backed Keystore availability: checks for an existing
+     * hardware key first so transient keygen failures cannot disable an
+     * already-enrolled device, probes fresh generation only when needed,
+     * caches definite hardware/software verdicts, and leaves transient probe
+     * errors uncached so a later check can retry.
+     */
+    public static final class HardwareAvailabilityGate {
+        public interface ExistingKeyCheck {
+            boolean hasHardwareKey();
+        }
+
+        public interface FreshKeyProbe {
+            /**
+             * Returns {@code true} if hardware-backed, {@code false} if
+             * software-only, or throws on a transient Keystore error.
+             */
+            boolean probe() throws Exception;
+        }
+
+        private volatile Boolean cached;
+
+        public boolean check(ExistingKeyCheck existing, FreshKeyProbe fresh) {
+            Boolean value = cached;
+            if (value != null) {
+                return value;
+            }
+            synchronized (this) {
+                if (cached != null) {
+                    return cached;
+                }
+                if (existing.hasHardwareKey()) {
+                    cached = Boolean.TRUE;
+                    return true;
+                }
+                try {
+                    boolean supported = fresh.probe();
+                    cached = supported;
+                    return supported;
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    /**
      * Single-prompt concurrency gate preventing stacked {@code BiometricPrompt}
      * invocations from overlapping on the Android activity.
      */

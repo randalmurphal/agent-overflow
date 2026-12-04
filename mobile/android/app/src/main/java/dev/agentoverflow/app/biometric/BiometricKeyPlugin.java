@@ -95,7 +95,8 @@ public class BiometricKeyPlugin extends Plugin {
     private final Object slotLock = new Object();
     // Process-local cache of whether Android Keystore actually backs EC P-256
     // keys in hardware (StrongBox or TEE), verified via KeyInfo.
-    private volatile Boolean cachedHardwareKeystore;
+    private final BiometricKeyCodec.HardwareAvailabilityGate hardwareAvailabilityGate =
+            new BiometricKeyCodec.HardwareAvailabilityGate();
 
     @Override
     protected void handleOnDestroy() {
@@ -735,43 +736,42 @@ public class BiometricKeyPlugin extends Plugin {
      * cannot disable an already-enrolled device.
      */
     private boolean hasHardwareBackedKeystore() {
-        Boolean cached = cachedHardwareKeystore;
-        if (cached != null) {
-            return cached;
-        }
-        synchronized (slotLock) {
-            if (cachedHardwareKeystore != null) {
-                return cachedHardwareKeystore;
-            }
-            if (hasExistingHardwareKey()) {
-                cachedHardwareKeystore = Boolean.TRUE;
-                return true;
-            }
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                        && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
-                    try {
-                        KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, true, false);
-                        verifyHardwareKeyLevel(kp.getPrivate(), true);
-                        cachedHardwareKeystore = Boolean.TRUE;
-                        return true;
-                    } catch (ProviderException ignored) {
-                        deleteHardwareProbeAlias();
+        return hardwareAvailabilityGate.check(
+                () -> {
+                    synchronized (slotLock) {
+                        return hasExistingHardwareKey();
+                    }
+                },
+                () -> {
+                    synchronized (slotLock) {
+                        return probeFreshHardwareKeystore();
                     }
                 }
-                KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, false, false);
-                verifyHardwareKeyLevel(kp.getPrivate(), false);
-                cachedHardwareKeystore = Boolean.TRUE;
-                return true;
-            } catch (HardwareKeyUnavailableException e) {
-                cachedHardwareKeystore = Boolean.FALSE;
-                return false;
-            } catch (Exception e) {
-                Log.w(LOG_TAG, "hardware keystore availability probe failed", e);
-                return false;
-            } finally {
-                deleteHardwareProbeAlias();
+        );
+    }
+
+    private boolean probeFreshHardwareKeystore() throws Exception {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
+                try {
+                    KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, true, false);
+                    verifyHardwareKeyLevel(kp.getPrivate(), true);
+                    return true;
+                } catch (ProviderException ignored) {
+                    deleteHardwareProbeAlias();
+                }
             }
+            KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, false, false);
+            verifyHardwareKeyLevel(kp.getPrivate(), false);
+            return true;
+        } catch (HardwareKeyUnavailableException e) {
+            return false;
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "hardware keystore availability probe failed", e);
+            throw e;
+        } finally {
+            deleteHardwareProbeAlias();
         }
     }
 
