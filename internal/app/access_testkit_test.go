@@ -109,14 +109,23 @@ func dialPairedSessionSocket(t *testing.T, srv *transport.Server, credential, th
 	return conn
 }
 
-// assertSessionSocketClosed verifies that a live WebSocket is torn down
-// promptly after its session or device is revoked.
+// assertSessionSocketClosed verifies that the server force-closes a live
+// WebSocket promptly after its session or device is revoked. Checking
+// ctx.Err() before err is essential: coder/websocket returns an error on
+// deadline expiry too, so accepting every Read error would pass vacuously if
+// the server left the socket open.
 func assertSessionSocketClosed(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, _, err := conn.Read(ctx); err == nil {
-		t.Fatal("revoked session socket stayed open and delivered another frame")
+	for {
+		_, _, err := conn.Read(ctx)
+		if ctx.Err() != nil {
+			t.Fatalf("revoked session socket stayed open past deadline: %v", err)
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 

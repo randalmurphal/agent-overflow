@@ -579,10 +579,10 @@ func TestRevokeReachesTheLiveSockets(t *testing.T) {
 	if err := app.RevokeAccessSession(firstGrant.SessionID); err != nil {
 		t.Fatalf("RevokeAccessSession: %v", err)
 	}
-	assertSessionSocketClosed(t, firstConn)
 	if got := srv.SessionConns().CountForSession(firstGrant.SessionID); got != 0 {
 		t.Fatalf("CountForSession(first) after revoke = %d, want 0", got)
 	}
+	assertSessionSocketClosed(t, firstConn)
 
 	// A device-wide revocation reaches every session the device holds,
 	// including one paired after the first was revoked — which is what a
@@ -603,10 +603,10 @@ func TestRevokeReachesTheLiveSockets(t *testing.T) {
 	if revoked.ConnectionsClosed != 1 {
 		t.Fatalf("ConnectionsClosed = %d, want 1", revoked.ConnectionsClosed)
 	}
-	assertSessionSocketClosed(t, secondConn)
 	if got := srv.SessionConns().CountForSession(secondGrant.SessionID); got != 0 {
 		t.Fatalf("CountForSession(second) after device revoke = %d, want 0", got)
 	}
+	assertSessionSocketClosed(t, secondConn)
 }
 
 // TestRestoreDeviceReadmitsItToTheOverview — restore is the surface's
@@ -663,10 +663,10 @@ func TestRevokeReachesSocketsWhenTheTransportBootsFirst(t *testing.T) {
 	if err := app.RevokeAccessSession(grant.SessionID); err != nil {
 		t.Fatalf("RevokeAccessSession: %v", err)
 	}
-	assertSessionSocketClosed(t, conn)
 	if got := srv.SessionConns().CountForSession(grant.SessionID); got != 0 {
 		t.Fatalf("registry attached before the session core booted left %d socket(s) open", got)
 	}
+	assertSessionSocketClosed(t, conn)
 }
 
 // TestRevokeAccessDevice_RefusesTheLocalPageChannel — that row is not a

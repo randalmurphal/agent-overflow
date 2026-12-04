@@ -608,21 +608,22 @@ describe('<TransportStatusBanner> and the bundle notice', () => {
 
       const { getByTestId } = render(TransportStatusBanner);
       await settleBootGrace();
+      const initialText = getByTestId('transport-status-banner').textContent;
 
       // 1. Success invokes signInWithPasskey and then redialAfterSignIn.
       await fireEvent.click(getByTestId('transport-status-passkey'));
       await vi.waitFor(() => expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1));
 
-      // 2. Dismissed prompt stays quiet and does not redial.
+      // 2. Dismissed prompt preserves the original banner text and does not redial.
       credResult = null;
       await fireEvent.click(getByTestId('transport-status-passkey'));
       await vi.waitFor(() =>
         expect((getByTestId('transport-status-passkey') as HTMLButtonElement).disabled).toBe(false),
       );
       expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1);
-      expect(getByTestId('transport-status-banner').textContent).not.toContain('passkey_refused');
+      expect(getByTestId('transport-status-banner').textContent).toBe(initialText);
 
-      // 3. Server refusal displays its error message in the banner.
+      // 3. Server refusal displays the formatted refusal message in the banner.
       credResult = mockAssertionCredential('pk-banner');
       vi.stubGlobal(
         'fetch',
@@ -636,7 +637,9 @@ describe('<TransportStatusBanner> and the bundle notice', () => {
       );
       await fireEvent.click(getByTestId('transport-status-passkey'));
       await vi.waitFor(() =>
-        expect(getByTestId('transport-status-banner').textContent).toContain('passkey'),
+        expect(getByTestId('transport-status-banner').textContent).toContain(
+          'That passkey could not be verified.',
+        ),
       );
       expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1);
     } finally {

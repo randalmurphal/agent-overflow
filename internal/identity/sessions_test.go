@@ -268,6 +268,8 @@ func TestRevokeUnderConcurrentLiveNeverResurrects(t *testing.T) {
 			// live row, and pauses right before installing into s.live.
 			entered := make(chan struct{})
 			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			var once sync.Once
 			hook := func() {
 				once.Do(func() {
@@ -277,6 +279,7 @@ func TestRevokeUnderConcurrentLiveNeverResurrects(t *testing.T) {
 			}
 			sessions.onBeforeLiveCacheInstall.Store(&hook)
 			defer sessions.onBeforeLiveCacheInstall.Store(nil)
+			defer unblock()
 
 			done := make(chan Reason, 1)
 			go func() {
@@ -284,10 +287,18 @@ func TestRevokeUnderConcurrentLiveNeverResurrects(t *testing.T) {
 				done <- reason
 			}()
 
-			<-entered
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for Live() to reach cache-install barrier")
+			}
 			tc.revoke(t, sessions, session)
-			close(release)
-			<-done
+			unblock()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for Live() to finish after barrier release")
+			}
 
 			if got := sessions.cachedCount(); got != 0 {
 				t.Fatalf("fast path holds %d entries after %s", got, tc.name)

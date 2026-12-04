@@ -90,10 +90,10 @@ func TestReRevokingADeviceStillSweepsAndCloses(t *testing.T) {
 	if !revoked.DeviceMoved || revoked.SessionsEnded != 1 || revoked.ConnectionsClosed != 1 {
 		t.Fatalf("first revoke = %+v, want the device, 1 session, 1 connection", revoked)
 	}
-	assertSessionSocketClosed(t, conn)
 	if got := srv.SessionConns().CountForSession(first.ID); got != 0 {
 		t.Fatalf("CountForSession after revoke = %d, want 0", got)
 	}
+	assertSessionSocketClosed(t, conn)
 
 	// A second revoke of an already-revoked device: nothing left to sweep,
 	// and the call says so instead of reporting the same success the first
