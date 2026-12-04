@@ -16,7 +16,7 @@ import {
   pageServedOverLoopback,
   validateWsUrl,
 } from './bootstrap';
-import { clearPairedSession, redeemPairing } from './deviceSession';
+import { clearPairedSession, onPairedSessionChanged, redeemPairing } from './deviceSession';
 import { isHostWindow } from './pageHost';
 import { setHomeEndpoint } from './homeEndpoint';
 import { fetchBackendManifest } from './manifestBackends';
@@ -26,7 +26,7 @@ import { manifestBackendDescriptors } from './manifestBackends';
 import { BackendStartingError, STARTUP_REPORT_LIMIT_BYTES } from './startupProgress';
 import { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable } from './passkey';
 import { HOME_BACKEND } from './backendKey';
-import { __resetScopesForTest, grantedScopes, hasScope } from './scopes';
+import { __resetScopesForTest, grantedScopes, hasScope, pageGrantsKnown } from './scopes';
 
 describe('isLoopbackHostname', () => {
   it('accepts every host that names this machine', () => {
@@ -716,11 +716,12 @@ describe('defaultBootstrap', () => {
       let resolveJson!: (body: unknown) => void;
       const pendingJson = new Promise<unknown>((resolve) => { resolveJson = resolve; });
       const pendingResp = new Response('', { status: 200, headers: { 'content-type': 'application/json' } });
-      vi.spyOn(pendingResp, 'json').mockReturnValue(pendingJson);
+      const jsonSpy = vi.spyOn(pendingResp, 'json').mockReturnValue(pendingJson);
       vi.stubGlobal('fetch', vi.fn(async () => pendingResp));
 
       const inflight = defaultBootstrap();
-      await vi.waitFor(() => expect(resolveJson).toBeTypeOf('function'));
+      // Wait until resp.json() has actually been entered (past fetchAuthenticatedManifest).
+      await vi.waitFor(() => expect(jsonSpy).toHaveBeenCalledTimes(1));
 
       // Re-pair HOME while the old manifest's JSON body is still being read.
       await redeemPairing(
@@ -737,6 +738,10 @@ describe('defaultBootstrap', () => {
       await expect(inflight).rejects.toThrow(/paired session changed/);
       expect(passkeysUsable(HOME_BACKEND)).toBe(false);
       expect(passkeyOfferAnswered(HOME_BACKEND)).toBe(false);
+      expect(pageGrantsKnown()).toBe(false);
+      // Clearing sess-2 confirms no stale carriedScopes were written underneath it.
+      clearPairedSession();
+      expect(pageGrantsKnown()).toBe(false);
     } finally {
       clearPairedSession();
       if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
@@ -810,6 +815,136 @@ describe('defaultBootstrap', () => {
       expect(err).toBeInstanceOf(Error);
       expect(err).not.toBeInstanceOf(BootstrapRejectedError);
       expect((err as Error).message).toMatch(/paired session changed/);
+    } finally {
+      clearPairedSession();
+    }
+  });
+
+  it('cancels the response body when rejecting a stale HTTP 200 after an in-place re-pair', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let resolveFetch!: (resp: Response) => void;
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; })));
+
+      const inflight = defaultBootstrap();
+      await vi.waitFor(() => expect(resolveFetch).toBeTypeOf('function'));
+
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      const staleResp = manifestResponse({ wsUrl: SAME_ORIGIN_WS });
+      const cancel = vi.spyOn(staleResp.body!, 'cancel');
+      resolveFetch(staleResp);
+
+      await expect(inflight).rejects.toThrow(/paired session changed/);
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      clearPairedSession();
+    }
+  });
+
+  it('throws BootstrapRejectedError when renewal ends an empty slot, but rejects as changed if replaced', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      // 1. Truly empty slot after renewal ends -> BootstrapRejectedError.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(JSON.stringify({ reason: 'revoked_device' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response('unauthorized', { status: 401 });
+        }),
+      );
+      await expect(defaultBootstrap()).rejects.toBeInstanceOf(BootstrapRejectedError);
+
+      // 2. Replacement session arrives right after renewal clears sess-2 and
+      // returns { kind: 'ended' } -> NOT BootstrapRejectedError.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(JSON.stringify({ reason: 'revoked_device' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response('unauthorized', { status: 401 });
+        }),
+      );
+      // Simulate another tab finishing pairing right as renewal clears sess-2
+      // and returns { kind: 'ended' }.
+      const unsub = onPairedSessionChanged((backend) => {
+        if (backend !== HOME_BACKEND) return;
+        unsub();
+        localStorage.setItem(
+          'agent-overflow:deviceSession',
+          JSON.stringify({
+            sessionId: 'sess-3',
+            credential: 'cred-sess-3',
+            refreshSecret: 'ref-sess-3',
+            expiresAtMs: Date.now() + 900_000,
+          }),
+        );
+      });
+      try {
+        const err = await defaultBootstrap().catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(BootstrapRejectedError);
+        expect((err as Error).message).toMatch(/paired session changed/);
+      } finally {
+        unsub();
+      }
     } finally {
       clearPairedSession();
     }

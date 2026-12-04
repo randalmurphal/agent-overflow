@@ -386,10 +386,18 @@ async function fetchAuthenticatedManifest(
   }
   if (!resp.ok) {
     // Recheck binding before classifying a refusal as terminal so an in-place
-    // re-pair while the first fetch or retry was pending never latches
-    // pairing-required on top of the healthy replacement session. Preserve
-    // BootstrapRejectedError when renewal itself ended the original session.
-    if (!renewalEnded) assertStillBound();
+    // re-pair while the first fetch, renewal, or retry was pending never
+    // latches pairing-required on top of the healthy replacement session.
+    // Preserve BootstrapRejectedError when renewal ended the original session
+    // and the slot is still empty.
+    if (renewalEnded) {
+      assertAttachmentAndEndpoint();
+      if (pairedSessionId(backend) !== null) {
+        throw new Error('paired session changed');
+      }
+    } else {
+      assertStillBound();
+    }
     if (!CREDENTIAL_REFUSED_STATUSES.has(resp.status)) {
       // Transient: the server is up but not serving the manifest yet
       // (a 503 readiness gate with no report, 500 startup failure) or
@@ -400,7 +408,16 @@ async function fetchAuthenticatedManifest(
     }
     throw new BootstrapRejectedError(resp.status, paired);
   }
-  assertStillBound();
+  try {
+    assertStillBound();
+  } catch (err) {
+    try {
+      await resp.body?.cancel();
+    } catch {
+      // Preserve the binding error if stream cancellation also fails.
+    }
+    throw err;
+  }
   return resp;
 }
 
