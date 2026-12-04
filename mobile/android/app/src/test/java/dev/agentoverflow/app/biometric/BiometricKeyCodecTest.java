@@ -1,0 +1,121 @@
+package dev.agentoverflow.app.biometric;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+public class BiometricKeyCodecTest {
+
+    @Test
+    public void derToRaw64RoundTripsRealEcdsaP256Signatures() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair kp = kpg.generateKeyPair();
+
+        // Run multiple iterations to hit both 31-byte, 32-byte, and 33-byte (0x00-padded) DER ints.
+        for (int i = 0; i < 64; i++) {
+            byte[] msg = ("step-up-challenge-" + i).getBytes(StandardCharsets.UTF_8);
+            Signature signer = Signature.getInstance("SHA256withECDSA");
+            signer.initSign(kp.getPrivate());
+            signer.update(msg);
+            byte[] der = signer.sign();
+
+            byte[] raw64 = BiometricKeyCodec.derToRaw64(der);
+            assertEquals(64, raw64.length);
+
+            byte[] reconstructedDer = BiometricKeyCodec.raw64ToDer(raw64);
+            Signature verifier = Signature.getInstance("SHA256withECDSA");
+            verifier.initVerify(kp.getPublic());
+            verifier.update(msg);
+            assertTrue("reconstructed DER must verify", verifier.verify(reconstructedDer));
+        }
+    }
+
+    @Test
+    public void ecPublicKeyToJwkJsonEmitsCanonicalRfc7638Format() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        ECPublicKey pub = (ECPublicKey) kpg.generateKeyPair().getPublic();
+
+        String jwkJson = BiometricKeyCodec.ecPublicKeyToJwkJson(pub);
+        assertTrue(jwkJson.startsWith("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\""));
+        JSONObject parsed = new JSONObject(jwkJson);
+        assertEquals("EC", parsed.getString("kty"));
+        assertEquals("P-256", parsed.getString("crv"));
+        assertEquals(32, BiometricKeyCodec.decodeBase64Url(parsed.getString("x")).length);
+        assertEquals(32, BiometricKeyCodec.decodeBase64Url(parsed.getString("y")).length);
+    }
+
+    @Test
+    public void toFixedUnsigned32LeftPadsShortCoordinates() {
+        byte[] out = BiometricKeyCodec.toFixedUnsigned32(BigInteger.valueOf(0x2a));
+        assertEquals(32, out.length);
+        for (int i = 0; i < 31; i++) {
+            assertEquals(0, out[i]);
+        }
+        assertEquals(0x2a, out[31]);
+    }
+
+    @Test
+    public void derToRaw64RejectsMalformedInputs() {
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(null));
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(new byte[]{0x30, 0x00}));
+        // Trailing garbage after a valid DER signature.
+        byte[] valid = BiometricKeyCodec.raw64ToDer(new byte[64]);
+        byte[] withGarbage = new byte[valid.length + 1];
+        System.arraycopy(valid, 0, withGarbage, 0, valid.length);
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(withGarbage));
+        // Negative r integer (high bit set without leading 0x00).
+        byte[] neg = new byte[]{0x30, 0x06, 0x02, 0x01, (byte) 0x80, 0x02, 0x01, 0x01};
+        assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.derToRaw64(neg));
+    }
+
+    @Test
+    public void keystoreAliasIsDeterministicSafeAndDistinctPerBackend() {
+        String home = BiometricKeyCodec.keystoreAlias("");
+        String remoteA = BiometricKeyCodec.keystoreAlias("backend-uuid-a");
+        String remoteB = BiometricKeyCodec.keystoreAlias("backend-uuid-b");
+
+        assertEquals(home, BiometricKeyCodec.keystoreAlias(null));
+        assertTrue(home.startsWith("ao_stepup_"));
+        assertEquals(42, home.length());
+        assertNotEquals(home, remoteA);
+        assertNotEquals(remoteA, remoteB);
+    }
+
+    @Test
+    public void base64UrlRoundTripsWithoutPadding() {
+        byte[] data = new byte[]{0, 1, 2, (byte) 0xfb, (byte) 0xff};
+        String encoded = BiometricKeyCodec.encodeBase64Url(data);
+        assertFalse(encoded.contains("="));
+        assertFalse(encoded.contains("+"));
+        assertFalse(encoded.contains("/"));
+        assertArrayEquals(data, BiometricKeyCodec.decodeBase64Url(encoded));
+    }
+
+    @Test
+    public void promptGateSerializesConcurrentAttempts() {
+        BiometricKeyCodec.PromptGate gate = new BiometricKeyCodec.PromptGate();
+        assertFalse(gate.isActive());
+        assertTrue(gate.tryAcquire());
+        assertTrue(gate.isActive());
+        assertFalse(gate.tryAcquire());
+        gate.release();
+        assertFalse(gate.isActive());
+        assertTrue(gate.tryAcquire());
+    }
+}

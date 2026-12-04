@@ -37,6 +37,8 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2367642633: 'thread', // AttachThreadWorktree
 	4095667805: 'thread', // AutoResumeThread
 	2098425262: 'thread', // BackgroundClaudeTask
+	1636383463: 'home', // BeginDeviceStepUp
+	1906694983: 'home', // BeginDeviceStepUpEnrollment
 	3647000619: 'selected', // BeginDictation
 	3256859589: 'thread', // BeginDraftProjectTransfer
 	110177777: 'selected', // BeginLiveDictation
@@ -113,6 +115,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1742610839: 'home', // DeleteTrackerComment
 	2679403039: 'home', // DeleteTrackerWorklog
 	604263015: 'home', // DevicePairingStatus
+	3310838678: 'home', // DeviceStepUpStatus
 	1721991996: 'selected', // DictationSources
 	1061100039: 'selected', // DisallowPreviewPort
 	2309612888: 'selected', // DiscardUnpreparedThreadTransfer
@@ -134,6 +137,8 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	670991272: 'home', // EditTrackerWorklog
 	2206254666: 'home', // EvaluateTrackerDashboard
 	1594348919: 'selected', // FetchForgeAttachment
+	1264610035: 'home', // FinishDeviceStepUp
+	310415259: 'home', // FinishDeviceStepUpEnrollment
 	2178028847: 'selected', // FinishDictation
 	3774452621: 'selected', // FinishLiveDictation
 	1601396603: 'home', // FinishPasskeyRegistration
@@ -423,6 +428,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	419612356: 'workspace', // RemoteCommandStart
 	3021549306: 'selected', // RemoteCommandStatus
 	3005272623: 'home', // RemoveBackend
+	3256977779: 'home', // RemoveDeviceStepUpKey
 	2899196344: 'workspace', // RemoveOtherWorktree
 	684418419: 'home', // RemoveProviderAccount
 	21628411: 'home', // RemoveTrackerConnection

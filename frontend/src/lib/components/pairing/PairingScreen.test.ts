@@ -4,7 +4,26 @@ import PairingScreen from './PairingScreen.svelte';
 import type { PairingPayload } from '../../transport/deviceSession';
 import { storedBackendEndpoint } from '../../transport/homeEndpoint';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetBiometricStepUpStateForTest } from '../../transport/biometricStepUpState';
+import type { BiometricKeyPlugin } from '../../native/plugins';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+
+const biometricBridge = vi.hoisted(() => ({
+  current: null as BiometricKeyPlugin | null,
+}));
+
+vi.mock('../../native/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../native/plugins')>();
+  return {
+    ...actual,
+    appPlugin: async () => null,
+    biometricKeyPlugin: async () => biometricBridge.current,
+  };
+});
+
+vi.mock('../../native/networkPlugin', () => ({
+  networkPlugin: async () => null,
+}));
 import { jsonResponse, makeTokenGrantResponse, mockAssertionCredential, stubWebAuthn } from '../../../test/helpers/auth';
 
 // Driven through the REAL deviceSession module with a stubbed global
@@ -40,6 +59,9 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear();
   __resetPasskeyOfferForTest();
+  __resetBiometricStepUpStateForTest();
+  biometricBridge.current = null;
+  Reflect.deleteProperty(window, 'Capacitor');
   Reflect.deleteProperty(window, 'PublicKeyCredential');
   Reflect.deleteProperty(navigator, 'credentials');
   vi.unstubAllGlobals();
@@ -513,5 +535,93 @@ describe('PairingScreen', () => {
     } finally {
       restoreWebAuthn();
     }
+  });
+
+  it('offers hardware biometric step-up enrollment after activation on the native shell', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    const enrollKey = vi.fn(async () => ({
+      publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+      signature: 'sig-enroll',
+      keyLevel: 'strongbox' as const,
+    }));
+    biometricBridge.current = {
+      isAvailable: vi.fn(async () => ({
+        available: true,
+        strongBoxSupported: true,
+        reason: 'ok',
+      })),
+      hasKey: vi.fn(async () => ({ exists: false })),
+      enrollKey,
+      signChallenge: vi.fn(async () => ({ signature: 'sig-proof' })),
+      deleteKey: vi.fn(async () => ({ deleted: true })),
+    };
+    const statusMock = setBindingMock('DeviceStepUpStatus', async () => ({
+      enrolled: false,
+      canEnroll: true,
+    }));
+    setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
+      ceremonyId: 'bio-cer-1',
+      challenge: 'AQID',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+    const finishEnroll = setBindingMock('FinishDeviceStepUpEnrollment', async () => ({
+      enrolled: true,
+      keyLevel: 'strongbox',
+      enrolledAtMs: Date.now(),
+      canEnroll: false,
+    }));
+
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/auth/pair')) return grant();
+      if (url.endsWith('/auth/ticket')) {
+        return jsonResponse({ ticket: 'tik-1' });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const onDone = vi.fn();
+    const connect = vi.fn(async () => true);
+    const { getByRole, getByText } = render(PairingScreen, {
+      props: {
+        payload: { ...PAYLOAD, endpoint: 'https://desk.example' },
+        connect,
+        onDone,
+      },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByRole('heading', { name: 'Confirm on your computer' }));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Enable biometric confirmation?'));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(statusMock).toHaveBeenCalledTimes(1);
+
+    // Dismissing the biometric prompt stays quietly on the offer screen.
+    enrollKey.mockRejectedValueOnce(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+    await fireEvent.click(getByRole('button', { name: 'Enable biometric confirmation' }));
+    await vi.waitFor(() =>
+      expect(
+        (getByRole('button', { name: 'Enable biometric confirmation' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Accepting completes enrollment and invokes onDone.
+    await fireEvent.click(getByRole('button', { name: 'Enable biometric confirmation' }));
+    await vi.waitFor(() => getByText('Biometric confirmation enabled'));
+    expect(finishEnroll).toHaveBeenCalledWith(
+      'bio-cer-1',
+      '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+      'sig-enroll',
+      'strongbox',
+    );
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 });

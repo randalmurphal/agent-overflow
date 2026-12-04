@@ -308,3 +308,77 @@ export async function qrCodeHint(): Promise<number> {
   const hint = (mod?.CapacitorBarcodeScannerTypeHint as { QR_CODE?: number } | null)?.QR_CODE;
   return typeof hint === 'number' ? hint : 0;
 }
+
+/** Availability report from `BiometricKeyPlugin.isAvailable()`. */
+export interface BiometricKeyAvailability {
+  available: boolean;
+  strongBoxSupported: boolean;
+  reason: string;
+}
+
+/** Result from `BiometricKeyPlugin.hasKey()`. */
+export interface BiometricKeyHasKeyResult {
+  exists: boolean;
+  publicKeyJwk?: string;
+}
+
+/** Result from `BiometricKeyPlugin.enrollKey()`. */
+export interface BiometricKeyEnrollResult {
+  publicKeyJwk: string;
+  signature: string;
+  keyLevel: 'strongbox' | 'tee';
+}
+
+/** Result from `BiometricKeyPlugin.signChallenge()`. */
+export interface BiometricKeySignResult {
+  signature: string;
+}
+
+/**
+ * Hardware-backed biometric step-up signing plugin (`BiometricKeyPlugin.java`).
+ * Each paired backend gets an isolated Android Keystore EC P-256 key unlocked
+ * per signature via `BiometricPrompt.CryptoObject`.
+ */
+export interface BiometricKeyPlugin {
+  isAvailable(): Promise<BiometricKeyAvailability>;
+  hasKey(options: { alias: string }): Promise<BiometricKeyHasKeyResult>;
+  enrollKey(options: {
+    alias: string;
+    challenge: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<BiometricKeyEnrollResult>;
+  signChallenge(options: {
+    alias: string;
+    challenge: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<BiometricKeySignResult>;
+  deleteKey(options: { alias: string }): Promise<{ deleted: boolean }>;
+}
+
+/**
+ * The hardware biometric step-up plugin, or null off the shell or on an APK
+ * built before `BiometricKey` existed.
+ */
+export async function biometricKeyPlugin(): Promise<BiometricKeyPlugin | null> {
+  const mod = await loadModule(() => import('@capacitor/core'));
+  const cap = mod?.Capacitor as
+    | { isPluginAvailable?: (name: string) => boolean }
+    | null
+    | undefined;
+  if (typeof cap?.isPluginAvailable === 'function' && !cap.isPluginAvailable('BiometricKey')) {
+    return null;
+  }
+  const register = mod?.registerPlugin as
+    | ((name: string) => BiometricKeyPlugin)
+    | null
+    | undefined;
+  if (typeof register !== 'function') return null;
+  try {
+    return unthenable(register('BiometricKey'));
+  } catch (err) {
+    console.warn('native: the biometric key plugin did not register', err);
+    return null;
+  }
+}

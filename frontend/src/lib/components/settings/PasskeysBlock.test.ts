@@ -9,7 +9,21 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { mockAttestationCredential, stubWebAuthn } from '../../../test/helpers/auth';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetBiometricStepUpStateForTest } from '../../transport/biometricStepUpState';
+import type { BiometricKeyPlugin } from '../../native/plugins';
 import { HOME_BACKEND } from '../../transport/backendKey';
+
+const biometricBridge = vi.hoisted(() => ({
+  current: null as BiometricKeyPlugin | null,
+}));
+
+vi.mock('../../native/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../native/plugins')>();
+  return {
+    ...actual,
+    biometricKeyPlugin: async () => biometricBridge.current,
+  };
+});
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { getToasts } from '../../stores/toast.svelte';
@@ -395,5 +409,75 @@ describe('<PasskeysBlock>', () => {
     setPasskeysAvailableFromBootstrap(true, 'remote-b');
     await vi.waitFor(() => expect(add.disabled).toBe(false));
     __resetPasskeyOfferForTest();
+  });
+
+  it('renders native hardware biometric confirmation controls with enable and two-step remove', async () => {
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    let enrolled = false;
+    const deleteKey = vi.fn(async () => ({ deleted: true }));
+    biometricBridge.current = {
+      isAvailable: vi.fn(async () => ({
+        available: true,
+        strongBoxSupported: true,
+        reason: 'ok',
+      })),
+      hasKey: vi.fn(async () => ({ exists: enrolled })),
+      enrollKey: vi.fn(async () => ({
+        publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+        signature: 'sig-1',
+        keyLevel: 'strongbox' as const,
+      })),
+      signChallenge: vi.fn(async () => ({ signature: 'sig-2' })),
+      deleteKey,
+    };
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('DeviceStepUpStatus', async () => ({
+      enrolled,
+      keyLevel: enrolled ? 'strongbox' : undefined,
+      enrolledAtMs: enrolled ? Date.now() - 1_000 : undefined,
+      canEnroll: !enrolled,
+    }));
+    setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
+      ceremonyId: 'bio-settings-1',
+      challenge: 'AQID',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+    setBindingMock('FinishDeviceStepUpEnrollment', async () => {
+      enrolled = true;
+      return {
+        enrolled: true,
+        keyLevel: 'strongbox',
+        enrolledAtMs: Date.now(),
+        canEnroll: false,
+      };
+    });
+    const removeRpc = setBindingMock('RemoveDeviceStepUpKey', async () => {
+      enrolled = false;
+      return true;
+    });
+
+    try {
+      const { findByTestId, findByRole, findByText } = render(PasskeysBlock);
+      await findByTestId('biometric-step-up-block');
+      const enable = await findByRole('button', { name: 'Enable' });
+      await fireEvent.click(enable);
+
+      await findByText(/Active on this device · StrongBox hardware key/);
+      const remove = (await findByRole('button', { name: 'Remove' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(remove.disabled).toBe(false));
+      await fireEvent.click(remove);
+      const confirmRemove = await findByRole('button', { name: 'Confirm remove' });
+      await fireEvent.click(confirmRemove);
+
+      await vi.waitFor(() => expect(removeRpc).toHaveBeenCalledTimes(1));
+      expect(deleteKey).toHaveBeenCalledTimes(1);
+    } finally {
+      biometricBridge.current = null;
+      Reflect.deleteProperty(window, 'Capacitor');
+      __resetBiometricStepUpStateForTest();
+    }
   });
 });

@@ -46,10 +46,15 @@ seams under `frontend/src/lib/native/` are:
 - app lock and startup pairing adoption;
 - QR scanning and shell-local keybindings;
 - bundle synchronization;
-- push registration, presentation, retraction, and tap routing; and
+- push registration, presentation, retraction, and tap routing;
 - read-aloud through Android's TextToSpeech (`SpeechPlugin`), since the
   WebView has no `speechSynthesis`. Each reading queues every piece at once
-  so it continues in the background.
+  so it continues in the background; and
+- hardware-backed biometric step-up signing (`BiometricKeyPlugin`,
+  `native/biometricStepUp.ts`), which binds one Android Keystore EC P-256 key
+  per paired backend behind per-use `BiometricPrompt.CryptoObject` unlock to
+  satisfy `//ao:stepup` gates without changing `LockScreen` or ordinary WebView
+  device-key session proofs.
 
 Startup must process a `#pair=` invitation before first-run routing. Pairing by
 QR and by link uses the same payload validation and endpoint adoption. Neither
@@ -118,10 +123,13 @@ Cloud backup and device-to-device transfer remain disabled. Preserve
 storage domain in both backup rule sections. A restored device signing key would
 duplicate one registered device identity across two phones.
 
-Current biometric locking gates the screen, not storage encryption. The device
-key and cached thread replica remain protected by Android's app sandbox and disk
-encryption rather than a user-authenticated Keystore key. Do not describe the
-lock as encrypting stored data.
+Current biometric locking gates the screen, not storage encryption. The
+ordinary IndexedDB device signing key and cached thread replica remain
+protected by Android's app sandbox and disk encryption rather than a
+user-authenticated Keystore key, keeping `LockScreen` offline and OTA bundle
+rollback safe. Do not describe the app lock as encrypting stored data. Step-up
+signing uses a separate per-backend Android Keystore key (`BiometricKeyPlugin`,
+StrongBox with TEE fallback, `setInvalidatedByBiometricEnrollment(true)`).
 
 ## Verification boundaries
 
@@ -129,6 +137,10 @@ lock as encrypting stored data.
 `make e2e-android` proves WebView boot and native plugin integration only when an
 emulator is actually attached; a no-device skip is not evidence. Signed APK
 lifecycle and real push delivery are separate explicit manual modes.
+`BiometricKeyCodecTest` verifies JWK encoding, DER-to-raw-64 ECDSA conversion,
+alias derivation, and single-prompt serialization on the JVM; real Android
+Keystore StrongBox/TEE generation and `BiometricPrompt.CryptoObject` unlock
+require a physical Android device or biometric-enrolled emulator.
 
 Native network changes require JVM tests for certificate failures, late upload
 errors, bounded reads, and socket framing, plus the emulator path when WebView or
@@ -138,6 +150,8 @@ transport error with a generic missing-transfer error.
 
 ## Deferred
 
-iOS, Android share-target support, hardware-backed device keys, and encrypted
-replica storage remain out of scope until their designs and release workflows
-are explicitly approved.
+iOS, Android share-target support, native OS passkeys (`CredentialManager` /
+`/.well-known/assetlinks.json` / iOS Associated Domains; a future custom-domain
+option remains open), hardware-backed ordinary session signing keys, and
+encrypted replica storage remain out of scope until their designs and release
+workflows are explicitly approved.

@@ -1952,6 +1952,71 @@ export class DeviceRevocationResult {
 }
 
 /**
+ * DeviceStepUpChallengeResult is the wire payload returned by
+ * BeginDeviceStepUpEnrollment and BeginDeviceStepUp.
+ */
+export class DeviceStepUpChallengeResult {
+    "ceremonyId": string;
+    "challenge": string;
+    "expiresAtMs": number;
+
+    /** Creates a new DeviceStepUpChallengeResult instance. */
+    constructor($$source: Partial<DeviceStepUpChallengeResult> = {}) {
+        if (!("ceremonyId" in $$source)) {
+            this["ceremonyId"] = "";
+        }
+        if (!("challenge" in $$source)) {
+            this["challenge"] = "";
+        }
+        if (!("expiresAtMs" in $$source)) {
+            this["expiresAtMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DeviceStepUpChallengeResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DeviceStepUpChallengeResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DeviceStepUpChallengeResult($$parsedSource as Partial<DeviceStepUpChallengeResult>);
+    }
+}
+
+/**
+ * DeviceStepUpStatusResult reports whether the calling session's device holds
+ * an enrolled hardware-backed biometric step-up key and whether this session is
+ * currently authorized to enroll one.
+ */
+export class DeviceStepUpStatusResult {
+    "enrolled": boolean;
+    "keyLevel"?: string;
+    "enrolledAtMs"?: number;
+    "canEnroll": boolean;
+
+    /** Creates a new DeviceStepUpStatusResult instance. */
+    constructor($$source: Partial<DeviceStepUpStatusResult> = {}) {
+        if (!("enrolled" in $$source)) {
+            this["enrolled"] = false;
+        }
+        if (!("canEnroll" in $$source)) {
+            this["canEnroll"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DeviceStepUpStatusResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DeviceStepUpStatusResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DeviceStepUpStatusResult($$parsedSource as Partial<DeviceStepUpStatusResult>);
+    }
+}
+
+/**
  * DictationSources reports what this computer can dictate with. With
  * either source on, the composer offers a mic.
  */

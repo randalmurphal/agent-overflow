@@ -511,8 +511,9 @@ mechanism gap.
 
 ### Step-up (mandatory, not optional)
 
-A per-call fresh passkey (or host-presence) proof, never an ambient
-standing scope, is required for: minting pairing links (including opening a
+A per-call fresh passkey, hardware biometric step-up key (on the Android shell),
+or host-presence proof, never an ambient standing scope, is required for:
+minting pairing links (including opening a
 nearby/address pairing window with `OpenComputerPairing`), enrolling the selected
 computer with an agent peer, network bind /
 exposure changes, provider custom-env writes, MCP config writes, WSL
@@ -523,6 +524,43 @@ running a provider CLI's update command (`RunProviderUpdate`), which
 replaces the provider binary the host runs.
 These calls require step-up because they change credentials, prompt
 routing, or commands the host will execute.
+
+### Hardware-backed biometric step-up keys (Android shell)
+
+Because the Capacitor Android shell loads the SPA from a fixed local origin and
+native OS passkeys (`CredentialManager` / `/.well-known/assetlinks.json`) are
+deferred for per-machine Tailscale MagicDNS hosts (with a future custom-domain
+option remaining open), the Android shell satisfies `//ao:stepup` gates using a
+per-backend hardware-backed EC P-256 signing key managed by `BiometricKeyPlugin`:
+
+- **Key generation and unlock**: one Android Keystore `secp256r1` key per paired
+  backend alias, preferring StrongBox (`FEATURE_STRONGBOX_KEYSTORE`) with TEE
+  fallback, `setUserAuthenticationRequired(true)`, and
+  `setInvalidatedByBiometricEnrollment(true)`. API 30+ configures
+  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)`
+  so every signature requires fresh user verification; API 26-29 configures
+  validity duration `-1` with `BIOMETRIC_STRONG` and a `BiometricPrompt.CryptoObject`
+  cancel button.
+- **Ceremonies**: `BeginDeviceStepUpEnrollment` and
+  `FinishDeviceStepUpEnrollment` verify a fresh domain-separated challenge
+  signature and store the canonical P-256 JWK, unique RFC 7638 thumbprint, and
+  reported key level (`strongbox` or `tee`) on the non-revoked `devices` row
+  (authorized by either a single-use host-confirmed pairing permit or a fresh
+  step-up proof). `BeginDeviceStepUp` and `FinishDeviceStepUp` verify a fresh
+  challenge signature and issue the same single-use, session-bound `StepUpGrant`
+  consumed by `SpendStepUpToken`. `RemoveDeviceStepUpKey` is subtractive and
+  requires no step-up.
+- **Enrollment trust boundary**: the backend verifies cryptographic possession
+  of the enrolled P-256 private key via a fresh server-minted challenge
+  signature, binds the key uniquely to one live paired device row, and clears
+  all step-up key columns on `RevokeDevice` (never revived by `RestoreDevice`).
+  Per-signature biometric or device-credential gating is enforced locally by
+  Android Keystore and `BiometricPrompt.CryptoObject`; the backend does not
+  verify Google hardware-attestation certificate chains against external root
+  CAs.
+- **Separation of responsibilities**: `LockScreen` remains strictly local and
+  offline, and ordinary WebView IndexedDB device-key session proofs remain
+  untouched so OTA bundle rollback cannot break an existing paired session.
 
 ### Browser content lock
 

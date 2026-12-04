@@ -89,6 +89,8 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "AttachThreadWorktree", ID: 2367642633, Scope: "git:operate", Route: "thread", Budget: 12 * time.Minute},                          // main.App.AttachThreadWorktree
 	{Name: "AutoResumeThread", ID: 4095667805, Scope: "threads:operate", Route: "thread"},                                                    // main.App.AutoResumeThread
 	{Name: "BackgroundClaudeTask", ID: 2098425262, Scope: "threads:operate", Route: "thread"},                                                // main.App.BackgroundClaudeTask
+	{Name: "BeginDeviceStepUp", ID: 1636383463, Scope: "session", Route: "home", Remote: true},                                               // main.App.BeginDeviceStepUp
+	{Name: "BeginDeviceStepUpEnrollment", ID: 1906694983, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.BeginDeviceStepUpEnrollment
 	{Name: "BeginDictation", ID: 3647000619, Scope: "threads:operate", Route: "selected"},                                                    // main.App.BeginDictation
 	{Name: "BeginDraftProjectTransfer", ID: 3256859589, Scope: "threads:operate", Route: "thread", Remote: true},                             // main.App.BeginDraftProjectTransfer
 	{Name: "BeginLiveDictation", ID: 110177777, Scope: "threads:operate", Route: "selected"},                                                 // main.App.BeginLiveDictation
@@ -165,6 +167,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "DeleteTrackerComment", ID: 1742610839, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                         // main.App.DeleteTrackerComment
 	{Name: "DeleteTrackerWorklog", ID: 2679403039, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                         // main.App.DeleteTrackerWorklog
 	{Name: "DevicePairingStatus", ID: 604263015, Scope: "access:admin", Route: "home"},                                                       // main.App.DevicePairingStatus
+	{Name: "DeviceStepUpStatus", ID: 3310838678, Scope: "session", Route: "home", Remote: true},                                              // main.App.DeviceStepUpStatus
 	{Name: "DictationSources", ID: 1721991996, Scope: "threads:operate", Route: "selected"},                                                  // main.App.DictationSources
 	{Name: "DisallowPreviewPort", ID: 1061100039, Scope: "access:admin", Route: "selected"},                                                  // main.App.DisallowPreviewPort
 	{Name: "DiscardUnpreparedThreadTransfer", ID: 2309612888, Scope: "threads:operate", Route: "selected"},                                   // main.App.DiscardUnpreparedThreadTransfer
@@ -186,6 +189,8 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "EditTrackerWorklog", ID: 670991272, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                            // main.App.EditTrackerWorklog
 	{Name: "EvaluateTrackerDashboard", ID: 2206254666, Scope: "tracker:read", Route: "home", CallerBound: true},                              // main.App.EvaluateTrackerDashboard
 	{Name: "FetchForgeAttachment", ID: 1594348919, Scope: "git:operate", Route: "selected", Budget: 11 * time.Minute},                        // main.App.FetchForgeAttachment
+	{Name: "FinishDeviceStepUp", ID: 1264610035, Scope: "session", Route: "home", Remote: true},                                              // main.App.FinishDeviceStepUp
+	{Name: "FinishDeviceStepUpEnrollment", ID: 310415259, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.FinishDeviceStepUpEnrollment
 	{Name: "FinishDictation", ID: 2178028847, Scope: "threads:operate", Route: "selected", Budget: 3 * time.Minute},                          // main.App.FinishDictation
 	{Name: "FinishLiveDictation", ID: 3774452621, Scope: "threads:operate", Route: "selected"},                                               // main.App.FinishLiveDictation
 	{Name: "FinishPasskeyRegistration", ID: 1601396603, Scope: "access:admin", Route: "home", Remote: true},                                  // main.App.FinishPasskeyRegistration
@@ -475,6 +480,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "RemoteCommandStart", ID: 419612356, Scope: "terminal:operate", Route: "workspace", Remote: true},                                 // main.App.RemoteCommandStart
 	{Name: "RemoteCommandStatus", ID: 3021549306, Scope: "terminal:operate", Route: "selected"},                                              // main.App.RemoteCommandStatus
 	{Name: "RemoveBackend", ID: 3005272623, Scope: "host", Route: "home"},                                                                    // main.App.RemoveBackend
+	{Name: "RemoveDeviceStepUpKey", ID: 3256977779, Scope: "session", Route: "home", Remote: true},                                           // main.App.RemoveDeviceStepUpKey
 	{Name: "RemoveOtherWorktree", ID: 2899196344, Scope: "git:operate", Route: "workspace"},                                                  // main.App.RemoveOtherWorktree
 	{Name: "RemoveProviderAccount", ID: 684418419, Scope: "access:admin", Route: "home"},                                                     // main.App.RemoveProviderAccount
 	{Name: "RemoveTrackerConnection", ID: 21628411, Scope: "tracker:operate", Route: "home"},                                                 // main.App.RemoveTrackerConnection

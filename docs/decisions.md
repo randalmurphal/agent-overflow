@@ -985,6 +985,26 @@ and anti-changes that live only here:
   outlined, because the timeline row sits behind the keyboard; a touch tap
   on Send keeps the input focused, so the keyboard's relayout cannot swallow
   the tap and the keyboard stays up for the next message.
+- Android hardware biometric step-up key (2026-12-04): the Capacitor Android
+  shell satisfies `//ao:stepup` gates using a per-backend Android Keystore EC
+  P-256 key (`BiometricKeyPlugin`, StrongBox with TEE fallback) unlocked per
+  signature through `BiometricPrompt.CryptoObject` (API 30+:
+  `AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL` with timeout `0`; API
+  26-29: validity duration `-1` with `BIOMETRIC_STRONG`). Each key is bound to
+  its paired device row via `BeginDeviceStepUpEnrollment` /
+  `FinishDeviceStepUpEnrollment` and issues the same single-use, session-bound
+  `StepUpGrant` via `BeginDeviceStepUp` / `FinishDeviceStepUp`. `LockScreen`
+  remains 100% local and offline, and ordinary WebView IndexedDB device-key
+  session proofs remain untouched so OTA bundle rollback never breaks session
+  authentication.
+- Native OS passkeys deferred (2026-12-04): Android `CredentialManager`
+  passkeys and iOS Associated Domains passkeys are deferred because WebAuthn
+  native RP binding requires hosting `/.well-known/assetlinks.json` (or
+  `apple-app-site-association`) on every relying-party host, which does not
+  generalize cleanly to per-machine Tailscale MagicDNS origins. Hardware
+  biometric step-up keys solve remote step-up on the Android shell without
+  domain verification. A future custom-domain option can add native passkey
+  support when operators front their backend with a managed HTTPS domain.
 
 ## Review pane
 

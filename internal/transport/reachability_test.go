@@ -290,9 +290,13 @@ func TestSessionFloorMethodsAreTheSpecSet(t *testing.T) {
 		// grant opens. Neither discloses anything either: the challenge is
 		// random, the session is the connection's own, and the token they
 		// end in requires a signature from a credential on this account.
-		"BeginPasskeyStepUp":  "starts a proof for the calling connection's own session and no other",
-		"FinishPasskeyStepUp": "ends a proof for the session its own ceremony recorded, not one this call names",
-		"VerifyBrowserUnlock": "consumes fresh proof for the current session without issuing credentials or changing grants",
+		"BeginPasskeyStepUp":    "starts a proof for the calling connection's own session and no other",
+		"FinishPasskeyStepUp":   "ends a proof for the session its own ceremony recorded, not one this call names",
+		"BeginDeviceStepUp":     "starts a hardware biometric proof for the calling connection's own session and no other",
+		"FinishDeviceStepUp":    "ends a hardware biometric proof for the session its own ceremony recorded, not one this call names",
+		"DeviceStepUpStatus":    "reads only the calling session's own device step-up key status",
+		"RemoveDeviceStepUpKey": "clears only the calling session's own device step-up key",
+		"VerifyBrowserUnlock":   "consumes fresh proof for the current session without issuing credentials or changing grants",
 		// The two push registrations, on the ui_state argument exactly: each
 		// reaches the CALLING session's own device row and no other, because
 		// the device is derived from the session rather than named by a

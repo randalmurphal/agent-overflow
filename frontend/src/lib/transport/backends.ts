@@ -59,6 +59,7 @@ import { captureThreadMetadataRead, forgetBackendEntities, onThreadOwnershipChan
 import { forgetBackendClock, registerBackendClock } from './backendClock';
 import { grantedScopes, refreshGrantedScopes, forgetGrantedScopes, type ScopeSnapshot } from './scopes';
 import { forgetPasskeyOffer } from './passkey';
+import { forgetBiometricStepUpState } from './biometricStepUpState';
 import {
   defaultBackendDescriptors,
   fetchBackendManifest,
@@ -519,6 +520,7 @@ export function detachBackend(id: string): void {
   if (installedDiagnosticsSink !== null) entry.client.setDiagnosticsSink(null);
   forgetGrantedScopes(entry.id);
   forgetPasskeyOffer(entry.id);
+  forgetBiometricStepUpState(entry.id);
   // Everything keyed on this backend goes with it. Leaving the entity
   // index populated would resolve a thread to a machine this client is no
   // longer attached to, and `resolveTransport` would silently answer home:

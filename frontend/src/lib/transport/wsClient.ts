@@ -638,7 +638,7 @@ export interface StepUpProver {
    * backend that refused the ceremony — and the caller is then settled
    * with the ORIGINAL refusal rather than with whatever happened in here.
    */
-  prove(target: StepUpTarget): Promise<string>;
+  prove(target: StepUpTarget, backend?: BackendKey): Promise<string>;
 }
 
 // StepUpTarget is the connection that REFUSED, handed to the ceremony so
@@ -2092,7 +2092,7 @@ export class WSClient {
       // the token is bound to the session that began the ceremony, and
       // that has to be the session about to spend it. It is also what
       // makes the guard above cover them, since it is per client.
-      return await prover.prove(this);
+      return await prover.prove(this, this.backend);
     } finally {
       this.ceremonyInFlight = false;
     }
