@@ -5511,6 +5511,43 @@ export class PasskeyChallengeResult {
 }
 
 /**
+ * PasskeyHost describes one HTTPS address currently capable of running
+ * WebAuthn passkey ceremonies for this backend.
+ */
+export class PasskeyHost {
+    "rpId": string;
+    "url": string;
+    "source": string;
+    "current": boolean;
+
+    /** Creates a new PasskeyHost instance. */
+    constructor($$source: Partial<PasskeyHost> = {}) {
+        if (!("rpId" in $$source)) {
+            this["rpId"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("current" in $$source)) {
+            this["current"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PasskeyHost instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PasskeyHost {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PasskeyHost($$parsedSource as Partial<PasskeyHost>);
+    }
+}
+
+/**
  * PasskeyStepUpGrant is a proven step-up: one token, spendable once, on
  * the session that asked for it.
  */
@@ -5565,11 +5602,17 @@ export class PasskeySummary {
     "relyingPartyId": string;
 
     /**
-     * Usable is false for exactly that case: the credential is listed
-     * anyway, because hiding it would leave a person unable to remove
-     * something their authenticator still offers them.
+     * Usable is false when the credential's RP ID is not currently served by
+     * this backend (canonical domain or active tailnet HTTPS host): the row
+     * stays listed so a person can still inspect or remove it.
      */
     "usable": boolean;
+
+    /**
+     * UsableHere reports whether this credential's RP ID matches the host
+     * this caller's connection arrived on (so step-up works from this page).
+     */
+    "usableHere": boolean;
 
     /**
      * CloneWarning is set when this authenticator's signature counter
@@ -5609,6 +5652,9 @@ export class PasskeySummary {
         if (!("usable" in $$source)) {
             this["usable"] = false;
         }
+        if (!("usableHere" in $$source)) {
+            this["usableHere"] = false;
+        }
 
         Object.assign(this, $$source);
     }
@@ -5617,10 +5663,10 @@ export class PasskeySummary {
      * Creates a new PasskeySummary instance from a string or object.
      */
     static createFrom($$source: any = {}): PasskeySummary {
-        const $$createField8_0 = $$createType8;
+        const $$createField9_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("transports" in $$parsedSource) {
-            $$parsedSource["transports"] = $$createField8_0($$parsedSource["transports"]);
+            $$parsedSource["transports"] = $$createField9_0($$parsedSource["transports"]);
         }
         return new PasskeySummary($$parsedSource as Partial<PasskeySummary>);
     }

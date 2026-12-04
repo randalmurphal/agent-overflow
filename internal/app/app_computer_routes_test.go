@@ -82,7 +82,7 @@ func TestOrdinaryPairedClientsLearnNewRoutesThroughLiveBootstrapAndHello(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {
@@ -151,7 +151,7 @@ func TestSurvivingSocketRepairsRoutesAfterListenerMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {

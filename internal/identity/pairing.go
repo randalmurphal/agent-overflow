@@ -667,9 +667,18 @@ func (s *Sessions) cancelLink(linkID string) (store.PairingLink, error) {
 // class's real access window: until this moment the credential's only job
 // was to exist, and its expiry was the deadline on the owner's decision.
 func (s *Sessions) ConfirmPairing(linkID string) (store.PairingLink, error) {
+	return s.ConfirmPairingAsOwner(linkID, false)
+}
+
+// ConfirmPairingAsOwner activates the session a redemption created. When
+// ownerPresent is true (confirmed directly at the host machine rather than
+// from a remote session), a qualifying full-access browser or phone pairing
+// also receives a short-lived, single-use passkey enrollment permit bound to
+// its newly activated session.
+func (s *Sessions) ConfirmPairingAsOwner(linkID string, ownerPresent bool) (store.PairingLink, error) {
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
-	return s.confirmPairing(linkID)
+	return s.confirmPairing(linkID, ownerPresent)
 }
 
 // confirmPairing is ConfirmPairing with ownMu held.
@@ -686,7 +695,7 @@ func (s *Sessions) ConfirmPairing(linkID string) (store.PairingLink, error) {
 // access, and ErrPairingAccessEnded or ErrPairingDeviceRemoved once it
 // cannot, as the store decides (store.PairingAccessOf); a gate refusal asks
 // the store the same question.
-func (s *Sessions) confirmPairing(linkID string) (store.PairingLink, error) {
+func (s *Sessions) confirmPairing(linkID string, ownerPresent bool) (store.PairingLink, error) {
 	var confirmation store.PairingConfirmation
 	// The mark is written at mint and never changes, so it is read here,
 	// before the gate.
@@ -697,13 +706,21 @@ func (s *Sessions) confirmPairing(linkID string) (store.PairingLink, error) {
 	if err != nil {
 		return store.PairingLink{}, err
 	}
-	if gated := s.admitPairing(linkID, marked.Bootstrap, func() error {
+	var grantOffered bool
+	s.confirmPermitMu.Lock()
+	gated := s.admitPairing(linkID, marked.Bootstrap, func() error {
 		now := s.now().UnixMilli()
 		confirmation, err = s.store.ConfirmRedeemedPairing(linkID, now, func(class string) int64 {
 			return now + RenewablePolicyFor(DeviceClass(class)).Access.Milliseconds()
 		})
+		if err == nil && ownerPresent && eligibleForPasskeyEnrollmentPermit(confirmation.Link) {
+			s.grantPasskeyEnrollmentPermit(confirmation.Link.SessionID)
+			grantOffered = true
+		}
 		return nil
-	}); gated != nil {
+	})
+	s.confirmPermitMu.Unlock()
+	if gated != nil {
 		if !errors.Is(gated, ErrPairingRefused) {
 			return store.PairingLink{}, gated
 		}
@@ -742,6 +759,9 @@ func (s *Sessions) confirmPairing(linkID string) (store.PairingLink, error) {
 	}
 	link := confirmation.Link
 	s.auditPairing(AuditPairingConfirmed, link.UserID, link.DeviceID, link.SessionID, link.ID)
+	if grantOffered {
+		s.auditPairing(AuditPasskeyEnrollmentOffered, link.UserID, link.DeviceID, link.SessionID, link.ID)
+	}
 	return link, nil
 }
 

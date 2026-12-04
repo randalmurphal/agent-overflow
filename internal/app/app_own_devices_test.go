@@ -108,7 +108,7 @@ func TestPersonalPhoneEnrollmentReadsOwnCatalogOverRealTLS(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer client.Retire()
-	if e = b.app.ConfirmDevicePairing(invite.LinkID); e != nil {
+	if e = b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); e != nil {
 		t.Fatal(e)
 	}
 	if e = client.AwaitActivation(context.Background()); e != nil {

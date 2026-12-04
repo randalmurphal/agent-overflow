@@ -81,6 +81,7 @@ export async function seedSettingsPages(): Promise<void> {
     audit: [],
   }));
   setBindingMock('ListPasskeys', async () => []);
+  setBindingMock('ListPasskeyHosts', async () => []);
   setBindingMock('GetDevServers', async () => ({ previewHost: '', servers: [] }));
   setBindingMock('IsWSL', async () => false);
   setBindingMock('ListWSLDistros', async () => []);

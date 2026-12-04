@@ -34,7 +34,7 @@ func TestAgentRemoteCommandUsesItsOwnPairedIdentityAndSurvivesSourceLoss(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Await(ctx, attached.ID); err != nil {
@@ -141,7 +141,7 @@ func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {
 			if err := source.SetAgentComputerEnabled(ctx, peer.ID, true); err == nil {
 				t.Fatal("enabled an unconfirmed pairing")
 			}
-			if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+			if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 				t.Fatal(err)
 			}
 			if err := manager.Await(ctx, peer.ID); err != nil {
@@ -169,7 +169,7 @@ func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {
 			if err != nil || enabled[peer.ID] {
 				t.Fatal("re-pair revived an earlier opt-in", err)
 			}
-			if err := backend.app.ConfirmDevicePairing(repairInvite.LinkID); err != nil {
+			if err := backend.app.ConfirmDevicePairing(context.Background(), repairInvite.LinkID); err != nil {
 				t.Fatal(err)
 			}
 			if err := manager.Await(ctx, peer.ID); err != nil {

@@ -3,7 +3,8 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import PairingScreen from './PairingScreen.svelte';
 import type { PairingPayload } from '../../transport/deviceSession';
 import { storedBackendEndpoint } from '../../transport/homeEndpoint';
-import { setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 // Driven through the REAL deviceSession module with a stubbed global
 // fetch, not a module mock: the screen's contract is the flow those two
@@ -37,6 +38,9 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.clear();
+  __resetPasskeyOfferForTest();
+  Reflect.deleteProperty(window, 'PublicKeyCredential');
+  Reflect.deleteProperty(navigator, 'credentials');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -204,5 +208,209 @@ describe('PairingScreen', () => {
       Reflect.deleteProperty(window, 'PublicKeyCredential');
       Reflect.deleteProperty(navigator, 'credentials');
     }
+  });
+
+  it('offers one-tap passkey enrollment after host-confirmed pairing and finishes once saved', async () => {
+    vi.useFakeTimers();
+    const fakeCred = {
+      id: 'cred-1',
+      rawId: new Uint8Array([1, 2, 3]).buffer,
+      type: 'public-key',
+      authenticatorAttachment: 'platform',
+      getClientExtensionResults: () => ({}),
+      response: {
+        clientDataJSON: new Uint8Array([4, 5]).buffer,
+        attestationObject: new Uint8Array([6, 7]).buffer,
+        getTransports: () => ['internal'],
+      },
+    };
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function PublicKeyCredential() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: vi.fn(async () => fakeCred), get: vi.fn(async () => null) },
+    });
+    setPasskeysAvailableFromBootstrap(true);
+    setBindingMock('PasskeyEnrollmentOffered', async () => true);
+    const begin = setBindingMock('BeginPairedPasskeyRegistration', async () => ({
+      ceremonyId: 'cer-pair-1',
+      options: { challenge: 'AQID', user: { id: 'BAUG' } },
+    }));
+    const finish = setBindingMock('FinishPasskeyRegistration', async () => ({ id: 'pk-1', label: 'Browser' }));
+    const connect = vi.fn(async () => {});
+    const onDone = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/auth/pair') return grant();
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }),
+    );
+
+    const { getByRole, getByText } = render(PairingScreen, {
+      props: { payload: PAYLOAD, connect, onDone },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByText('Waiting for confirmation'));
+    await vi.advanceTimersByTimeAsync(3_100);
+
+    await vi.waitFor(() => getByText('Save a passkey?'));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+
+    await fireEvent.click(getByRole('button', { name: 'Save a passkey' }));
+    await vi.waitFor(() => getByText('Passkey saved'));
+    expect(begin).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the user skip or retry after dismissing the post-pairing passkey prompt', async () => {
+    vi.useFakeTimers();
+    const create = vi.fn(async () => null);
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function PublicKeyCredential() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create, get: vi.fn(async () => null) },
+    });
+    setPasskeysAvailableFromBootstrap(true);
+    setBindingMock('PasskeyEnrollmentOffered', async () => true);
+    setBindingMock('BeginPairedPasskeyRegistration', async () => ({
+      ceremonyId: 'cer-pair-2',
+      options: { challenge: 'AQID' },
+    }));
+    const onDone = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/auth/pair') return grant();
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }),
+    );
+
+    const { getByRole, getByText, queryByRole } = render(PairingScreen, {
+      props: { payload: PAYLOAD, connect: async () => {}, onDone },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByText('Waiting for confirmation'));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Save a passkey?'));
+
+    // Dismissing the biometric sheet stays on the offer with no error alert.
+    await fireEvent.click(getByRole('button', { name: 'Save a passkey' }));
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(queryByRole('alert')).toBeNull();
+    getByText('Save a passkey?');
+
+    // Skipping enters the app cleanly.
+    await fireEvent.click(getByRole('button', { name: 'Not now' }));
+    getByText('Paired');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('proceeds cleanly when the authenticator already holds a passkey (InvalidStateError)', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function PublicKeyCredential() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: {
+        create: vi.fn(async () => { throw new DOMException('already registered', 'InvalidStateError'); }),
+        get: vi.fn(async () => null),
+      },
+    });
+    setPasskeysAvailableFromBootstrap(true);
+    setBindingMock('PasskeyEnrollmentOffered', async () => true);
+    setBindingMock('BeginPairedPasskeyRegistration', async () => ({
+      ceremonyId: 'cer-pair-3',
+      options: { challenge: 'AQID' },
+    }));
+    const onDone = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/auth/pair') return grant();
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }),
+    );
+
+    const { getByRole, getByText } = render(PairingScreen, {
+      props: { payload: PAYLOAD, connect: async () => {}, onDone },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByText('Waiting for confirmation'));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Save a passkey?'));
+
+    await fireEvent.click(getByRole('button', { name: 'Save a passkey' }));
+    await vi.waitFor(() => getByText('Paired'));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the passkey offer when PasskeyEnrollmentOffered returns false', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function PublicKeyCredential() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: vi.fn(async () => null), get: vi.fn(async () => null) },
+    });
+    setPasskeysAvailableFromBootstrap(true);
+    setBindingMock('PasskeyEnrollmentOffered', async () => false);
+    const onDone = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/auth/pair') return grant();
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }),
+    );
+
+    const { getByRole, getByText, queryByText } = render(PairingScreen, {
+      props: { payload: PAYLOAD, connect: async () => {}, onDone },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByText('Waiting for confirmation'));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Paired'));
+    expect(queryByText('Save a passkey?')).toBeNull();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not strand the screen if connect rejects during optional passkey offer lookup', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function PublicKeyCredential() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: vi.fn(async () => null), get: vi.fn(async () => null) },
+    });
+    setPasskeysAvailableFromBootstrap(true);
+    const onDone = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        if (path === '/auth/pair') return grant();
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }),
+    );
+
+    const { getByRole, getByText } = render(PairingScreen, {
+      props: {
+        payload: PAYLOAD,
+        connect: async () => { throw new Error('redial failed'); },
+        onDone,
+      },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByText('Waiting for confirmation'));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Paired'));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 });

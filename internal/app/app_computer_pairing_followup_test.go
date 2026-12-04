@@ -41,7 +41,7 @@ func requireAwaitingApproval(t *testing.T, a *App, window ComputerPairingWindow,
 	if status, err := a.ComputerPairingStatus(window.ID); err != nil || status.State != "ready" {
 		t.Fatalf("%s: the window = %+v (%v), want it awaiting approval", when, status, err)
 	}
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("%s: approving the redemption = %v", when, err)
 	}
 }
@@ -54,7 +54,7 @@ func TestComputerPairingCancelOfAnApprovedWindowInvitationIsRefused(t *testing.T
 	remotetest.Require(t)
 	a, _ := computerPairingHost(t)
 	window, invite := windowAwaitingApproval(t, a)
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.CancelDevicePairing(invite.LinkID); !errors.Is(err, identity.ErrPairingRefused) {
@@ -84,7 +84,7 @@ func TestComputerPairingAnApprovedWindowReadsConfirmedAfterARefusedCancelAndANew
 	remotetest.Require(t)
 	a, _ := computerPairingHost(t)
 	window, invite := windowAwaitingApproval(t, a)
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.CancelDevicePairing(invite.LinkID); !errors.Is(err, identity.ErrPairingRefused) {
@@ -131,7 +131,7 @@ var (
 // words that say so.
 func requireAccessLost(t *testing.T, a *App, windowID, linkID string, lost accessLost, when string) {
 	t.Helper()
-	err := a.ConfirmDevicePairing(linkID)
+	err := a.ConfirmDevicePairing(context.Background(), linkID)
 	if !errors.Is(err, lost.err) {
 		t.Fatalf("%s: a stale approval = %v, want %v", when, err, lost.err)
 	}
@@ -154,7 +154,7 @@ func TestComputerPairingAnApprovedWindowWhoseSessionEndedReadsAccessEnded(t *tes
 	remotetest.Require(t)
 	a, _ := computerPairingHost(t)
 	window, invite := windowAwaitingApproval(t, a)
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if status, err := a.DevicePairingStatus(invite.LinkID); err != nil || status.State != "confirmed" {
@@ -187,12 +187,12 @@ func TestComputerPairingASecondApprovalSaysTheDeviceIsAlreadyAllowed(t *testing.
 	remotetest.Require(t)
 	a, _ := computerPairingHost(t)
 	window, invite := windowAwaitingApproval(t, a)
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	allowed := func(when string) {
 		t.Helper()
-		err := a.ConfirmDevicePairing(invite.LinkID)
+		err := a.ConfirmDevicePairing(context.Background(), invite.LinkID)
 		if !errors.Is(err, identity.ErrPairingAlreadyConfirmed) {
 			t.Fatalf("%s: a second approval = %v, want identity.ErrPairingAlreadyConfirmed", when, err)
 		}
@@ -677,7 +677,7 @@ func TestDeviceAccessBeforeStartupFinishesSaysToWait(t *testing.T) {
 		_, err := a.MintDevicePairing("phone", "full")
 		requirePersonSees(t, err, starting)
 		requirePersonSees(t, a.CancelDevicePairing("link"), starting)
-		requirePersonSees(t, a.ConfirmDevicePairing("link"), starting)
+		requirePersonSees(t, a.ConfirmDevicePairing(context.Background(), "link"), starting)
 	})
 	t.Run("no listener", func(t *testing.T) {
 		t.Parallel()

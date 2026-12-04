@@ -70,7 +70,7 @@ func pairOwnConnection(t *testing.T, target ownConnectionHost, source *attachedb
 	if _, err = source.Add(ctx, invite.URL); err != nil {
 		t.Fatal(err)
 	}
-	if err = target.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err = target.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err = source.Await(ctx, target.id); err != nil {

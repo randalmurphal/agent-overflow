@@ -187,13 +187,13 @@ export interface Bootstrap {
   hostWindow?: boolean;
   pageMarker?: string;
   /**
-   * The backend has a canonical domain, so it can run passkey ceremonies
-   * (internal/app/app_passkey.go — WebAuthn requires a domain and refuses
-   * an address, so a backend without one has no relying party to be).
+   * The backend has an active relying party matching this page's host (a
+   * configured canonical domain or the live Tailscale HTTPS MagicDNS host),
+   * so this page can run passkey ceremonies (internal/app/app_passkey.go).
    *
-   * Manifest rather than hello, because the page that most needs it is the
-   * one whose socket this backend will not open: a browser that has never
-   * paired sees no hello at all, and a passkey is exactly how it gets in.
+   * Manifest (and /healthz for unauthenticated bare pages) rather than hello,
+   * because a browser that has never paired sees no hello at all, and a
+   * passkey is how it signs in.
    */
   passkeysAvailable?: boolean;
 }

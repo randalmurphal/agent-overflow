@@ -609,3 +609,86 @@ describe('<PairDeviceModal> across a hello refresh', () => {
     expect(view.getByLabelText('Pairing link')).toBeTruthy();
   });
 });
+
+describe('<PairDeviceModal> passkey setup mode', () => {
+  beforeEach(() => {
+    __setTransportHelloForTest(LEGACY_HELLO);
+  });
+
+  afterEach(() => {
+    __setTransportHelloForTest(null);
+    vi.useRealTimers();
+  });
+
+  it('auto-mints for a single passkey host, opens in browser, and confirms with passkey copy', async () => {
+    vi.useFakeTimers();
+    const passkeyInvite = {
+      linkId: 'link-pk-1',
+      url: 'https://mac.tail1234.ts.net/#pair=xyz',
+      expiresAtMs: Date.now() + 300_000,
+    };
+    const mint = setBindingMock('MintPasskeySetupPairing', async () => passkeyInvite);
+    const openExternal = setBindingMock('OpenExternalURL', async () => undefined);
+    let redeemed = false;
+    setBindingMock('DevicePairingStatus', async () =>
+      redeemed
+        ? { linkId: 'link-pk-1', state: 'redeemed', verificationNumber: '654 321', deviceLabel: 'Safari', expiresAtMs: passkeyInvite.expiresAtMs }
+        : { linkId: 'link-pk-1', state: 'pending', expiresAtMs: passkeyInvite.expiresAtMs },
+    );
+    const confirm = setBindingMock('ConfirmDevicePairing', async () => undefined);
+    const view = render(PairDeviceModal, {
+      props: {
+        open: true,
+        remoteReachable: true,
+        canEnrollOwnDevice: null,
+        passkeyHosts: [{ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }],
+        onClose: () => {},
+        onChanged: () => {},
+      },
+    });
+
+    await vi.waitFor(() => expect(mint).toHaveBeenCalledWith('mac.tail1234.ts.net'));
+    expect(((await view.findByLabelText('Pairing link')) as HTMLInputElement).value).toBe(passkeyInvite.url);
+    await fireEvent.click(await view.findByRole('button', { name: 'Open in browser' }));
+    expect(openExternal).toHaveBeenCalledWith(passkeyInvite.url);
+
+    redeemed = true;
+    await vi.advanceTimersByTimeAsync(2_100);
+    await vi.waitFor(() => view.getByText('654 321'));
+    await fireEvent.click(view.getByRole('button', { name: 'It matches — allow' }));
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith('link-pk-1'));
+    await vi.waitFor(() => view.getByText(/Tap Save a passkey in that browser/));
+  });
+
+  it('lets the user choose between Tailscale and custom domain when both are active', async () => {
+    const passkeyInvite = {
+      linkId: 'link-pk-2',
+      url: 'https://ao.example.test/#pair=xyz',
+      expiresAtMs: Date.now() + 300_000,
+    };
+    const mint = setBindingMock('MintPasskeySetupPairing', async () => passkeyInvite);
+    setBindingMock('DevicePairingStatus', async () => ({
+      linkId: 'link-pk-2',
+      state: 'pending',
+      expiresAtMs: passkeyInvite.expiresAtMs,
+    }));
+    const view = render(PairDeviceModal, {
+      props: {
+        open: true,
+        remoteReachable: true,
+        canEnrollOwnDevice: null,
+        passkeyHosts: [
+          { rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false },
+          { rpId: 'ao.example.test', url: 'https://ao.example.test/', source: 'canonical', current: false },
+        ],
+        onClose: () => {},
+        onChanged: () => {},
+      },
+    });
+
+    expect(mint).not.toHaveBeenCalled();
+    await fireEvent.click(await view.findByRole('button', { name: /ao\.example\.test/ }));
+    await vi.waitFor(() => expect(mint).toHaveBeenCalledWith('ao.example.test'));
+    expect(((await view.findByLabelText('Pairing link')) as HTMLInputElement).value).toBe(passkeyInvite.url);
+  });
+});

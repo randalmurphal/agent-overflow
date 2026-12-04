@@ -91,6 +91,7 @@ function stubBindings() {
     // rather than gating it again is exactly the arrangement that has to
     // be asserted rather than assumed.
     passkeys: setBindingMock('ListPasskeys', async () => []),
+    passkeyHosts: setBindingMock('ListPasskeyHosts', async () => []),
     isWSL: setBindingMock('IsWSL', async () => true),
     distros: setBindingMock('ListWSLDistros', async () => [{ name: 'Ubuntu', default: true }]),
     distroPref: setBindingMock('GetWSLDistroPreference', async () => 'Ubuntu'),
@@ -171,6 +172,7 @@ describe('settings sections issue no passive RPC they were not granted', () => {
       render(DevicesSection);
       await waitFor(() => expect(bindings.overview).toHaveBeenCalled());
       await waitFor(() => expect(bindings.passkeys).toHaveBeenCalled());
+      await waitFor(() => expect(bindings.passkeyHosts).toHaveBeenCalled());
     });
 
     it('loads it for a device paired with FULL access, which holds the scope', async () => {
@@ -178,6 +180,7 @@ describe('settings sections issue no passive RPC they were not granted', () => {
       render(DevicesSection);
       await waitFor(() => expect(bindings.overview).toHaveBeenCalled());
       await waitFor(() => expect(bindings.passkeys).toHaveBeenCalled());
+      await waitFor(() => expect(bindings.passkeyHosts).toHaveBeenCalled());
       // Pairing checks whether LAN or tailnet is reachable before warning
       // the owner; this read uses the same admin grant as the device list.
       expect(bindings.network).toHaveBeenCalledTimes(1);
@@ -193,6 +196,7 @@ describe('settings sections issue no passive RPC they were not granted', () => {
       // whole reason it is nested inside the granted branch rather than
       // carrying a copy of the check.
       expect(bindings.passkeys).not.toHaveBeenCalled();
+      expect(bindings.passkeyHosts).not.toHaveBeenCalled();
       expect(getByTestId('devices-section-unavailable')).toBeTruthy();
     });
   });

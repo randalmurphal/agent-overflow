@@ -292,20 +292,21 @@ type AuthEndpoints interface {
 	RedeemPairing(req PairingRedemption) (TokenGrant, string)
 	// RenewSession rotates one credential pair.
 	RenewSession(req SessionRenewal) (TokenGrant, string)
-	// PasskeysAvailable reports whether a sign-in ceremony can be started
-	// right now.
+	// PasskeysAvailableFor reports whether a sign-in ceremony can be started
+	// right now for target (normalized origin "scheme://host[:port]" or bare
+	// hostname).
 	//
 	// A method rather than a Config bool because the answer moves while the
-	// process runs: it depends on the canonical domain, which is a setting
-	// the owner edits. Registering the routes on a boot-time snapshot would
-	// mean a backend that grew a domain still had no passkey surface until
-	// it restarted.
-	PasskeysAvailable() bool
-	// BeginPasskeySignIn starts a discoverable-credential ceremony. No
-	// caller identity is named, and none could be: which credential
-	// answers is the authenticator's business, and a backend that asked
-	// "which account" would be answering an enumeration question for free.
-	BeginPasskeySignIn() (PasskeyChallenge, string)
+	// process runs: it depends on live relying parties (the canonical domain
+	// and active tailnet HTTPS host), both of which can change without a
+	// restart. Must read only live in-memory state because /healthz calls it.
+	PasskeysAvailableFor(target string) bool
+	// BeginPasskeySignIn starts a discoverable-credential ceremony for target
+	// (normalized origin or bare hostname). No caller identity is named, and
+	// none could be: which credential answers is the authenticator's business,
+	// and a backend that asked "which account" would be answering an
+	// enumeration question for free.
+	BeginPasskeySignIn(target string) (PasskeyChallenge, string)
 	// FinishPasskeySignIn verifies an assertion and issues a credential
 	// pair — the same TokenGrant redemption and rotation produce, because
 	// what a device holds afterwards is identical.
@@ -382,7 +383,7 @@ func (s *Server) handlePasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	if endpoints == nil || !s.acceptAuthPost(w, r) {
 		return
 	}
-	challenge, reason := endpoints.BeginPasskeySignIn()
+	challenge, reason := endpoints.BeginPasskeySignIn(s.requestPasskeyOrigin(r, true))
 	writePasskeyChallenge(w, s.csp, challenge, reason)
 }
 

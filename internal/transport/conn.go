@@ -150,6 +150,9 @@ type connProfile struct {
 	// hostWindow records whether the peer is the host's own window
 	// (Server.hostWindow).
 	hostWindow bool
+	// requestHost is the normalized host label from the upgrade request
+	// (Origin host when present, else r.Host).
+	requestHost string
 }
 
 // connSettings carries the server-config knobs runConnHandler needs.
@@ -369,9 +372,10 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	// Handlers that scope durable state read the session first and fall
 	// back to the screen, which is why neither may be dropped here.
 	connCtx, state := WithConnState(connCtx, ConnPrincipal{
-		Client:     profile.client,
-		SessionID:  profile.sessionID,
-		HostWindow: profile.hostWindow,
+		Client:      profile.client,
+		SessionID:   profile.sessionID,
+		HostWindow:  profile.hostWindow,
+		RequestHost: profile.requestHost,
 	})
 	// Teardown, in order: stop event delivery and cancel every call the
 	// moment the caller is gone, join the calls and loops so nothing still
@@ -953,21 +957,17 @@ func (h *connHandler) authorizeSession(methodName string, proof CallerProof) *Fr
 
 // callerProof resolves what THIS call proved about its caller.
 //
-// Host presence comes from the connection and costs nothing. The token
-// half is asked only when it could change the answer: a host-present
-// caller is already proven, so presenting a token there would spend it for
-// nothing, and a caller naming no session has nothing a token could be
-// bound to.
+// Host presence comes from the connection and costs nothing. When a call
+// also carries a StepUpToken on a named session, evaluate it even on a
+// loopback peer so a paired device-bound browser behind a same-host reverse
+// proxy can prove step-up for methods that reject loopback-only host proof.
 //
 // The token is spent by the asking, whatever the answer. That is what
 // single use means, and it is why this runs once per RPC rather than once
 // per gate.
 func (h *connHandler) callerProof(frame ClientFrame) CallerProof {
 	proof := CallerProof{HostPresent: h.profile.isLoopback}
-	if proof.HostPresent || frame.StepUpToken == "" {
-		return proof
-	}
-	if h.stepUpProof == nil || h.profile.sessionID == "" {
+	if frame.StepUpToken == "" || h.stepUpProof == nil || h.profile.sessionID == "" {
 		return proof
 	}
 	proof.StepUp = h.stepUpProof(h.profile.sessionID, frame.StepUpToken)

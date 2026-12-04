@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -205,7 +206,7 @@ func TestComputerPairingStatusReadsADecisionAfterItsWindowIsGone(t *testing.T) {
 	}
 	invite := revealOnBook(t, a.computerPairingBook())
 	redeemOnHost(t, a, invite, "decided-device")
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.CloseComputerPairing(window.ID); err != nil {

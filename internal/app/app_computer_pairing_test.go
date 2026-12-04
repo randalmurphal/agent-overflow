@@ -271,7 +271,7 @@ func TestComputerPairingRealTLSRequiresOwnerSASAndKeepsConfirmedSession(t *testi
 	if err != nil || ordinary.VerificationNumber != sas {
 		t.Fatal("alternate owner surface showed a second comparison", err)
 	}
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {
@@ -316,7 +316,7 @@ func TestComputerPairingCancelAndStaleConfirmationAdmitNothing(t *testing.T) {
 			if err := b.app.CloseComputerPairing(window.WindowID); err != nil {
 				t.Fatal(err)
 			}
-			if err := b.app.ConfirmDevicePairing(invite.LinkID); err == nil {
+			if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 				t.Fatal("closed window confirmed")
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -350,7 +350,7 @@ func TestComputerPairingClosedWindowCannotConfirmWhileCancellationIsPending(t *t
 	// A late unauthenticated packet cannot erase the retirement and turn the
 	// ordinary confirmation route into an expiry bypass.
 	_, _ = (authEndpoints{app: b.app}).NearbyPair(context.Background(), b.srv.Addr(), pairbootstrap.Request{Op: "reveal", ID: "late"})
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); !errors.Is(err, identity.ErrPairingRefused) {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); !errors.Is(err, identity.ErrPairingRefused) {
 		t.Fatalf("stale invitation confirmation = %v, want refused", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -363,7 +363,7 @@ func TestComputerPairingClosedWindowCannotConfirmWhileCancellationIsPending(t *t
 		t.Fatalf("closing again after storage recovered = %v", err)
 	}
 	requireCanceled(t, b.app, invite.LinkID)
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); err == nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 		t.Fatal("a durably cancelled invitation was confirmed")
 	}
 }
@@ -400,7 +400,7 @@ func TestComputerPairingRestartRetiresLostComparisonButKeepsExistingDevice(t *te
 		t.Fatal(err)
 	}
 	defer existing.Retire()
-	if err := b.app.ConfirmDevicePairing(ordinary.LinkID); err != nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), ordinary.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	invite, _ := exchangeComputerPairing(t, b)
@@ -418,7 +418,7 @@ func TestComputerPairingRestartRetiresLostComparisonButKeepsExistingDevice(t *te
 	if err := b.app.initIdentity("backend-under-test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); err == nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 		t.Fatal("lost bootstrap comparison remained confirmable")
 	}
 	if _, err := pending.Ticket(ctx); err == nil {
@@ -507,7 +507,7 @@ func TestComputerPairingReplacementRequiresDurableCancellation(t *testing.T) {
 	if err := a.CloseComputerPairing(w.ID); err == nil {
 		t.Fatal("failed durable cancellation was reported as success")
 	}
-	if err := a.ConfirmDevicePairing(invite.LinkID); err == nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 		t.Fatal("failed cancellation made old invitation confirmable")
 	}
 	restore()
@@ -555,7 +555,7 @@ func TestComputerPairingCloseRetiresTheLinkOnceAndIsIdempotent(t *testing.T) {
 	if canceled != 1 {
 		t.Fatalf("the invitation was canceled %d times, want once", canceled)
 	}
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); err == nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 		t.Fatal("closed window's invitation remained confirmable")
 	}
 }

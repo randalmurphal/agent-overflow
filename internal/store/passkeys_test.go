@@ -255,3 +255,85 @@ func TestPasskeyTransportsRefuseACorruptBlob(t *testing.T) {
 		t.Fatalf("a corrupt transports blob must be reported, got %v", err)
 	}
 }
+
+func TestCreatePasskeyForLiveSessionEnforcesEveryLivenessPredicate(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	otherUser, err := s.CreateUser("Other")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	makeSession := func(id string, expiresAt, activatedAt int64) {
+		t.Helper()
+		tx, err := s.db.Begin()
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		err = createSession(tx, Session{
+			ID: id, UserID: owner.ID, DeviceID: device.ID,
+			BindingClass: "device-bound", Scopes: []string{"access:admin"},
+			SigningKeyID: key.ID, CreatedAt: 1000, ExpiresAt: expiresAt,
+			ActivatedAt: activatedAt,
+		})
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("createSession(%s): %v", id, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+
+	makePasskey := func(id, userID string) Passkey {
+		return Passkey{
+			ID: id, UserID: userID, Label: "Key " + id,
+			CredentialID: []byte("cred-" + id), PublicKey: []byte("pub-" + id),
+			RPID: "ao.example.test", CreatedAt: 2000,
+		}
+	}
+
+	// 1. Active confirmed unexpired session succeeds.
+	makeSession("sess-live", 5000, 1500)
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-live", owner.ID), "sess-live", 2000); err != nil || !created {
+		t.Fatalf("live session = %v, %v; want true, nil", created, err)
+	}
+
+	// 2. Wrong user is refused.
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-wrong-user", otherUser.ID), "sess-live", 2000); err != nil || created {
+		t.Fatalf("wrong user = %v, %v; want false, nil", created, err)
+	}
+
+	// 3. Unconfirmed (awaiting confirmation, activated_at IS NULL) session is refused.
+	makeSession("sess-unconfirmed", 5000, 0)
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-unconfirmed", owner.ID), "sess-unconfirmed", 2000); err != nil || created {
+		t.Fatalf("unconfirmed session = %v, %v; want false, nil", created, err)
+	}
+
+	// 4. Expired session is refused.
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-expired", owner.ID), "sess-live", 5000); err != nil || created {
+		t.Fatalf("expired session = %v, %v; want false, nil", created, err)
+	}
+
+	// 5. Revoked session is refused.
+	if _, _, err := s.RevokeSession("sess-live", 2100); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-rev-sess", owner.ID), "sess-live", 2200); err != nil || created {
+		t.Fatalf("revoked session = %v, %v; want false, nil", created, err)
+	}
+
+	// 6. Revoked device is refused even if session row were still unrevoked.
+	makeSession("sess-dev-rev", 5000, 1500)
+	if _, err := s.RevokeDevice(device.ID, 2300); err != nil {
+		t.Fatalf("RevokeDevice: %v", err)
+	}
+	if created, err := s.CreatePasskeyForLiveSession(makePasskey("pk-rev-dev", owner.ID), "sess-dev-rev", 2400); err != nil || created {
+		t.Fatalf("revoked device = %v, %v; want false, nil", created, err)
+	}
+
+	rows, err := s.ListPasskeysForUser(owner.ID)
+	if err != nil || len(rows) != 1 || rows[0].ID != "pk-live" {
+		t.Fatalf("ListPasskeysForUser = %+v, %v; want only pk-live", rows, err)
+	}
+}

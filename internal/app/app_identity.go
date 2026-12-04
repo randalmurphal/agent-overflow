@@ -74,11 +74,11 @@ func (a *App) initIdentity(backendID string) error {
 		log.Printf("identity: minted %d recovery codes for the owner account", len(result.RecoveryCodes))
 	}
 	// What this backend answers to, which the session core cannot know: a
-	// closure rather than a value, because the canonical domain is a live
-	// setting and a ceremony begun after it changes must run under the new
-	// name (app_passkey.go).
-	sessions.SetRelyingParty(func() identity.RelyingParty {
-		return passkeyRelyingParty(a)
+	// closure rather than a value, because the canonical domain and tailnet
+	// HTTPS state are live and a ceremony begun after either changes must run
+	// under the current set (app_passkey.go).
+	sessions.SetRelyingParties(func() []identity.RelyingParty {
+		return passkeyRelyingParties(a)
 	})
 
 	// The local page channel: a loopback-only session this backend mints
@@ -370,25 +370,25 @@ func (e authEndpoints) RenewSession(req transport.SessionRenewal) (transport.Tok
 	return localGrant(tokens), ""
 }
 
-// PasskeysAvailable reports whether a sign-in ceremony can start right
-// now. Satisfies transport.AuthEndpoints.
+// PasskeysAvailableFor reports whether a sign-in ceremony can start right now
+// for host. Satisfies transport.AuthEndpoints.
 //
 // Asked per request rather than captured at boot, because the answer moves
-// with the canonical domain — a setting the owner edits while the process
-// runs.
-func (e authEndpoints) PasskeysAvailable() bool {
+// with live in-memory canonical domain and tailnet HTTPS state. Never touches
+// disk so /healthz stays cheap.
+func (e authEndpoints) PasskeysAvailableFor(host string) bool {
 	state := e.app.identityState()
-	return state != nil && state.sessions.PasskeysAvailable()
+	return state != nil && state.sessions.PasskeysAvailableFor(host)
 }
 
-// BeginPasskeySignIn starts a discoverable ceremony. Satisfies
+// BeginPasskeySignIn starts a discoverable ceremony for host. Satisfies
 // transport.AuthEndpoints.
-func (e authEndpoints) BeginPasskeySignIn() (transport.PasskeyChallenge, string) {
+func (e authEndpoints) BeginPasskeySignIn(host string) (transport.PasskeyChallenge, string) {
 	state := e.app.identityState()
 	if state == nil {
 		return transport.PasskeyChallenge{}, identity.ReasonPasskeyUnavailable.Code()
 	}
-	challenge, reason := state.sessions.BeginPasskeySignIn()
+	challenge, reason := state.sessions.BeginPasskeySignIn(host)
 	if reason.Refused() {
 		return transport.PasskeyChallenge{}, reason.Code()
 	}

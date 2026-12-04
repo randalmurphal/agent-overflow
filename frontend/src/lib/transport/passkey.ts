@@ -37,9 +37,10 @@ export interface PasskeyChallenge {
 }
 
 /**
- * Whether the backend offers passkeys at all: it published a canonical
- * domain, which is the only thing a credential can be registered under
- * (internal/app/app_passkey.go).
+ * Whether the backend offers passkeys on this page's host: it has a live
+ * relying party matching the request host (either a configured canonical
+ * domain or the active Tailscale HTTPS MagicDNS host, see
+ * internal/app/app_passkey.go).
  *
  * Published from the manifest on authenticated loads, and probed from
  * unauthenticated `GET /healthz` when a bare off-host page is refused

@@ -31,6 +31,18 @@ func (a *App) callerOwnsLaunchToken(ctx context.Context) bool {
 	return err == nil && session.BindingClass == string(identity.BindingLoopbackOnly)
 }
 
+// callerIsLocalOwner reports whether ctx represents a caller physically on
+// the host machine (either an in-process call such as local CLI / Wails
+// runtime, or a loopback WebSocket holding no session or the loopback-only
+// local channel session). Never true for remote sessions or paired
+// device-bound browsers behind a same-host reverse proxy.
+func (a *App) callerIsLocalOwner(ctx context.Context) bool {
+	if transport.ConnStateFromContext(ctx) == nil {
+		return true
+	}
+	return a.callerOwnsLaunchToken(ctx)
+}
+
 // networkSettingsForCaller is the ONE place the launch token is attached for
 // local host callers. network.FromServer never populates Token and never
 // mints page tickets; URL and Tailnet.URL are credential-free addresses safe

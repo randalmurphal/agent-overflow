@@ -119,6 +119,7 @@ export {
     PairingInvite,
     PairingStatusView,
     PasskeyChallengeResult,
+    PasskeyHost,
     PasskeyStepUpGrant,
     PasskeySummary,
     PastAgentRows,

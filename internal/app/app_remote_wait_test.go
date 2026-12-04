@@ -54,7 +54,7 @@ func newRemoteWaitFixture(t *testing.T) *remoteWaitFixture {
 		t.Fatal(err)
 	}
 	f.peerID = peer.ID
-	if err = f.receiver.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err = f.receiver.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err = manager.Await(ctx, peer.ID); err != nil {

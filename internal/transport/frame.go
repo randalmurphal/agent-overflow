@@ -289,10 +289,11 @@ const CapabilityRemoteNotifications = "notifications.remote"
 // and the honest fallback — telling the person to go to the machine — is
 // only correct in the second case.
 //
-// It says the ceremonies EXIST. Whether one can be run right now is a
-// different, configuration-dependent question the bootstrap manifest
-// answers (Bootstrap.PasskeysAvailable), because a backend with no
-// canonical domain has nothing to be a relying party for.
+// It says the ceremonies EXIST. Whether one can be run on the caller's
+// host right now is a configuration-dependent question the bootstrap
+// manifest and /healthz answer (Bootstrap.PasskeysAvailable), because a
+// ceremony needs a live canonical domain or active Tailscale HTTPS host
+// matching the request host.
 const CapabilityPasskeys = "passkeys"
 
 // CapabilityBrowser says this backend can drive a web browser for an

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/appidentity"
@@ -22,56 +23,152 @@ import (
 // This file resolves it, and satisfies the transport's step-up hook over
 // the same core.
 
-// passkeyRelyingParty resolves the relying party every ceremony runs
-// under, from the canonical domain in Settings → Remote access and the live
-// listener's port.
+// passkeyRelyingParties resolves every live relying party a passkey ceremony
+// may run under right now, strictly from live in-memory state (never stats
+// settings or tailnet directories on disk):
 //
-// The canonical domain is the ONLY candidate for an RP ID. WebAuthn
-// requires a domain — an address is refused outright, and an authenticator
-// binds a credential to the exact string, so a name that changes with the
-// network (a LAN IP, a tailnet address) would silently orphan every
-// credential the moment the machine moved. A backend with no domain
-// therefore has no passkey surface at all, which the surfaces say plainly
-// rather than half-offering.
+//   - Canonical domain: srv.CanonicalHost(), with https://<domain> and
+//     https://<domain>:<port> (or http:// for *.localhost).
+//   - Tailnet HTTPS: when the tailnet node is running with its TLS listener
+//     attached (a.tailnet.secure.live()), https://<trimmed-DNSName> on 443.
+//     Renaming the machine/tailnet or forgetting the node orphans ts.net
+//     credentials, which remain listed as unusable while pairing stays the
+//     fallback.
 //
-// The `.localhost` family is the exception: a browser treats those names
-// as a secure context over plain HTTP and resolves them to loopback
-// itself, so they are the only names a ceremony can run under with no
-// certificate at all. `localhost` bare is not settable — a canonical
-// domain must contain a dot — so the spelling that works is
-// `<label>.localhost`.
-//
-// It is NOT what the e2e rig runs on, and the reason is worth knowing
-// before reaching for it: the frontend reads every `*.localhost` document
-// as local (`transport/bootstrap.ts` `isLoopbackHostname`), so a page
-// served under one never latches a terminal transport state and never
-// offers to sign in. A remote leg needs an ordinary domain over the
-// listener's TLS half; `e2e/tests/harness-passkey-lifecycle.spec.ts`
-// argues the whole shape.
-func passkeyRelyingParty(a *App) identity.RelyingParty {
-	if a == nil || a.settings == nil {
-		return identity.RelyingParty{}
+// When both resolve to the same hostname (e.g. a user configured their
+// *.ts.net name as CanonicalDomain), entries are deduplicated by RP ID and
+// their origins unioned.
+func passkeyRelyingParties(a *App) []identity.RelyingParty {
+	if a == nil {
+		return nil
 	}
-	domain := strings.TrimSpace(a.settings.Get().Network.CanonicalDomain)
-	if domain == "" {
-		return identity.RelyingParty{}
-	}
-	port := ""
+	var canonicalHost, addr string
 	if srv := a.transportServer.Load(); srv != nil {
-		if _, p, err := net.SplitHostPort(srv.Addr()); err == nil {
+		canonicalHost = srv.CanonicalHost()
+		addr = srv.Addr()
+	}
+	return buildPasskeyRelyingParties(canonicalHost, addr, a.liveTailnetHTTPSHost())
+}
+
+func buildPasskeyRelyingParties(canonicalHost, addr, tailnetHTTPSHost string) []identity.RelyingParty {
+	var out []identity.RelyingParty
+	add := func(rp identity.RelyingParty) {
+		rp.ID = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rp.ID), "."))
+		if !rp.Configured() {
+			return
+		}
+		for i := range out {
+			if out[i].ID != rp.ID {
+				continue
+			}
+			for _, origin := range rp.Origins {
+				if !slices.Contains(out[i].Origins, origin) {
+					out[i].Origins = append(out[i].Origins, origin)
+				}
+			}
+			return
+		}
+		out = append(out, rp)
+	}
+
+	if domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(canonicalHost), ".")); domain != "" {
+		port := ""
+		if _, p, err := net.SplitHostPort(addr); err == nil {
 			port = p
 		}
+		add(identity.RelyingParty{
+			ID:          domain,
+			DisplayName: appidentity.Name,
+			Origins:     passkeyOrigins(domain, port),
+		})
 	}
-	return identity.RelyingParty{
-		ID: domain,
-		// What the authenticator's prompt calls this backend. The stable
-		// product name, deliberately not appidentity.AppTitle — that varies
-		// by boot mode, and an authenticator stores this string beside the
-		// credential, so a harness boot would leave a person's passkey list
-		// naming two things that are one backend.
-		DisplayName: appidentity.Name,
-		Origins:     passkeyOrigins(domain, port),
+
+	if dns := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(tailnetHTTPSHost), ".")); dns != "" {
+		add(identity.RelyingParty{
+			ID:          dns,
+			DisplayName: appidentity.Name,
+			Origins:     []string{"https://" + dns},
+		})
 	}
+	return out
+}
+
+// liveTailnetHTTPSHost returns the normalized tailnet MagicDNS hostname when
+// the tailnet TLS listener is live and the node is running, or "" otherwise.
+// Pure in-memory read.
+func (a *App) liveTailnetHTTPSHost() string {
+	a.tailnet.mu.Lock()
+	node := a.tailnet.node
+	secureLive := a.tailnet.secure.live()
+	a.tailnet.mu.Unlock()
+	if !secureLive || node == nil {
+		return ""
+	}
+	status := node.Status()
+	if !status.Running() {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(status.DNSName), "."))
+}
+
+// PasskeyHost describes one HTTPS address currently capable of running
+// WebAuthn passkey ceremonies for this backend.
+type PasskeyHost struct {
+	RPID    string `json:"rpId"`
+	URL     string `json:"url"`
+	Source  string `json:"source"`
+	Current bool   `json:"current"`
+}
+
+func (a *App) passkeyHostsFor(callerHost string) []PasskeyHost {
+	var canonicalHost, addr string
+	var servesCanonical bool
+	if srv := a.transportServer.Load(); srv != nil {
+		canonicalHost = srv.CanonicalHost()
+		addr = srv.Addr()
+		if canonicalHost != "" {
+			servesCanonical = srv.ServesDomain(canonicalHost)
+		}
+	}
+	return buildPasskeyHosts(callerHost, canonicalHost, addr, servesCanonical, a.liveTailnetHTTPSHost())
+}
+
+func buildPasskeyHosts(callerHost, canonicalHost, addr string, servesCanonical bool, tailnetHTTPSHost string) []PasskeyHost {
+	caller := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(callerHost), "."))
+	var out []PasskeyHost
+	seen := map[string]bool{}
+
+	if dns := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(tailnetHTTPSHost), ".")); dns != "" {
+		seen[dns] = true
+		out = append(out, PasskeyHost{
+			RPID:    dns,
+			URL:     "https://" + dns + "/",
+			Source:  "tailnet",
+			Current: caller != "" && caller == dns,
+		})
+	}
+	if domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(canonicalHost), ".")); domain != "" && !seen[domain] {
+		seen[domain] = true
+		pageURL := "https://" + domain + "/"
+		if isLocalhostName(domain) {
+			if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
+				pageURL = "http://" + net.JoinHostPort(domain, p) + "/"
+			} else {
+				pageURL = "http://" + domain + "/"
+			}
+		} else if servesCanonical {
+			if _, p, err := net.SplitHostPort(addr); err == nil && p != "" && p != "443" {
+				pageURL = "https://" + net.JoinHostPort(domain, p) + "/"
+			}
+		}
+		out = append(out, PasskeyHost{
+			RPID:    domain,
+			URL:     pageURL,
+			Source:  "canonical",
+			Current: caller != "" && caller == domain,
+		})
+	}
+	return out
 }
 
 // passkeyOrigins is every origin a page running a ceremony may be loaded
@@ -178,10 +275,13 @@ type PasskeySummary struct {
 	// An authenticator binds a credential to that exact string, so a
 	// changed canonical domain leaves the credential real and unusable.
 	RelyingPartyID string `json:"relyingPartyId"`
-	// Usable is false for exactly that case: the credential is listed
-	// anyway, because hiding it would leave a person unable to remove
-	// something their authenticator still offers them.
+	// Usable is false when the credential's RP ID is not currently served by
+	// this backend (canonical domain or active tailnet HTTPS host): the row
+	// stays listed so a person can still inspect or remove it.
 	Usable bool `json:"usable"`
+	// UsableHere reports whether this credential's RP ID matches the host
+	// this caller's connection arrived on (so step-up works from this page).
+	UsableHere bool `json:"usableHere"`
 	// CloneWarning is set when this authenticator's signature counter
 	// failed to advance. An ANOMALY to show, never a verdict: the counter
 	// is optional, authenticators that keep none report zero forever, and
@@ -206,8 +306,119 @@ type PasskeyStepUpGrant struct {
 	ExpiresAtMs int64 `json:"expiresAtMs"`
 }
 
+// ListPasskeyHosts returns every HTTPS address currently active for passkey
+// ceremonies on this backend (Tailscale HTTPS and/or canonical domain), and
+// marks whichever matches the caller's own connection host.
+//
+//ao:scope access:admin
+//ao:route home
+//ao:remote
+func (a *App) ListPasskeyHosts(ctx context.Context) ([]PasskeyHost, error) {
+	if _, err := a.accessState(); err != nil {
+		return nil, err
+	}
+	hosts := a.passkeyHostsFor(transport.RequestHostFromContext(ctx))
+	if hosts == nil {
+		return []PasskeyHost{}, nil
+	}
+	return hosts, nil
+}
+
+// PasskeyEnrollmentOffered reports whether this caller's session holds an
+// unspent, unexpired post-pairing passkey enrollment permit AND this caller's
+// connection host supports passkey ceremonies right now. Non-spending read.
+//
+//ao:scope access:admin
+//ao:route home
+//ao:remote
+func (a *App) PasskeyEnrollmentOffered(ctx context.Context) (bool, error) {
+	state, err := a.accessState()
+	if err != nil {
+		return false, err
+	}
+	sessionID := transport.SessionFromContext(ctx)
+	if sessionID == "" {
+		return false, nil
+	}
+	host := transport.RequestHostFromContext(ctx)
+	if host == "" {
+		return false, nil
+	}
+	return state.sessions.HasPasskeyEnrollmentPermit(sessionID) && state.sessions.PasskeysAvailableFor(host), nil
+}
+
+// BeginPairedPasskeyRegistration starts enrolling a passkey using a
+// short-lived, single-use enrollment permit granted when the local host
+// confirmed this full-access session's pairing. Never satisfies //ao:stepup
+// for any other method.
+//
+//ao:scope access:admin
+//ao:route home
+//ao:remote
+func (a *App) BeginPairedPasskeyRegistration(ctx context.Context, label string) (PasskeyChallengeResult, error) {
+	state, err := a.accessState()
+	if err != nil {
+		return PasskeyChallengeResult{}, err
+	}
+	sessionID := transport.SessionFromContext(ctx)
+	if sessionID == "" {
+		return PasskeyChallengeResult{}, transport.AuthRefused(identity.ReasonPasskeyRefused.Code())
+	}
+	host := transport.RequestHostFromContext(ctx)
+	challenge, reason := state.sessions.BeginPairedPasskeyRegistration(state.owner.ID, sessionID, label, host)
+	if reason.Refused() {
+		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
+	}
+	return passkeyChallenge(challenge), nil
+}
+
+// requirePasskeyAdminProof enforces fresh proof for passkey-authorizing RPCs.
+// A paired device-bound browser routed through a same-host reverse proxy
+// arrives on loopback (HostPresent == true) without being the local host
+// owner, so passkey-authorizing calls require either genuine local-owner
+// identity (desktop window, CLI, loopback-only channel) or a verified passkey
+// step-up token.
+func (a *App) requirePasskeyAdminProof(ctx context.Context, action string) error {
+	if a.callerIsLocalOwner(ctx) || transport.CallerProofFromContext(ctx).StepUp {
+		return nil
+	}
+	return transport.StepUpRequired(action)
+}
+
+// MintPasskeySetupPairing mints a full-access browser pairing invitation
+// pointing at the chosen active passkey HTTPS host (Tailscale HTTPS or
+// canonical domain). When confirmed on the local host, the newly paired
+// browser receives a single-use enrollment permit to save a passkey right
+// away.
+//
+//ao:scope access:admin
+//ao:route home
+//ao:stepup
+//ao:remote
+func (a *App) MintPasskeySetupPairing(ctx context.Context, rpID string) (PairingInvite, error) {
+	if err := a.requirePasskeyAdminProof(ctx, "passkey setup"); err != nil {
+		return PairingInvite{}, err
+	}
+	want := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rpID), "."))
+	hosts := a.passkeyHostsFor(transport.RequestHostFromContext(ctx))
+	var chosen *PasskeyHost
+	for i := range hosts {
+		if hosts[i].RPID == want {
+			chosen = &hosts[i]
+			break
+		}
+	}
+	if chosen == nil {
+		return PairingInvite{}, transport.AuthRefused(identity.ReasonPasskeyUnavailable.Code())
+	}
+	return a.mintDevicePairingOn(string(identity.DeviceBrowser), "full", "", false, func() (string, string, string, error) {
+		endpoint := strings.TrimSuffix(chosen.URL, "/")
+		return chosen.URL, endpoint, "", nil
+	})
+}
+
 // BeginPasskeyRegistration starts enrolling a new credential for the
-// owner account.
+// owner account on the caller's connection host.
 //
 // `access:admin` puts it beside pairing and revocation, which is what it
 // is: adding a way for a device to get in. //ao:stepup for the reason
@@ -219,12 +430,17 @@ type PasskeyStepUpGrant struct {
 //ao:route home
 //ao:stepup
 //ao:remote
-func (a *App) BeginPasskeyRegistration(label string) (PasskeyChallengeResult, error) {
+func (a *App) BeginPasskeyRegistration(ctx context.Context, label string) (PasskeyChallengeResult, error) {
+	if err := a.requirePasskeyAdminProof(ctx, "passkey registration"); err != nil {
+		return PasskeyChallengeResult{}, err
+	}
 	state, err := a.accessState()
 	if err != nil {
 		return PasskeyChallengeResult{}, err
 	}
-	challenge, reason := state.sessions.BeginPasskeyRegistration(state.owner.ID, label)
+	host := transport.RequestHostFromContext(ctx)
+	sessionID := transport.SessionFromContext(ctx)
+	challenge, reason := state.sessions.BeginPasskeyRegistration(state.owner.ID, sessionID, label, host)
 	if reason.Refused() {
 		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
 	}
@@ -240,39 +456,32 @@ func (a *App) BeginPasskeyRegistration(label string) (PasskeyChallengeResult, er
 // Deliberately NO //ao:stepup, and the argument is the ceremony's own
 // shape: this call is unreachable without a ceremony id, and the only
 // thing that mints one is a BeginPasskeyRegistration that already passed
-// step-up. That handle is in-memory, single-use, expires in
-// identity.PasskeyCeremonyTTL, and cannot be answered without a signature
-// over its challenge — so one proof per registration is the granularity,
-// and a second would guard nothing the first does not.
-//
-// It is also actively harmful, which is how the omission was found. A
-// REMOTE registration proves step-up with a passkey, and by the time the
-// finish runs, the credential the authenticator just created is
-// discoverable and NOT yet registered here — so the second ceremony can
-// be answered by the one credential this backend cannot verify, and the
-// registration fails on its own success (`e2e/tests/harness-passkey-
-// lifecycle.spec.ts`). Registering remotely also cost two prompts.
+// step-up (or a BeginPairedPasskeyRegistration bound to this session's
+// host-confirmed enrollment permit). That handle is in-memory, single-use,
+// expires in identity.PasskeyCeremonyTTL, and cannot be answered without a
+// signature over its challenge.
 //
 //ao:scope access:admin
 //ao:route home
 //ao:remote
-func (a *App) FinishPasskeyRegistration(ceremonyID string, response json.RawMessage) (PasskeySummary, error) {
+func (a *App) FinishPasskeyRegistration(ctx context.Context, ceremonyID string, response json.RawMessage) (PasskeySummary, error) {
 	state, err := a.accessState()
 	if err != nil {
 		return PasskeySummary{}, err
 	}
-	row, reason := state.sessions.FinishPasskeyRegistration(ceremonyID, response)
+	callerSession := transport.SessionFromContext(ctx)
+	row, reason := state.sessions.FinishPasskeyRegistration(ceremonyID, callerSession, response)
 	if reason.Refused() {
 		return PasskeySummary{}, transport.AuthRefused(reason.Code())
 	}
-	return passkeySummary(row, state.sessions.PasskeyRelyingParty().ID), nil
+	return passkeySummary(row, activeRPIDSet(state.sessions.PasskeyRelyingParties()), transport.RequestHostFromContext(ctx)), nil
 }
 
 // ListPasskeys returns the owner's registered credentials, oldest first.
 //
 //ao:scope access:admin
 //ao:route home
-func (a *App) ListPasskeys() ([]PasskeySummary, error) {
+func (a *App) ListPasskeys(ctx context.Context) ([]PasskeySummary, error) {
 	state, err := a.accessState()
 	if err != nil {
 		return nil, err
@@ -281,10 +490,11 @@ func (a *App) ListPasskeys() ([]PasskeySummary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("access: list passkeys: %w", err)
 	}
-	current := state.sessions.PasskeyRelyingParty().ID
+	active := activeRPIDSet(state.sessions.PasskeyRelyingParties())
+	callerHost := transport.RequestHostFromContext(ctx)
 	out := make([]PasskeySummary, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, passkeySummary(row, current))
+		out = append(out, passkeySummary(row, active, callerHost))
 	}
 	return out, nil
 }
@@ -339,7 +549,7 @@ func (a *App) BeginPasskeyStepUp(ctx context.Context) (PasskeyChallengeResult, e
 		// ever asks — so a ceremony here would mint a token nothing needs.
 		return PasskeyChallengeResult{}, fmt.Errorf("access: step-up is for a call made from a session")
 	}
-	challenge, reason := state.sessions.BeginPasskeyStepUp(sessionID)
+	challenge, reason := state.sessions.BeginPasskeyStepUp(sessionID, transport.RequestHostFromContext(ctx))
 	if reason.Refused() {
 		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
 	}
@@ -406,17 +616,31 @@ func passkeyChallenge(challenge identity.PasskeyChallenge) PasskeyChallengeResul
 	}
 }
 
+func activeRPIDSet(parties []identity.RelyingParty) map[string]bool {
+	out := make(map[string]bool, len(parties))
+	for _, rp := range parties {
+		if id := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rp.ID), ".")); id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 // passkeySummary projects one stored credential for the settings list.
-// currentRPID is what this backend answers to now, which is what decides
-// whether the credential can still be used.
-func passkeySummary(row store.Passkey, currentRPID string) PasskeySummary {
+// active is the set of live RP IDs this backend currently answers to;
+// callerHost is the normalized host the caller's connection arrived on.
+func passkeySummary(row store.Passkey, active map[string]bool, callerHost string) PasskeySummary {
+	rpID := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(row.RPID), "."))
+	caller := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(callerHost), "."))
+	usable := rpID != "" && active[rpID]
 	return PasskeySummary{
 		ID:             row.ID,
 		Label:          row.Label,
 		CreatedAtMs:    row.CreatedAt,
 		LastUsedAtMs:   row.LastUsedAt,
 		RelyingPartyID: row.RPID,
-		Usable:         currentRPID != "" && row.RPID == currentRPID,
+		Usable:         usable,
+		UsableHere:     usable && caller != "" && rpID == caller,
 		CloneWarning:   row.CloneWarning,
 		BackedUp:       row.BackupState,
 		Transports:     slicesx.OrEmpty(row.Transports),

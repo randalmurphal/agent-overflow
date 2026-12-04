@@ -11,7 +11,7 @@ import (
 func passkeyWriteFixture(t *testing.T) (*Sessions, *sql.DB, *softAuthenticator, string) {
 	t.Helper()
 	sessions, _, raw, owner, _ := stragglerFixture(t)
-	sessions.SetRelyingParty(testRelyingParty)
+	sessions.SetRelyingParties(testRelyingParties)
 	auth := newSoftAuthenticator(t)
 	enroll(t, sessions, owner.ID, auth)
 	return sessions, raw, auth, owner.ID
@@ -20,7 +20,7 @@ func passkeyWriteFixture(t *testing.T) (*Sessions, *sql.DB, *softAuthenticator, 
 // signInAs is signIn with the label and platform the browser reports.
 func signInAs(t *testing.T, s *Sessions, auth *softAuthenticator, thumbprint, label, platform string) (PasskeySignIn, Reason) {
 	t.Helper()
-	challenge, reason := s.BeginPasskeySignIn()
+	challenge, reason := s.BeginPasskeySignIn(testRPID)
 	if reason.Refused() {
 		t.Fatalf("BeginPasskeySignIn: %s", reason)
 	}

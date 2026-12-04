@@ -15,11 +15,17 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import {
     PasskeyAbandonedError,
+    answerChallenge,
     passkeyOfferAnswered,
     passkeysSupported,
     passkeysUsable,
     probePasskeyOffer,
   } from '../../transport/passkey';
+  import {
+    BeginPairedPasskeyRegistration,
+    FinishPasskeyRegistration,
+    PasskeyEnrollmentOffered,
+  } from '../../stores/bindings';
   import { hasHomeEndpoint } from '../../transport/homeEndpoint';
   import { userFacingError } from '../../utils/userFacingError';
   import { clientDeviceName, saveClientDeviceName } from '../../stores/clientDeviceName.svelte';
@@ -42,11 +48,14 @@
     payload: PairingPayload | null;
     parseError?: string;
     backend?: BackendKey;
+    /** Connects the transport under the newly paired session before optional post-pairing RPCs.
+     *  Returns true when connected (or void for tests that assume connected). */
+    connect?: () => Promise<boolean | void>;
     /** Called once the pairing is confirmed and the app should boot. */
     onDone: () => void;
   }
 
-  let { payload, parseError, onDone, backend = HOME_BACKEND }: Props = $props();
+  let { payload, parseError, connect, onDone, backend = HOME_BACKEND }: Props = $props();
 
   // How often the waiting state asks whether the owner confirmed, and
   // for how long. The confirm window on the other side is ten minutes
@@ -59,6 +68,7 @@
     | { at: 'intro' }
     | { at: 'redeeming' }
     | { at: 'waiting'; verificationNumber: string }
+    | { at: 'passkey-offer'; saving: boolean; error: string }
     | { at: 'ready' }
     // `retryable` is whether the same link can still work: a request that
     // never reached the computer can be sent again, a link that was spent,
@@ -88,6 +98,8 @@
   const pairedBefore = hasPairedSession(backend);
   let label = $state(clientDeviceName());
   let probeTimer: ReturnType<typeof setTimeout> | null = null;
+  let doneTimer: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
 
   const backendName = $derived(
     payload === null ? '' : payload.backendName || new URL(payload.endpoint).host,
@@ -147,6 +159,14 @@
   // confirmed, the other signed in as the owner — and calling both
   // "Paired" would describe the second one wrongly.
   let signedInWithPasskey = $state(false);
+  let passkeySaved = $state(false);
+
+  function finishReady(): void {
+    stage = { at: 'ready' };
+    // A short beat so the confirmation lands visually before the
+    // screen is replaced by the app booting.
+    doneTimer = setTimeout(onDone, 700);
+  }
 
   async function signIn(): Promise<void> {
     if (stage.at !== 'intro') return;
@@ -154,10 +174,11 @@
     try {
       saveClientDeviceName(label);
       await signInWithPasskey(clientDeviceName());
+      if (destroyed) return;
       signedInWithPasskey = true;
-      stage = { at: 'ready' };
-      setTimeout(onDone, 700);
+      finishReady();
     } catch (err) {
+      if (destroyed) return;
       if (err instanceof PasskeyAbandonedError) {
         // Nothing went wrong. Back to where they were, with no message.
         stage = { at: 'intro' };
@@ -177,15 +198,81 @@
     }
   }
 
+  async function enrollPasskey(): Promise<void> {
+    if (stage.at !== 'passkey-offer' || stage.saving) return;
+    stage = { at: 'passkey-offer', saving: true, error: '' };
+    try {
+      const challenge = await BeginPairedPasskeyRegistration(clientDeviceName());
+      const response = await answerChallenge(
+        { ceremonyId: challenge.ceremonyId, options: challenge.options },
+        'create',
+      );
+      await FinishPasskeyRegistration(challenge.ceremonyId, JSON.parse(response) as unknown);
+      if (destroyed) return;
+      passkeySaved = true;
+      finishReady();
+    } catch (err) {
+      if (destroyed) return;
+      if (err instanceof PasskeyAbandonedError) {
+        stage = { at: 'passkey-offer', saving: false, error: '' };
+        return;
+      }
+      if (err instanceof DOMException && err.name === 'InvalidStateError') {
+        // The authenticator already holds a passkey for this account on this host.
+        finishReady();
+        return;
+      }
+      stage = {
+        at: 'passkey-offer',
+        saving: false,
+        error: userFacingError(err) || 'Could not save a passkey.',
+      };
+    }
+  }
+
+  function skipPasskey(): void {
+    if (stage.at !== 'passkey-offer' || stage.saving) return;
+    finishReady();
+  }
+
+  // Maximum time to wait on the optional post-pairing enrollment offer RPC
+  // before entering the app anyway.
+  const OFFER_LOOKUP_TIMEOUT_MS = 3_000;
+
+  async function lookupPasskeyOffer(): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const connected = connect ? await connect() : true;
+      if (destroyed || connected === false || !passkeysUsable()) return false;
+      const result = await Promise.race<boolean>([
+        PasskeyEnrollmentOffered().catch(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), OFFER_LOOKUP_TIMEOUT_MS);
+        }),
+      ]);
+      return !destroyed && result === true;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
   function scheduleProbe(deadline: number): void {
     probeTimer = setTimeout(async () => {
       probeTimer = null;
       const admitted = await probeActivation(networkFetch, backend);
+      if (destroyed) return;
       if (admitted) {
-        stage = { at: 'ready' };
-        // A short beat so the confirmation lands visually before the
-        // screen is replaced by the app booting.
-        setTimeout(onDone, 700);
+        if (!isNativeShell() && !hasHomeEndpoint() && passkeysSupported()) {
+          const offered = await lookupPasskeyOffer();
+          if (destroyed) return;
+          if (offered) {
+            stage = { at: 'passkey-offer', saving: false, error: '' };
+            return;
+          }
+        }
+        finishReady();
         return;
       }
       if (stage.at !== 'waiting') return;
@@ -215,7 +302,9 @@
   }
 
   onDestroy(() => {
+    destroyed = true;
     if (probeTimer !== null) clearTimeout(probeTimer);
+    if (doneTimer !== null) clearTimeout(doneTimer);
   });
 </script>
 
@@ -225,7 +314,9 @@
       <MicroLabel as="p" class="text-fg-hint">Agent Overflow</MicroLabel>
       <h1 class="text-lg font-semibold text-text-primary">
         {#if stage.at === 'ready'}
-          {signedInWithPasskey ? 'Signed in' : 'Paired'}
+          {passkeySaved ? 'Passkey saved' : signedInWithPasskey ? 'Signed in' : 'Paired'}
+        {:else if stage.at === 'passkey-offer'}
+          Save a passkey?
         {:else if stage.at === 'failed'}
           {stage.title}
         {:else if stage.at === 'waiting'}
@@ -295,6 +386,34 @@
         <div class="flex items-center gap-2 text-xs text-fg-muted">
           <SteppedSpinner size={11} />
           <span>Waiting for confirmation</span>
+        </div>
+      </div>
+    {:else if stage.at === 'passkey-offer'}
+      <div class="flex w-full flex-col items-center gap-4">
+        <p class="max-w-72 text-sm text-text-secondary">
+          Sign in to <span class="font-medium">{backendName}</span> on this browser without
+          pairing links, and approve protected changes from here.
+        </p>
+        {#if stage.error}
+          <p class="max-w-72 text-xs text-error" role="alert">{stage.error}</p>
+        {/if}
+        <div class="flex w-full flex-col gap-2">
+          <Button
+            variant="primary"
+            size="md"
+            disabled={stage.saving}
+            onclick={() => void enrollPasskey()}
+          >
+            {stage.saving ? 'Saving…' : 'Save a passkey'}
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            disabled={stage.saving}
+            onclick={skipPasskey}
+          >
+            Not now
+          </Button>
         </div>
       </div>
     {:else if stage.at === 'ready'}

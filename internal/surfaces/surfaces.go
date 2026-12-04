@@ -747,8 +747,9 @@ var Routes = []Route{
 			"indistinguishable from down and is the exact condition it " +
 			"exists to detect. What it discloses is the version string, " +
 			"the backend id, and whether passkey sign-in is ready on this " +
-			"host (reported only once ready and only for the configured " +
-			"canonical domain host, from live in-memory state), none of " +
+			"host (reported only once ready and only for a live relying " +
+			"party host such as the canonical domain or active tailnet " +
+			"HTTPS host, from live in-memory state), none of " +
 			"which authorizes anything. Two checks it does keep, neither a " +
 			"credential: the same Host guard as the credentialled routes, " +
 			"and no Access-Control-Allow-Origin, so a foreign page may " +

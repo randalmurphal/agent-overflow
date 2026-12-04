@@ -206,7 +206,7 @@ func TestAPairedDeviceAttachesOverPinnedTLS(t *testing.T) {
 		t.Fatal("an unconfirmed session minted a socket ticket")
 	}
 
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("ConfirmDevicePairing: %v", err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {
@@ -267,7 +267,7 @@ func TestAViewOnlyLinkGrantsOnlyWhatItNamed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pair: %v", err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("ConfirmDevicePairing: %v", err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {
@@ -340,7 +340,7 @@ func TestARevokedDeviceIsRefusedAndTheClientNamesTheRemedy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pair: %v", err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("ConfirmDevicePairing: %v", err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {
@@ -401,7 +401,7 @@ func TestRefreshReuseEndsTheSessionOnBothSides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pair: %v", err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("ConfirmDevicePairing: %v", err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {

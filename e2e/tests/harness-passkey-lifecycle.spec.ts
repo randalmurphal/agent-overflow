@@ -892,4 +892,101 @@ test.describe.serial('passkey lifecycle', () => {
     expect(remoteSurfaced.errorToasts).toEqual([]);
     expect(appConsoleErrors(remoteSurfaced)).toEqual([]);
   });
+
+  // -------------------------------------------------------------------
+  // 6. Desktop passkey setup modal + post-pairing one-tap enrollment.
+  // -------------------------------------------------------------------
+  test('desktop Add a passkey pairs a remote browser, offers one-tap enrollment, and signs a fresh browser in', async () => {
+    // At this point 0 passkeys remain on the backend. Open the local desktop
+    // app surface on loopback (not the canonical domain), click "Add a passkey"
+    // in Settings, verify the setup modal mints a ticketless HTTPS link, redeem
+    // on a fresh off-host browser, confirm the 6-digit number inside the
+    // desktop modal, and save the passkey directly on PairingScreen with no
+    // step-up ceremony.
+    const desktopBrowser = await chromium.launch();
+    const desktopPage = await desktopBrowser.newPage();
+    const enrollContext = await acceptingContext(remoteBrowser);
+    const enrollPage = await enrollContext.newPage();
+    const enrollSurfaced = await instrument(enrollPage);
+    let enrolledCreds: VirtualCredential[] = [];
+    try {
+      await harness.open(desktopPage);
+      await expect(desktopPage.getByTestId('sidebar-settings-button')).toBeVisible({
+        timeout: APP_MOUNT_MS,
+      });
+      await openDeviceAccessSettings(desktopPage);
+      await desktopPage.getByTestId('passkeys-block').getByRole('button', { name: 'Add a passkey' }).click();
+
+      const modal = desktopPage.getByRole('dialog', { name: 'Add a passkey' });
+      const linkInput = modal.getByLabel('Pairing link');
+      await expect(linkInput).toBeVisible({ timeout: REGISTER_MS });
+      await expect(modal.getByRole('button', { name: 'Open in browser' })).toBeVisible();
+      const mintedURL = await linkInput.inputValue();
+      expect(mintedURL).toContain(`https://${DOMAIN}/#pair=`);
+      expect(mintedURL).not.toContain('?t=');
+
+      // Target the harness TLS listener's non-443 port (same rewrite as pairViewerOnDomain).
+      const url = new URL(mintedURL);
+      url.port = String(harness.bootstrap.port);
+      const payload = JSON.parse(Buffer.from(url.hash.slice('#pair='.length), 'base64url').toString('utf8'));
+      payload.endpoint = url.origin;
+      url.hash = 'pair=' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+
+      const enrollAuth = await attachAuthenticator(enrollContext, enrollPage);
+      const shown = await redeemOnScreen(enrollPage, { linkId: '', url: url.toString(), expiresAtMs: 0 }, 'Paired Browser');
+
+      // Confirm directly inside the desktop passkey setup modal after checking the number.
+      await expect(modal.getByLabel('Verification number')).toHaveText(shown, {
+        timeout: APP_MOUNT_MS,
+      });
+      await modal.getByRole('button', { name: 'It matches — allow' }).click();
+      await expect(modal.getByText('Tap Save a passkey in that browser to finish adding your passkey.')).toBeVisible({
+        timeout: APP_MOUNT_MS,
+      });
+
+      await expect(enrollPage.getByRole('heading', { name: 'Save a passkey?' })).toBeVisible({
+        timeout: APP_MOUNT_MS,
+      });
+      await enrollPage.getByRole('button', { name: 'Save a passkey' }).click();
+      await expect(enrollPage.getByTestId('thread-row')).toHaveCount(1, { timeout: REGISTER_MS });
+
+      await modal.getByRole('button', { name: 'Done' }).click();
+      await expect(desktopPage.getByTestId('passkey-row')).toHaveCount(1, { timeout: APP_MOUNT_MS });
+
+      const stored = await harness.rpc<PasskeySummary[]>('ListPasskeys');
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ relyingPartyId: DOMAIN, usable: true });
+      enrolledCreds = await enrollAuth.credentials();
+      expect(enrolledCreds).toHaveLength(1);
+
+      expect(
+        enrollSurfaced.rpcReplies.filter((name) => name.startsWith('BeginPasskeyStepUp')),
+        'post-pairing enrollment uses its single-use permit rather than step-up',
+      ).toEqual([]);
+      expect(enrollSurfaced.errorToasts).toEqual([]);
+      expect(appConsoleErrors(enrollSurfaced)).toEqual([]);
+    } finally {
+      await enrollContext.close();
+      await desktopBrowser.close();
+    }
+
+    // Prove the passkey created during pairing signs a brand-new browser in
+    // from the bare domain URL with no link or ticket.
+    const verifyContext = await acceptingContext(remoteBrowser);
+    const verifyPage = await verifyContext.newPage();
+    try {
+      await verifyPage.goto(`https://${DOMAIN}:${harness.bootstrap.port}/`);
+      const banner = verifyPage.getByTestId('transport-status-banner');
+      await expect(banner).toBeVisible({ timeout: APP_MOUNT_MS });
+      await expect(banner).toHaveAttribute('data-status', 'pairing-required');
+
+      const verifyAuth = await attachAuthenticator(verifyContext, verifyPage);
+      for (const credential of enrolledCreds) await verifyAuth.adopt(credential);
+      await verifyPage.getByTestId('transport-status-passkey').click();
+      await expect(verifyPage.getByTestId('thread-row')).toHaveCount(1, { timeout: APP_MOUNT_MS });
+      await expect(banner).toHaveCount(0);
+    } finally {
+      await verifyContext.close();
+    }
+  });
 });

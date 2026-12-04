@@ -172,7 +172,7 @@ func TestRemoteArtifactRetrievalUsesPairedOwnerAndConversationAfterOptOut(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err = backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err = manager.Await(ctx, peer.ID); err != nil {

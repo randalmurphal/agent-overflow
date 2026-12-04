@@ -355,6 +355,10 @@ const (
 	// presented again, and the family revocation that answered it. The one
 	// event in this set that is evidence rather than bookkeeping.
 	AuditRefreshReuseDetected AuditEvent = "refresh-reuse-detected"
+	// AuditPasskeyEnrollmentOffered records a single-use passkey enrollment
+	// permit granted to a freshly host-confirmed full-access browser/phone
+	// session.
+	AuditPasskeyEnrollmentOffered AuditEvent = "passkey-enrollment-offered"
 	// AuditPasskeyRegistered records one credential being enrolled, with
 	// the RP ID it was bound to — which is what makes a later "this passkey
 	// can no longer be presented" line explicable after a domain change.
@@ -386,6 +390,6 @@ var AuditEvents = []AuditEvent{
 	AuditPairingLinkMinted, AuditPairingRedeemed, AuditPairingConfirmed,
 	AuditPairingCanceled, AuditPairingRefused,
 	AuditSessionRefreshed, AuditRefreshRefused, AuditRefreshReuseDetected,
-	AuditPasskeyRegistered, AuditPasskeyRemoved, AuditPasskeySignedIn,
-	AuditPasskeyStepUp, AuditPasskeyRefused,
+	AuditPasskeyEnrollmentOffered, AuditPasskeyRegistered, AuditPasskeyRemoved,
+	AuditPasskeySignedIn, AuditPasskeyStepUp, AuditPasskeyRefused,
 }

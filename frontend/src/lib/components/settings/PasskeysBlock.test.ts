@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transport/scopes';
+import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import PasskeysBlock from './PasskeysBlock.svelte';
 
@@ -19,6 +21,7 @@ function passkey(overrides: Record<string, unknown> = {}) {
     lastUsedAtMs: Date.now() - 3_600_000,
     relyingPartyId: 'ao.example.com',
     usable: true,
+    usableHere: true,
     cloneWarning: false,
     backedUp: true,
     transports: ['internal', 'hybrid'],
@@ -26,7 +29,17 @@ function passkey(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** A page that can run a ceremony, so `usable` is true. */
+function host(overrides: Record<string, unknown> = {}) {
+  return {
+    rpId: 'ao.example.com',
+    url: 'https://ao.example.com/',
+    source: 'canonical',
+    current: true,
+    ...overrides,
+  };
+}
+
+/** A page that can run a ceremony, so `passkeysSupported()` is true. */
 function installAuthenticator(): void {
   Object.defineProperty(window, 'PublicKeyCredential', {
     configurable: true,
@@ -41,24 +54,25 @@ function installAuthenticator(): void {
 
 beforeEach(() => {
   installAuthenticator();
+  setPageGrantsFromBootstrap(false);
+  setBindingMock('ListPasskeyHosts', async () => [host()]);
 });
 
 afterEach(() => {
   cleanup();
   setPasskeysAvailableFromBootstrap(false);
+  __resetScopesForTest();
+  __setTransportHelloForTest(null);
   Reflect.deleteProperty(window, 'PublicKeyCredential');
   Reflect.deleteProperty(navigator, 'credentials');
   vi.restoreAllMocks();
 });
 
 describe('<PasskeysBlock>', () => {
-  it('enables registration when a manifest that offers passkeys lands after mount', async () => {
-    setPasskeysAvailableFromBootstrap(false);
+  it('enables direct registration on a matching active passkey host', async () => {
     setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [host({ current: true })]);
     const { findByText, getByRole } = render(PasskeysBlock);
-    await findByText(/Passkeys need a domain name/);
-    expect((getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
-    setPasskeysAvailableFromBootstrap(true);
     // The sentence is load-bearing: the control sits beside device revokes
     // that DO sign a device out, and a person reading the two together
     // would otherwise assume this one does too.
@@ -66,21 +80,37 @@ describe('<PasskeysBlock>', () => {
     expect((getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('lists a credential with what it is, not with its bytes', async () => {
-    setBindingMock('ListPasskeys', async () => [passkey()]);
+  it('lists a credential with its relying party ID and metadata', async () => {
+    setBindingMock('ListPasskeys', async () => [passkey({ relyingPartyId: 'mac.tail1234.ts.net' })]);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: true }),
+    ]);
     const { findByText, queryByTestId } = render(PasskeysBlock);
     await findByText('iPhone');
+    await findByText(/mac\.tail1234\.ts\.net/);
     expect(queryByTestId('passkey-clone-warning')).toBeNull();
   });
 
-  it('keeps a credential that outlived its domain, and says why it is inert', async () => {
+  it('keeps an inactive credential and explains when it becomes available', async () => {
     setBindingMock('ListPasskeys', async () => [
-      passkey({ usable: false, relyingPartyId: 'old.example.com' }),
+      passkey({ usable: false, usableHere: false, relyingPartyId: 'old.example.com' }),
     ]);
     const { findByText } = render(PasskeysBlock);
     // Listed rather than hidden: the authenticator still offers it, so
     // hiding it would leave somebody unable to remove what they can see.
-    await findByText(/Registered for old\.example\.com/);
+    await findByText(/Registered for old\.example\.com\. Available when that address is active\./);
+  });
+
+  it('notes when an active passkey belongs to a different active host', async () => {
+    setBindingMock('ListPasskeys', async () => [
+      passkey({ usable: true, usableHere: false, relyingPartyId: 'mac.tail1234.ts.net' }),
+    ]);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }),
+      host({ rpId: 'ao.example.com', url: 'https://ao.example.com/', source: 'canonical', current: true }),
+    ]);
+    const { findByText } = render(PasskeysBlock);
+    await findByText(/Works on mac\.tail1234\.ts\.net, not on this address\./);
   });
 
   it('shows a stalled counter as an anomaly, never as a refusal', async () => {
@@ -105,18 +135,6 @@ describe('<PasskeysBlock>', () => {
   });
 
   it('asks for the registration and nothing else, and reports nothing when the prompt is dismissed', async () => {
-    // The block calls the gated method plainly. Where the caller is a
-    // remote screen, `transport/stepUp.ts` runs the ceremony for whatever
-    // the backend refuses and dispatches the call again — so a ceremony
-    // started HERE would be a second mechanism, and on the owner's own
-    // machine (host presence satisfies the gate) it would be a prompt for
-    // nothing.
-    //
-    // `installAuthenticator` answers `create` with null, which is a
-    // dismissal — nothing went wrong, somebody changed their mind, and a
-    // toast would accuse them of a fault. The same holds for a step-up
-    // prompt dismissed under the transport's ceremony: what reaches here
-    // is the original refusal, not the abandonment.
     setBindingMock('ListPasskeys', async () => []);
     const begin = setBindingMock('BeginPasskeyRegistration', async () => ({
       ceremonyId: 'cer-1',
@@ -129,45 +147,135 @@ describe('<PasskeysBlock>', () => {
     const { findByRole } = render(PasskeysBlock);
 
     const add = await findByRole('button', { name: 'Add a passkey' });
+    await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
     await fireEvent.click(add);
     await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
-    // Settled: the control is live again, which is the state the `finally`
-    // restores after the abandoned ceremony.
     await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
     expect(ceremony).not.toHaveBeenCalled();
     expect(getToasts().slice(before)).toEqual([]);
   });
 
   it('reports a refusal the transport could not satisfy', async () => {
-    // The other half of the pair above: a change that did not go through
-    // must say so. Reached when there is no passkey to prove with, or the
-    // proof was dismissed.
     setBindingMock('ListPasskeys', async () => []);
     setBindingMock('BeginPasskeyRegistration', async () => {
       throw new Error('needs a fresh proof');
     });
     const { findByRole } = render(PasskeysBlock);
 
-    await fireEvent.click(await findByRole('button', { name: 'Add a passkey' }));
+    const add = await findByRole('button', { name: 'Add a passkey' });
+    await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(add);
     await vi.waitFor(() =>
       expect(getToasts().at(-1)?.message).toMatch(/^Failed to add a passkey:/),
     );
   });
 
-  it('goes inert rather than absent when this backend has no domain', async () => {
+  it('goes inert rather than absent when this backend has no active passkey host', async () => {
     setPasskeysAvailableFromBootstrap(false);
     setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => []);
     const begin = setBindingMock('BeginPasskeyRegistration', async () => {
       throw new Error('must not be reached');
     });
     const { findByRole, findByText } = render(PasskeysBlock);
 
-    // The control stays mounted and disabled, with the remedy beside it —
-    // a screen that lost half its buttons reads as broken.
     const add = await findByRole('button', { name: 'Add a passkey' });
+    await findByText(/Passkeys need Tailscale with HTTPS or a custom domain/);
     expect((add as HTMLButtonElement).disabled).toBe(true);
-    await findByText(/need a domain name for this backend/);
     await fireEvent.click(add);
     expect(begin).not.toHaveBeenCalled();
+  });
+
+  it('opens the passkey setup modal from the desktop host app when not on the HTTPS host', async () => {
+    setPasskeysAvailableFromBootstrap(false);
+    setPageGrantsFromBootstrap(false);
+    __setTransportHelloForTest({
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    });
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }),
+    ]);
+    const mint = setBindingMock('MintPasskeySetupPairing', async () => ({
+      linkId: 'link-pk',
+      url: 'https://mac.tail1234.ts.net/#pair=abc',
+      expiresAtMs: Date.now() + 300_000,
+    }));
+    setBindingMock('DevicePairingStatus', async () => ({
+      linkId: 'link-pk',
+      state: 'pending',
+      expiresAtMs: Date.now() + 300_000,
+    }));
+
+    const { findByRole, findByLabelText } = render(PasskeysBlock);
+    const add = await findByRole('button', { name: 'Add a passkey' });
+    await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(add);
+
+    await vi.waitFor(() => expect(mint).toHaveBeenCalledWith('mac.tail1234.ts.net'));
+    expect(((await findByLabelText('Pairing link')) as HTMLInputElement).value).toBe('https://mac.tail1234.ts.net/#pair=abc');
+    await findByRole('button', { name: 'Open in browser' });
+  });
+
+  it('directs a remote browser without a passkey on the HTTPS host to add the first one from the computer', async () => {
+    setPageGrantsFromBootstrap(true);
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: true }),
+    ]);
+    const { findByText, getByRole } = render(PasskeysBlock);
+    await findByText(/Add the first passkey for mac\.tail1234\.ts\.net from the computer running Agent Overflow\./);
+    expect((getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('allows a remote browser that already has a usable passkey here to add another directly', async () => {
+    setPageGrantsFromBootstrap(true);
+    setBindingMock('ListPasskeys', async () => [
+      passkey({ relyingPartyId: 'mac.tail1234.ts.net', usable: true, usableHere: true }),
+    ]);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: true }),
+    ]);
+    const begin = setBindingMock('BeginPasskeyRegistration', async () => ({
+      ceremonyId: 'cer-2',
+      options: { challenge: 'AQID' },
+    }));
+    const { findByRole } = render(PasskeysBlock);
+    const add = await findByRole('button', { name: 'Add a passkey' });
+    await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(add);
+    await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+  });
+
+  it('directs a remote browser on plain-HTTP LAN to the active HTTPS address', async () => {
+    setPasskeysAvailableFromBootstrap(false);
+    setPageGrantsFromBootstrap(true);
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }),
+    ]);
+    const { findByText, getByRole } = render(PasskeysBlock);
+    await findByText(/Passkeys work over HTTPS\. Open https:\/\/mac\.tail1234\.ts\.net\/ to use or add passkeys\./);
+    expect((getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('refreshes passkey hosts when refreshKey increments after Tailscale comes up', async () => {
+    setPasskeysAvailableFromBootstrap(false);
+    setPageGrantsFromBootstrap(false);
+    let activeHosts: Array<ReturnType<typeof host>> = [];
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => activeHosts);
+
+    const view = render(PasskeysBlock, { props: { refreshKey: 0 } });
+    await view.findByText(/Passkeys need Tailscale with HTTPS or a custom domain/);
+    expect((view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Tailscale HTTPS comes online and the parent disclosure re-opens.
+    activeHosts = [host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false })];
+    await view.rerender({ refreshKey: 1 });
+    await vi.waitFor(() =>
+      expect((view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(false),
+    );
   });
 });

@@ -169,7 +169,7 @@ func (p *reachPair) pairWithIn(t *testing.T, dir, label string) *attachedbackend
 	if err != nil {
 		t.Fatalf("add the destination: %v", err)
 	}
-	if err := p.dest.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := p.dest.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("confirm the pairing: %v", err)
 	}
 	if err := manager.Await(ctx, peer.ID); err != nil {
@@ -737,7 +737,7 @@ func attachDestination(t *testing.T, pair *reachPair, wire *pairedBackend, dest 
 	if err != nil {
 		t.Fatalf("add the second destination: %v", err)
 	}
-	if err := dest.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := dest.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("confirm the second pairing: %v", err)
 	}
 	if err := pair.manager.Await(ctx, peer.ID); err != nil {

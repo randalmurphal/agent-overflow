@@ -172,7 +172,7 @@ if [ "$SKIP_MACOS" -eq 0 ]; then
 	case "$(uname -s)" in
 		Darwin)
 			echo "==> Building macOS app bundle (arm64)"
-			( cd "$ROOT_DIR" && VERSION="$VERSION" wails3 task darwin:package )
+			( cd "$ROOT_DIR" && VERSION="$VERSION" GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go tool wails3 task darwin:package )
 			package_darwin_zips
 			;;
 		*)

@@ -85,6 +85,11 @@ type ConnPrincipal struct {
 	// (Server.hostWindow). A browser tab on this machine holding the same
 	// launch credential is not.
 	HostWindow bool
+	// RequestHost is the normalized host label the upgrade request targeted
+	// (Origin host when present, else r.Host). Fixed at upgrade time so
+	// passkey RPCs select the relying party for the address the browser is
+	// visiting without trusting caller-supplied arguments.
+	RequestHost string
 }
 
 // callerProofKey addresses the per-CALL proof, which is deliberately not on
@@ -166,6 +171,15 @@ func (c *ConnState) HostWindow() bool {
 	return c.principal.HostWindow
 }
 
+// RequestHost returns the normalized host label captured from the connection's
+// upgrade request, or "" when none was recorded.
+func (c *ConnState) RequestHost() string {
+	if c == nil {
+		return ""
+	}
+	return c.principal.RequestHost
+}
+
 // ClientFromContext is the one-liner handlers use: the identity of the screen
 // this call came from, or the zero value when there is none (an in-process
 // binding, a background saga, a test).
@@ -177,6 +191,12 @@ func ClientFromContext(ctx context.Context) ClientIdentity {
 // session this call's connection presented, or "" when it presented none.
 func SessionFromContext(ctx context.Context) string {
 	return ConnStateFromContext(ctx).SessionID()
+}
+
+// RequestHostFromContext returns the normalized host label captured at
+// WebSocket upgrade for this call's connection, or "" for in-process callers.
+func RequestHostFromContext(ctx context.Context) string {
+	return ConnStateFromContext(ctx).RequestHost()
 }
 
 // ConnStateFromContext extracts the per-connection ConnState if one was
