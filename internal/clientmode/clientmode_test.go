@@ -1323,3 +1323,100 @@ func TestHandleAttachmentTransfer_RefusesWithoutThePageCredential(t *testing.T) 
 	default:
 	}
 }
+
+type fakePairedLoopbackUpstream struct {
+	scopes []string
+}
+
+func (f *fakePairedLoopbackUpstream) Authorize(req *http.Request) error {
+	req.Header.Set(transport.SessionCredentialHeader, "paired-sess-cred")
+	return nil
+}
+func (f *fakePairedLoopbackUpstream) Ticket(context.Context) (string, error) { return "t1", nil }
+func (f *fakePairedLoopbackUpstream) RoundTripper() http.RoundTripper        { return http.DefaultTransport }
+func (f *fakePairedLoopbackUpstream) SessionScopes() []string                { return f.scopes }
+
+// TestPairedLoopbackUpstreamReportsRemoteAndSessionScopes proves that a paired
+// --connect stub pointed at a loopback upstream (for example via SSH port
+// forwarding or a local reverse proxy) reports remote=true and forwards the
+// paired session's granted scopes, while a launch-credential attach to the
+// same loopback endpoint stays local (remote=false, no sessionScopes).
+func TestPairedLoopbackUpstreamReportsRemoteAndSessionScopes(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bootstrap.json" {
+			remote := r.Header.Get(transport.SessionCredentialHeader) != ""
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"wsUrl":  "ws://" + r.Host + "/ws",
+				"remote": remote,
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+	wsURL := "ws://" + upstream.Listener.Addr().String() + "/ws"
+
+	t.Run("paired loopback upstream", func(t *testing.T) {
+		srv := serveStub(t, Config{
+			WSURL:  wsURL,
+			Paired: &fakePairedLoopbackUpstream{scopes: []string{"threads:read", "files:read"}},
+		})
+		ticket, err := srv.MintPageTicket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.Get("http://" + srv.Addr() + "/bootstrap.json?t=" + ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var body struct {
+			Remote        bool     `json:"remote"`
+			SessionScopes []string `json:"sessionScopes"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode bootstrap: %v", err)
+		}
+		if !body.Remote {
+			t.Fatalf("paired loopback stub reported Remote=false, want true")
+		}
+		if len(body.SessionScopes) != 2 || body.SessionScopes[0] != "threads:read" || body.SessionScopes[1] != "files:read" {
+			t.Fatalf("paired loopback stub SessionScopes = %v, want [threads:read files:read]", body.SessionScopes)
+		}
+	})
+
+	t.Run("launch-credential loopback upstream", func(t *testing.T) {
+		srv := serveStub(t, Config{
+			WSURL: wsURL,
+			Token: "upstream-token",
+		})
+		ticket, err := srv.MintPageTicket()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.Get("http://" + srv.Addr() + "/bootstrap.json?t=" + ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var body struct {
+			Remote        bool     `json:"remote"`
+			SessionScopes []string `json:"sessionScopes"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode bootstrap: %v", err)
+		}
+		if body.Remote {
+			t.Fatalf("launch-credential loopback stub reported Remote=true, want false")
+		}
+		if len(body.SessionScopes) != 0 {
+			t.Fatalf("launch-credential loopback stub SessionScopes = %v, want empty", body.SessionScopes)
+		}
+	})
+}

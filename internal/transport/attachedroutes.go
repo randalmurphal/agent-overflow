@@ -225,7 +225,7 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 	// The peer rule, and it is the whole reason these routes are narrower
 	// than /ws. An explicit paired session header must never ride an ambient
 	// page cookie onto carried routes either.
-	if !loopback.PeerAddress(r.RemoteAddr) || r.Header.Get(SessionCredentialHeader) != "" {
+	if !loopback.PeerAddress(r.RemoteAddr) || hasExplicitSessionHeader(r) {
 		http.NotFound(w, r)
 		return nil
 	}
@@ -238,8 +238,14 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 	// The page credential and nothing else. A durable session admits /ws
 	// and the manifest because a paired device legitimately holds one;
 	// here it must not, because a session is exactly what an off-host
-	// client presents and these routes are not for one.
+	// client presents and these routes are not for one. When no explicit
+	// launch proof is present, an ambient paired session cookie also refuses
+	// carried routes even if an ambient page cookie rides beside it.
 	if !s.cred.Authenticate(r) {
+		http.NotFound(w, r)
+		return nil
+	}
+	if !s.cred.HasExplicitProof(r) && s.hasAdmittedPairedSession(r) {
 		http.NotFound(w, r)
 		return nil
 	}

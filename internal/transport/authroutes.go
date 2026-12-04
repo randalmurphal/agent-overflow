@@ -549,22 +549,30 @@ func writeAuthResult(w http.ResponseWriter, csp ContentSecurityPolicy, grant Tok
 	writeAuthJSON(w, csp, grant)
 }
 
+// hasExplicitSessionHeader reports whether the request explicitly included
+// X-AO-Session (even with an empty value). A present explicit session header
+// is authoritative and must never silently fall back to ambient cookies.
+func hasExplicitSessionHeader(r *http.Request) bool {
+	_, ok := r.Header[http.CanonicalHeaderKey(SessionCredentialHeader)]
+	return ok
+}
+
 // SessionCredentials returns the candidate session credentials a request
 // carries.
 //
-// When the deliberate forwarded header (SessionCredentialHeader) is present,
-// it is authoritative and returned as the sole candidate so a revoked or
-// invalid header can never silently fall back to an ambient browser cookie.
-// Otherwise, every non-empty cookie matching the port-qualified session
-// cookie name is returned (matching Credential.Authenticate), so another
-// page on this host planting a same-named cookie on a narrower path cannot
-// shadow our live session cookie.
+// When the deliberate forwarded header (SessionCredentialHeader) is present
+// (even empty), it is authoritative and returned as the sole candidate so a
+// revoked, invalid, or empty header can never silently fall back to an ambient
+// browser cookie. Otherwise, every non-empty cookie matching the
+// port-qualified session cookie name is returned (matching
+// Credential.Authenticate), so another page on this host planting a
+// same-named cookie on a narrower path cannot shadow our live session cookie.
 //
 // This package decides where the strings are; internal/identity decides
 // what they mean. Nothing here parses or validates them.
 func SessionCredentials(r *http.Request) []string {
-	if presented := r.Header.Get(SessionCredentialHeader); presented != "" {
-		return []string{presented}
+	if hasExplicitSessionHeader(r) {
+		return []string{r.Header.Get(SessionCredentialHeader)}
 	}
 	name := sessionCookieName(r.Host)
 	var candidates []string

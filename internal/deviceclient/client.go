@@ -374,6 +374,12 @@ func (c *Client) Session() Session {
 	return held
 }
 
+// SessionScopes returns a copy of the paired session's granted scopes so
+// carriers forwarding a paired upstream can populate manifest sessionScopes.
+func (c *Client) SessionScopes() []string {
+	return c.Session().Scopes
+}
+
 // Endpoint is the stable base callers address, promoted to HTTPS when pinned.
 // The shared RoundTripper may select a verified alternative before sending.
 func (c *Client) Endpoint() string { return c.base }

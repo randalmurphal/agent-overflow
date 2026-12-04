@@ -173,6 +173,32 @@ func (c *Credential) Authenticate(r *http.Request) bool {
 	return ConstantTimeEqual(c.token, r.URL.Query().Get(SessionTokenParam)) == nil
 }
 
+// AuthenticateExplicit reports whether r carries a valid explicit launch
+// token (Authorization Bearer header or ?token= query parameter), ignoring
+// ambient browser cookies. Used by native-only routes such as /browser-cdp.
+func (c *Credential) AuthenticateExplicit(r *http.Request) bool {
+	if presented := bearerToken(r.Header.Get("Authorization")); presented != "" {
+		if ConstantTimeEqual(c.token, presented) == nil {
+			return true
+		}
+	}
+	return ConstantTimeEqual(c.token, r.URL.Query().Get(SessionTokenParam)) == nil
+}
+
+// HasExplicitProof reports whether r carries a deliberate non-cookie launch
+// carrier (a ?t= page/window ticket, an Authorization Bearer token, or a
+// ?token= query parameter). Used to distinguish deliberate local launch
+// recovery from ambient page cookies riding alongside a paired session cookie.
+func (c *Credential) HasExplicitProof(r *http.Request) bool {
+	if r.URL.Query().Get(PageTicketParam) != "" {
+		return true
+	}
+	if bearerToken(r.Header.Get("Authorization")) != "" {
+		return true
+	}
+	return r.URL.Query().Get(SessionTokenParam) != ""
+}
+
 // Exchange authenticates a page load and issues the page cookie when
 // the request paid for one with a ticket. Reports whether the request
 // is authenticated at all, which the caller answers with its own refusal

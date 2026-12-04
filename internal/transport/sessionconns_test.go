@@ -435,6 +435,33 @@ func TestUpgradeClosesASessionRevokedDuringTheUpgrade(t *testing.T) {
 	waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 0)
 }
 
+// TestUpgradeClosesBeforeHelloWhenRevokedAfterPreRegistryCheck stages the
+// revocation strictly AFTER connSessionInit's pre-registry Check succeeds and
+// BEFORE the post-attach Check, proving the post-attach recheck closes the
+// socket before any hello frame is written.
+func TestUpgradeClosesBeforeHelloWhenRevokedAfterPreRegistryCheck(t *testing.T) {
+	var checks atomic.Int32
+	f := newSessionFixtureWith(t, func(cfg *Config) {
+		cfg.SessionRecheckInterval = time.Hour
+		sessionAuthorityForTest(cfg).check = func(id string) SessionStatus {
+			if checks.Add(1) == 1 {
+				// First check (connSessionInit, before attach): still live.
+				return SessionStatus{Scopes: []string{string(ScopeThreadsRead)}, LocalChannel: true}
+			}
+			// Second check (post-attach): revoked during the attach window.
+			return SessionStatus{Refusal: "revoked_session"}
+		}
+	})
+
+	conn := f.dial(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, data, err := conn.Read(ctx); err == nil {
+		t.Fatalf("received frame %q after post-attach revocation, want immediate close before hello", string(data))
+	}
+	waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 0)
+}
+
 // TestRevokedConnectionsAreNamedInTheCloseLog — revocation tears a socket
 // down by cancelling its context, which at the error alone is
 // indistinguishable from a server shutdown. Reporting both the same way

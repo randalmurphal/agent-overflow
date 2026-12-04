@@ -323,20 +323,15 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	}
 	ws.SetReadLimit(settings.readLimit)
 
-	sub, replayBaseline := bus.SubscribeWithReplayBaseline()
-	// Derive admitted host locality and event grants from the single
-	// admission Check so enqueue filtering, receiver resolution, RPC proof,
-	// host-window identity and lifetime policy all share one connection fact.
-	// A refusal is acted on below, once the socket has joined the registry.
+	// Derive admitted host locality and event grants BEFORE subscribing so
+	// the subscriber is published to the EventBus with its initial origin and
+	// scope filters already armed under the same lock that captures the
+	// replay baseline. A refusal is acted on below, once the socket has
+	// joined the registry.
 	var eventScopes eventScopeFilter
 	var scopeRefusal string
 	profile, eventScopes, scopeRefusal = connSessionInit(settings, profile)
-	// Arm enqueue-time origin filtering before the pump starts:
-	// channels this origin can never see must not consume the
-	// subscriber's buffer slots during bursts (they'd force drops of
-	// visible events and gap-driven re-fetches).
-	sub.SetOriginLoopback(profile.hostPresent)
-	sub.SetScopeFilter(eventScopes)
+	sub, replayBaseline := bus.SubscribeWithReplayBaselineFiltered(profile.hostPresent, eventScopes)
 	h := &connHandler{
 		ws:                ws,
 		dispatcher:        d,
