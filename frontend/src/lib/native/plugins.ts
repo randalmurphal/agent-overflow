@@ -211,6 +211,22 @@ export async function scannerPlugin(): Promise<ScannerPlugin | null> {
  * `bundleSync.ts` does nothing, which is the correct behaviour for a
  * phone that simply keeps running the bundle it has.
  */
+// Cache registered Capacitor plugin proxies by name so repeated accessor calls
+// never invoke Capacitor's `registerPlugin` twice (which logs a duplicate
+// registration warning in the native WebView).
+const registeredPlugins = new Map<string, object>();
+
+function registerCachedPlugin<T extends object>(
+  name: string,
+  register: (pluginName: string) => T,
+): T {
+  const existing = registeredPlugins.get(name);
+  if (existing) return existing as T;
+  const created = unthenable(register(name));
+  registeredPlugins.set(name, created);
+  return created;
+}
+
 export async function bundlePlugin(): Promise<BundleSyncPlugin | null> {
   const mod = await loadModule(() => import('@capacitor/core'));
   const register = mod?.registerPlugin as
@@ -219,7 +235,7 @@ export async function bundlePlugin(): Promise<BundleSyncPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Bundle'));
+    return registerCachedPlugin('Bundle', register);
   } catch (err) {
     console.warn('native: the bundle plugin did not register', err);
     return null;
@@ -243,7 +259,7 @@ export async function pushPlugin(): Promise<PushNotificationPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Push'));
+    return registerCachedPlugin('Push', register);
   } catch (err) {
     console.warn('native: the push plugin did not register', err);
     return null;
@@ -296,7 +312,7 @@ export async function speechPlugin(): Promise<SpeechPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Speech'));
+    return registerCachedPlugin('Speech', register);
   } catch (err) {
     console.warn('native: the speech plugin did not register', err);
     return null;
@@ -391,7 +407,7 @@ export async function biometricKeyPlugin(): Promise<BiometricKeyPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('BiometricKey'));
+    return registerCachedPlugin('BiometricKey', register);
   } catch (err) {
     console.warn('native: the biometric key plugin did not register', err);
     return null;

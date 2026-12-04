@@ -73,6 +73,7 @@ public class BiometricKeyPlugin extends Plugin {
     private static final String LOG_TAG = "BiometricKeyPlugin";
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
     private static final String SIGNATURE_ALGORITHM = "SHA256withECDSA";
+    private static final String HARDWARE_PROBE_ALIAS = "ao_stepup_hw_probe";
     private static final String PREFS_NAME = "ao_biometric_step_up_v1";
     private static final String PREF_ACTIVE_PREFIX = "active:";
     private static final String PREF_PENDING_SET_PREFIX = "pending_set:";
@@ -92,6 +93,10 @@ public class BiometricKeyPlugin extends Plugin {
     // transitions across Capacitor's plugin executor and the UI-thread
     // BiometricPrompt callbacks.
     private final Object slotLock = new Object();
+    // Process-local cache of whether Android Keystore actually backs EC P-256
+    // keys in hardware (StrongBox or TEE), verified via KeyInfo.
+    private final BiometricKeyCodec.HardwareAvailabilityGate hardwareAvailabilityGate =
+            new BiometricKeyCodec.HardwareAvailabilityGate();
 
     @Override
     protected void handleOnDestroy() {
@@ -106,14 +111,20 @@ public class BiometricKeyPlugin extends Plugin {
     public void isAvailable(PluginCall call) {
         Context context = getContext();
         int authStatus = BiometricManager.from(context).canAuthenticate(allowedAuthenticators());
-        boolean available = authStatus == BiometricManager.BIOMETRIC_SUCCESS;
-        boolean strongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        boolean authAvailable = authStatus == BiometricManager.BIOMETRIC_SUCCESS;
+        boolean hardwareKeystore = authAvailable && hasHardwareBackedKeystore();
+        boolean available = authAvailable && hardwareKeystore;
+        boolean strongBox = hardwareKeystore
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 && context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE);
+        String reason = !authAvailable
+                ? availabilityReason(authStatus)
+                : (hardwareKeystore ? "ok" : "no_hardware_keystore");
 
         JSObject ret = new JSObject();
         ret.put("available", available);
         ret.put("strongBoxSupported", strongBox);
-        ret.put("reason", availabilityReason(authStatus));
+        ret.put("reason", reason);
         call.resolve(ret);
     }
 
@@ -713,6 +724,90 @@ public class BiometricKeyPlugin extends Plugin {
         GeneratedKey(KeyPair keyPair, String keyLevel) {
             this.keyPair = keyPair;
             this.keyLevel = keyLevel;
+        }
+    }
+
+    /**
+     * Verifies once per process whether Android Keystore backs EC P-256 keys
+     * in hardware (StrongBox or TEE) via {@link KeyInfo}, matching the exact
+     * authenticated key-generation contract enforced by
+     * {@link #enrollKey(PluginCall)} without invoking {@code BiometricPrompt}.
+     * Checks any existing enrolled key first so a transient keygen failure
+     * cannot disable an already-enrolled device.
+     */
+    private boolean hasHardwareBackedKeystore() {
+        return hardwareAvailabilityGate.check(
+                () -> {
+                    synchronized (slotLock) {
+                        return hasExistingHardwareKey();
+                    }
+                },
+                () -> {
+                    synchronized (slotLock) {
+                        return probeFreshHardwareKeystore();
+                    }
+                }
+        );
+    }
+
+    private boolean probeFreshHardwareKeystore() throws Exception {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
+                try {
+                    KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, true, false);
+                    verifyHardwareKeyLevel(kp.getPrivate(), true);
+                    return true;
+                } catch (ProviderException ignored) {
+                    deleteHardwareProbeAlias();
+                }
+            }
+            KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, false, false);
+            verifyHardwareKeyLevel(kp.getPrivate(), false);
+            return true;
+        } catch (HardwareKeyUnavailableException e) {
+            return false;
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "hardware keystore availability probe failed", e);
+            throw e;
+        } finally {
+            deleteHardwareProbeAlias();
+        }
+    }
+
+    private boolean hasExistingHardwareKey() {
+        try {
+            KeyStore ks = loadKeyStore();
+            Enumeration<String> aliases = ks.aliases();
+            while (aliases.hasMoreElements()) {
+                String alias = aliases.nextElement();
+                if (!alias.startsWith("ao_stepup_") || HARDWARE_PROBE_ALIAS.equals(alias)) {
+                    continue;
+                }
+                try {
+                    java.security.Key key = ks.getKey(alias, null);
+                    if (key instanceof PrivateKey) {
+                        verifyHardwareKeyLevel((PrivateKey) key, false);
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                    // Skip unreadable or invalidated entries and continue checking.
+                }
+            }
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "failed to inspect existing biometric keys for hardware availability", e);
+        }
+        return false;
+    }
+
+    private void deleteHardwareProbeAlias() {
+        try {
+            KeyStore ks = loadKeyStore();
+            if (ks.containsAlias(HARDWARE_PROBE_ALIAS)) {
+                ks.deleteEntry(HARDWARE_PROBE_ALIAS);
+            }
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "failed to delete hardware keystore availability probe alias", e);
         }
     }
 
