@@ -17,6 +17,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -110,6 +111,9 @@ public class BiometricKeyCodecTest {
         String candidate = BiometricKeyCodec.candidateKeystoreAlias("mac-1", "0123456789abcdef0123456789abcdef");
         assertTrue(candidate.startsWith(base + "_c_"));
         assertNotEquals(base, candidate);
+        assertEquals("0123456789abcdef0123456789abcdef", BiometricKeyCodec.extractCandidateId("mac-1", candidate));
+        assertNull(BiometricKeyCodec.extractCandidateId("mac-2", candidate));
+        assertNull(BiometricKeyCodec.extractCandidateId("mac-1", base));
         assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.candidateKeystoreAlias("mac-1", "short"));
         assertThrows(IllegalArgumentException.class, () -> BiometricKeyCodec.candidateKeystoreAlias("mac-1", "0123456789ABCDEF0123456789abcdef"));
     }

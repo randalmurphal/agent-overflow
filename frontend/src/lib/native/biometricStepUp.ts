@@ -43,10 +43,42 @@ import {
   type BiometricKeyPlugin,
 } from './plugins';
 
+// Delay before re-checking status when a staged candidate's enrollment ceremony
+// is still open on the server (bounded by the server's 5-minute ceremony TTL).
+const PENDING_RECHECK_DELAY_MS = 3_000;
+
 // Reference count of active `enrollBiometricStepUp` calls per backend.
 // Concurrent status syncs must not mutate pending candidates while any
 // enrollment call is in flight for that backend.
 const inFlightEnrollments = new Map<BackendKey, number>();
+
+// Per-backend follow-up timers scheduled only while an unresolved candidate's
+// ceremony is still authoritatively reported as open on the connected server.
+const pendingRecheckTimers = new Map<BackendKey, ReturnType<typeof setTimeout>>();
+
+function clearPendingRecheck(backend: BackendKey): void {
+  const timer = pendingRecheckTimers.get(backend);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingRecheckTimers.delete(backend);
+  }
+}
+
+function clearAllPendingRechecks(): void {
+  for (const timer of pendingRecheckTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingRecheckTimers.clear();
+}
+
+function schedulePendingRecheck(backend: BackendKey): void {
+  if (pendingRecheckTimers.has(backend)) return;
+  const timer = setTimeout(() => {
+    pendingRecheckTimers.delete(backend);
+    void syncBiometricStepUpStatus(backend);
+  }, PENDING_RECHECK_DELAY_MS);
+  pendingRecheckTimers.set(backend, timer);
+}
 
 function enterInFlightEnrollment(backend: BackendKey): void {
   inFlightEnrollments.set(backend, (inFlightEnrollments.get(backend) ?? 0) + 1);
@@ -170,6 +202,7 @@ export async function syncBiometricStepUpStatus(
   try {
     availability = await plugin.isAvailable();
   } catch {
+    clearPendingRecheck(backend);
     if (isStale()) return biometricStepUpSnapshot(backend);
     return setBiometricStepUpState(backend, {
       hardwareAvailable: false,
@@ -207,13 +240,21 @@ export async function syncBiometricStepUpStatus(
     // Reconcile staged candidates only when no enrollment is currently in flight.
     // Resolution is strictly server-authoritative (no wall-clock heuristics):
     // - exact server thumbprint match -> promote candidate;
-    // - ceremonyId still listed in status.pendingEnrollmentCeremonyIds -> retain;
-    // - authoritative ceremony list omits ceremonyId -> discard (Finish refused,
-    //   removed, server-expired, or server restarted so it can never commit).
+    // - pendingEnrollmentCeremoniesAuthoritative === true AND ceremonyId is in
+    //   pendingEnrollmentCeremonyIds -> retain and schedule a bounded follow-up
+    //   sync while connected so a delayed Finish commit promotes automatically;
+    // - pendingEnrollmentCeremoniesAuthoritative === true AND ceremonyId is
+    //   absent -> discard (Finish refused, removed, expired, or restarted).
+    // When the server omits pendingEnrollmentCeremoniesAuthoritative (non-phone
+    // session or older backend where Wails coerces missing/null arrays to []),
+    // never discard candidates.
     const pendingList = keyInfo.pendingCandidates ?? [];
-    const openCeremonies = Array.isArray(status.pendingEnrollmentCeremonyIds)
-      ? new Set(status.pendingEnrollmentCeremonyIds)
-      : null;
+    const authoritativeCeremonies = status.pendingEnrollmentCeremoniesAuthoritative === true;
+    const openCeremonies =
+      authoritativeCeremonies && Array.isArray(status.pendingEnrollmentCeremonyIds)
+        ? new Set(status.pendingEnrollmentCeremonyIds)
+        : null;
+    let hasRetainedOpenCandidate = false;
     if (pendingList.length > 0 && !hasInFlightEnrollment(backend)) {
       for (const pending of pendingList) {
         if (enrolled && serverThumb !== '' && pending.publicKeyThumbprint === serverThumb) {
@@ -229,19 +270,25 @@ export async function syncBiometricStepUpStatus(
           }
           continue;
         }
-        if (
-          openCeremonies !== null &&
-          (!pending.ceremonyId || !openCeremonies.has(pending.ceremonyId))
-        ) {
-          await plugin
-            .discardEnrollment({
-              alias: backend,
-              candidateId: pending.candidateId,
-            })
-            .catch(() => {});
+        if (openCeremonies !== null) {
+          if (pending.ceremonyId && openCeremonies.has(pending.ceremonyId)) {
+            hasRetainedOpenCandidate = true;
+          } else {
+            await plugin
+              .discardEnrollment({
+                alias: backend,
+                candidateId: pending.candidateId,
+              })
+              .catch(() => {});
+          }
         }
       }
       if (isStale()) return biometricStepUpSnapshot(backend);
+    }
+    if (hasRetainedOpenCandidate) {
+      schedulePendingRecheck(backend);
+    } else {
+      clearPendingRecheck(backend);
     }
 
     const localKeyMatches =
@@ -260,6 +307,7 @@ export async function syncBiometricStepUpStatus(
       synced: true,
     });
   } catch {
+    clearPendingRecheck(backend);
     if (isStale()) return biometricStepUpSnapshot(backend);
     // Never advertise a stale enrollment permit or unverified alias existence
     // across a failed status read. Setting synced: false disables automatic
@@ -395,13 +443,19 @@ export async function enrollBiometricStepUp(
         }
         // Discard only when Finish returned a definitive server refusal OR the
         // server authoritatively reports that this ceremony is no longer open.
-        // If the ceremony is still listed as open on the server, retain it for
-        // later sync recovery in case a delayed Finish still commits.
-        const ceremonyClosed =
-          Array.isArray(reconciled.pendingEnrollmentCeremonyIds) &&
-          !reconciled.pendingEnrollmentCeremonyIds.includes(challenge.ceremonyId);
+        // If the ceremony is still listed as open on the server, retain it and
+        // schedule a bounded follow-up sync so a delayed Finish commit promotes
+        // automatically while the backend stays connected.
+        const authoritative =
+          reconciled.pendingEnrollmentCeremoniesAuthoritative === true &&
+          Array.isArray(reconciled.pendingEnrollmentCeremonyIds);
+        const ceremonyStillOpen =
+          authoritative && reconciled.pendingEnrollmentCeremonyIds.includes(challenge.ceremonyId);
+        const ceremonyClosed = authoritative && !ceremonyStillOpen;
         if (definitiveRefusal || ceremonyClosed) {
           await plugin.discardEnrollment({ alias: backend, candidateId: signed.candidateId }).catch(() => {});
+        } else if (ceremonyStillOpen) {
+          schedulePendingRecheck(backend);
         }
       } catch {
         // Reconciliation failed; retain candidate for later syncBiometricStepUpStatus.
@@ -420,6 +474,7 @@ export async function enrollBiometricStepUp(
  * fenced against detach or paired-session replacement.
  */
 export async function removeBiometricStepUp(backend: BackendKey = HOME_BACKEND): Promise<void> {
+  clearPendingRecheck(backend);
   const startDetachGen = biometricStepUpDetachGeneration(backend);
   const startSession = pairedSessionId(backend);
   const expectedThumbprint = biometricStepUpSnapshot(backend).publicKeyThumbprint;
@@ -458,6 +513,7 @@ export async function removeBiometricStepUp(backend: BackendKey = HOME_BACKEND):
  * Never throws so detaching an unreachable computer always completes.
  */
 export async function cleanupBiometricStepUpOnDetach(backend: BackendKey): Promise<void> {
+  clearPendingRecheck(backend);
   forgetBiometricStepUpState(backend);
   if (!isNativeShell()) return;
   try {
@@ -502,6 +558,8 @@ export async function startBiometricStepUpSync(): Promise<() => void> {
       lastState.set(entry.id, snap.status);
       if (snap.status === 'connected' && prev !== 'connected') {
         void syncBiometricStepUpStatus(entry.id);
+      } else if (snap.status !== 'connected') {
+        clearPendingRecheck(entry.id);
       }
     });
     statusCancels.set(entry.id, cancel);
@@ -517,6 +575,7 @@ export async function startBiometricStepUpSync(): Promise<() => void> {
     for (const [id, cancel] of statusCancels) {
       if (!alive.has(id)) {
         cancel();
+        clearPendingRecheck(id);
         statusCancels.delete(id);
         lastState.delete(id);
       }
@@ -527,9 +586,11 @@ export async function startBiometricStepUpSync(): Promise<() => void> {
   const stopBackends = onBackendsChanged(reconcile);
   const stopSessions = onPairedSessionChanged((backend) => {
     if (backend === null) {
+      clearAllPendingRechecks();
       clearAllBiometricStepUpStates();
       return;
     }
+    clearPendingRecheck(backend);
     if (!hasPairedSession(backend)) {
       forgetBiometricStepUpState(backend);
       return;
@@ -539,6 +600,7 @@ export async function startBiometricStepUpSync(): Promise<() => void> {
   });
 
   const stop = (): void => {
+    clearAllPendingRechecks();
     stopBackends();
     stopSessions();
     for (const cancel of statusCancels.values()) cancel();

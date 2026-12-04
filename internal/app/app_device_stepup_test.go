@@ -99,8 +99,8 @@ func TestAppDeviceStepUpEnrollmentAndStepUpRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeviceStepUpStatus(pending): %v", err)
 	}
-	if len(stPending.PendingEnrollmentCeremonyIDs) != 1 || stPending.PendingEnrollmentCeremonyIDs[0] != enrollCh.CeremonyID {
-		t.Fatalf("PendingEnrollmentCeremonyIDs = %v, want [%s]", stPending.PendingEnrollmentCeremonyIDs, enrollCh.CeremonyID)
+	if !stPending.PendingEnrollmentCeremoniesAuthoritative || len(stPending.PendingEnrollmentCeremonyIDs) != 1 || stPending.PendingEnrollmentCeremonyIDs[0] != enrollCh.CeremonyID {
+		t.Fatalf("status(pending) = %+v, want authoritative [%s]", stPending, enrollCh.CeremonyID)
 	}
 	priv, jwk := testDeviceStepUpKeyPair(t)
 	enrolled, err := app.FinishDeviceStepUpEnrollment(

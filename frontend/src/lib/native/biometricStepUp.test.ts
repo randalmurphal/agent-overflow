@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeviceStepUpStatusResult } from '../../../bindings/agent-overflow/internal/app/models';
 
 type MockBridge = {
   isAvailable: ReturnType<typeof vi.fn>;
@@ -29,7 +30,8 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs?: number;
     publicKeyThumbprint?: string;
     canEnroll: boolean;
-    pendingEnrollmentCeremonyIds?: string[];
+    pendingEnrollmentCeremonyIds?: string[] | null;
+    pendingEnrollmentCeremoniesAuthoritative?: boolean;
   }>(),
   statusHook: null as ((backend: string) => Promise<{
     enrolled: boolean;
@@ -37,7 +39,8 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs?: number;
     publicKeyThumbprint?: string;
     canEnroll: boolean;
-    pendingEnrollmentCeremonyIds?: string[];
+    pendingEnrollmentCeremonyIds?: string[] | null;
+    pendingEnrollmentCeremoniesAuthoritative?: boolean;
   }>) | null,
   finishHook: null as ((backend: string, keyLevel: string) => Promise<{
     enrolled: boolean;
@@ -45,7 +48,8 @@ const seam = vi.hoisted(() => ({
     enrolledAtMs: number;
     publicKeyThumbprint: string;
     canEnroll: boolean;
-    pendingEnrollmentCeremonyIds?: string[];
+    pendingEnrollmentCeremonyIds?: string[] | null;
+    pendingEnrollmentCeremoniesAuthoritative?: boolean;
   }>) | null,
   pluginHook: null as (() => Promise<MockBridge | null>) | null,
   removeHook: null as ((backend: string) => Promise<boolean>) | null,
@@ -66,13 +70,15 @@ vi.mock('./plugins', () => ({
 vi.mock('../stores/bindings', () => ({
   DeviceStepUpStatus: async () => {
     const backend = seam.pinned ?? 'home';
-    if (seam.statusHook) return seam.statusHook(backend);
-    return (
-      seam.statusByBackend.get(backend) ?? {
-        enrolled: false,
-        canEnroll: false,
-      }
-    );
+    const raw = seam.statusHook
+      ? await seam.statusHook(backend)
+      : seam.statusByBackend.get(backend) ?? {
+          enrolled: false,
+          canEnroll: false,
+        };
+    // Exercise the real Wails-generated model converter (which turns omitted
+    // or null pendingEnrollmentCeremonyIds into []).
+    return DeviceStepUpStatusResult.createFrom(raw);
   },
   BeginDeviceStepUpEnrollment: async () => {
     if (seam.beginEnrollError) throw seam.beginEnrollError;
@@ -220,6 +226,7 @@ beforeEach(() => {
 afterEach(() => {
   stopSync?.();
   stopSync = null;
+  vi.useRealTimers();
   __resetBiometricStepUpStateForTest();
 });
 
@@ -318,13 +325,53 @@ describe('biometricStepUp native lifecycle', () => {
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
       pendingEnrollmentCeremonyIds: ['cer-enroll-1'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
     });
     await expect(enrollBiometricStepUp('mac-2')).rejects.toThrow('socket closed mid-reply');
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // Intermediate sync while cer-enroll-1 is still open on the server retains
-    // the candidate even with an old client timestamp (no clock heuristics).
-    seam.bridge!.hasKey.mockResolvedValueOnce({
+    // 2a. Wire responses where pendingEnrollmentCeremonyIds is omitted (older
+    // backend) or null (non-phone session) get converted to [] by Wails
+    // DeviceStepUpStatusResult.createFrom, but pendingEnrollmentCeremoniesAuthoritative
+    // is false: MUST NOT discard!
+    for (const nonAuthoritative of [
+      { enrolled: false, canEnroll: false },
+      { enrolled: false, canEnroll: false, pendingEnrollmentCeremonyIds: null },
+    ]) {
+      seam.statusByBackend.set('mac-2', nonAuthoritative);
+      seam.bridge!.hasKey.mockResolvedValueOnce({
+        exists: true,
+        publicKeyThumbprint: 'thumb-old-active',
+        pendingCandidates: [
+          {
+            candidateId: '0123456789abcdef0123456789abcdef',
+            publicKeyThumbprint: 'thumb-new',
+            createdAtMs: 1,
+            ceremonyId: 'cer-enroll-1',
+          },
+        ],
+      });
+      await syncBiometricStepUpStatus('mac-2');
+      expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
+    }
+
+    // 2b. Reconnect beats delayed Finish while connected: first connect sync
+    // sees cer-enroll-1 open, retains candidate, and AUTOMATICALLY schedules a
+    // follow-up sync that promotes the key once delayed Finish lands!
+    vi.useFakeTimers();
+    const entry = makeBackendEntry('mac-2', 'disconnected');
+    seam.backends = [entry];
+    stopSync = await startBiometricStepUpSync();
+    seam.statusByBackend.set('mac-2', {
+      enrolled: true,
+      keyLevel: 'tee',
+      enrolledAtMs: Date.now(),
+      publicKeyThumbprint: 'thumb-old-active',
+      canEnroll: false,
+      pendingEnrollmentCeremonyIds: ['cer-enroll-1'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    seam.bridge!.hasKey.mockResolvedValue({
       exists: true,
       publicKeyThumbprint: 'thumb-old-active',
       pendingCandidates: [
@@ -336,12 +383,14 @@ describe('biometricStepUp native lifecycle', () => {
         },
       ],
     });
-    const beforeCommit = await syncBiometricStepUpStatus('mac-2');
-    expect(beforeCommit.enrolledOnBackend).toBe(true);
-    expect(beforeCommit.publicKeyThumbprint).toBe('thumb-old-active');
+    entry.client.emitStatus('connected');
+    await vi.waitFor(() =>
+      expect(biometricStepUpSnapshot('mac-2').publicKeyThumbprint).toBe('thumb-old-active'),
+    );
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // Delayed Finish now commits on the server; subsequent sync recovers and commits!
+    // Delayed Finish now commits on the server while the backend stays connected;
+    // advancing timers fires the automatic follow-up sync without any manual call!
     seam.statusByBackend.set('mac-2', {
       enrolled: true,
       keyLevel: 'strongbox',
@@ -349,30 +398,21 @@ describe('biometricStepUp native lifecycle', () => {
       publicKeyThumbprint: 'thumb-new',
       canEnroll: false,
       pendingEnrollmentCeremonyIds: [],
+      pendingEnrollmentCeremoniesAuthoritative: true,
     });
-    seam.bridge!.hasKey.mockResolvedValueOnce({
-      exists: true,
-      publicKeyThumbprint: 'thumb-old-active',
-      pendingCandidates: [
-        {
-          candidateId: '0123456789abcdef0123456789abcdef',
-          publicKeyThumbprint: 'thumb-new',
-          createdAtMs: 1,
-          ceremonyId: 'cer-enroll-1',
-        },
-      ],
-    });
-    const recovered = await syncBiometricStepUpStatus('mac-2');
-    expect(recovered.enrolledOnBackend).toBe(true);
-    expect(biometricStepUpUsable('mac-2')).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => expect(biometricStepUpUsable('mac-2')).toBe(true));
     expect(seam.bridge!.commitEnrollment).toHaveBeenCalledWith({
       alias: 'mac-2',
       candidateId: '0123456789abcdef0123456789abcdef',
     });
+    stopSync();
+    stopSync = null;
+    vi.useRealTimers();
 
-    // 2b. Abandoned attempt whose ceremony is NO LONGER open on the server
-    // (server TTL expired, removed, or restarted) is authoritatively discarded
-    // on sync so Keystore candidates never accumulate indefinitely.
+    // 2c. Abandoned attempt whose ceremony is authoritatively absent from
+    // pendingEnrollmentCeremonyIds (server TTL expired, removed, or restarted)
+    // is discarded on sync so Keystore candidates never accumulate indefinitely.
     seam.bridge!.hasKey.mockResolvedValueOnce({
       exists: true,
       publicKeyThumbprint: 'thumb-new',
@@ -401,6 +441,7 @@ describe('biometricStepUp native lifecycle', () => {
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
       pendingEnrollmentCeremonyIds: [],
+      pendingEnrollmentCeremoniesAuthoritative: true,
     });
     await expect(enrollBiometricStepUp('mac-3')).rejects.toBeInstanceOf(TransportError);
     expect(seam.bridge!.discardEnrollment).toHaveBeenCalledWith({

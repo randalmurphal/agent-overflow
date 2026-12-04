@@ -1996,6 +1996,7 @@ export class DeviceStepUpStatusResult {
     "publicKeyThumbprint"?: string;
     "canEnroll": boolean;
     "pendingEnrollmentCeremonyIds": string[];
+    "pendingEnrollmentCeremoniesAuthoritative"?: boolean;
 
     /** Creates a new DeviceStepUpStatusResult instance. */
     constructor($$source: Partial<DeviceStepUpStatusResult> = {}) {

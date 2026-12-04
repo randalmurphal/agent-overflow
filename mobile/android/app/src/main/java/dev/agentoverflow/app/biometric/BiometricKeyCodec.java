@@ -47,23 +47,50 @@ public final class BiometricKeyCodec {
         }
     }
 
+    public static String candidateAliasPrefix(String backendKey) {
+        return keystoreAlias(backendKey) + "_c_";
+    }
+
     /**
      * Derives a staged candidate Android Keystore alias for {@code backendKey}
      * and a lower-case hex {@code candidateId}. Keeps replacement enrollments
      * isolated from the active signing alias until the backend confirms commit.
      */
     public static String candidateKeystoreAlias(String backendKey, String candidateId) {
+        if (!isValidCandidateId(candidateId)) {
+            throw new IllegalArgumentException("invalid candidateId");
+        }
+        return candidateAliasPrefix(backendKey) + candidateId;
+    }
+
+    /**
+     * Extracts the candidateId suffix when {@code alias} is a staged candidate
+     * Keystore alias belonging to {@code backendKey}, or returns {@code null}.
+     */
+    public static String extractCandidateId(String backendKey, String alias) {
+        if (alias == null) {
+            return null;
+        }
+        String prefix = candidateAliasPrefix(backendKey);
+        if (!alias.startsWith(prefix)) {
+            return null;
+        }
+        String suffix = alias.substring(prefix.length());
+        return isValidCandidateId(suffix) ? suffix : null;
+    }
+
+    private static boolean isValidCandidateId(String candidateId) {
         if (candidateId == null || candidateId.length() < 16 || candidateId.length() > 64) {
-            throw new IllegalArgumentException("invalid candidateId length");
+            return false;
         }
         for (int i = 0; i < candidateId.length(); i++) {
             char c = candidateId.charAt(i);
             boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
             if (!hex) {
-                throw new IllegalArgumentException("candidateId must be lowercase hex");
+                return false;
             }
         }
-        return keystoreAlias(backendKey) + "_c_" + candidateId;
+        return true;
     }
 
     public static String encodeBase64Url(byte[] bytes) {

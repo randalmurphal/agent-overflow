@@ -75,12 +75,13 @@ type DeviceStepUpChallenge struct {
 // including the authoritative list of enrollment ceremony IDs still open on
 // this server for the device.
 type DeviceStepUpStatus struct {
-	Enrolled                     bool     `json:"enrolled"`
-	KeyLevel                     string   `json:"keyLevel,omitempty"`
-	EnrolledAtMillis             int64    `json:"enrolledAtMs,omitempty"`
-	PublicKeyThumbprint          string   `json:"publicKeyThumbprint,omitempty"`
-	CanEnroll                    bool     `json:"canEnroll"`
-	PendingEnrollmentCeremonyIDs []string `json:"pendingEnrollmentCeremonyIds"`
+	Enrolled                                 bool     `json:"enrolled"`
+	KeyLevel                                 string   `json:"keyLevel,omitempty"`
+	EnrolledAtMillis                         int64    `json:"enrolledAtMs,omitempty"`
+	PublicKeyThumbprint                      string   `json:"publicKeyThumbprint,omitempty"`
+	CanEnroll                                bool     `json:"canEnroll"`
+	PendingEnrollmentCeremonyIDs             []string `json:"pendingEnrollmentCeremonyIds"`
+	PendingEnrollmentCeremoniesAuthoritative bool     `json:"pendingEnrollmentCeremoniesAuthoritative,omitempty"`
 }
 
 func validStepUpKeyLevel(level string) bool {
@@ -120,12 +121,13 @@ func (s *Sessions) DeviceStepUpStatusForSession(sessionID string, stepUpProven b
 	now := s.now().UnixMilli()
 	canEnroll := stepUpProven || s.HasDeviceStepUpEnrollmentPermit(sessionID)
 	return DeviceStepUpStatus{
-		Enrolled:                     device.StepUpPublicKey != "",
-		KeyLevel:                     device.StepUpKeyLevel,
-		EnrolledAtMillis:             device.StepUpEnrolledAt,
-		PublicKeyThumbprint:          device.StepUpKeyThumbprint,
-		CanEnroll:                    canEnroll,
-		PendingEnrollmentCeremonyIDs: s.openDeviceStepUpEnrollCeremonies(device.ID, now),
+		Enrolled:                                 device.StepUpPublicKey != "",
+		KeyLevel:                                 device.StepUpKeyLevel,
+		EnrolledAtMillis:                         device.StepUpEnrolledAt,
+		PublicKeyThumbprint:                      device.StepUpKeyThumbprint,
+		CanEnroll:                                canEnroll,
+		PendingEnrollmentCeremonyIDs:             s.openDeviceStepUpEnrollCeremonies(device.ID, now),
+		PendingEnrollmentCeremoniesAuthoritative: true,
 	}, ReasonNone
 }
 
@@ -256,12 +258,13 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 		Detail:    keyLevel,
 	})
 	return DeviceStepUpStatus{
-		Enrolled:                     true,
-		KeyLevel:                     keyLevel,
-		EnrolledAtMillis:             now,
-		PublicKeyThumbprint:          thumbprint,
-		CanEnroll:                    false,
-		PendingEnrollmentCeremonyIDs: openCeremonies,
+		Enrolled:                                 true,
+		KeyLevel:                                 keyLevel,
+		EnrolledAtMillis:                         now,
+		PublicKeyThumbprint:                      thumbprint,
+		CanEnroll:                                false,
+		PendingEnrollmentCeremonyIDs:             openCeremonies,
+		PendingEnrollmentCeremoniesAuthoritative: true,
 	}, ReasonNone
 }
 

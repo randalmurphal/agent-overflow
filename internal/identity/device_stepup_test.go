@@ -235,8 +235,8 @@ func TestDeviceStepUpRejectsBrowserSameKeyAndNonCanonicalJWK(t *testing.T) {
 		t.Fatal("expected browser pairing to hold passkey enrollment permit")
 	}
 	bStatus, reason := sessions.DeviceStepUpStatusForSession(browserConfirm.SessionID, true)
-	if reason.Refused() || bStatus.CanEnroll || bStatus.Enrolled {
-		t.Fatalf("browser DeviceStepUpStatusForSession = %+v, %s; want Enrolled=false CanEnroll=false", bStatus, reason)
+	if reason.Refused() || bStatus.CanEnroll || bStatus.Enrolled || bStatus.PendingEnrollmentCeremoniesAuthoritative {
+		t.Fatalf("browser DeviceStepUpStatusForSession = %+v, %s; want Enrolled=false CanEnroll=false Authoritative=false", bStatus, reason)
 	}
 	if _, reason := sessions.BeginDeviceStepUpEnrollment(browserConfirm.SessionID, false); reason != ReasonPasskeyUnavailable {
 		t.Fatalf("browser BeginDeviceStepUpEnrollment(permit) = %s, want %s", reason, ReasonPasskeyUnavailable)
@@ -557,8 +557,8 @@ func TestDeviceStepUpRemoveInvalidatesPendingEnrollmentAndTracksOpenCeremonies(t
 	if reason.Refused() {
 		t.Fatalf("DeviceStepUpStatusForSession(open): %s", reason)
 	}
-	if len(stOpen.PendingEnrollmentCeremonyIDs) != 1 || stOpen.PendingEnrollmentCeremonyIDs[0] != ch1.CeremonyID {
-		t.Fatalf("PendingEnrollmentCeremonyIDs = %v, want [%s]", stOpen.PendingEnrollmentCeremonyIDs, ch1.CeremonyID)
+	if !stOpen.PendingEnrollmentCeremoniesAuthoritative || len(stOpen.PendingEnrollmentCeremonyIDs) != 1 || stOpen.PendingEnrollmentCeremonyIDs[0] != ch1.CeremonyID {
+		t.Fatalf("status(open) = %+v, want authoritative [%s]", stOpen, ch1.CeremonyID)
 	}
 
 	// Enroll an initial key (using step-up proven) so RemoveDeviceStepUpKey clears a real stored key,
@@ -590,8 +590,8 @@ func TestDeviceStepUpRemoveInvalidatesPendingEnrollmentAndTracksOpenCeremonies(t
 	if stAfterRemove.Enrolled {
 		t.Fatal("expected Enrolled=false immediately after RemoveDeviceStepUpKey")
 	}
-	if len(stAfterRemove.PendingEnrollmentCeremonyIDs) != 0 {
-		t.Fatalf("PendingEnrollmentCeremonyIDs after remove = %v, want empty", stAfterRemove.PendingEnrollmentCeremonyIDs)
+	if !stAfterRemove.PendingEnrollmentCeremoniesAuthoritative || len(stAfterRemove.PendingEnrollmentCeremonyIDs) != 0 {
+		t.Fatalf("status(after remove) = %+v, want authoritative empty ceremony list", stAfterRemove)
 	}
 
 	// Delayed Finish for ch1 arrives AFTER RemoveDeviceStepUpKey: MUST be refused
