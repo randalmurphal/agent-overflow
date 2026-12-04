@@ -619,3 +619,117 @@ it('forgets passkey offer on detach and ignores late manifests for detached atta
     __resetPasskeyOfferForTest();
   }
 });
+
+it('does not renew or retry a replacement pairing when a retired manifest request returns 401', async () => {
+  await import('./bootstrap');
+  const { clearPairedSession, pairedSessionId, redeemPairing } = await import('./deviceSession');
+  const { forgetBackendEndpoint, storeBackendEndpoint } = await import('./homeEndpoint');
+  const { WSClient: WSClientMock } = await import('./wsClient');
+  const grant = (sessionId: string, refreshSecret: string) =>
+    async () =>
+      new Response(
+        JSON.stringify({
+          sessionId,
+          credential: `cred-${sessionId}`,
+          refreshSecret,
+          expiresAtMs: Date.now() + 900_000,
+          scopes: ['threads:read'],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+  try {
+    // 1. Detached + re-paired slot: stale 401 must neither renew nor retry.
+    storeBackendEndpoint('studio-repaired', 'https://old.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-old', endpoint: 'https://old.example.test', token: 't-old' },
+      'Phone',
+      grant('sess-old', 'ref-old') as unknown as typeof fetch,
+      'studio-repaired',
+    );
+    let capturedBootstrap: (() => Promise<unknown>) | null = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveFetch!: (resp: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    attachBackend({
+      id: 'studio-repaired',
+      backendId: 'b-old',
+      name: 'Studio Old',
+      wsUrl: 'wss://old.example.test/ws',
+      bootstrapUrl: 'https://old.example.test/bootstrap.json',
+    });
+    const inflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    // Detach and re-pair the same registry slot to a replacement session + origin.
+    detachBackend('studio-repaired');
+    storeBackendEndpoint('studio-repaired', 'https://new.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-new', endpoint: 'https://new.example.test', token: 't-new' },
+      'Phone',
+      grant('sess-new', 'ref-new') as unknown as typeof fetch,
+      'studio-repaired',
+    );
+    attachFake({ id: 'studio-repaired', backendId: 'b-new', name: 'Studio New' });
+
+    // Stale request returns 401 after re-pairing.
+    resolveFetch(new Response('unauthorized', { status: 401 }));
+    await expect(inflight).rejects.toThrow(/backend detached|backend endpoint changed|paired session changed/);
+    // Zero renewal requests and zero retries against the retired origin.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pairedSessionId('studio-repaired')).toBe('sess-new');
+
+    // 2. Same attachment staying live while the session is replaced in-place:
+    // stale 401 must still refuse to renew or retry with the new session.
+    detachBackend('studio-repaired');
+    storeBackendEndpoint('studio-inplace', 'https://same.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-same', endpoint: 'https://same.example.test', token: 't-1' },
+      'Phone',
+      grant('sess-1', 'ref-1') as unknown as typeof fetch,
+      'studio-inplace',
+    );
+    capturedBootstrap = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveInPlace!: (resp: Response) => void;
+    const inPlaceFetch = vi.fn(() => new Promise<Response>((resolve) => { resolveInPlace = resolve; }));
+    vi.stubGlobal('fetch', inPlaceFetch);
+    attachBackend({
+      id: 'studio-inplace',
+      backendId: 'b-same',
+      name: 'Studio Same',
+      wsUrl: 'wss://same.example.test/ws',
+      bootstrapUrl: 'https://same.example.test/bootstrap.json',
+    });
+    const inPlaceInflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(inPlaceFetch).toHaveBeenCalledTimes(1));
+
+    // Re-pair in-place without detaching (same endpoint, new sessionId).
+    await redeemPairing(
+      { v: 1, backendId: 'b-same', endpoint: 'https://same.example.test', token: 't-2' },
+      'Phone',
+      grant('sess-2', 'ref-2') as unknown as typeof fetch,
+      'studio-inplace',
+    );
+    resolveInPlace(new Response('unauthorized', { status: 401 }));
+    await expect(inPlaceInflight).rejects.toThrow(/paired session changed/);
+    expect(inPlaceFetch).toHaveBeenCalledTimes(1);
+    expect(pairedSessionId('studio-inplace')).toBe('sess-2');
+    detachBackend('studio-inplace');
+  } finally {
+    clearPairedSession('studio-repaired');
+    forgetBackendEndpoint('studio-repaired');
+    clearPairedSession('studio-inplace');
+    forgetBackendEndpoint('studio-inplace');
+    vi.unstubAllGlobals();
+  }
+});

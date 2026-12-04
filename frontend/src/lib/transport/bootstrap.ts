@@ -29,12 +29,12 @@ import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setH
 import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
-import { fetchPairedComputer, hasPairedSession, observePairedComputerBootstrap, pairedSessionHeaders, renewPairedSessionResult } from './deviceSession';
+import { fetchPairedComputer, observePairedComputerBootstrap, pairedSessionHeaders, pairedSessionId, renewPairedSessionResult } from './deviceSession';
 import type { BackendDescriptor } from './backends';
 import { computerResponseURL } from './computerRoutes';
 import type { ComputerRoute } from './computerRoute';
 import { awaitInjectedPageTicket, clearInjectedPageTicket, isWebviewHosted, setHostWindowFromBootstrap } from './pageHost';
-import { credentialsForUrl, homeOriginParts, homeUrl, originPartsOf } from './homeEndpoint';
+import { credentialsForUrl, homeOriginParts, homeUrl, originPartsOf, storedBackendEndpoint } from './homeEndpoint';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { isNativeShell } from '../native/platform';
 import { hasHomeEndpoint } from './homeEndpoint';
@@ -270,9 +270,31 @@ async function releaseRejectedManifest(resp: Response): Promise<void> {
 // Snapshot pairing before header generation: a missing device key can clear
 // storage, but the remedy is still pairing rather than a new page ticket.
 async function fetchAuthenticatedManifest(
-  url: string, path: string, credentials: RequestCredentials, backend: BackendKey = HOME_BACKEND, signal?: AbortSignal,
+  url: string,
+  path: string,
+  credentials: RequestCredentials,
+  backend: BackendKey = HOME_BACKEND,
+  signal?: AbortSignal,
+  isCurrent?: () => boolean,
 ): Promise<Response> {
-  const paired = hasPairedSession(backend);
+  const initialSessionId = pairedSessionId(backend);
+  const initialEndpoint = storedBackendEndpoint(backend);
+  const paired = initialSessionId !== null;
+  const assertAttachmentAndEndpoint = (): void => {
+    if (isCurrent && !isCurrent()) {
+      throw new Error('backend detached');
+    }
+    if (storedBackendEndpoint(backend) !== initialEndpoint) {
+      throw new Error('backend endpoint changed');
+    }
+  };
+  const assertStillBound = (): void => {
+    assertAttachmentAndEndpoint();
+    if (initialSessionId !== null && pairedSessionId(backend) !== initialSessionId) {
+      throw new Error('paired session changed');
+    }
+  };
+  assertStillBound();
   // same-origin credentials is the default for a same-origin request,
   // but state it: this fetch is the cookie's whole delivery path, and a
   // future caller passing a different mode would silently unauthenticate
@@ -280,31 +302,42 @@ async function fetchAuthenticatedManifest(
   // its one-time ticket is long spent and its cookie dies with the
   // backend launch that planted it, so after a restart the session
   // credential is the only thing that still names this page.
+  const initialHeaders = await pairedSessionHeaders('GET', path, backend);
+  assertStillBound();
   let resp = await fetchPairedComputer(backend, networkFetch, url, {
     credentials, signal,
     // The PATH, never the absolute URL: a device proof binds
     // (method, path) and the backend compares `r.URL.Path`
     // (internal/identity/deviceproof.go), so a cross-origin fetch signs
     // exactly what a same-origin one signs.
-    headers: await pairedSessionHeaders('GET', path, backend),
+    headers: initialHeaders,
   });
   // Rejected manifests contribute only their status, except a starting
   // backend's report. Release their body before renewal or retry so native
   // HTTP transfer slots cannot accumulate.
   if (!resp.ok) await releaseRejectedManifest(resp);
-  if (!resp.ok && CREDENTIAL_REFUSED_STATUSES.has(resp.status) && hasPairedSession(backend)) {
+  if (!resp.ok && CREDENTIAL_REFUSED_STATUSES.has(resp.status) && paired) {
     // The stored access credential may simply have aged out between
     // visits; the refresh exchange decides whether the session is dead.
     // One renewal, one retry. A definitive refusal clears the store and
     // asks for pairing; an inconclusive exchange stays retryable.
+    //
+    // Bind renewal and retry to the original attachment, endpoint, and session
+    // so a retired request cannot renew or present a replacement pairing's
+    // credential to the old origin.
+    assertStillBound();
     signal?.throwIfAborted();
     const renewal = await renewPairedSessionResult(networkFetch, backend);
+    assertAttachmentAndEndpoint();
     if (renewal.kind === 'renewed') {
+      assertStillBound();
+      const retryHeaders = await pairedSessionHeaders('GET', path, backend);
+      assertStillBound();
       resp = await fetchPairedComputer(backend, networkFetch, url, {
         credentials, signal,
         // A fresh proof: proofs are single-use, so the one the first
         // attempt carried is spent.
-        headers: await pairedSessionHeaders('GET', path, backend),
+        headers: retryHeaders,
       });
       if (!resp.ok) await releaseRejectedManifest(resp);
     } else if (renewal.kind === 'transient') {
@@ -337,7 +370,7 @@ export async function refreshComputerRoutes(descriptor: BackendDescriptor, backe
   const backend = descriptor.id;
   const url = descriptor.bootstrapUrl;
   const path = new URL(url, window.location.href).pathname;
-  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal);
+  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal, current);
   const data = await response.json() as Partial<Bootstrap>;
   if (!current()) return;
   if (data.backendId !== backendId) throw new Error('Connection addresses belong to another computer.');
@@ -548,7 +581,7 @@ setBackendManifestFetcher(async (descriptor, isCurrent) => {
   const path = new URL(descriptor.bootstrapUrl, window.location.href).pathname;
   const signal = isNativeShell() ? undefined : AbortSignal.timeout(BACKEND_MANIFEST_TIMEOUT_MS);
   const resp = await fetchAuthenticatedManifest(
-    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal,
+    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, isCurrent,
   );
   const data = (await resp.json()) as Partial<Bootstrap>;
   assertCurrent();
