@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,6 +114,14 @@ type Sessions struct {
 
 	// gate is the SetPairingGate gate; nil admits every link.
 	gate atomic.Pointer[PairingGate]
+
+	// refusalAuditMu bounds RecordRefusal writes so unauthenticated credential
+	// floods cannot fill auth_audit (evicting revocations/grants) or contend
+	// with SQLite application writes.
+	refusalAuditMu          sync.Mutex
+	refusalAuditWindowStart int64
+	refusalAuditGlobalCount int
+	refusalAuditPeers       map[string]int
 }
 
 // PairingGate decides whether a pairing link may move forward, for a link
@@ -706,12 +715,57 @@ func (s *Sessions) ForgetDevice(deviceID string) (bool, error) {
 	return forgotten, nil
 }
 
+const (
+	refusalAuditWindow       = time.Minute
+	refusalAuditPerPeerBurst = 5
+	refusalAuditGlobalBurst  = 20
+	refusalAuditPeerCap      = 128
+)
+
+// allowRefusalAudit reports whether a refusal audit entry for peer is within
+// the per-peer and global rate caps for the current window.
+func (s *Sessions) allowRefusalAudit(peer string) bool {
+	peerKey := peer
+	if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
+		peerKey = host
+	}
+	now := s.now().UnixMilli()
+	s.refusalAuditMu.Lock()
+	defer s.refusalAuditMu.Unlock()
+	if s.refusalAuditWindowStart == 0 || now-s.refusalAuditWindowStart >= refusalAuditWindow.Milliseconds() {
+		s.refusalAuditWindowStart = now
+		s.refusalAuditGlobalCount = 0
+		s.refusalAuditPeers = nil
+	}
+	if s.refusalAuditGlobalCount >= refusalAuditGlobalBurst {
+		return false
+	}
+	if s.refusalAuditPeers == nil {
+		s.refusalAuditPeers = make(map[string]int)
+	}
+	if s.refusalAuditPeers[peerKey] >= refusalAuditPerPeerBurst {
+		return false
+	}
+	if _, exists := s.refusalAuditPeers[peerKey]; !exists && len(s.refusalAuditPeers) >= refusalAuditPeerCap {
+		return false
+	}
+	s.refusalAuditPeers[peerKey]++
+	s.refusalAuditGlobalCount++
+	return true
+}
+
 // RecordRefusal writes one refused presentation to the credential log.
 // Kept separate from Verify so the caller — which knows the peer address
 // and the surface that was reached — supplies the attribution this package
-// cannot see.
+// cannot see. Expected confirmation polling (ReasonPendingConfirmation) and
+// transient storage unavailability are never audited as security refusals,
+// and bursts are bounded per peer and globally so unauthenticated floods
+// cannot evict revocations/grants or contend with SQLite writes.
 func (s *Sessions) RecordRefusal(reason Reason, peer, sessionID string) {
-	if !reason.Refused() {
+	if !reason.Refused() || reason == ReasonPendingConfirmation || reason == ReasonTemporarilyUnavailable {
+		return
+	}
+	if !s.allowRefusalAudit(peer) {
 		return
 	}
 	s.audit(store.AuthAuditEntry{

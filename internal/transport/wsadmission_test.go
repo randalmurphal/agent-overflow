@@ -10,7 +10,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/servercert"
 )
 
@@ -369,11 +368,8 @@ func TestUpgradeRefusesALoopbackOnlySessionsTicketOffHost(t *testing.T) {
 		}
 		// The app-side rule, in the shape internal/app satisfies it:
 		// loopback-only is the one class with a listener restriction.
-		sessionAuthorityForTest(cfg).admits = func(id, remoteAddr string) bool {
-			if id != admissionLocalSessionID {
-				return true
-			}
-			return loopback.PeerAddress(remoteAddr)
+		sessionAuthorityForTest(cfg).loopbackOnly = func(id string) bool {
+			return id == admissionLocalSessionID
 		}
 	})
 

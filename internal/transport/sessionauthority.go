@@ -34,17 +34,20 @@ type SessionAuthResult struct {
 type SessionAuthority interface {
 	Resolve(*http.Request) SessionAuthResult
 	Check(sessionID string) SessionStatus
-	AdmitsPeer(sessionID, remoteAddr string) bool
 }
 
 // SessionStatus is a current admission decision, never a connection's cached
 // authorization. A zero Deadline denotes a process-bound local session.
 // LocalChannel is true only for the host's own loopback-only local page
 // channel, never for a paired device session (even when proxied over loopback).
+// LoopbackOnly is true when the session's binding class restricts presentation
+// to loopback peers, so ticketed upgrades enforce peer locality from the same
+// Check read without a second lookup.
 type SessionStatus struct {
 	Scopes       []string
 	Deadline     time.Time
 	LocalChannel bool
+	LoopbackOnly bool
 	Refusal      string
 }
 

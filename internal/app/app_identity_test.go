@@ -557,6 +557,31 @@ func TestSessionForRequestAuditsSingleRefusalOnlyOnFinalAuthRefusal(t *testing.T
 		t.Fatalf("refusal audit count after off-host loopback = %d, want 0", got)
 	}
 
+	// 2b. A genuine pending-confirmation credential is refused on the wire
+	//     but must NOT record a security refusal audit row.
+	state := app.identityState()
+	pendingLink, err := state.sessions.MintPairingLink(identity.PairingRequest{
+		UserID:       state.owner.ID,
+		DeviceClass:  identity.DevicePhone,
+		BindingClass: identity.BindingDeviceBound,
+		Scopes:       []identity.Scope{identity.ScopeThreadsRead},
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	pendingGrant, pendingReason := AuthEndpoints(app).RedeemPairing(transport.PairingRedemption{
+		Token: pendingLink.Token, DeviceProof: "thumb-pending-audit",
+	})
+	if pendingReason != "" {
+		t.Fatalf("RedeemPairing: %s", pendingReason)
+	}
+	if got := SessionForRequest(app, requestWith(t, pendingGrant.Credential, "thumb-pending-audit")); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("pending confirmation = %+v, want refused", got)
+	}
+	if got := countRefusals(); got != 0 {
+		t.Fatalf("refusal audit count after pending_confirmation poll = %d, want 0", got)
+	}
+
 	// 3. Shadowed cookie fallback (invalid first cookie, valid second cookie)
 	//    succeeds without recording a refusal audit.
 	rec := httptest.NewRecorder()

@@ -347,10 +347,14 @@ func OriginAllowed(r *http.Request, patterns []string) bool {
 	if raw == "" {
 		return true
 	}
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
 	origin, err := url.Parse(raw)
-	if err != nil || origin.Host == "" {
+	if err != nil || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 		// Includes the literal "null" origin a sandboxed document sends,
-		// which names no authority and can never be ours.
+		// which names no authority and can never be ours, and rejects
+		// non-origin URLs carrying userinfo, paths, queries, or fragments.
 		return false
 	}
 	scheme := "http"

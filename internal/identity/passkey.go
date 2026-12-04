@@ -268,11 +268,12 @@ func normalizeRPHost(host string) string {
 
 // normalizeWebOrigin canonicalizes an HTTP(S) origin string to
 // "scheme://host" or "scheme://host:port" (stripping default ports :443/:80
-// and trailing dots on host). Rejects non-http(s) schemes, userinfo, paths,
-// queries, and fragments.
+// and lowercasing scheme and host, while preserving any trailing dot so
+// selection matches go-webauthn's origin comparison). Rejects non-http(s)
+// schemes, userinfo, paths, queries, fragments, and bare ?/# delimiters.
 func normalizeWebOrigin(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || strings.ContainsAny(trimmed, "?#") {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
@@ -283,7 +284,7 @@ func normalizeWebOrigin(raw string) string {
 	if scheme != "https" && scheme != "http" {
 		return ""
 	}
-	host := normalizeRPHost(u.Hostname())
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
 		return ""
 	}
@@ -301,8 +302,9 @@ func normalizeWebOrigin(raw string) string {
 // the zero RelyingParty when target does not match any active relying party.
 // Target may be a bare hostname or an explicit origin (scheme://host[:port]);
 // when an origin is supplied, the relying party's allowed origins must also
-// contain that normalized origin so plain HTTP listeners never advertise
-// HTTPS-only ceremonies.
+// contain that normalized origin so plain HTTP listeners and mismatched hosts
+// (including trailing-dot variants go-webauthn rejects) never advertise
+// ceremonies that would fail verification.
 func (s *Sessions) PasskeyRelyingPartyFor(target string) RelyingParty {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
@@ -316,7 +318,7 @@ func (s *Sessions) PasskeyRelyingPartyFor(target string) RelyingParty {
 			return RelyingParty{}
 		}
 		if u, err := url.Parse(wantOrigin); err == nil {
-			wantHost = normalizeRPHost(u.Hostname())
+			wantHost = strings.ToLower(strings.TrimSpace(u.Hostname()))
 		}
 	} else {
 		wantHost = normalizeRPHost(trimmed)

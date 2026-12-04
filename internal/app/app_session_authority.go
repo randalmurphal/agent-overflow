@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"agent-overflow/internal/identity"
 	"agent-overflow/internal/transport"
 )
 
@@ -15,7 +16,6 @@ type sessionAuthority struct{ app *App }
 func (s sessionAuthority) Resolve(r *http.Request) transport.SessionAuthResult {
 	return SessionForRequest(s.app, r)
 }
-func (s sessionAuthority) AdmitsPeer(id, peer string) bool { return SessionAdmitsPeer(s.app, id, peer) }
 func (s sessionAuthority) Check(id string) transport.SessionStatus {
 	state := s.app.identityState()
 	if state == nil {
@@ -28,6 +28,7 @@ func (s sessionAuthority) Check(id string) transport.SessionStatus {
 	result := transport.SessionStatus{
 		Scopes:       row.Scopes,
 		LocalChannel: row.ProcessBound(),
+		LoopbackOnly: identity.BindingClass(row.BindingClass) == identity.BindingLoopbackOnly,
 	}
 	if !row.ProcessBound() {
 		result.Deadline = time.UnixMilli(row.ExpiresAt)

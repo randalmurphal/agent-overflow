@@ -280,4 +280,3 @@ func (integrationAuthority) Check(id string) transport.SessionStatus {
 	}
 	return transport.SessionStatus{}
 }
-func (integrationAuthority) AdmitsPeer(string, string) bool { return true }

@@ -1642,10 +1642,6 @@ func (s *Server) sessionStillLive(sessionID string) bool {
 	return s.checkSession(sessionID).Refusal == ""
 }
 
-func (s *Server) sessionAdmitsPeer(sessionID, remoteAddr string) bool {
-	return sessionID != "" && s.cfg.Sessions != nil && s.cfg.Sessions.AdmitsPeer(sessionID, remoteAddr)
-}
-
 // SessionLive is the exported form of the same conjunction every path in
 // here consults: a session admits work only while its own row and its
 // DEVICE's row are both unrevoked. Exported for the preview gateway,
@@ -2141,13 +2137,6 @@ func (s *Server) pairedSessionBlocksHostHTTP(r *http.Request) (blocked, unavaila
 	return status.Refusal == "" && !status.LocalChannel, false
 }
 
-// sessionAdmitsRequest reports whether the request presents a durable
-// session credential the session core verifies as live.
-func (s *Server) sessionAdmitsRequest(r *http.Request) bool {
-	res := s.resolveSession(r)
-	return res.Outcome == SessionAuthAdmitted && res.SessionID != ""
-}
-
 // HealthPath is the one route on this listener that consults no
 // credential. Its two consumers — the SPA's pre-WS compatibility check
 // and the update watchdog — run precisely when no valid credential is
@@ -2181,17 +2170,21 @@ type Health struct {
 }
 
 // requestPasskeyHost extracts the normalized host label a passkey ceremony or
-// availability probe targets: the Origin header's host when present (so a
-// cross-origin shell gets a clean passkey_unavailable instead of a browser
-// SecurityError), otherwise r.Host. Selection only; security relies on the
-// WebAuthn ceremony's pinned RelyingParty origins and signed rpIdHash.
+// availability probe targets: the Origin header's host when present (validated
+// as a strict web origin so a malformed Origin never falls back to r.Host),
+// otherwise r.Host. Selection only; security relies on the WebAuthn ceremony's
+// pinned RelyingParty origins and signed rpIdHash.
 func requestPasskeyHost(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		if u, err := url.Parse(origin); err == nil && u.Host != "" {
-			return hostLabel(u.Host)
+		normalized := normalizeWebOrigin(origin)
+		if normalized == "" {
+			return ""
+		}
+		if u, err := url.Parse(normalized); err == nil && u.Host != "" {
+			return strings.ToLower(strings.TrimSpace(u.Hostname()))
 		}
 		return ""
 	}
@@ -2200,11 +2193,12 @@ func requestPasskeyHost(r *http.Request) string {
 
 // normalizeWebOrigin canonicalizes an HTTP(S) origin string to
 // "scheme://host" or "scheme://host:port" (stripping default ports :443/:80
-// and trailing dots on host). Rejects non-http(s) schemes, userinfo, paths,
-// queries, and fragments.
+// and lowercasing scheme and host, while preserving any trailing dot so
+// selection agrees with go-webauthn's origin comparison). Rejects non-http(s)
+// schemes, userinfo, paths, queries, fragments, and bare ?/# delimiters.
 func normalizeWebOrigin(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || strings.ContainsAny(trimmed, "?#") {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
@@ -2215,7 +2209,7 @@ func normalizeWebOrigin(raw string) string {
 	if scheme != "https" && scheme != "http" {
 		return ""
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
 		return ""
 	}
@@ -2496,6 +2490,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// that address sits on a loopback interface.
 	isLoopback := loopback.PeerAddress(r.RemoteAddr)
 
+	// Reject disallowed origins before resolving sessions or consuming
+	// tickets so unauthenticated cross-origin probes cannot trigger session
+	// lookups, refusal audit writes, or ticket burns.
+	originPatterns := s.currentOriginPatterns()
+	if !OriginAllowed(r, originPatterns) {
+		refuse()
+		return
+	}
+
 	// Resolve the durable session BEFORE the upgrade, so a credential
 	// that has been revoked is refused with the same unfingerprintable
 	// 404 a bad launch credential gets. Refusing after the upgrade would
@@ -2537,7 +2540,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, logging.StatusOutcome(http.StatusServiceUnavailable))
 			return
 		}
-		if status.Refusal != "" || !s.sessionAdmitsPeer(subject, r.RemoteAddr) {
+		if status.Refusal != "" || (status.LoopbackOnly && !isLoopback) {
 			refuse()
 			return
 		}
@@ -2591,7 +2594,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// A LAN-bind toggle rotates the allow-list under the same mu-guarded
 	// swap as the listener; the upgrader must see whichever policy was
 	// in effect when this handshake began.
-	conn, err := upgrade(w, r, s.cred, s.currentOriginPatterns(), !isLoopback, ticketProven)
+	conn, err := upgrade(w, r, s.cred, originPatterns, !isLoopback, ticketProven)
 	if err != nil {
 		// upgrade has already written the HTTP error code.
 		logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, "refused")

@@ -984,7 +984,7 @@ func TestWrongSessionAndWrongPurposeDoNotBurnCeremonies(t *testing.T) {
 }
 
 func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T) {
-	sessions, _, _, _ := newPasskeyFixture(t)
+	sessions, _, _, owner := newPasskeyFixture(t)
 	const domain = "ao.example.test"
 	sessions.SetRelyingParties(func() []RelyingParty {
 		return []RelyingParty{{
@@ -999,9 +999,15 @@ func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T)
 		"https://" + domain + ":9443",
 		"https://" + domain + "/path",
 		"https://" + domain + "?q=1",
+		"https://" + domain + "?",
 		"https://" + domain + "#frag",
+		"https://" + domain + "#",
 		"https://user@" + domain,
 		"ftp://" + domain,
+		// Trailing dot must NOT match https://ao.example.test because
+		// go-webauthn preserves the dot when checking clientDataJSON.origin.
+		"https://" + domain + ".",
+		"HTTPS://" + domain + ".",
 	} {
 		if rp := sessions.PasskeyRelyingPartyFor(bad); rp.Configured() {
 			t.Fatalf("PasskeyRelyingPartyFor(%q) matched %+v, want empty", bad, rp)
@@ -1010,11 +1016,83 @@ func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T)
 	for _, good := range []string{
 		"https://" + domain,
 		"https://" + domain + ":443",
-		"HTTPS://" + domain + ".",
+		"HTTPS://" + domain,
 		domain,
 	} {
 		if rp := sessions.PasskeyRelyingPartyFor(good); rp.ID != domain {
 			t.Fatalf("PasskeyRelyingPartyFor(%q) = %+v, want %q", good, rp, domain)
 		}
 	}
+
+	// Prove a full registration + sign-in ceremony succeeds with the normalized
+	// default-port origin ("https://ao.example.test:443") and that a trailing-dot
+	// clientDataJSON origin is rejected at verification.
+	auth := newSoftAuthenticator(t)
+	ch, reason := sessions.BeginPasskeyRegistration(owner.ID, "", "Phone", "https://"+domain+":443")
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyRegistration(:443): %s", reason)
+	}
+	if _, reason := sessions.FinishPasskeyRegistration(ch.CeremonyID, "", auth.register(t, ch, "https://"+domain+":443")); reason.Refused() {
+		t.Fatalf("FinishPasskeyRegistration(:443): %s", reason)
+	}
+	badCh, reason := sessions.BeginPasskeySignIn("https://" + domain)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeySignIn: %s", reason)
+	}
+	if _, reason := sessions.FinishPasskeySignIn(PasskeySignInRequest{
+		CeremonyID: badCh.CeremonyID,
+		Response:   auth.assert(t, badCh, "https://"+domain+"."),
+		Proof:      bearerProof("thumb-dotted"),
+	}); reason != ReasonPasskeyRefused {
+		t.Fatalf("FinishPasskeySignIn with dotted origin = %s, want %s", reason, ReasonPasskeyRefused)
+	}
 }
+
+// Holding permitMu (as during a slow SQLite registration commit) must not
+// block PasskeyRelyingParties, BeginPasskeyStepUp, FinishPasskeyStepUp, or
+// SpendStepUpToken.
+func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
+	sessions, _, _, owner := newPasskeyFixture(t)
+	auth := newSoftAuthenticator(t)
+	enroll(t, sessions, owner.ID, auth)
+	session := signedInSession(t, sessions, auth)
+
+	sessions.permitMu.Lock()
+	defer sessions.permitMu.Unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		if rps := sessions.PasskeyRelyingParties(); len(rps) == 0 {
+			done <- errTest("PasskeyRelyingParties returned empty")
+			return
+		}
+		ch, reason := sessions.BeginPasskeyStepUp(session.ID, testRPID)
+		if reason.Refused() {
+			done <- errTest("BeginPasskeyStepUp: " + reason.Code())
+			return
+		}
+		grant, reason := sessions.FinishPasskeyStepUp(ch.CeremonyID, session.ID, auth.assert(t, ch, testOrigin), "")
+		if reason.Refused() {
+			done <- errTest("FinishPasskeyStepUp: " + reason.Code())
+			return
+		}
+		if !sessions.SpendStepUpToken(session.ID, grant.Token) {
+			done <- errTest("SpendStepUpToken returned false")
+			return
+		}
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("passkey ceremonies or step-up blocked while permitMu was held")
+	}
+}
+
+type errTest string
+
+func (e errTest) Error() string { return string(e) }

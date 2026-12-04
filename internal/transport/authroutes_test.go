@@ -11,8 +11,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"agent-overflow/internal/bundle"
 
 	"github.com/coder/websocket"
 )
@@ -872,9 +876,11 @@ func TestRecoverableTokenRouteRequiresCapabilityAndSuccessor(t *testing.T) {
 }
 
 func TestSessionAuthUnavailableReturns503(t *testing.T) {
-	t.Run("resolve unavailable returns 503 across auth, bootstrap, ws, pageurl, and attached routes", func(t *testing.T) {
+	t.Run("resolve unavailable returns 503 across auth, bootstrap, ws, pageurl, bundle, and attached routes", func(t *testing.T) {
+		spa := bundle.New(fstest.MapFS{"index.html": {Data: []byte("ok")}}, "1.0.0")
 		f := newServerFixtureWith(t, func(cfg *Config) {
 			cfg.AuthEndpoints = &stubAuth{}
+			cfg.Bundle = spa
 			cfg.Sessions = &testSessionAuthority{
 				resolveResult: func(*http.Request) SessionAuthResult {
 					return SessionAuthResult{Outcome: SessionAuthUnavailable}
@@ -937,10 +943,41 @@ func TestSessionAuthUnavailableReturns503(t *testing.T) {
 		checkStatus(http.MethodPost, AuthTicketPath, credHeaders)
 		checkStatus(http.MethodGet, "/bootstrap.json", credHeaders)
 		checkStatus(http.MethodGet, "/ws", credHeaders)
+		checkStatus(http.MethodGet, strings.TrimPrefix(BundleManifestPath, "GET "), credHeaders)
+		checkStatus(http.MethodGet, strings.TrimPrefix(BundleArchivePath, "GET "), credHeaders)
 		checkStatus(http.MethodGet, PageURLPath, hostCookieHeaders)
 		checkStatus(http.MethodGet, AttachedBootstrapPrefix+"b-1.json", hostCookieHeaders)
 		checkStatus(http.MethodGet, AttachedWSPrefix+"b-1", hostCookieHeaders)
 		checkStatus(http.MethodGet, AttachedTransferPrefix+"b-1/"+attachedTransferSegment+"x", hostCookieHeaders)
+	})
+
+	t.Run("disallowed ws origin is refused before session resolution", func(t *testing.T) {
+		var resolveCalls atomic.Int32
+		f := newServerFixtureWith(t, func(cfg *Config) {
+			cfg.Sessions = &testSessionAuthority{
+				resolveResult: func(*http.Request) SessionAuthResult {
+					resolveCalls.Add(1)
+					return SessionAuthResult{Outcome: SessionAuthRefused}
+				},
+			}
+		})
+		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+"/ws", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Origin", "https://evil.example")
+		req.Header.Set(SessionCredentialHeader, "ao1.bogus-flood")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do /ws: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("disallowed origin /ws status = %d, want 404", resp.StatusCode)
+		}
+		if got := resolveCalls.Load(); got != 0 {
+			t.Fatalf("SessionAuthority.Resolve called %d times on disallowed WS origin, want 0", got)
+		}
 	})
 
 	t.Run("ws check temporarily_unavailable returns 503", func(t *testing.T) {
@@ -973,15 +1010,18 @@ func TestSessionAuthUnavailableReturns503(t *testing.T) {
 	})
 }
 
-type wsOriginProbeApp struct {
-	gotOrigin string
-	gotHost   string
+type wsOriginProbeResult struct {
+	Origin string `json:"origin"`
+	Host   string `json:"host"`
 }
 
-func (a *wsOriginProbeApp) ProbeOrigin(ctx context.Context) (string, error) {
-	a.gotOrigin = RequestOriginFromContext(ctx)
-	a.gotHost = RequestHostFromContext(ctx)
-	return a.gotOrigin, nil
+type wsOriginProbeApp struct{}
+
+func (*wsOriginProbeApp) ProbeOrigin(ctx context.Context) (wsOriginProbeResult, error) {
+	return wsOriginProbeResult{
+		Origin: RequestOriginFromContext(ctx),
+		Host:   RequestHostFromContext(ctx),
+	}, nil
 }
 
 func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
@@ -989,7 +1029,8 @@ func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{"https://Example.COM.:443", "https://example.com"},
+		{"https://Example.COM:443", "https://example.com"},
+		{"https://Example.COM.:443", "https://example.com."},
 		{"http://ao.localhost:80", "http://ao.localhost"},
 		{"http://ao.localhost:8080", "http://ao.localhost:8080"},
 		{"https://ao.example.test:8443", "https://ao.example.test:8443"},
@@ -997,12 +1038,33 @@ func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
 		{"https://user@ao.example.test", ""},
 		{"https://ao.example.test/path", ""},
 		{"https://ao.example.test?q=1", ""},
+		{"https://ao.example.test?", ""},
 		{"https://ao.example.test#frag", ""},
+		{"https://ao.example.test#", ""},
 		{"not a url", ""},
 		{"", ""},
 	} {
 		if got := normalizeWebOrigin(tc.raw); got != tc.want {
 			t.Errorf("normalizeWebOrigin(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	// Malformed Origin headers carrying a path or bare query delimiter must be
+	// rejected by both OriginAllowed and requestPasskeyHost (never falling back
+	// to r.Host).
+	for _, badOrigin := range []string{
+		"https://ao.example.test/extra",
+		"https://ao.example.test?",
+		"https://ao.example.test#",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "https://ao.example.test/ws", nil)
+		r.TLS = &tls.ConnectionState{}
+		r.Header.Set("Origin", badOrigin)
+		if OriginAllowed(r, []string{"https://ao.example.test"}) {
+			t.Fatalf("OriginAllowed admitted malformed Origin %q", badOrigin)
+		}
+		if got := requestPasskeyHost(r); got != "" {
+			t.Fatalf("requestPasskeyHost(Origin=%q) = %q, want empty", badOrigin, got)
 		}
 	}
 
@@ -1029,21 +1091,19 @@ func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
 		t.Fatalf("requestPasskeyOrigin(plain HTTP :8080) = %q, want http://ao.example.test:8080", got)
 	}
 
-	// Live /ws upgrade captures normalized Origin into ConnState.RequestOrigin.
+	// Live /ws upgrade with Host=127.0.0.1:<port> and Origin=https://AO.Example.Test:443:
+	// the Origin differs from Host, so ignoring Origin would return 127.0.0.1:<port>.
 	d := NewDispatcher()
-	probe := &wsOriginProbeApp{}
-	if _, err := d.Register(probe, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+	if _, err := d.Register(&wsOriginProbeApp{}, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
 		t.Fatalf("register probe: %v", err)
 	}
 	f := newServerFixtureWith(t, func(cfg *Config) {
 		cfg.Dispatcher = d
 	})
-	f.srv.SetCanonicalHost("ao.example.test")
-	f.srv.SetOriginPatterns([]string{"https://ao.example.test:443", "https://ao.example.test"})
+	f.srv.SetOriginPatterns([]string{"https://ao.example.test:443"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws://"+f.srv.Addr()+"/ws?token=test-token", &websocket.DialOptions{
-		Host: "ao.example.test",
 		HTTPHeader: http.Header{
 			"Origin": []string{"https://AO.Example.Test:443"},
 		},
@@ -1065,10 +1125,16 @@ func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read reply: %v", err)
 	}
-	if !strings.Contains(string(msg), "https://ao.example.test") {
-		t.Fatalf("ProbeOrigin reply = %s, want normalized https://ao.example.test", msg)
+	var rpcResp struct {
+		Type   string              `json:"type"`
+		ID     string              `json:"id"`
+		Result wsOriginProbeResult `json:"result"`
+		Error  any                 `json:"error"`
 	}
-	if probe.gotOrigin != "https://ao.example.test" || probe.gotHost != "ao.example.test" {
-		t.Fatalf("probe captured origin=%q host=%q, want https://ao.example.test / ao.example.test", probe.gotOrigin, probe.gotHost)
+	if err := json.Unmarshal(msg, &rpcResp); err != nil {
+		t.Fatalf("unmarshal ProbeOrigin reply %s: %v", msg, err)
+	}
+	if rpcResp.Error != nil || rpcResp.Result.Origin != "https://ao.example.test" || rpcResp.Result.Host != "ao.example.test" {
+		t.Fatalf("ProbeOrigin reply = %+v, want origin=https://ao.example.test host=ao.example.test", rpcResp)
 	}
 }

@@ -147,6 +147,9 @@ type PairingPayload struct {
 // no padding. Padding is dropped because `=` in a fragment is legal but
 // survives copy-paste badly.
 func (p PairingPayload) Encode() (string, error) {
+	if !p.Purpose.Valid() {
+		return "", fmt.Errorf("identity: unknown pairing purpose %q", p.Purpose)
+	}
 	buf, err := json.Marshal(p)
 	if err != nil {
 		return "", fmt.Errorf("identity: encode pairing payload: %w", err)
@@ -170,6 +173,9 @@ func DecodePairingPayload(encoded string) (PairingPayload, error) {
 	if payload.Version != PairingPayloadVersion {
 		return PairingPayload{}, fmt.Errorf(
 			"identity: pairing payload version %d is not %d", payload.Version, PairingPayloadVersion)
+	}
+	if !payload.Purpose.Valid() {
+		return PairingPayload{}, fmt.Errorf("identity: unknown pairing purpose %q", payload.Purpose)
 	}
 	if payload.Token == "" {
 		return PairingPayload{}, fmt.Errorf("identity: pairing payload carries no token")
@@ -437,6 +443,12 @@ func (s *Sessions) redeemSpending(req RedemptionRequest, digest []byte, enrollme
 	device, newDevice, reason := s.resolveDevice(pending.UserID, DeviceClass(pending.DeviceClass), req.Label, req.Platform, enrollment)
 	if reason.Refused() {
 		s.cancelRedeemedLink(pending, "", false)
+		// The link is already spent and permanently canceled above, so never
+		// return ReasonTemporarilyUnavailable (which instructs the client to
+		// retry the same link). Match mintRedemptionSession's post-spend error.
+		if reason == ReasonTemporarilyUnavailable {
+			reason = ReasonUnknownCredential
+		}
 		s.auditPairingRefusal(reason, req.Peer, pending.ID)
 		return Redemption{}, reason
 	}
