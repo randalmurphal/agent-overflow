@@ -717,6 +717,60 @@ describe('biometricStepUp native lifecycle', () => {
       await vi.waitFor(() => expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3));
       await vi.advanceTimersByTimeAsync(15_000);
       expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3);
+
+      // Exhausting one closed candidate's discard budget must NOT stop
+      // follow-up reconciliation for another candidate whose ceremony is still open.
+      seam.bridge!.discardEnrollment.mockClear();
+      seam.pairedSessions.set('mac-mixed', 'sess-mixed');
+      seam.statusByBackend.set('mac-mixed', {
+        enrolled: false,
+        canEnroll: true,
+        pendingEnrollmentCeremonyIds: ['cer-still-open'],
+        pendingEnrollmentCeremoniesAuthoritative: true,
+      });
+      seam.bridge!.hasKey.mockResolvedValue({
+        exists: false,
+        pendingCandidates: [
+          {
+            candidateId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            publicKeyThumbprint: 'thumb-closed',
+            createdAtMs: 1,
+            ceremonyId: 'cer-closed-2',
+          },
+          {
+            candidateId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+            publicKeyThumbprint: 'thumb-open',
+            createdAtMs: 2,
+            ceremonyId: 'cer-still-open',
+          },
+        ],
+      });
+      await syncBiometricStepUpStatus('mac-mixed');
+      await vi.advanceTimersByTimeAsync(3_100);
+      await vi.advanceTimersByTimeAsync(3_100);
+      // Closed candidate exhausted 3 attempts and stops retrying.
+      expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3);
+
+      // Open candidate's delayed Finish now commits; its follow-up timer is
+      // still active, suppresses further exhausted discards, and promotes it!
+      seam.statusByBackend.set('mac-mixed', {
+        enrolled: true,
+        keyLevel: 'strongbox',
+        enrolledAtMs: Date.now(),
+        publicKeyThumbprint: 'thumb-open',
+        canEnroll: false,
+        pendingEnrollmentCeremonyIds: [],
+        pendingEnrollmentCeremoniesAuthoritative: true,
+      });
+      await vi.advanceTimersByTimeAsync(3_100);
+      await vi.waitFor(() =>
+        expect(seam.bridge!.commitEnrollment).toHaveBeenCalledWith({
+          alias: 'mac-mixed',
+          candidateId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        }),
+      );
+      expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3);
+      expect(biometricStepUpUsable('mac-mixed')).toBe(true);
     } finally {
       warn.mockRestore();
     }

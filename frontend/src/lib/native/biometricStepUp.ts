@@ -57,9 +57,10 @@ const inFlightEnrollments = new Map<BackendKey, number>();
 // in flight and deferred reconciliation until the final enrollment settles.
 const deferredReconciliations = new Set<BackendKey>();
 
-// Bounded retry counter for transient native discardEnrollment failures so a
-// permanently broken Keystore never polls indefinitely.
-const discardRetryCounts = new Map<BackendKey, number>();
+// Bounded per-candidate failure count for native discardEnrollment failures so
+// a permanently broken Keystore alias stops retrying without blocking open
+// ceremonies on the same backend.
+const discardFailuresByCandidate = new Map<string, number>();
 
 // Per-backend follow-up timers scheduled while an unresolved candidate's
 // ceremony is still open on the server or a transient discard failure retries.
@@ -76,7 +77,10 @@ function clearPendingRecheck(backend: BackendKey): void {
 function clearBackendPendingTracking(backend: BackendKey): void {
   clearPendingRecheck(backend);
   deferredReconciliations.delete(backend);
-  discardRetryCounts.delete(backend);
+  const prefix = `${backend}:`;
+  for (const key of discardFailuresByCandidate.keys()) {
+    if (key.startsWith(prefix)) discardFailuresByCandidate.delete(key);
+  }
 }
 
 function clearAllPendingRechecks(): void {
@@ -85,7 +89,7 @@ function clearAllPendingRechecks(): void {
   }
   pendingRecheckTimers.clear();
   deferredReconciliations.clear();
-  discardRetryCounts.clear();
+  discardFailuresByCandidate.clear();
 }
 
 function schedulePendingRecheck(backend: BackendKey): void {
@@ -275,7 +279,7 @@ export async function syncBiometricStepUpStatus(
         ? new Set(status.pendingEnrollmentCeremonyIds)
         : null;
     let hasRetainedOpenCandidate = false;
-    let discardFailed = false;
+    let shouldRetryDiscard = false;
     if (pendingList.length > 0) {
       if (hasInFlightEnrollment(backend)) {
         // Defer reconciliation until the active enrollment settles so a
@@ -283,12 +287,14 @@ export async function syncBiometricStepUpStatus(
         deferredReconciliations.add(backend);
       } else {
         for (const pending of pendingList) {
+          const failKey = `${backend}:${pending.candidateId}`;
           if (enrolled && serverThumb !== '' && pending.publicKeyThumbprint === serverThumb) {
             try {
               await plugin.commitEnrollment({
                 alias: backend,
                 candidateId: pending.candidateId,
               });
+              discardFailuresByCandidate.delete(failKey);
               localExists = true;
               localThumb = serverThumb;
             } catch (err) {
@@ -300,36 +306,42 @@ export async function syncBiometricStepUpStatus(
             if (pending.ceremonyId && openCeremonies.has(pending.ceremonyId)) {
               hasRetainedOpenCandidate = true;
             } else {
-              try {
-                await plugin.discardEnrollment({
-                  alias: backend,
-                  candidateId: pending.candidateId,
-                });
-              } catch (err) {
-                discardFailed = true;
-                console.warn('biometricStepUp: could not discard staged key', err);
+              const priorFails = discardFailuresByCandidate.get(failKey) ?? 0;
+              if (priorFails <= MAX_DISCARD_RETRIES) {
+                try {
+                  await plugin.discardEnrollment({
+                    alias: backend,
+                    candidateId: pending.candidateId,
+                  });
+                  discardFailuresByCandidate.delete(failKey);
+                } catch (err) {
+                  const nextFails = priorFails + 1;
+                  discardFailuresByCandidate.set(failKey, nextFails);
+                  if (nextFails <= MAX_DISCARD_RETRIES) {
+                    shouldRetryDiscard = true;
+                  }
+                  console.warn('biometricStepUp: could not discard staged key', err);
+                }
               }
+            }
+          }
+        }
+        if (discardFailuresByCandidate.size > 0) {
+          const prefix = `${backend}:`;
+          const liveKeys = new Set(pendingList.map((p) => `${prefix}${p.candidateId}`));
+          for (const key of discardFailuresByCandidate.keys()) {
+            if (key.startsWith(prefix) && !liveKeys.has(key)) {
+              discardFailuresByCandidate.delete(key);
             }
           }
         }
         if (isStale()) return biometricStepUpSnapshot(backend);
       }
     }
-    if (discardFailed) {
-      const retries = discardRetryCounts.get(backend) ?? 0;
-      if (retries < MAX_DISCARD_RETRIES) {
-        discardRetryCounts.set(backend, retries + 1);
-        schedulePendingRecheck(backend);
-      } else {
-        clearPendingRecheck(backend);
-      }
+    if (hasRetainedOpenCandidate || shouldRetryDiscard) {
+      schedulePendingRecheck(backend);
     } else {
-      discardRetryCounts.delete(backend);
-      if (hasRetainedOpenCandidate) {
-        schedulePendingRecheck(backend);
-      } else {
-        clearPendingRecheck(backend);
-      }
+      clearPendingRecheck(backend);
     }
 
     const localKeyMatches =
