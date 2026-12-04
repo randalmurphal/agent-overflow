@@ -1570,8 +1570,8 @@ tailnet's admin panel has HTTPS on (`CertDomains` non-empty; tsnet
 owns that certificate end to end). Settings: `TailnetEnabled` /
 `TailnetControlURL` (empty = Tailscale; Headscale is why it exists)
 ride the step-up SetNetworkSettings; read-only `TailnetStatus`
-carries state/auth URL/name/IPs/ticketed share URL (no Insecure flag
-beside an http tailnet URL — every byte crosses the WireGuard link);
+carries state/auth URL/name/IPs/credential-free share URL (no Insecure flag
+beside an http tailnet URL: every byte crosses the WireGuard link);
 `ForgetTailnetNode` is `//ao:scope host`, no step-up, refused while
 enabled. Settings → Remote access grew the "Tailnet" block; tailnet peers
 are real non-loopback peers, so the session-naming admission rule

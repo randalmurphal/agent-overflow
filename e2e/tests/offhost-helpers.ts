@@ -143,24 +143,25 @@ export interface PairingInvite {
 
 /**
  * What a minted pairing link carries. The FRAGMENT holds the payload,
- * which is never sent to a server; the QUERY holds a one-time page ticket,
- * because the device the link is for holds no credential and could not
- * load the page otherwise.
+ * which is never sent to a server; pairing links carry no one-time `?t=`
+ * page ticket, because the pairing screen loads from the bare origin and
+ * acquires its durable paired session through `/auth/pair`.
  */
 export interface PairingLink {
-  pageTicket: string;
   token: string;
 }
 
 export function mintLink(invite: { url: string }): PairingLink {
   const [before, fragment] = invite.url.split('#pair=');
   expect(fragment, 'the pairing URL must carry its payload in the fragment').toBeTruthy();
-  const pageTicket = new URL(before).searchParams.get('t');
-  expect(pageTicket, 'the pairing URL must carry a one-time page ticket').toBeTruthy();
+  expect(
+    new URL(before).searchParams.get('t'),
+    'the pairing URL must not carry a one-time page ticket',
+  ).toBeNull();
   const payload = JSON.parse(Buffer.from(fragment!, 'base64url').toString('utf8')) as {
     token: string;
   };
-  return { pageTicket: pageTicket!, token: payload.token };
+  return { token: payload.token };
 }
 
 /**

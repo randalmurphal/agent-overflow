@@ -25,6 +25,7 @@
 // and every surface asking keeps whatever it did before.
 
 import { createSubscriber } from 'svelte/reactivity';
+import { networkFetch } from './networkFetch';
 
 /** The `publicKey` member of a ceremony, as JSON with base64url binaries. */
 type ChallengeOptions = Record<string, unknown>;
@@ -40,41 +41,16 @@ export interface PasskeyChallenge {
  * domain, which is the only thing a credential can be registered under
  * (internal/app/app_passkey.go).
  *
- * Published from the manifest rather than from the connection's hello,
- * because the page that most needs the answer is the one whose socket the
- * backend will not open — a browser that has never paired. Set on every
- * manifest resolution. Surfaces mount before the first one lands, so the
- * answer is reactive the way ./scopes.ts is: a `$derived` or template
- * reader re-runs when it moves.
+ * Published from the manifest on authenticated loads, and probed from
+ * unauthenticated `GET /healthz` when a bare off-host page is refused
+ * `/bootstrap.json` — because the page that most needs the answer is a
+ * brand-new or expired browser whose socket the backend will not open.
+ * Surfaces mount before either lands, so the answer is reactive the way
+ * ./scopes.ts is: a `$derived` or template reader re-runs when it moves.
  */
-// Persisted hint of the last manifest's `passkeysAvailable` answer for this
-// origin. An expired or cleared browser gets 404 on /bootstrap.json after a
-// reload and never receives a fresh manifest, so without this hint the
-// terminal banner could not offer "Sign in with a passkey". A stale hint
-// costs one refused /auth/passkey/begin with its own refusal message.
-const PASSKEYS_AVAILABLE_HINT_KEY = 'agent-overflow:passkeysAvailable';
-
-function readPasskeyHint(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  try {
-    return localStorage.getItem(PASSKEYS_AVAILABLE_HINT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writePasskeyHint(available: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    if (available) localStorage.setItem(PASSKEYS_AVAILABLE_HINT_KEY, '1');
-    else localStorage.removeItem(PASSKEYS_AVAILABLE_HINT_KEY);
-  } catch {
-    // Storage refused (private mode, quota). Fall back to in-memory only.
-  }
-}
-
-let backendOffersPasskeys = readPasskeyHint();
+let backendOffersPasskeys = false;
 let offerAnswered = false;
+let probeInFlight: Promise<boolean> | null = null;
 let notifyOfferChanged: (() => void) | null = null;
 const subscribeOffer = createSubscriber((update) => {
   notifyOfferChanged = update;
@@ -83,22 +59,55 @@ const subscribeOffer = createSubscriber((update) => {
   };
 });
 
-/** Called by ./bootstrap.ts on every manifest resolution. */
-export function setPasskeysAvailableFromBootstrap(available: boolean): void {
-  offerAnswered = true;
-  writePasskeyHint(available);
+function setBackendOffersPasskeys(available: boolean): void {
   if (available === backendOffersPasskeys) return;
   backendOffersPasskeys = available;
   notifyOfferChanged?.();
 }
 
-/** Test seam: reset the passkey offer state between tests after storage clears. */
+/** Called by ./bootstrap.ts on every manifest resolution. */
+export function setPasskeysAvailableFromBootstrap(available: boolean): void {
+  offerAnswered = true;
+  setBackendOffersPasskeys(available);
+}
+
+/**
+ * Probe same-origin `GET /healthz` for `passkeysAvailable` when a bare
+ * off-host browser received 404 on `/bootstrap.json` and therefore has no
+ * manifest. Deliberately does NOT set `offerAnswered` so callers that wait
+ * for an authenticated manifest (such as browser lock) keep their existing
+ * contract, and never overwrites a manifest answer that arrived meanwhile.
+ */
+export function probePasskeyOffer(fetcher: typeof fetch = networkFetch): Promise<boolean> {
+  if (offerAnswered) return Promise.resolve(backendOffersPasskeys);
+  if (probeInFlight) return probeInFlight;
+  const run = (async () => {
+    try {
+      const res = await fetcher('/healthz', { cache: 'no-store', credentials: 'omit' });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return false;
+      }
+      const data = (await res.json()) as { passkeysAvailable?: unknown };
+      if (offerAnswered) return backendOffersPasskeys;
+      const available = data?.passkeysAvailable === true;
+      setBackendOffersPasskeys(available);
+      return available;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    if (probeInFlight === run) probeInFlight = null;
+  });
+  probeInFlight = run;
+  return run;
+}
+
+/** Test seam: reset the passkey offer state between tests. */
 export function __resetPasskeyOfferForTest(): void {
   offerAnswered = false;
-  const hinted = readPasskeyHint();
-  if (hinted === backendOffersPasskeys) return;
-  backendOffersPasskeys = hinted;
-  notifyOfferChanged?.();
+  probeInFlight = null;
+  setBackendOffersPasskeys(false);
 }
 
 /** Whether a manifest has answered the backend half of `passkeysUsable()`. */

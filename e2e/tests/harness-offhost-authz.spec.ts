@@ -99,21 +99,17 @@ test.describe('off-host authorization', () => {
       true,
     );
 
-    // The pairing page loading on the phone: it spends the link's one-time
-    // page ticket, which is the exchange that plants a page cookie. It must
-    // plant that cookie — the page has to load to show the pairing state —
-    // and must NOT plant the backend's own `loopback-only` session, whose
-    // class does not reach this peer.
+    // Pairing links carry no one-time page ticket (?t=): the SPA loads from
+    // the bare origin + #pair= fragment without planting a host page cookie
+    // or a loopback-only session cookie on an off-host peer.
     const link = mintLink(await harness.rpc<{ url: string }>('MintDevicePairing', 'phone', 'full'));
-    const manifest = await fetch(
-      `http://${lanIP}:${port}/bootstrap.json?t=${encodeURIComponent(link.pageTicket)}`,
-    );
-    expect(manifest.ok, 'the off-host bootstrap exchange must still answer').toBe(true);
+    const manifest = await fetch(`http://${lanIP}:${port}/bootstrap.json`);
+    expect(manifest.status, 'an unauthenticated off-host bootstrap fetch must return 404').toBe(404);
     const planted = manifest.headers.getSetCookie();
     expect(
       planted.some((c) => c.startsWith(`ao_page_${port}=`)),
-      'the page cookie must still be planted: the page has to load to show the pairing state',
-    ).toBe(true);
+      'an unauthenticated off-host bootstrap must not plant a page cookie',
+    ).toBe(false);
     expect(
       planted.some((c) => c.startsWith(`ao_session_${port}=`)),
       'the loopback-only local channel must not be planted for an off-host peer',
@@ -184,13 +180,10 @@ test.describe('off-host authorization', () => {
         expect(outcome.ok, `${method} must answer a paired device`).toBe(true);
       }
 
-      // (d) Answered, and REDACTED. Managing how a backend is exposed is
-      // what an `access:admin` device is for, so Settings → Remote access reads
-      // for this peer — but the credential half of that record does not
-      // travel: this launch's token would let the holder attach as the
-      // backend's own local channel, and both share URLs carry one-time
-      // page tickets out of a bounded book. Read off the wire rather than
-      // off the screen, because the screen is not what would leak.
+      // (d) Answered with launch token withheld. Managing how a backend is
+      // exposed is what an `access:admin` device is for, so Settings → Remote
+      // access reads for this peer with its credential-free share addresses,
+      // while this launch's token never leaves the machine.
       const record = answered(
         await remote.call('GetNetworkSettings'),
         'an access:admin device must read the network settings',
@@ -202,11 +195,11 @@ test.describe('off-host authorization', () => {
         insecure: boolean;
       };
       expect(record.token, "this launch's token must not reach an off-host device").toBe('');
-      expect(record.url, 'the ticketed share URL must not reach an off-host device').toBe('');
-      expect(record.tailnet.url, 'the ticketed tailnet URL must not reach an off-host device').toBe(
-        '',
+      expect(record.url, 'the share URL must be the bare ticketless LAN address').toBe(
+        `http://${lanIP}:${port}/`,
       );
-      expect(record.insecure, 'a record with no URL describes no URL').toBe(false);
+      expect(record.tailnet.url, 'no tailnet URL when tailnet is off').toBe('');
+      expect(record.insecure, 'cleartext LAN address must still flag insecure').toBe(true);
       // The settings the device came for are all there — the point of
       // widening the read is that the screen WORKS from a phone.
       expect(record.bindAll, 'the LAN bind this test turned on must be reported').toBe(true);

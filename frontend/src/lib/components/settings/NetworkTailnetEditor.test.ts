@@ -124,7 +124,7 @@ describe('<NetworkTailnetEditor>', () => {
         state: 'Running',
         dnsName: 'agent-overflow.example.ts.net',
         ips: ['100.101.102.103'],
-        url: 'http://agent-overflow.example.ts.net:54321/?t=ticket',
+        url: 'http://agent-overflow.example.ts.net:54321/',
       }),
     });
 
@@ -134,7 +134,7 @@ describe('<NetworkTailnetEditor>', () => {
     expect((getByTestId('network-tailnet-url') as HTMLElement).textContent).not.toContain('http');
     expect(
       (getByTestId('network-tailnet-url').querySelector('input') as HTMLInputElement).value,
-    ).toBe('http://agent-overflow.example.ts.net:54321/?t=ticket');
+    ).toBe('http://agent-overflow.example.ts.net:54321/');
     expect(queryByTestId('network-tailnet-auth')).toBeNull();
   });
 
@@ -146,7 +146,7 @@ describe('<NetworkTailnetEditor>', () => {
         state: 'Running',
         https: true,
         dnsName: 'agent-overflow.example.ts.net',
-        url: 'https://agent-overflow.example.ts.net/?t=ticket',
+        url: 'https://agent-overflow.example.ts.net/',
       }),
     });
     const status = getByTestId('network-tailnet-status').textContent ?? '';

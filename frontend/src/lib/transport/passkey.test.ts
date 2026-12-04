@@ -17,6 +17,7 @@ import {
   passkeyOfferAnswered,
   passkeysSupported,
   passkeysUsable,
+  probePasskeyOffer,
   setPasskeysAvailableFromBootstrap,
 } from './passkey';
 
@@ -133,21 +134,62 @@ describe('availability', () => {
     expect(passkeysUsable()).toBe(true);
   });
 
-  it('retains passkeysAvailable across a reload when /bootstrap.json later refuses with 404', () => {
+  it('probes /healthz for passkeysAvailable without marking offerAnswered or clobbering a manifest', async () => {
     installAuthenticator(assertionCredential());
-    setPasskeysAvailableFromBootstrap(true);
-    expect(passkeysUsable()).toBe(true);
-
-    // Simulate a fresh page reload where localStorage survived but no manifest
-    // has been served yet (e.g. /bootstrap.json returned 404 after expiry).
-    __resetPasskeyOfferForTest();
-    expect(passkeyOfferAnswered()).toBe(false);
-    expect(passkeysUsable()).toBe(true);
-
-    // A later manifest that reports passkeys off clears the persisted hint.
-    setPasskeysAvailableFromBootstrap(false);
     expect(passkeysUsable()).toBe(false);
-    __resetPasskeyOfferForTest();
+    expect(passkeyOfferAnswered()).toBe(false);
+
+    const okFetch = vi.fn(async () => new Response(JSON.stringify({ version: '1.0', passkeysAvailable: true }), { status: 200 }));
+    await expect(probePasskeyOffer(okFetch)).resolves.toBe(true);
+    expect(okFetch).toHaveBeenCalledWith('/healthz', { cache: 'no-store', credentials: 'omit' });
+    expect(passkeysUsable()).toBe(true);
+    // Health probe never sets offerAnswered — that stays strictly "manifest answered".
+    expect(passkeyOfferAnswered()).toBe(false);
+
+    // A later manifest answer wins and prevents subsequent probes from clobbering it.
+    setPasskeysAvailableFromBootstrap(false);
+    expect(passkeyOfferAnswered()).toBe(true);
+    expect(passkeysUsable()).toBe(false);
+    const ignoredFetch = vi.fn(async () => new Response(JSON.stringify({ passkeysAvailable: true }), { status: 200 }));
+    await expect(probePasskeyOffer(ignoredFetch)).resolves.toBe(false);
+    expect(ignoredFetch).not.toHaveBeenCalled();
+    expect(passkeysUsable()).toBe(false);
+  });
+
+  it('handles /healthz probe failures cleanly without throwing', async () => {
+    installAuthenticator(assertionCredential());
+    const failFetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(probePasskeyOffer(failFetch)).resolves.toBe(false);
+    expect(passkeysUsable()).toBe(false);
+    expect(passkeyOfferAnswered()).toBe(false);
+  });
+
+  it('deduplicates concurrent /healthz probes and ignores a late positive response after a negative manifest', async () => {
+    installAuthenticator(assertionCredential());
+    let resolveHealth!: (res: Response) => void;
+    const deferredFetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveHealth = resolve;
+        }),
+    );
+
+    const first = probePasskeyOffer(deferredFetch);
+    const second = probePasskeyOffer(deferredFetch);
+    expect(deferredFetch).toHaveBeenCalledTimes(1);
+
+    // An authenticated manifest settles passkeysAvailable=false while the
+    // unauthenticated /healthz probe is still in flight.
+    setPasskeysAvailableFromBootstrap(false);
+    expect(passkeyOfferAnswered()).toBe(true);
+    expect(passkeysUsable()).toBe(false);
+
+    // Late positive /healthz response must not overwrite the manifest's answer.
+    resolveHealth(new Response(JSON.stringify({ version: '1.0', passkeysAvailable: true }), { status: 200 }));
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
     expect(passkeysUsable()).toBe(false);
   });
 });

@@ -187,11 +187,11 @@ describe('<NetworkSection>', () => {
 
   it('reflects the bind-all preference loaded from the backend', async () => {
     setBindingMock('GetNetworkSettings', async () =>
-      networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/?t=test-token' }),
+      networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/' }),
     );
     const { findByRole, findByLabelText } = render(NetworkSection);
     const url = await findByLabelText('Application URL');
-    expect((url as HTMLInputElement).value).toBe('http://192.168.1.10:54321/?t=test-token');
+    expect((url as HTMLInputElement).value).toBe('http://192.168.1.10:54321/');
 
     const toggle = await findByRole('switch', { name: 'Toggle remote access' });
     await waitFor(() => {
@@ -199,28 +199,30 @@ describe('<NetworkSection>', () => {
     });
   });
 
-  it('says what the share URL actually carries, on both binds', async () => {
-    // The URL carries a one-time page ticket that only loads the page;
-    // a device reaching this backend over the network still has to pair.
-    // Copy that promises a standing credential on the URL would be
-    // describing the shape this stopped having.
-    for (const bindAll of [true, false]) {
-      resetBindingMocks();
-      setBindingMock('GetNetworkSettings', async () => networkSettings({ bindAll }));
-      const { findByText, unmount } = render(NetworkSection);
-      await findByText(/New devices still need pairing approval/i);
-      unmount();
-    }
+  it('says what the share URL actually carries when shared, and shows an empty state when not shared', async () => {
+    setBindingMock('GetNetworkSettings', async () =>
+      networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/' }),
+    );
+    const shared = render(NetworkSection);
+    await shared.findByText(/New devices still need pairing approval/i);
+    shared.unmount();
+
+    resetBindingMocks();
+    setBindingMock('GetNetworkSettings', async () => networkSettings({ bindAll: false, url: '' }));
+    const localOnly = render(NetworkSection);
+    await localOnly.findByTestId('share-url-empty');
+    expect(localOnly.queryByLabelText('Application URL')).toBeNull();
+    localOnly.unmount();
   });
 
   it('reverts the toggle and surfaces an error when SetNetworkSettings fails', async () => {
-    setBindingMock('GetNetworkSettings', async () => networkSettings({ bindAll: false }));
+    setBindingMock('GetNetworkSettings', async () => networkSettings({ bindAll: false, url: '' }));
     const setMock = setBindingMock('SetNetworkSettings', async () => {
       throw new Error('rebind failed');
     });
 
-    const { findByRole, findByLabelText } = render(NetworkSection);
-    await findByLabelText('Application URL');
+    const { findByRole, findByTestId } = render(NetworkSection);
+    await findByTestId('share-url-empty');
     const toggle = await findByRole('switch', { name: 'Toggle remote access' });
 
     // Pre-flight: toggle starts at false. Click drives the optimistic
@@ -254,7 +256,7 @@ describe('<NetworkSection>', () => {
     // mode — what the mode changes is only the sentence naming whose
     // settings these are.
     const getMock = setBindingMock('GetNetworkSettings', async () =>
-      networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/?t=test-token' }),
+      networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/' }),
     );
 
     const { findByRole, findByText, findByLabelText } = render(NetworkSection);
@@ -264,52 +266,34 @@ describe('<NetworkSection>', () => {
     expect(getMock).toHaveBeenCalled();
   });
 
-  it('says where the share URL is instead of offering a dead Copy button', async () => {
-    // A paired admin device off the host: the backend answers the whole
-    // record except this launch's token and both ticket-bearing URLs
-    // (internal/network.FromServerRedacted). An empty input beside a
-    // disabled Copy is a control that cannot work; a sentence is not.
+  it('shows the ticketless share URL to a paired off-host admin device while token stays empty', async () => {
     await pairFullAccess();
     setBindingMock('GetNetworkSettings', async () =>
       networkSettings({
         bindAll: true,
         canonicalDomain: 'ao.example.com',
-        url: '',
+        url: 'https://ao.example.com/',
         token: '',
         insecure: false,
         tailnet: tailnetStatus({ state: 'NeedsLogin', authUrl: 'https://login.example/a/abc' }),
       }),
     );
 
-    const { findByTestId, queryAllByRole, queryByLabelText, queryByRole } = render(NetworkSection);
-    const explanation = await findByTestId('share-url-host-only');
-    // Collapsed, because the template wraps the sentence across lines.
-    expect(explanation.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      "The share URL and this launch's connection token are only shown at the computer running Agent Overflow.",
-    );
-    expect(queryByLabelText('Application URL')).toBeNull();
-    // The only Copy left is the tailnet sign-in link's, which is exactly
-    // the URL the redaction KEEPS: it is what a remote owner opens to
-    // approve this machine, not a page ticket.
-    const copies = queryAllByRole('button', { name: 'Copy' });
-    expect(copies).toHaveLength(1);
-    expect(copies[0].getAttribute('data-testid')).toBe('network-tailnet-auth-copy');
-    // The rest of the screen is exactly what the device was granted the
-    // scope for, so it must still be there.
+    const { findByLabelText, queryByTestId, queryByRole } = render(NetworkSection);
+    const urlInput = (await findByLabelText('Application URL')) as HTMLInputElement;
+    expect(urlInput.value).toBe('https://ao.example.com/');
+    expect(queryByTestId('share-url-empty')).toBeNull();
     expect(queryByRole('switch', { name: 'Toggle remote access' })).not.toBeNull();
   });
 
-  it('renders no plaintext warning against a withheld payload', async () => {
-    // `insecure` describes a URL, and a redacted record has none. The
-    // backend clears the flag; the branch it lives in cannot render here
-    // either, which is what makes it structural rather than a promise.
+  it('renders no plaintext warning when no share URL is published', async () => {
     await pairFullAccess();
     setBindingMock('GetNetworkSettings', async () =>
-      networkSettings({ bindAll: true, url: '', token: '', insecure: true }),
+      networkSettings({ bindAll: false, url: '', token: '', insecure: true }),
     );
 
     const { findByTestId, queryByTestId } = render(NetworkSection);
-    await findByTestId('share-url-host-only');
+    await findByTestId('share-url-empty');
     expect(queryByTestId('insecure-url-warning')).toBeNull();
   });
 
@@ -320,7 +304,7 @@ describe('<NetworkSection>', () => {
     const { findByText, queryByRole, queryByTestId } = render(NetworkSection);
     await findByText(/This connection cannot change network access/i);
     expect(queryByRole('switch', { name: 'Toggle remote access' })).toBeNull();
-    expect(queryByTestId('share-url-host-only')).toBeNull();
+    expect(queryByTestId('share-url-empty')).toBeNull();
     expect(getMock).not.toHaveBeenCalled();
   });
 
@@ -328,7 +312,7 @@ describe('<NetworkSection>', () => {
     setBindingMock('GetNetworkSettings', async () =>
       networkSettings({
         bindAll: true,
-        url: 'http://10.0.0.5:54321/?t=test-token',
+        url: 'http://10.0.0.5:54321/',
         insecure: true,
       }),
     );
@@ -468,7 +452,7 @@ describe('<NetworkSection>', () => {
       networkSettings({
         bindAll: true,
         canonicalDomain: 'ao.example.com',
-        url: 'https://ao.example.com/?t=test-token',
+        url: 'https://ao.example.com/',
         insecure: false,
         tls: tlsStatus({ serving: 'acme', notAfter: Date.UTC(2027, 5, 10, 12) }),
       }),
@@ -476,7 +460,7 @@ describe('<NetworkSection>', () => {
 
     const { findByText, queryByTestId, findByLabelText } = render(NetworkSection);
     const url = await findByLabelText('Application URL') as HTMLInputElement;
-    expect(url.value).toBe('https://ao.example.com/?t=test-token');
+    expect(url.value).toBe('https://ao.example.com/');
     await findByText(/New devices still need pairing approval/i);
     expect(queryByTestId('insecure-url-warning')).toBeNull();
   });
@@ -511,7 +495,7 @@ describe('<NetworkSection>', () => {
 
   it('writes the URL to the clipboard when Copy is clicked', async () => {
     setBindingMock('GetNetworkSettings', async () =>
-      networkSettings({ url: 'http://10.0.0.5:54321/?t=test-token' }),
+      networkSettings({ url: 'http://10.0.0.5:54321/' }),
     );
 
     const writeText = vi.fn(async () => undefined);
@@ -526,7 +510,7 @@ describe('<NetworkSection>', () => {
     await fireEvent.click(copyButton);
 
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith('http://10.0.0.5:54321/?t=test-token');
+      expect(writeText).toHaveBeenCalledWith('http://10.0.0.5:54321/');
     });
   });
 });

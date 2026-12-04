@@ -4,34 +4,44 @@ import (
 	"context"
 	"fmt"
 
+	"agent-overflow/internal/identity"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/slicesx"
 	"agent-overflow/internal/transport"
 )
 
-// networkSettingsForCaller is the ONE place the host-present redaction is
-// applied, and every bound method that hands a network.Settings back to a
-// caller goes through it or through its WithLAN sibling below.
-//
-// The pick reads the proof the transport resolved for THIS call
-// (internal/transport/connstate.go), never a second question asked here:
-// one call, one answer, and the same answer the per-RPC gate compared. A
-// context nothing installed a proof on answers the zero proof and lands on
-// the redacted branch, which is both the safe default and the honest one —
-// an in-process caller proved nothing about a peer.
-//
-// It is applied on the host-scoped methods too, where the gate has already
-// refused every off-host caller. One rule wherever this shape leaves the
-// process beats a per-method judgement about whether some other check
-// happened to cover it; the two remaining callers of the full variant are
-// deliberate and say so at their call sites (pairingPageURL in
-// app_access.go, ServeEndpoints in bootstrap.go).
-func (a *App) networkSettingsForCaller(ctx context.Context, s network.Settings) network.Settings {
+// callerOwnsLaunchToken reports whether the caller is a same-machine local
+// channel (the desktop window, harness, or local CLI) rather than a paired
+// device. A paired browser routed through a same-host reverse proxy arrives
+// on loopback (HostPresent == true) under a device-bound session and must
+// never receive the process launch token, which survives device revocation.
+func (a *App) callerOwnsLaunchToken(ctx context.Context) bool {
 	if !transport.CallerProofFromContext(ctx).HostPresent {
-		return network.FromServerRedacted(s)
+		return false
 	}
-	return network.FromServer(a.transportServer.Load(), s, a.netReach)
+	sessionID := transport.SessionFromContext(ctx)
+	if sessionID == "" {
+		return true
+	}
+	if a.store == nil {
+		return false
+	}
+	session, err := a.store.GetSession(sessionID)
+	return err == nil && session.BindingClass == string(identity.BindingLoopbackOnly)
+}
+
+// networkSettingsForCaller is the ONE place the launch token is attached for
+// local host callers. network.FromServer never populates Token and never
+// mints page tickets; URL and Tailnet.URL are credential-free addresses safe
+// for any access:admin caller.
+func (a *App) networkSettingsForCaller(ctx context.Context, s network.Settings) network.Settings {
+	srv := a.transportServer.Load()
+	out := network.FromServer(srv, s, a.netReach)
+	if srv != nil && a.callerOwnsLaunchToken(ctx) {
+		out.Token = srv.Token()
+	}
+	return out
 }
 
 // networkSettingsForCallerWithLAN is the same pick for SetNetworkSettings,
@@ -41,10 +51,11 @@ func (a *App) networkSettingsForCaller(ctx context.Context, s network.Settings) 
 func (a *App) networkSettingsForCallerWithLAN(
 	ctx context.Context, srv *transport.Server, s network.Settings, lanIP string,
 ) network.Settings {
-	if !transport.CallerProofFromContext(ctx).HostPresent {
-		return network.FromServerRedacted(s)
+	out := network.FromServerWithLAN(srv, s, lanIP)
+	if srv != nil && a.callerOwnsLaunchToken(ctx) {
+		out.Token = srv.Token()
 	}
-	return network.FromServerWithLAN(srv, s, lanIP)
+	return out
 }
 
 // GetNetworkSettings returns the persisted network preferences — the

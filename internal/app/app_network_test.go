@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -82,17 +81,9 @@ func TestGetNetworkSettings_DefaultsToLoopback(t *testing.T) {
 	if got.Token != srv.Token() {
 		t.Fatalf("Token = %q, want %q", got.Token, srv.Token())
 	}
-	if !strings.Contains(got.URL, "127.0.0.1") {
-		t.Fatalf("URL = %q, want loopback host", got.URL)
-	}
-	// The shared URL carries a one-time page ticket, never the session
-	// token: what a user copies out of this panel buys one browser
-	// session and cannot be replayed.
-	if strings.Contains(got.URL, srv.Token()) {
-		t.Fatalf("URL = %q carries the session token", got.URL)
-	}
-	if !strings.Contains(got.URL, "?"+transport.PageTicketParam+"=") {
-		t.Fatalf("URL = %q carries no page ticket", got.URL)
+	// A loopback-only bind has no shareable remote URL and mints no page ticket.
+	if got.URL != "" {
+		t.Fatalf("URL = %q, want empty on loopback-only default", got.URL)
 	}
 }
 
@@ -188,10 +179,11 @@ func TestSetNetworkSettings_AppliesTheCanonicalDomainLive(t *testing.T) {
 	if !app.settings.Get().Network.WantsACME() {
 		t.Fatal("the stored settings do not describe a backend that wants issuance")
 	}
-	// Nothing was issued, so the share URL is unchanged and the status
-	// says what is actually presented rather than what was configured.
-	if !strings.Contains(got.URL, "127.0.0.1") {
-		t.Fatalf("URL = %q, want the loopback address while no certificate is loaded", got.URL)
+	// Nothing was issued and BindAll is off, so no share URL is published
+	// and the status says what is actually presented rather than what was
+	// configured.
+	if got.URL != "" {
+		t.Fatalf("URL = %q, want empty while no certificate is loaded and LAN access is off", got.URL)
 	}
 	if got.TLS.Serving != network.TLSServingNone {
 		t.Fatalf("serving = %q, want %q", got.TLS.Serving, network.TLSServingNone)
@@ -249,34 +241,18 @@ func TestRenewCanonicalDomainCert_RefusesWithNoDomain(t *testing.T) {
 	}
 }
 
-// TestNetworkFromServer_LoopbackUsesAppURL pins the URL output for the
-// default loopback bind: it is Server.AppURL's, so the user sees the
-// same address however settings is queried.
-//
-// It is not the same STRING twice: every render mints its own one-time
-// page ticket, so two reads of the panel hand out two independently
-// openable URLs rather than one that a second reader finds spent.
-func TestNetworkFromServer_LoopbackUsesAppURL(t *testing.T) {
+// TestNetworkFromServer_LoopbackHasNoShareURL pins that a loopback-only bind
+// publishes no share URL and never mints page tickets on read.
+func TestNetworkFromServer_LoopbackHasNoShareURL(t *testing.T) {
 	t.Parallel()
 	_, srv := newNetworkTestApp(t)
-	first := network.FromServer(srv, network.Settings{}, network.Reach{}).URL
-	second := network.FromServer(srv, network.Settings{}, network.Reach{}).URL
-	if originOf(t, first) != originOf(t, srv.AppURL()) {
-		t.Fatalf("loopback URL = %q, want the server's own origin", first)
+	got := network.FromServer(srv, network.Settings{}, network.Reach{})
+	if got.URL != "" {
+		t.Fatalf("loopback URL = %q, want empty", got.URL)
 	}
-	if first == second {
-		t.Fatalf("two renders handed out the same URL: %q", first)
+	if got.Token != "" {
+		t.Fatalf("FromServer Token = %q, want empty", got.Token)
 	}
-}
-
-// originOf reduces a page URL to scheme://host:port.
-func originOf(t *testing.T, pageURL string) string {
-	t.Helper()
-	parsed, err := url.Parse(pageURL)
-	if err != nil {
-		t.Fatalf("parse %q: %v", pageURL, err)
-	}
-	return parsed.Scheme + "://" + parsed.Host
 }
 
 // intToPortString matches what SplitHostPort produces — base-10
@@ -433,15 +409,11 @@ func offHostAdminApp(t *testing.T) (*App, store.Session) {
 }
 
 // withheldFrom is the whole redaction stated once: the full record with
-// the four server-derived fields cleared. Comparing against it — rather
-// than against a list of fields somebody remembered — is what makes a
-// field added later fail here instead of travelling silently.
+// only the host-only launch token cleared. URLs are credential-free
+// addresses and travel to remote access:admin callers.
 func withheldFrom(full network.Settings) network.Settings {
 	want := full
-	want.URL = ""
 	want.Token = ""
-	want.Insecure = false
-	want.Tailnet.URL = ""
 	return want
 }
 
@@ -466,8 +438,8 @@ func TestGetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 	if atMachine.Token == "" {
 		t.Fatal("the owner's own screen was not given this launch's token")
 	}
-	if atMachine.URL == "" {
-		t.Fatal("the owner's own screen was not given a share URL")
+	if atMachine.URL == "" || strings.Contains(atMachine.URL, "?") {
+		t.Fatalf("host share URL = %q, want bare ticketless URL", atMachine.URL)
 	}
 
 	remote, err := app.GetNetworkSettings(callFrom(session.ID, false))
@@ -477,14 +449,8 @@ func TestGetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 	if remote.Token != "" {
 		t.Errorf("Token = %q reached a device that is not this machine", remote.Token)
 	}
-	if remote.URL != "" {
-		t.Errorf("URL = %q reached a device that is not this machine", remote.URL)
-	}
-	if remote.Tailnet.URL != "" {
-		t.Errorf("Tailnet.URL = %q reached a device that is not this machine", remote.Tailnet.URL)
-	}
-	if remote.Insecure {
-		t.Error("Insecure is set on a record carrying no URL to describe")
+	if remote.URL != atMachine.URL || strings.Contains(remote.URL, "?") {
+		t.Errorf("URL = %q, want bare ticketless share URL %q", remote.URL, atMachine.URL)
 	}
 
 	// Everything else is what the screen exists to show and change.
@@ -496,12 +462,8 @@ func TestGetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 	}
 }
 
-// The tailnet's sign-in link travels, and it is the field most likely to
-// be swept up by a blunter rule: it is a URL, it is single use, and it
-// looks like the two that are withheld. It is not a page ticket — it is
-// the link the owner opens to APPROVE this machine, so withholding it
-// would leave a remote owner able to enable the feature and unable to
-// finish it.
+// The tailnet's sign-in link travels, and a stale input Tailnet.URL is
+// recomputed from the node's live state (empty while NeedsLogin).
 func TestRedactionKeepsTheTailnetSignInLink(t *testing.T) {
 	t.Parallel()
 	app, session := offHostAdminApp(t)
@@ -523,7 +485,10 @@ func TestRedactionKeepsTheTailnetSignInLink(t *testing.T) {
 		t.Errorf("State = %q, want the node's own word for what it is doing", remote.Tailnet.State)
 	}
 	if remote.Tailnet.URL != "" {
-		t.Errorf("Tailnet.URL = %q, want the ticketed address withheld", remote.Tailnet.URL)
+		t.Errorf("Tailnet.URL = %q, want empty while node is not running", remote.Tailnet.URL)
+	}
+	if remote.Token != "" {
+		t.Errorf("Token = %q reached an off-host caller", remote.Token)
 	}
 }
 
@@ -549,11 +514,8 @@ func TestSetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 	if written.Token != "" {
 		t.Errorf("Token = %q rode the write's answer to a device that is not this machine", written.Token)
 	}
-	if written.URL != "" {
-		t.Errorf("URL = %q rode the write's answer to a device that is not this machine", written.URL)
-	}
-	if written.Tailnet.URL != "" {
-		t.Errorf("Tailnet.URL = %q rode the write's answer off-host", written.Tailnet.URL)
+	if written.URL == "" || strings.Contains(written.URL, "?") {
+		t.Errorf("URL = %q, want bare ticketless share URL", written.URL)
 	}
 	// The write still ANSWERED with what it did, or the screen has nothing
 	// to paint the result from.
@@ -561,8 +523,7 @@ func TestSetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 		t.Fatalf("the write's answer lost what it wrote: %+v", written)
 	}
 
-	// The same write from the machine still carries both, so the case
-	// above is the redaction and not a regression in the write itself.
+	// The same write from the machine carries the launch token as well.
 	atMachine, err := app.SetNetworkSettings(atTheMachine(), network.Settings{
 		BindAll:         true,
 		CanonicalDomain: "backend.example",
@@ -572,6 +533,27 @@ func TestSetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 	}
 	if atMachine.Token == "" || atMachine.URL == "" {
 		t.Fatalf("the owner's own screen lost the share panel: %+v", atMachine)
+	}
+
+	// A device-bound paired browser arriving over loopback (such as through a
+	// same-host reverse proxy or tailscale serve) must never receive the
+	// process launch token, which outlives device revocation.
+	proxiedRead, err := app.GetNetworkSettings(callFrom(session.ID, true))
+	if err != nil {
+		t.Fatalf("GetNetworkSettings (proxied paired browser): %v", err)
+	}
+	if proxiedRead.Token != "" {
+		t.Errorf("proxied paired browser read Token = %q, want empty", proxiedRead.Token)
+	}
+	proxiedWrite, err := app.SetNetworkSettings(callFrom(session.ID, true), network.Settings{
+		BindAll:         true,
+		CanonicalDomain: "backend.example",
+	})
+	if err != nil {
+		t.Fatalf("SetNetworkSettings (proxied paired browser): %v", err)
+	}
+	if proxiedWrite.Token != "" {
+		t.Errorf("proxied paired browser write Token = %q, want empty", proxiedWrite.Token)
 	}
 }
 

@@ -89,10 +89,14 @@ Routes either call it directly or use the ticket exchange built on it.
 
 ### Page bootstrap
 
-Browser URLs carry a single-use page ticket, not the launch credential. The SPA
-presents `?t=` to `/bootstrap.json`, which consumes the ticket and sets the
-HttpOnly, SameSite=Strict page cookie. The SPA then removes the ticket from the
-visible URL.
+Same-machine browser URLs (such as `--headless`, harness, and launcher URLs)
+carry a single-use page ticket, not the launch credential. The SPA presents
+`?t=` to `/bootstrap.json`, which consumes the ticket and sets the HttpOnly,
+SameSite=Strict page cookie. The SPA then removes the ticket from the visible
+URL. Share, tailnet, and pairing URLs carry no page ticket: paired browsers
+authenticate `/bootstrap.json` with their durable session credential, and
+unpaired off-host browsers land on `pairing-required` and probe `/healthz` for
+`passkeysAvailable`.
 
 Native webviews load a bare URL marked `?host=webview`. Their owning process
 mints a ticket after `WindowRuntimeReady` and injects it through

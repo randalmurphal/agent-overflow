@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { settingsComputer } from './settingsComputer';
-  const { call, onHost: onThisHost, scopeGrant } = settingsComputer();
+  const { call, scopeGrant } = settingsComputer();
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
 
   import {
@@ -45,13 +45,10 @@
   // a mistake; all it changes is that the header says whose settings these
   // are.
   //
-  // `host` is neither. It decides only what the BACKEND put in the payload:
-  // this launch's token and both ticket-bearing share URLs are withheld
-  // from a caller that is not at the machine, which `shareURLWithheld`
-  // below reads off the answer rather than re-deriving.
+  // `host` is neither. Launch credentials stay strictly on the host; share
+  // URLs carry no page tickets and are readable by any access:admin caller.
   let adminGrant = $derived(scopeGrant('access:admin'));
   let noAdmin = $derived(adminGrant !== 'granted');
-  let onHost = $derived(onThisHost());
 
   let settings = $state<NetworkSettings | null>(null);
   let loadError = $state('');
@@ -237,22 +234,8 @@
   let watchingLAN = $derived((settings?.bindAll ?? false) && !!settings?.lan);
   let polling = $derived(renewing || awaitingTailnet || watchingLAN);
 
-  // The backend withholds this launch's token and both ticket-bearing
-  // share URLs from a caller that is not at the machine
-  // (internal/network.FromServerRedacted). Read off what it ANSWERED
-  // rather than re-derived here: a second copy of that rule is one that
-  // can disagree with the payload it is describing. Host presence is in
-  // the conjunction so the owner's own screen keeps the field it always
-  // had, whatever a transport that is not serving yet answers with.
-  let shareURLWithheld = $derived(
-    !onHost && settings !== null && settings.url === '' && settings.token === '',
-  );
-
-  // Which of the three the URL is, read off the URL itself rather than
-  // off the certificate status: which host and scheme it came out as is
-  // the backend's decision (network.AppURLWithLAN), and describing it
-  // from a second set of inputs is how the sentence and the field
-  // disagree.
+  // Which of the two remote URLs is published is the backend's decision
+  // (network.AppURLWithLAN).
   const shareURLDescription = 'Open this address in a browser. New devices still need pairing approval.';
 
   $effect(() => {
@@ -342,16 +325,10 @@
     <NetworkPreviewPorts />
 
     <section data-settings-field="remote.share-url" data-settings-label="Share URL">
-      {#if shareURLWithheld}
-        <!-- No input and no Copy button: there is nothing to copy, and a
-             dead control is worse than a sentence saying where the thing
-             is. The warning below lives inside the other branch for the
-             same reason — it describes a URL, so it cannot render where
-             there is none. -->
+      {#if !settings.url}
         <SettingsHeader title="Share URL" />
-        <p class={SECTION_PROSE_CLASS} data-testid="share-url-host-only">
-          The share URL and this launch's connection token are only shown at the
-          computer running Agent Overflow.
+        <p class={SECTION_PROSE_CLASS} data-testid="share-url-empty">
+          Not shared yet. Turn on Allow LAN connections or set up a domain above.
         </p>
       {:else}
         <SettingsHeader title="Share URL" description={shareURLDescription} />
@@ -383,11 +360,10 @@
         {#if settings.insecure}
           <div class="mt-3" data-testid="insecure-url-warning">
             <SettingsCallout tone="warn">
-              The URL above is plaintext over LAN — the ticket on it, and everything
-              the device sends once it has paired, travel in the clear where any
-              device on this network can read them. Front the bind with Tailscale
-              Serve, an SSH tunnel, or a reverse proxy with TLS before sharing on an
-              untrusted network.
+              The URL above is plaintext over LAN. Everything the device sends
+              travels in the clear where any device on this network can read it.
+              Front the bind with Tailscale Serve, an SSH tunnel, or a reverse
+              proxy with TLS before sharing on an untrusted network.
             </SettingsCallout>
           </div>
         {/if}

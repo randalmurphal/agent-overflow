@@ -2330,7 +2330,7 @@ export class WSClient {
       // scheduleReconnect below, which is what reads the latch and
       // declines to queue another attempt.
       if (err instanceof BootstrapRejectedError && this.isRemoteSession()) {
-        if (err.paired || (this.remoteBackend && !this.probeLoopbackOrigin())) this.enterPairingRequired();
+        if (err.paired || !this.probeLoopbackOrigin()) this.enterPairingRequired();
         else this.enterCredentialDead(err);
       } else if (err instanceof DamagedTrustError) {
         // Decided before any request left (networkTrust.certificatePin,

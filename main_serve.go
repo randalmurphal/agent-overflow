@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"time"
 
@@ -208,26 +207,15 @@ func runServe(flags cliFlags) {
 func printServeEndpoints(w io.Writer, endpoints network.Settings, addr string) {
 	fmt.Fprintf(w, "Agent Overflow is serving on %s\n", addr)
 	if endpoints.URL != "" {
-		fmt.Fprintf(w, "  Open:    %s\n", publicServeAddress(endpoints.URL))
+		fmt.Fprintf(w, "  Open:    %s\n", endpoints.URL)
 	}
 	if endpoints.Tailnet.URL != "" {
-		fmt.Fprintf(w, "  Tailnet: %s\n", publicServeAddress(endpoints.Tailnet.URL))
+		fmt.Fprintf(w, "  Tailnet: %s\n", endpoints.Tailnet.URL)
 	}
 	fmt.Fprintln(w, "  Pair a device: agent-overflow pair (add --lan to enable LAN access)")
 	if endpoints.Insecure {
 		fmt.Fprintln(w, "  Browser access over http crosses the network in the clear. Use HTTPS or a tailnet for browser pairing.")
 	}
-}
-
-func publicServeAddress(raw string) string {
-	address, err := url.Parse(raw)
-	if err != nil {
-		return "address unavailable"
-	}
-	address.User = nil
-	address.RawQuery = ""
-	address.Fragment = ""
-	return address.String()
 }
 
 // serveEnrollmentPoll is how often the console re-reads a pending link

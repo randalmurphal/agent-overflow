@@ -700,11 +700,55 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		return manifest
 	}
 
+	readHealth := func(t *testing.T, f *serverFixture, host string) Health {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+HealthPath, nil)
+		if err != nil {
+			t.Fatalf("new /healthz request: %v", err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET /healthz: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /healthz = %d, want 200", resp.StatusCode)
+		}
+		var health Health
+		if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+			t.Fatalf("decode healthz: %v", err)
+		}
+		return health
+	}
+
 	t.Run("available", func(t *testing.T) {
 		auth := &stubAuth{passkeys: true}
-		f := newServerFixtureWith(t, func(cfg *Config) { cfg.AuthEndpoints = auth })
+		f := newServerFixtureWith(t, func(cfg *Config) {
+			cfg.AuthEndpoints = auth
+			cfg.CanonicalHost = "ao.example.test"
+			cfg.RequireReadyForBootstrap = true
+		})
+		f.srv.SetAuxiliaryHosts([]string{"node.example.ts.net"})
+		// Before MarkReady, /healthz must not advertise passkeys while
+		// /auth/passkey/begin is still readiness-gated.
+		if readHealth(t, f, "ao.example.test").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys before MarkReady")
+		}
+		f.srv.MarkReady()
 		if !read(t, f).PasskeysAvailable {
 			t.Fatal("the manifest hid an available passkey surface; the pairing screen would never offer it")
+		}
+		if !readHealth(t, f, "ao.example.test:443").PasskeysAvailable {
+			t.Fatal("/healthz hid passkeys for the configured canonical host")
+		}
+		if readHealth(t, f, "").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys on loopback instead of the canonical host")
+		}
+		if readHealth(t, f, "node.example.ts.net").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys on a different hostname that cannot run the RP ceremony")
 		}
 	})
 	t.Run("no relying party", func(t *testing.T) {
@@ -713,11 +757,17 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		if read(t, f).PasskeysAvailable {
 			t.Fatal("the manifest offered a surface that would refuse every ceremony")
 		}
+		if readHealth(t, f, "").PasskeysAvailable {
+			t.Fatal("/healthz offered a surface that would refuse every ceremony")
+		}
 	})
 	t.Run("no identity wired at all", func(t *testing.T) {
 		f := newServerFixture(t)
 		if read(t, f).PasskeysAvailable {
 			t.Fatal("a backend with no session core advertised passkeys")
+		}
+		if readHealth(t, f, "").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys with no session core")
 		}
 	})
 }

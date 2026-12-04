@@ -79,7 +79,9 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
     });
 
     const invite = await host.rpc<PairingInvite>('MintDevicePairing', 'browser', 'full');
-    const origin = new URL(invite.url.split('#')[0]).origin;
+    const inviteBeforeHash = new URL(invite.url.split('#')[0]);
+    expect(inviteBeforeHash.searchParams.get('t')).toBeNull();
+    const origin = inviteBeforeHash.origin;
     const code = await redeemOnScreen(page, invite, 'Mobile browser');
     await confirmOnHost(host, code);
 

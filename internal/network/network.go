@@ -77,33 +77,29 @@ type Settings struct {
 	// re-reads GetNetworkSettings rather than subscribing.
 	Tailnet TailnetStatus `json:"tailnet"`
 
-	// URL is the http://host:port/?t=<ticket> URL the user can paste
-	// into a remote browser. The `t` is a ONE-TIME page ticket, spent
-	// by that browser's first bootstrap exchange for a cookie, so a
-	// copied URL loads the page once and grants nothing further — a
-	// networked page still has to pair. Server-derived: when BindAll is
-	// true and a non-loopback interface IP is discoverable, the URL
-	// points at the LAN IP; otherwise it falls back to the server's
-	// own Addr.
+	// URL is the credential-free share address for this backend
+	// (`https://<canonicalDomain>[:port]/` when the listener serves that
+	// certificate, or `http://<lanIP>:<port>/` when LAN access is on), or
+	// empty when neither is active. Opening it on a paired browser connects
+	// directly; an unpaired browser must pair or sign in with a passkey.
 	URL string `json:"url"`
 
 	// Token is this launch's session credential — what a client that is
 	// not a browser presents (`agent-overflow --connect
-	// ws://host:port/ws?token=<value>`, the `ao-harness` CLI). Browsers
-	// never use it: the URL above carries a one-time page ticket instead
-	// and the browser ends up holding a cookie. Surfaced for debugging /
-	// advanced wiring; the user shouldn't normally need to touch it.
+	// ws://host:port/ws?token=<value>`, the `ao-harness` CLI). Filled only
+	// for host-present callers in internal/app; never populated by this
+	// package and never sent off-host.
 	Token string `json:"token"`
 
 	// Insecure is true when the URL above traverses an untrusted
 	// network in cleartext. That is any LAN bind whose URL is still
-	// http://: the ticket on it and every byte the paired device
-	// exchanges afterwards are readable by anything on the same
-	// Wi-Fi. The frontend renders a warning banner when Insecure is
-	// true so the user knows to front the bind with Tailscale Serve,
-	// an SSH tunnel, or a reverse proxy before sharing. A URL that came
-	// out https:// — which happens only when a certificate for the
-	// canonical domain is actually loaded — is not flagged.
+	// http://: every byte the paired device exchanges afterwards is
+	// readable by anything on the same Wi-Fi. The frontend renders a
+	// warning banner when Insecure is true so the user knows to front
+	// the bind with Tailscale Serve, an SSH tunnel, or a reverse proxy
+	// before sharing. A URL that came out https:// — which happens only
+	// when a certificate for the canonical domain is actually loaded —
+	// is not flagged.
 	Insecure bool `json:"insecure"`
 }
 
@@ -187,8 +183,8 @@ type TailnetStatus struct {
 	// MagicDNS turned off has nothing but these.
 	IPs []string `json:"ips"`
 
-	// URL is the address to open on another device on the same tailnet,
-	// carrying a one-time page ticket like the LAN URL above.
+	// URL is the credential-free address to open on another device on the
+	// same tailnet, or empty while the node is not running.
 	//
 	// There is deliberately no Insecure flag beside it. An http:// URL
 	// here is not the same act as an http:// URL on a LAN: every byte of
@@ -214,92 +210,95 @@ type TailnetStatus struct {
 	LastError string `json:"lastError"`
 }
 
-// tailnetURL renders the address to open on another tailnet device, or
-// "" when there is nothing reachable to publish.
-//
-// Same one-time-ticket rule as the LAN URL, and the same consequence:
-// each read of the share panel hands out a URL that opens one browser
-// session. It mints only while the node is actually up, so an install
-// with the feature off spends no ticket at all.
+// tailnetURL renders the credential-free address to open on another tailnet
+// device, or "" when there is nothing reachable to publish.
 func tailnetURL(srv *transport.Server, s TailnetStatus) string {
 	page, ok := tailnetPage(srv, s)
 	if !ok {
 		return ""
 	}
-	url, _ := page.URL(srv)
-	return url
+	return page.URL()
 }
 
 // tailnetPage is the tailnet's page, false when the node is not up.
 func tailnetPage(srv *transport.Server, s TailnetStatus) (PairingPage, bool) {
-	if !s.Running || s.DNSName == "" {
+	name := strings.TrimSuffix(strings.TrimSpace(s.DNSName), ".")
+	if !s.Running || name == "" {
 		return PairingPage{}, false
 	}
 	if s.HTTPS {
 		// tsnet answers TLS on 443 for the node's own name, so the URL is
 		// the bare name — which is the whole point of the ts.net
 		// certificate.
-		return PairingPage{Scheme: "https", Authority: s.DNSName}, true
+		return PairingPage{Scheme: "https", Authority: name}, true
 	}
 	_, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		return PairingPage{}, false
 	}
-	return PairingPage{Scheme: "http", Authority: net.JoinHostPort(s.DNSName, port)}, true
+	return PairingPage{Scheme: "http", Authority: net.JoinHostPort(name, port)}, true
 }
 
-// PairingPage is where a pairing invitation on one network sends the
-// device, without its one-time ticket: the page's scheme and authority, and
-// the certificate pin that authority presents ("" for WebPKI).
+// PairingPage is where a pairing invitation or share address on one network
+// sends the device: the page's scheme and authority, and the certificate pin
+// that authority presents ("" for WebPKI). Carries no page ticket.
 type PairingPage struct {
 	Scheme, Authority, Fingerprint string
 }
 
-// URL mints a one-time page ticket and answers the page's URL with it,
-// false when no ticket could be minted.
-func (p PairingPage) URL(srv *transport.Server) (string, bool) {
-	return ticketedURL(srv, p.Scheme, p.Authority)
+// URL renders the credential-free page URL (`scheme://authority/`), or "" if
+// the page is unset.
+func (p PairingPage) URL() string {
+	if p.Scheme == "" || p.Authority == "" {
+		return ""
+	}
+	return p.Scheme + "://" + p.Authority + "/"
 }
 
 // PairingURL chooses the reachable pairing address and its TLS trust root.
 // Prefer the tailnet when it is up; its listeners never serve the main
 // listener's self-signed certificate. A canonical HTTPS domain likewise
 // uses WebPKI, so only the main listener's address carries a certificate pin.
-// Mint only the URL being returned: unused tickets evict shared links.
+// Falls back to the loopback listener for same-machine pairing and local
+// transfer offers. Never mints a page ticket.
 func PairingURL(srv *transport.Server, s Settings, reach Reach) (pageURL, fingerprint string) {
 	if srv == nil {
 		return "", ""
 	}
-	if pageURL = tailnetURL(srv, s.Tailnet); pageURL != "" {
-		return pageURL, ""
+	if page, ok := tailnetPage(srv, s.Tailnet); ok {
+		return page.URL(), ""
 	}
 	lanIP := ""
 	if s.BindAll {
 		lanIP = reach.LANIP()
 	}
-	pageURL = AppURLWithLAN(srv, s, lanIP)
-	if strings.HasPrefix(pageURL, "https://") {
-		return pageURL, ""
+	if page, ok := sharePage(srv, s, lanIP); ok {
+		return page.URL(), page.Fingerprint
 	}
-	return pageURL, s.TLS.SelfSignedFingerprint
+	addr := srv.Addr()
+	if addr == "" {
+		return "", ""
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return "", ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/", s.TLS.SelfSignedFingerprint
 }
 
 // PairingURLOnNetwork never substitutes another network for an explicit choice.
 // LAN uses the main listener's private address and matching certificate pin,
-// independently of any canonical domain or running tailnet.
+// independently of any canonical domain or running tailnet. Never mints a page
+// ticket.
 func PairingURLOnNetwork(srv *transport.Server, s Settings, reach Reach, choice string) (pageURL, fingerprint string, err error) {
 	page, err := PairingPageOnNetwork(srv, s, reach, choice)
 	if err != nil {
 		return "", "", err
 	}
-	link, ok := page.URL(srv)
-	if !ok {
-		if choice == "lan" {
-			return "", "", fmt.Errorf("could not create a local network pairing link")
-		}
-		return "", "", fmt.Errorf("could not create a Tailscale pairing link")
-	}
-	return link, page.Fingerprint, nil
+	return page.URL(), page.Fingerprint, nil
 }
 
 // PairingPageOnNetwork is the page PairingURLOnNetwork mints a ticket for,
@@ -406,53 +405,48 @@ func OriginPatterns(bindAll bool, lanIP, canonicalDomain string, port int) []str
 	return patterns
 }
 
-// AppURLWithLAN renders the URL using a caller-supplied LAN IP so
-// the discovery function isn't called twice in a Set flow (once for
-// the allow-list, once for the URL).
-//
-// Three renderings, in order of what the user can actually paste
-// somewhere useful: the canonical domain when this backend holds a
-// certificate for it (real HTTPS, which is the only form a browser
-// opens without a trust warning), the LAN IP, then loopback.
-//
-// The https branch asks the LISTENER whether it can complete a handshake
-// for that exact name (Server.ServesDomain), not the observed TLS status
-// beside it. The two agree in the settled state and differ in the one
-// that matters: a user who just changed their domain has a settings
-// record naming the new one while the old certificate is still what is
-// loaded, and publishing https:// for a name nothing answers on is worse
-// than publishing the http:// URL that works.
-//
-// Every branch carries a freshly minted one-time page ticket: the
-// loopback one from Server.AppURL, the others minted here because only
-// this function knows the authority to name. Each render of the share
-// panel therefore hands out a URL that opens one browser session — a
-// second device needs the panel read again.
-func AppURLWithLAN(srv *transport.Server, s Settings, lanIP string) string {
+// sharePage chooses the credential-free remote share page for the main
+// listener: the canonical HTTPS domain when this backend holds a certificate
+// for it, otherwise the LAN IP when BindAll is on. Returns false on a
+// loopback-only bind: a bare 127.0.0.1 URL cannot open an unauthenticated
+// browser session and is not shareable off-host.
+func sharePage(srv *transport.Server, s Settings, lanIP string) (PairingPage, bool) {
+	if srv == nil {
+		return PairingPage{}, false
+	}
 	lanIP = LANIP(s, lanIP)
 	if s.BindAll && s.LAN != nil && lanIP == "" {
-		return ""
+		return PairingPage{}, false
 	}
 	if s.CanonicalDomain != "" && srv.ServesDomain(s.CanonicalDomain) {
-		if url, ok := ticketedURL(srv, "https", authorityFor(srv, s.CanonicalDomain, "443")); ok {
-			return url
-		}
+		return PairingPage{
+			Scheme:    "https",
+			Authority: authorityFor(srv, s.CanonicalDomain, "443"),
+		}, true
 	}
 	if !s.BindAll || lanIP == "" {
-		// Couldn't find a LAN-reachable address, or none was asked for
-		// — surface the loopback URL so the user at least gets
-		// something they can paste into a local browser, and the UI can
-		// hint that LAN discovery failed via the BindAll=true flag.
-		return srv.AppURL()
+		return PairingPage{}, false
 	}
 	_, port, err := net.SplitHostPort(srv.Addr())
-	if err != nil {
-		return srv.AppURL()
+	if err != nil || port == "" || port == "0" {
+		return PairingPage{}, false
 	}
-	if url, ok := ticketedURL(srv, "http", net.JoinHostPort(lanIP, port)); ok {
-		return url
+	return PairingPage{
+		Scheme:      "http",
+		Authority:   net.JoinHostPort(lanIP, port),
+		Fingerprint: s.TLS.SelfSignedFingerprint,
+	}, true
+}
+
+// AppURLWithLAN renders the credential-free share URL using a caller-supplied
+// LAN IP so discovery isn't called twice in a Set flow. Returns "" when
+// neither a served canonical domain nor a reachable LAN address is active.
+func AppURLWithLAN(srv *transport.Server, s Settings, lanIP string) string {
+	page, ok := sharePage(srv, s, lanIP)
+	if !ok {
+		return ""
 	}
-	return srv.AppURL()
+	return page.URL()
 }
 
 // authorityFor spells host[:port] for a URL, dropping the port when it
@@ -466,26 +460,10 @@ func authorityFor(srv *transport.Server, host, defaultPort string) string {
 	return net.JoinHostPort(host, port)
 }
 
-// ticketedURL mints the one-time page ticket and renders the URL, or
-// reports false so the caller can fall back to one that already has a
-// ticket on it.
-func ticketedURL(srv *transport.Server, scheme, authority string) (string, bool) {
-	ticket, err := srv.MintPageTicket()
-	if err != nil {
-		return "", false
-	}
-	return fmt.Sprintf("%s://%s/?%s=%s", scheme, authority, transport.PageTicketParam, ticket), true
-}
-
-// FromServer builds the wire record from the persisted half plus what
-// the live transport server derives (URL, token, and whether that URL is
-// safe to share). The caller supplies everything a user chose — the bind
-// toggle, the domain, the hook, the external pair — and the observed TLS
-// status, since only the app knows what is actually loaded.
-//
-// This is the form for a caller at the machine. FromServerRedacted below
-// is the form for every other caller, and argues field by field what the
-// difference is.
+// FromServer builds the wire record from the persisted half plus the
+// credential-free addresses observed on the live transport server (URL,
+// Tailnet.URL, and Insecure). It never populates Token and never mints page
+// tickets; host-present callers in internal/app attach Token separately.
 func FromServer(srv *transport.Server, s Settings, reach Reach) Settings {
 	lanIP := ""
 	if s.BindAll {
@@ -494,71 +472,27 @@ func FromServer(srv *transport.Server, s Settings, reach Reach) Settings {
 	return FromServerWithLAN(srv, s, lanIP)
 }
 
-// FromServerRedacted builds the wire record for a caller that is NOT at
-// this machine: everything a remote owner needs in order to read and
-// change how this backend is exposed, with the four server-derived fields
-// left empty.
+// FromServerWithLAN is the primitive form used by callers that already know
+// which LAN IP to embed in the URL (post-rebind, where the IP was computed
+// once for both the allow-list and the URL).
 //
-// Redaction by never MINTING, not by blanking afterwards, which is why
-// there is deliberately no *transport.Server parameter: nothing this
-// function can produce needs one, so nothing it can produce can spend a
-// ticket. Two of the withheld fields are one-time page tickets drawn from
-// a book of sixteen, so building the full record and then clearing it
-// would spend the owner's own supply — evicting the URL they just copied
-// at their own screen — to hand the remote caller nothing.
-//
-// What is withheld, and why each:
-//
-//   - Token is this LAUNCH's session credential. A device holding it can
-//     attach as the backend's own local channel: unattributed, and
-//     withdrawable only by restarting the process. It is the one field
-//     here that must never leave the machine.
-//   - URL and Tailnet.URL each carry a one-time page ticket. Neither
-//     grants anything on its own — a ticket loads the page and nothing
-//     more — but both are drawn from that bounded book, and both are
-//     addresses this caller already knows how to reach.
-//   - Insecure describes the URL above, and there is no URL.
-//
-// What is KEPT is what remote administration is FOR: the bind toggle, the
-// port, the canonical domain, the DNS hook argv, the external certificate
-// pair, the tailnet toggle and its control URL, and both read-only status
-// blocks. Tailnet.AuthURL in particular stays — it is the tailscale
-// sign-in link the node publishes while it waits to be approved, which is
-// precisely what a remote owner needs in order to approve it, and it is
-// not a page ticket.
-func FromServerRedacted(s Settings) Settings {
+// Token is always cleared here so this package can never leak the launch
+// credential; host-present callers in internal/app attach it explicitly.
+func FromServerWithLAN(srv *transport.Server, s Settings, lanIP string) Settings {
 	out := s
 	out.URL = ""
 	out.Token = ""
 	out.Insecure = false
 	out.Tailnet.URL = ""
-	return out
-}
-
-// FromServerWithLAN is the primitive form used by callers that
-// already know which LAN IP to embed in the URL (post-rebind, where
-// the IP was computed once for both the allow-list and the URL).
-//
-// It starts from the redacted record so the withheld set is declared
-// once: a fifth server-derived field is added by clearing it there and
-// filling it here, and a server this process does not have yet leaves the
-// caller with exactly what an off-host caller would have seen.
-func FromServerWithLAN(srv *transport.Server, s Settings, lanIP string) Settings {
-	out := FromServerRedacted(s)
 	if srv == nil {
 		return out
 	}
-	out.Token = srv.Token()
 	out.URL = AppURLWithLAN(srv, s, lanIP)
 	out.Tailnet.URL = tailnetURL(srv, s.Tailnet)
-	// A LAN bind whose URL is http:// carries the token and every later
-	// byte in cleartext. Surface that to the UI so the user sees a clear
-	// "front this with Tailscale / SSH tunnel" warning before sharing
-	// the URL on an untrusted network. Loopback URLs are also http://
-	// but stay on the same machine, so they aren't flagged — and an
-	// https:// URL is only ever produced when a certificate for the
-	// canonical domain is loaded, which is the case this exists to stop
-	// warning about.
+	// A LAN bind whose URL is http:// carries every later byte in cleartext.
+	// Surface that to the UI so the user sees a clear warning before sharing
+	// the URL on an untrusted network. An https:// URL is only ever produced
+	// when a certificate for the canonical domain is loaded.
 	if s.BindAll && strings.HasPrefix(out.URL, "http://") {
 		out.Insecure = true
 	}
