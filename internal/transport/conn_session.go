@@ -22,7 +22,7 @@ func (h *connHandler) endSession(ctx context.Context, reason string, cancel cont
 // that deadline without reconnecting. Periodic checks also bound recovery from
 // wall-clock changes or timers delayed by platform suspension.
 func (h *connHandler) watchSession(ctx context.Context, cancel context.CancelFunc) {
-	recheck, lifetime := resolveWatchWindows(h.sessionRecheck, h.maxLifetime, h.profile.isLoopback, h.sessions != nil)
+	recheck, lifetime := resolveWatchWindows(h.sessionRecheck, h.maxLifetime, h.profile.hostPresent, h.sessions != nil)
 	var cap <-chan time.Time
 	if lifetime > 0 {
 		timer := time.NewTimer(lifetime)

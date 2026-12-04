@@ -365,13 +365,23 @@ func (c *Client) Session() Session {
 		return Session{BackendID: c.session.BackendID, Endpoint: c.session.Endpoint}
 	}
 	held := c.session
-	held.Scopes = append([]string(nil), held.Scopes...)
+	if held.Scopes != nil {
+		held.Scopes = append([]string{}, held.Scopes...)
+	}
 	held.Routes = slices.Clone(held.Routes)
 	if held.RefreshRecovery != nil {
 		supported := *held.RefreshRecovery
 		held.RefreshRecovery = &supported
 	}
 	return held
+}
+
+// SessionScopes returns a copy of the paired session's granted scopes so
+// carriers forwarding a paired upstream can populate manifest sessionScopes.
+// Preserves nil (unknown/absent grant metadata) separately from an explicitly
+// empty slice so callers can fall back to upstream manifest metadata when nil.
+func (c *Client) SessionScopes() []string {
+	return c.Session().Scopes
 }
 
 // Endpoint is the stable base callers address, promoted to HTTPS when pinned.

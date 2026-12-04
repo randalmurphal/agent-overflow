@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"agent-overflow/internal/identity"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/slicesx"
@@ -13,34 +12,23 @@ import (
 
 // callerOwnsLaunchToken reports whether the caller is a same-machine local
 // channel (the desktop window, harness, or local CLI) rather than a paired
-// device. A paired browser routed through a same-host reverse proxy arrives
-// on loopback (HostPresent == true) under a device-bound session and must
-// never receive the process launch token, which survives device revocation.
+// device. Transport admission sets HostPresent strictly from the admitted
+// credential (never true for a paired device session even behind a same-host
+// reverse proxy on loopback). Plain context.Background() returns false so
+// unattached in-process callers do not receive the process launch token.
 func (a *App) callerOwnsLaunchToken(ctx context.Context) bool {
-	if !transport.CallerProofFromContext(ctx).HostPresent {
-		return false
-	}
-	sessionID := transport.SessionFromContext(ctx)
-	if sessionID == "" {
-		return true
-	}
-	if a.store == nil {
-		return false
-	}
-	session, err := a.store.GetSession(sessionID)
-	return err == nil && session.BindingClass == string(identity.BindingLoopbackOnly)
+	return transport.CallerProofFromContext(ctx).HostPresent
 }
 
 // callerIsLocalOwner reports whether ctx represents a caller physically on
 // the host machine (either an in-process call such as local CLI / Wails
-// runtime, or a loopback WebSocket holding no session or the loopback-only
-// local channel session). Never true for remote sessions or paired
-// device-bound browsers behind a same-host reverse proxy.
+// runtime, or a local-channel WebSocket connection). Never true for remote
+// sessions or paired device browsers behind a same-host reverse proxy.
 func (a *App) callerIsLocalOwner(ctx context.Context) bool {
 	if transport.ConnStateFromContext(ctx) == nil {
 		return true
 	}
-	return a.callerOwnsLaunchToken(ctx)
+	return transport.CallerProofFromContext(ctx).HostPresent
 }
 
 // networkSettingsForCaller is the ONE place the launch token is attached for

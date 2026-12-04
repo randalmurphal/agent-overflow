@@ -480,26 +480,14 @@ func ownMemberClass(m OwnDeviceMember) identity.DeviceClass {
 	return identity.DeviceDesktop
 }
 func (a *App) ownPairingAdmin(ctx context.Context) error {
-	if id := transport.SessionFromContext(ctx); id == "" {
-		return nil
-	} else {
-		state, e := a.accessState()
-		if e != nil {
-			return e
-		}
-		session, reason := state.sessions.Live(id)
-		if reason.Refused() {
-			return errors.New("session is no longer active")
-		}
-		device, e := a.store.GetDevice(session.DeviceID)
-		if e != nil {
-			return e
-		}
-		if device.Channel == identity.LocalChannel {
-			return nil
-		}
+	local, session, err := a.ownCallerSession(ctx)
+	if err != nil {
+		return err
 	}
-	_, err := a.ownCaller(ctx)
+	if local {
+		return nil
+	}
+	_, err = a.ownMemberSession(session)
 	return err
 }
 

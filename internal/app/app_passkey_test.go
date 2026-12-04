@@ -139,31 +139,41 @@ func TestConfirmDevicePairingGrantsPermitOnlyForLocalHostConfirmers(t *testing.T
 		t.Fatal("BeginPairedPasskeyRegistration succeeded after remote confirmation")
 	}
 
-	// 3. Proxied device-bound browser on loopback (HostPresent: true, BindingDeviceBound)
-	//    must NOT be treated as local host owner: it must NOT grant a permit on
-	//    ConfirmDevicePairing, and must require a real passkey StepUp token on
-	//    MintPasskeySetupPairing and BeginPasskeyRegistration.
-	proxiedCtx := ctxForSession(localSessID, "ao.example.test", true)
+	// 3. A device-bound paired browser is never a local channel in
+	//    SessionAuthority (so even over loopback behind a reverse proxy,
+	//    transport sets HostPresent: false). Without a passkey StepUp token it
+	//    cannot grant a permit or call MintPasskeySetupPairing /
+	//    BeginPasskeyRegistration; with StepUp it can call those RPCs, and a
+	//    genuine local-channel session gets LocalChannel: true.
+	if status := SessionAuthority(app).Check(localSessID); status.LocalChannel {
+		t.Fatalf("device-bound session LocalChannel = true, want false")
+	}
+	if status := SessionAuthority(app).Check(localChannelSession(t, app).ID); !status.LocalChannel {
+		t.Fatalf("local process-bound session LocalChannel = false, want true")
+	}
+	pairedCtx := ctxForSession(localSessID, "ao.example.test", false)
+	if _, err := app.MintPasskeySetupPairing(pairedCtx, "ao.example.test"); err == nil {
+		t.Fatal("device-bound session called MintPasskeySetupPairing without step-up")
+	}
+	if _, err := app.BeginPasskeyRegistration(pairedCtx, "Proxied"); err == nil {
+		t.Fatal("device-bound session called BeginPasskeyRegistration without step-up")
+	}
+	// With a verified passkey step-up proof, the paired browser IS admitted to
+	// step-up RPCs, while ConfirmDevicePairing still withholds enrollment permits
+	// because it is not physically on the host.
+	pairedStepUpCtx := transport.WithCallerProof(pairedCtx, transport.CallerProof{StepUp: true})
 	proxiedLinkID, proxiedTargetSessID := redeemBrowser(t, "thumb-proxied-target")
-	if err := app.ConfirmDevicePairing(proxiedCtx, proxiedLinkID); err != nil {
-		t.Fatalf("ConfirmDevicePairing (proxied device-bound): %v", err)
+	if err := app.ConfirmDevicePairing(pairedStepUpCtx, proxiedLinkID); err != nil {
+		t.Fatalf("ConfirmDevicePairing (stepped-up paired browser): %v", err)
 	}
 	offered, err = app.PasskeyEnrollmentOffered(ctxForSession(proxiedTargetSessID, "ao.example.test", false))
 	if err != nil || offered {
-		t.Fatalf("proxied device-bound confirmation granted passkey enrollment permit: %v, %v", offered, err)
+		t.Fatalf("stepped-up paired confirmation granted passkey enrollment permit: %v, %v", offered, err)
 	}
-	if _, err := app.MintPasskeySetupPairing(proxiedCtx, "ao.example.test"); err == nil {
-		t.Fatal("proxied device-bound session called MintPasskeySetupPairing without step-up")
-	}
-	if _, err := app.BeginPasskeyRegistration(proxiedCtx, "Proxied"); err == nil {
-		t.Fatal("proxied device-bound session called BeginPasskeyRegistration without step-up")
-	}
-	// With a verified passkey step-up proof, the proxied browser IS admitted.
-	proxiedStepUpCtx := transport.WithCallerProof(proxiedCtx, transport.CallerProof{HostPresent: true, StepUp: true})
-	if _, err := app.MintPasskeySetupPairing(proxiedStepUpCtx, "ao.example.test"); err != nil {
+	if _, err := app.MintPasskeySetupPairing(pairedStepUpCtx, "ao.example.test"); err != nil {
 		t.Fatalf("MintPasskeySetupPairing with StepUp: %v", err)
 	}
-	if _, err := app.BeginPasskeyRegistration(proxiedStepUpCtx, "Proxied"); err != nil {
+	if _, err := app.BeginPasskeyRegistration(pairedStepUpCtx, "Proxied"); err != nil {
 		t.Fatalf("BeginPasskeyRegistration with StepUp: %v", err)
 	}
 }

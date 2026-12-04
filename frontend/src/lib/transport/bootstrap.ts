@@ -19,7 +19,7 @@ import { networkFetch } from './networkFetch';
 // URL carries no credential at all (./pageHost.ts). Both end at the same
 // exchange, on the same route, with the same cookie.
 
-import { setPageGrantsFromBootstrap, setCarriedSessionScopes } from './scopes';
+import { clearCarriedSessionScopes, setCarriedSessionScopes, setPageGrantsFromBootstrap } from './scopes';
 import {
   publishManifestBackends,
   readBackendDescriptors,
@@ -383,6 +383,11 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // latch below, which reads it at arm time.
   setHostWindowFromBootstrap(data.hostWindow === true);
   setPageGrantsFromBootstrap(data.remote);
+  if (data.remote && Array.isArray(data.sessionScopes)) {
+    setCarriedSessionScopes(HOME_BACKEND, data.sessionScopes);
+  } else {
+    clearCarriedSessionScopes(HOME_BACKEND);
+  }
   setHarnessPageMarkerFromBootstrap(data.pageMarker);
   setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true);
   // The harness bridge registers its page synchronously when this latch

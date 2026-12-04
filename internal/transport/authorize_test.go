@@ -159,15 +159,16 @@ func TestAStepUpTokenIsJudgedAgainstTheConnectionsSession(t *testing.T) {
 	}
 }
 
-// A connection that names no session has nothing a step-up token could be
-// bound to, so presenting one never invokes the hook. A named session on
-// loopback (such as a paired browser behind a same-host reverse proxy) DOES
-// evaluate a presented token so methods that reject loopback-only host proof
-// can still accept passkey step-up.
+// A connection that is already host-present or names no session has nothing a
+// step-up token could improve, so presenting one never invokes the hook. A
+// paired session arriving over loopback (such as a paired browser behind a
+// same-host reverse proxy) is NOT host-present and DOES evaluate a presented
+// token.
 func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 	cases := map[string]connProfile{
-		"names no session (remote)":   {isLoopback: false},
-		"names no session (loopback)": {isLoopback: true},
+		"names no session (remote)":        {isLoopback: false},
+		"names no session (loopback)":      {isLoopback: true, hostPresent: true},
+		"local host session (hostPresent)": {sessionID: "s1", isLoopback: true, hostPresent: true},
 	}
 	for name, profile := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -178,19 +179,19 @@ func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 			}
 			h.callerProof(ClientFrame{StepUpToken: "t"})
 			if asked {
-				t.Fatal("the token was spent on a connection with no session")
+				t.Fatal("the token was spent on a connection where it could not change the answer")
 			}
 		})
 	}
-	t.Run("named session on loopback evaluates step-up token", func(t *testing.T) {
+	t.Run("paired session on loopback evaluates step-up token", func(t *testing.T) {
 		asked := false
 		h := &connHandler{
-			profile:     connProfile{sessionID: "s1", isLoopback: true},
+			profile:     connProfile{sessionID: "s1", isLoopback: true, hostPresent: false},
 			stepUpProof: func(string, string) bool { asked = true; return true },
 		}
 		proof := h.callerProof(ClientFrame{StepUpToken: "t"})
-		if !asked || !proof.StepUp {
-			t.Fatalf("proxied loopback session step-up proof = %+v (asked=%v), want StepUp=true", proof, asked)
+		if !asked || !proof.StepUp || proof.HostPresent {
+			t.Fatalf("proxied loopback session step-up proof = %+v (asked=%v), want StepUp=true HostPresent=false", proof, asked)
 		}
 	})
 }

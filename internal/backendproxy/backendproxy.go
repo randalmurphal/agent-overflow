@@ -194,9 +194,12 @@ func New(cfg Config) (*Carrier, error) {
 		session:      session,
 		client:       client,
 		bootstrapURL: bootstrapURL,
-		remote:       !loopback.EndpointAuthority(parsed.Host),
-		stall:        transport.TransferStallWindow,
-		allowance:    transport.AnswerAllowance,
+		// A paired device session is never a local host channel, even when
+		// forwarded over loopback (for example via SSH port forwarding or a
+		// same-host reverse proxy).
+		remote:    cfg.Paired != nil || !loopback.EndpointAuthority(parsed.Host),
+		stall:     transport.TransferStallWindow,
+		allowance: transport.AnswerAllowance,
 	}
 	if c.ws, err = c.newWSProxy(); err != nil {
 		return nil, fmt.Errorf("backendproxy: build websocket proxy: %w", err)
@@ -207,9 +210,18 @@ func New(cfg Config) (*Carrier, error) {
 	return c, nil
 }
 
-// Remote reports whether the upstream endpoint is off this machine, the
-// same locality bit a manifest carries.
+// Remote reports whether the upstream endpoint is off this machine or
+// authenticated through a paired device session, matching the manifest bit.
 func (c *Carrier) Remote() bool { return c.remote }
+
+// SessionScopes returns the paired session's granted scopes when the paired
+// upstream supplies them, or nil for a launch-credential attach.
+func (c *Carrier) SessionScopes() []string {
+	if scoped, ok := c.cfg.Paired.(interface{ SessionScopes() []string }); ok {
+		return scoped.SessionScopes()
+	}
+	return nil
+}
 
 // BootstrapURL is the upstream's own /bootstrap.json.
 func (c *Carrier) BootstrapURL() string { return c.bootstrapURL }

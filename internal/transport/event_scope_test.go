@@ -128,6 +128,23 @@ func TestUnregisteredChannelNeedsHostPresence(t *testing.T) {
 	}
 }
 
+// TestSessionScopeFilterStripsNonGrantableScopes proves that malformed "host"
+// or "session" entries in a stored session's scope list never confer ScopeHost
+// visibility when hostPresent is false.
+func TestSessionScopeFilterStripsNonGrantableScopes(t *testing.T) {
+	malformed := []string{string(ScopeHost), string(ScopeSession), string(ScopeThreadsRead)}
+	filter := sessionScopeFilter(malformed, false)
+	if filter.allows(string(eventchan.HarnessForge)) {
+		t.Fatal("malformed \"host\" in stored scopes opened a ScopeHost channel when hostPresent=false")
+	}
+	if !filter.allows(string(eventchan.ProviderItemEvent)) {
+		t.Fatal("legitimate threads:read grant was dropped alongside malformed host/session scopes")
+	}
+	if !sessionScopeFilter(nil, true).allows(string(eventchan.HarnessForge)) {
+		t.Fatal("hostPresent=true must still open ScopeHost channels")
+	}
+}
+
 // TestInactiveEventScopeFilterAdmitsEverything is the compatibility case
 // and the one that must never regress: a connection naming no session —
 // every launch-credential client — is judged by locality alone, exactly

@@ -23,7 +23,10 @@ func (s sessionAuthority) Check(id string) transport.SessionStatus {
 	if reason.Refused() {
 		return transport.SessionStatus{Refusal: reason.Code()}
 	}
-	result := transport.SessionStatus{Scopes: row.Scopes}
+	result := transport.SessionStatus{
+		Scopes:       row.Scopes,
+		LocalChannel: row.ProcessBound(),
+	}
 	if !row.ProcessBound() {
 		result.Deadline = time.UnixMilli(row.ExpiresAt)
 	}

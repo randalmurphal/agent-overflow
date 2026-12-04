@@ -537,11 +537,17 @@ export function setPageGrantsFromBootstrap(remote: boolean): void {
  * force-closes the socket rather than narrowing what it holds.
  */
 /** Authenticated desktop proxy metadata; the carrier keeps the credential.
- * Only named grantable scopes cross. Never infer host access from the proxy. */
+ * Only named grantable scopes cross. Never infer host access from the proxy.
+ * Used for attached backends AND paired --connect windows on HOME_BACKEND. */
 export function setCarriedSessionScopes(backend: BackendKey, value: unknown): void {
-  if (backend === HOME_BACKEND) return;
   carriedScopes.set(backend, Array.isArray(value)
     ? value.filter((scope): scope is Scope => isScope(scope) && scope !== 'host' && scope !== 'session') : []);
+  resolve(backend);
+}
+
+/** Remove carried proxy scopes when a refetch no longer advertises them. */
+export function clearCarriedSessionScopes(backend: BackendKey): void {
+  if (!carriedScopes.delete(backend)) return;
   resolve(backend);
 }
 

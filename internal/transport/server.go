@@ -1858,11 +1858,18 @@ func (s *Server) handlePageURL(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !loopback.PeerAddress(r.RemoteAddr) {
+	if !loopback.PeerAddress(r.RemoteAddr) || hasExplicitSessionHeader(r) {
 		http.NotFound(w, r)
 		return
 	}
 	if !OriginAllowed(r, s.currentOriginPatterns()) || !s.cred.Authenticate(r) {
+		http.NotFound(w, r)
+		return
+	}
+	// An ambient page cookie riding alongside a live paired session cookie
+	// must not mint a local host page URL. A validated explicit launch token
+	// (Authorization Bearer / ?token=) still succeeds.
+	if !s.cred.AuthenticateExplicit(r) && s.hasAdmittedPairedSession(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -1932,29 +1939,60 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Exchange writes the Set-Cookie for a request that paid with a
-	// ticket, and must run before anything writes a status — including
-	// the readiness and startup-failure paths below, where issuing the
-	// cookie is exactly right: the credential was good, the backend just
-	// is not serving yet, and the retry should not need another ticket.
-	pageAuthed, windowAuthed := s.cred.Exchange(w, r)
-	if !pageAuthed {
-		// The page credential is not the only door: a durable session —
-		// a paired device presenting its credential header, or a session
-		// cookie that outlived the launch credential that planted it —
-		// already admits the /ws upgrade (handleWS's non-ticket arm), so
-		// the manifest, whose whole job is to hand out wsUrl, must not
-		// be stricter than the socket it describes. Without this arm a
-		// paired page whose one-time ?t= is long spent can never load
-		// the manifest again after a backend restart.
-		if !s.sessionAdmitsRequest(r) {
-			// Indistinguishable from "no such path" so a LAN scanner
-			// can't fingerprint the agent-overflow server vs other 404
-			// responses.
+	isLoopback := loopback.PeerAddress(r.RemoteAddr)
+	var pageAuthed, windowAuthed, localHost bool
+	if hasExplicitSessionHeader(r) {
+		// An explicit paired session header (even empty) must never fall back
+		// to ambient page cookie authority or receive a local page cookie,
+		// attachments, or host-window privileges — even when proxied over
+		// loopback. Resolve once so single-use device-proof replay protection
+		// is not spent twice.
+		id, ok := s.resolveSession(r)
+		if !ok || id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		status := s.checkSession(id)
+		if status.Refusal != "" {
+			http.NotFound(w, r)
+			return
+		}
+		localHost = isLoopback && status.LocalChannel
+	} else if authed, win := s.cred.ExchangeExplicit(w, r); authed {
+		// A validated explicit launch proof (valid Authorization Bearer /
+		// ?token=, or a freshly consumed valid ?t= page/window ticket) always
+		// recovers local host posture, even if the browser still holds a stale
+		// or paired ambient session cookie.
+		pageAuthed, windowAuthed, localHost = true, win, isLoopback
+	} else {
+		// No valid explicit launch proof (ambient cookies only, or a bogus /
+		// already-spent ?t= or token). If the request carries a live paired
+		// session cookie, that admitted paired session controls posture so an
+		// ambient page cookie cannot elevate to local host or overwrite the
+		// paired session cookie.
+		var localSession *SessionStatus
+		if id, ok := s.resolveSession(r); ok && id != "" {
+			status := s.checkSession(id)
+			if status.Refusal == "" {
+				if !status.LocalChannel {
+					localHost = false
+					goto bootstrapAuthed
+				}
+				localSession = &status
+			}
+		}
+		if s.cred.Authenticate(r) {
+			pageAuthed = true
+			windowAuthed = s.cred.HostWindow(r)
+			localHost = isLoopback
+		} else if localSession != nil {
+			localHost = isLoopback && localSession.LocalChannel
+		} else {
 			http.NotFound(w, r)
 			return
 		}
 	}
+bootstrapAuthed:
 
 	// CORS not strictly needed (same origin), but emit no-store so a
 	// manifest from a previous launch is never replayed from a cache.
@@ -2001,7 +2039,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	// anyway (internal/app bindingAdmitsPeer); not planting it is the
 	// other end of the same rule, so a page is never handed a credential
 	// that would be refused the moment it used one.
-	if issue := s.cfg.PageSessionCredential; issue != nil && pageAuthed && loopback.PeerAddress(r.RemoteAddr) {
+	if issue := s.cfg.PageSessionCredential; issue != nil && pageAuthed && localHost {
 		WriteSessionCookie(w, r, issue())
 	}
 	backendID, replicaGeneration := "", ""
@@ -2014,7 +2052,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	// doors that answer 404. The same condition the local session
 	// credential is planted under, for the same reason.
 	var attached []AttachedBackendEntry
-	if pageAuthed && loopback.PeerAddress(r.RemoteAddr) {
+	if pageAuthed && localHost {
 		attached = s.attachedBackendEntries(r)
 	}
 	routes := s.computerRoutes(backendID)
@@ -2024,11 +2062,11 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// internal addr might say "0.0.0.0:port" (unconnectable).
 		WSURL:    deriveWSURL(r),
 		LaunchID: s.launchID,
-		// Use the exact predicate captured by handleWS before upgrade so
-		// the client posture cannot disagree with LocalOnly enforcement.
-		Remote:            !loopback.PeerAddress(r.RemoteAddr),
+		// Matches handleWS's admitted hostPresent so a paired browser
+		// behind a same-host reverse proxy sees Remote=true.
+		Remote:            !localHost,
 		Harness:           s.cfg.Harness,
-		HostWindow:        s.hostWindow(r, pageAuthed, windowAuthed),
+		HostWindow:        s.hostWindow(r, pageAuthed && localHost, windowAuthed),
 		PageMarker:        s.cfg.PageMarker,
 		HarnessTiming:     s.cfg.FrontendTiming,
 		BackendID:         backendID,
@@ -2059,6 +2097,19 @@ func (s *Server) hostWindowPeer(r *http.Request) bool {
 		return false
 	}
 	return s.hostWindow(r, s.cred.Authenticate(r), s.cred.HostWindow(r))
+}
+
+// hasAdmittedPairedSession reports whether r carries a live non-local
+// (paired) durable session credential. Used by host-only HTTP routes to
+// refuse requests where an ambient page cookie rides alongside a paired
+// session cookie.
+func (s *Server) hasAdmittedPairedSession(r *http.Request) bool {
+	id, ok := s.resolveSession(r)
+	if !ok || id == "" {
+		return false
+	}
+	status := s.checkSession(id)
+	return status.Refusal == "" && !status.LocalChannel
 }
 
 // sessionAdmitsRequest reports whether the request presents a durable
@@ -2352,19 +2403,21 @@ func (s *Server) handleCDPTunnel(w http.ResponseWriter, r *http.Request) {
 	s.wg.Add(1)
 	defer s.wg.Done()
 
-	if !loopback.PeerAddress(r.RemoteAddr) {
+	if !loopback.PeerAddress(r.RemoteAddr) || hasExplicitSessionHeader(r) || !s.cred.AuthenticateExplicit(r) {
 		// 404, not 403: indistinguishable from "no such path", the same
-		// unfingerprintable refusal /bootstrap.json and /rpc give.
+		// unfingerprintable refusal /bootstrap.json and /rpc give. Only the
+		// native launcher carrying an explicit launch token may open the CDP
+		// tunnel; ambient browser page cookies are never accepted here.
 		http.NotFound(w, r)
 		return
 	}
 	// No origin patterns: the peer is a Go process with no browser origin
 	// to present, and OriginAllowed passes a request that carries none.
 	// Compression off — CDP payloads are already the bulk traffic on a
-	// local pipe, and the launcher's writes are frame-sized. No session
-	// ticket either: this route's caller presents the launch credential
-	// directly, exactly as it does on the notification bridge.
-	conn, err := upgrade(w, r, s.cred, nil, false, false)
+	// local pipe, and the launcher's writes are frame-sized. Explicit launch
+	// token authentication already ran above (sessionProven=true avoids
+	// re-checking ambient cookies inside upgrade).
+	conn, err := upgrade(w, r, s.cred, nil, false, true)
 	if err != nil {
 		// upgrade has already written the HTTP error code.
 		return
@@ -2411,10 +2464,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// must not resurrect it.
 	sessionID := ""
 	ticketProven := false
-	if ticket := r.URL.Query().Get(WSTicketParam); ticket != "" {
+	// Parse the raw query explicitly and refuse malformed query strings before
+	// selecting credentials so a malformed ticket parameter (including an
+	// encoded key name like ?%74icket=%ZZ) can never fall back to a
+	// lower-priority cookie or header.
+	queryValues, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr != nil {
+		refuse()
+		return
+	}
+	if queryValues.Has(WSTicketParam) {
+		ticket := queryValues.Get(WSTicketParam)
 		subject, spent := s.wsTickets.consume(ticket)
-		if !spent || !s.sessionStillLive(subject) ||
-			!s.sessionAdmitsPeer(subject, r.RemoteAddr) {
+		if !spent || !s.sessionStillLive(subject) || !s.sessionAdmitsPeer(subject, r.RemoteAddr) {
 			refuse()
 			return
 		}
