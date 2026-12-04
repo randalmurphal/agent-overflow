@@ -266,6 +266,57 @@ async function releaseRejectedManifest(resp: Response): Promise<void> {
   await resp.body?.cancel();
 }
 
+interface ManifestBinding {
+  readonly initialSessionId: string | null;
+  readonly paired: boolean;
+  assertAttachmentAndEndpoint(): void;
+  assertStillBound(): void;
+  stillBound(): boolean;
+}
+
+function captureManifestBinding(
+  url: string,
+  backend: BackendKey,
+  isCurrent?: () => boolean,
+): ManifestBinding {
+  const initialSessionId = pairedSessionId(backend);
+  const initialEndpoint = storedBackendEndpoint(backend);
+  const expectedOrigin = initialEndpoint !== '' ? new URL(initialEndpoint).origin : null;
+  const requestOrigin = new URL(url, window.location.href).origin;
+  const assertAttachmentAndEndpoint = (): void => {
+    if (isCurrent && !isCurrent()) {
+      throw new Error('backend detached');
+    }
+    if (storedBackendEndpoint(backend) !== initialEndpoint) {
+      throw new Error('backend endpoint changed');
+    }
+    if (expectedOrigin !== null && requestOrigin !== expectedOrigin) {
+      throw new Error('Request does not belong to this computer.');
+    }
+  };
+  const assertStillBound = (): void => {
+    assertAttachmentAndEndpoint();
+    if (pairedSessionId(backend) !== initialSessionId) {
+      throw new Error('paired session changed');
+    }
+  };
+  const stillBound = (): boolean => {
+    try {
+      assertStillBound();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    initialSessionId,
+    paired: initialSessionId !== null,
+    assertAttachmentAndEndpoint,
+    assertStillBound,
+    stillBound,
+  };
+}
+
 // Home and attached backends share credential presentation and recovery.
 // Snapshot pairing before header generation: a missing device key can clear
 // storage, but the remedy is still pairing rather than a new page ticket.
@@ -275,25 +326,9 @@ async function fetchAuthenticatedManifest(
   credentials: RequestCredentials,
   backend: BackendKey = HOME_BACKEND,
   signal?: AbortSignal,
-  isCurrent?: () => boolean,
+  binding: ManifestBinding = captureManifestBinding(url, backend),
 ): Promise<Response> {
-  const initialSessionId = pairedSessionId(backend);
-  const initialEndpoint = storedBackendEndpoint(backend);
-  const paired = initialSessionId !== null;
-  const assertAttachmentAndEndpoint = (): void => {
-    if (isCurrent && !isCurrent()) {
-      throw new Error('backend detached');
-    }
-    if (storedBackendEndpoint(backend) !== initialEndpoint) {
-      throw new Error('backend endpoint changed');
-    }
-  };
-  const assertStillBound = (): void => {
-    assertAttachmentAndEndpoint();
-    if (initialSessionId !== null && pairedSessionId(backend) !== initialSessionId) {
-      throw new Error('paired session changed');
-    }
-  };
+  const { paired, assertAttachmentAndEndpoint, assertStillBound } = binding;
   assertStillBound();
   // same-origin credentials is the default for a same-origin request,
   // but state it: this fetch is the cookie's whole delivery path, and a
@@ -357,6 +392,7 @@ async function fetchAuthenticatedManifest(
     }
     throw new BootstrapRejectedError(resp.status, paired);
   }
+  assertStillBound();
   return resp;
 }
 
@@ -370,11 +406,12 @@ export async function refreshComputerRoutes(descriptor: BackendDescriptor, backe
   const backend = descriptor.id;
   const url = descriptor.bootstrapUrl;
   const path = new URL(url, window.location.href).pathname;
-  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal, current);
+  const binding = captureManifestBinding(url, backend, current);
+  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal, binding);
   const data = await response.json() as Partial<Bootstrap>;
-  if (!current()) return;
+  if (!binding.stillBound()) return;
   if (data.backendId !== backendId) throw new Error('Connection addresses belong to another computer.');
-  await observePairedComputerBootstrap(backend, data.backendId, data.routes, current);
+  await observePairedComputerBootstrap(backend, data.backendId, data.routes, binding.stillBound);
 }
 
 // fetchManifest is the one /bootstrap.json fetch + validation path.
@@ -572,26 +609,22 @@ export function validateWsUrl(
 // instead of reading as starting forever. The native shell bounds its own
 // route attempts.
 setBackendManifestFetcher(async (descriptor, isCurrent) => {
-  const assertCurrent = (): void => {
-    if (isCurrent && !isCurrent()) {
-      throw new Error('backend detached');
-    }
-  };
   const remote = originPartsOf(descriptor.bootstrapUrl);
   const path = new URL(descriptor.bootstrapUrl, window.location.href).pathname;
   const signal = isNativeShell() ? undefined : AbortSignal.timeout(BACKEND_MANIFEST_TIMEOUT_MS);
+  const binding = captureManifestBinding(descriptor.bootstrapUrl, descriptor.id, isCurrent);
   const resp = await fetchAuthenticatedManifest(
-    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, isCurrent,
+    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, binding,
   );
   const data = (await resp.json()) as Partial<Bootstrap>;
-  assertCurrent();
+  binding.assertStillBound();
   const wsUrl = typeof data.wsUrl === 'string' ? data.wsUrl : descriptor.wsUrl;
   if (descriptor.backendId && data.backendId !== descriptor.backendId) {
     throw new Error('This address belongs to a different computer. Pair with that computer before connecting.');
   }
   validateWsUrl(wsUrl, originPartsOf(computerResponseURL(resp, descriptor.bootstrapUrl)) ?? remote ?? homeOriginParts());
-  await observePairedComputerBootstrap(descriptor.id, data.backendId, data.routes);
-  assertCurrent();
+  await observePairedComputerBootstrap(descriptor.id, data.backendId, data.routes, binding.stillBound);
+  binding.assertStillBound();
   setBackendIdentityFromBootstrap(
     data.backendId,
     data.replicaGeneration,

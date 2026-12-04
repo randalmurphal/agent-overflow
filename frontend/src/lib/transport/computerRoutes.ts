@@ -195,6 +195,12 @@ export async function fetchComputerRoute(context: ComputerRouteContext, fetcher:
   }
   if (!verified) {
     try {
+      const targetUrl = new URL(input instanceof Request ? input.url : String(input), globalThis.location?.href);
+      if (targetUrl.origin !== context.primary.endpoint || targetUrl.username || targetUrl.password) {
+        throw new Error('Request does not belong to this computer.');
+      }
+      if (!context.current()) throw new Error('Computer pairing changed. Reconnect to continue.');
+      signal?.throwIfAborted();
       context.beforeRequest?.();
     } catch (err) {
       throw notSent(signal, err);
