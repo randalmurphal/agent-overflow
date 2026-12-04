@@ -47,7 +47,33 @@ export interface PasskeyChallenge {
  * answer is reactive the way ./scopes.ts is: a `$derived` or template
  * reader re-runs when it moves.
  */
-let backendOffersPasskeys = false;
+// Persisted hint of the last manifest's `passkeysAvailable` answer for this
+// origin. An expired or cleared browser gets 404 on /bootstrap.json after a
+// reload and never receives a fresh manifest, so without this hint the
+// terminal banner could not offer "Sign in with a passkey". A stale hint
+// costs one refused /auth/passkey/begin with its own refusal message.
+const PASSKEYS_AVAILABLE_HINT_KEY = 'agent-overflow:passkeysAvailable';
+
+function readPasskeyHint(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(PASSKEYS_AVAILABLE_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePasskeyHint(available: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (available) localStorage.setItem(PASSKEYS_AVAILABLE_HINT_KEY, '1');
+    else localStorage.removeItem(PASSKEYS_AVAILABLE_HINT_KEY);
+  } catch {
+    // Storage refused (private mode, quota). Fall back to in-memory only.
+  }
+}
+
+let backendOffersPasskeys = readPasskeyHint();
 let offerAnswered = false;
 let notifyOfferChanged: (() => void) | null = null;
 const subscribeOffer = createSubscriber((update) => {
@@ -60,8 +86,18 @@ const subscribeOffer = createSubscriber((update) => {
 /** Called by ./bootstrap.ts on every manifest resolution. */
 export function setPasskeysAvailableFromBootstrap(available: boolean): void {
   offerAnswered = true;
+  writePasskeyHint(available);
   if (available === backendOffersPasskeys) return;
   backendOffersPasskeys = available;
+  notifyOfferChanged?.();
+}
+
+/** Test seam: reset the passkey offer state between tests after storage clears. */
+export function __resetPasskeyOfferForTest(): void {
+  offerAnswered = false;
+  const hinted = readPasskeyHint();
+  if (hinted === backendOffersPasskeys) return;
+  backendOffersPasskeys = hinted;
   notifyOfferChanged?.();
 }
 

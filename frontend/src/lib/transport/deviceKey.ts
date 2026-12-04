@@ -124,34 +124,76 @@ function usableKey(held: StoredDeviceKey | null): StoredDeviceKey | null {
   return held;
 }
 
-// Single-flight, shared by both accessors. Two callers asking at once must
-// observe ONE generation: a second concurrent generate would overwrite the
-// first, and a device whose key changed between two requests of one page
-// load would be refused on whichever request lost.
-let keyInFlight: Promise<StoredDeviceKey | null> | null = null;
+/**
+ * Raised when this page's device key could not be read or used because of a
+ * transient storage or WebCrypto failure (such as mobile WebKit suspending
+ * IndexedDB while a tab was backgrounded). Distinct from a null answer, which
+ * means IndexedDB opened cleanly and held no usable key: callers must keep
+ * the stored paired session and retry instead of clearing it.
+ */
+export class DeviceKeyUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("Could not read this browser's device key; reload the page", { cause });
+    this.name = 'DeviceKeyUnavailableError';
+  }
+}
+
+// Positive-only in-memory cache of the loaded keypair. Once a tab has loaded
+// or enrolled its key, keeping it in memory avoids reopening IndexedDB on
+// every reconnect, ticket mint, and renewal — the main failure point when a
+// backgrounded mobile WebKit tab wakes up. Never caches null.
+let cachedPair: StoredDeviceKey | null = null;
+
+// Single-flight for enrollment only. Two concurrent enrollments observe ONE
+// generation; reads run independently so an enrollment never joins a read
+// that returned null.
+let enrollInFlight: Promise<StoredDeviceKey | null> | null = null;
+
+async function openAndRun<T>(operation: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openKeyDatabase();
+  try {
+    return await operation(db);
+  } finally {
+    db.close();
+  }
+}
+
+async function readKeyFromDatabase(): Promise<StoredDeviceKey | null> {
+  // Retry once on a fresh IDB open: mobile WebKit occasionally rejects the
+  // first open or transaction right after tab resume and succeeds on retry.
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await openAndRun(async (db) => usableKey(await readStoredKey(db)));
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new DeviceKeyUnavailableError(lastErr);
+}
 
 /**
- * The stored keypair, or null when this page holds none.
+ * The stored keypair, or null when this page cannot hold one or IndexedDB
+ * opened cleanly and held no usable key. Throws DeviceKeyUnavailableError on
+ * transient storage errors so callers do not confuse a failed read with a
+ * cleared key.
  *
  * Read-only on purpose. Generating on a miss would be the wrong answer for
- * the case that actually happens: a device already enrolled `key` whose
- * IndexedDB was cleared while its localStorage session survived. A fresh
- * key there is not a recovery — the session is bound to the OLD key's
- * thumbprint, so every request would be refused anyway, one round trip
- * later and under a reason (`key_mismatch`) that describes a different
- * problem. Null instead, so the caller can clear the session and ask the
- * person to pair, which is the only thing that actually works.
- *
- * Generation belongs to enrolment alone, which is the one moment a device
- * is allowed to decide which key names it: enrollDeviceKey.
+ * a device already enrolled `key` whose IndexedDB was cleared while its
+ * localStorage session survived: a fresh key would be refused as
+ * `key_mismatch`. Generation belongs to `enrollDeviceKey` alone.
  */
-export function deviceKeyPair(): Promise<StoredDeviceKey | null> {
-  return withKeyDatabase(async (db) => usableKey(await readStoredKey(db)));
+export async function deviceKeyPair(): Promise<StoredDeviceKey | null> {
+  if (cachedPair) return cachedPair;
+  if (!canHoldDeviceKey()) return null;
+  const held = await readKeyFromDatabase();
+  if (held) cachedPair = held;
+  return held;
 }
 
 /**
  * The keypair this device enrolls with, generating and persisting one if
- * it holds none. Only pairing calls this.
+ * it holds none. Only pairing and passkey sign-in call this.
  *
  * Null when this page cannot hold a key (no secure context) or when
  * storage refused — both of which mean the caller enrolls `bearer`, never
@@ -164,62 +206,45 @@ export function deviceKeyPair(): Promise<StoredDeviceKey | null> {
  * thumbprint. Minting a second key would strand the first row.
  */
 export function enrollDeviceKey(): Promise<StoredDeviceKey | null> {
-  return withKeyDatabase(async (db) => {
-    const held = usableKey(await readStoredKey(db));
-    if (held) return held;
-    // `extractable: false` applies to the PRIVATE half only — WebCrypto
-    // always leaves an ECDSA public key extractable, which is what lets
-    // the JWK be exported for the proof header. Confirmed in the spike.
-    const generated = (await crypto.subtle.generateKey(KEY_ALGORITHM, false, [
-      'sign',
-      'verify',
-    ])) as CryptoKeyPair;
-    const pair: StoredDeviceKey = {
-      privateKey: generated.privateKey,
-      publicKey: generated.publicKey,
-    };
-    // Persisted BEFORE it is returned: a key that signed a redemption and
-    // then failed to store would enroll a device this page can never
-    // present again.
-    await writeStoredKey(db, pair);
-    return pair;
-  });
-}
-
-/**
- * Run one database operation under the shared single-flight, answering
- * null for every "this page cannot" — no secure context, storage refused,
- * a transaction that failed. Callers treat null as "no key", never as an
- * error to report.
- */
-function withKeyDatabase(
-  operation: (db: IDBDatabase) => Promise<StoredDeviceKey | null>,
-): Promise<StoredDeviceKey | null> {
-  if (keyInFlight) return keyInFlight;
-  keyInFlight = (async () => {
+  if (enrollInFlight) return enrollInFlight;
+  enrollInFlight = (async () => {
     if (!canHoldDeviceKey()) return null;
-    let db: IDBDatabase;
     try {
-      db = await openKeyDatabase();
+      const pair = await openAndRun(async (db) => {
+        const held = usableKey(await readStoredKey(db));
+        if (held) return held;
+        // `extractable: false` applies to the PRIVATE half only — WebCrypto
+        // always leaves an ECDSA public key extractable, which is what lets
+        // the JWK be exported for the proof header. Confirmed in the spike.
+        const generated = (await crypto.subtle.generateKey(KEY_ALGORITHM, false, [
+          'sign',
+          'verify',
+        ])) as CryptoKeyPair;
+        const created: StoredDeviceKey = {
+          privateKey: generated.privateKey,
+          publicKey: generated.publicKey,
+        };
+        // Persisted BEFORE it is returned: a key that signed a redemption and
+        // then failed to store would enroll a device this page can never
+        // present again.
+        await writeStoredKey(db, created);
+        return created;
+      });
+      cachedPair = pair;
+      return pair;
     } catch {
       return null;
-    }
-    try {
-      return await operation(db);
-    } catch {
-      return null;
-    } finally {
-      db.close();
     }
   })().finally(() => {
-    keyInFlight = null;
+    enrollInFlight = null;
   });
-  return keyInFlight;
+  return enrollInFlight;
 }
 
 /** Drop the stored keypair. Tests only: re-pairing keeps the existing key
  * (`enrollDeviceKey`). */
 export async function clearDeviceKey(): Promise<void> {
+  cachedPair = null;
   if (typeof indexedDB === 'undefined') return;
   await new Promise<void>((resolve) => {
     const request = indexedDB.deleteDatabase(KEY_DB_NAME);
@@ -227,6 +252,18 @@ export async function clearDeviceKey(): Promise<void> {
     request.onerror = () => resolve();
     request.onblocked = () => resolve();
   });
+  cachedPair = null;
+}
+
+/** Drop the in-memory cached keypair so the next read reloads from IndexedDB. */
+export function invalidateDeviceKeyCache(): void {
+  cachedPair = null;
+}
+
+/** Test seam: drop the in-memory key cache between tests. */
+export function __resetDeviceKeyCacheForTest(): void {
+  cachedPair = null;
+  enrollInFlight = null;
 }
 
 function base64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -287,13 +324,13 @@ export async function mintDeviceProof(method: string, path: string): Promise<str
       new TextEncoder().encode(signingInput),
     );
     return `${signingInput}.${base64url(signature)}`;
-  } catch {
-    // Signing failed against a key we hold: a corrupted record, or storage
-    // revoked mid-session. Null sends the caller down the bearer path,
-    // where the backend refuses it as the downgrade it is and the session
-    // is cleared — which is the correct outcome, and a better one than an
-    // exception escaping into a credential request.
-    return null;
+  } catch (err) {
+    // Drop the cached handle so a later retry reloads fresh from IndexedDB
+    // rather than re-failing against a degraded CryptoKey handle. Throw
+    // instead of returning null so callers treat a signing error as retryable
+    // rather than clearing a live paired session.
+    if (cachedPair === pair) cachedPair = null;
+    throw new DeviceKeyUnavailableError(err);
   }
 }
 

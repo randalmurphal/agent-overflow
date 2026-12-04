@@ -605,7 +605,7 @@ func (s *Sessions) mintRedemptionSession(link store.PairingLink, device store.De
 	introduction := link.Purpose == "own-introduction"
 	if introduction {
 		redemption.ConfirmedAt = now
-		redemption.AccessExpiresAt = now + RenewablePolicyFor(DeviceClass(device.Class)).Access.Milliseconds()
+		redemption.AccessExpiresAt = now + RenewablePolicyForDevice(device).Access.Milliseconds()
 	}
 	if err := s.store.CompletePairingRedemption(redemption); err != nil {
 		return store.Session{}, TokenSet{}, err

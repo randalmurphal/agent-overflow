@@ -1313,16 +1313,24 @@ export class WSClient {
     const onLifecycleResume = (): void => {
       this.handleLifecycleResume();
     };
+    const onPageShow = (event: PageTransitionEvent): void => {
+      // Initial document loads also fire pageshow with persisted === false;
+      // only a BFCache restore (common on iOS Safari / Firefox WebKit) needs
+      // the wake-up path.
+      if (event.persisted) this.handleLifecycleResume();
+    };
     document.addEventListener('visibilitychange', onLifecycleResume);
     document.addEventListener('resume', onLifecycleResume);
     // Connectivity returning is the same signal from the network's side:
     // a queued attempt should fire now, and an open socket that predates
     // the change has to prove itself (see awaitingFrameSinceResume).
     window.addEventListener('online', onLifecycleResume);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
       document.removeEventListener('visibilitychange', onLifecycleResume);
       document.removeEventListener('resume', onLifecycleResume);
       window.removeEventListener('online', onLifecycleResume);
+      window.removeEventListener('pageshow', onPageShow);
     };
   }
 
@@ -2238,6 +2246,22 @@ export class WSClient {
     let ws: WSLike;
     try {
       bootstrap = await this.getBootstrap();
+      // A PAIRED device holds its session credential in script (it arrived
+      // in the /auth/pair response body, not as a cookie), so the upgrade
+      // names its session through the single-use ticket instead
+      // (docs/specs/remote-access.md §4). Minted fresh per attempt — a
+      // ticket lives seconds and is spent whether or not the upgrade
+      // succeeds. Mint BEFORE evaluating pairingRequired so a session proved
+      // dead during the mint latches 'pairing-required' immediately instead
+      // of dialing unpaired and flipping to 'unauthorized'. The unpaired path
+      // (every embedded and local page: their cookie rides the upgrade by
+      // itself) stays fully synchronous.
+      if (hasPairedSession(this.backend)) {
+        dialTicket = await mintDialTicket(networkFetch, this.backend);
+      }
+      if (this.closed) {
+        throw new DisconnectedError('client closed', { terminal: true });
+      }
       // Both terminal conditions are decided here, against the manifest
       // that just landed, and in this order. The pairing rule is asked
       // FIRST so a page that is going to latch on it never publishes a
@@ -2256,32 +2280,15 @@ export class WSClient {
       // naming a cause that no longer holds as soon as we have the
       // evidence.
       this.clearTerminal();
-      // A PAIRED device holds its session credential in script (it arrived
-      // in the /auth/pair response body, not as a cookie), so the upgrade
-      // names its session through the single-use ticket instead
-      // (docs/specs/remote-access.md §4). Minted fresh per attempt — a
-      // ticket lives seconds and is spent whether or not the upgrade
-      // succeeds. Runs before the closed check so a close() during the
-      // mint still stops the attempt. The unpaired path (every embedded
-      // and local page: their cookie rides the upgrade by itself) stays
-      // fully synchronous — no awaited microtask is added to every
-      // ordinary dial.
-      if (hasPairedSession(this.backend)) {
-        dialTicket = await mintDialTicket(networkFetch, this.backend);
-        if (dialTicket === null && hasPairedSession(this.backend)) {
-          // No ticket, session still held: the mint could not prove the
-          // stored session right now (endpoint unreachable, or the owner
-          // has not confirmed the pairing yet) and did NOT conclude it is
-          // dead — that verdict clears the store, and the next attempt
-          // dials unpaired. Dialing anyway would let a page cookie this
-          // browser may also hold ride the upgrade and admit this screen
-          // as the LOCAL channel — a socket that revoking this device
-          // never reaches. Fail the attempt instead; the ladder retries.
-          throw new DisconnectedError('paired session has no dial ticket');
-        }
-      }
-      if (this.closed) {
-        throw new DisconnectedError('client closed', { terminal: true });
+      if (dialTicket === null && hasPairedSession(this.backend)) {
+        // No ticket, session still held: the mint could not prove the
+        // stored session right now (endpoint unreachable, transient key read
+        // failure, or the owner has not confirmed the pairing yet) and did NOT
+        // conclude it is dead. Dialing anyway would let a page cookie this
+        // browser may also hold ride the upgrade and admit this screen as the
+        // LOCAL channel — a socket that revoking this device never reaches.
+        // Fail the attempt instead; the ladder retries.
+        throw new DisconnectedError('paired session has no dial ticket');
       }
       // No credential is appended: the upgrade is same-origin, so the
       // browser attaches the session cookie itself. Non-browser clients
@@ -2323,7 +2330,7 @@ export class WSClient {
       // scheduleReconnect below, which is what reads the latch and
       // declines to queue another attempt.
       if (err instanceof BootstrapRejectedError && this.isRemoteSession()) {
-        if (err.paired) this.enterPairingRequired();
+        if (err.paired || (this.remoteBackend && !this.probeLoopbackOrigin())) this.enterPairingRequired();
         else this.enterCredentialDead(err);
       } else if (err instanceof DamagedTrustError) {
         // Decided before any request left (networkTrust.certificatePin,
@@ -2764,12 +2771,11 @@ export class WSClient {
     this.enterTerminal(
       {
         status: 'unauthorized',
-        message: 'backend refused this session credential; reopen the share link',
+        message: 'backend refused this session credential; open a new link from Agent Overflow',
         cause: err,
       },
       `wsClient: backend refused this session's credential (${err.message}); ` +
-        'reconnect stopped. The credential is minted per backend launch, so ' +
-        'only a freshly-opened share link can restore this session',
+        'reconnect stopped until this browser is signed in again with a new link',
     );
   }
 

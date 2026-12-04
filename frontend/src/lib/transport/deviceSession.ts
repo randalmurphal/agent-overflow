@@ -58,7 +58,7 @@ import { computerSocketRoute, failComputerRoute, fetchComputerRoute, forgetCompu
 
 import { runBeforeBackendDetach } from './detachSteps';
 import { purgeClientState } from './clientPurge';
-import { enrollDeviceKey, mintDeviceProof } from './deviceKey';
+import { DeviceKeyUnavailableError, enrollDeviceKey, invalidateDeviceKeyCache, mintDeviceProof } from './deviceKey';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import {
   backendCredentials,
@@ -370,13 +370,26 @@ export function hasOwnDeviceSession(backend: BackendKey): boolean {
  * used as one, and sending it anyway would spend a round trip to be told
  * what this page already knows. Callers clear the session instead.
  */
+// Last key-bound sessionId signed for per backend in this tab. If another
+// tab replaces the pairing with a new sessionId (possibly after re-enrolling a
+// new device key in IndexedDB), invalidate the in-memory key cache once before
+// signing so a stale cached key cannot cause a key_mismatch that wipes the new
+// pairing.
+const signedSessionIdByBackend = new Map<BackendKey, string>();
+
 async function deviceKeyHeader(
   held: StoredSession,
   method: string,
   path: string,
+  backend: BackendKey,
 ): Promise<Record<string, string> | null> {
   if (held.proofKind !== 'key') return { [DEVICE_KEY_HEADER]: deviceKeyThumbprint() };
+  const previous = signedSessionIdByBackend.get(backend);
+  if (previous !== undefined && previous !== held.sessionId) {
+    invalidateDeviceKeyCache();
+  }
   const proof = await mintDeviceProof(method, path);
+  if (proof !== null) signedSessionIdByBackend.set(backend, held.sessionId);
   return proof === null ? null : { [DEVICE_KEY_HEADER]: proof };
 }
 
@@ -400,13 +413,19 @@ export async function pairedSessionHeaders(
 ): Promise<Record<string, string>> {
   const held = readStoredSession(backend);
   if (!held) return {};
-  const keyHeader = await deviceKeyHeader(held, method, path);
-  if (!sameRenewal(held, readStoredSession(backend))) return {};
+  const keyHeader = await deviceKeyHeader(held, method, path, backend);
+  const current = readStoredSession(backend);
   if (!keyHeader) {
-    clearPairedSession(backend);
+    if (sameRenewal(held, current)) clearPairedSession(backend);
     return {};
   }
-  return { [SESSION_CREDENTIAL_HEADER]: held.credential, ...keyHeader };
+  // The proof binds method, path, and device key, not the access credential.
+  // If a concurrent renewal rotated the credential for the same session while
+  // signing, present the latest credential instead of dropping auth headers.
+  if (!current || current.sessionId !== held.sessionId || current.proofKind !== held.proofKind) {
+    return {};
+  }
+  return { [SESSION_CREDENTIAL_HEADER]: current.credential, ...keyHeader };
 }
 
 /**
@@ -473,6 +492,7 @@ export function pairedSessionScopes(
 /** Drop the stored session. The device key survives — it names the device, not the session. */
 export function clearPairedSession(backend: BackendKey = HOME_BACKEND): void {
   pairingAttempts.delete(backend);
+  signedSessionIdByBackend.delete(backend);
   forgetComputerRoutes(backend);
   storeSession(null, backend);
 }
@@ -691,6 +711,7 @@ async function redeemPairingIntoSlot(
     scopes: grantedScopesFrom(body),
     proofKind: proof === null ? 'bearer' : 'key',
   }, backend);
+  if (proof !== null) signedSessionIdByBackend.set(backend, body.sessionId);
   return {
     verificationNumber: body.verificationNumber ?? '',
     sessionId: body.sessionId,
@@ -768,6 +789,7 @@ export async function signInWithPasskey(
     scopes: grantedScopesFrom(body),
     proofKind: proof === null ? 'bearer' : 'key',
   });
+  if (proof !== null) signedSessionIdByBackend.set(HOME_BACKEND, body.sessionId);
 }
 
 /**
@@ -784,13 +806,16 @@ async function ticketHeaders(
   held: StoredSession,
   backend: BackendKey,
 ): Promise<Record<string, string> | null> {
-  const keyHeader = await deviceKeyHeader(held, 'POST', AUTH_TICKET_PATH);
-  if (!sameRenewal(held, readStoredSession(backend))) return null;
+  const keyHeader = await deviceKeyHeader(held, 'POST', AUTH_TICKET_PATH, backend);
+  const current = readStoredSession(backend);
   if (!keyHeader) {
-    clearPairedSession(backend);
+    if (sameRenewal(held, current)) clearPairedSession(backend);
     return null;
   }
-  return { [SESSION_CREDENTIAL_HEADER]: held.credential, ...keyHeader };
+  if (!current || current.sessionId !== held.sessionId || current.proofKind !== held.proofKind) {
+    return null;
+  }
+  return { [SESSION_CREDENTIAL_HEADER]: current.credential, ...keyHeader };
 }
 
 // Single-flight guards, PER BACKEND. Two callers asking at once must
@@ -854,7 +879,13 @@ function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boole
     if (!owns()) return currentResult();
     if (held.pendingNextSecret && !supported) return false;
     const path = supported ? AUTH_TOKEN_RECOVER_PATH : AUTH_TOKEN_PATH;
-    const keyHeader = await deviceKeyHeader(held, 'POST', path);
+    let keyHeader: Record<string, string> | null;
+    try {
+      keyHeader = await deviceKeyHeader(held, 'POST', path, backend);
+    } catch (err) {
+      if (err instanceof DeviceKeyUnavailableError) return false;
+      throw err;
+    }
     if (!owns()) return currentResult();
     if (!keyHeader) {
       clearPairedSession(backend);

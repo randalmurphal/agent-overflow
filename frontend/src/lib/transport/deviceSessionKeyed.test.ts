@@ -11,13 +11,15 @@
 // stage both.
 import { installFakeIndexedDB } from '../../test/helpers/fakeIndexedDB';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearDeviceKey, enrollDeviceKey } from './deviceKey';
+import { __resetDeviceKeyCacheForTest, clearDeviceKey, DeviceKeyUnavailableError, enrollDeviceKey } from './deviceKey';
+import { BootstrapRejectedError, defaultBootstrap } from './bootstrap';
 import {
   clearPairedSession,
   hasPairedSession,
   mintDialTicket,
   pairedSessionHeaders,
   redeemPairing,
+  renewPairedSession,
   type PairingPayload,
 } from './deviceSession';
 
@@ -196,6 +198,154 @@ describe('a key-bound session whose key is gone', () => {
     const fetcher = vi.fn();
     expect(await mintDialTicket(fetcher as unknown as typeof fetch)).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe('transient device-key storage errors keep the paired session', () => {
+  it('throws retryably from pairedSessionHeaders without clearing localStorage', async () => {
+    await pairFirst();
+    __resetDeviceKeyCacheForTest();
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new DOMException('IDB unavailable after resume', 'InvalidStateError');
+    });
+    try {
+      await expect(pairedSessionHeaders('GET', '/bootstrap.json')).rejects.toBeInstanceOf(
+        DeviceKeyUnavailableError,
+      );
+      expect(hasPairedSession()).toBe(true);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('keeps the paired session when IndexedDB fails during mintDialTicket or renewPairedSession', async () => {
+    await pairFirst();
+    __resetDeviceKeyCacheForTest();
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new DOMException('IDB unavailable after resume', 'InvalidStateError');
+    });
+    try {
+      const fetcher = vi.fn(async () => new Response('', { status: 405 }));
+      expect(await mintDialTicket(fetcher as unknown as typeof fetch)).toBeNull();
+      expect(hasPairedSession()).toBe(true);
+      expect(await renewPairedSession(fetcher as unknown as typeof fetch)).toBe(false);
+      expect(hasPairedSession()).toBe(true);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+});
+
+describe('concurrent renewal during header minting', () => {
+  it('presents the rotated credential instead of empty headers when storage rotates mid-sign', async () => {
+    await pairFirst();
+    __resetDeviceKeyCacheForTest();
+    const realSign = crypto.subtle.sign.bind(crypto.subtle);
+    const signSpy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (alg, key, data) => {
+      const stored = JSON.parse(localStorage.getItem('agent-overflow:deviceSession')!);
+      localStorage.setItem(
+        'agent-overflow:deviceSession',
+        JSON.stringify({ ...stored, credential: 'cred-rotated', refreshSecret: 'refresh-2' }),
+      );
+      return realSign(alg, key, data);
+    });
+    try {
+      const headers = await pairedSessionHeaders('GET', '/bootstrap.json');
+      expect(headers['X-AO-Session']).toBe('cred-rotated');
+      expect(isSignedProof(headers[DEVICE_KEY_HEADER])).toBe(true);
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
+
+  it('reloads IndexedDB instead of signing with a stale cached key when another tab replaces the pairing', async () => {
+    await pairFirst();
+    const firstHeaders = await pairedSessionHeaders('GET', '/bootstrap.json');
+    const firstHeaderObj = JSON.parse(decodeSegment(firstHeaders[DEVICE_KEY_HEADER].split('.')[0])) as {
+      jwk: { x: string; y: string };
+    };
+
+    // Simulate another tab clearing/replacing IndexedDB with a new key B while
+    // this tab still holds key A in its module cache, then writing sess-2 into
+    // shared localStorage.
+    const generated = (await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['sign', 'verify'],
+    )) as CryptoKeyPair;
+    const newJwk = await crypto.subtle.exportKey('jwk', generated.publicKey);
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('agent-overflow-device-key', 1);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('keys', 'readwrite');
+        tx.objectStore('keys').put({ privateKey: generated.privateKey, publicKey: generated.publicKey }, 'device');
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+      req.onerror = () => reject(req.error);
+    });
+    localStorage.setItem(
+      'agent-overflow:deviceSession',
+      JSON.stringify({
+        sessionId: 'sess-2',
+        credential: 'cred-2',
+        expiresAtMs: Date.now() + 15 * 60_000,
+        refreshSecret: 'refresh-2',
+        proofKind: 'key',
+      }),
+    );
+
+    const nextHeaders = await pairedSessionHeaders('GET', '/bootstrap.json');
+    const nextHeaderObj = JSON.parse(decodeSegment(nextHeaders[DEVICE_KEY_HEADER].split('.')[0])) as {
+      jwk: { x: string; y: string };
+    };
+    expect(nextHeaders['X-AO-Session']).toBe('cred-2');
+    expect(nextHeaderObj.jwk.x).toBe(newJwk.x);
+    expect(nextHeaderObj.jwk.x).not.toBe(firstHeaderObj.jwk.x);
+    expect(hasPairedSession()).toBe(true);
+  });
+
+  it('recovers defaultBootstrap across a backend restart after a transient IndexedDB outage', async () => {
+    await pairFirst();
+    __resetDeviceKeyCacheForTest();
+
+    let idbDown = true;
+    const realOpen = indexedDB.open.bind(indexedDB);
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation((...args: Parameters<typeof indexedDB.open>) => {
+      if (idbDown) throw new DOMException('IDB suspended after resume', 'InvalidStateError');
+      return realOpen(...args);
+    });
+    const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers['X-AO-Session']).toBe('cred-1');
+      expect(isSignedProof(headers[DEVICE_KEY_HEADER])).toBe(true);
+      return new Response(
+        JSON.stringify({
+          wsUrl: `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`,
+          launchId: 'launch-after-restart',
+          remote: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const firstErr = await defaultBootstrap().catch((err: unknown) => err);
+      expect(firstErr).toBeInstanceOf(DeviceKeyUnavailableError);
+      expect(firstErr).not.toBeInstanceOf(BootstrapRejectedError);
+      expect(hasPairedSession()).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      idbDown = false;
+      const manifest = await defaultBootstrap();
+      expect(manifest.launchId).toBe('launch-after-restart');
+      expect(hasPairedSession()).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      openSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

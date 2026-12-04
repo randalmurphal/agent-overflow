@@ -2886,6 +2886,36 @@ describe('WSClient', () => {
     client.close();
   });
 
+  it('BFCache pageshow (persisted) wakes a queued reconnect immediately while non-persisted pageshow does not', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const first = MockWebSocket.instances[0]!;
+    first.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Queue a backoff wait.
+    first.triggerClose();
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    // Initial-load pageshow (persisted=false) must not collapse backoff.
+    const nonPersisted = Object.assign(new Event('pageshow'), { persisted: false });
+    window.dispatchEvent(nonPersisted);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    // BFCache restore (persisted=true) wakes immediately.
+    const persisted = Object.assign(new Event('pageshow'), { persisted: true });
+    window.dispatchEvent(persisted);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(2);
+
+    client.close();
+  });
+
   it('a resume signal while the page is still hidden does not fire the queued attempt', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.999);
@@ -3641,6 +3671,123 @@ describe('WSClient', () => {
     await expect(client.callByID(1, [])).rejects.toBeInstanceOf(DisconnectedError);
     expect(client.getStatus().status).toBe('pairing-required');
     client.close();
+  });
+
+  it('latches pairing-required immediately without dialing unpaired when mintDialTicket proves a paired session dead', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    localStorage.setItem(
+      'agent-overflow:deviceSession',
+      JSON.stringify({
+        sessionId: 'sess-dead',
+        credential: 'cred-dead',
+        expiresAtMs: Date.now() + 60_000,
+        refreshSecret: 'refresh-dead',
+        refreshRecovery: false,
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).endsWith('/auth/token')) {
+          return new Response(JSON.stringify({ reason: 'expired_session' }), { status: 401 });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+
+    try {
+      const client = createWSClient({
+        WebSocketCtor: FakeCtor,
+        bootstrap: async () => ({ wsUrl: 'wss://mac.tailnet.ts.net/ws', remote: true }),
+        loopbackOrigin: () => false,
+      });
+      client.subscribe('x', () => {});
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(hasPairedSession()).toBe(false);
+      expect(client.getStatus()).toEqual({ status: 'pairing-required', nextAttemptAt: null });
+      expect(MockWebSocket.instances).toHaveLength(0);
+      client.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('latches pairing-required on bootstrap refusal after a known remote off-host manifest, while loopback --connect stays unauthorized', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // 1. Off-host browser that previously saw remote: true, then lost its session
+    //    (e.g. cleared in another tab) and hits a bootstrap 404 on reconnect.
+    localStorage.setItem(
+      'agent-overflow:deviceSession',
+      JSON.stringify({
+        sessionId: 'sess-1',
+        credential: 'cred-1',
+        expiresAtMs: Date.now() + 60_000,
+        refreshSecret: 'refresh-1',
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 })),
+    );
+    try {
+      const fetchSpy = vi
+        .fn<() => Promise<{ wsUrl: string; remote?: boolean }>>()
+        .mockResolvedValueOnce({ wsUrl: 'wss://mac.tailnet.ts.net/ws', remote: true })
+        .mockRejectedValue(new BootstrapRejectedError(404, false));
+
+      const remoteClient = createWSClient({
+        WebSocketCtor: FakeCtor,
+        bootstrap: fetchSpy,
+        loopbackOrigin: () => false,
+      });
+      remoteClient.subscribe('x', () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances[0]!.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(remoteClient.getStatus().status).toBe('connected');
+
+      // Another tab clears the paired session and the backend closes the socket
+      // with session-ended (which drops the cached bootstrap).
+      clearPairedSession();
+      MockWebSocket.instances[0]!.pushFrame({
+        type: 'session-ended',
+        error: { code: 'auth_failed', reason: 'revoked_session', message: 'revoked' },
+      });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(remoteClient.getStatus().status).toBe('pairing-required');
+      remoteClient.close();
+
+      // 2. Loopback --connect stub also receives remote: true, but its origin is
+      //    loopback; a refused upstream bootstrap still latches unauthorized.
+      const stubFetch = vi
+        .fn<() => Promise<{ wsUrl: string; remote?: boolean }>>()
+        .mockResolvedValueOnce({ wsUrl: 'ws://127.0.0.1:9999/ws', remote: true })
+        .mockRejectedValue(new BootstrapRejectedError(404, false));
+      const stubClient = createWSClient({
+        WebSocketCtor: FakeCtor,
+        bootstrap: stubFetch,
+        loopbackOrigin: () => true,
+      });
+      stubClient.subscribe('x', () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      const stubWs = MockWebSocket.instances.at(-1)!;
+      stubWs.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      stubWs.pushFrame({
+        type: 'session-ended',
+        error: { code: 'auth_failed', reason: 'revoked_session', message: 'revoked' },
+      });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(stubClient.getStatus().status).toBe('unauthorized');
+      stubClient.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('latches a terminal unauthorized state on a refused credential and stops retrying', async () => {

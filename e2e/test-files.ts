@@ -29,5 +29,11 @@ export const PROJECT_FILES = {
   compact: { testMatch: /[\\/]compact-[^\\/]*\.spec\.ts$/ },
   // The stalled-page capture spec runs its WebKit case here, the one
   // project whose hosts provide WebKit.
-  'mobile-webkit': { testMatch: [/[\\/]compact-browser-lock\.spec\.ts$/, /[\\/]stalled-page-capture\.spec\.ts$/] },
+  'mobile-webkit': {
+    testMatch: [
+      /[\\/]compact-browser-lock\.spec\.ts$/,
+      /[\\/]compact-paired-restart-recovery\.spec\.ts$/,
+      /[\\/]stalled-page-capture\.spec\.ts$/,
+    ],
+  },
 } satisfies Record<string, ProjectFileRules>;

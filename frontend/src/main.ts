@@ -8,6 +8,7 @@ import { appTitleForEnv } from './appTitle';
 import { installBrowserHistoryGuard } from './lib/utils/browserHistoryGuard';
 import { installIOSInputZoomGuard } from './lib/utils/iosInputZoom';
 import { installFrontendErrorCapture } from './lib/utils/frontendErrorCapture';
+import { installStaleBundleReload } from './lib/utils/staleBundleReload';
 import { installStepUpProof } from './lib/transport/stepUp';
 import { installVersionMismatchWording } from './lib/stores/versionMismatch';
 import { isFrontendOnly } from './lib/transport/runMode';
@@ -36,6 +37,7 @@ document.title = appTitleForEnv(import.meta.env);
 installFrontendErrorCapture();
 installBrowserHistoryGuard();
 installIOSInputZoomGuard();
+installStaleBundleReload();
 // How a remote screen satisfies a step-up gate. Installed into the
 // transport rather than imported by it (the ceremony is itself two RPCs),
 // and installed HERE so it covers every `//ao:stepup` method in the app

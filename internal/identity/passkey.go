@@ -489,7 +489,7 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 		return PasskeySignIn{}, reason
 	}
 	now := s.now().UnixMilli()
-	policy := RenewablePolicyFor(DeviceClass(device.Class))
+	policy := RenewablePolicyForDevice(device)
 	written, tokens, err := s.newDeviceSession(MintRequest{
 		UserID:       verified.userID,
 		BindingClass: BindingDeviceBound,
