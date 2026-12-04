@@ -9,10 +9,12 @@
 // its own globals.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  __resetPasskeyOfferForTest,
   PasskeyAbandonedError,
   answerChallenge,
   decodeBase64url,
   encodeBase64url,
+  passkeyOfferAnswered,
   passkeysSupported,
   passkeysUsable,
   setPasskeysAvailableFromBootstrap,
@@ -129,6 +131,24 @@ describe('availability', () => {
     expect(passkeysUsable()).toBe(false);
     setPasskeysAvailableFromBootstrap(true);
     expect(passkeysUsable()).toBe(true);
+  });
+
+  it('retains passkeysAvailable across a reload when /bootstrap.json later refuses with 404', () => {
+    installAuthenticator(assertionCredential());
+    setPasskeysAvailableFromBootstrap(true);
+    expect(passkeysUsable()).toBe(true);
+
+    // Simulate a fresh page reload where localStorage survived but no manifest
+    // has been served yet (e.g. /bootstrap.json returned 404 after expiry).
+    __resetPasskeyOfferForTest();
+    expect(passkeyOfferAnswered()).toBe(false);
+    expect(passkeysUsable()).toBe(true);
+
+    // A later manifest that reports passkeys off clears the persisted hint.
+    setPasskeysAvailableFromBootstrap(false);
+    expect(passkeysUsable()).toBe(false);
+    __resetPasskeyOfferForTest();
+    expect(passkeysUsable()).toBe(false);
   });
 });
 

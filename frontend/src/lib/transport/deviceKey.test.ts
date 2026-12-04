@@ -6,9 +6,11 @@
 // The module under test reads `indexedDB` at call time, so installing the
 // fake after the imports is enough.
 import { installFakeIndexedDB } from '../../test/helpers/fakeIndexedDB';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  __resetDeviceKeyCacheForTest,
   clearDeviceKey,
+  DeviceKeyUnavailableError,
   deviceKeyPair,
   enrollDeviceKey,
   mintDeviceProof,
@@ -120,6 +122,72 @@ describe('deviceKeyPair', () => {
     expect(await deviceKeyPair()).not.toBeNull();
     await clearDeviceKey();
     expect(await deviceKeyPair()).toBeNull();
+  });
+
+  it('throws DeviceKeyUnavailableError on transient IndexedDB open failures instead of returning null', async () => {
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new DOMException('database suspended', 'InvalidStateError');
+    });
+    try {
+      await expect(deviceKeyPair()).rejects.toBeInstanceOf(DeviceKeyUnavailableError);
+      await expect(mintDeviceProof('GET', '/bootstrap.json')).rejects.toBeInstanceOf(DeviceKeyUnavailableError);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('keeps signing from its in-memory key cache even if IndexedDB later fails on a live tab', async () => {
+    await enrollDeviceKey();
+    // Simulate a fresh tab load that reads the key from IndexedDB once.
+    __resetDeviceKeyCacheForTest();
+    expect(await deviceKeyPair()).not.toBeNull();
+
+    // Now break IndexedDB as mobile WebKit does on background suspension.
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new DOMException('connection closed', 'InvalidStateError');
+    });
+    try {
+      const proof = await mintDeviceProof('POST', '/auth/ticket');
+      expect(proof).not.toBeNull();
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('does not let a concurrent read block enrollment from generating a key', async () => {
+    const [readResult, enrolled] = await Promise.all([deviceKeyPair(), enrollDeviceKey()]);
+    expect(enrolled).not.toBeNull();
+    expect(readResult === null || readResult === enrolled).toBe(true);
+    __resetDeviceKeyCacheForTest();
+    expect(await deviceKeyPair()).not.toBeNull();
+  });
+
+  it('re-checks IndexedDB during enrollment even when a warm tab cached an evicted key', async () => {
+    const first = await enrollDeviceKey();
+    expect(first).not.toBeNull();
+    const firstJwk = await crypto.subtle.exportKey('jwk', first!.publicKey);
+
+    // Clear IndexedDB behind the open tab without clearing its in-memory cache
+    // (simulating OS eviction or another tab clearing/replacing the key store).
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('agent-overflow-device-key');
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+
+    // Re-enrollment must commit a durable key to IndexedDB rather than returning
+    // the evicted in-memory handle that the next document could not recover.
+    const reenrolled = await enrollDeviceKey();
+    expect(reenrolled).not.toBeNull();
+    const reenrolledJwk = await crypto.subtle.exportKey('jwk', reenrolled!.publicKey);
+    expect(reenrolledJwk.x).not.toBe(firstJwk.x);
+
+    __resetDeviceKeyCacheForTest();
+    const reloaded = await deviceKeyPair();
+    expect(reloaded).not.toBeNull();
+    expect((await crypto.subtle.exportKey('jwk', reloaded!.publicKey)).x).toBe(reenrolledJwk.x);
   });
 });
 

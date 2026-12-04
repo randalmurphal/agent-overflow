@@ -28,7 +28,7 @@ import type { TerminalTransportStatus } from './wsClient';
  * this device.
  */
 const TERMINAL_MESSAGES: Record<TerminalTransportStatus, string> = {
-  unauthorized: 'The backend restarted. Reopen the share link to reconnect.',
+  unauthorized: 'This browser is not signed in to this computer. Open a new link from Agent Overflow on that computer.',
   'pairing-required': 'Pair this device to use this backend. Open a pairing link on this device.',
 };
 

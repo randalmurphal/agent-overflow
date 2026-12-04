@@ -305,17 +305,19 @@ The current recovery and mixed-version contract is in
   cannot renew indefinitely alongside the real device.
 - Refresh binds to the device key on every listener. A bare bearer
   token on its own cannot self-renew.
-- Browser class: shorter access and refresh windows. Renewal does not
-  require a passkey; passkeys can establish a fresh session after the
-  previous family ends, where available.
+- Browser class: shorter access window (15m). Key-bound browsers (HTTPS with
+  non-extractable P-256 key) get the 30-day sliding refresh window; plain-HTTP
+  bearer browsers stay on a 12-hour refresh window. Renewal does not require a
+  passkey; passkeys can establish a fresh session after the previous family
+  ends, where available.
 
 LANDED 2026-08-31 (wave 5b): rotating refresh in
 `internal/identity/refresh.go` over `refresh_secrets` (v80). The family
 key IS the session id — a renewal extends the session row rather than
 minting a new one, so revoke-the-family is exactly revoke-the-session
 and every open socket keys on one durable id. Reuse spends the whole
-chain FIRST, then revokes. Windows live in `policy.go` (browser
-15m/12h, native 1h/30d).
+chain FIRST, then revokes. Windows live in `policy.go` (key-bound browser
+15m/30d, bearer browser 15m/12h, native 1h/30d).
 
 The refresh window slides on each successful renewal; it is not a fixed
 monthly re-pairing deadline. Expired access still refuses requests but does

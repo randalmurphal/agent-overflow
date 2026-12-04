@@ -276,21 +276,88 @@ func TestRefreshRefusesAnUnconfirmedSession(t *testing.T) {
 	}
 }
 
-// TestBrowserClassGetsAShortWindow — the spec names the browser class
-// specifically (§4 "Sessions"), and the distinction is the one property a
-// browser profile has that no other class does.
+// TestBrowserClassRefreshFollowsProofKind pins the browser policy split:
+// both browser proof kinds keep the short access window, while a key-bound
+// browser gets the 30-day sliding refresh window and a bearer browser stays
+// on the 12-hour window.
 func TestBrowserClassGetsAShortWindow(t *testing.T) {
-	browser := RenewablePolicyFor(DeviceBrowser)
+	bearerBrowser := RenewablePolicyForProof(DeviceBrowser, ProofBearer)
+	keyBrowser := RenewablePolicyForProof(DeviceBrowser, ProofSignedKey)
 	native := RenewablePolicyFor(DeviceDesktop)
-	if browser.Access >= native.Access {
-		t.Fatalf("browser access window %s is not shorter than %s", browser.Access, native.Access)
+	if bearerBrowser.Access >= native.Access || keyBrowser.Access >= native.Access {
+		t.Fatalf("browser access windows (%s, %s) are not shorter than %s", bearerBrowser.Access, keyBrowser.Access, native.Access)
 	}
-	if browser.Refresh >= native.Refresh {
-		t.Fatalf("browser refresh window %s is not shorter than %s", browser.Refresh, native.Refresh)
+	if bearerBrowser.Refresh >= native.Refresh {
+		t.Fatalf("bearer browser refresh window %s is not shorter than %s", bearerBrowser.Refresh, native.Refresh)
 	}
-	if !browser.Renewable() {
-		t.Fatal("the browser class is not renewable; rotation is the control on a live family, and " +
-			"a passkey is what re-authenticates one that ended — never an extra gate on renewal")
+	if keyBrowser.Refresh != native.Refresh {
+		t.Fatalf("key-bound browser refresh window = %s, want %s", keyBrowser.Refresh, native.Refresh)
+	}
+	if !bearerBrowser.Renewable() || !keyBrowser.Renewable() {
+		t.Fatal("the browser class must remain renewable")
+	}
+}
+
+func TestKeyBoundBrowserSurvivesOvernightIdleWhileBearerExpires(t *testing.T) {
+	sessions, _, c, owner, _ := newFixture(t)
+
+	// Pair a key-bound browser.
+	keyLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DeviceBrowser, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink (key): %v", err)
+	}
+	signer := newSigningDevice(t)
+	keyRedemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: keyLink.Token, Label: "iPhone Firefox", Platform: "ios",
+		Proof: signer.proof(t, "POST", "/auth/pair", "pair-key", c.now()),
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing (key): %s", reason)
+	}
+	if _, err := sessions.ConfirmPairing(keyRedemption.PairingID); err != nil {
+		t.Fatalf("ConfirmPairing (key): %v", err)
+	}
+
+	// Pair a plain-HTTP bearer browser.
+	bearerLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DeviceBrowser, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink (bearer): %v", err)
+	}
+	bearerRedemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: bearerLink.Token, Label: "LAN Browser", Platform: "linux",
+		Proof: DeviceProof{Value: "bearer-browser-thumbprint-0123456789abcdef"},
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing (bearer): %s", reason)
+	}
+	if _, err := sessions.ConfirmPairing(bearerRedemption.PairingID); err != nil {
+		t.Fatalf("ConfirmPairing (bearer): %v", err)
+	}
+
+	// Advance past the 12-hour bearer window (24 hours idle).
+	c.advance(24 * time.Hour)
+
+	if _, reason := sessions.Refresh(RefreshRequest{
+		Secret: bearerRedemption.Tokens.RefreshSecret,
+		Proof:  DeviceProof{Value: "bearer-browser-thumbprint-0123456789abcdef"},
+	}); reason != ReasonExpiredSession {
+		t.Fatalf("bearer browser refresh after 24h = %s, want %s", reason, ReasonExpiredSession)
+	}
+
+	rotated, reason := sessions.Refresh(RefreshRequest{
+		Secret: keyRedemption.Tokens.RefreshSecret,
+		Proof:  signer.proof(t, "POST", "/auth/token", "refresh-1", c.now()),
+	})
+	if reason.Refused() {
+		t.Fatalf("key-bound browser refresh after 24h refused: %s", reason)
+	}
+	// The rotated refresh secret also receives the 30-day window.
+	if got := rotated.RefreshExpiresAtMillis - c.now().UnixMilli(); got != nativeRefreshTTL.Milliseconds() {
+		t.Fatalf("rotated key-bound browser refresh window = %dms, want %dms", got, nativeRefreshTTL.Milliseconds())
 	}
 }
 

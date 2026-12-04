@@ -103,7 +103,7 @@ func TestEverySessionEndThatReleasesALinkHandsItOver(t *testing.T) {
 		mustMint(t, s, owner, device, time.Hour)
 		worker := linkThread(t, st, device.ID)
 		// Past the session's refresh window too: until then it can still renew.
-		c.at = c.at.Add(RenewablePolicyFor(DeviceClass(device.Class)).Refresh + 48*time.Hour)
+		c.at = c.at.Add(RenewablePolicyForDevice(device).Refresh + 48*time.Hour)
 		s.PruneCredentials(time.Hour)
 		if got := released(); !slices.Equal(got, []string{worker}) {
 			t.Fatalf("pruning the expired session released %v, want %s", got, worker)

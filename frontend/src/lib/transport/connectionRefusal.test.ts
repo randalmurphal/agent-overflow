@@ -26,7 +26,7 @@ describe('connectionRefusalMessage', () => {
       connectionRefusalMessage('pairing-required'),
     );
     // Each names the action that works for it and not the other's.
-    expect(connectionRefusalMessage('unauthorized')).toContain('share link');
+    expect(connectionRefusalMessage('unauthorized')).toContain('Open a new link');
     expect(connectionRefusalMessage('pairing-required')).toContain('Pair this device');
   });
 

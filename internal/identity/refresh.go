@@ -185,7 +185,7 @@ func (s *Sessions) Refresh(req RefreshRequest) (TokenSet, Reason) {
 	if signErr != nil {
 		notReady = errRenewalNotReady
 	}
-	policy := RenewablePolicyFor(DeviceClass(device.Class))
+	policy := RenewablePolicyForDevice(device)
 	generation := s.generationNow()
 	rotated, err := s.store.RotateRefreshSecret(context.Background(), store.RefreshRotation{
 		SessionID: session.ID, DeviceID: session.DeviceID, OldHash: digest[:], NextHash: nextDigest[:],
@@ -392,7 +392,7 @@ func (s *Sessions) newTokens(session store.Session, device store.Device, now int
 		return TokenSet{}, store.RefreshGrant{}, err
 	}
 	tokens := signer.signAccess(session, now)
-	policy := RenewablePolicyFor(DeviceClass(device.Class))
+	policy := RenewablePolicyForDevice(device)
 	if !policy.Renewable() {
 		return tokens, store.RefreshGrant{}, nil
 	}

@@ -1,6 +1,10 @@
 package identity
 
-import "time"
+import (
+	"time"
+
+	"agent-overflow/internal/store"
+)
 
 // Credential windows for paired devices and pending enrollment.
 const (
@@ -18,21 +22,17 @@ const (
 
 	// browserAccessTTL is the short window the spec names for the browser
 	// class. A browser profile is the only client with a script-execution
-	// surface, so it renews often on purpose.
+	// surface, so access tokens rotate often on purpose.
 	browserAccessTTL = 15 * time.Minute
-	// browserRefreshTTL keeps a browser signed in across a working day and
-	// no further.
-	//
-	// Renewal is NOT passkey-gated, for any class. Rotation is the control
-	// on a live family (refresh.go), and a passkey is what a browser
-	// re-authenticates with once that family has ENDED — a fresh sign-in
-	// with no code to type, rather than an extra prompt on a renewal that
-	// is already single-use (passkey.go).
-	browserRefreshTTL = 12 * time.Hour
+	// browserBearerRefreshTTL keeps a plain-HTTP bearer browser signed in
+	// across a working day and no further. Key-bound browsers bind refresh
+	// to a non-extractable device key and use nativeRefreshTTL.
+	browserBearerRefreshTTL = 12 * time.Hour
 
-	// nativeAccessTTL / nativeRefreshTTL cover desktop, phone, CLI, and
-	// peer-backend devices: an app that holds its own key and is not a
-	// page anyone can navigate away from.
+	// nativeAccessTTL / nativeRefreshTTL cover native clients (desktop,
+	// phone, CLI, peer-backend) and the sliding refresh window for
+	// key-bound browsers whose refresh secret cannot be used without the
+	// device's private key.
 	nativeAccessTTL  = time.Hour
 	nativeRefreshTTL = 30 * 24 * time.Hour
 )
@@ -45,11 +45,29 @@ type TokenPolicy struct {
 
 func (p TokenPolicy) Renewable() bool { return p.Refresh > 0 }
 
-// RenewablePolicyFor is used only by paired credential issuance.
-// The local channel has a separate, process-bound issuance path.
-func RenewablePolicyFor(device DeviceClass) TokenPolicy {
+// RenewablePolicyForDevice returns the paired credential windows for a device
+// row. Key-bound browsers get the 30-day sliding refresh window while keeping
+// the 15-minute access window; bearer browsers keep the 12-hour refresh window.
+func RenewablePolicyForDevice(device store.Device) TokenPolicy {
+	return RenewablePolicyForProof(DeviceClass(device.Class), proofKindOf(device))
+}
+
+// RenewablePolicyForProof returns the paired credential windows for a device
+// class and proof kind.
+func RenewablePolicyForProof(device DeviceClass, proof ProofKind) TokenPolicy {
 	if device == DeviceBrowser {
-		return TokenPolicy{Access: browserAccessTTL, Refresh: browserRefreshTTL}
+		refresh := browserBearerRefreshTTL
+		if proof == ProofSignedKey {
+			refresh = nativeRefreshTTL
+		}
+		return TokenPolicy{Access: browserAccessTTL, Refresh: refresh}
 	}
 	return TokenPolicy{Access: nativeAccessTTL, Refresh: nativeRefreshTTL}
+}
+
+// RenewablePolicyFor is used only by paired credential issuance when only the
+// device class is known. Callers holding a device row should call
+// RenewablePolicyForDevice so key-bound browsers get their refresh window.
+func RenewablePolicyFor(device DeviceClass) TokenPolicy {
+	return RenewablePolicyForProof(device, ProofBearer)
 }

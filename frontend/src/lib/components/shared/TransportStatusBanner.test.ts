@@ -286,7 +286,7 @@ describe('<TransportStatusBanner>', () => {
     // A refused credential (backend restarted, tokens are per-launch) is
     // terminal: the wsClient has stopped retrying, so this banner is the
     // entire recovery story and must name the action that works.
-    ['names the recovery action when the backend refuses the credential', 'unauthorized', 'The backend restarted. Reopen the share link to reconnect.', ['Reconnecting']],
+    ['names the recovery action when the backend refuses the credential', 'unauthorized', 'This browser is not signed in to this computer. Open a new link from Agent Overflow on that computer.', ['Reconnecting']],
     // The other terminal state, and the one whose remedy is different in
     // kind: this page loads fine, the backend simply will not open a
     // socket for it until the device is paired. Telling this person to
