@@ -34,16 +34,19 @@ vi.mock('./wsClient', async (importOriginal) => ({
 import {
   __attachBackendForTest,
   HOME_BACKEND,
+  attachBackend,
   attachedBackends,
   backendById,
   callEveryBackend,
   detachBackend,
+  getPinnedBackend,
   installStepUpProverEverywhere,
   installDiagnosticsSinkEverywhere,
   setLeaseEverywhere,
   setWatchedThreadsEverywhere,
   subscribeEveryBackend,
   syncAttachedBackends,
+  withBackendTarget,
   type BackendDescriptor,
 } from './backends';
 import { HOME_DESCRIPTOR } from './manifestBackends';
@@ -517,5 +520,343 @@ it('captures diagnostics from existing and later connections and releases detach
     expect(remote.setDiagnosticsSink).toHaveBeenLastCalledWith(null);
   } finally {
     installDiagnosticsSinkEverywhere(null);
+  }
+});
+
+it('restores the outer pinned target across nested withBackendTarget calls including throws', () => {
+  expect(getPinnedBackend()).toBeNull();
+  withBackendTarget('outer', () => {
+    expect(getPinnedBackend()).toBe('outer');
+    withBackendTarget('inner', () => {
+      expect(getPinnedBackend()).toBe('inner');
+    });
+    expect(getPinnedBackend()).toBe('outer');
+    expect(() =>
+      withBackendTarget('throwing', () => {
+        expect(getPinnedBackend()).toBe('throwing');
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+    expect(getPinnedBackend()).toBe('outer');
+  });
+  expect(getPinnedBackend()).toBeNull();
+});
+
+it('forgets passkey offer on detach and ignores late manifests for detached attachments', async () => {
+  const { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable, setPasskeysAvailableFromBootstrap } =
+    await import('./passkey');
+  await import('./bootstrap');
+  const { grantedScopes, hasScope } = await import('./scopes');
+  __resetPasskeyOfferForTest();
+  const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+  const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+  Object.defineProperty(navigator, 'credentials', {
+    configurable: true,
+    value: { get: vi.fn(), create: vi.fn() },
+  });
+  try {
+    attachFake();
+    setPasskeysAvailableFromBootstrap(true, 'laptop');
+    expect(passkeysUsable('laptop')).toBe(true);
+    expect(passkeyOfferAnswered('laptop')).toBe(true);
+
+    detachBackend('laptop');
+    expect(passkeysUsable('laptop')).toBe(false);
+    expect(passkeyOfferAnswered('laptop')).toBe(false);
+
+    // Capture the real bootstrap closure that backends.ts passes into WSClient
+    // (`() => fetchBackendManifest(descriptor(), () => byId.get(entry.id) === entry)`).
+    const { WSClient: WSClientMock } = await import('./wsClient');
+    let capturedBootstrap: (() => Promise<unknown>) | null = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveFetch!: (resp: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    attachBackend({
+      id: 'studio',
+      backendId: 'b-studio',
+      name: 'Studio',
+      wsUrl: `ws://${window.location.host}/ws/backend/studio`,
+      bootstrapUrl: '/bootstrap/studio.json',
+    });
+    expect(capturedBootstrap).not.toBeNull();
+    const inflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    // Detach and re-attach a replacement while the first manifest is still in flight.
+    detachBackend('studio');
+    attachFake({ id: 'studio', backendId: 'b-studio', name: 'Studio Replacement' });
+    setPasskeysAvailableFromBootstrap(false, 'studio');
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          wsUrl: `ws://${window.location.host}/ws/backend/studio`,
+          backendId: 'b-studio',
+          passkeysAvailable: true,
+          sessionScopes: ['threads:read'],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await expect(inflight).rejects.toThrow(/backend detached/);
+    // The stale manifest neither resurrected state on detach nor clobbered the replacement.
+    expect(passkeysUsable('studio')).toBe(false);
+    expect(grantedScopes('studio').source).toBe('unknown');
+    expect(hasScope('threads:read', 'studio')).toBe(false);
+    detachBackend('studio');
+  } finally {
+    vi.unstubAllGlobals();
+    if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+    else Reflect.deleteProperty(window, 'PublicKeyCredential');
+    if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+    else Reflect.deleteProperty(navigator, 'credentials');
+    __resetPasskeyOfferForTest();
+  }
+});
+
+it('does not renew or retry a replacement pairing when a retired manifest request returns 401', async () => {
+  await import('./bootstrap');
+  const { clearPairedSession, pairedSessionId, redeemPairing } = await import('./deviceSession');
+  const { forgetBackendEndpoint, storeBackendEndpoint } = await import('./homeEndpoint');
+  const { WSClient: WSClientMock } = await import('./wsClient');
+  const grant = (sessionId: string, refreshSecret: string) =>
+    async () =>
+      new Response(
+        JSON.stringify({
+          sessionId,
+          credential: `cred-${sessionId}`,
+          refreshSecret,
+          expiresAtMs: Date.now() + 900_000,
+          scopes: ['threads:read'],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+  try {
+    // 1. Detached + re-paired slot: stale 401 must neither renew nor retry.
+    storeBackendEndpoint('studio-repaired', 'https://old.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-old', endpoint: 'https://old.example.test', token: 't-old' },
+      'Phone',
+      grant('sess-old', 'ref-old') as unknown as typeof fetch,
+      'studio-repaired',
+    );
+    let capturedBootstrap: (() => Promise<unknown>) | null = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveFetch!: (resp: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    attachBackend({
+      id: 'studio-repaired',
+      backendId: 'b-old',
+      name: 'Studio Old',
+      wsUrl: 'wss://old.example.test/ws',
+      bootstrapUrl: 'https://old.example.test/bootstrap.json',
+    });
+    const inflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    // Detach and re-pair the same registry slot to a replacement session + origin.
+    detachBackend('studio-repaired');
+    storeBackendEndpoint('studio-repaired', 'https://new.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-new', endpoint: 'https://new.example.test', token: 't-new' },
+      'Phone',
+      grant('sess-new', 'ref-new') as unknown as typeof fetch,
+      'studio-repaired',
+    );
+    attachFake({ id: 'studio-repaired', backendId: 'b-new', name: 'Studio New' });
+
+    // Stale request returns 401 after re-pairing.
+    resolveFetch(new Response('unauthorized', { status: 401 }));
+    await expect(inflight).rejects.toThrow(/backend detached|backend endpoint changed|paired session changed/);
+    // Zero renewal requests and zero retries against the retired origin.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pairedSessionId('studio-repaired')).toBe('sess-new');
+
+    // 2. Same attachment staying live while the session is replaced in-place:
+    // stale 401 must still refuse to renew or retry with the new session.
+    detachBackend('studio-repaired');
+    storeBackendEndpoint('studio-inplace', 'https://same.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-same', endpoint: 'https://same.example.test', token: 't-1' },
+      'Phone',
+      grant('sess-1', 'ref-1') as unknown as typeof fetch,
+      'studio-inplace',
+    );
+    capturedBootstrap = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveInPlace!: (resp: Response) => void;
+    const inPlaceFetch = vi.fn(() => new Promise<Response>((resolve) => { resolveInPlace = resolve; }));
+    vi.stubGlobal('fetch', inPlaceFetch);
+    attachBackend({
+      id: 'studio-inplace',
+      backendId: 'b-same',
+      name: 'Studio Same',
+      wsUrl: 'wss://same.example.test/ws',
+      bootstrapUrl: 'https://same.example.test/bootstrap.json',
+    });
+    const inPlaceInflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(inPlaceFetch).toHaveBeenCalledTimes(1));
+
+    // Re-pair in-place without detaching (same endpoint, new sessionId).
+    await redeemPairing(
+      { v: 1, backendId: 'b-same', endpoint: 'https://same.example.test', token: 't-2' },
+      'Phone',
+      grant('sess-2', 'ref-2') as unknown as typeof fetch,
+      'studio-inplace',
+    );
+    resolveInPlace(new Response('unauthorized', { status: 401 }));
+    await expect(inPlaceInflight).rejects.toThrow(/paired session changed/);
+    expect(inPlaceFetch).toHaveBeenCalledTimes(1);
+    expect(pairedSessionId('studio-inplace')).toBe('sess-2');
+    detachBackend('studio-inplace');
+  } finally {
+    clearPairedSession('studio-repaired');
+    forgetBackendEndpoint('studio-repaired');
+    clearPairedSession('studio-inplace');
+    forgetBackendEndpoint('studio-inplace');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('rejects a manifest fetch started with a stale descriptor URL and ignores late 200s after in-place re-pair', async () => {
+  await import('./bootstrap');
+  const { clearPairedSession, redeemPairing } = await import('./deviceSession');
+  const { forgetBackendEndpoint, storeBackendEndpoint } = await import('./homeEndpoint');
+  const { __resetPasskeyOfferForTest, passkeysUsable } = await import('./passkey');
+  const { grantedScopes, hasScope } = await import('./scopes');
+  const { WSClient: WSClientMock } = await import('./wsClient');
+  const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+  const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+  Object.defineProperty(navigator, 'credentials', {
+    configurable: true,
+    value: { get: vi.fn(), create: vi.fn() },
+  });
+  const grant = (sessionId: string, scopes: string[]) =>
+    async () =>
+      new Response(
+        JSON.stringify({
+          sessionId,
+          credential: `cred-${sessionId}`,
+          refreshSecret: `ref-${sessionId}`,
+          expiresAtMs: Date.now() + 900_000,
+          scopes,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+  try {
+    // 1. Replacement credentials & endpoint are stored while the registry still
+    // holds the previous descriptor URL: neither bootstrap nor fetchPairedComputer's
+    // unverified fallback may send the new credential to the old origin.
+    storeBackendEndpoint('studio-stale-url', 'https://old.example.test');
+    let capturedBootstrap: (() => Promise<unknown>) | null = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+    attachBackend({
+      id: 'studio-stale-url',
+      backendId: 'b-stale',
+      name: 'Studio Old URL',
+      wsUrl: 'wss://old.example.test/ws',
+      bootstrapUrl: 'https://old.example.test/bootstrap.json',
+    });
+
+    // Re-pairing updates stored endpoint + session BEFORE the registry descriptor updates.
+    storeBackendEndpoint('studio-stale-url', 'https://new.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-stale', endpoint: 'https://new.example.test', token: 't-new' },
+      'Phone',
+      grant('sess-new', ['threads:read']) as unknown as typeof fetch,
+      'studio-stale-url',
+    );
+    const staleUrlFetch = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', staleUrlFetch);
+
+    await expect(capturedBootstrap!()).rejects.toThrow(/Request does not belong to this computer/);
+    expect(staleUrlFetch).not.toHaveBeenCalled();
+    detachBackend('studio-stale-url');
+
+    // 2. Late HTTP 200 after an in-place re-pair on the SAME registry entry must
+    // not publish passkey offers or carried scopes onto the replacement session.
+    __resetPasskeyOfferForTest();
+    storeBackendEndpoint('studio-late-200', 'https://same.example.test');
+    await redeemPairing(
+      { v: 1, backendId: 'b-late', endpoint: 'https://same.example.test', token: 't-1' },
+      'Phone',
+      grant('sess-before', ['threads:read']) as unknown as typeof fetch,
+      'studio-late-200',
+    );
+    capturedBootstrap = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+    let resolveLate200!: (resp: Response) => void;
+    const late200Fetch = vi.fn(() => new Promise<Response>((resolve) => { resolveLate200 = resolve; }));
+    vi.stubGlobal('fetch', late200Fetch);
+    attachBackend({
+      id: 'studio-late-200',
+      backendId: 'b-late',
+      name: 'Studio Late 200',
+      wsUrl: 'wss://same.example.test/ws',
+      bootstrapUrl: 'https://same.example.test/bootstrap.json',
+    });
+    const inflight200 = capturedBootstrap!();
+    await vi.waitFor(() => expect(late200Fetch).toHaveBeenCalledTimes(1));
+
+    // Re-pair in-place on the same registry entry with narrower grants.
+    await redeemPairing(
+      { v: 1, backendId: 'b-late', endpoint: 'https://same.example.test', token: 't-2' },
+      'Phone',
+      grant('sess-after', ['threads:read']) as unknown as typeof fetch,
+      'studio-late-200',
+    );
+    resolveLate200(
+      new Response(
+        JSON.stringify({
+          wsUrl: 'wss://same.example.test/ws',
+          backendId: 'b-late',
+          passkeysAvailable: true,
+          sessionScopes: ['threads:read', 'settings:write'],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await expect(inflight200).rejects.toThrow(/paired session changed/);
+    expect(passkeysUsable('studio-late-200')).toBe(false);
+    expect(hasScope('settings:write', 'studio-late-200')).toBe(false);
+    // Clearing the replacement session proves no stale carriedScopes were written underneath it.
+    clearPairedSession('studio-late-200');
+    expect(grantedScopes('studio-late-200').source).toBe('unknown');
+    detachBackend('studio-late-200');
+  } finally {
+    clearPairedSession('studio-stale-url');
+    forgetBackendEndpoint('studio-stale-url');
+    clearPairedSession('studio-late-200');
+    forgetBackendEndpoint('studio-late-200');
+    vi.unstubAllGlobals();
+    if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+    else Reflect.deleteProperty(window, 'PublicKeyCredential');
+    if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+    else Reflect.deleteProperty(navigator, 'credentials');
+    __resetPasskeyOfferForTest();
   }
 });

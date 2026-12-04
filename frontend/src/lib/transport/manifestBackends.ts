@@ -118,7 +118,10 @@ export function onManifestBackendsChanged(listener: () => void): () => void {
  * ./backends.ts when it constructs a client — the same one-direction rule
  * as the list above.
  */
-export type BackendManifestFetcher = (descriptor: BackendDescriptor) => Promise<Bootstrap>;
+export type BackendManifestFetcher = (
+  descriptor: BackendDescriptor,
+  isCurrent?: () => boolean,
+) => Promise<Bootstrap>;
 
 let fetcher: BackendManifestFetcher | null = null;
 
@@ -126,11 +129,14 @@ export function setBackendManifestFetcher(next: BackendManifestFetcher): void {
   fetcher = next;
 }
 
-export function fetchBackendManifest(descriptor: BackendDescriptor): Promise<Bootstrap> {
+export function fetchBackendManifest(
+  descriptor: BackendDescriptor,
+  isCurrent?: () => boolean,
+): Promise<Bootstrap> {
   if (fetcher === null) {
     return Promise.reject(new Error('backend manifest fetcher not installed'));
   }
-  return fetcher(descriptor);
+  return fetcher(descriptor, isCurrent);
 }
 
 /** Test seam: forget the published list. The fetcher is module wiring and

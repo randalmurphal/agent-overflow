@@ -80,21 +80,15 @@
 import { createSubscriber } from 'svelte/reactivity';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { pairedSessionScopes } from './deviceSession';
+import { onPairedSessionChanged } from './pairedSessionEvents';
 import { inTrackingContext } from './scopesTracking.svelte';
 
 /**
- * One capability name. Mirrors internal/transport/scopes.go — same
- * spellings, same order, with the two values that are not grants last:
- * `session` (the method FLOOR — any live session passes) and `host`.
- *
- * Neither is ever held. No surface gates on them: `host` is answered from
- * page locality below, and `session` is a floor the backend admits on
- * session presence alone, so a client asking about it would be asking the
- * wrong question. They are in the union because the vocabulary is pinned
- * to the Go one in both directions, and because ./scopeRefusal.ts has to
- * be able to present a refusal naming either.
+ * Grantable capability names — the subset a session row can actually hold.
+ * Mirrors `identity.Scopes` on the Go side (`session` and `host` are method
+ * properties, never session grants).
  */
-export type Scope =
+export type GrantableScope =
   | 'threads:read'
   | 'files:read'
   | 'threads:operate'
@@ -108,9 +102,16 @@ export type Scope =
   | 'settings:write'
   | 'access:admin'
   | 'tracker:read'
-  | 'tracker:operate'
-  | 'session'
-  | 'host';
+  | 'tracker:operate';
+
+/**
+ * Wire capability vocabulary — grantable scopes plus the two method-property
+ * names (`session` and `host`) that refusals may carry on the wire.
+ */
+export type WireScope = GrantableScope | 'session' | 'host';
+
+/** Alias of `WireScope` preserved for existing callers. */
+export type Scope = WireScope;
 
 /**
  * The EXECUTE-tier capability names, mirroring
@@ -170,33 +171,43 @@ export function isScope(value: unknown): value is Scope {
   return typeof value === 'string' && SCOPE_SET.has(value);
 }
 
-/** Where the current answer came from, and what it says. */
-export interface ScopeSnapshot {
-  /**
-   * Which of the three arms above resolved, or that none has yet.
-   * - `local-page`: the owner's own screen; every grantable scope.
-   * - `paired-session`: this browser's paired session; `scopes` names them.
-   * - `unpaired`: a networked page holding no session of its own.
-   * - `unknown`: nothing has said yet: this page before its bootstrap
-   *   manifest, or an attached computer whose grant arrives with its own
-   *   manifest and that has not answered one in this window (it was off
-   *   when the window loaded). It holds nothing, as `unpaired` does, but
-   *   it is not a refusal, and nothing may tell the person it is one.
-   */
-  source: 'local-page' | 'paired-session' | 'unpaired' | 'unknown';
-  /** True when every grantable scope is held; `scopes` is then empty. */
-  everyScope: boolean;
-  /** The named grants. Empty under `local-page` and `unpaired` alike. */
-  scopes: ReadonlySet<Scope>;
-  /**
-   * Whether this page runs on the host desktop. Authorizes the `host`
-   * scope, and is what a step-up proof resolves to this phase
-   * (internal/transport/authorize.go stepUpProven).
-   */
-  onHost: boolean;
+/** Whether `value` is a grantable session capability (excludes `host` and `session`). */
+export function isGrantableScope(value: unknown): value is GrantableScope {
+  return isScope(value) && value !== 'host' && value !== 'session';
 }
 
-const NO_SCOPES: ReadonlySet<Scope> = new Set<Scope>();
+/**
+ * Discriminated snapshot of what a backend's session holds. Makes impossible
+ * combinations (e.g. a paired session with `onHost: true` or `everyScope: true`,
+ * or `host`/`session` inside a grant set) unrepresentable at compile time.
+ */
+export type ScopeSnapshot =
+  | {
+      source: 'local-page';
+      everyScope: true;
+      scopes: ReadonlySet<GrantableScope>;
+      onHost: true;
+    }
+  | {
+      source: 'paired-session';
+      everyScope: false;
+      scopes: ReadonlySet<GrantableScope>;
+      onHost: false;
+    }
+  | {
+      source: 'unpaired';
+      everyScope: false;
+      scopes: ReadonlySet<GrantableScope>;
+      onHost: false;
+    }
+  | {
+      source: 'unknown';
+      everyScope: false;
+      scopes: ReadonlySet<GrantableScope>;
+      onHost: false;
+    };
+
+const NO_SCOPES: ReadonlySet<GrantableScope> = new Set<GrantableScope>();
 
 // The pre-bootstrap answer. Nothing is known yet, and the page is not
 // assumed to be the owner's screen: a control that appears a frame late
@@ -327,14 +338,15 @@ function resolve(backend: BackendKey): void {
   const onHost = home && pageOnHost;
   let next: ScopeSnapshot;
   if (paired !== null) {
-    // Unknown names are dropped rather than carried: this build has no
-    // gate that could ask about one, and keeping it would only make the
-    // snapshot compare unequal to itself across a rebuild.
-    const known = new Set<Scope>();
+    // Unknown names and method properties (`host`, `session`) are dropped
+    // rather than carried so they can never enter a session's grant set.
+    const known = new Set<GrantableScope>();
     for (const name of paired) {
-      if (isScope(name)) known.add(name);
+      if (isGrantableScope(name)) known.add(name);
     }
     next = { source: 'paired-session', everyScope: false, scopes: known, onHost: false };
+  } else if (home && !pageGrantsSettled) {
+    next = UNRESOLVED;
   } else if (onHost) {
     next = { source: 'local-page', everyScope: true, scopes: NO_SCOPES, onHost: true };
   } else if (home) {
@@ -370,7 +382,7 @@ export function hasScope(scope: Scope, backendId: BackendKey = HOME_BACKEND): bo
 }
 
 function grantOf(snapshot: ScopeSnapshot, scope: Scope): ScopeGrant {
-  if (snapshot.everyScope || snapshot.scopes.has(scope)) return 'granted';
+  if (snapshot.everyScope || (isGrantableScope(scope) && snapshot.scopes.has(scope))) return 'granted';
   return snapshot.source === 'unknown' ? 'pending' : 'refused';
 }
 
@@ -541,7 +553,7 @@ export function setPageGrantsFromBootstrap(remote: boolean): void {
  * Used for attached backends AND paired --connect windows on HOME_BACKEND. */
 export function setCarriedSessionScopes(backend: BackendKey, value: unknown): void {
   carriedScopes.set(backend, Array.isArray(value)
-    ? value.filter((scope): scope is Scope => isScope(scope) && scope !== 'host' && scope !== 'session') : []);
+    ? value.filter(isGrantableScope) : []);
   resolve(backend);
 }
 
@@ -561,6 +573,17 @@ export function forgetGrantedScopes(backend: BackendKey): void {
 export function refreshGrantedScopes(backendId: BackendKey = HOME_BACKEND): void {
   resolve(backendId);
 }
+
+// Keep snapshots synchronized whenever a paired session is saved, renewed, or
+// cleared (in this tab or across sibling tabs) so no caller can leave stale
+// grants behind after pairing or revocation.
+onPairedSessionChanged((backend) => {
+  if (backend === null) {
+    for (const key of snapshots.keys()) resolve(key);
+    return;
+  }
+  resolve(backend);
+});
 
 /**
  * Test-only reset back to the pre-bootstrap answer. Production code

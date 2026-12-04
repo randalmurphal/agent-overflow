@@ -1,6 +1,7 @@
+import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { TransportError } from './wsClient';
 import { passkeysUsable } from './passkey';
-import { isScope, type ControlAccess, type Scope } from './scopes';
+import { isScope, type ControlAccess, type GrantableScope } from './scopes';
 
 /**
  * The client-side half of the AUTHORIZATION refusal vocabulary — the
@@ -56,7 +57,7 @@ export interface ScopeRefusalPresentation {
  * Each gets its own presentation in `presentScope`, and the Exclude is
  * what makes a third such value decide on one too.
  */
-const CAPABILITY_NOUNS: Record<Exclude<Scope, 'host' | 'session'>, string> = {
+const CAPABILITY_NOUNS: Record<GrantableScope, string> = {
   'threads:read': 'reading threads',
   'files:read': 'reading files and diffs',
   'threads:operate': 'sending and steering threads',
@@ -130,8 +131,8 @@ export const STEP_UP_PASSKEY_REFUSAL: ScopeRefusalPresentation = {
  * setting, so a page open across the change would otherwise keep naming
  * a remedy that stopped (or started) existing.
  */
-function stepUpRefusal(): ScopeRefusalPresentation {
-  return passkeysUsable() ? STEP_UP_PASSKEY_REFUSAL : STEP_UP_REFUSAL;
+function stepUpRefusal(backend: BackendKey = HOME_BACKEND): ScopeRefusalPresentation {
+  return passkeysUsable(backend) ? STEP_UP_PASSKEY_REFUSAL : STEP_UP_REFUSAL;
 }
 
 /**
@@ -167,11 +168,14 @@ export function isStepUpRefusal(err: unknown): err is TransportError {
  * path, which knows what it needs BEFORE anything is refused and should
  * say the same thing the refusal would.
  */
-export function presentScope(scope: string | undefined | null): ScopeRefusalPresentation {
+export function presentScope(
+  scope: string | undefined | null,
+  backend: BackendKey = HOME_BACKEND,
+): ScopeRefusalPresentation {
   if (!isScope(scope)) return UNKNOWN_SCOPE_REFUSAL;
   if (scope === 'host') {
     // Not a grant, so the grant hint would be a false instruction.
-    return stepUpRefusal();
+    return stepUpRefusal(backend);
   }
   if (scope === 'session') return SESSION_REFUSAL;
   return {
@@ -185,9 +189,13 @@ export function presentScope(scope: string | undefined | null): ScopeRefusalPres
  * an authorization refusal. The null answer is what keeps a caller from
  * reporting an ordinary method failure as a permissions problem.
  */
-export function scopeRefusalPresentation(err: unknown): ScopeRefusalPresentation | null {
-  if (isStepUpRefusal(err)) return stepUpRefusal();
-  if (isScopeRefusal(err)) return presentScope(err.scope);
+export function scopeRefusalPresentation(
+  err: unknown,
+  backend?: BackendKey,
+): ScopeRefusalPresentation | null {
+  const targetBackend = backend ?? (err instanceof TransportError ? err.backend : HOME_BACKEND);
+  if (isStepUpRefusal(err)) return stepUpRefusal(targetBackend);
+  if (isScopeRefusal(err)) return presentScope(err.scope, targetBackend);
   return null;
 }
 
@@ -196,7 +204,10 @@ export function scopeRefusalPresentation(err: unknown): ScopeRefusalPresentation
  * that was not an authorization refusal, so a call site can fall through
  * to its ordinary error path with one check.
  */
-export function scopeRefusalMessage(err: unknown): string | null {
-  const presentation = scopeRefusalPresentation(err);
+export function scopeRefusalMessage(
+  err: unknown,
+  backend?: BackendKey,
+): string | null {
+  const presentation = scopeRefusalPresentation(err, backend);
   return presentation === null ? null : `${presentation.title} ${presentation.hint}`;
 }

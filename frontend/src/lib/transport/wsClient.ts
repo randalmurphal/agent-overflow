@@ -86,7 +86,7 @@ import {
   STALE_TRAFFIC_THRESHOLD_MS,
 } from '../pageTiming';
 import { getConnectionId, getDeviceId } from './clientIdentity';
-import { hasPairedSession, mintDialTicket, renewPairedSessionIfDue } from './deviceSession';
+import { hasPairedSession, mintDialTicketResult, renewPairedSessionIfDue, type DialTicketResult } from './deviceSession';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { homeWsUrl } from './homeEndpoint';
 import { refreshGrantedScopes } from './scopes';
@@ -499,6 +499,8 @@ export class TransportError extends Error {
   // field is the whole answer, and ./scopeRefusal.ts is the one place it
   // becomes a sentence.
   scope?: string;
+  /** Registry key of the backend that returned this error. */
+  readonly backend: BackendKey;
   transfer?: { operationId: string; backendId: string };
   // backgroundAgents is set only on code 'background_agents_running' (a
   // refused Stop) and is the frame's payload as received: the element
@@ -564,6 +566,7 @@ export class TransportError extends Error {
     this.code = code;
     this.reason = reason;
     this.scope = scope;
+    this.backend = backend;
     if ((code === 'thread_moved' || code === 'thread_transfer_pending') &&
       typeof transfer?.operationId === 'string' && transfer.operationId.length <= 128 &&
       typeof transfer.backendId === 'string' && transfer.backendId.length <= 128) {
@@ -626,8 +629,8 @@ export interface TransportErrorFields {
 // runs only for the refusals it claims, and may put a biometric prompt on
 // somebody's screen.
 export interface StepUpProver {
-  /** Whether a fresh proof could satisfy this refusal on this page. */
-  wants(err: unknown): boolean;
+  /** Whether a fresh proof could satisfy this refusal on `backend`. */
+  wants(err: unknown, backend?: BackendKey): boolean;
   /**
    * Run the ceremony and answer the single-use token it minted.
    *
@@ -1182,11 +1185,6 @@ export class WSClient {
   // wait — so the queue holds only what to re-send, never a second
   // settlement path.
   private readonly retryQueue: ClientRPCFrame[] = [];
-  // The step-up token the NEXT dispatched RPC carries, and no other. Held
-  // only for the synchronous span of withStepUpToken below, because the
-  // token is spent by the presentation and a slot that outlived one call
-  // would spend it on whatever came next.
-  private stepUpToken: string | null = null;
   // The installed proof seam (see StepUpProver) and the ceremony's own
   // bookkeeping. `ceremonyInFlight` is the recursion guard, read at
   // DISPATCH time; `ceremonyQueue` is what keeps two prompts off one
@@ -1372,27 +1370,6 @@ export class WSClient {
   // generated bindings always use ByID.
   callByName(method: string, args: unknown[]): Promise<unknown> {
     return this.dispatchRPC({ method, params: args });
-  }
-
-  // withStepUpToken attaches `token` to the first RPC `run` issues, and to
-  // no other call from anywhere.
-  //
-  // Scoped to a callback rather than exposed as an arm/disarm pair for one
-  // reason: presenting a step-up token SPENDS it, so a slot left armed
-  // across an await would put somebody's freshly proved touch on whatever
-  // background load happened to dispatch next. `run` is invoked
-  // synchronously, dispatchRPC builds its frame synchronously, and the
-  // `finally` clears anything a run that issued no call left behind.
-  //
-  // A second call inside one `run` therefore gets nothing, which is the
-  // right answer: one proof, one call (internal/transport/frame.go).
-  withStepUpToken<T>(token: string, run: () => T): T {
-    this.stepUpToken = token;
-    try {
-      return run();
-    } finally {
-      this.stepUpToken = null;
-    }
   }
 
   /**
@@ -1752,7 +1729,7 @@ export class WSClient {
     // than after: the pairing screen unmounts into the ordinary app on the
     // same tick, and a surface that mounted against the pre-pairing answer
     // would sit disabled until something else happened to invalidate it.
-    refreshGrantedScopes();
+    refreshGrantedScopes(this.backend);
     if (this.closed) return;
     this.clearTerminal();
     this.reconnectAttempt = 0;
@@ -2049,7 +2026,7 @@ export class WSClient {
     const settled = this.sendRPC(spec);
     if (prover === null) return settled;
     return settled.catch((err: unknown) => {
-      if (!prover.wants(err)) throw err;
+      if (!prover.wants(err, this.backend)) throw err;
       return this.retryUnderProof(prover, spec, err);
     });
   }
@@ -2079,11 +2056,9 @@ export class WSClient {
       throw refusal;
     }
     if (this.closed) throw refusal;
-    // Armed and dispatched in one synchronous step: sendRPC builds its
-    // frame inside this callback, so the token lands on this call and on
-    // no other (withStepUpToken above). There is no second way for a
-    // token to reach a frame.
-    return this.withStepUpToken(token, () => this.sendRPC(spec));
+    // Pass the single-use token explicitly to this retry's sendRPC call so it
+    // cannot leak onto any other concurrent or subsequent frame.
+    return this.sendRPC(spec, token);
   }
 
   // proveInTurn runs one ceremony at a time. Two calls refused at once —
@@ -2127,7 +2102,7 @@ export class WSClient {
   // sends immediately (socket open) or after the in-flight connect
   // resolves (socket connecting). One send, one settlement: the step-up
   // retry above is the only caller that ever issues a second one.
-  private sendRPC(spec: DispatchSpec): Promise<unknown> {
+  private sendRPC(spec: DispatchSpec, stepUpToken?: string): Promise<unknown> {
     if (this.closed) {
       return Promise.reject(new DisconnectedError('client closed'));
     }
@@ -2156,16 +2131,7 @@ export class WSClient {
       // method.
       if (typeof spec.methodId === 'number' && spec.methodId !== 0) frame.methodId = spec.methodId;
       if (typeof spec.method === 'string') frame.method = spec.method;
-      // Drained HERE, at frame construction, rather than at send: this
-      // executor runs synchronously inside the arming call, so the token
-      // lands on the call that armed it and on no later one. Draining at
-      // send would leave it in the slot across an await, where the next
-      // RPC any surface issues could take it — and presenting it is what
-      // spends it.
-      if (this.stepUpToken !== null) {
-        frame.stepUpToken = this.stepUpToken;
-        this.stepUpToken = null;
-      }
+      if (stepUpToken !== undefined) frame.stepUpToken = stepUpToken;
       // Allowlist resolved HERE, once, so a call that will never be
       // retried does not pin its params for the RPC's lifetime.
       const retry = matchesRetryAllowlist(this.retryAllowlist, spec) ? frame : null;
@@ -2256,11 +2222,15 @@ export class WSClient {
       // of dialing unpaired and flipping to 'unauthorized'. The unpaired path
       // (every embedded and local page: their cookie rides the upgrade by
       // itself) stays fully synchronous.
+      let ticketOutcome: DialTicketResult = { kind: 'unpaired' };
       if (hasPairedSession(this.backend)) {
-        dialTicket = await mintDialTicket(networkFetch, this.backend);
+        ticketOutcome = await mintDialTicketResult(networkFetch, this.backend);
       }
       if (this.closed) {
         throw new DisconnectedError('client closed', { terminal: true });
+      }
+      if (ticketOutcome.kind === 'minted') {
+        dialTicket = ticketOutcome.ticket;
       }
       // Both terminal conditions are decided here, against the manifest
       // that just landed, and in this order. The pairing rule is asked
@@ -2268,7 +2238,7 @@ export class WSClient {
       // moment of 'reconnecting' on the way: clearTerminal below is
       // evidence that a latched condition has lifted, and for an unpaired
       // networked page it has not.
-      if (this.pairingRequired(bootstrap.remote === true)) {
+      if (ticketOutcome.kind === 'ended' || this.pairingRequired(bootstrap.remote === true)) {
         this.enterPairingRequired();
         throw new DisconnectedError('this backend admits paired devices only', {
           terminal: true,
@@ -2280,7 +2250,7 @@ export class WSClient {
       // naming a cause that no longer holds as soon as we have the
       // evidence.
       this.clearTerminal();
-      if (dialTicket === null && hasPairedSession(this.backend)) {
+      if (ticketOutcome.kind === 'transient') {
         // No ticket, session still held: the mint could not prove the
         // stored session right now (endpoint unreachable, transient key read
         // failure, or the owner has not confirmed the pairing yet) and did NOT

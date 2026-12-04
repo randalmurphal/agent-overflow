@@ -48,7 +48,7 @@ export function settingsComputer() {
      * the server answers, with the passkey ceremony behind a refusal.
      */
     hostTierWritable: () =>
-      backend !== HOME_BACKEND || hasScope('host', backend) || passkeysUsable(),
+      backend !== HOME_BACKEND || hasScope('host', backend) || passkeysUsable(backend),
     getSettings: () => settings.getSettings(backend),
     updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) =>
       settings.updateSetting(key, value, backend),

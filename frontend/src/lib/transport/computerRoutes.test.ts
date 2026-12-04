@@ -316,3 +316,20 @@ it('bounds stalled route selection and cancels every probe without sending crede
   expect(send).not.toHaveBeenCalled();
   expect(mocks.probe.mock.calls.every((call) => call[2].aborted)).toBe(true);
 });
+
+it('enforces origin binding and current pairing on the unverified fallback route', async () => {
+  mocks.supported.mockResolvedValue(false);
+  const routes = await import('./computerRoutes');
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+
+  await expect(
+    routes.fetchComputerRoute(context(), send, 'https://old.example.test/bootstrap.json'),
+  ).rejects.toThrow(/Request does not belong to this computer/);
+  expect(send).not.toHaveBeenCalled();
+
+  const staleCtx: ComputerRouteContext = { ...context(), current: () => false };
+  await expect(
+    routes.fetchComputerRoute(staleCtx, send, `${primary.endpoint}/bootstrap.json`),
+  ).rejects.toThrow(/Computer pairing changed/);
+  expect(send).not.toHaveBeenCalled();
+});
