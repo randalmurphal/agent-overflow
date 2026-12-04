@@ -145,7 +145,7 @@
   {:else if displayItem.kind === 'api_retry'}
     <APIRetryRow item={displayItem} />
   {:else if displayItem.kind === 'api_error'}
-    <APIErrorRow item={displayItem} />
+    <APIErrorRow item={displayItem} provider={pane.thread?.provider} />
   {:else if displayItem.kind === 'error'}
     <div class="mb-4 rounded-[var(--radius-control)] border border-error/30 bg-error/10 px-3 py-2 text-sm text-error" data-find-text>
       {displayItem.summary}
