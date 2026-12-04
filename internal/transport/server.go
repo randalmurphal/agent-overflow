@@ -2099,20 +2099,6 @@ func (s *Server) hostWindowPeer(r *http.Request) bool {
 	return s.hostWindow(r, s.cred.Authenticate(r), s.cred.HostWindow(r))
 }
 
-// rawQueryHasParam reports whether rawQuery contains a key matching name even
-// when percent-decoding of the query fails.
-func rawQueryHasParam(rawQuery, name string) bool {
-	for rawQuery != "" {
-		var part string
-		part, rawQuery, _ = strings.Cut(rawQuery, "&")
-		key, _, _ := strings.Cut(part, "=")
-		if key == name {
-			return true
-		}
-	}
-	return false
-}
-
 // hasAdmittedPairedSession reports whether r carries a live non-local
 // (paired) durable session credential. Used by host-only HTTP routes to
 // refuse requests where an ambient page cookie rides alongside a paired
@@ -2478,16 +2464,16 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// must not resurrect it.
 	sessionID := ""
 	ticketProven := false
-	// Parse the raw query explicitly so a malformed ticket parameter (e.g.
-	// ?ticket=%ZZ) is refused instead of silently discarded by URL.Query()
-	// and falling back to a lower-priority cookie or header.
+	// Parse the raw query explicitly and refuse malformed query strings before
+	// selecting credentials so a malformed ticket parameter (including an
+	// encoded key name like ?%74icket=%ZZ) can never fall back to a
+	// lower-priority cookie or header.
 	queryValues, queryErr := url.ParseQuery(r.URL.RawQuery)
-	hasTicketParam := queryValues.Has(WSTicketParam) || (queryErr != nil && rawQueryHasParam(r.URL.RawQuery, WSTicketParam))
-	if hasTicketParam {
-		if queryErr != nil {
-			refuse()
-			return
-		}
+	if queryErr != nil {
+		refuse()
+		return
+	}
+	if queryValues.Has(WSTicketParam) {
 		ticket := queryValues.Get(WSTicketParam)
 		subject, spent := s.wsTickets.consume(ticket)
 		if !spent || !s.sessionStillLive(subject) || !s.sessionAdmitsPeer(subject, r.RemoteAddr) {

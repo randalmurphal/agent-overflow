@@ -194,7 +194,7 @@ func (c *Credential) AuthenticateExplicit(r *http.Request) bool {
 // local host posture.
 func (c *Credential) ExchangeExplicit(w http.ResponseWriter, r *http.Request) (authed, hostWindow bool) {
 	if c.AuthenticateExplicit(r) {
-		return true, false
+		return true, c.HostWindow(r)
 	}
 	subject, ok := c.tickets.consume(r.URL.Query().Get(PageTicketParam))
 	if !ok {
@@ -202,7 +202,7 @@ func (c *Credential) ExchangeExplicit(w http.ResponseWriter, r *http.Request) (a
 	}
 	http.SetCookie(w, c.pageCookie(r))
 	if subject != windowTicketSubject {
-		return true, false
+		return true, c.HostWindow(r)
 	}
 	window := c.pageCookie(r)
 	window.Name, window.Value = cookieNameForHost(windowCookiePrefix, r.Host), c.window

@@ -320,23 +320,55 @@ func TestMixedCredentialsBootstrapPageURLAndAttachedRoutes(t *testing.T) {
 			}
 		}
 
-		// Fresh window ticket with both live paired + page cookies recovers HostWindow=true.
+		// Fresh window ticket WITHOUT any ambient window cookie alongside live
+		// paired + page cookies must recover HostWindow=true, plant a new
+		// window cookie, and consume the ticket so a replay reverts to paired.
 		freshWinTicket, err := f.srv.MintWindowTicket()
 		if err != nil {
 			t.Fatal(err)
+		}
+		var pageOnlyCookies []*http.Cookie
+		for _, c := range pageAndWindowCookies {
+			if !strings.HasPrefix(c.Name, windowCookiePrefix) {
+				pageOnlyCookies = append(pageOnlyCookies, c)
+			}
 		}
 		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+BootstrapPath+"?t="+freshWinTicket, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range pageAndWindowCookies {
+		for _, c := range pageOnlyCookies {
 			req.AddCookie(c)
 		}
 		req.AddCookie(&http.Cookie{Name: sessCookieName, Value: "paired-cred"})
 		resp := do(t, req)
+		setCookies := resp.Cookies()
 		manifest := decodeBootstrapBody(t, resp)
 		if manifest.Remote || !manifest.HostWindow || len(manifest.Backends) != 1 {
 			t.Errorf("fresh window ticket with live paired+page cookies = %+v, want Remote=false HostWindow=true 1 backend", manifest)
+		}
+		plantedWindowCookie := false
+		for _, c := range setCookies {
+			if strings.HasPrefix(c.Name, windowCookiePrefix) {
+				plantedWindowCookie = true
+			}
+		}
+		if !plantedWindowCookie {
+			t.Errorf("fresh window ticket did not issue a window cookie: %+v", setCookies)
+		}
+		// Second use of the same window ticket is spent -> paired cookie controls posture.
+		replayReq, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+BootstrapPath+"?t="+freshWinTicket, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range pageOnlyCookies {
+			replayReq.AddCookie(c)
+		}
+		replayReq.AddCookie(&http.Cookie{Name: sessCookieName, Value: "paired-cred"})
+		replayResp := do(t, replayReq)
+		replayManifest := decodeBootstrapBody(t, replayResp)
+		if !replayManifest.Remote || replayManifest.HostWindow {
+			t.Errorf("replayed window ticket = %+v, want Remote=true HostWindow=false", replayManifest)
 		}
 	})
 
@@ -890,18 +922,24 @@ func TestWSUpgradeMixedCarrierPrecedence(t *testing.T) {
 		}
 		_ = c.Close(websocket.StatusNormalClosure, "")
 
-		for _, badTicket := range []string{spent, "bogus-ticket", "", "%ZZ"} {
+		for _, rawParam := range []string{
+			WSTicketParam + "=" + spent,
+			WSTicketParam + "=bogus-ticket",
+			WSTicketParam + "=",
+			WSTicketParam + "=%ZZ",
+			"%74icket=%ZZ",
+		} {
 			_, resp, err := websocket.Dial(context.Background(),
-				"ws://"+srv.Addr()+WSPath+"?token=matrix-token&"+WSTicketParam+"="+badTicket,
+				"ws://"+srv.Addr()+WSPath+"?token=matrix-token&"+rawParam,
 				&websocket.DialOptions{HTTPHeader: http.Header{
 					"Cookie":                []string{sessCookie},
 					SessionCredentialHeader: []string{"local-cred"},
 				}})
 			if err == nil {
-				t.Fatalf("ticket=%q upgraded instead of refusing", badTicket)
+				t.Fatalf("param=%q upgraded instead of refusing", rawParam)
 			}
 			if resp == nil || resp.StatusCode != http.StatusNotFound {
-				t.Fatalf("ticket=%q status=%v, want 404", badTicket, resp)
+				t.Fatalf("param=%q status=%v, want 404", rawParam, resp)
 			}
 		}
 	})
