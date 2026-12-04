@@ -729,10 +729,10 @@ public class BiometricKeyPlugin extends Plugin {
     /**
      * Verifies once per process whether Android Keystore backs EC P-256 keys
      * in hardware (StrongBox or TEE) via {@link KeyInfo}, matching the exact
-     * contract enforced by {@link #enrollKey(PluginCall)} without prompting
-     * the user. Software-only devices (such as emulators) cache {@code false}
-     * so {@link #isAvailable(PluginCall)} never offers an enrollment that
-     * {@code enrollKey} will reject.
+     * authenticated key-generation contract enforced by
+     * {@link #enrollKey(PluginCall)} without invoking {@code BiometricPrompt}.
+     * Checks any existing enrolled key first so a transient keygen failure
+     * cannot disable an already-enrolled device.
      */
     private boolean hasHardwareBackedKeystore() {
         Boolean cached = cachedHardwareKeystore;
@@ -743,19 +743,23 @@ public class BiometricKeyPlugin extends Plugin {
             if (cachedHardwareKeystore != null) {
                 return cachedHardwareKeystore;
             }
+            if (hasExistingHardwareKey()) {
+                cachedHardwareKeystore = Boolean.TRUE;
+                return true;
+            }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                         && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
                     try {
-                        KeyPair kp = generateProbeKeyPair(true);
+                        KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, true, false);
                         verifyHardwareKeyLevel(kp.getPrivate(), true);
                         cachedHardwareKeystore = Boolean.TRUE;
                         return true;
                     } catch (ProviderException ignored) {
-                        deleteAliasQuietly(HARDWARE_PROBE_ALIAS);
+                        deleteHardwareProbeAlias();
                     }
                 }
-                KeyPair kp = generateProbeKeyPair(false);
+                KeyPair kp = generateKeyPairWithOptions(HARDWARE_PROBE_ALIAS, null, false, false);
                 verifyHardwareKeyLevel(kp.getPrivate(), false);
                 cachedHardwareKeystore = Boolean.TRUE;
                 return true;
@@ -766,21 +770,45 @@ public class BiometricKeyPlugin extends Plugin {
                 Log.w(LOG_TAG, "hardware keystore availability probe failed", e);
                 return false;
             } finally {
-                deleteAliasQuietly(HARDWARE_PROBE_ALIAS);
+                deleteHardwareProbeAlias();
             }
         }
     }
 
-    private KeyPair generateProbeKeyPair(boolean strongBox) throws Exception {
-        KeyPairGenerator kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
-        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(HARDWARE_PROBE_ALIAS, KeyProperties.PURPOSE_SIGN)
-                .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256);
-        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            spec.setIsStrongBoxBacked(true);
+    private boolean hasExistingHardwareKey() {
+        try {
+            KeyStore ks = loadKeyStore();
+            Enumeration<String> aliases = ks.aliases();
+            while (aliases.hasMoreElements()) {
+                String alias = aliases.nextElement();
+                if (!alias.startsWith("ao_stepup_") || HARDWARE_PROBE_ALIAS.equals(alias)) {
+                    continue;
+                }
+                try {
+                    java.security.Key key = ks.getKey(alias, null);
+                    if (key instanceof PrivateKey) {
+                        verifyHardwareKeyLevel((PrivateKey) key, false);
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                    // Skip unreadable or invalidated entries and continue checking.
+                }
+            }
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "failed to inspect existing biometric keys for hardware availability", e);
         }
-        kpg.initialize(spec.build());
-        return kpg.generateKeyPair();
+        return false;
+    }
+
+    private void deleteHardwareProbeAlias() {
+        try {
+            KeyStore ks = loadKeyStore();
+            if (ks.containsAlias(HARDWARE_PROBE_ALIAS)) {
+                ks.deleteEntry(HARDWARE_PROBE_ALIAS);
+            }
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "failed to delete hardware keystore availability probe alias", e);
+        }
     }
 
     private GeneratedKey generateHardwareKeyPair(String alias, byte[] attestationChallenge) throws Exception {

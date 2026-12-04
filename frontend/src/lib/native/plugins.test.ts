@@ -3,7 +3,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const seam = vi.hoisted(() => ({
   native: true,
   available: new Set(['Bundle', 'Push', 'Speech', 'BiometricKey']),
-  registerPlugin: vi.fn((name: string) => ({ __pluginName: name })),
+  registerPlugin: vi.fn((name: string) =>
+    // Mimic Capacitor's real registerPlugin proxy, which answers `then` with a
+    // rejecting function so returning it bare from an async function hangs/fails
+    // unless wrapped in `unthenable(...)`.
+    new Proxy(
+      { __pluginName: name },
+      {
+        get(target, prop) {
+          if (prop === 'then') {
+            return () => {
+              const rejected = Promise.reject(new Error(`"${name}.then()" is not implemented`));
+              rejected.catch(() => {});
+              return rejected;
+            };
+          }
+          return Reflect.get(target, prop, target);
+        },
+      },
+    ),
+  ),
 }));
 
 vi.mock('./platform', () => ({

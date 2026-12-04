@@ -542,6 +542,22 @@ test('the shell boots at its own origin, pairs, unlocks, and navigates', async (
   // `internal/transport/shellorigin.go` make with each other, checked
   // from inside the running WebView rather than from either constant.
   expect(await page.evaluate(() => window.location.origin)).toBe(SHELL_ORIGIN);
+  if (!HUMAN_LOCK) {
+    const bioAvail = await page.evaluate(async () => {
+      const cap = (window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            BiometricKey?: { isAvailable(): Promise<{ available: boolean; reason: string }> };
+          };
+        };
+      }).Capacitor;
+      return cap?.Plugins?.BiometricKey?.isAvailable() ?? null;
+    });
+    expect(
+      bioAvail,
+      'software-only emulator must report no_hardware_keystore so PairingScreen skips the biometric enrollment offer',
+    ).toMatchObject({ available: false, reason: 'no_hardware_keystore' });
+  }
 
   // --- 2. Pairing completes across the reverse forward -----------------
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
