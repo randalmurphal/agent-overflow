@@ -351,6 +351,7 @@ async function fetchAuthenticatedManifest(
   // backend's report. Release their body before renewal or retry so native
   // HTTP transfer slots cannot accumulate.
   if (!resp.ok) await releaseRejectedManifest(resp);
+  let renewalEnded = false;
   if (!resp.ok && CREDENTIAL_REFUSED_STATUSES.has(resp.status) && paired) {
     // The stored access credential may simply have aged out between
     // visits; the refresh exchange decides whether the session is dead.
@@ -379,9 +380,16 @@ async function fetchAuthenticatedManifest(
       // A network failure, throttling, or pending confirmation is not
       // evidence that the renewal credential is dead. Keep retrying.
       throw new Error('paired session renewal unavailable');
+    } else {
+      renewalEnded = true;
     }
   }
   if (!resp.ok) {
+    // Recheck binding before classifying a refusal as terminal so an in-place
+    // re-pair while the first fetch or retry was pending never latches
+    // pairing-required on top of the healthy replacement session. Preserve
+    // BootstrapRejectedError when renewal itself ended the original session.
+    if (!renewalEnded) assertStillBound();
     if (!CREDENTIAL_REFUSED_STATUSES.has(resp.status)) {
       // Transient: the server is up but not serving the manifest yet
       // (a 503 readiness gate with no report, 500 startup failure) or
@@ -430,12 +438,14 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   const url = homeUrl(ticket === ''
     ? '/bootstrap.json'
     : `/bootstrap.json?${PAGE_TICKET_PARAM}=${encodeURIComponent(ticket)}`);
-  const resp = await fetchAuthenticatedManifest(url, '/bootstrap.json', credentialsForUrl(url));
+  const binding = captureManifestBinding(url, HOME_BACKEND);
+  const resp = await fetchAuthenticatedManifest(url, '/bootstrap.json', credentialsForUrl(url), HOME_BACKEND, undefined, binding);
   const contentType = resp.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
     throw new Error(`bootstrap response not JSON: content-type ${clampString(contentType)}`);
   }
   const data = (await resp.json()) as Bootstrap;
+  binding.assertStillBound();
   if (!data || typeof data !== 'object') {
     throw new Error('bootstrap response not an object');
   }
@@ -446,7 +456,8 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // Every check that can refuse the manifest runs before the first thing is
   // published from it, so a refused manifest leaves the page as it was.
   const harnessTiming = readHarnessTimingFromBootstrap(data.harness === true, data.harnessTiming);
-  await observePairedComputerBootstrap(HOME_BACKEND, data.backendId, data.routes);
+  await observePairedComputerBootstrap(HOME_BACKEND, data.backendId, data.routes, binding.stillBound);
+  binding.assertStillBound();
   data.remote = data.remote === true;
   // Locality is this page's half of the capability answer: a page served
   // over loopback IS the owner's screen, and a page served over the

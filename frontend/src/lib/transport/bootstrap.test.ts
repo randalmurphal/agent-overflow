@@ -684,6 +684,136 @@ describe('defaultBootstrap', () => {
       __resetPasskeyOfferForTest();
     }
   });
+
+  it('rejects a HOME manifest if HOME is re-paired while its JSON body is pending', async () => {
+    __resetPasskeyOfferForTest();
+    __resetScopesForTest();
+    clearPairedSession();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: vi.fn(), create: vi.fn() },
+    });
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let resolveJson!: (body: unknown) => void;
+      const pendingJson = new Promise<unknown>((resolve) => { resolveJson = resolve; });
+      const pendingResp = new Response('', { status: 200, headers: { 'content-type': 'application/json' } });
+      vi.spyOn(pendingResp, 'json').mockReturnValue(pendingJson);
+      vi.stubGlobal('fetch', vi.fn(async () => pendingResp));
+
+      const inflight = defaultBootstrap();
+      await vi.waitFor(() => expect(resolveJson).toBeTypeOf('function'));
+
+      // Re-pair HOME while the old manifest's JSON body is still being read.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      resolveJson({
+        wsUrl: SAME_ORIGIN_WS,
+        remote: true,
+        passkeysAvailable: true,
+        sessionScopes: ['settings:write'],
+      });
+      await expect(inflight).rejects.toThrow(/paired session changed/);
+      expect(passkeysUsable(HOME_BACKEND)).toBe(false);
+      expect(passkeyOfferAnswered(HOME_BACKEND)).toBe(false);
+    } finally {
+      clearPairedSession();
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+      __resetScopesForTest();
+    }
+  });
+
+  it('does not classify a stale manifest retry 401 as BootstrapRejectedError after in-place re-pair', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let bootstrapCalls = 0;
+      let resolveRetry!: (resp: Response) => void;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(
+              JSON.stringify({
+                sessionId: 'sess-1',
+                credential: 'cred-sess-1-rotated',
+                refreshSecret: 'ref-sess-1-rotated',
+                expiresAtMs: Date.now() + 900_000,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          bootstrapCalls += 1;
+          if (bootstrapCalls === 1) {
+            return new Response('unauthorized', { status: 401 });
+          }
+          return new Promise<Response>((resolve) => { resolveRetry = resolve; });
+        }),
+      );
+
+      const inflight = defaultBootstrap();
+      await vi.waitFor(() => expect(resolveRetry).toBeTypeOf('function'));
+
+      // Re-pair in-place while the post-renewal retry is in flight.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      resolveRetry(new Response('unauthorized', { status: 401 }));
+
+      const err = await inflight.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(BootstrapRejectedError);
+      expect((err as Error).message).toMatch(/paired session changed/);
+    } finally {
+      clearPairedSession();
+    }
+  });
 });
 
 // A shell serves the bundle from its own origin, so the manifest fetch is

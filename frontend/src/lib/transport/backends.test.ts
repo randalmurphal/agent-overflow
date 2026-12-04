@@ -739,7 +739,7 @@ it('rejects a manifest fetch started with a stale descriptor URL and ignores lat
   const { clearPairedSession, redeemPairing } = await import('./deviceSession');
   const { forgetBackendEndpoint, storeBackendEndpoint } = await import('./homeEndpoint');
   const { __resetPasskeyOfferForTest, passkeysUsable } = await import('./passkey');
-  const { hasScope } = await import('./scopes');
+  const { grantedScopes, hasScope } = await import('./scopes');
   const { WSClient: WSClientMock } = await import('./wsClient');
   const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
   const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
@@ -843,6 +843,9 @@ it('rejects a manifest fetch started with a stale descriptor URL and ignores lat
     await expect(inflight200).rejects.toThrow(/paired session changed/);
     expect(passkeysUsable('studio-late-200')).toBe(false);
     expect(hasScope('settings:write', 'studio-late-200')).toBe(false);
+    // Clearing the replacement session proves no stale carriedScopes were written underneath it.
+    clearPairedSession('studio-late-200');
+    expect(grantedScopes('studio-late-200').source).toBe('unknown');
     detachBackend('studio-late-200');
   } finally {
     clearPairedSession('studio-stale-url');
