@@ -70,9 +70,9 @@ target goes on, while an invalid `AO_GOCACHE_MAX_GIB` fails it;
 ## Generated artifacts
 
 - After changing `info` or `fileAssociations` in `build/config.yml`, run
-  `wails3 task common:update:build-assets` to regenerate platform assets.
+  `go tool wails3 task common:update:build-assets` to regenerate platform assets.
 
-- Regenerate Wails bindings with `wails3 generate bindings -ts`; do not edit
+- Regenerate Wails bindings with `go tool wails3 generate bindings -ts`; do not edit
   `frontend/bindings/` by hand. `build/Taskfile.yml` supplies the normal build
   flags and clean generation. Bound RPC changes also require `make methodgen`;
   see the [app guide](../../internal/app/AGENTS.md).

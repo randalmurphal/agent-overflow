@@ -26,17 +26,21 @@
   import Smartphone from '@lucide/svelte/icons/smartphone';
   import Laptop from '@lucide/svelte/icons/laptop';
   import Check from '@lucide/svelte/icons/check';
+  import ExternalLink from '@lucide/svelte/icons/external-link';
   import {
     MintDevicePairing,
     MintDevicePairingOnNetwork,
     MintOwnDevicePairingOnNetwork,
+    MintPasskeySetupPairing,
     GetNetworkSettings,
     DevicePairingStatus,
     ConfirmDevicePairing,
     CancelDevicePairing,
     type PairingInvite,
     type PairingStatusView,
+    type PasskeyHost,
   } from '../../stores/bindings';
+  import { handleExternalURL } from '../../utils/externalLinks';
   import { getTransportHello, getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { addErrorToast } from '../../stores/toast.svelte';
@@ -63,12 +67,15 @@
      * ordinary pairing and says where it lives; null is unknown and
      * keeps today's offer. */
     canEnrollOwnDevice: boolean | null;
+    /** When non-empty, opens directly in passkey-setup mode targeting one of these HTTPS hosts. */
+    passkeyHosts?: PasskeyHost[];
   }
 
-  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice }: Props = $props();
+  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice, passkeyHosts }: Props = $props();
 
   type Stage =
     | { at: 'choose' }
+    | { at: 'passkey-choose'; error: string }
     | { at: 'computer' }
     | { at: 'legacy-computer' }
     | { at: 'link'; invite: PairingInvite; held: PairingHeld };
@@ -124,8 +131,10 @@
   let stage = $state<Stage>({ at: 'choose' });
   const link = $derived(stage.at === 'link' ? stage : null);
   const screen = $derived(link ? screenOf(link.held) : null);
+  const passkeyMode = $derived((passkeyHosts?.length ?? 0) > 0);
   let access = $state<Access>('full');
   let minting = $state<'phone' | 'browser' | null>(null);
+  let mintingPasskeyHost = $state<string | null>(null);
   type NetworkChoice = 'lan' | 'tailnet';
   let networkChoice = $state<NetworkChoice>('lan');
   let networkOptions = $state<Array<{ value: NetworkChoice; label: string }>>([]);
@@ -175,9 +184,10 @@
 
   function reset(): void {
     stopTimers();
-    stage = { at: 'choose' };
+    stage = (passkeyHosts?.length ?? 0) > 0 ? { at: 'passkey-choose', error: '' } : { at: 'choose' };
     access = 'full';
     minting = null;
+    mintingPasskeyHost = null;
     deciding = false;
     copyState = 'idle';
     networkOptions = [];
@@ -208,14 +218,43 @@
   // the hello-derived flags, and tracking them re-ran this on every
   // hello refresh, throwing a shared link away mid-flow.
   $effect(() => {
-    if (open) untrack(() => { turn = turns.begin(); reset(); });
+    if (open) {
+      untrack(() => {
+        turn = turns.begin();
+        reset();
+        if (passkeyHosts && passkeyHosts.length === 1) {
+          void mintPasskeySetup(passkeyHosts[0].rpId);
+        }
+      });
+    }
     return () => { turns.end(); networkLoads.end(); stopTimers(); };
   });
   // The network list follows the backend's capability, which can land
   // after the modal opened; the stage does not move with it.
   $effect(() => {
-    if (open && explicitNetworks) untrack(() => void loadNetworks());
+    if (open && explicitNetworks && !passkeyMode) untrack(() => void loadNetworks());
   });
+
+  async function mintPasskeySetup(rpId: string): Promise<void> {
+    if (mintingPasskeyHost !== null) return;
+    const at = turn;
+    mintingPasskeyHost = rpId;
+    try {
+      const invite = await call(() => MintPasskeySetupPairing(rpId));
+      onChanged();
+      if (!at.current) return;
+      mintingPasskeyHost = null;
+      turn = turns.begin();
+      stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false } };
+      startWatching(turn, invite.linkId);
+    } catch (err) {
+      const message = `Failed to mint a passkey setup link: ${errString(err)}`;
+      addErrorToast(message, err);
+      if (at.current) stage = { at: 'passkey-choose', error: message };
+    } finally {
+      if (at.current) mintingPasskeyHost = null;
+    }
+  }
 
   async function mint(deviceClass: 'phone' | 'browser', legacy = false): Promise<void> {
     if (cannotMint) return;
@@ -349,8 +388,35 @@
   });
 </script>
 
-<Modal {open} title="Allow a device to connect" {onClose} width="sm">
-  {#if stage.at === 'computer'}
+<Modal {open} title={passkeyMode ? 'Add a passkey' : 'Allow a device to connect'} {onClose} width="sm">
+  {#if stage.at === 'passkey-choose'}
+    <div class="flex flex-col gap-3">
+      {#if mintingPasskeyHost !== null}
+        <p class="text-[0.75rem] text-fg-muted" role="status">Creating passkey setup link…</p>
+      {:else}
+        <p class="text-[0.75rem] leading-snug text-fg-muted">
+          Choose the address where this passkey will work, then open the link in a browser or scan it on your phone.
+        </p>
+        {#if stage.error}
+          <SettingsCallout tone="warn">{stage.error}</SettingsCallout>
+        {/if}
+        <div class="flex flex-col gap-2">
+          {#each passkeyHosts ?? [] as host (host.rpId)}
+            <button
+              type="button"
+              class="flex flex-col items-start gap-0.5 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-2.5 text-left transition-colors hover:border-accent/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              onclick={() => void mintPasskeySetup(host.rpId)}
+            >
+              <span class="text-[0.75rem] font-medium text-fg">
+                {host.source === 'tailnet' ? 'Tailscale' : 'Custom domain'}
+              </span>
+              <span class="font-mono text-[0.6875rem] text-fg-muted">{host.rpId}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else if stage.at === 'computer'}
     {#if open}<ComputerPairingWindow {networkChoice} {access} {ownEnroll} {onChanged} {onClose} />{/if}
   {:else if stage.at === 'legacy-computer'}
     <div class="flex flex-col gap-3">
@@ -444,10 +510,21 @@
     </div>
   {:else if link && screen === 'share'}
     <div class="flex flex-col items-center gap-3">
+      {#if passkeyMode}
+        <p class="text-center text-[0.75rem] leading-snug text-fg-muted">
+          Open this link in a browser on this computer, or scan it on your phone. Compare the numbers on both screens, then tap Save a passkey there.
+        </p>
+      {/if}
       <div class="w-[200px] overflow-hidden rounded-md" aria-label="Pairing QR code">
         <!-- eslint-disable-next-line svelte/no-at-html-tags — uqr output over our own URL -->
         {@html qrSVG}
       </div>
+      {#if passkeyMode}
+        <Button variant="primary" size="sm" class="w-full" onclick={() => void handleExternalURL(link.invite.url)}>
+          <ExternalLink size={14} strokeWidth={1.75} />
+          Open in browser
+        </Button>
+      {/if}
       <div class="flex w-full items-center gap-2">
         <input
           type="text"
@@ -488,10 +565,14 @@
       <span class="flex h-9 w-9 items-center justify-center rounded-full bg-success/15 text-success">
         <Check size={20} strokeWidth={2} />
       </span>
-      <p class="text-[0.8125rem] font-medium text-fg">Device paired</p>
+      <p class="text-[0.8125rem] font-medium text-fg">{passkeyMode ? 'Browser paired' : 'Device paired'}</p>
       <p class="max-w-[36ch] text-[0.75rem] leading-snug text-fg-muted">
-        It holds its own credential now. End a session or revoke the whole
-        device any time from the list behind this dialog.
+        {#if passkeyMode}
+          Tap Save a passkey in that browser to finish adding your passkey.
+        {:else}
+          It holds its own credential now. End a session or revoke the whole
+          device any time from the list behind this dialog.
+        {/if}
       </p>
     </div>
   {:else if link}
@@ -521,7 +602,23 @@
       <Button variant="primary" autofocus onclick={onClose}>Done</Button>
     {:else if screen === 'ended'}
       <Button onclick={onClose}>Close</Button>
-      <Button variant="primary" onclick={() => (stage = { at: 'choose' })}>New link</Button>
+      <Button
+        variant="primary"
+        onclick={() => {
+          if (passkeyMode) {
+            if (passkeyHosts && passkeyHosts.length === 1) {
+              stage = { at: 'passkey-choose', error: '' };
+              void mintPasskeySetup(passkeyHosts[0].rpId);
+            } else {
+              stage = { at: 'passkey-choose', error: '' };
+            }
+          } else {
+            stage = { at: 'choose' };
+          }
+        }}
+      >
+        New link
+      </Button>
     {/if}
   {/snippet}
 </Modal>

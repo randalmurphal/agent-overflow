@@ -152,7 +152,7 @@ jobs:
           # Xcode ships.
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
-          VERSION="$VERSION" wails3 task darwin:package
+          VERSION="$VERSION" GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go tool wails3 task darwin:package
           mkdir -p "dist/release/$VERSION"
           ( cd bin && zip -qry "../dist/release/$VERSION/agent-overflow-darwin-arm64.zip" "agent-overflow.app" )
 

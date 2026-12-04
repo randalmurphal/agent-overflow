@@ -27,7 +27,7 @@ generation, a download, a wait on a provider or a person) declares
 [`internal/transport/AGENTS.md`](../transport/AGENTS.md).
 
 After changing a bound method, regenerate Wails bindings with
-`wails3 generate bindings -ts`, run `make methodgen`, and verify existing
+`go tool wails3 generate bindings -ts`, run `make methodgen`, and verify existing
 `$Call.ByID` values remain stable. App-owned generated models live in
 `frontend/bindings/agent-overflow/internal/app/models.ts`; never edit them
 directly. Keep transport-only adapters on separate unexported types because an

@@ -260,8 +260,8 @@ const (
 	testRPLabel = "Agent Overflow"
 )
 
-func testRelyingParty() RelyingParty {
-	return RelyingParty{ID: testRPID, DisplayName: testRPLabel, Origins: []string{testOrigin}}
+func testRelyingParties() []RelyingParty {
+	return []RelyingParty{{ID: testRPID, DisplayName: testRPLabel, Origins: []string{testOrigin}}}
 }
 
 // verifyingAssertionOptions asserts the ceremony asked for user

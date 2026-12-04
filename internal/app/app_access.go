@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -299,7 +300,7 @@ func (a *App) DevicePairingStatus(linkID string) (PairingStatusView, error) {
 //ao:scope access:admin
 //ao:route home
 //ao:remote
-func (a *App) ConfirmDevicePairing(linkID string) error {
+func (a *App) ConfirmDevicePairing(ctx context.Context, linkID string) error {
 	state, err := a.accessState()
 	if err != nil {
 		return err
@@ -308,7 +309,11 @@ func (a *App) ConfirmDevicePairing(linkID string) error {
 	// gone, until its cancellation is durable: the identity pairing gate
 	// (computerPairingGate) admits the confirmation. The store's
 	// settled-state guard decides everything else.
-	_, err = state.sessions.ConfirmPairing(linkID)
+	//
+	// Grant a post-pairing passkey enrollment permit ONLY when confirmed by
+	// a true local host owner (never from a remote session or a proxied
+	// device-bound browser).
+	_, err = state.sessions.ConfirmPairingAsOwner(linkID, a.callerIsLocalOwner(ctx))
 	switch {
 	case err == nil:
 		NotifyOwnDevices(a)

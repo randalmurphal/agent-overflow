@@ -165,7 +165,7 @@ func newAgentChain(t *testing.T, n int) *agentChain {
 			cancel()
 			t.Fatalf("pair computer %d with the next: %v", i, err)
 		}
-		if err := c.apps[i+1].ConfirmDevicePairing(invite.LinkID); err != nil {
+		if err := c.apps[i+1].ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 			cancel()
 			t.Fatalf("confirm the pairing of computer %d: %v", i, err)
 		}

@@ -76,6 +76,7 @@
   let remoteReachable = $state(true);
   let pairOpen = $state(false);
   let auditOpen = $state(false);
+  let passkeysRefresh = $state(0);
   // Two-step revoke: first click arms, second click within the window
   // commits. One armed control at a time; the id names device:<id> or
   // session:<id> so the two kinds cannot arm each other.
@@ -540,9 +541,14 @@
          `access:admin` like every RPC on this screen, and mounting it
          only here is what keeps that a structural fact rather than a
          second copy of the check. -->
-    <details class="mt-4 rounded-lg border border-border-subtle p-3">
+    <details
+      class="mt-4 rounded-lg border border-border-subtle p-3"
+      ontoggle={(e) => {
+        if (e.currentTarget.open) passkeysRefresh += 1;
+      }}
+    >
       <summary class="cursor-pointer text-sm font-medium text-fg">Security &amp; passkeys</summary>
-      <div class="mt-3"><PasskeysBlock /></div>
+      <div class="mt-3"><PasskeysBlock refreshKey={passkeysRefresh} onChanged={() => void load()} /></div>
     </details>
 
     {#if audit.length > 0}

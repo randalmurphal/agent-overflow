@@ -203,7 +203,7 @@ func TestComputerPairingAConfirmationThatCannotAdmitEndsThePairing(t *testing.T)
 	if _, err := b.app.identityState().sessions.RevokeDevice(link.DeviceID); err != nil {
 		t.Fatal(err)
 	}
-	err = b.app.ConfirmDevicePairing(invite.LinkID)
+	err = b.app.ConfirmDevicePairing(context.Background(), invite.LinkID)
 	if !errors.Is(err, identity.ErrPairingNotCompleted) {
 		t.Fatalf("confirming a pairing whose device was revoked = %v, want it reported not completed", err)
 	}
@@ -226,7 +226,7 @@ func TestComputerPairingAConfirmationWhoseWriteFailsCanBeRetried(t *testing.T) {
 	invite, _ := exchangeComputerPairing(t, b)
 	client := redeemComputerInvitation(t, b, invite)
 	execOnStore(t, path, `CREATE TRIGGER reject_activation BEFORE UPDATE OF activated_at ON sessions BEGIN SELECT RAISE(ABORT, 'test activation failure'); END`)
-	err := b.app.ConfirmDevicePairing(invite.LinkID)
+	err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID)
 	if err == nil || errors.Is(err, identity.ErrPairingNotCompleted) {
 		t.Fatalf("a confirmation whose write failed = %v, want the storage error", err)
 	}
@@ -234,7 +234,7 @@ func TestComputerPairingAConfirmationWhoseWriteFailsCanBeRetried(t *testing.T) {
 		t.Fatalf("the window after a failed confirmation = %+v (%v), want ready", status, err)
 	}
 	execOnStore(t, path, `DROP TRIGGER reject_activation`)
-	if err := b.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := b.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("the retry after storage recovered: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

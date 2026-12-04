@@ -165,7 +165,7 @@ func TestNoMintPathAdmitsARevokedDevice(t *testing.T) {
 
 	t.Run("FinishPasskeySignIn", func(t *testing.T) {
 		sessions, _, _, owner, _ := newFixture(t)
-		sessions.SetRelyingParty(testRelyingParty)
+		sessions.SetRelyingParties(testRelyingParties)
 		auth := newSoftAuthenticator(t)
 		enroll(t, sessions, owner.ID, auth)
 		first := signedInSession(t, sessions, auth)

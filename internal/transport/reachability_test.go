@@ -214,6 +214,7 @@ func TestStepUpMethodsAreTheSpecSet(t *testing.T) {
 		"SetWebviewGPUVsyncDisabled":    "launcher WebView2 flag write: changes how the next launch renders",
 		"SetProjectWorktreeSetup":       "worktree-setup recipe write: stores argv that runs unattended on every worktree cut",
 		"BeginPasskeyRegistration":      "registering a credential that admits a future caller, on the same argument as minting a pairing link",
+		"MintPasskeySetupPairing":       "minting a full-access browser pairing invitation for passkey enrollment on a live passkey host",
 		"RequestServiceUpdate": "replacing the code this machine runs: §7's remote update trigger, " +
 			"which the spec admits precisely on the condition that it rides step-up",
 		"RunProviderUpdate":         "replacing the provider CLI this machine runs, the same class of act as RequestServiceUpdate",

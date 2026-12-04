@@ -55,19 +55,20 @@ var armWords = []string{
 // nothing per connection; a wrong one is the leak this guard exists to
 // catch.
 var notPerConnectionMethods = map[string]string{
-	"AttachThreadWorktree":      "attaches a git worktree to a thread row; the directory outlives every connection, and detaching it is a deliberate act, not a teardown",
-	"BeginThreadTransfer":       "starts a transfer in the durable transfer journal, which runs to its end whoever is connected",
-	"BeginDraftProjectTransfer": "starts a draft copy in the durable transfer journal, which runs to its end whoever is connected",
-	"BeginPasskeyRegistration":  "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
-	"BeginPasskeyStepUp":        "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
-	"OpenAIKeyFile":             "\"OpenAI\" is the vendor; it reads the key file's state",
-	"EditOpenAIKeyFile":         "creates the key file and opens it in the user's editor, a process of its own",
-	"OpenExternalURL":           "hands an address to the system browser",
-	"OpenInEditor":              "starts the user's editor, a process of its own",
-	"OpenTrackerTokenPage":      "hands an address to the system browser",
-	"OpenPRThread":              "creates a thread row, which outlives every connection",
-	"OpenTerminal":              "starts a terminal of the thread; every client shows it, and CloseTerminal or the thread's end closes it",
-	"ThreadToolWatch":           "answers one forwarded thread_status wait and holds nothing once it returns",
+	"AttachThreadWorktree":           "attaches a git worktree to a thread row; the directory outlives every connection, and detaching it is a deliberate act, not a teardown",
+	"BeginThreadTransfer":            "starts a transfer in the durable transfer journal, which runs to its end whoever is connected",
+	"BeginDraftProjectTransfer":      "starts a draft copy in the durable transfer journal, which runs to its end whoever is connected",
+	"BeginPasskeyRegistration":       "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
+	"BeginPairedPasskeyRegistration": "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
+	"BeginPasskeyStepUp":             "starts a ceremony the session core holds in memory, single-use and expiring with identity.PasskeyCeremonyTTL",
+	"OpenAIKeyFile":                  "\"OpenAI\" is the vendor; it reads the key file's state",
+	"EditOpenAIKeyFile":              "creates the key file and opens it in the user's editor, a process of its own",
+	"OpenExternalURL":                "hands an address to the system browser",
+	"OpenInEditor":                   "starts the user's editor, a process of its own",
+	"OpenTrackerTokenPage":           "hands an address to the system browser",
+	"OpenPRThread":                   "creates a thread row, which outlives every connection",
+	"OpenTerminal":                   "starts a terminal of the thread; every client shows it, and CloseTerminal or the thread's end closes it",
+	"ThreadToolWatch":                "answers one forwarded thread_status wait and holds nothing once it returns",
 }
 
 func TestArmingMethodsAreTiedToTheirConnection(t *testing.T) {

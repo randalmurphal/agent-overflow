@@ -278,8 +278,12 @@ export {
   // granted. Signing IN has no binding at all — its caller holds no
   // session, so it is an HTTP route (transport/deviceSession.ts).
   BeginPasskeyRegistration,
+  BeginPairedPasskeyRegistration,
   FinishPasskeyRegistration,
   ListPasskeys,
+  ListPasskeyHosts,
+  PasskeyEnrollmentOffered,
+  MintPasskeySetupPairing,
   DeletePasskey,
   BeginPasskeyStepUp,
 
@@ -957,6 +961,7 @@ export type {
   PairingInvite,
   PairingStatusView,
   DeviceRevocationResult,
+  PasskeyHost,
   PasskeySummary,
   PushSenderStatus,
   ServiceUpdateStatus,

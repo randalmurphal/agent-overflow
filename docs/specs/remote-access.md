@@ -407,9 +407,18 @@ The revocation RPC and its UI wait for the device-management surface.
 
 ### Passkeys (where a real domain fronts the backend, §7)
 
-`go-webauthn`. RP ID = the backend's canonical domain. Registered from
-an already-paired session (pairing bootstraps, passkey hardens). Uses:
-new-device sign-in without a code, browser re-auth after short-TTL
+`go-webauthn`. RP ID = the request host's matching active relying party:
+either the backend's canonical domain or the live Tailscale HTTPS MagicDNS
+hostname (`*.ts.net`, when Tailscale HTTPS is attached). Both may be active
+at once; each host runs ceremonies under its own RP ID, and credentials
+carry their `RPID` so `ListPasskeys` reports both `Usable` and `UsableHere`.
+Registered from an already-paired session (pairing bootstraps, passkey
+hardens): either under `//ao:stepup` on an active passkey host, or once
+via a single-use, 5-minute, session-bound enrollment permit granted when
+the local host directly confirms a full-access browser or phone pairing
+(`BeginPairedPasskeyRegistration`, never reusable as a step-up token;
+`MintPasskeySetupPairing` opens that flow from the desktop Settings UI).
+Uses: new-device sign-in without a code, browser re-auth after short-TTL
 expiry, and **mandatory step-up** for the catastrophic set (below).
 Cross-device (phone signs for a browser via QR) is native CTAP hybrid.
 Fallback is always pairing.

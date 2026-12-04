@@ -3,10 +3,12 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -26,9 +28,14 @@ type stubAuth struct {
 	grant      TokenGrant
 	reason     string
 	renewGood  bool
-	// passkeys is what PasskeysAvailable answers. False by default, which
-	// is the state of a backend with no canonical domain.
+	// passkeys is what PasskeysAvailableFor answers when passkeyHosts is nil.
+	// False by default, which is the state of a backend with no passkey domain.
 	passkeys bool
+	// passkeyHosts, when non-empty, scopes PasskeysAvailableFor and
+	// BeginPasskeySignIn to those exact normalized host labels.
+	passkeyHosts map[string]bool
+	// lastBeginHost records the host passed to BeginPasskeySignIn.
+	lastBeginHost string
 	// challenge is what a begin hands back when passkeys are available.
 	challenge PasskeyChallenge
 	// beginCount records how many ceremonies were started, so a route that
@@ -57,17 +64,25 @@ func (s *stubAuth) RenewSession(req SessionRenewal) (TokenGrant, string) {
 	return s.grant, s.reason
 }
 
-func (s *stubAuth) PasskeysAvailable() bool {
+func (s *stubAuth) PasskeysAvailableFor(host string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.passkeyHosts) > 0 {
+		return s.passkeyHosts[host]
+	}
 	return s.passkeys
 }
 
-func (s *stubAuth) BeginPasskeySignIn() (PasskeyChallenge, string) {
+func (s *stubAuth) BeginPasskeySignIn(host string) (PasskeyChallenge, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.beginCount++
-	if !s.passkeys {
+	s.lastBeginHost = host
+	available := s.passkeys
+	if len(s.passkeyHosts) > 0 {
+		available = s.passkeyHosts[host]
+	}
+	if !available {
 		return PasskeyChallenge{}, "passkey_unavailable"
 	}
 	return s.challenge, ""
@@ -700,7 +715,7 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		return manifest
 	}
 
-	readHealth := func(t *testing.T, f *serverFixture, host string) Health {
+	readHealth := func(t *testing.T, f *serverFixture, host, origin string) Health {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+HealthPath, nil)
 		if err != nil {
@@ -708,6 +723,9 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		}
 		if host != "" {
 			req.Host = host
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -725,30 +743,65 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 	}
 
 	t.Run("available", func(t *testing.T) {
-		auth := &stubAuth{passkeys: true}
+		auth := &stubAuth{passkeyHosts: map[string]bool{
+			"https://ao.example.test":     true,
+			"https://node.example.ts.net": true,
+		}}
 		f := newServerFixtureWith(t, func(cfg *Config) {
 			cfg.AuthEndpoints = auth
 			cfg.CanonicalHost = "ao.example.test"
 			cfg.RequireReadyForBootstrap = true
 		})
-		f.srv.SetAuxiliaryHosts([]string{"node.example.ts.net"})
+		f.srv.SetAuxiliaryHosts([]string{"node.example.ts.net", "other.example.ts.net"})
 		// Before MarkReady, /healthz must not advertise passkeys while
 		// /auth/passkey/begin is still readiness-gated.
-		if readHealth(t, f, "ao.example.test").PasskeysAvailable {
+		if readHealth(t, f, "ao.example.test", "").PasskeysAvailable {
 			t.Fatal("/healthz advertised passkeys before MarkReady")
 		}
 		f.srv.MarkReady()
-		if !read(t, f).PasskeysAvailable {
-			t.Fatal("the manifest hid an available passkey surface; the pairing screen would never offer it")
+		if read(t, f).PasskeysAvailable {
+			t.Fatal("the loopback manifest advertised passkeys for a non-passkey host")
 		}
-		if !readHealth(t, f, "ao.example.test:443").PasskeysAvailable {
+		// Supported loopback reverse-proxy canonical domain on default 443 -> https.
+		if !readHealth(t, f, "ao.example.test:443", "").PasskeysAvailable {
 			t.Fatal("/healthz hid passkeys for the configured canonical host")
 		}
-		if readHealth(t, f, "").PasskeysAvailable {
-			t.Fatal("/healthz advertised passkeys on loopback instead of the canonical host")
+		// Plain HTTP request for tailnet host must NOT advertise HTTPS-only passkeys.
+		if readHealth(t, f, "node.example.ts.net", "").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys over plain HTTP for tailnet host")
 		}
-		if readHealth(t, f, "node.example.ts.net").PasskeysAvailable {
-			t.Fatal("/healthz advertised passkeys on a different hostname that cannot run the RP ceremony")
+		// TLS request for tailnet host DOES advertise passkeys.
+		tlsReq := httptest.NewRequest(http.MethodGet, "https://node.example.ts.net"+HealthPath, nil)
+		tlsReq.TLS = &tls.ConnectionState{}
+		tlsReq.RemoteAddr = "100.64.0.2:44321"
+		tlsRec := httptest.NewRecorder()
+		f.srv.handleHealthz(tlsRec, tlsReq)
+		var tlsHealth Health
+		if err := json.NewDecoder(tlsRec.Body).Decode(&tlsHealth); err != nil {
+			t.Fatalf("decode TLS healthz: %v", err)
+		}
+		if !tlsHealth.PasskeysAvailable {
+			t.Fatal("/healthz hid passkeys over TLS for the active tailnet HTTPS host")
+		}
+		// Wrong port over TLS must NOT match the 443-only tailnet origin.
+		wrongPortReq := httptest.NewRequest(http.MethodGet, "https://node.example.ts.net:9443"+HealthPath, nil)
+		wrongPortReq.TLS = &tls.ConnectionState{}
+		wrongPortReq.RemoteAddr = "100.64.0.2:44321"
+		wrongPortRec := httptest.NewRecorder()
+		f.srv.handleHealthz(wrongPortRec, wrongPortReq)
+		var wrongPortHealth Health
+		if err := json.NewDecoder(wrongPortRec.Body).Decode(&wrongPortHealth); err != nil {
+			t.Fatalf("decode wrong-port healthz: %v", err)
+		}
+		if wrongPortHealth.PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys for an unconfigured TLS port")
+		}
+		// Unrelated Origin header on loopback Host must NOT query canonical domain availability.
+		if readHealth(t, f, "", "https://ao.example.test").PasskeysAvailable {
+			t.Fatal("/healthz trusted an unrelated Origin header on loopback Host")
+		}
+		if readHealth(t, f, "other.example.ts.net", "").PasskeysAvailable {
+			t.Fatal("/healthz advertised passkeys on a hostname with no passkey relying party")
 		}
 	})
 	t.Run("no relying party", func(t *testing.T) {
@@ -757,7 +810,7 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		if read(t, f).PasskeysAvailable {
 			t.Fatal("the manifest offered a surface that would refuse every ceremony")
 		}
-		if readHealth(t, f, "").PasskeysAvailable {
+		if readHealth(t, f, "", "").PasskeysAvailable {
 			t.Fatal("/healthz offered a surface that would refuse every ceremony")
 		}
 	})
@@ -766,7 +819,7 @@ func TestBootstrapPublishesPasskeyAvailability(t *testing.T) {
 		if read(t, f).PasskeysAvailable {
 			t.Fatal("a backend with no session core advertised passkeys")
 		}
-		if readHealth(t, f, "").PasskeysAvailable {
+		if readHealth(t, f, "", "").PasskeysAvailable {
 			t.Fatal("/healthz advertised passkeys with no session core")
 		}
 	})

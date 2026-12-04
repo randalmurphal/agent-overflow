@@ -125,29 +125,33 @@ func (s *Store) UserByWebAuthnHandle(handle []byte) (User, error) {
 		  WHERE webauthn_user_handle = ? AND webauthn_user_handle IS NOT NULL`, handle))
 }
 
+func validatePasskey(passkey Passkey) (string, error) {
+	if strings.TrimSpace(passkey.ID) == "" {
+		return "", fmt.Errorf("%w: passkey id", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(passkey.UserID) == "" {
+		return "", fmt.Errorf("%w: passkey user id", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(passkey.Label) == "" {
+		return "", fmt.Errorf("%w: passkey label", ErrIdentityFieldRequired)
+	}
+	if len(passkey.CredentialID) == 0 {
+		return "", fmt.Errorf("%w: passkey credential id", ErrIdentityFieldRequired)
+	}
+	if len(passkey.PublicKey) == 0 {
+		return "", fmt.Errorf("%w: passkey public key", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(passkey.RPID) == "" {
+		return "", fmt.Errorf("%w: passkey relying party id", ErrIdentityFieldRequired)
+	}
+	return encodeTransports(passkey.Transports)
+}
+
 // CreatePasskey records one registered credential. The unique index on
 // `credential_id` refuses a second row for the same authenticator
 // credential rather than letting two accounts claim it.
 func (s *Store) CreatePasskey(passkey Passkey) error {
-	if strings.TrimSpace(passkey.ID) == "" {
-		return fmt.Errorf("%w: passkey id", ErrIdentityFieldRequired)
-	}
-	if strings.TrimSpace(passkey.UserID) == "" {
-		return fmt.Errorf("%w: passkey user id", ErrIdentityFieldRequired)
-	}
-	if strings.TrimSpace(passkey.Label) == "" {
-		return fmt.Errorf("%w: passkey label", ErrIdentityFieldRequired)
-	}
-	if len(passkey.CredentialID) == 0 {
-		return fmt.Errorf("%w: passkey credential id", ErrIdentityFieldRequired)
-	}
-	if len(passkey.PublicKey) == 0 {
-		return fmt.Errorf("%w: passkey public key", ErrIdentityFieldRequired)
-	}
-	if strings.TrimSpace(passkey.RPID) == "" {
-		return fmt.Errorf("%w: passkey relying party id", ErrIdentityFieldRequired)
-	}
-	transports, err := encodeTransports(passkey.Transports)
+	transports, err := validatePasskey(passkey)
 	if err != nil {
 		return err
 	}
@@ -165,6 +169,63 @@ func (s *Store) CreatePasskey(passkey Passkey) error {
 		return fmt.Errorf("store: create passkey: %w", err)
 	}
 	return nil
+}
+
+// CreatePasskeyForLiveSession records passkey only if sessionID (and its owning
+// device) are still active, confirmed, unrevoked, and unexpired within the same
+// SQLite transaction. Returns (false, nil) when the session or device is no
+// longer live, preventing a concurrent revocation from being outraced by a
+// passkey insert.
+func (s *Store) CreatePasskeyForLiveSession(passkey Passkey, sessionID string, now int64) (bool, error) {
+	transports, err := validatePasskey(passkey)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("store: create passkey begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var live int
+	err = tx.QueryRow(
+		`SELECT 1
+		 FROM sessions s
+		 JOIN devices d ON d.id = s.device_id
+		 WHERE s.id = ?
+		   AND s.user_id = ?
+		   AND s.revoked_at IS NULL
+		   AND d.revoked_at IS NULL
+		   AND s.activated_at IS NOT NULL
+		   AND (s.expires_at IS NULL OR s.expires_at > ?)`,
+		sessionID, passkey.UserID, now,
+	).Scan(&live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: check session before create passkey: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO passkeys (`+passkeyColumns+`)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		passkey.ID, passkey.UserID, strings.TrimSpace(passkey.Label),
+		passkey.CredentialID, passkey.PublicKey,
+		passkey.AttestationType, passkey.AttestationFormat, transports,
+		passkey.AAGUID, passkey.Attachment, passkey.RPID,
+		passkey.SignCount, boolToInt(passkey.CloneWarning),
+		boolToInt(passkey.UserVerified), boolToInt(passkey.BackupEligible),
+		boolToInt(passkey.BackupState), passkey.CreatedAt, passkey.LastUsedAt,
+	); err != nil {
+		return false, fmt.Errorf("store: create passkey: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("store: create passkey commit: %w", err)
+	}
+	return true, nil
 }
 
 // PasskeyByCredentialID resolves the credential an assertion named.

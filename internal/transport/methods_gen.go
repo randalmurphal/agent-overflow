@@ -92,6 +92,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "BeginDictation", ID: 3647000619, Scope: "threads:operate", Route: "selected"},                                                    // main.App.BeginDictation
 	{Name: "BeginDraftProjectTransfer", ID: 3256859589, Scope: "threads:operate", Route: "thread", Remote: true},                             // main.App.BeginDraftProjectTransfer
 	{Name: "BeginLiveDictation", ID: 110177777, Scope: "threads:operate", Route: "selected"},                                                 // main.App.BeginLiveDictation
+	{Name: "BeginPairedPasskeyRegistration", ID: 197469012, Scope: "access:admin", Route: "home", Remote: true},                              // main.App.BeginPairedPasskeyRegistration
 	{Name: "BeginPasskeyRegistration", ID: 1189501287, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                     // main.App.BeginPasskeyRegistration
 	{Name: "BeginPasskeyStepUp", ID: 3214812657, Scope: "session", Route: "home"},                                                            // main.App.BeginPasskeyStepUp
 	{Name: "BeginThreadTransfer", ID: 3037746585, Scope: "threads:operate", Route: "thread", Remote: true},                                   // main.App.BeginThreadTransfer
@@ -338,6 +339,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ListPRCommits", ID: 4110818691, Scope: "git:operate", Route: "workspace"},                                                        // main.App.ListPRCommits
 	{Name: "ListPRDiffReviewComments", ID: 4107523902, Scope: "git:operate", Route: "selected"},                                              // main.App.ListPRDiffReviewComments
 	{Name: "ListPRReviewThreads", ID: 763649720, Scope: "git:operate", Route: "selected"},                                                    // main.App.ListPRReviewThreads
+	{Name: "ListPasskeyHosts", ID: 2091681810, Scope: "access:admin", Route: "home", Remote: true},                                           // main.App.ListPasskeyHosts
 	{Name: "ListPasskeys", ID: 3860831272, Scope: "access:admin", Route: "home"},                                                             // main.App.ListPasskeys
 	{Name: "ListPendingInteractiveRequests", ID: 4186874978, Scope: "approvals:respond", Route: "thread"},                                    // main.App.ListPendingInteractiveRequests
 	{Name: "ListProjectPipelines", ID: 647538989, Scope: "git:operate", Route: "project"},                                                    // main.App.ListProjectPipelines
@@ -383,6 +385,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "MintOwnDeviceIntroduction", ID: 1417567029, Scope: "session", Route: "home", Remote: true},                                       // main.App.MintOwnDeviceIntroduction
 	{Name: "MintOwnDevicePairing", ID: 939299731, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                          // main.App.MintOwnDevicePairing
 	{Name: "MintOwnDevicePairingOnNetwork", ID: 1802705420, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                // main.App.MintOwnDevicePairingOnNetwork
+	{Name: "MintPasskeySetupPairing", ID: 3609998752, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                      // main.App.MintPasskeySetupPairing
 	{Name: "MintPreviewURL", ID: 1471520668, Scope: "preview:open", Route: "thread", Remote: true},                                           // main.App.MintPreviewURL
 	{Name: "MintReadAloudTicket", ID: 1195194428, Scope: "threads:operate", Route: "selected"},                                               // main.App.MintReadAloudTicket
 	{Name: "MintTrackerAttachmentDownloadTicket", ID: 3749273758, Scope: "tracker:read", Route: "home"},                                      // main.App.MintTrackerAttachmentDownloadTicket
@@ -410,6 +413,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "OpenWorkspaceDiff", ID: 3558532873, Scope: "files:read", Route: "workspace"},                                                     // main.App.OpenWorkspaceDiff
 	{Name: "PairAgentComputer", ID: 3436727647, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true},                        // main.App.PairAgentComputer
 	{Name: "ParseCommentSuggestions", ID: 3277517862, Scope: "git:operate", Route: "home"},                                                   // main.App.ParseCommentSuggestions
+	{Name: "PasskeyEnrollmentOffered", ID: 3202244122, Scope: "access:admin", Route: "home", Remote: true},                                   // main.App.PasskeyEnrollmentOffered
 	{Name: "PinThread", ID: 1748405812, Scope: "threads:operate", Route: "thread"},                                                           // main.App.PinThread
 	{Name: "PinTrackerWidget", ID: 610896236, Scope: "tracker:operate", Route: "home"},                                                       // main.App.PinTrackerWidget
 	{Name: "PostPRComment", ID: 3141095494, Scope: "git:operate", Route: "selected"},                                                         // main.App.PostPRComment

@@ -256,7 +256,9 @@ func (e appEnrollment) Status(linkID string) (appservice.PairingStatusView, erro
 	return e.app.DevicePairingStatus(linkID)
 }
 
-func (e appEnrollment) Confirm(linkID string) error { return e.app.ConfirmDevicePairing(linkID) }
+func (e appEnrollment) Confirm(linkID string) error {
+	return e.app.ConfirmDevicePairing(context.Background(), linkID)
+}
 
 func (e appEnrollment) Cancel(linkID string) error { return e.app.CancelDevicePairing(linkID) }
 

@@ -73,15 +73,22 @@ type Sessions struct {
 	// and what a restart costs.
 	proofs *proofReplay
 
-	// passkeyMu guards the three passkey fields below. A lock of its own
+	// confirmPermitMu serializes pairing confirmation + enrollment permit
+	// publication against permit reads and revocation drops so a newly
+	// activated session cannot observe a false negative before publication
+	// and a concurrent revocation cannot be overwritten by a late grant.
+	// Lock order: confirmPermitMu -> pairingGate -> passkeyMu.
+	confirmPermitMu sync.RWMutex
+
+	// passkeyMu guards the passkey fields below. A lock of its own
 	// rather than `mu`, because `mu` is held on the per-RPC fast path and
 	// must never be waiting behind a ceremony book being scanned.
 	passkeyMu sync.Mutex
-	// relyingParty resolves what a passkey ceremony runs under, from the
-	// boot's live network settings (passkey.go). Nil until the boot calls
-	// SetRelyingParty, and a nil resolver means every passkey surface
-	// refuses rather than guessing a domain.
-	relyingParty func() RelyingParty
+	// relyingParties resolves every relying party a passkey ceremony may run
+	// under right now, from live in-memory network/tailnet state (passkey.go).
+	// Nil until the boot calls SetRelyingParties, and a nil resolver means
+	// every passkey surface refuses rather than guessing a domain.
+	relyingParties func() []RelyingParty
 	// ceremonies is the outstanding-challenge book: bounded, expiring, and
 	// single-use. The library accepts SessionData replay, so this map is
 	// the only thing that makes a challenge answerable once.
@@ -90,6 +97,10 @@ type Sessions struct {
 	// session that proved it. Process-local and short-lived on purpose: a
 	// step-up that survived a restart would be standing elevation.
 	stepUps map[string]stepUpGrant
+	// enrollmentPermits holds purpose-scoped, single-use passkey registration
+	// permits granted to freshly host-confirmed full-access sessions. Never
+	// satisfies general //ao:stepup gates.
+	enrollmentPermits map[string]passkeyEnrollmentPermit
 
 	// releasedTo is the OnLinksReleased function.
 	releasedTo atomic.Pointer[func(threadIDs []string)]
@@ -148,14 +159,15 @@ func NewSessions(st *store.Store, backendID string) (*Sessions, error) {
 		return nil, errors.New("identity: a backend id is required")
 	}
 	return &Sessions{
-		store:      st,
-		backendID:  backendID,
-		now:        time.Now,
-		live:       make(map[string]store.Session),
-		keys:       make(map[string]*secret.Bytes),
-		proofs:     newProofReplay(),
-		ceremonies: make(map[string]passkeyCeremony),
-		stepUps:    make(map[string]stepUpGrant),
+		store:             st,
+		backendID:         backendID,
+		now:               time.Now,
+		live:              make(map[string]store.Session),
+		keys:              make(map[string]*secret.Bytes),
+		proofs:            newProofReplay(),
+		ceremonies:        make(map[string]passkeyCeremony),
+		stepUps:           make(map[string]stepUpGrant),
+		enrollmentPermits: make(map[string]passkeyEnrollmentPermit),
 	}, nil
 }
 
@@ -502,6 +514,7 @@ func (s *Sessions) RevokeSession(sessionID string) (bool, error) {
 // the fast path, the sockets, the released spawn links and the audit row.
 func (s *Sessions) sessionRevoked(sessionID string, moved bool, released []string) {
 	s.forget(sessionID)
+	s.dropPasskeyEnrollmentPermit(sessionID)
 	closed := s.closeConns(sessionID)
 	s.linksReleased(released)
 	if moved {
@@ -553,6 +566,7 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 		return DeviceRevocation{}, err
 	}
 	s.forgetAll(revoked.SessionIDs)
+	s.dropPasskeyEnrollmentPermits(revoked.SessionIDs)
 	closed := 0
 	for _, id := range revoked.SessionIDs {
 		closed += s.closeConns(id)

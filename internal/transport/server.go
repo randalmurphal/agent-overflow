@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -2033,7 +2034,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		BackendID:         backendID,
 		BackendName:       s.backendName(),
 		ReplicaGeneration: replicaGeneration,
-		PasskeysAvailable: s.passkeysAvailable(),
+		PasskeysAvailable: s.passkeysAvailableFor(r, true),
 		Backends:          attached,
 		Routes:            routes,
 	})
@@ -2101,25 +2102,95 @@ type Health struct {
 	PasskeysAvailable bool `json:"passkeysAvailable,omitempty"`
 }
 
-func (s *Server) passkeysAvailable() bool {
-	return s.cfg.AuthEndpoints != nil && s.cfg.AuthEndpoints.PasskeysAvailable()
+// requestPasskeyHost extracts the normalized host label a passkey ceremony or
+// availability probe targets: the Origin header's host when present (so a
+// cross-origin shell gets a clean passkey_unavailable instead of a browser
+// SecurityError), otherwise r.Host. Selection only; security relies on the
+// WebAuthn ceremony's pinned RelyingParty origins and signed rpIdHash.
+func requestPasskeyHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		if u, err := url.Parse(origin); err == nil && u.Host != "" {
+			return hostLabel(u.Host)
+		}
+		return ""
+	}
+	return hostLabel(r.Host)
+}
+
+// requestPasskeyOrigin resolves the scheme://host[:port] origin for passkey
+// availability and sign-in checks. Unauthenticated GET /healthz passes
+// trustOriginHeader=false so a caller on another admitted Host cannot probe
+// arbitrary Origin headers. Authenticated /bootstrap.json and Origin-checked
+// POST /auth/passkey/signin/begin may consult a valid Origin header.
+func (s *Server) requestPasskeyOrigin(r *http.Request, trustOriginHeader bool) string {
+	if r == nil {
+		return ""
+	}
+	if trustOriginHeader {
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Scheme == "" || u.Host == "" {
+				return ""
+			}
+			scheme := strings.ToLower(u.Scheme)
+			if scheme != "https" && scheme != "http" {
+				return ""
+			}
+			return origin
+		}
+	}
+	rawHost := strings.TrimSpace(r.Host)
+	if rawHost == "" {
+		return ""
+	}
+	host := hostLabel(rawHost)
+	if host == "" {
+		return ""
+	}
+	port := ""
+	if _, p, err := net.SplitHostPort(rawHost); err == nil {
+		port = p
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	} else if loopback.PeerAddress(r.RemoteAddr) {
+		// A same-host TLS-terminating reverse proxy forwards the canonical
+		// domain over loopback HTTP for default port 443.
+		if canon := s.CanonicalHost(); canon != "" && host == canon && (port == "" || port == "443") {
+			scheme = "https"
+		}
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host
+}
+
+func (s *Server) passkeysAvailableFor(r *http.Request, trustOriginHeader bool) bool {
+	if s.cfg.AuthEndpoints == nil {
+		return false
+	}
+	target := s.requestPasskeyOrigin(r, trustOriginHeader)
+	if target == "" {
+		return false
+	}
+	return s.cfg.AuthEndpoints.PasskeysAvailableFor(target)
 }
 
 // healthPasskeysAvailable reports whether /healthz should advertise passkey
-// sign-in for THIS request. Uses only live in-memory state (never stats
-// settings on disk) and requires readiness plus a request Host matching the
-// configured canonical domain, so pre-ready boots and other hostnames (such
-// as a tailnet ts.net URL when a separate canonical domain is configured)
-// never advertise a ceremony that would fail origin or readiness verification.
+// sign-in for THIS request. Requires readiness and delegates to the live
+// in-memory relying-party resolver using the request authority (never an
+// arbitrary Origin header), so pre-ready boots, plain HTTP listeners, and
+// non-passkey hostnames never advertise a ceremony that would fail.
 func (s *Server) healthPasskeysAvailable(r *http.Request) bool {
-	if !s.Ready() || s.cfg.AuthEndpoints == nil {
-		return false
-	}
-	canonical := s.currentCanonicalHost()
-	if canonical == "" {
-		return false
-	}
-	return hostLabel(r.Host) == canonical
+	return s.Ready() && s.passkeysAvailableFor(r, false)
 }
 
 // handleHealthz serves the unauthenticated health document. The posture
@@ -2406,8 +2477,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// Read from the pre-upgrade request: websocket.Conn does not
 		// re-expose the handshake URL, and the identity has to be in place
 		// before the first RPC is dispatched.
-		client:     ParseClientIdentity(r.URL.Query()),
-		hostWindow: s.hostWindowPeer(r),
+		client:      ParseClientIdentity(r.URL.Query()),
+		hostWindow:  s.hostWindowPeer(r),
+		requestHost: requestPasskeyHost(r),
 	}
 
 	backendID := ""

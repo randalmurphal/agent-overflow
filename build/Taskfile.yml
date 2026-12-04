@@ -85,7 +85,7 @@ tasks:
       # the vitest mock (frontend/src/test/mocks/wailsio-runtime.ts). No
       # frontend consumer needs Date semantics today; if one does, prefer
       # `new Date(field)` at the consumer over switching the generator.
-      - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts
+      - GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go tool wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts
 
   generate:icons:
     summary: Generates Windows `.ico` and Mac `.icns` from per-platform sources. macOS uses the rounded-tile `appicon.png` (and on macOS hosts the `appicon.icon` Asset Catalog, which yields `Assets.car`). Windows uses `appicon-square.png` — a square, fully-opaque tile — because pre-baked rounded corners with transparent edges render as white on Windows surfaces that don't honor alpha; modern Windows shells apply their own corner mask.
@@ -102,8 +102,8 @@ tasks:
       # build/darwin/… (resolved against this task's cwd, build/), so each
       # single-platform run must explicitly blank the other platform's output
       # or the CLI dies on the nonexistent build/build/ parent directory.
-      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -iconcomposerinput appicon.icon -macassetdir darwin -windowsfilename ""
-      - wails3 generate icons -input appicon-square.png -windowsfilename windows/icon.ico -macfilename ""
+      - GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go tool wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -iconcomposerinput appicon.icon -macassetdir darwin -windowsfilename ""
+      - GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go tool wails3 generate icons -input appicon-square.png -windowsfilename windows/icon.ico -macfilename ""
 
   dev:frontend:
     summary: Runs the frontend in development mode
@@ -117,7 +117,7 @@ tasks:
     summary: Updates the build assets
     dir: build
     cmds:
-      - wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir .
+      - GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go tool wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir .
 
   setup:docker:
     summary: Builds Docker image for cross-compilation (~800MB download)

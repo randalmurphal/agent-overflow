@@ -77,7 +77,7 @@ func invitationMint(string) (pairbootstrap.Invitation, error) {
 
 func refusedConfirmation(t *testing.T, a *App, linkID, when string) {
 	t.Helper()
-	err := a.ConfirmDevicePairing(linkID)
+	err := a.ConfirmDevicePairing(context.Background(), linkID)
 	if !errors.Is(err, identity.ErrPairingRefused) {
 		t.Fatalf("%s: confirming %s = %v, want identity.ErrPairingRefused", when, linkID, err)
 	}
@@ -330,7 +330,7 @@ func TestComputerPairingACloseAdmittedBeforeAReplacementKeepsTheReplacementsInvi
 		t.Fatalf("the replacement's invitation had %d cancellation statements", n)
 	}
 	requireCanceled(t, a, old.LinkID)
-	if err := a.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := a.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatalf("confirming the replacement's invitation: %v", err)
 	}
 }
@@ -480,7 +480,7 @@ func TestComputerPairingUnfinishedCancellationIsRetiredAcrossRestart(t *testing.
 	if err := rebooted.initIdentity("backend-under-test"); err == nil {
 		t.Fatal("boot published sessions without retiring the unfinished invitation")
 	}
-	if err := rebooted.ConfirmDevicePairing(invite.LinkID); err == nil {
+	if err := rebooted.ConfirmDevicePairing(context.Background(), invite.LinkID); err == nil {
 		t.Fatal("an invitation was confirmed on a boot that could not retire it")
 	}
 	restore()

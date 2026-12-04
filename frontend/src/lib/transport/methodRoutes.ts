@@ -40,6 +40,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3647000619: 'selected', // BeginDictation
 	3256859589: 'thread', // BeginDraftProjectTransfer
 	110177777: 'selected', // BeginLiveDictation
+	197469012: 'home', // BeginPairedPasskeyRegistration
 	1189501287: 'home', // BeginPasskeyRegistration
 	3214812657: 'home', // BeginPasskeyStepUp
 	3037746585: 'thread', // BeginThreadTransfer
@@ -286,6 +287,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4110818691: 'workspace', // ListPRCommits
 	4107523902: 'selected', // ListPRDiffReviewComments
 	763649720: 'selected', // ListPRReviewThreads
+	2091681810: 'home', // ListPasskeyHosts
 	3860831272: 'home', // ListPasskeys
 	4186874978: 'thread', // ListPendingInteractiveRequests
 	647538989: 'project', // ListProjectPipelines
@@ -331,6 +333,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1417567029: 'home', // MintOwnDeviceIntroduction
 	939299731: 'home', // MintOwnDevicePairing
 	1802705420: 'home', // MintOwnDevicePairingOnNetwork
+	3609998752: 'home', // MintPasskeySetupPairing
 	1471520668: 'thread', // MintPreviewURL
 	1195194428: 'selected', // MintReadAloudTicket
 	3749273758: 'home', // MintTrackerAttachmentDownloadTicket
@@ -358,6 +361,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3558532873: 'workspace', // OpenWorkspaceDiff
 	3436727647: 'selected', // PairAgentComputer
 	3277517862: 'home', // ParseCommentSuggestions
+	3202244122: 'home', // PasskeyEnrollmentOffered
 	1748405812: 'thread', // PinThread
 	610896236: 'home', // PinTrackerWidget
 	3141095494: 'selected', // PostPRComment

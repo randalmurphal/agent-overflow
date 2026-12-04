@@ -50,7 +50,7 @@ func testLostCommittedRenewal(t *testing.T, switchRoute bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.AwaitActivation(ctx); err != nil {

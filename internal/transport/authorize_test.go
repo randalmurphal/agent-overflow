@@ -159,13 +159,15 @@ func TestAStepUpTokenIsJudgedAgainstTheConnectionsSession(t *testing.T) {
 	}
 }
 
-// A host-present caller is already proven, so presenting a token there
-// would burn it for nothing — and a connection that names no session has
-// nothing a token could be bound to.
+// A connection that names no session has nothing a step-up token could be
+// bound to, so presenting one never invokes the hook. A named session on
+// loopback (such as a paired browser behind a same-host reverse proxy) DOES
+// evaluate a presented token so methods that reject loopback-only host proof
+// can still accept passkey step-up.
 func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 	cases := map[string]connProfile{
-		"host present":     {sessionID: "s1", isLoopback: true},
-		"names no session": {isLoopback: false},
+		"names no session (remote)":   {isLoopback: false},
+		"names no session (loopback)": {isLoopback: true},
 	}
 	for name, profile := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -176,10 +178,21 @@ func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 			}
 			h.callerProof(ClientFrame{StepUpToken: "t"})
 			if asked {
-				t.Fatal("the token was spent on a call whose answer it could not change")
+				t.Fatal("the token was spent on a connection with no session")
 			}
 		})
 	}
+	t.Run("named session on loopback evaluates step-up token", func(t *testing.T) {
+		asked := false
+		h := &connHandler{
+			profile:     connProfile{sessionID: "s1", isLoopback: true},
+			stepUpProof: func(string, string) bool { asked = true; return true },
+		}
+		proof := h.callerProof(ClientFrame{StepUpToken: "t"})
+		if !asked || !proof.StepUp {
+			t.Fatalf("proxied loopback session step-up proof = %+v (asked=%v), want StepUp=true", proof, asked)
+		}
+	})
 }
 
 // A backend with no step-up hook keeps exactly the behavior it had before

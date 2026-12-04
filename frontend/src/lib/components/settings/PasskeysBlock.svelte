@@ -1,6 +1,6 @@
 <script lang="ts">
   import { settingsComputer } from './settingsComputer';
-  const { call } = settingsComputer();
+  const { call, onHost } = settingsComputer();
 
   // Settings → Remote access → Devices → Passkeys: the credentials that let a
   // browser sign in with no link, and that let a REMOTE owner satisfy
@@ -16,39 +16,103 @@
   // the passive-load rule is satisfied structurally (stores/AGENTS.md § A
   // PASSIVE load asks before it fires) rather than by a second copy of the
   // same check.
+  import { untrack } from 'svelte';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import Button from '../primitives/Button.svelte';
+  import PairDeviceModal from './PairDeviceModal.svelte';
   import {
     BeginPasskeyRegistration,
     FinishPasskeyRegistration,
     ListPasskeys,
+    ListPasskeyHosts,
     DeletePasskey,
+    type PasskeyHost,
     type PasskeySummary,
   } from '../../stores/bindings';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import { relativeTime } from '../../utils/format';
-  import { answerChallenge, PasskeyAbandonedError, passkeysUsable } from '../../transport/passkey';
+  import {
+    answerChallenge,
+    PasskeyAbandonedError,
+    passkeysSupported,
+    passkeysUsable,
+  } from '../../transport/passkey';
   import { clientDeviceName } from '../../stores/clientDeviceName.svelte';
 
-  // Whether this backend can register one at all: it needs a canonical
-  // domain to be a relying party under, and this page needs a secure
-  // context to hold a credential in.
-  const usable = $derived(passkeysUsable());
+  interface Props {
+    /** Incremented by the parent disclosure when opened so Tailscale/domain changes are picked up. */
+    refreshKey?: number;
+    /** Fired when a passkey setup pairing changes the device list behind this block. */
+    onChanged?: () => void;
+  }
+
+  let { refreshKey = 0, onChanged }: Props = $props();
 
   let passkeys = $state<PasskeySummary[]>([]);
+  let hosts = $state<PasskeyHost[]>([]);
+  let hostsLoaded = $state(false);
+  let hostsSupported = $state(true);
+  let setupOpen = $state(false);
   let acting = $state(false);
+  let loadGeneration = 0;
+  let refreshOnFocus = false;
   // Two-step remove, the same arming shape the revoke controls beside this
   // block use: one armed control at a time, cleared on a timer.
   let armed = $state<string | null>(null);
   let armTimer: ReturnType<typeof setTimeout> | null = null;
 
-  async function load(): Promise<void> {
-    try {
-      passkeys = await call(() => ListPasskeys());
-    } catch (err) {
-      addErrorToast(`Failed to load passkeys: ${errString(err)}`, err);
+  const currentHost = $derived(hosts.find((h) => h.current) ?? null);
+  const isHost = $derived(onHost());
+  const hasUsableHere = $derived(passkeys.some((p) => p.usableHere));
+  const webAuthnAvailable = $derived(passkeysSupported());
+  const legacyUsable = $derived(passkeysUsable());
+
+  type AddMode = 'direct' | 'setup-modal' | 'need-host' | 'wrong-origin' | 'unsupported' | 'none';
+  const addMode = $derived.by((): AddMode => {
+    if (!hostsLoaded || !hostsSupported) return legacyUsable ? 'direct' : 'none';
+    if (hosts.length === 0) return 'none';
+    if (currentHost !== null) {
+      if (!webAuthnAvailable) return 'unsupported';
+      if (isHost || hasUsableHere) return 'direct';
+      return 'need-host';
     }
+    if (isHost) return 'setup-modal';
+    return 'wrong-origin';
+  });
+  const canAdd = $derived(addMode === 'direct' || addMode === 'setup-modal');
+
+  async function load(): Promise<void> {
+    const request = ++loadGeneration;
+    const [listResult, hostsResult] = await Promise.allSettled([
+      call(() => ListPasskeys()),
+      call(() => ListPasskeyHosts()),
+    ]);
+    if (request !== loadGeneration) return;
+    if (listResult.status === 'fulfilled') {
+      passkeys = listResult.value;
+    } else {
+      addErrorToast(`Failed to load passkeys: ${errString(listResult.reason)}`, listResult.reason);
+    }
+    if (hostsResult.status === 'fulfilled') {
+      hosts = hostsResult.value;
+      hostsSupported = true;
+      hostsLoaded = true;
+    } else {
+      hosts = [];
+      hostsSupported = false;
+      hostsLoaded = true;
+    }
+  }
+
+  function addPasskey(): void {
+    if (acting || !canAdd) return;
+    if (addMode === 'setup-modal') {
+      refreshOnFocus = true;
+      setupOpen = true;
+      return;
+    }
+    void register();
   }
 
   // Only the BEGIN is step-up gated, and nothing here says so: the
@@ -62,7 +126,7 @@
   // the credential it just created and the backend has not stored yet
   // (internal/app/app_passkey.go argues it).
   async function register(): Promise<void> {
-    if (acting || !usable) return;
+    if (acting || addMode !== 'direct') return;
     acting = true;
     try {
       const label = clientDeviceName();
@@ -121,6 +185,7 @@
   // a standing credential does on a revoked device.
   function meta(passkey: PasskeySummary): string {
     const parts: string[] = [];
+    if (passkey.relyingPartyId) parts.push(passkey.relyingPartyId);
     if (passkey.backedUp) parts.push('synced');
     if (passkey.lastUsedAtMs) parts.push(`last used ${relativeTime(passkey.lastUsedAtMs)}`);
     else parts.push(`added ${relativeTime(passkey.createdAtMs)}`);
@@ -128,8 +193,17 @@
   }
 
   $effect(() => {
-    void load();
+    void refreshKey;
+    untrack(() => void load());
+  });
+
+  $effect(() => {
+    const onFocus = (): void => {
+      if (refreshOnFocus) void load();
+    };
+    window.addEventListener('focus', onFocus);
     return () => {
+      window.removeEventListener('focus', onFocus);
       if (armTimer) clearTimeout(armTimer);
     };
   });
@@ -140,13 +214,18 @@
     <div class="flex min-w-0 flex-col gap-0.5">
       <p class="text-[0.75rem] font-medium text-fg">Passkeys</p>
       <p class="text-[0.71875rem] leading-snug text-fg-muted">
-        {#if usable}
+        {#if canAdd}
           A passkey signs a browser in without a pairing link, and confirms changes that
           otherwise need you at the computer running Agent Overflow. Removing one does not
           sign any device out. Revoke the device for that.
+        {:else if addMode === 'need-host' && currentHost}
+          Add the first passkey for {currentHost.rpId} from the computer running Agent Overflow.
+        {:else if addMode === 'wrong-origin' && hosts[0]}
+          Passkeys work over HTTPS. Open {hosts[0].url} to use or add passkeys.
+        {:else if addMode === 'unsupported'}
+          This browser cannot use passkeys here. Open this address over HTTPS in a supported browser.
         {:else}
-          Passkeys need a domain name for this backend. Set one in Advanced network settings,
-          then add a passkey here.
+          Passkeys need Tailscale with HTTPS or a custom domain in Remote access settings.
         {/if}
       </p>
     </div>
@@ -154,8 +233,8 @@
       variant="ghost"
       size="sm"
       class="shrink-0"
-      disabled={acting || !usable}
-      onclick={() => void register()}
+      disabled={acting || !canAdd}
+      onclick={addPasskey}
     >
       Add a passkey
     </Button>
@@ -183,8 +262,11 @@
       </div>
       {#if !passkey.usable}
         <p class="mt-1.5 pl-[1.875rem] text-[0.6875rem] leading-snug text-fg-muted">
-          Registered for {passkey.relyingPartyId}, which is not this backend's address any
-          more. It cannot sign in until that address comes back.
+          Registered for {passkey.relyingPartyId}. Available when that address is active.
+        </p>
+      {:else if currentHost !== null && !passkey.usableHere}
+        <p class="mt-1.5 pl-[1.875rem] text-[0.6875rem] leading-snug text-fg-muted">
+          Works on {passkey.relyingPartyId}, not on this address.
         </p>
       {/if}
       {#if passkey.cloneWarning}
@@ -199,7 +281,24 @@
     </div>
   {/each}
 
-  {#if passkeys.length === 0 && usable}
+  {#if passkeys.length === 0 && addMode !== 'none'}
     <p class="px-0.5 text-[0.71875rem] text-fg-muted">No passkey is registered for this backend.</p>
   {/if}
 </div>
+
+{#if setupOpen && hosts.length > 0}
+  <PairDeviceModal
+    open={setupOpen}
+    remoteReachable={true}
+    canEnrollOwnDevice={null}
+    passkeyHosts={hosts}
+    onClose={() => {
+      setupOpen = false;
+      void load();
+    }}
+    onChanged={() => {
+      void load();
+      onChanged?.();
+    }}
+  />
+{/if}

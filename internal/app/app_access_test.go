@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"slices"
@@ -483,7 +484,7 @@ func TestDevicePairingStatus_WalksTheExchange(t *testing.T) {
 			overview.PendingPairings[0].VerificationNumber, redemption.VerificationNumber)
 	}
 
-	if err := app.ConfirmDevicePairing(linkID); err != nil {
+	if err := app.ConfirmDevicePairing(context.Background(), linkID); err != nil {
 		t.Fatalf("ConfirmDevicePairing: %v", err)
 	}
 	confirmed, err := app.DevicePairingStatus(linkID)
@@ -549,7 +550,7 @@ func TestConfirmAndCancelRefuseALinkTheyDoNotKnow(t *testing.T) {
 	t.Parallel()
 	app := accessApp(t)
 
-	if err := app.ConfirmDevicePairing("no-such-link"); err == nil {
+	if err := app.ConfirmDevicePairing(context.Background(), "no-such-link"); err == nil {
 		t.Error("ConfirmDevicePairing confirmed a link that does not exist")
 	}
 	if err := app.CancelDevicePairing("no-such-link"); err == nil {
@@ -828,7 +829,7 @@ func TestAccessSurfaceWithoutIdentity(t *testing.T) {
 	if _, err := app.DevicePairingStatus("any"); err == nil {
 		t.Error("DevicePairingStatus answered with no session core")
 	}
-	if err := app.ConfirmDevicePairing("any"); err == nil {
+	if err := app.ConfirmDevicePairing(context.Background(), "any"); err == nil {
 		t.Error("ConfirmDevicePairing answered with no session core")
 	}
 	if err := app.CancelDevicePairing("any"); err == nil {

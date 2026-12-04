@@ -80,6 +80,7 @@ describe('<DevicesSection>', () => {
     // own list, so every case here reaches it. Empty: what it renders is
     // PasskeysBlock.test.ts's subject, not this file's.
     setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => []);
   });
 
   afterEach(() => {
@@ -385,6 +386,7 @@ describe('<DevicesSection> pending-pairing poll', () => {
     resetRunMode();
     setBindingMock('GetNetworkSettings', async () => ({ bindAll: false, url: '', token: '' }));
     setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => []);
   });
 
   afterEach(() => {

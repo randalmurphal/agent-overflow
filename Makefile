@@ -138,6 +138,15 @@ export GOFLAGS
 # main.version via -ldflags="-X main.version=...". Override at the make command
 # line for one-off builds: `make build VERSION=0.0.2-rc1`.
 VERSION ?= $(shell grep '^  version:' build/config.yml | sed 's/.*"\(.*\)".*/\1/')
+# Run the Wails CLI pinned in go.mod (`tool github.com/wailsapp/wails/v3/cmd/wails3`)
+# rather than whatever binary happens to be on PATH, so builds and binding
+# generation always match go.mod without manual reinstalls.
+# Pin the Wails CLI to the module's go.mod tool directive and force the host
+# platform so inherited or `go env` cross-compile GOOS/GOARCH cannot build a
+# non-runnable CLI binary.
+HOST_GOOS := $(shell go env GOHOSTOS)
+HOST_GOARCH := $(shell go env GOHOSTARCH)
+WAILS3 ?= GOOS=$(HOST_GOOS) GOARCH=$(HOST_GOARCH) go tool wails3
 
 ifeq ($(shell uname -s),Darwin)
 # The Go runtime requires macOS 13 Ventura (Go 1.27), on both
@@ -393,7 +402,7 @@ go-vuln:
 # Generation writes into the tree, so run it on a clean checkout or after
 # committing: an unrelated local edit to the generated files fails it.
 bindings-check:
-	wails3 generate bindings -f '-tags production' -clean=true -ts
+	$(WAILS3) generate bindings -f '-tags production' -clean=true -ts
 	$(MAKE) methodgen
 	$(MAKE) eventgen
 	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated/eventContracts.ts
@@ -542,8 +551,8 @@ install:
 # the same as `make dev-wsl`. A supervisor that rebuilt and relaunched on
 # every save made the app unusable while editing.
 dev: $(FRONTEND_DEPS)
-	VITE_AGENT_OVERFLOW_UI_TRACE=$(UI_TRACE) VITE_AGENT_OVERFLOW_UI_ORACLES=$(UI_ORACLES) wails3 build DEV=true
-	AGENT_OVERFLOW_DEBUG=$(AGENT_OVERFLOW_DEBUG) AGENT_OVERFLOW_PPROF=$(AGENT_OVERFLOW_PPROF) wails3 task run
+	VITE_AGENT_OVERFLOW_UI_TRACE=$(UI_TRACE) VITE_AGENT_OVERFLOW_UI_ORACLES=$(UI_ORACLES) $(WAILS3) build DEV=true
+	AGENT_OVERFLOW_DEBUG=$(AGENT_OVERFLOW_DEBUG) AGENT_OVERFLOW_PPROF=$(AGENT_OVERFLOW_PPROF) $(WAILS3) task run
 
 # dev-wsl: cross-compiles the Linux ELF + Windows .exe launcher inside
 # this WSL distro, copies the .exe to a versioned Windows-native path,
@@ -737,14 +746,14 @@ soak-contract:
 build-wsl: $(FRONTEND_DEPS)
 	@case "$(WSL_BUILD_MODE)" in build|build:dev) ;; *) echo "ERROR: WSL_BUILD_MODE must be 'build' or 'build:dev', got '$(WSL_BUILD_MODE)'" >&2; exit 1;; esac
 	@if [ -n "$(WSL_FORCE_RELINK)" ]; then rm -f bin/agent-overflow.exe bin/agent-overflow-linux; fi
-	VITE_AGENT_OVERFLOW_UI_TRACE=$(UI_TRACE) VITE_AGENT_OVERFLOW_UI_ORACLES=$(UI_ORACLES) DEV="$$(case "$(WSL_BUILD_MODE)" in build:dev) echo true ;; *) echo false ;; esac)" WSL_LAUNCHER_MODE="$$(case "$(WSL_BUILD_MODE)" in build:dev) echo dev ;; *) echo prod ;; esac)" VERSION="$(WSL_VERSION)" WSL_GO_TAGS="$(WSL_GO_TAGS)" WSL_LDFLAGS="$(WSL_LDFLAGS)" wails3 task windows:build:wsl
+	VITE_AGENT_OVERFLOW_UI_TRACE=$(UI_TRACE) VITE_AGENT_OVERFLOW_UI_ORACLES=$(UI_ORACLES) DEV="$$(case "$(WSL_BUILD_MODE)" in build:dev) echo true ;; *) echo false ;; esac)" WSL_LAUNCHER_MODE="$$(case "$(WSL_BUILD_MODE)" in build:dev) echo dev ;; *) echo prod ;; esac)" VERSION="$(WSL_VERSION)" WSL_GO_TAGS="$(WSL_GO_TAGS)" WSL_LDFLAGS="$(WSL_LDFLAGS)" $(WAILS3) task windows:build:wsl
 
 ifeq ($(shell uname -s),Darwin)
 build: $(FRONTEND_DEPS)
-	VERSION="$(VERSION)" wails3 task darwin:package
+	VERSION="$(VERSION)" $(WAILS3) task darwin:package
 else
 build: $(FRONTEND_DEPS)
-	VERSION="$(VERSION)" wails3 build
+	VERSION="$(VERSION)" $(WAILS3) build
 endif
 
 # ---- Agent test harness (docs/architecture/agent-harness.md) ----

@@ -123,7 +123,7 @@ func TestRemoteMCPCommandsCrossPairedTLSAndRespectOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := destination.app.ConfirmDevicePairing(invite.LinkID); err != nil {
+	if err := destination.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Await(ctx, peer.ID); err != nil {
