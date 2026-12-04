@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { tick } from 'svelte';
 import {
   attachMcpServers,
+  installMcpEventListeners,
   isMcpServersLoading,
   mcpRowsSourceThreadId,
   mcpServersKeys,
@@ -458,13 +459,18 @@ describe('mcpServers store — mcp:status routing', () => {
       [],
     ],
   ])('%s', async (_name, payload, toasts) => {
-    const before = new Set(getToasts().map((toast) => toast.id));
-    emitWailsEvent('mcp:oauth-completed', { threadId: '', success: false, ...payload });
-    await flush();
+    const stop = installMcpEventListeners();
+    try {
+      const before = new Set(getToasts().map((toast) => toast.id));
+      emitWailsEvent('mcp:oauth-completed', { threadId: '', success: false, ...payload });
+      await flush();
 
-    const added = getToasts().filter((toast) => !before.has(toast.id));
-    expect(added).toMatchObject(toasts);
-    for (const toast of added) removeToast(toast.id);
+      const added = getToasts().filter((toast) => !before.has(toast.id));
+      expect(added).toMatchObject(toasts);
+      for (const toast of added) removeToast(toast.id);
+    } finally {
+      stop();
+    }
   });
 });
 

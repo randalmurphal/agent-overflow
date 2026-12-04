@@ -3790,7 +3790,7 @@ describe('WSClient', () => {
     }
   });
 
-  it('latches a terminal unauthorized state on a refused credential and stops retrying', async () => {
+  it('latches a terminal pairing-required state on a bare non-loopback refusal and stops retrying', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -3805,8 +3805,8 @@ describe('WSClient', () => {
     const client = createWSClient({
       WebSocketCtor: FakeCtor,
       bootstrap: fetchSpy,
-      // Stale bookmarked share link: this session never got a manifest,
-      // so the non-loopback document origin is the only locality signal.
+      // Bare or bookmarked off-host URL: this session never got a manifest,
+      // so the non-loopback document origin tells us pairing/passkey is required.
       loopbackOrigin: () => false,
     });
     client.subscribe('x', () => {});
@@ -3818,7 +3818,7 @@ describe('WSClient', () => {
     // attempt=0 backoff is 250 * 0.5 = 125ms.
     await vi.advanceTimersByTimeAsync(150);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(client.getStatus()).toEqual({ status: 'unauthorized', nextAttemptAt: null });
+    expect(client.getStatus()).toEqual({ status: 'pairing-required', nextAttemptAt: null });
 
     // Terminal: minutes of wall clock produce no further attempt and no
     // socket. This is the whole point — a phone on the couch must not
@@ -3826,7 +3826,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(MockWebSocket.instances).toHaveLength(0);
-    expect(client.getStatus().status).toBe('unauthorized');
+    expect(client.getStatus().status).toBe('pairing-required');
 
     client.close();
   });
@@ -3850,7 +3850,7 @@ describe('WSClient', () => {
     });
     client.subscribe('x', () => {});
     await vi.advanceTimersByTimeAsync(0);
-    expect(client.getStatus().status).toBe('unauthorized');
+    expect(client.getStatus().status).toBe('pairing-required');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     const call = client.callByName('App.Anything', []);
@@ -3881,13 +3881,13 @@ describe('WSClient', () => {
     });
     client.subscribe('x', () => {});
     await vi.advanceTimersByTimeAsync(0);
-    expect(client.getStatus().status).toBe('unauthorized');
+    expect(client.getStatus().status).toBe('pairing-required');
 
     // on -> off -> on: retry attempts exactly once and re-latches.
     client.triggerReconnect();
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(client.getStatus().status).toBe('unauthorized');
+    expect(client.getStatus().status).toBe('pairing-required');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
 

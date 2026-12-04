@@ -432,12 +432,12 @@ test.describe.serial('passkey lifecycle', () => {
     remotePage = await remoteContext.newPage();
     remoteSurfaced = await instrument(remotePage);
 
-    await openOnDomain(harness, remotePage);
+    // Open the BARE domain URL with no ?t= page ticket, no cookies, and empty
+    // storage. /bootstrap.json refuses with 404, the non-loopback page latches
+    // pairing-required, and the /healthz probe surfaces passkeysAvailable so
+    // "Sign in with a passkey" appears immediately without any host link.
+    await remotePage.goto(`https://${DOMAIN}:${harness.bootstrap.port}/`);
 
-    // The state a passkey is FOR. The manifest serves (the page ticket is
-    // good), and the socket is what this backend will not open for an
-    // off-host peer naming no session — so the ladder stops and the
-    // banner is the whole recovery story.
     const banner = remotePage.getByTestId('transport-status-banner');
     await expect(banner).toBeVisible({ timeout: APP_MOUNT_MS });
     await expect(banner).toHaveAttribute('data-status', 'pairing-required');

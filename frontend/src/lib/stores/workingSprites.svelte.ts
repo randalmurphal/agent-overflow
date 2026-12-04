@@ -124,20 +124,23 @@ const store = createEntityStore<CustomWorkingSprites, void>({
   },
 });
 
-// Directory watcher push: any change in <configDir>/spinners/ re-lists.
-wailsEventOn('spinner:changed', () => {
-  if (hold !== null && !usesFrontendAssetLibrary()) store.invalidate(KEY);
-});
-onFrontendAssetsChanged((kind) => {
-  if (kind === 'spinners' && hold !== null && usesFrontendAssetLibrary()) store.invalidate(KEY);
-});
-
 let hold: EntityAttachment<CustomWorkingSprites> | null = null;
+let cancelWatch: (() => void) | null = null;
 
 /** Load the list once, lazily. Safe to call from every consumer. */
 export function ensureCustomWorkingSprites(): void {
-  hold ??= store.attach(KEY, undefined);
+  if (hold !== null) return;
+  // Subscribe with the hold rather than at module load so importing the app
+  // graph on the pairing screen never triggers a premature backend connect.
+  cancelWatch = wailsEventOn('spinner:changed', () => {
+    if (!usesFrontendAssetLibrary()) store.invalidate(KEY);
+  });
+  hold = store.attach(KEY, undefined);
 }
+
+onFrontendAssetsChanged((kind) => {
+  if (kind === 'spinners' && hold !== null && usesFrontendAssetLibrary()) store.invalidate(KEY);
+});
 
 const EMPTY: CustomWorkingSprites = { dir: '', sprites: [], warnings: [] };
 
@@ -176,6 +179,8 @@ export function installWorkingSpriteReadiness(): () => void {
 
 /** Test seam: drop the entry and the hold, as a fresh module load would. */
 export function __resetCustomWorkingSpritesForTest(): void {
+  cancelWatch?.();
+  cancelWatch = null;
   store.resetForTest();
   hold?.release();
   hold = null;

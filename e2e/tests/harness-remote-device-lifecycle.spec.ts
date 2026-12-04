@@ -242,17 +242,15 @@ test.describe.serial('remote device lifecycle', () => {
     await expect(phone.getByRole('switch', { name: 'Toggle remote access' })).toBeVisible();
     await expect(phone.getByTestId('network-section-local-only')).toHaveCount(0);
 
-    // And the credential half is not in what it loaded: no share URL field
-    // and no Copy beside it, one sentence saying where they are. The wire
-    // form of the same claim — that the bytes never left the machine — is
-    // harness-offhost-authz.spec.ts; this is what the person sees. The
-    // share URL lives under the "Advanced network settings" fold with the
-    // port and domain, and a closed fold lays out nothing, so it is opened
-    // first.
+    // Share URLs carry no page tickets or launch tokens, so an access:admin
+    // phone sees the bare ticketless address under "Advanced network settings"
+    // while the host's launch token stays off the wire (harness-offhost-authz).
     await phone.getByText('Advanced network settings', { exact: true }).click();
-    await expect(phone.getByTestId('share-url-host-only')).toBeVisible();
-    await expect(phone.getByLabel('Application URL')).toHaveCount(0);
-    await expect(phone.getByTestId('insecure-url-warning')).toHaveCount(0);
+    const shareURL = phone.getByLabel('Application URL');
+    await expect(shareURL).toBeVisible();
+    const shownURL = await shareURL.inputValue();
+    expect(shownURL).toBe(`http://${lanIP}:${harness.bootstrap.port}/`);
+    await expect(phone.getByTestId('insecure-url-warning')).toBeVisible();
   });
 
   // -------------------------------------------------------------------
@@ -278,9 +276,9 @@ test.describe.serial('remote device lifecycle', () => {
     await expect(banner).toBeVisible();
     await expect
       .poll(() => surfaced.transportStatuses.at(-1), {
-        message: 'the paired page must latch a terminal transport state after its device is revoked',
+        message: 'the paired page must latch pairing-required after its device is revoked',
       })
-      .toMatch(/^(unauthorized|pairing-required)$/);
+      .toBe('pairing-required');
     const latched = surfaced.transportStatuses.at(-1)!;
     const publishedByThen = surfaced.transportStatuses.length;
 

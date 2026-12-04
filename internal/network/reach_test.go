@@ -39,14 +39,14 @@ func TestLoopbackReachPublishesOnlyLoopback(t *testing.T) {
 	if address, err := PairingAddressOnNetwork(srv, s, reach, "lan"); err != nil || address != "https://"+loopback {
 		t.Fatalf("pairing address = %q, %v; want https://%s", address, err, loopback)
 	}
-	if link, linkPin, err := PairingURLOnNetwork(srv, s, reach, "lan"); err != nil || !strings.HasPrefix(link, "http://"+loopback+"/?") || linkPin != pin {
-		t.Fatalf("LAN invitation = %q, %q, %v; want http://%s with the listener pin", link, linkPin, err, loopback)
+	if link, linkPin, err := PairingURLOnNetwork(srv, s, reach, "lan"); err != nil || link != "http://"+loopback+"/" || linkPin != pin {
+		t.Fatalf("LAN invitation = %q, %q, %v; want http://%s/ with the listener pin", link, linkPin, err, loopback)
 	}
-	if link, _ := PairingURL(srv, s, reach); !strings.HasPrefix(link, "http://"+loopback+"/?") {
-		t.Fatalf("pairing URL = %q, want http://%s", link, loopback)
+	if link, _ := PairingURL(srv, s, reach); link != "http://"+loopback+"/" {
+		t.Fatalf("pairing URL = %q, want http://%s/", link, loopback)
 	}
-	if got := FromServer(srv, s, reach).URL; !strings.HasPrefix(got, "http://"+loopback+"/?") {
-		t.Fatalf("share URL = %q, want http://%s", got, loopback)
+	if got := FromServer(srv, s, reach).URL; got != "http://"+loopback+"/" {
+		t.Fatalf("share URL = %q, want http://%s/", got, loopback)
 	}
 	want := []computerroute.Route{{Endpoint: "https://" + loopback, CertFingerprint: pin}}
 	if got := ComputerRoutes(srv, s, reach); !reflect.DeepEqual(got, want) {

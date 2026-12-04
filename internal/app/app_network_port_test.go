@@ -65,14 +65,9 @@ func TestSetNetworkSettings_MovesTheListenerToTheChosenPort(t *testing.T) {
 	if persisted := app.settings.Get().Network.ListenPort; persisted != chosen {
 		t.Fatalf("persisted listenPort = %d, want %d", persisted, chosen)
 	}
-	// The share URL is recomputed from the listener, so it names the new
-	// port with no second read.
-	parsed, err := url.Parse(got.URL)
-	if err != nil {
-		t.Fatalf("parse share URL %q: %v", got.URL, err)
-	}
-	if parsed.Port() != intToPortString(chosen) {
-		t.Fatalf("share URL %q does not name the new port %d", got.URL, chosen)
+	// Loopback-only binds publish no share URL.
+	if got.URL != "" {
+		t.Fatalf("loopback share URL = %q, want empty", got.URL)
 	}
 }
 
@@ -82,7 +77,7 @@ func TestSetNetworkSettings_ChangesPortAndBindTogether(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
 	app, srv := newNetworkTestApp(t)
-	_, chosen, err := saveOnFreeLoopbackPort(app, network.Settings{BindAll: true})
+	got, chosen, err := saveOnFreeLoopbackPort(app, network.Settings{BindAll: true})
 	if err != nil {
 		t.Fatalf("SetNetworkSettings: %v", err)
 	}
@@ -92,6 +87,15 @@ func TestSetNetworkSettings_ChangesPortAndBindTogether(t *testing.T) {
 	}
 	if host != "0.0.0.0" && host != "::" {
 		t.Fatalf("bind host = %q, want the wide bind", host)
+	}
+	if got.URL != "" {
+		parsed, err := url.Parse(got.URL)
+		if err != nil {
+			t.Fatalf("parse share URL %q: %v", got.URL, err)
+		}
+		if parsed.Port() != intToPortString(chosen) || parsed.RawQuery != "" {
+			t.Fatalf("share URL = %q, want bare URL on port %d", got.URL, chosen)
+		}
 	}
 	if port != intToPortString(chosen) {
 		t.Fatalf("port = %s, want %d", port, chosen)

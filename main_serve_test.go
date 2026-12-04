@@ -26,10 +26,10 @@ func TestPrintServeEndpointsAlwaysNamesTheBoundAddress(t *testing.T) {
 func TestPrintServeEndpointsPrintsWhatIsLive(t *testing.T) {
 	out := &strings.Builder{}
 	endpoints := network.Settings{
-		URL:   "https://ao.example.com/?t=page-secret",
+		URL:   "https://ao.example.com/",
 		Token: "launch-token",
 	}
-	endpoints.Tailnet.URL = "https://host.tail1234.ts.net/?t=tailnet-secret"
+	endpoints.Tailnet.URL = "https://host.tail1234.ts.net/"
 	printServeEndpoints(out, endpoints, "0.0.0.0:7777")
 
 	for _, want := range []string{"0.0.0.0:7777", "https://ao.example.com/", "https://host.tail1234.ts.net/"} {
@@ -37,10 +37,8 @@ func TestPrintServeEndpointsPrintsWhatIsLive(t *testing.T) {
 			t.Fatalf("%q is missing:\n%s", want, out.String())
 		}
 	}
-	for _, secret := range []string{"launch-token", "page-secret", "tailnet-secret"} {
-		if strings.Contains(out.String(), secret) {
-			t.Fatal("service log contains a credential")
-		}
+	if strings.Contains(out.String(), "launch-token") {
+		t.Fatal("service log contains a credential")
 	}
 }
 

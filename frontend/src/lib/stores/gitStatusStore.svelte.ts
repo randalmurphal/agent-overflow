@@ -228,11 +228,13 @@ const store = createEntityStore<GitStatus, GitStatusCtx>({
 });
 
 // ONE listener for the whole app. Events are addressed by canonical cwd;
-// every local key aliased to it observes the same status.
+// every local key aliased to it observes the same status. Installed lazily on
+// first attach or from App.svelte onMount so importing the app graph on the
+// pairing screen never triggers a premature backend connect.
 let gitStatusEventOff: (() => void) | null = null;
 
-function installGitStatusEventListener(): void {
-  gitStatusEventOff?.();
+function ensureGitStatusEventListener(): void {
+  if (gitStatusEventOff !== null) return;
   gitStatusEventOff = wailsEventOn('git:status', (payload, origin) => {
     if (!payload?.cwd) return;
     // The frame names a directory; the connection it arrived on names the
@@ -246,7 +248,13 @@ function installGitStatusEventListener(): void {
   });
 }
 
-installGitStatusEventListener();
+export function installGitStatusEventListener(): () => void {
+  ensureGitStatusEventListener();
+  return () => {
+    gitStatusEventOff?.();
+    gitStatusEventOff = null;
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Pane bridge
@@ -370,6 +378,7 @@ const NO_GIT_STATUS: EntityAttachment<GitStatus> = {
 export function attachGitStatus(key: string, ctx: GitStatusCtx): EntityAttachment<GitStatus> {
   if (!hasScope('git:operate', workspaceKeyBackend(key))) return NO_GIT_STATUS;
   assertAttachableWhileSeeding(key);
+  ensureGitStatusEventListener();
   return store.attach(key, ctx);
 }
 
@@ -583,5 +592,6 @@ export function __resetGitStatusStoreForTest(): void {
   localKeysByCwd.clear();
   queuedBranchByWorkspace.clear();
   branchPersistRunning = false;
-  installGitStatusEventListener();
+  gitStatusEventOff?.();
+  gitStatusEventOff = null;
 }

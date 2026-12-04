@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/transport"
 )
 
@@ -249,8 +250,9 @@ func TestShareURLFollowsTheCertificate(t *testing.T) {
 
 	configured := Settings{BindAll: true, CanonicalDomain: "backend.example"}
 	withoutCert := FromServerWithLAN(srv, configured, "192.168.1.10")
-	if !strings.HasPrefix(withoutCert.URL, "http://192.168.1.10:") {
-		t.Fatalf("URL = %q, want the LAN address while no certificate is loaded", withoutCert.URL)
+	wantLAN := "http://192.168.1.10:" + port + "/"
+	if withoutCert.URL != wantLAN {
+		t.Fatalf("URL = %q, want %q while no certificate is loaded", withoutCert.URL, wantLAN)
 	}
 	if !withoutCert.Insecure {
 		t.Fatal("a cleartext LAN URL is not flagged insecure")
@@ -258,17 +260,17 @@ func TestShareURLFollowsTheCertificate(t *testing.T) {
 
 	srv.Certificates().SetDomain("backend.example", &tls.Certificate{})
 	withCert := FromServerWithLAN(srv, configured, "192.168.1.10")
-	wantPrefix := "https://backend.example:" + port + "/?" + transport.PageTicketParam + "="
-	if !strings.HasPrefix(withCert.URL, wantPrefix) {
-		t.Fatalf("URL = %q, want %q...", withCert.URL, wantPrefix)
+	wantHTTPS := "https://backend.example:" + port + "/"
+	if withCert.URL != wantHTTPS {
+		t.Fatalf("URL = %q, want %q", withCert.URL, wantHTTPS)
 	}
 	if withCert.Insecure {
 		t.Fatal("an https URL is flagged insecure")
 	}
-	// Still a one-time ticket per render, exactly as the other two
-	// spellings: a share panel read twice hands out two openable URLs.
-	if again := FromServerWithLAN(srv, configured, "192.168.1.10"); again.URL == withCert.URL {
-		t.Fatalf("two renders handed out the same URL: %q", withCert.URL)
+	// Bare bookmarkable address: repeated renders return the same URL and
+	// never mint a page ticket.
+	if again := FromServerWithLAN(srv, configured, "192.168.1.10"); again.URL != withCert.URL {
+		t.Fatalf("two renders disagreed: %q vs %q", again.URL, withCert.URL)
 	}
 
 	// The seconds after a domain is CHANGED are the case a bare "is a
@@ -279,8 +281,8 @@ func TestShareURLFollowsTheCertificate(t *testing.T) {
 	renamed := configured
 	renamed.CanonicalDomain = "other.example"
 	midChange := FromServerWithLAN(srv, renamed, "192.168.1.10")
-	if !strings.HasPrefix(midChange.URL, "http://192.168.1.10:") {
-		t.Fatalf("URL = %q, want the LAN address while the new name has no certificate", midChange.URL)
+	if midChange.URL != wantLAN {
+		t.Fatalf("URL = %q, want %q while the new name has no certificate", midChange.URL, wantLAN)
 	}
 }
 
@@ -331,73 +333,69 @@ func tailnetJoined() Settings {
 	}
 }
 
-// The redacted record mints NOTHING, which is the mechanism and not a
-// detail: withholding by building the full record and then clearing it
-// would spend the same one-time page tickets out of a book of sixteen, so
-// every remote read of the settings screen would evict the share URL the
-// owner had just copied at their own.
-//
-// Observed through that book, because minting leaves its trace nowhere
-// else — and paired with the control that proves the observation reads
-// something, since "the ticket survived" is also what a broken instrument
-// says.
-func TestRedactedRecordSpendsNoTicket(t *testing.T) {
+// FromServerWithLAN never mints page tickets and never populates Token,
+// so polling Settings cannot evict outstanding tickets and the network
+// package cannot leak launch credentials.
+func TestFromServerSpendsNoTicketAndNeverPopulatesToken(t *testing.T) {
 	srv := shareURLServer(t)
 	srv.MarkReady()
+	_, port, err := net.SplitHostPort(srv.Addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
 	configured := tailnetJoined()
+	configured.Token = "should-be-cleared"
+	configured.Tailnet.DNSName = "node.example.ts.net."
 
-	// Four books' worth of renders. One mint anywhere in that many passes
-	// evicts the ticket minted first.
+	// Four books' worth of renders. Any ticket mint would evict survivor.
 	const renders = 64
-
 	survivor := mintTicket(t, srv)
-	for i := 0; i < renders; i++ {
-		out := FromServerRedacted(configured)
-		if out.Token != "" || out.URL != "" || out.Tailnet.URL != "" || out.Insecure {
-			t.Fatalf("redacted record carries a server-derived field: %+v", out)
-		}
+	var out Settings
+	for range renders {
+		out = FromServerWithLAN(srv, configured, "192.168.1.10")
 	}
 	if !ticketOutstanding(t, srv, survivor) {
-		t.Fatal("a redacted render evicted an outstanding ticket, so it minted one")
+		t.Fatal("FromServerWithLAN evicted an outstanding ticket")
 	}
-
-	doomed := mintTicket(t, srv)
-	for i := 0; i < renders; i++ {
-		_ = FromServerWithLAN(srv, configured, "192.168.1.10")
+	if out.Token != "" {
+		t.Fatalf("Token = %q, want empty (launch credentials belong to internal/app host checks)", out.Token)
 	}
-	if ticketOutstanding(t, srv, doomed) {
-		t.Fatal("the full render evicted nothing, so the survival above proves nothing")
+	if out.URL != "http://192.168.1.10:"+port+"/" {
+		t.Fatalf("URL = %q, want bare LAN URL", out.URL)
+	}
+	if out.Tailnet.URL != "http://node.example.ts.net:"+port+"/" {
+		t.Fatalf("Tailnet.URL = %q, want bare tailnet URL without trailing dot", out.Tailnet.URL)
+	}
+	if !out.Insecure {
+		t.Fatal("cleartext LAN URL should set Insecure")
+	}
+	if out.Tailnet.AuthURL != configured.Tailnet.AuthURL {
+		t.Errorf("AuthURL = %q, want the tailscale sign-in link preserved", out.Tailnet.AuthURL)
 	}
 }
 
-// What the redaction KEEPS is everything remote administration is for. The
-// tailnet's sign-in link is the one worth naming: it is a URL, it is
-// single use, and it sits beside two that are withheld — but it is what a
-// remote owner opens to APPROVE this machine, so losing it would leave
-// them able to enable the feature and unable to finish it.
-func TestRedactedRecordKeepsWhatRemoteAdministrationNeeds(t *testing.T) {
-	configured := tailnetJoined()
-	out := FromServerRedacted(configured)
+func TestFromServerReturnsEmptyURLOnLoopbackOnly(t *testing.T) {
+	srv := shareURLServer(t)
+	out := FromServer(srv, Settings{}, Reach{})
+	if out.URL != "" || out.Tailnet.URL != "" || out.Token != "" || out.Insecure {
+		t.Fatalf("loopback-only FromServer = %+v, want no share URL, token, or warning", out)
+	}
+}
 
+func TestFromServerWithoutAServerClearsObservedFields(t *testing.T) {
+	configured := tailnetJoined()
+	configured.URL = "http://stale.example/"
+	configured.Token = "stale-token"
+	configured.Insecure = true
+	configured.Tailnet.URL = "https://stale.ts.net/"
+
+	got := FromServerWithLAN(nil, configured, "192.168.1.10")
 	want := configured
 	want.URL = ""
 	want.Token = ""
 	want.Insecure = false
 	want.Tailnet.URL = ""
-	if !reflect.DeepEqual(out, want) {
-		t.Fatalf("redacted record\n got %+v\nwant %+v", out, want)
-	}
-	if out.Tailnet.AuthURL != configured.Tailnet.AuthURL {
-		t.Errorf("AuthURL = %q, want the tailscale sign-in link to travel", out.Tailnet.AuthURL)
-	}
-}
-
-// A nil server is the redacted record exactly, which is what keeps the
-// withheld set declared once: FromServerWithLAN starts from it and fills
-// in, so a fifth server-derived field cannot be added on one path only.
-func TestFromServerWithoutAServerIsTheRedactedRecord(t *testing.T) {
-	configured := tailnetJoined()
-	if got, want := FromServerWithLAN(nil, configured, "192.168.1.10"), FromServerRedacted(configured); !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("nil-server record\n got %+v\nwant %+v", got, want)
 	}
 }
@@ -411,39 +409,51 @@ func TestPairingURLUsesReachableListenerAndMatchingTrust(t *testing.T) {
 		pinned  bool
 	}{
 		{"loopback", TailnetStatus{}, false, "http://127.0.0.1:", true},
-		{"tailnet HTTPS without LAN", TailnetStatus{Running: true, DNSName: "ao.test.ts.net", HTTPS: true}, false, "https://ao.test.ts.net/?", false},
+		{"tailnet HTTPS without LAN", TailnetStatus{Running: true, DNSName: "ao.test.ts.net.", HTTPS: true}, false, "https://ao.test.ts.net/", false},
 		{"tailnet plaintext never promotes to main TLS", TailnetStatus{Running: true, DNSName: "ao.test.ts.net"}, false, "http://ao.test.ts.net:", false},
 		{"offline tailnet falls back", TailnetStatus{DNSName: "ao.test.ts.net", HTTPS: true}, false, "http://127.0.0.1:", true},
 		{"canonical domain uses WebPKI", TailnetStatus{}, true, "https://backend.example:", false},
-		{"tailnet wins over canonical domain", TailnetStatus{Running: true, DNSName: "ao.test.ts.net", HTTPS: true}, true, "https://ao.test.ts.net/?", false},
+		{"tailnet wins over canonical domain", TailnetStatus{Running: true, DNSName: "ao.test.ts.net", HTTPS: true}, true, "https://ao.test.ts.net/", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := shareURLServer(t)
+			srv.MarkReady()
 			settings := Settings{Tailnet: tc.tailnet, TLS: TLSStatus{SelfSignedFingerprint: "sha256:pin"}}
 			if tc.domain {
 				settings.CanonicalDomain = "backend.example"
 				srv.Certificates().SetDomain(settings.CanonicalDomain, &tls.Certificate{})
 			}
-			// Sixteen links fit in the book. Minting an unused fallback URL
-			// on each call would evict the first link before it was scanned.
-			first := ""
-			for range 16 {
+			survivor := mintTicket(t, srv)
+			for range 32 {
 				link, pin := PairingURL(srv, settings, Reach{})
-				if !strings.HasPrefix(link, tc.prefix) || (pin != "") != tc.pinned {
-					t.Fatalf("PairingURL = %q, pin %q; want %q, pinned %v", link, pin, tc.prefix, tc.pinned)
-				}
-				_, ticket, found := strings.Cut(link, "?t=")
-				if !found || ticket == "" {
-					t.Fatal("missing page ticket")
-				}
-				if first == "" {
-					first = ticket
+				if !strings.HasPrefix(link, tc.prefix) || !strings.HasSuffix(link, "/") || strings.Contains(link, "?") || (pin != "") != tc.pinned {
+					t.Fatalf("PairingURL = %q, pin %q; want bare %q.../, pinned %v", link, pin, tc.prefix, tc.pinned)
 				}
 			}
-			if !ticketOutstanding(t, srv, first) {
-				t.Fatal("pairing evicted a link by minting unused tickets")
+			if !ticketOutstanding(t, srv, survivor) {
+				t.Fatal("PairingURL evicted an outstanding ticket")
 			}
 		})
+	}
+}
+
+func TestPairingURLNormalizesWildcardListenerWhenNoLANAddressIsAvailable(t *testing.T) {
+	if !buildvariant.RemoteAccess {
+		t.Skip("wildcard bind requires remote access")
+	}
+	srv := shareURLServer(t)
+	if err := srv.Rebind("0.0.0.0:0", nil); err != nil {
+		t.Fatalf("Rebind wildcard: %v", err)
+	}
+	_, port, err := net.SplitHostPort(srv.Addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	settings := Settings{BindAll: true, TLS: TLSStatus{SelfSignedFingerprint: "sha256:pin"}}
+	link, pin := PairingURL(srv, settings, discovered(""))
+	want := "http://127.0.0.1:" + port + "/"
+	if link != want || pin != "sha256:pin" {
+		t.Fatalf("PairingURL = %q, %q; want %q, sha256:pin (never 0.0.0.0)", link, pin, want)
 	}
 }
 
@@ -460,30 +470,30 @@ func TestPairingURLOnNetwork(t *testing.T) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP(address), Mask: net.CIDRMask(24, 32)}}, nil
 	}
 	srv := shareURLServer(t)
+	srv.MarkReady()
 	s := Settings{BindAll: true, CanonicalDomain: "backend.example", TLS: TLSStatus{SelfSignedFingerprint: "sha256:main"},
 		Tailnet: TailnetStatus{Running: true, DNSName: "ao.test.ts.net", HTTPS: true}}
 	srv.Certificates().SetDomain(s.CanonicalDomain, &tls.Certificate{})
 	for _, choice := range []string{"lan", "tailnet"} {
 		t.Run(choice, func(t *testing.T) {
-			first := ""
-			for range 16 {
+			survivor := mintTicket(t, srv)
+			for range 32 {
 				link, pin, err := PairingURLOnNetwork(srv, s, Reach{}, choice)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if choice == "lan" && (!strings.HasPrefix(link, "http://192.168.1.20:") || pin != "sha256:main") {
+				if strings.Contains(link, "?") {
+					t.Fatalf("%s invitation carries query string: %q", choice, link)
+				}
+				if choice == "lan" && (!strings.HasPrefix(link, "http://192.168.1.20:") || !strings.HasSuffix(link, "/") || pin != "sha256:main") {
 					t.Fatalf("LAN invitation selected wrong address/trust: %q, %q", link, pin)
 				}
-				if choice == "tailnet" && (!strings.HasPrefix(link, "https://ao.test.ts.net/?") || pin != "") {
+				if choice == "tailnet" && (link != "https://ao.test.ts.net/" || pin != "") {
 					t.Fatalf("tailnet invitation selected wrong address/trust: %q, %q", link, pin)
 				}
-				_, ticket, _ := strings.Cut(link, "?t=")
-				if first == "" {
-					first = ticket
-				}
 			}
-			if !ticketOutstanding(t, srv, first) {
-				t.Fatal("minted unused fallback tickets")
+			if !ticketOutstanding(t, srv, survivor) {
+				t.Fatal("PairingURLOnNetwork evicted an outstanding ticket")
 			}
 		})
 	}

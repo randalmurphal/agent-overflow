@@ -24,6 +24,7 @@ import { __resetHarnessModeForTest, harnessInterval, harnessPageMarker, isHarnes
 import { getBackendIdentity } from './backendIdentity';
 import { manifestBackendDescriptors } from './manifestBackends';
 import { BackendStartingError, STARTUP_REPORT_LIMIT_BYTES } from './startupProgress';
+import { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable } from './passkey';
 
 describe('isLoopbackHostname', () => {
   it('accepts every host that names this machine', () => {
@@ -552,6 +553,50 @@ describe('defaultBootstrap', () => {
     vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ launchId: 'launch-1' })));
 
     await expect(defaultBootstrap()).rejects.toThrow(/missing wsUrl/);
+  });
+
+  it('probes /healthz for passkeys on a non-loopback 404, and skips probing on loopback', async () => {
+    __resetPasskeyOfferForTest();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    const prevLocation = Object.getOwnPropertyDescriptor(window, 'location');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: vi.fn(), create: vi.fn() },
+    });
+    try {
+      // Loopback: refusal must not probe /healthz.
+      const loopbackFetch = vi.fn(async () => new Response('not found', { status: 404 }));
+      vi.stubGlobal('fetch', loopbackFetch);
+      await expect(defaultBootstrap()).rejects.toBeInstanceOf(BootstrapRejectedError);
+      expect(loopbackFetch).toHaveBeenCalledTimes(1);
+      expect(passkeysUsable()).toBe(false);
+
+      // Non-loopback: refusal fires the /healthz probe and publishes passkeysAvailable
+      // without setting passkeyOfferAnswered().
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: new URL('https://mac.tail.ts.net/'),
+      });
+      const remoteFetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === '/healthz') {
+          return new Response(JSON.stringify({ version: '1.0', passkeysAvailable: true }), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      });
+      vi.stubGlobal('fetch', remoteFetch);
+      await expect(defaultBootstrap()).rejects.toBeInstanceOf(BootstrapRejectedError);
+      await vi.waitFor(() => expect(passkeysUsable()).toBe(true));
+      expect(passkeyOfferAnswered()).toBe(false);
+    } finally {
+      if (prevLocation) Object.defineProperty(window, 'location', prevLocation);
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+    }
   });
 });
 

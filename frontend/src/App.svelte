@@ -74,6 +74,8 @@
   import { applyFonts } from './lib/utils/fonts';
   import { startAmbientTicker } from './lib/utils/ambientTicker';
   import { installWorkingSpriteReadiness } from './lib/stores/workingSprites.svelte';
+  import { installMcpEventListeners } from './lib/stores/mcpServers.svelte';
+  import { installGitStatusEventListener } from './lib/stores/gitStatusStore.svelte';
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/utils/idleMemoryTrim';
   import { trimColdCaches } from './lib/utils/idleCacheTrim';
@@ -596,6 +598,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const cleanupDictationSources = installDictationSourcesRefresh();
     const cleanupReadAloudSources = installReadAloudSourceRefresh();
     const cleanupWorkingSprites = installWorkingSpriteReadiness();
+    const cleanupMcpEvents = installMcpEventListeners();
+    const cleanupGitStatusEvents = installGitStatusEventListener();
     const cleanupDeviceNames = installDeviceNameSync();
     const cleanupOwnDevices = remote ? installOwnDeviceSync() : noop;
     const cleanupComputerRoutes = remote ? installComputerRouteUpdates() : noop;
@@ -673,6 +677,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupReadAloud();
       cleanupReadAloudSources();
       cleanupWorkingSprites();
+      cleanupMcpEvents();
+      cleanupGitStatusEvents();
       cleanupDeviceNames();
       cleanupShellChords();
       cleanupOwnDevices();

@@ -26,7 +26,7 @@ import {
   setBackendManifestFetcher,
 } from './manifestBackends';
 import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setHarnessSessionFromBootstrap, setHarnessTimingFromBootstrap } from './harnessMode';
-import { setPasskeysAvailableFromBootstrap } from './passkey';
+import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
 import { fetchPairedComputer, hasPairedSession, observePairedComputerBootstrap, pairedSessionHeaders, renewPairedSession } from './deviceSession';
@@ -235,7 +235,21 @@ export async function defaultBootstrap(): Promise<Bootstrap> {
   }
   const search = typeof window !== 'undefined' ? window.location.search : '';
   const ticket = new URLSearchParams(search).get(PAGE_TICKET_PARAM) ?? '';
-  return fetchManifest(ticket);
+  try {
+    return await fetchManifest(ticket);
+  } catch (err) {
+    if (
+      err instanceof BootstrapRejectedError
+      && !pageServedOverLoopback()
+      && !isWebviewHosted()
+      && !isNativeShell()
+      && !hasHomeEndpoint()
+      && passkeysSupported()
+    ) {
+      void probePasskeyOffer();
+    }
+    throw err;
+  }
 }
 
 // releaseRejectedManifest releases a non-OK manifest answer's body. A 503

@@ -766,12 +766,11 @@ func (a *App) pairingPageURL(networkChoice string) (pageURL, endpoint, fingerpri
 // pairingPageAt is pairingPageURL for a page already resolved, as the
 // address publication holds it.
 func (a *App) pairingPageAt(page network.PairingPage) (pageURL, endpoint, fingerprint string, err error) {
-	srv := a.transportServer.Load()
-	if srv == nil {
+	if a.transportServer.Load() == nil {
 		return "", "", "", errAccessStarting()
 	}
-	pageURL, ok := page.URL(srv)
-	if !ok {
+	pageURL = page.URL()
+	if pageURL == "" {
 		return "", "", "", errorsx.Public("pairing_link_unavailable", "this computer could not create a pairing link; try again", nil)
 	}
 	return pageURL, page.Scheme + "://" + page.Authority, page.Fingerprint, nil

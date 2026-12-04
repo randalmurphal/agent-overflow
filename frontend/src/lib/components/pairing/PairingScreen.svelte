@@ -13,7 +13,14 @@
   import Button from '../primitives/Button.svelte';
   import MicroLabel from '../primitives/MicroLabel.svelte';
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
-  import { PasskeyAbandonedError, passkeysUsable } from '../../transport/passkey';
+  import {
+    PasskeyAbandonedError,
+    passkeyOfferAnswered,
+    passkeysSupported,
+    passkeysUsable,
+    probePasskeyOffer,
+  } from '../../transport/passkey';
+  import { hasHomeEndpoint } from '../../transport/homeEndpoint';
   import { userFacingError } from '../../utils/userFacingError';
   import { clientDeviceName, saveClientDeviceName } from '../../stores/clientDeviceName.svelte';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
@@ -130,6 +137,11 @@
   // goes straight to `ready` — the same hand-off pairing takes, so the
   // redial main.ts awaits is not forked.
   const passkeyOffered = $derived(passkeysUsable());
+  $effect(() => {
+    if (!passkeyOfferAnswered() && !isNativeShell() && !hasHomeEndpoint() && passkeysSupported()) {
+      void probePasskeyOffer();
+    }
+  });
   // Which way in succeeded, for the one word the ready state shows. The
   // two outcomes are genuinely different — one enrolled a device the owner
   // confirmed, the other signed in as the owner — and calling both

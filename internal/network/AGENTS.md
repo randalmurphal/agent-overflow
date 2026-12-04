@@ -17,8 +17,9 @@ computer routes. Application code owns persistence and listener rebind rollback.
 - Use the listener's observed address and served domain rather than saved
   settings when formatting current state. Invalid or unresolved ports produce no
   speculative origin entry.
-- Share URLs provide reachability and a one-time page ticket. Pairing and
-  transport authorization still control admission.
+- Share, tailnet, and pairing URLs are credential-free addresses with no page
+  tickets. Pairing, passkey sign-in, and transport authorization control
+  admission. Launch tokens are never populated by this package.
 
 Tailnet URLs use the live node status: HTTPS when its MagicDNS certificate is
 available, otherwise cleartext HTTP over the authenticated tailnet path. Publish

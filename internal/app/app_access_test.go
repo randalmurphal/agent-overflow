@@ -193,14 +193,11 @@ func TestMintDevicePairing_HandsTheDeviceALoadablePageAndAFragmentPayload(t *tes
 	if err != nil {
 		t.Fatalf("parse the page URL: %v", err)
 	}
-	if parsed.Query().Get("t") == "" {
-		t.Errorf("the page URL carries no one-time ticket: %s", base)
-	}
-	// No `cid`, deliberately: that is this install's durable UI-state
-	// identity, and stamping it on a link for somebody else's phone would
-	// point that phone at this machine's bucket.
-	if parsed.Query().Has("cid") {
-		t.Errorf("the pairing URL carries this install's client id: %s", base)
+	// Pairing links carry no page ticket (?t=) and no host client id (cid):
+	// the pairing screen loads from the bare origin + #pair= fragment and
+	// acquires its durable paired session through /auth/pair.
+	if parsed.RawQuery != "" {
+		t.Errorf("the pairing page URL carries unexpected query parameters: %s", base)
 	}
 
 	payload, err := identity.DecodePairingPayload(encoded)

@@ -71,7 +71,7 @@ export async function seedSettingsPages(): Promise<void> {
       hasState: false,
       lastError: '',
     },
-    url: 'http://127.0.0.1:1/?t=t',
+    url: '',
     token: 't',
     insecure: false,
   }));

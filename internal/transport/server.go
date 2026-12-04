@@ -2033,7 +2033,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		BackendID:         backendID,
 		BackendName:       s.backendName(),
 		ReplicaGeneration: replicaGeneration,
-		PasskeysAvailable: s.cfg.AuthEndpoints != nil && s.cfg.AuthEndpoints.PasskeysAvailable(),
+		PasskeysAvailable: s.passkeysAvailable(),
 		Backends:          attached,
 		Routes:            routes,
 	})
@@ -2077,13 +2077,13 @@ func (s *Server) sessionAdmitsRequest(r *http.Request) bool {
 // detect. Reasoning and posture: internal/surfaces.
 const HealthPath = "/healthz"
 
-// Health is the /healthz document: what backend this is and what version
-// it runs. Deliberately two fields. It answers "is the thing I expect
-// still there, and is it still the build I was talking to", which is all
-// the pre-WS compatibility check and the update watchdog need; readiness
-// keeps its own channel (/bootstrap.json's 503) rather than being folded
-// in here, because a health probe that conflates "booting" with
-// "unreachable" is the failure mode both consumers are trying to avoid.
+// Health is the /healthz document: what backend this is, what version it runs,
+// and whether passkey sign-in is configured. It answers "is the thing I expect
+// still there, is it still the build I was talking to, and can a bare browser
+// sign in with a passkey"; readiness keeps its own channel (/bootstrap.json's
+// 503) rather than being folded in here, because a health probe that conflates
+// "booting" with "unreachable" is the failure mode both consumers are trying
+// to avoid.
 //
 // Additive-only, like every other wire shape: a field may be appended,
 // never repurposed.
@@ -2095,6 +2095,31 @@ type Health struct {
 	// opens — the same "unknown, never a wildcard" rule the bootstrap
 	// manifest carries.
 	BackendID string `json:"backendId,omitempty"`
+	// PasskeysAvailable reports whether this backend has a passkey relying
+	// party configured, so a bare browser that received 404 from
+	// /bootstrap.json can still offer "Sign in with a passkey".
+	PasskeysAvailable bool `json:"passkeysAvailable,omitempty"`
+}
+
+func (s *Server) passkeysAvailable() bool {
+	return s.cfg.AuthEndpoints != nil && s.cfg.AuthEndpoints.PasskeysAvailable()
+}
+
+// healthPasskeysAvailable reports whether /healthz should advertise passkey
+// sign-in for THIS request. Uses only live in-memory state (never stats
+// settings on disk) and requires readiness plus a request Host matching the
+// configured canonical domain, so pre-ready boots and other hostnames (such
+// as a tailnet ts.net URL when a separate canonical domain is configured)
+// never advertise a ceremony that would fail origin or readiness verification.
+func (s *Server) healthPasskeysAvailable(r *http.Request) bool {
+	if !s.Ready() || s.cfg.AuthEndpoints == nil {
+		return false
+	}
+	canonical := s.currentCanonicalHost()
+	if canonical == "" {
+		return false
+	}
+	return hostLabel(r.Host) == canonical
 }
 
 // handleHealthz serves the unauthenticated health document. The posture
@@ -2119,8 +2144,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(Health{
-		Version:   s.cfg.Version,
-		BackendID: backendID,
+		Version:           s.cfg.Version,
+		BackendID:         backendID,
+		PasskeysAvailable: s.healthPasskeysAvailable(r),
 	})
 }
 

@@ -289,4 +289,12 @@ function mountBrowserApp(target: HTMLElement): void {
   mount(App, { target });
 }
 
+// Ticketless pairing links share origin, path, and query with the ordinary
+// app URL, so pasting or opening one in an already-loaded tab fires
+// `hashchange` instead of reloading the document. Reload into a clean boot so
+// `mountApp` mounts PairingScreen without stale app state or sockets.
+window.addEventListener('hashchange', () => {
+  if (admitPairingLink()) location.reload();
+});
+
 void mountApp();
