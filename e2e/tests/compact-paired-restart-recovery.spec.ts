@@ -79,6 +79,12 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
     });
 
     const initialSurfaced = await instrument(page);
+    const failedBootstraps: number[] = [];
+    page.on('response', (res) => {
+      if (new URL(res.url()).pathname === '/bootstrap.json' && res.status() >= 400) {
+        failedBootstraps.push(res.status());
+      }
+    });
     const invite = await host.rpc<PairingInvite>('MintDevicePairing', 'browser', 'full');
     const inviteBeforeHash = new URL(invite.url.split('#')[0]);
     expect(inviteBeforeHash.searchParams.get('t')).toBeNull();
@@ -88,7 +94,13 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
 
     await expect(page.getByText('Survives restart')).toBeVisible({ timeout: PAIRED_APP_MOUNT_MS });
     await expect(page.getByTestId('transport-status-banner')).toHaveCount(0);
-    expect(initialSurfaced.consoleErrors, 'ticketless pairing must log no console error').toEqual([]);
+    expect(failedBootstraps, 'ticketless pairing must not fetch /bootstrap.json before pairing').toEqual([]);
+    // WebKitGTK logs an unrelated console error for the viewport meta's
+    // interactive-widget key; every other console error fails the test.
+    expect(
+      initialSurfaced.consoleErrors.filter((msg) => !msg.includes('interactive-widget')),
+      'ticketless pairing must log no console error',
+    ).toEqual([]);
 
     const paired = await readSession(page);
     expect(paired).not.toBeNull();
