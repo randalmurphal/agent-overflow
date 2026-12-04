@@ -545,6 +545,38 @@ describe('defaultBootstrap', () => {
     expect((err as BackendStartingError).progress.phase).toBe('store.migrate');
   });
 
+  it('tracks passkeysAvailable per backend so an attached manifest does not clobber home', async () => {
+    __resetPasskeyOfferForTest();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: vi.fn(), create: vi.fn() },
+    });
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, passkeysAvailable: true })));
+      await defaultBootstrap();
+      expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+
+      // Attached desktop manifest omits passkeysAvailable: must record false for
+      // 'desk' without overwriting HOME_BACKEND.
+      vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, backendId: 'b-desk' })));
+      await fetchBackendManifest({
+        id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json',
+      });
+      expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+      expect(passkeysUsable('desk')).toBe(false);
+      expect(passkeyOfferAnswered('desk')).toBe(true);
+    } finally {
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+    }
+  });
+
   it('fails an attached backend\'s manifest fetch that never answers', async () => {
     vi.useFakeTimers();
     // AbortSignal.timeout runs on a timer fake timers do not reach; the

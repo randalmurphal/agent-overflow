@@ -29,7 +29,7 @@ import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setH
 import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
-import { fetchPairedComputer, hasPairedSession, observePairedComputerBootstrap, pairedSessionHeaders, renewPairedSession } from './deviceSession';
+import { fetchPairedComputer, hasPairedSession, observePairedComputerBootstrap, pairedSessionHeaders, renewPairedSessionResult } from './deviceSession';
 import type { BackendDescriptor } from './backends';
 import { computerResponseURL } from './computerRoutes';
 import type { ComputerRoute } from './computerRoute';
@@ -298,7 +298,8 @@ async function fetchAuthenticatedManifest(
     // One renewal, one retry. A definitive refusal clears the store and
     // asks for pairing; an inconclusive exchange stays retryable.
     signal?.throwIfAborted();
-    if (await renewPairedSession(networkFetch, backend)) {
+    const renewal = await renewPairedSessionResult(networkFetch, backend);
+    if (renewal.kind === 'renewed') {
       resp = await fetchPairedComputer(backend, networkFetch, url, {
         credentials, signal,
         // A fresh proof: proofs are single-use, so the one the first
@@ -306,7 +307,7 @@ async function fetchAuthenticatedManifest(
         headers: await pairedSessionHeaders('GET', path, backend),
       });
       if (!resp.ok) await releaseRejectedManifest(resp);
-    } else if (hasPairedSession(backend)) {
+    } else if (renewal.kind === 'transient') {
       // A network failure, throttling, or pending confirmation is not
       // evidence that the renewal credential is dead. Keep retrying.
       throw new Error('paired session renewal unavailable');
@@ -389,7 +390,7 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
     clearCarriedSessionScopes(HOME_BACKEND);
   }
   setHarnessPageMarkerFromBootstrap(data.pageMarker);
-  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true);
+  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true, HOME_BACKEND);
   // The harness bridge registers its page synchronously when this latch
   // flips. Publish the marker first so that first-load registration cannot
   // race with the waiter callback.
@@ -558,5 +559,9 @@ setBackendManifestFetcher(async (descriptor) => {
     descriptor.id,
   );
   setCarriedSessionScopes(descriptor.id, data.sessionScopes);
+  // Carried desktop manifests omit `passkeysAvailable` because WebAuthn on a
+  // same-origin proxy cannot assert a remote backend's RP ID; record each
+  // attached backend's offer independently without overwriting HOME_BACKEND.
+  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true, descriptor.id);
   return { ...data, wsUrl };
 });

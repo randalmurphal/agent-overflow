@@ -25,6 +25,7 @@
 // and every surface asking keeps whatever it did before.
 
 import { createSubscriber } from 'svelte/reactivity';
+import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { networkFetch } from './networkFetch';
 
 /** The `publicKey` member of a ceremony, as JSON with base64url binaries. */
@@ -49,9 +50,13 @@ export interface PasskeyChallenge {
  * Surfaces mount before either lands, so the answer is reactive the way
  * ./scopes.ts is: a `$derived` or template reader re-runs when it moves.
  */
-let backendOffersPasskeys = false;
-let offerAnswered = false;
-let probeInFlight: Promise<boolean> | null = null;
+interface PasskeyOfferEntry {
+  available: boolean;
+  answered: boolean;
+}
+
+const offers = new Map<BackendKey, PasskeyOfferEntry>();
+let homeProbeInFlight: Promise<boolean> | null = null;
 let notifyOfferChanged: (() => void) | null = null;
 const subscribeOffer = createSubscriber((update) => {
   notifyOfferChanged = update;
@@ -60,28 +65,44 @@ const subscribeOffer = createSubscriber((update) => {
   };
 });
 
-function setBackendOffersPasskeys(available: boolean): void {
-  if (available === backendOffersPasskeys) return;
-  backendOffersPasskeys = available;
-  notifyOfferChanged?.();
+function setBackendOffer(backend: BackendKey, available: boolean, markAnswered: boolean): void {
+  const prev = offers.get(backend);
+  const nextAnswered = markAnswered || (prev?.answered ?? false);
+  if (prev && prev.available === available && prev.answered === nextAnswered) return;
+  offers.set(backend, { available, answered: nextAnswered });
+  if ((prev?.available ?? false) !== available) {
+    notifyOfferChanged?.();
+  }
 }
 
 /** Called by ./bootstrap.ts on every manifest resolution. */
-export function setPasskeysAvailableFromBootstrap(available: boolean): void {
-  offerAnswered = true;
-  setBackendOffersPasskeys(available);
+export function setPasskeysAvailableFromBootstrap(
+  available: boolean,
+  backend: BackendKey = HOME_BACKEND,
+): void {
+  setBackendOffer(backend, available, true);
+}
+
+/** Drop per-backend passkey offer state when an attached backend detaches. */
+export function forgetPasskeyOffer(backend: BackendKey): void {
+  if (backend === HOME_BACKEND) return;
+  const prev = offers.get(backend);
+  if (!offers.delete(backend)) return;
+  if (prev?.available) notifyOfferChanged?.();
 }
 
 /**
  * Probe same-origin `GET /healthz` for `passkeysAvailable` when a bare
  * off-host browser received 404 on `/bootstrap.json` and therefore has no
- * manifest. Deliberately does NOT set `offerAnswered` so callers that wait
- * for an authenticated manifest (such as browser lock) keep their existing
- * contract, and never overwrites a manifest answer that arrived meanwhile.
+ * manifest. Scoped strictly to HOME_BACKEND and deliberately does NOT mark
+ * `answered` so callers waiting for an authenticated manifest keep their
+ * existing contract, and never overwrites a manifest answer that arrived
+ * meanwhile.
  */
 export function probePasskeyOffer(fetcher: typeof fetch = networkFetch): Promise<boolean> {
-  if (offerAnswered) return Promise.resolve(backendOffersPasskeys);
-  if (probeInFlight) return probeInFlight;
+  const home = offers.get(HOME_BACKEND);
+  if (home?.answered) return Promise.resolve(home.available);
+  if (homeProbeInFlight) return homeProbeInFlight;
   const run = (async () => {
     try {
       const res = await fetcher('/healthz', { cache: 'no-store', credentials: 'omit' });
@@ -90,41 +111,49 @@ export function probePasskeyOffer(fetcher: typeof fetch = networkFetch): Promise
         return false;
       }
       const data = (await res.json()) as { passkeysAvailable?: unknown };
-      if (offerAnswered) return backendOffersPasskeys;
+      const latest = offers.get(HOME_BACKEND);
+      if (latest?.answered) return latest.available;
       const available = data?.passkeysAvailable === true;
-      setBackendOffersPasskeys(available);
+      setBackendOffer(HOME_BACKEND, available, false);
       return available;
     } catch {
       return false;
     }
   })().finally(() => {
-    if (probeInFlight === run) probeInFlight = null;
+    if (homeProbeInFlight === run) homeProbeInFlight = null;
   });
-  probeInFlight = run;
+  homeProbeInFlight = run;
   return run;
 }
 
 /** Test seam: reset the passkey offer state between tests. */
 export function __resetPasskeyOfferForTest(): void {
-  offerAnswered = false;
-  probeInFlight = null;
-  setBackendOffersPasskeys(false);
+  let hadAvailable = false;
+  for (const entry of offers.values()) {
+    if (entry.available) {
+      hadAvailable = true;
+      break;
+    }
+  }
+  offers.clear();
+  homeProbeInFlight = null;
+  if (hadAvailable) notifyOfferChanged?.();
 }
 
-/** Whether a manifest has answered the backend half of `passkeysUsable()`. */
-export function passkeyOfferAnswered(): boolean {
-  return offerAnswered;
+/** Whether a manifest has answered the backend half of `passkeysUsable(backend)`. */
+export function passkeyOfferAnswered(backend: BackendKey = HOME_BACKEND): boolean {
+  return offers.get(backend)?.answered === true;
 }
 
 /**
- * Whether this page can run a ceremony AND this backend offers one. Both
- * halves, because either alone draws a control that cannot work: an
- * affordance on a plain-HTTP page throws when pressed, and one against a
- * backend with no domain spends a round trip to be refused.
+ * Whether this page can run a ceremony AND `backend` offers one. Both halves,
+ * because either alone draws a control that cannot work: an affordance on a
+ * plain-HTTP page throws when pressed, and one against a backend with no
+ * domain spends a round trip to be refused.
  */
-export function passkeysUsable(): boolean {
+export function passkeysUsable(backend: BackendKey = HOME_BACKEND): boolean {
   subscribeOffer();
-  return backendOffersPasskeys && passkeysSupported();
+  return offers.get(backend)?.available === true && passkeysSupported();
 }
 
 /** Whether this page has the API at all. Secure contexts only. */

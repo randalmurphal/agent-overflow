@@ -14,12 +14,14 @@ import {
   answerChallenge,
   decodeBase64url,
   encodeBase64url,
+  forgetPasskeyOffer,
   passkeyOfferAnswered,
   passkeysSupported,
   passkeysUsable,
   probePasskeyOffer,
   setPasskeysAvailableFromBootstrap,
 } from './passkey';
+import { HOME_BACKEND } from './backendKey';
 
 function bytes(...values: number[]): Uint8Array {
   return new Uint8Array(values);
@@ -307,5 +309,39 @@ describe('answerChallenge', () => {
     await expect(
       answerChallenge({ ceremonyId: 'c', options: { challenge: b64(bytes(1)) } }, 'get'),
     ).rejects.toThrow(/cannot use passkeys/);
+  });
+});
+
+describe('per-backend passkey offer tracking', () => {
+  it('isolates home and attached backend passkey offers and cleans up on detach', async () => {
+    installAuthenticator(assertionCredential());
+    setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+    expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+    expect(passkeysUsable('remote-b')).toBe(false);
+    expect(passkeyOfferAnswered(HOME_BACKEND)).toBe(true);
+    expect(passkeyOfferAnswered('remote-b')).toBe(false);
+
+    // Marking an attached backend unavailable does not clobber HOME_BACKEND.
+    setPasskeysAvailableFromBootstrap(false, 'remote-b');
+    expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+    expect(passkeysUsable('remote-b')).toBe(false);
+    expect(passkeyOfferAnswered('remote-b')).toBe(true);
+
+    // Marking an attached backend available and then detaching cleans only that entry.
+    setPasskeysAvailableFromBootstrap(true, 'remote-c');
+    expect(passkeysUsable('remote-c')).toBe(true);
+    forgetPasskeyOffer('remote-c');
+    expect(passkeysUsable('remote-c')).toBe(false);
+    expect(passkeyOfferAnswered('remote-c')).toBe(false);
+    expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+  });
+
+  it('scopes bare-browser /healthz probing strictly to HOME_BACKEND', async () => {
+    installAuthenticator(assertionCredential());
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ passkeysAvailable: true }), { status: 200 }));
+    await expect(probePasskeyOffer(fetcher as unknown as typeof fetch)).resolves.toBe(true);
+    expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+    expect(passkeysUsable('remote-b')).toBe(false);
+    expect(passkeyOfferAnswered(HOME_BACKEND)).toBe(false);
   });
 });

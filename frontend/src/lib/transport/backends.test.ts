@@ -38,12 +38,14 @@ import {
   backendById,
   callEveryBackend,
   detachBackend,
+  getPinnedBackend,
   installStepUpProverEverywhere,
   installDiagnosticsSinkEverywhere,
   setLeaseEverywhere,
   setWatchedThreadsEverywhere,
   subscribeEveryBackend,
   syncAttachedBackends,
+  withBackendTarget,
   type BackendDescriptor,
 } from './backends';
 import { HOME_DESCRIPTOR } from './manifestBackends';
@@ -518,4 +520,23 @@ it('captures diagnostics from existing and later connections and releases detach
   } finally {
     installDiagnosticsSinkEverywhere(null);
   }
+});
+
+it('restores the outer pinned target across nested withBackendTarget calls including throws', () => {
+  expect(getPinnedBackend()).toBeNull();
+  withBackendTarget('outer', () => {
+    expect(getPinnedBackend()).toBe('outer');
+    withBackendTarget('inner', () => {
+      expect(getPinnedBackend()).toBe('inner');
+    });
+    expect(getPinnedBackend()).toBe('outer');
+    expect(() =>
+      withBackendTarget('throwing', () => {
+        expect(getPinnedBackend()).toBe('throwing');
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+    expect(getPinnedBackend()).toBe('outer');
+  });
+  expect(getPinnedBackend()).toBeNull();
 });

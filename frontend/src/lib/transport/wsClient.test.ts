@@ -157,46 +157,50 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('puts a step-up token on the armed call and on no other', async () => {
-    // The token is SPENT by being presented, so which frame carries it is
-    // the whole contract: the armed call, never the one issued after the
-    // arming callback returned, and never a second call inside it.
-    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
-    // Never answered; close() below settles them. The catch is what keeps
-    // that from surfacing as an unhandled rejection.
-    const swallow = () => {};
-    client.withStepUpToken('one-shot', () => {
-      client.callByName('Armed', []).catch(swallow);
-      client.callByName('Second', []).catch(swallow);
+  it('attaches an explicit step-up token only to the retried call and passes backend to wants', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'remote-b' });
+    const seenBackends: Array<string | undefined> = [];
+    client.installStepUpProver({
+      wants: (err, backend) => {
+        seenBackends.push(backend);
+        return err instanceof TransportError && err.code === 'step_up_required';
+      },
+      prove: async () => 'one-shot',
     });
-    client.callByName('Later', []).catch(swallow);
+
+    const first = client.callByName('Armed', []);
+    const second = client.callByName('Later', []);
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
     ws.acceptOpen();
+    await flushMicrotasks();
+
+    const initial = ws.sent.filter((f) => f.type === 'rpc');
+    expect(initial.map((f) => f.method)).toEqual(['Armed', 'Later']);
+    expect(initial.map((f) => f.stepUpToken)).toEqual([undefined, undefined]);
+
+    // Refuse Armed with step_up_required so retryUnderProof attaches 'one-shot'
+    // explicitly to Armed's retry frame and never to Later or a subsequent call.
+    ws.pushFrame({
+      type: 'rpc',
+      id: initial[0]!.id,
+      error: { code: 'step_up_required', message: 'step up' },
+    });
+    await vi.waitFor(() => expect(ws.sent.filter((f) => f.type === 'rpc')).toHaveLength(3));
+    const afterRetry = client.callByName('Subsequent', []);
     await flushMicrotasks();
 
     const rpcs = ws.sent.filter((f) => f.type === 'rpc');
-    expect(rpcs.map((f) => f.method)).toEqual(['Armed', 'Second', 'Later']);
-    expect(rpcs.map((f) => f.stepUpToken)).toEqual(['one-shot', undefined, undefined]);
+    expect(rpcs.map((f) => f.method)).toEqual(['Armed', 'Later', 'Armed', 'Subsequent']);
+    expect(rpcs.map((f) => f.stepUpToken)).toEqual([undefined, undefined, 'one-shot', undefined]);
+    expect(seenBackends).toEqual(['remote-b']);
 
-    client.close();
-  });
-
-  it('leaves the slot empty when the armed callback issues no call', async () => {
-    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
-    client.withStepUpToken('unspent', () => {
-      // Nothing. A slot that stayed armed here would put somebody's proof
-      // on whatever background load dispatched next.
-    });
-    client.callByName('Innocent', []).catch(() => {});
-    await flushMicrotasks();
-    const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
-    await flushMicrotasks();
-
-    const rpc = ws.sent.find((f) => f.type === 'rpc')!;
-    expect(rpc).toMatchObject({ method: 'Innocent' });
-    expect(rpc.stepUpToken).toBeUndefined();
+    ws.pushFrame({ type: 'rpc', id: rpcs[1]!.id, result: 'later-ok' });
+    ws.pushFrame({ type: 'rpc', id: rpcs[2]!.id, result: 'armed-ok' });
+    ws.pushFrame({ type: 'rpc', id: rpcs[3]!.id, result: 'sub-ok' });
+    await expect(first).resolves.toBe('armed-ok');
+    await expect(second).resolves.toBe('later-ok');
+    await expect(afterRetry).resolves.toBe('sub-ok');
 
     client.close();
   });
@@ -4998,6 +5002,46 @@ describe('WSClient', () => {
       client.close();
     } finally {
       clearPairedSession();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('redialAfterPairing refreshes scopes for the client backend rather than home', async () => {
+    localStorage.clear();
+    try {
+      const grant = async () =>
+        new Response(
+          JSON.stringify({
+            sessionId: 'sess-remote',
+            credential: 'cred-remote',
+            expiresAtMs: Date.now() + 900_000,
+            scopes: ['threads:read', 'git:operate'],
+          }),
+          { status: 200 },
+        );
+      await redeemPairing(
+        { v: 1, backendId: 'b-remote', endpoint: 'http://remote.test', token: 'link-token' },
+        'Test browser',
+        grant as unknown as typeof fetch,
+        'remote-b',
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(JSON.stringify({ ticket: 'tk-remote', expiresAtMs: Date.now() + 60_000 }), { status: 200 })),
+      );
+
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'remote-b' });
+      const pending = client.redialAfterPairing();
+      await vi.waitFor(() => expect(MockWebSocket.instances.length).toBe(1));
+      MockWebSocket.instances[0]!.acceptOpen();
+      await pending;
+
+      expect(grantedScopes('remote-b').source).toBe('paired-session');
+      expect(hasScope('git:operate', 'remote-b')).toBe(true);
+      expect(hasScope('settings:write', 'remote-b')).toBe(false);
+      client.close();
+    } finally {
+      clearPairedSession('remote-b');
       vi.unstubAllGlobals();
     }
   });

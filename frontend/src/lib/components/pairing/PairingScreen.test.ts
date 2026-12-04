@@ -413,4 +413,38 @@ describe('PairingScreen', () => {
     await vi.advanceTimersByTimeAsync(800);
     expect(onDone).toHaveBeenCalledTimes(1);
   });
+
+  it('renders cleanly without throwing when payload.endpoint is not a valid URL', () => {
+    const { getByText } = render(PairingScreen, {
+      props: {
+        payload: { ...PAYLOAD, backendName: '', endpoint: 'not-a-valid-url' },
+        onDone: () => {},
+      },
+    });
+    getByText('Pair this device');
+  });
+
+  it('does not schedule activation probes when unmounted mid-redemption', async () => {
+    vi.useFakeTimers();
+    let resolvePair!: (r: Response) => void;
+    const fetchMock = vi.fn(
+      (path: string) => {
+        if (path === '/auth/pair') {
+          return new Promise<Response>((resolve) => { resolvePair = resolve; });
+        }
+        return Promise.resolve(new Response('not found', { status: 404 }));
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const { getByRole, unmount } = render(PairingScreen, {
+      props: { payload: PAYLOAD, onDone: () => {} },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    unmount();
+    resolvePair(grant());
+    await vi.advanceTimersByTimeAsync(10_000);
+    // Only the initial /auth/pair call ran; no /auth/ticket probe was scheduled after unmount.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

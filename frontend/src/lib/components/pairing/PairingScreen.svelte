@@ -101,8 +101,16 @@
   let doneTimer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
 
+  function endpointHost(endpoint: string): string {
+    try {
+      return new URL(endpoint).host;
+    } catch {
+      return '';
+    }
+  }
+
   const backendName = $derived(
-    payload === null ? '' : payload.backendName || new URL(payload.endpoint).host,
+    payload === null ? '' : payload.backendName || endpointHost(payload.endpoint),
   );
 
   async function pair(): Promise<void> {
@@ -124,9 +132,11 @@
     try {
       saveClientDeviceName(label);
       const outcome = await redeemPairing(payload, clientDeviceName(), networkFetch, backend);
+      if (destroyed) return;
       stage = { at: 'waiting', verificationNumber: outcome.verificationNumber };
       scheduleProbe(Date.now() + PROBE_DEADLINE_MS);
     } catch (err) {
+      if (destroyed) return;
       if (err instanceof PairingRefusedError) {
         const { shown } = err;
         stage = { at: 'failed', title: shown.title, hint: shown.hint, retryable: shown.retryable };

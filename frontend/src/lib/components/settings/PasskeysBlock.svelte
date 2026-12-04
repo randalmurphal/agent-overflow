@@ -56,7 +56,7 @@
   let setupOpen = $state(false);
   let acting = $state(false);
   let loadGeneration = 0;
-  let refreshOnFocus = false;
+  let refreshOnFocus = $state(false);
   // Two-step remove, the same arming shape the revoke controls beside this
   // block use: one armed control at a time, cleared on a timer.
   let armed = $state<string | null>(null);
@@ -198,13 +198,20 @@
   });
 
   $effect(() => {
+    return () => {
+      if (armTimer) clearTimeout(armTimer);
+    };
+  });
+
+  $effect(() => {
+    if (!refreshOnFocus) return;
     const onFocus = (): void => {
-      if (refreshOnFocus) void load();
+      refreshOnFocus = false;
+      void load();
     };
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('focus', onFocus);
-      if (armTimer) clearTimeout(armTimer);
     };
   });
 </script>

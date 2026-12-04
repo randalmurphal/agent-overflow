@@ -175,7 +175,16 @@ async function mountPairing(
       parseError = error instanceof Error ? error.message : String(error);
     }
   }
-  let pairedConnected = false;
+  let redialedAfterPair = false;
+  const isPairedSocketConnected = async (): Promise<boolean> => {
+    if (!redialedAfterPair) return false;
+    if (shell) {
+      const { backendById } = await import('./lib/transport/backends');
+      return backendById(backend)?.client.getStatus().status === 'connected';
+    }
+    const { wsClient } = await import('./lib/transport/wsClient');
+    return wsClient.getStatus().status === 'connected';
+  };
   const connectPairedSession = async (): Promise<boolean> => {
     // Any socket opened while this screen was up dialed before the
     // credential existed; the app must attach under the session
@@ -187,17 +196,22 @@ async function mountPairing(
       const { setSelectedBackend } = await import('./lib/stores/selectedBackend.svelte');
       setSelectedBackend(backend);
       const client = backendById(backend)?.client;
+      if (redialedAfterPair && client?.getStatus().status === 'connected') {
+        return true;
+      }
       await client?.redialAfterPairing();
-      pairedConnected = client?.getStatus().status === 'connected';
-      return pairedConnected;
+      const connected = client?.getStatus().status === 'connected';
+      if (connected) redialedAfterPair = true;
+      return connected;
     }
     const { wsClient } = await import('./lib/transport/wsClient');
-    if (pairedConnected && wsClient.getStatus().status === 'connected') {
+    if (redialedAfterPair && wsClient.getStatus().status === 'connected') {
       return true;
     }
     await wsClient.redialAfterPairing();
-    pairedConnected = wsClient.getStatus().status === 'connected';
-    return pairedConnected;
+    const connected = wsClient.getStatus().status === 'connected';
+    if (connected) redialedAfterPair = true;
+    return connected;
   };
   let screen: ReturnType<typeof mount> | null = null;
   screen = mount(PairingScreen, {
@@ -210,7 +224,7 @@ async function mountPairing(
       onDone: () => {
         history.replaceState(null, '', location.pathname + location.search);
         void (async () => {
-          if (!pairedConnected) {
+          if (!(await isPairedSocketConnected())) {
             await connectPairedSession();
           }
           if (screen) await unmount(screen);

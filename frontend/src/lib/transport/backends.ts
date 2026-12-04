@@ -58,6 +58,7 @@ import {
 import { captureThreadMetadataRead, forgetBackendEntities, onThreadOwnershipChanged, threadBackend, type ForgottenEntities } from './entityIndex';
 import { forgetBackendClock, registerBackendClock } from './backendClock';
 import { grantedScopes, refreshGrantedScopes, forgetGrantedScopes, type ScopeSnapshot } from './scopes';
+import { forgetPasskeyOffer } from './passkey';
 import {
   defaultBackendDescriptors,
   fetchBackendManifest,
@@ -510,6 +511,7 @@ export function detachBackend(id: string): void {
   entry.client.close();
   if (installedDiagnosticsSink !== null) entry.client.setDiagnosticsSink(null);
   forgetGrantedScopes(entry.id);
+  forgetPasskeyOffer(entry.id);
   // Everything keyed on this backend goes with it. Leaving the entity
   // index populated would resolve a thread to a machine this client is no
   // longer attached to, and `resolveTransport` would silently answer home:
@@ -896,11 +898,12 @@ let pinnedTarget: BackendKey | null = null;
  * call.
  */
 export function withBackendTarget<T>(backendId: BackendKey, issue: () => T): T {
+  const previous = pinnedTarget;
   pinnedTarget = backendId;
   try {
     return issue();
   } finally {
-    pinnedTarget = null;
+    pinnedTarget = previous;
   }
 }
 

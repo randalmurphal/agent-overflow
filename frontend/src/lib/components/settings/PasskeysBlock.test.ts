@@ -278,4 +278,43 @@ describe('<PasskeysBlock>', () => {
       expect((view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(false),
     );
   });
+
+  it('refreshes once on window focus after opening passkey setup modal and unarms afterwards', async () => {
+    setPasskeysAvailableFromBootstrap(false);
+    setPageGrantsFromBootstrap(false);
+    __setTransportHelloForTest({
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    });
+    const listPasskeys = setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }),
+    ]);
+    setBindingMock('MintPasskeySetupPairing', async () => ({
+      linkId: 'link-1',
+      url: 'https://mac.tail1234.ts.net/#pair=abc',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+
+    const { findByRole } = render(PasskeysBlock);
+    const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+    await vi.waitFor(() => {
+      expect(listPasskeys).toHaveBeenCalledTimes(1);
+      expect(add.disabled).toBe(false);
+    });
+
+    // Clicking Add arms the one-shot focus refresh for the setup modal.
+    await fireEvent.click(add);
+    await vi.waitFor(() => expect(listPasskeys.mock.calls.length).toBeGreaterThanOrEqual(2));
+    const callsBeforeFocus = listPasskeys.mock.calls.length;
+
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 1));
+
+    // Subsequent window focus events must not keep firing RPCs.
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 1);
+  });
 });

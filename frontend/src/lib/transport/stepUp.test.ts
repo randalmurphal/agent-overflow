@@ -12,7 +12,7 @@ import generatedBindings from '../../../bindings/agent-overflow/app.ts?raw';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
-import { PasskeyAbandonedError, setPasskeysAvailableFromBootstrap } from './passkey';
+import { PasskeyAbandonedError, __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from './passkey';
 import { isStepUpRefusal } from './scopeRefusal';
 import {
   BEGIN_PASSKEY_STEP_UP_ID,
@@ -72,7 +72,7 @@ function stubProver(token = 'proof-abc'): StepUpProver & { prove: ReturnType<typ
 
 afterEach(() => {
   MockWebSocket.reset();
-  setPasskeysAvailableFromBootstrap(false);
+  __resetPasskeyOfferForTest();
   Reflect.deleteProperty(window, 'PublicKeyCredential');
   Reflect.deleteProperty(navigator, 'credentials');
   vi.restoreAllMocks();
@@ -401,6 +401,50 @@ describe('the installed passkey prover', () => {
     expect(
       installedProver().wants(new TransportError('step_up_required', 'needs a fresh proof')),
     ).toBe(false);
+  });
+
+  it('judges passkey availability per refusing backend rather than reusing home', async () => {
+    installAuthenticator();
+    setPasskeysAvailableFromBootstrap(true);
+    setPasskeysAvailableFromBootstrap(false, 'remote-b');
+
+    const attached = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'remote-b' });
+    attached.subscribe('probe', () => {});
+    await flushMicrotasks();
+    const attachedWs = MockWebSocket.instances[0]!;
+    attachedWs.acceptOpen();
+    await flushMicrotasks();
+    attached.installStepUpProver(installedProver());
+
+    const call = attached.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('the call to reach remote-b', () => rpcs(attachedWs).length === 1);
+    refuse(attachedWs, rpcs(attachedWs)[0]!);
+
+    const err = await call.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(TransportError);
+    expect((err as TransportError).code).toBe('step_up_required');
+    // No step-up ceremony started on remote-b even though home offers passkeys.
+    expect(rpcs(attachedWs)).toHaveLength(1);
+
+    // Flip availability: home false, remote-b true -> remote-b runs the ceremony.
+    setPasskeysAvailableFromBootstrap(false);
+    setPasskeysAvailableFromBootstrap(true, 'remote-b');
+    const secondCall = attached.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('the second call to reach remote-b', () => rpcs(attachedWs).length === 2);
+    refuse(attachedWs, rpcs(attachedWs)[1]!);
+    await answerBegin(attachedWs);
+    await answerFinish(attachedWs, 'remote-b-token');
+    await until('the retry on remote-b', () => rpcs(attachedWs).length === 5);
+    expect(rpcs(attachedWs)[4]).toMatchObject({
+      method: 'SetNetworkSettings',
+      stepUpToken: 'remote-b-token',
+    });
+    attachedWs.pushFrame({ type: 'rpc', id: rpcs(attachedWs)[4]!.id, result: 'ok' });
+    await expect(secondCall).resolves.toBe('ok');
+    attached.close();
   });
 
   it('runs begin, assertion, finish — and the retried frame carries what the finish minted', async () => {

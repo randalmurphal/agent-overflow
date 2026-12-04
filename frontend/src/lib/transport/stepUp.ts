@@ -33,6 +33,7 @@
 // change fail after touching their sensor. The transport hands the
 // ceremony the handle that refused (`StepUpTarget`), so mint and spend
 // are the same session by construction.
+import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { installStepUpProverEverywhere } from './backends';
 import { answerChallenge, passkeysUsable, type PasskeyChallenge } from './passkey';
 import { isStepUpRefusal } from './scopeRefusal';
@@ -87,8 +88,8 @@ export function installStepUpProof(): void {
  * ordinary error path already shows the step-up sentence
  * (./scopeRefusal.ts).
  */
-function canProve(err: unknown): boolean {
-  return isStepUpRefusal(err) && passkeysUsable();
+function canProve(err: unknown, backend: BackendKey = HOME_BACKEND): boolean {
+  return isStepUpRefusal(err) && passkeysUsable(backend);
 }
 
 /**
