@@ -70,8 +70,21 @@ describe('isLoopbackHostname', () => {
 
 describe('pageServedOverLoopback', () => {
   // happy-dom serves tests from http://localhost/.
-  it('reads the current document origin', () => {
+  it('reads the current document origin for both loopback and networked hosts', () => {
     expect(pageServedOverLoopback()).toBe(true);
+
+    const prevLocation = Object.getOwnPropertyDescriptor(window, 'location');
+    try {
+      for (const remoteUrl of ['https://ao.example.test/', 'http://192.168.1.24:8080/']) {
+        Object.defineProperty(window, 'location', {
+          configurable: true,
+          value: new URL(remoteUrl),
+        });
+        expect(pageServedOverLoopback(), remoteUrl).toBe(false);
+      }
+    } finally {
+      if (prevLocation) Object.defineProperty(window, 'location', prevLocation);
+    }
   });
 });
 

@@ -6,76 +6,14 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/transport"
 )
-
-// accessApp is identityApp plus the two things the device-access surface
-// reads outside the session core: a running transport (for the page URL a
-// pairing link points at, and the live connection counts) and the store's
-// published backend identity (which every minted payload names).
-func accessApp(t *testing.T) *App {
-	t.Helper()
-	app := identityApp(t)
-	app.SetTransportServer(startTestTransportServer(t))
-	id, err := app.store.Identity()
-	if err != nil {
-		t.Fatalf("store identity: %v", err)
-	}
-	app.storeIdentity.Store(&id)
-	return app
-}
-
-// findDevice picks one device out of an overview by label.
-func findDevice(t *testing.T, overview AccessOverview, label string) AccessDevice {
-	t.Helper()
-	for _, device := range overview.Devices {
-		if device.Label == label {
-			return device
-		}
-	}
-	t.Fatalf("no device labelled %q in %d rows", label, len(overview.Devices))
-	return AccessDevice{}
-}
-
-// mintLink mints through the RPC and returns the link id plus the token
-// the payload carries, which is what a redeeming device presents.
-func mintLink(t *testing.T, app *App, class identity.DeviceClass) (linkID, token string) {
-	t.Helper()
-	invite, err := app.MintDevicePairing(string(class), "")
-	if err != nil {
-		t.Fatalf("MintDevicePairing(%s): %v", class, err)
-	}
-	_, encoded, found := strings.Cut(invite.URL, pairingFragmentPrefix)
-	if !found {
-		t.Fatalf("the invite URL carries no pairing fragment: %s", invite.URL)
-	}
-	payload, err := identity.DecodePairingPayload(encoded)
-	if err != nil {
-		t.Fatalf("decode the pairing payload: %v", err)
-	}
-	return invite.LinkID, payload.Token
-}
-
-// redeem presents a link the way the device side does.
-func redeem(t *testing.T, app *App, token, label, thumbprint string) identity.Redemption {
-	t.Helper()
-	redemption, reason := app.identityState().sessions.RedeemPairing(identity.RedemptionRequest{
-		Token: token, Proof: identity.DeviceProof{Value: thumbprint}, Label: label, Platform: "linux",
-	})
-	if reason.Refused() {
-		t.Fatalf("RedeemPairing: %s", reason.Code())
-	}
-	return redemption
-}
 
 // TestGetAccessOverview_ListsWhatReachesThisBackend is the settings pane
 // in one read: which devices hold credentials, the sessions they are
@@ -618,58 +556,56 @@ func TestRevokeAccessDevice_EndsEveryCredentialAndDropsTheDevicesUIState(t *test
 	}
 }
 
-// recordingConns is the transport's live-connection registry as the
-// session core sees it, recording which sessions were force-closed.
-type recordingConns struct {
-	mu     sync.Mutex
-	closed []string
-}
-
-func (r *recordingConns) CloseSession(sessionID string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.closed = append(r.closed, sessionID)
-	return 1
-}
-
-func (r *recordingConns) sawClose(sessionID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, id := range r.closed {
-		if id == sessionID {
-			return true
-		}
-	}
-	return false
-}
-
 // TestRevokeReachesTheLiveSockets — "revoked" that has not reached a live
 // socket is not revoked. A connection already upgraded holds its stream
 // open on a credential it presented once, so the revocation has to close
 // it rather than wait for a next presentation that never comes.
 func TestRevokeReachesTheLiveSockets(t *testing.T) {
 	t.Parallel()
-	app := accessApp(t)
-	conns := &recordingConns{}
-	AttachSessionConns(app, conns)
+	app := identityApp(t)
+	id, err := app.store.Identity()
+	if err != nil {
+		t.Fatalf("store identity: %v", err)
+	}
+	app.storeIdentity.Store(&id)
+	srv := startLiveSessionServer(t, app)
 
-	device, session := pairDevice(t, app, "A browser", "thumb-browser")
-	if err := app.RevokeAccessSession(session.ID); err != nil {
+	const thumb = "thumb-browser"
+	firstGrant := pairedDeviceGrant(t, app, thumb)
+	firstConn := dialPairedSessionSocket(t, srv, firstGrant.Credential, thumb)
+	if got := srv.SessionConns().CountForSession(firstGrant.SessionID); got != 1 {
+		t.Fatalf("CountForSession(first) = %d, want 1", got)
+	}
+	if err := app.RevokeAccessSession(firstGrant.SessionID); err != nil {
 		t.Fatalf("RevokeAccessSession: %v", err)
 	}
-	if !conns.sawClose(session.ID) {
-		t.Fatal("revoking a session left its live sockets open")
+	assertSessionSocketClosed(t, firstConn)
+	if got := srv.SessionConns().CountForSession(firstGrant.SessionID); got != 0 {
+		t.Fatalf("CountForSession(first) after revoke = %d, want 0", got)
 	}
 
 	// A device-wide revocation reaches every session the device holds,
-	// including one minted after the first was revoked — which is what a
+	// including one paired after the first was revoked — which is what a
 	// device that reconnects on a fresh credential is.
-	second := mintSessionFor(t, app, device)
-	if _, err := app.RevokeAccessDevice(device.ID); err != nil {
+	secondGrant := pairedDeviceGrant(t, app, thumb)
+	secondSession, err := app.store.GetSession(secondGrant.SessionID)
+	if err != nil {
+		t.Fatalf("GetSession(second): %v", err)
+	}
+	secondConn := dialPairedSessionSocket(t, srv, secondGrant.Credential, thumb)
+	if got := srv.SessionConns().CountForSession(secondGrant.SessionID); got != 1 {
+		t.Fatalf("CountForSession(second) = %d, want 1", got)
+	}
+	revoked, err := app.RevokeAccessDevice(secondSession.DeviceID)
+	if err != nil {
 		t.Fatalf("RevokeAccessDevice: %v", err)
 	}
-	if !conns.sawClose(second.ID) {
-		t.Fatal("revoking a device left one of its sessions' sockets open")
+	if revoked.ConnectionsClosed != 1 {
+		t.Fatalf("ConnectionsClosed = %d, want 1", revoked.ConnectionsClosed)
+	}
+	assertSessionSocketClosed(t, secondConn)
+	if got := srv.SessionConns().CountForSession(secondGrant.SessionID); got != 0 {
+		t.Fatalf("CountForSession(second) after device revoke = %d, want 0", got)
 	}
 }
 
@@ -708,35 +644,29 @@ func TestRestoreDeviceReadmitsItToTheOverview(t *testing.T) {
 func TestRevokeReachesSocketsWhenTheTransportBootsFirst(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	conns := &recordingConns{}
-	AttachSessionConns(app, conns) // transport first,
+	srv := startLiveSessionServer(t, app) // transport + SessionConns attached first,
 	if err := app.initIdentity("backend-under-test"); err != nil {
 		t.Fatal(err)
 	} // identity second
-	app.SetTransportServer(startTestTransportServer(t))
 	id, err := app.store.Identity()
 	if err != nil {
 		t.Fatalf("store identity: %v", err)
 	}
 	app.storeIdentity.Store(&id)
 
-	_, session := pairDevice(t, app, "A browser", "thumb-order")
-	if err := app.RevokeAccessSession(session.ID); err != nil {
+	const thumb = "thumb-order"
+	grant := pairedDeviceGrant(t, app, thumb)
+	conn := dialPairedSessionSocket(t, srv, grant.Credential, thumb)
+	if got := srv.SessionConns().CountForSession(grant.SessionID); got != 1 {
+		t.Fatalf("CountForSession = %d, want 1", got)
+	}
+	if err := app.RevokeAccessSession(grant.SessionID); err != nil {
 		t.Fatalf("RevokeAccessSession: %v", err)
 	}
-	if !conns.sawClose(session.ID) {
-		t.Fatal("registry attached before the session core booted never reached it")
+	assertSessionSocketClosed(t, conn)
+	if got := srv.SessionConns().CountForSession(grant.SessionID); got != 0 {
+		t.Fatalf("registry attached before the session core booted left %d socket(s) open", got)
 	}
-}
-
-// mintSessionFor issues a second session on an EXISTING device row.
-func mintSessionFor(t *testing.T, app *App, device store.Device) store.Session {
-	t.Helper()
-	scopes := make([]string, 0, len(identity.Scopes))
-	for _, scope := range identity.Scopes {
-		scopes = append(scopes, string(scope))
-	}
-	return storetest.LiveSession(t, app.store, device, scopes, time.Hour)
 }
 
 // TestRevokeAccessDevice_RefusesTheLocalPageChannel — that row is not a

@@ -122,6 +122,11 @@ type Sessions struct {
 	refusalAuditMu         sync.Mutex
 	refusalAuditUnauth     refusalAuditBucket
 	refusalAuditAttributed refusalAuditBucket
+
+	// onBeforeLiveCacheInstall is an optional test-only barrier invoked in
+	// Live() after reading a live row from SQLite and before acquiring s.mu
+	// to populate s.live. Always nil in production.
+	onBeforeLiveCacheInstall atomic.Pointer[func()]
 }
 
 type refusalAuditBucket struct {
@@ -443,6 +448,10 @@ func (s *Sessions) Live(sessionID string) (store.Session, Reason) {
 	}
 	if session.Expired(now) {
 		return store.Session{}, ReasonExpiredSession
+	}
+
+	if hook := s.onBeforeLiveCacheInstall.Load(); hook != nil {
+		(*hook)()
 	}
 
 	s.mu.Lock()

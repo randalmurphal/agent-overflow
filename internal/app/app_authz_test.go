@@ -26,36 +26,6 @@ import (
 // and a call with no session behind it — every in-process caller and every
 // launch-credential connection — passes untouched.
 
-// pairSessionWithScopes mints a device session holding exactly scopes, so a
-// test can name the one grant it is about instead of the whole set.
-func pairSessionWithScopes(t *testing.T, app *App, thumbprint string, scopes []identity.Scope) store.Session {
-	t.Helper()
-	state := app.identityState()
-	link, err := state.sessions.MintPairingLink(identity.PairingRequest{
-		UserID:       state.owner.ID,
-		DeviceClass:  identity.DeviceBrowser,
-		BindingClass: identity.BindingDeviceBound,
-		Scopes:       scopes,
-	})
-	if err != nil {
-		t.Fatalf("MintPairingLink: %v", err)
-	}
-	redemption, reason := state.sessions.RedeemPairing(identity.RedemptionRequest{
-		Token: link.Token, Proof: identity.DeviceProof{Value: thumbprint}, Label: "a browser", Platform: "linux",
-	})
-	if reason.Refused() {
-		t.Fatalf("RedeemPairing: %s", reason.Code())
-	}
-	if _, err := state.sessions.ConfirmPairing(link.Link.ID); err != nil {
-		t.Fatalf("ConfirmPairing: %v", err)
-	}
-	session, err := app.store.GetSession(redemption.Tokens.SessionID)
-	if err != nil {
-		t.Fatalf("GetSession: %v", err)
-	}
-	return session
-}
-
 // threadInMode mints a thread already running in mode, which is what the
 // drive paths resolve their effective mode from.
 func threadInMode(t *testing.T, app *App, mode provider.RuntimeMode) store.Thread {
@@ -69,44 +39,6 @@ func threadInMode(t *testing.T, app *App, mode provider.RuntimeMode) store.Threa
 		t.Fatalf("UpdateThreadRuntimeMode(%s): %v", mode, err)
 	}
 	return updated
-}
-
-// callFrom is the ctx a bound method sees when the transport dispatched it
-// on a connection carrying sessionID: the connection's principal, plus
-// what the transport resolved this ONE call to have proved.
-func callFrom(sessionID string, hostPresent bool) context.Context {
-	ctx, _ := transport.WithConnState(context.Background(), transport.ConnPrincipal{
-		SessionID: sessionID,
-	})
-	return transport.WithCallerProof(ctx, transport.CallerProof{HostPresent: hostPresent})
-}
-
-// callSteppedUp is the same ctx for a call whose step-up was proved by a
-// spent passkey token rather than by standing at the machine — the remote
-// owner's path, which host presence alone can never produce.
-func callSteppedUp(sessionID string) context.Context {
-	ctx, _ := transport.WithConnState(context.Background(), transport.ConnPrincipal{
-		SessionID: sessionID,
-	})
-	return transport.WithCallerProof(ctx, transport.CallerProof{StepUp: true})
-}
-
-// wantScopeRefusal asserts err is the typed refusal naming scope.
-func wantScopeRefusal(t *testing.T, err error, scope transport.Scope) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("call was admitted, want a %s refusal", scope)
-	}
-	frame, ok := transport.AuthzFrame(err)
-	if !ok {
-		t.Fatalf("err = %v, want a typed authorization refusal", err)
-	}
-	if frame.Code != transport.ErrCodeScopeRequired {
-		t.Errorf("code = %q, want %q", frame.Code, transport.ErrCodeScopeRequired)
-	}
-	if frame.Scope != string(scope) {
-		t.Errorf("scope = %q, want %q", frame.Scope, scope)
-	}
 }
 
 // autonomyApp is an identity-wired App plus the two sessions every recheck

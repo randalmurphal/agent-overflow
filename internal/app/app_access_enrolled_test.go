@@ -114,7 +114,7 @@ func TestHasEnrolledDevice_ReportsWhenIdentityIsNotRunning(t *testing.T) {
 }
 
 // The pairing-state predicates are the vocabulary package main branches on,
-// and the constants behind them stay unexported on purpose. Pin all five
+// and the constants behind them stay unexported on purpose. Pin all seven
 // spellings and the three groupings here, where the constants are visible.
 func TestPairingStatusViewPredicates(t *testing.T) {
 	t.Parallel()
@@ -129,6 +129,8 @@ func TestPairingStatusViewPredicates(t *testing.T) {
 		{state: pairingStateConfirmed, settled: true, confirmed: true},
 		{state: pairingStateCanceled, settled: true},
 		{state: pairingStateExpired, settled: true},
+		{state: pairingStateAccessEnded, settled: true},
+		{state: pairingStateDeviceRemoved, settled: true},
 	}
 	for _, test := range tests {
 		t.Run(test.state, func(t *testing.T) {
