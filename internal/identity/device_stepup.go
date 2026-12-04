@@ -83,6 +83,14 @@ func validStepUpKeyLevel(level string) bool {
 	return level == StepUpKeyLevelStrongBox || level == StepUpKeyLevelTEE
 }
 
+// PairingLinkAllowsDeviceStepUpEnrollment reports whether host-confirming link
+// grants a post-pairing enrollment permit usable for a phone hardware step-up
+// key (the exact invitation policy checked by eligibleForPasskeyEnrollmentPermit
+// intersected with the DevicePhone enrollment restriction).
+func PairingLinkAllowsDeviceStepUpEnrollment(link store.PairingLink) bool {
+	return link.DeviceClass == string(DevicePhone) && pairingLinkGrantsEnrollmentPermit(link)
+}
+
 // DeviceStepUpStatusForSession returns the hardware step-up key status for
 // the caller's live device session, including whether an unspent host-confirmed
 // enrollment permit currently authorizes enrolling a key.

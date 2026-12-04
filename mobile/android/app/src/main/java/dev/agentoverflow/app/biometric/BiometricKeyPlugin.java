@@ -85,6 +85,10 @@ public class BiometricKeyPlugin extends Plugin {
     private final BiometricKeyCodec.PromptGate promptGate = new BiometricKeyCodec.PromptGate();
     private final AtomicReference<Runnable> activeTeardown = new AtomicReference<>(null);
     private final SecureRandom secureRandom = new SecureRandom();
+    // Serializes all SharedPreferences + Keystore slot read-modify-write
+    // transitions across Capacitor's plugin executor and the UI-thread
+    // BiometricPrompt callbacks.
+    private final Object slotLock = new Object();
 
     @Override
     protected void handleOnDestroy() {
@@ -114,50 +118,52 @@ public class BiometricKeyPlugin extends Plugin {
     public void hasKey(PluginCall call) {
         String logicalAlias = call.getString("alias", "");
         try {
-            KeyStore ks = loadKeyStore();
             JSObject ret = new JSObject();
-            String activeAlias = resolveActiveKeystoreAlias(logicalAlias, ks);
-            ECPublicKey activePub = activeAlias != null ? readEcPublicKey(ks, activeAlias) : null;
-            if (activePub != null) {
-                ret.put("exists", true);
-                ret.put("publicKeyJwk", BiometricKeyCodec.ecPublicKeyToJwkJson(activePub));
-                ret.put("publicKeyThumbprint", BiometricKeyCodec.jwkThumbprint(activePub));
-            } else {
-                ret.put("exists", false);
-            }
-
-            JSArray pendingArray = new JSArray();
-            Set<String> rawEntries = getPendingEntries(logicalAlias);
-            Set<String> retained = new HashSet<>();
-            boolean pruned = false;
-            for (String entry : rawEntries) {
-                PendingEntry parsed = parsePendingEntry(entry);
-                if (parsed == null) {
-                    pruned = true;
-                    continue;
+            synchronized (slotLock) {
+                KeyStore ks = loadKeyStore();
+                String activeAlias = resolveActiveKeystoreAlias(logicalAlias, ks);
+                ECPublicKey activePub = activeAlias != null ? readEcPublicKey(ks, activeAlias) : null;
+                if (activePub != null) {
+                    ret.put("exists", true);
+                    ret.put("publicKeyJwk", BiometricKeyCodec.ecPublicKeyToJwkJson(activePub));
+                    ret.put("publicKeyThumbprint", BiometricKeyCodec.jwkThumbprint(activePub));
+                } else {
+                    ret.put("exists", false);
                 }
-                try {
-                    String pendingAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, parsed.candidateId);
-                    ECPublicKey pendingPub = readEcPublicKey(ks, pendingAlias);
-                    if (pendingPub != null) {
-                        JSObject item = new JSObject();
-                        item.put("candidateId", parsed.candidateId);
-                        item.put("publicKeyThumbprint", BiometricKeyCodec.jwkThumbprint(pendingPub));
-                        item.put("createdAtMs", parsed.createdAtMs);
-                        pendingArray.put(item);
-                        retained.add(entry);
-                    } else {
+
+                JSArray pendingArray = new JSArray();
+                Set<String> rawEntries = getPendingEntries(logicalAlias);
+                Set<String> retained = new HashSet<>();
+                boolean pruned = false;
+                for (String entry : rawEntries) {
+                    PendingEntry parsed = parsePendingEntry(entry);
+                    if (parsed == null) {
+                        pruned = true;
+                        continue;
+                    }
+                    try {
+                        String pendingAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, parsed.candidateId);
+                        ECPublicKey pendingPub = readEcPublicKey(ks, pendingAlias);
+                        if (pendingPub != null) {
+                            JSObject item = new JSObject();
+                            item.put("candidateId", parsed.candidateId);
+                            item.put("publicKeyThumbprint", BiometricKeyCodec.jwkThumbprint(pendingPub));
+                            item.put("createdAtMs", parsed.createdAtMs);
+                            pendingArray.put(item);
+                            retained.add(entry);
+                        } else {
+                            pruned = true;
+                        }
+                    } catch (IllegalArgumentException ignored) {
                         pruned = true;
                     }
-                } catch (IllegalArgumentException ignored) {
-                    pruned = true;
                 }
-            }
-            if (pruned) {
-                commitPendingEntries(logicalAlias, retained);
-            }
-            if (pendingArray.length() > 0) {
-                ret.put("pendingCandidates", pendingArray);
+                if (pruned) {
+                    commitPendingEntries(logicalAlias, retained);
+                }
+                if (pendingArray.length() > 0) {
+                    ret.put("pendingCandidates", pendingArray);
+                }
             }
             call.resolve(ret);
         } catch (Exception e) {
@@ -244,8 +250,14 @@ public class BiometricKeyPlugin extends Plugin {
                     // signed challenge so process death cannot strand an unfindable key,
                     // and never delete earlier unresolved pending candidates.
                     long createdAtMs = System.currentTimeMillis();
-                    if (!addPendingCandidateDurable(logicalAlias, candidateId, createdAtMs)) {
-                        deleteAliasQuietly(candidateAlias);
+                    boolean persisted;
+                    synchronized (slotLock) {
+                        persisted = addPendingCandidateDurable(logicalAlias, candidateId, createdAtMs);
+                        if (!persisted) {
+                            deleteAliasQuietly(candidateAlias);
+                        }
+                    }
+                    if (!persisted) {
                         call.reject("failed to persist staged biometric key metadata", ERR_FAILED);
                         return;
                     }
@@ -282,25 +294,27 @@ public class BiometricKeyPlugin extends Plugin {
         String candidateId = call.getString("candidateId", "");
         try {
             String candidateAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, candidateId);
-            KeyStore ks = loadKeyStore();
-            if (!ks.containsAlias(candidateAlias)) {
-                call.reject("staged biometric step-up key is missing", ERR_KEY_MISSING);
-                return;
-            }
-            String previousActiveId = getActiveCandidateId(logicalAlias);
             String legacyAlias = BiometricKeyCodec.keystoreAlias(logicalAlias);
+            synchronized (slotLock) {
+                KeyStore ks = loadKeyStore();
+                if (!ks.containsAlias(candidateAlias)) {
+                    call.reject("staged biometric step-up key is missing", ERR_KEY_MISSING);
+                    return;
+                }
+                String previousActiveId = getActiveCandidateId(logicalAlias);
 
-            // Durably commit the new active pointer before retiring the old key.
-            if (!promoteActiveCandidateDurable(logicalAlias, candidateId)) {
-                call.reject("failed to persist committed biometric step-up key metadata", ERR_FAILED);
-                return;
-            }
+                // Durably commit the new active pointer before retiring the old key.
+                if (!promoteActiveCandidateDurable(logicalAlias, candidateId)) {
+                    call.reject("failed to persist committed biometric step-up key metadata", ERR_FAILED);
+                    return;
+                }
 
-            if (previousActiveId != null && !previousActiveId.equals(candidateId)) {
-                deleteCandidateQuietly(logicalAlias, previousActiveId);
-            }
-            if (ks.containsAlias(legacyAlias)) {
-                deleteAliasQuietly(legacyAlias);
+                if (previousActiveId != null && !previousActiveId.equals(candidateId)) {
+                    deleteCandidateQuietly(logicalAlias, previousActiveId);
+                }
+                if (ks.containsAlias(legacyAlias)) {
+                    deleteAliasQuietly(legacyAlias);
+                }
             }
             JSObject ret = new JSObject();
             ret.put("committed", true);
@@ -318,13 +332,15 @@ public class BiometricKeyPlugin extends Plugin {
         String candidateId = call.getString("candidateId", "");
         try {
             String candidateAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, candidateId);
-            String activeId = getActiveCandidateId(logicalAlias);
-            if (!removePendingCandidateDurable(logicalAlias, candidateId)) {
-                call.reject("failed to update staged biometric key metadata", ERR_FAILED);
-                return;
-            }
-            if (!candidateId.equals(activeId)) {
-                deleteAliasQuietly(candidateAlias);
+            synchronized (slotLock) {
+                String activeId = getActiveCandidateId(logicalAlias);
+                if (!removePendingCandidateDurable(logicalAlias, candidateId)) {
+                    call.reject("failed to update staged biometric key metadata", ERR_FAILED);
+                    return;
+                }
+                if (!candidateId.equals(activeId)) {
+                    deleteAliasQuietly(candidateAlias);
+                }
             }
             JSObject ret = new JSObject();
             ret.put("discarded", true);
@@ -366,26 +382,30 @@ public class BiometricKeyPlugin extends Plugin {
         Signature signature;
         String activeAlias = null;
         try {
-            KeyStore ks = loadKeyStore();
-            activeAlias = resolveActiveKeystoreAlias(logicalAlias, ks);
-            if (activeAlias == null || !ks.containsAlias(activeAlias)) {
-                promptGate.release();
-                call.reject("no hardware step-up key enrolled for this computer", ERR_KEY_MISSING);
-                return;
+            synchronized (slotLock) {
+                KeyStore ks = loadKeyStore();
+                activeAlias = resolveActiveKeystoreAlias(logicalAlias, ks);
+                if (activeAlias == null || !ks.containsAlias(activeAlias)) {
+                    promptGate.release();
+                    call.reject("no hardware step-up key enrolled for this computer", ERR_KEY_MISSING);
+                    return;
+                }
+                PrivateKey privateKey = (PrivateKey) ks.getKey(activeAlias, null);
+                if (privateKey == null) {
+                    promptGate.release();
+                    call.reject("no hardware step-up key enrolled for this computer", ERR_KEY_MISSING);
+                    return;
+                }
+                signature = Signature.getInstance(SIGNATURE_ALGORITHM);
+                signature.initSign(privateKey);
             }
-            PrivateKey privateKey = (PrivateKey) ks.getKey(activeAlias, null);
-            if (privateKey == null) {
-                promptGate.release();
-                call.reject("no hardware step-up key enrolled for this computer", ERR_KEY_MISSING);
-                return;
-            }
-            signature = Signature.getInstance(SIGNATURE_ALGORITHM);
-            signature.initSign(privateKey);
         } catch (KeyPermanentlyInvalidatedException e) {
-            if (activeAlias != null) {
-                deleteAliasQuietly(activeAlias);
+            synchronized (slotLock) {
+                if (activeAlias != null) {
+                    deleteAliasQuietly(activeAlias);
+                }
+                clearActiveCandidateIdDurable(logicalAlias);
             }
-            clearActiveCandidateIdDurable(logicalAlias);
             promptGate.release();
             call.reject("hardware step-up key was invalidated", ERR_KEY_INVALIDATED, e);
             return;
@@ -422,42 +442,109 @@ public class BiometricKeyPlugin extends Plugin {
     @PluginMethod
     public void deleteKey(PluginCall call) {
         String logicalAlias = call.getString("alias", "");
+        String expectedThumbprint = call.getString("expectedThumbprint", "");
+        boolean targeted = expectedThumbprint != null && !expectedThumbprint.isEmpty();
         try {
-            KeyStore ks = loadKeyStore();
             boolean deleted = false;
-            String activeId = getActiveCandidateId(logicalAlias);
-            if (activeId != null) {
-                try {
-                    String activeAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, activeId);
-                    if (ks.containsAlias(activeAlias)) {
-                        ks.deleteEntry(activeAlias);
+            synchronized (slotLock) {
+                KeyStore ks = loadKeyStore();
+                String activeId = getActiveCandidateId(logicalAlias);
+                if (targeted) {
+                    boolean activeDeleted = false;
+                    if (activeId != null) {
+                        try {
+                            String activeAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, activeId);
+                            ECPublicKey activePub = readEcPublicKey(ks, activeAlias);
+                            if (activePub != null
+                                    && expectedThumbprint.equals(BiometricKeyCodec.jwkThumbprint(activePub))) {
+                                ks.deleteEntry(activeAlias);
+                                if (!clearActiveCandidateIdDurable(logicalAlias)) {
+                                    call.reject("failed to clear biometric step-up key metadata", ERR_FAILED);
+                                    return;
+                                }
+                                activeDeleted = true;
+                                deleted = true;
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                    }
+                    Set<String> retainedPending = new HashSet<>();
+                    boolean pendingChanged = false;
+                    for (String entry : getPendingEntries(logicalAlias)) {
+                        PendingEntry parsed = parsePendingEntry(entry);
+                        if (parsed == null) {
+                            pendingChanged = true;
+                            continue;
+                        }
+                        if (parsed.candidateId.equals(activeId)) {
+                            if (activeDeleted) {
+                                pendingChanged = true;
+                            } else {
+                                retainedPending.add(entry);
+                            }
+                            continue;
+                        }
+                        try {
+                            String pendingAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, parsed.candidateId);
+                            ECPublicKey pendingPub = readEcPublicKey(ks, pendingAlias);
+                            if (pendingPub != null
+                                    && expectedThumbprint.equals(BiometricKeyCodec.jwkThumbprint(pendingPub))) {
+                                ks.deleteEntry(pendingAlias);
+                                pendingChanged = true;
+                                deleted = true;
+                            } else {
+                                retainedPending.add(entry);
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                            pendingChanged = true;
+                        }
+                    }
+                    if (pendingChanged && !commitPendingEntries(logicalAlias, retainedPending)) {
+                        call.reject("failed to update staged biometric key metadata", ERR_FAILED);
+                        return;
+                    }
+                    String legacyAlias = BiometricKeyCodec.keystoreAlias(logicalAlias);
+                    ECPublicKey legacyPub = readEcPublicKey(ks, legacyAlias);
+                    if (legacyPub != null
+                            && expectedThumbprint.equals(BiometricKeyCodec.jwkThumbprint(legacyPub))) {
+                        ks.deleteEntry(legacyAlias);
                         deleted = true;
                     }
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-            for (String entry : getPendingEntries(logicalAlias)) {
-                PendingEntry parsed = parsePendingEntry(entry);
-                if (parsed == null || parsed.candidateId.equals(activeId)) {
-                    continue;
-                }
-                try {
-                    String pendingAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, parsed.candidateId);
-                    if (ks.containsAlias(pendingAlias)) {
-                        ks.deleteEntry(pendingAlias);
+                } else {
+                    if (activeId != null) {
+                        try {
+                            String activeAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, activeId);
+                            if (ks.containsAlias(activeAlias)) {
+                                ks.deleteEntry(activeAlias);
+                                deleted = true;
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                    }
+                    for (String entry : getPendingEntries(logicalAlias)) {
+                        PendingEntry parsed = parsePendingEntry(entry);
+                        if (parsed == null || parsed.candidateId.equals(activeId)) {
+                            continue;
+                        }
+                        try {
+                            String pendingAlias = BiometricKeyCodec.candidateKeystoreAlias(logicalAlias, parsed.candidateId);
+                            if (ks.containsAlias(pendingAlias)) {
+                                ks.deleteEntry(pendingAlias);
+                                deleted = true;
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                    }
+                    String legacyAlias = BiometricKeyCodec.keystoreAlias(logicalAlias);
+                    if (ks.containsAlias(legacyAlias)) {
+                        ks.deleteEntry(legacyAlias);
                         deleted = true;
                     }
-                } catch (IllegalArgumentException ignored) {
+                    if (!clearAllSlotsDurable(logicalAlias)) {
+                        call.reject("failed to clear biometric step-up key metadata", ERR_FAILED);
+                        return;
+                    }
                 }
-            }
-            String legacyAlias = BiometricKeyCodec.keystoreAlias(logicalAlias);
-            if (ks.containsAlias(legacyAlias)) {
-                ks.deleteEntry(legacyAlias);
-                deleted = true;
-            }
-            if (!clearAllSlotsDurable(logicalAlias)) {
-                call.reject("failed to clear biometric step-up key metadata", ERR_FAILED);
-                return;
             }
             JSObject ret = new JSObject();
             ret.put("deleted", deleted);

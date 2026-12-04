@@ -5516,6 +5516,7 @@ export class PairingStatusView {
     "verificationNumber"?: string;
     "deviceLabel"?: string;
     "expiresAtMs": number;
+    "allowsDeviceStepUpEnrollment"?: boolean;
 
     /** Creates a new PairingStatusView instance. */
     constructor($$source: Partial<PairingStatusView> = {}) {
@@ -5963,6 +5964,7 @@ export class PendingPairing {
     "redeemed"?: boolean;
     "deviceLabel"?: string;
     "verificationNumber"?: string;
+    "allowsDeviceStepUpEnrollment"?: boolean;
 
     /** Creates a new PendingPairing instance. */
     constructor($$source: Partial<PendingPairing> = {}) {

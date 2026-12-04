@@ -58,6 +58,7 @@ export interface PairingAnswer {
   number?: string;
   label?: string;
   discoveryError?: string;
+  allowsDeviceStepUpEnrollment?: boolean;
 }
 
 /** What a dialog holds for its link: the latest answer it accepted. */
@@ -135,6 +136,9 @@ export function foldPairing(held: PairingHeld | null, answer: PairingAnswer): Pa
   const next: PairingHeld = { ...(held ?? { redeemed: false }), phase: answer.phase };
   for (const key of ['ending', 'linkId', 'number', 'label', 'discoveryError'] as const) {
     if (answer[key] !== undefined) next[key] = answer[key];
+  }
+  if (answer.allowsDeviceStepUpEnrollment !== undefined) {
+    next.allowsDeviceStepUpEnrollment = answer.allowsDeviceStepUpEnrollment;
   }
   next.redeemed = (held?.redeemed ?? false) || answer.phase === 'ready';
   return next;

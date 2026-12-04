@@ -367,7 +367,7 @@ export interface BiometricKeyPlugin {
     title?: string;
     subtitle?: string;
   }): Promise<BiometricKeySignResult>;
-  deleteKey(options: { alias: string }): Promise<{ deleted: boolean }>;
+  deleteKey(options: { alias: string; expectedThumbprint?: string }): Promise<{ deleted: boolean }>;
 }
 
 /**

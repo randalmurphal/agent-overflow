@@ -363,4 +363,76 @@ func TestDeviceStepUpRejectsBrowserSameKeyAndNonCanonicalJWK(t *testing.T) {
 	); reason != ReasonPasskeyRefused {
 		t.Fatalf("enrolling canonical form of non-canonical ordinary device key = %s, want %s", reason, ReasonPasskeyRefused)
 	}
+
+	// 5. Real signed ordinary pairing rejects CR/LF in JWK coordinates at
+	// decodeProofKey, and a validly signed phone cannot reuse its ordinary key
+	// as its step-up key.
+	signedDev := newSigningDevice(t)
+	crlfJWK := signedDev.jwk
+	crlfJWK.X = crlfJWK.X[:10] + "\n" + crlfJWK.X[10:]
+	if _, reason := decodeProofKey(crlfJWK); reason != ReasonMalformedProof {
+		t.Fatalf("decodeProofKey(embedded LF) = %s, want %s", reason, ReasonMalformedProof)
+	}
+	signedLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DevicePhone, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(signed): %v", err)
+	}
+	badProof := DeviceProof{
+		Value: signedDev.sign(t, deviceProofHeader{
+			Typ: deviceProofType, Alg: deviceProofAlg, JWK: crlfJWK,
+		}, deviceProofPayload{
+			HTM: "POST", HTP: "/auth/pair", JTI: "jti-crlf", IatMs: sessions.now().UnixMilli(),
+		}),
+		Method: "POST", Path: "/auth/pair",
+	}
+	if _, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: signedLink.Token, Proof: badProof, Label: "Bad Phone", Platform: "android",
+	}); reason != ReasonMalformedProof {
+		t.Fatalf("RedeemPairing(signed LF coordinate) = %s, want %s", reason, ReasonMalformedProof)
+	}
+	goodRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: signedLink.Token,
+		Proof: signedDev.proof(t, "POST", "/auth/pair", "jti-good", sessions.now()),
+		Label: "Signed Pixel", Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(signed good): %s", reason)
+	}
+	storedLink, err := sessions.PairingLink(signedLink.Link.ID)
+	if err != nil {
+		t.Fatalf("PairingLink: %v", err)
+	}
+	if !PairingLinkAllowsDeviceStepUpEnrollment(storedLink) {
+		t.Fatal("expected redeemed full-access phone link to report AllowsDeviceStepUpEnrollment")
+	}
+	storedBrowserLink, err := sessions.PairingLink(browserLink.Link.ID)
+	if err != nil {
+		t.Fatalf("PairingLink(browser): %v", err)
+	}
+	if PairingLinkAllowsDeviceStepUpEnrollment(storedBrowserLink) {
+		t.Fatal("expected browser link to NOT report AllowsDeviceStepUpEnrollment")
+	}
+	goodConfirm, err := sessions.ConfirmPairingAsOwner(goodRedeem.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(signed good): %v", err)
+	}
+	signedEnrollCh, reason := sessions.BeginDeviceStepUpEnrollment(goodConfirm.SessionID, false)
+	if reason.Refused() {
+		t.Fatalf("BeginDeviceStepUpEnrollment(signed good): %s", reason)
+	}
+	signedKeyJSON, err := json.Marshal(signedDev.jwk)
+	if err != nil {
+		t.Fatalf("marshal signedDev.jwk: %v", err)
+	}
+	if _, reason := sessions.FinishDeviceStepUpEnrollment(
+		signedEnrollCh.CeremonyID,
+		goodConfirm.SessionID,
+		string(signedKeyJSON),
+		signTestStepUpChallenge(t, signedDev.key, signedEnrollCh.Challenge),
+		StepUpKeyLevelStrongBox,
+	); reason != ReasonPasskeyRefused {
+		t.Fatalf("signed phone enrolling its own ordinary device key = %s, want %s", reason, ReasonPasskeyRefused)
+	}
 }

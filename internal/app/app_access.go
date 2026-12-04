@@ -275,10 +275,11 @@ func (a *App) DevicePairingStatus(linkID string) (PairingStatusView, error) {
 		return PairingStatusView{}, err
 	}
 	view := PairingStatusView{
-		LinkID:      link.ID,
-		State:       pairingState(link, access, now, standing),
-		DeviceLabel: a.pairedDeviceLabel(link),
-		ExpiresAtMs: pairingDeadline(link),
+		LinkID:                       link.ID,
+		State:                        pairingState(link, access, now, standing),
+		DeviceLabel:                  a.pairedDeviceLabel(link),
+		ExpiresAtMs:                  pairingDeadline(link),
+		AllowsDeviceStepUpEnrollment: identity.PairingLinkAllowsDeviceStepUpEnrollment(link),
 	}
 	// Digits are compared only while a redemption waits for the owner; a
 	// settled pairing shows none, so no surface reads digits the requester
@@ -638,10 +639,11 @@ func (a *App) pendingPairings(state *identityState, now int64) ([]PendingPairing
 			continue
 		}
 		view := PendingPairing{
-			LinkID:      link.ID,
-			CreatedAtMs: link.CreatedAt,
-			ExpiresAtMs: pairingDeadline(link),
-			Redeemed:    link.Ready(),
+			LinkID:                       link.ID,
+			CreatedAtMs:                  link.CreatedAt,
+			ExpiresAtMs:                  pairingDeadline(link),
+			Redeemed:                     link.Ready(),
+			AllowsDeviceStepUpEnrollment: identity.PairingLinkAllowsDeviceStepUpEnrollment(link),
 		}
 		if link.Ready() {
 			number, err := ownerPairingNumber(link, standing, state.sessions)

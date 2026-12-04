@@ -149,3 +149,88 @@ func TestAppDeviceStepUpEnrollmentAndStepUpRPCs(t *testing.T) {
 		t.Fatalf("after remove status = %+v, want Enrolled=false", after)
 	}
 }
+
+func TestAppPairingViewsExposeStepUpEnrollmentPolicy(t *testing.T) {
+	t.Parallel()
+	app := accessApp(t)
+	state := app.identityState()
+
+	fullPhone, err := state.sessions.MintPairingLink(identity.PairingRequest{
+		UserID:       state.owner.ID,
+		DeviceClass:  identity.DevicePhone,
+		BindingClass: identity.BindingDeviceBound,
+		Scopes:       identity.Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(full phone): %v", err)
+	}
+	viewPhone, err := state.sessions.MintPairingLink(identity.PairingRequest{
+		UserID:       state.owner.ID,
+		DeviceClass:  identity.DevicePhone,
+		BindingClass: identity.BindingDeviceBound,
+		Scopes:       []identity.Scope{identity.Scope(transport.ScopeThreadsRead)},
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(view-only phone): %v", err)
+	}
+	fullBrowser, err := state.sessions.MintPairingLink(identity.PairingRequest{
+		UserID:       state.owner.ID,
+		DeviceClass:  identity.DeviceBrowser,
+		BindingClass: identity.BindingDeviceBound,
+		Scopes:       identity.Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(full browser): %v", err)
+	}
+
+	want := map[string]bool{
+		fullPhone.Link.ID:   true,
+		viewPhone.Link.ID:   false,
+		fullBrowser.Link.ID: false,
+	}
+	// Verify policy both before redemption (pending) and after redemption (ready to confirm).
+	checkViews := func(stage string) {
+		t.Helper()
+		for id, wantAllow := range want {
+			status, err := app.DevicePairingStatus(id)
+			if err != nil {
+				t.Fatalf("%s: DevicePairingStatus(%s): %v", stage, id, err)
+			}
+			if status.AllowsDeviceStepUpEnrollment != wantAllow {
+				t.Fatalf("%s: DevicePairingStatus(%s).AllowsDeviceStepUpEnrollment = %v, want %v", stage, id, status.AllowsDeviceStepUpEnrollment, wantAllow)
+			}
+		}
+
+		overview, err := app.GetAccessOverview()
+		if err != nil {
+			t.Fatalf("%s: GetAccessOverview: %v", stage, err)
+		}
+		seen := map[string]bool{}
+		for _, p := range overview.PendingPairings {
+			if wantAllow, ok := want[p.LinkID]; ok {
+				seen[p.LinkID] = true
+				if p.AllowsDeviceStepUpEnrollment != wantAllow {
+					t.Fatalf("%s: PendingPairing(%s).AllowsDeviceStepUpEnrollment = %v, want %v", stage, p.LinkID, p.AllowsDeviceStepUpEnrollment, wantAllow)
+				}
+			}
+		}
+		if len(seen) != len(want) {
+			t.Fatalf("%s: overview pending pairings saw %d of %d links", stage, len(seen), len(want))
+		}
+	}
+
+	checkViews("pending")
+
+	for i, token := range []string{fullPhone.Token, viewPhone.Token, fullBrowser.Token} {
+		if _, reason := state.sessions.RedeemPairing(identity.RedemptionRequest{
+			Token:    token,
+			Proof:    identity.DeviceProof{Value: "thumb-policy-" + string(rune('a'+i))},
+			Label:    "Device",
+			Platform: "android",
+		}); reason.Refused() {
+			t.Fatalf("RedeemPairing(%d): %s", i, reason)
+		}
+	}
+
+	checkViews("redeemed")
+}

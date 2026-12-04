@@ -43,14 +43,27 @@ import {
   type BiometricKeyPlugin,
 } from './plugins';
 
-// Matches identity.deviceStepUpEnrollTTL (5 minutes) plus clock-skew grace so
-// an unresolved staged candidate is never garbage-collected while a delayed
-// FinishDeviceStepUpEnrollment could still commit on the server.
-const PENDING_CANDIDATE_EXPIRY_MS = 6 * 60_000;
+// Reference count of active `enrollBiometricStepUp` calls per backend.
+// Concurrent status syncs must not mutate pending candidates while any
+// enrollment call is in flight for that backend.
+const inFlightEnrollments = new Map<BackendKey, number>();
 
-// Backends currently running `enrollBiometricStepUp`. Concurrent status syncs
-// must never discard staged candidates for an in-flight enrollment.
-const inFlightEnrollments = new Set<BackendKey>();
+function enterInFlightEnrollment(backend: BackendKey): void {
+  inFlightEnrollments.set(backend, (inFlightEnrollments.get(backend) ?? 0) + 1);
+}
+
+function leaveInFlightEnrollment(backend: BackendKey): void {
+  const next = (inFlightEnrollments.get(backend) ?? 1) - 1;
+  if (next <= 0) {
+    inFlightEnrollments.delete(backend);
+  } else {
+    inFlightEnrollments.set(backend, next);
+  }
+}
+
+function hasInFlightEnrollment(backend: BackendKey): boolean {
+  return (inFlightEnrollments.get(backend) ?? 0) > 0;
+}
 
 function pluginErrorCode(err: unknown): string {
   if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
@@ -192,11 +205,12 @@ export async function syncBiometricStepUpStatus(
     let localThumb = keyInfo.publicKeyThumbprint ?? '';
 
     // Reconcile staged candidates only when no enrollment is currently in flight.
-    // Never discard an unexpired unresolved candidate that a delayed Finish RPC
-    // could still commit on the server.
+    // Never delete unresolved pending candidates based on non-authoritative
+    // wall clocks or an older server key: only promote a candidate when the
+    // server reports its exact thumbprint. Candidates are deleted only on a
+    // definitive Finish refusal or explicit key removal / computer detach.
     const pendingList = keyInfo.pendingCandidates ?? [];
-    if (pendingList.length > 0 && !inFlightEnrollments.has(backend)) {
-      const nowMs = Date.now();
+    if (pendingList.length > 0 && !hasInFlightEnrollment(backend)) {
       for (const pending of pendingList) {
         if (enrolled && serverThumb !== '' && pending.publicKeyThumbprint === serverThumb) {
           try {
@@ -209,22 +223,6 @@ export async function syncBiometricStepUpStatus(
           } catch (err) {
             console.warn('biometricStepUp: could not commit reconciled pending key', err);
           }
-          continue;
-        }
-        const expired = pending.createdAtMs > 0 && nowMs - pending.createdAtMs > PENDING_CANDIDATE_EXPIRY_MS;
-        const superseded =
-          enrolled &&
-          serverEnrolledAtMs > 0 &&
-          pending.createdAtMs > 0 &&
-          serverEnrolledAtMs > pending.createdAtMs &&
-          pending.publicKeyThumbprint !== serverThumb;
-        if (expired || superseded) {
-          await plugin
-            .discardEnrollment({
-              alias: backend,
-              candidateId: pending.candidateId,
-            })
-            .catch(() => {});
         }
       }
       if (isStale()) return biometricStepUpSnapshot(backend);
@@ -292,9 +290,12 @@ export async function enrollBiometricStepUp(
     throw new Error('Set up a screen lock or biometric on this device before enabling biometric confirmation.');
   }
 
-  inFlightEnrollments.add(backend);
+  enterInFlightEnrollment(backend);
   try {
     const challenge = await withBackendTarget(backend, () => BeginDeviceStepUpEnrollment());
+    if (!isSameLifecycle()) {
+      throw new Error('Computer session changed during biometric enrollment.');
+    }
     let signed: Awaited<ReturnType<BiometricKeyPlugin['enrollKey']>>;
     try {
       signed = await plugin.enrollKey({
@@ -325,11 +326,11 @@ export async function enrollBiometricStepUp(
         ),
       );
       if (!isSameLifecycle()) {
-        return biometricStepUpSnapshot(backend);
+        throw new Error('Computer session changed during biometric enrollment.');
       }
       await plugin.commitEnrollment({ alias: backend, candidateId: signed.candidateId });
       if (!isSameLifecycle()) {
-        return biometricStepUpSnapshot(backend);
+        throw new Error('Computer session changed during biometric enrollment.');
       }
       return setBiometricStepUpState(backend, {
         hardwareAvailable: true,
@@ -360,7 +361,7 @@ export async function enrollBiometricStepUp(
         ) {
           await plugin.commitEnrollment({ alias: backend, candidateId: signed.candidateId });
           if (!isSameLifecycle()) {
-            return biometricStepUpSnapshot(backend);
+            throw new Error('Computer session changed during biometric enrollment.');
           }
           return setBiometricStepUpState(backend, {
             hardwareAvailable: true,
@@ -387,7 +388,7 @@ export async function enrollBiometricStepUp(
       throw err;
     }
   } finally {
-    inFlightEnrollments.delete(backend);
+    leaveInFlightEnrollment(backend);
   }
 }
 
@@ -400,6 +401,7 @@ export async function enrollBiometricStepUp(
 export async function removeBiometricStepUp(backend: BackendKey = HOME_BACKEND): Promise<void> {
   const startDetachGen = biometricStepUpDetachGeneration(backend);
   const startSession = pairedSessionId(backend);
+  const expectedThumbprint = biometricStepUpSnapshot(backend).publicKeyThumbprint;
   const isSameLifecycle = (): boolean =>
     biometricStepUpDetachGeneration(backend) === startDetachGen &&
     pairedSessionId(backend) === startSession;
@@ -416,8 +418,12 @@ export async function removeBiometricStepUp(backend: BackendKey = HOME_BACKEND):
     synced: true,
   });
   const plugin = await biometricKeyPlugin();
+  if (!isSameLifecycle()) return;
   if (plugin !== null) {
-    await plugin.deleteKey({ alias: backend });
+    await plugin.deleteKey({
+      alias: backend,
+      ...(expectedThumbprint ? { expectedThumbprint } : {}),
+    });
   }
   if (!isSameLifecycle()) return;
 

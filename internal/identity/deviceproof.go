@@ -302,11 +302,11 @@ func decodeProofKey(jwk deviceProofKey) (*ecdsa.PublicKey, Reason) {
 		return nil, ReasonMalformedProof
 	}
 	x, err := base64.RawURLEncoding.Strict().DecodeString(jwk.X)
-	if err != nil || len(x) != p256CoordBytes {
+	if err != nil || len(x) != p256CoordBytes || jwk.X != base64.RawURLEncoding.EncodeToString(x) {
 		return nil, ReasonMalformedProof
 	}
 	y, err := base64.RawURLEncoding.Strict().DecodeString(jwk.Y)
-	if err != nil || len(y) != p256CoordBytes {
+	if err != nil || len(y) != p256CoordBytes || jwk.Y != base64.RawURLEncoding.EncodeToString(y) {
 		return nil, ReasonMalformedProof
 	}
 	point := make([]byte, 0, 1+2*p256CoordBytes)

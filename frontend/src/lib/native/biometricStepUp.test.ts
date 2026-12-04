@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+type MockBridge = {
+  isAvailable: ReturnType<typeof vi.fn>;
+  hasKey: ReturnType<typeof vi.fn>;
+  enrollKey: ReturnType<typeof vi.fn>;
+  commitEnrollment: ReturnType<typeof vi.fn>;
+  discardEnrollment: ReturnType<typeof vi.fn>;
+  signChallenge: ReturnType<typeof vi.fn>;
+  deleteKey: ReturnType<typeof vi.fn>;
+};
+
 const seam = vi.hoisted(() => ({
   native: true,
-  bridge: null as {
-    isAvailable: ReturnType<typeof vi.fn>;
-    hasKey: ReturnType<typeof vi.fn>;
-    enrollKey: ReturnType<typeof vi.fn>;
-    commitEnrollment: ReturnType<typeof vi.fn>;
-    discardEnrollment: ReturnType<typeof vi.fn>;
-    signChallenge: ReturnType<typeof vi.fn>;
-    deleteKey: ReturnType<typeof vi.fn>;
-  } | null,
+  bridge: null as MockBridge | null,
   pinned: null as string | null,
   backends: [] as Array<{
     id: string;
@@ -42,6 +44,7 @@ const seam = vi.hoisted(() => ({
     publicKeyThumbprint: string;
     canEnroll: boolean;
   }>) | null,
+  pluginHook: null as (() => Promise<MockBridge | null>) | null,
   removeHook: null as ((backend: string) => Promise<boolean>) | null,
   beginEnrollError: null as Error | null,
   finishEnrollError: null as Error | null,
@@ -54,7 +57,7 @@ vi.mock('./platform', () => ({
 }));
 
 vi.mock('./plugins', () => ({
-  biometricKeyPlugin: async () => seam.bridge,
+  biometricKeyPlugin: async () => (seam.pluginHook ? seam.pluginHook() : seam.bridge),
 }));
 
 vi.mock('../stores/bindings', () => ({
@@ -203,6 +206,7 @@ beforeEach(() => {
   seam.statusByBackend.clear();
   seam.statusHook = null;
   seam.finishHook = null;
+  seam.pluginHook = null;
   seam.removeHook = null;
   seam.beginEnrollError = null;
   seam.finishEnrollError = null;
@@ -307,11 +311,29 @@ describe('biometricStepUp native lifecycle', () => {
     seam.statusByBackend.set('mac-2', {
       enrolled: true,
       keyLevel: 'tee',
-      enrolledAtMs: 1000,
+      enrolledAtMs: Date.now() + 60_000, // even if host clock is ahead of phone clock
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
     });
     await expect(enrollBiometricStepUp('mac-2')).rejects.toThrow('socket closed mid-reply');
+    expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
+
+    // Intermediate sync BEFORE delayed Finish commits still sees the old key
+    // and an old candidate timestamp; must NOT discard the unresolved candidate!
+    seam.bridge!.hasKey.mockResolvedValueOnce({
+      exists: true,
+      publicKeyThumbprint: 'thumb-old-active',
+      pendingCandidates: [
+        {
+          candidateId: '0123456789abcdef0123456789abcdef',
+          publicKeyThumbprint: 'thumb-new',
+          createdAtMs: 1,
+        },
+      ],
+    });
+    const beforeCommit = await syncBiometricStepUpStatus('mac-2');
+    expect(beforeCommit.enrolledOnBackend).toBe(true);
+    expect(beforeCommit.publicKeyThumbprint).toBe('thumb-old-active');
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
     // Delayed Finish now commits on the server; subsequent sync recovers and commits!
@@ -329,7 +351,7 @@ describe('biometricStepUp native lifecycle', () => {
         {
           candidateId: '0123456789abcdef0123456789abcdef',
           publicKeyThumbprint: 'thumb-new',
-          createdAtMs: Date.now() - 1_000,
+          createdAtMs: 1,
         },
       ],
     });
@@ -398,7 +420,8 @@ describe('biometricStepUp native lifecycle', () => {
     await syncBiometricStepUpStatus('mac-1');
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // Detach / replace session before Finish settles: late enrollment must NOT commit or paint state.
+    // Detach / replace session before Finish settles: late enrollment must
+    // REJECT (never falsely resolve), and must NOT commit or paint state.
     forgetBiometricStepUpState('mac-1');
     seam.pairedSessions.set('mac-1', 'sess-2');
     resolveFinish({
@@ -408,11 +431,11 @@ describe('biometricStepUp native lifecycle', () => {
       publicKeyThumbprint: 'thumb-new',
       canEnroll: false,
     });
-    await enrolling;
+    await expect(enrolling).rejects.toThrow('Computer session changed during biometric enrollment.');
     expect(seam.bridge!.commitEnrollment).not.toHaveBeenCalled();
     expect(biometricStepUpUsable('mac-1')).toBe(false);
 
-    // Late removeBiometricStepUp after session replacement must not clobber the new session's state.
+    // Late removeBiometricStepUp after session replacement during RPC must not delete new key.
     seam.pairedSessions.set('mac-4', 'sess-a');
     let resolveRemove!: (val: boolean) => void;
     seam.removeHook = () =>
@@ -425,6 +448,23 @@ describe('biometricStepUp native lifecycle', () => {
     seam.pairedSessions.set('mac-4', 'sess-b');
     resolveRemove(true);
     await removing;
+    expect(seam.bridge!.deleteKey).not.toHaveBeenCalled();
+
+    // Session replacement while awaiting biometricKeyPlugin() must ALSO abort
+    // before plugin.deleteKey is invoked.
+    seam.removeHook = null;
+    seam.pairedSessions.set('mac-5', 'sess-c');
+    let resolvePlugin!: (val: MockBridge | null) => void;
+    seam.pluginHook = () =>
+      new Promise((resolve) => {
+        resolvePlugin = resolve;
+      });
+    const removingMidPlugin = removeBiometricStepUp('mac-5');
+    await vi.waitFor(() => expect(resolvePlugin).toBeDefined());
+    forgetBiometricStepUpState('mac-5');
+    seam.pairedSessions.set('mac-5', 'sess-d');
+    resolvePlugin(seam.bridge);
+    await removingMidPlugin;
     expect(seam.bridge!.deleteKey).not.toHaveBeenCalled();
   });
 
@@ -470,6 +510,10 @@ describe('biometricStepUp native lifecycle', () => {
 
     seam.bridge!.deleteKey.mockRejectedValueOnce(new Error('keystore delete failed'));
     await expect(removeBiometricStepUp('mac-1')).rejects.toThrow('keystore delete failed');
+    expect(seam.bridge!.deleteKey).toHaveBeenCalledWith({
+      alias: 'mac-1',
+      expectedThumbprint: 'thumb-new',
+    });
     expect(seam.removedBackends).toEqual(['mac-1']);
     expect(biometricStepUpSnapshot('mac-1').enrolledOnBackend).toBe(false);
 

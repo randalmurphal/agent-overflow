@@ -1078,8 +1078,8 @@ func (s *Sessions) recordStepUp(token string, grant stepUpGrant) {
 
 // eligibleForPasskeyEnrollmentPermit reports whether a host-confirmed pairing
 // qualifies for a post-pairing passkey enrollment permit.
-func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
-	if link.Bootstrap || link.SessionID == "" {
+func pairingLinkGrantsEnrollmentPermit(link store.PairingLink) bool {
+	if link.Bootstrap {
 		return false
 	}
 	if link.DeviceClass != string(DeviceBrowser) && link.DeviceClass != string(DevicePhone) {
@@ -1090,6 +1090,10 @@ func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
 		return false
 	}
 	return slices.Contains(link.Scopes, string(ScopeAccessAdmin))
+}
+
+func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
+	return link.SessionID != "" && pairingLinkGrantsEnrollmentPermit(link)
 }
 
 func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string) {
