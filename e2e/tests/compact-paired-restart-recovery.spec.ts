@@ -78,6 +78,7 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
       ],
     });
 
+    const initialSurfaced = await instrument(page);
     const invite = await host.rpc<PairingInvite>('MintDevicePairing', 'browser', 'full');
     const inviteBeforeHash = new URL(invite.url.split('#')[0]);
     expect(inviteBeforeHash.searchParams.get('t')).toBeNull();
@@ -87,6 +88,7 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
 
     await expect(page.getByText('Survives restart')).toBeVisible({ timeout: PAIRED_APP_MOUNT_MS });
     await expect(page.getByTestId('transport-status-banner')).toHaveCount(0);
+    expect(initialSurfaced.consoleErrors, 'ticketless pairing must log no console error').toEqual([]);
 
     const paired = await readSession(page);
     expect(paired).not.toBeNull();
@@ -243,6 +245,14 @@ test('paired mobile browser survives backend restart, transient IDB failures, an
     // navigation started.
     await expect(secondPage.getByText('Survives restart')).toBeVisible();
     expect(loadCount).toBe(1);
+
+    // Navigating an already-loaded tab on the same origin to a ticketless
+    // `#pair=` link fires only `hashchange`; main.ts must reload into
+    // PairingScreen cleanly.
+    const nextInvite = await host.rpc<PairingInvite>('MintDevicePairing', 'browser', 'full');
+    expect(new URL(nextInvite.url.split('#')[0]).searchParams.get('t')).toBeNull();
+    await secondPage.goto(nextInvite.url);
+    await expect(secondPage.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   } finally {
     await secondPage?.close();
     await host?.close();

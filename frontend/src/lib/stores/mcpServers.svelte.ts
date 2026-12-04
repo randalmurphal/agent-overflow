@@ -284,11 +284,13 @@ function patchStatus(status: MCPServerStatus, backend: BackendKey): void {
   }
 }
 
-// ONE listener pair for the whole app.
+// ONE listener pair for the whole app. Installed lazily on first attach or
+// from App.svelte onMount so importing the app graph on the pairing screen
+// never triggers a premature backend connect.
 let mcpEventOffs: Array<() => void> = [];
 
-function installMcpEventListeners(): void {
-  for (const off of mcpEventOffs) off();
+function ensureMcpEventListeners(): void {
+  if (mcpEventOffs.length > 0) return;
   mcpEventOffs = [
     wailsEventOn('mcp:status', (payload, origin) => {
       if (payload) patchStatus(payload, backendKeyForOrigin(origin.backendId));
@@ -306,7 +308,13 @@ function installMcpEventListeners(): void {
   ];
 }
 
-installMcpEventListeners();
+export function installMcpEventListeners(): () => void {
+  ensureMcpEventListeners();
+  return () => {
+    for (const off of mcpEventOffs) off();
+    mcpEventOffs = [];
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Public surface
@@ -334,6 +342,7 @@ export function attachMcpServers(
   ctx: MCPCtx,
 ): EntityAttachment<ThreadMCPServer[]> {
   if (!hasScope('settings:write', workspaceKeyBackend(key))) return NO_MCP_SERVERS;
+  ensureMcpEventListeners();
   return store.attach(key, ctx);
 }
 
@@ -428,6 +437,7 @@ export async function refreshMcpServerStatus(target: MCPTarget, name: string): P
 }
 
 export async function triggerMcpAuth(target: MCPTarget, name: string): Promise<MCPAuthInitResult> {
+  ensureMcpEventListeners();
   if (target.threadId) {
     return withBackendTarget(target.backend, () => TriggerMcpAuth(target.threadId, name));
   }
@@ -472,5 +482,6 @@ export function __resetMcpServersStoreForTest(): void {
   statusFetchHolds.clear();
   loadCounts.clear();
   sourceThreadIds.clear();
-  installMcpEventListeners();
+  for (const off of mcpEventOffs) off();
+  mcpEventOffs = [];
 }

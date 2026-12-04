@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/transport"
 )
 
@@ -437,6 +438,9 @@ func TestPairingURLUsesReachableListenerAndMatchingTrust(t *testing.T) {
 }
 
 func TestPairingURLNormalizesWildcardListenerWhenNoLANAddressIsAvailable(t *testing.T) {
+	if !buildvariant.RemoteAccess {
+		t.Skip("wildcard bind requires remote access")
+	}
 	srv := shareURLServer(t)
 	if err := srv.Rebind("0.0.0.0:0", nil); err != nil {
 		t.Fatalf("Rebind wildcard: %v", err)

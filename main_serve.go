@@ -205,16 +205,16 @@ func runServe(flags cliFlags) {
 // the line appears only when the node is already up. Settings → Remote access is
 // where a person watches that finish.
 func printServeEndpoints(w io.Writer, endpoints network.Settings, addr string) {
-	fmt.Fprintf(w, "Agent Overflow is serving on %s\n", addr)
+	_, _ = fmt.Fprintf(w, "Agent Overflow is serving on %s\n", addr)
 	if endpoints.URL != "" {
-		fmt.Fprintf(w, "  Open:    %s\n", endpoints.URL)
+		_, _ = fmt.Fprintf(w, "  Open:    %s\n", endpoints.URL)
 	}
 	if endpoints.Tailnet.URL != "" {
-		fmt.Fprintf(w, "  Tailnet: %s\n", endpoints.Tailnet.URL)
+		_, _ = fmt.Fprintf(w, "  Tailnet: %s\n", endpoints.Tailnet.URL)
 	}
-	fmt.Fprintln(w, "  Pair a device: agent-overflow pair (add --lan to enable LAN access)")
+	_, _ = fmt.Fprintln(w, "  Pair a device: agent-overflow pair (add --lan to enable LAN access)")
 	if endpoints.Insecure {
-		fmt.Fprintln(w, "  Browser access over http crosses the network in the clear. Use HTTPS or a tailnet for browser pairing.")
+		_, _ = fmt.Fprintln(w, "  Browser access over http crosses the network in the clear. Use HTTPS or a tailnet for browser pairing.")
 	}
 }
 
