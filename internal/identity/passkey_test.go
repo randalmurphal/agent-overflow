@@ -327,7 +327,7 @@ func TestStepUpCeremonyDemandsVerificationOfThisTouch(t *testing.T) {
 
 	// The same credential, presented without verifying the person.
 	auth.userVerified = false
-	if _, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), ""); reason != ReasonPasskeyRefused {
+	if _, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), ""); reason != ReasonPasskeyRefused {
 		t.Fatalf("a presence-only assertion proved step-up: %s", reason)
 	}
 }
@@ -375,7 +375,7 @@ func TestStepUpTokenIsSpentOnceAndBoundToItsSession(t *testing.T) {
 	if reason.Refused() {
 		t.Fatalf("BeginPasskeyStepUp: %s", reason)
 	}
-	grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), "")
+	grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), "")
 	if reason.Refused() {
 		t.Fatalf("FinishPasskeyStepUp: %s", reason)
 	}
@@ -399,7 +399,7 @@ func TestStepUpTokenProvesOneCall(t *testing.T) {
 		if reason.Refused() {
 			t.Fatalf("BeginPasskeyStepUp: %s", reason)
 		}
-		grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, auth.assert(t, challenge, testOrigin), "")
+		grant, reason := sessions.FinishPasskeyStepUp(challenge.CeremonyID, session.ID, auth.assert(t, challenge, testOrigin), "")
 		if reason.Refused() {
 			t.Fatalf("FinishPasskeyStepUp: %s", reason)
 		}
@@ -447,7 +447,7 @@ func TestAPasskeyChallengeCannotChangeItsPurpose(t *testing.T) {
 	if reason.Refused() {
 		t.Fatalf("BeginPasskeySignIn: %s", reason)
 	}
-	if _, reason := sessions.FinishPasskeyStepUp(signInChallenge.CeremonyID, auth.assert(t, signInChallenge, testOrigin), ""); reason != ReasonPasskeyChallengeUnknown {
+	if _, reason := sessions.FinishPasskeyStepUp(signInChallenge.CeremonyID, session.ID, auth.assert(t, signInChallenge, testOrigin), ""); reason != ReasonPasskeyChallengeUnknown {
 		t.Fatalf("a sign-in challenge was finished as a step-up: %s", reason)
 	}
 }
@@ -725,7 +725,7 @@ func TestPasskeyMultiRPSelectsMatchingHost(t *testing.T) {
 }
 
 func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
-	pairAndConfirm := func(t *testing.T, s *Sessions, owner store.User, class DeviceClass, scopes []Scope, purpose string, ownerPresent bool, thumb string) string {
+	pairAndConfirm := func(t *testing.T, s *Sessions, owner store.User, class DeviceClass, scopes []Scope, purpose PairingPurpose, ownerPresent bool, thumb string) string {
 		t.Helper()
 		link, err := s.MintPairingLink(PairingRequest{
 			UserID: owner.ID, DeviceClass: class, BindingClass: BindingDeviceBound,
@@ -735,7 +735,7 @@ func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
 			t.Fatalf("MintPairingLink: %v", err)
 		}
 		proof := bearerProof(thumb)
-		if purpose == "own-device" {
+		if purpose == PairingPurposeOwnDevice {
 			dev := newSigningDevice(t)
 			proof = dev.proof(t, "POST", "/auth/pair", link.Token, s.now())
 		}
@@ -924,4 +924,97 @@ func TestPasskeyEnrollmentPermitRulesAndConsumption(t *testing.T) {
 			t.Fatal("expired enrollment permit remained valid")
 		}
 	})
+}
+
+// A wrong-session or wrong-purpose finish must NOT burn the owner's live
+// ceremony: takeCeremony checks expiry, purpose, and session ownership before
+// deleting so another session cannot DoS or probe away an active challenge.
+func TestWrongSessionAndWrongPurposeDoNotBurnCeremonies(t *testing.T) {
+	sessions, _, _, owner := newPasskeyFixture(t)
+	auth := newSoftAuthenticator(t)
+	enroll(t, sessions, owner.ID, auth)
+	sessionA := signedInSession(t, sessions, auth)
+	sessionB := signedInSession(t, sessions, auth)
+
+	// 1. Step-up ceremony bound to sessionA survives wrong-session, empty-session,
+	//    and wrong-purpose finish attempts, then succeeds for sessionA.
+	stepUp, reason := sessions.BeginPasskeyStepUp(sessionA.ID, testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyStepUp: %s", reason)
+	}
+	assertion := auth.assert(t, stepUp, testOrigin)
+	if _, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, sessionB.ID, assertion, ""); reason != ReasonPasskeyRefused {
+		t.Fatalf("wrong-session FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, "", assertion, ""); reason != ReasonPasskeyRefused {
+		t.Fatalf("empty-session FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeySignIn(PasskeySignInRequest{
+		CeremonyID: stepUp.CeremonyID,
+		Response:   assertion,
+		Proof:      bearerProof("thumb-wrong-purpose"),
+	}); reason != ReasonPasskeyChallengeUnknown {
+		t.Fatalf("wrong-purpose FinishPasskeySignIn = %s, want %s", reason, ReasonPasskeyChallengeUnknown)
+	}
+	grant, reason := sessions.FinishPasskeyStepUp(stepUp.CeremonyID, sessionA.ID, assertion, "")
+	if reason.Refused() {
+		t.Fatalf("owner FinishPasskeyStepUp failed after rejected wrong-session/purpose attempts: %s", reason)
+	}
+	if !sessions.SpendStepUpToken(sessionA.ID, grant.Token) {
+		t.Fatal("owner step-up grant did not spend for sessionA")
+	}
+
+	// 2. Session-bound registration ceremony survives wrong-session and
+	//    wrong-purpose finish attempts, then succeeds for sessionA.
+	regAuth := newSoftAuthenticator(t)
+	regCh, reason := sessions.BeginPasskeyRegistration(owner.ID, sessionA.ID, "Second Key", testRPID)
+	if reason.Refused() {
+		t.Fatalf("BeginPasskeyRegistration: %s", reason)
+	}
+	regResp := regAuth.register(t, regCh, testOrigin)
+	if _, reason := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessionB.ID, regResp); reason != ReasonPasskeyRefused {
+		t.Fatalf("wrong-session FinishPasskeyRegistration = %s, want %s", reason, ReasonPasskeyRefused)
+	}
+	if _, reason := sessions.FinishPasskeyStepUp(regCh.CeremonyID, sessionA.ID, regResp, ""); reason != ReasonPasskeyChallengeUnknown {
+		t.Fatalf("wrong-purpose FinishPasskeyStepUp = %s, want %s", reason, ReasonPasskeyChallengeUnknown)
+	}
+	if _, reason := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessionA.ID, regResp); reason.Refused() {
+		t.Fatalf("owner FinishPasskeyRegistration failed after rejected attempts: %s", reason)
+	}
+}
+
+func TestPasskeyRelyingPartyForRejectsMalformedAndPlainHTTPOrigins(t *testing.T) {
+	sessions, _, _, _ := newPasskeyFixture(t)
+	const domain = "ao.example.test"
+	sessions.SetRelyingParties(func() []RelyingParty {
+		return []RelyingParty{{
+			ID:          domain,
+			DisplayName: "Agent Overflow",
+			Origins:     []string{"https://" + domain},
+		}}
+	})
+	for _, bad := range []string{
+		"http://" + domain,
+		"http://" + domain + ":8080",
+		"https://" + domain + ":9443",
+		"https://" + domain + "/path",
+		"https://" + domain + "?q=1",
+		"https://" + domain + "#frag",
+		"https://user@" + domain,
+		"ftp://" + domain,
+	} {
+		if rp := sessions.PasskeyRelyingPartyFor(bad); rp.Configured() {
+			t.Fatalf("PasskeyRelyingPartyFor(%q) matched %+v, want empty", bad, rp)
+		}
+	}
+	for _, good := range []string{
+		"https://" + domain,
+		"https://" + domain + ":443",
+		"HTTPS://" + domain + ".",
+		domain,
+	} {
+		if rp := sessions.PasskeyRelyingPartyFor(good); rp.ID != domain {
+			t.Fatalf("PasskeyRelyingPartyFor(%q) = %+v, want %q", good, rp, domain)
+		}
+	}
 }

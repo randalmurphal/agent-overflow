@@ -111,7 +111,7 @@ var ErrPairingDeviceRemoved = errors.New("identity: the device was allowed and h
 // Additive-only, like every other shape on this wire. A field may be
 // appended; none may change meaning.
 type PairingPayload struct {
-	Purpose string `json:"purpose,omitempty"`
+	Purpose PairingPurpose `json:"purpose,omitempty"`
 	// Version is PairingPayloadVersion. A device that does not recognise
 	// it refuses rather than guessing at the rest.
 	Version int `json:"v"`
@@ -179,7 +179,7 @@ func DecodePairingPayload(encoded string) (PairingPayload, error) {
 
 // PairingRequest describes a link to mint.
 type PairingRequest struct {
-	Purpose           string
+	Purpose           PairingPurpose
 	ExpectedKey       string
 	MemberGeneration  int64
 	SponsorKey        string
@@ -221,7 +221,7 @@ type PairingLink struct {
 // authenticated admin surface in this process, and the step-up requirement
 // on that call is phase 3's (§4 "Step-up").
 func (s *Sessions) MintPairingLink(req PairingRequest) (PairingLink, error) {
-	if req.Purpose != "" && req.Purpose != "own-device" {
+	if req.Purpose != PairingPurposeStandard && req.Purpose != PairingPurposeOwnDevice {
 		return PairingLink{}, errors.New("restricted introductions require member authorization")
 	}
 	return s.mintPairingLink(req)
@@ -246,7 +246,7 @@ func (s *Sessions) mintPairingLink(req PairingRequest) (PairingLink, error) {
 	}
 	now := s.now().UnixMilli()
 	link := store.PairingLink{
-		Purpose: req.Purpose, ExpectedKey: req.ExpectedKey, MemberGeneration: req.MemberGeneration, SponsorKey: req.SponsorKey,
+		Purpose: string(req.Purpose), ExpectedKey: req.ExpectedKey, MemberGeneration: req.MemberGeneration, SponsorKey: req.SponsorKey,
 		ID:              uuid.NewString(),
 		UserID:          req.UserID,
 		Scopes:          scopes,
@@ -362,7 +362,7 @@ func (s *Sessions) RedeemPairing(req RedemptionRequest) (Redemption, Reason) {
 		log.Printf("identity: read pairing link: %v", err)
 		return Redemption{}, ReasonTemporarilyUnavailable
 	}
-	if checked.Purpose != "" && enrollment.kind != ProofSignedKey {
+	if PairingPurpose(checked.Purpose) != PairingPurposeStandard && enrollment.kind != ProofSignedKey {
 		s.auditPairingRefusal(ReasonMissingProof, req.Peer, checked.ID)
 		return Redemption{}, ReasonMissingProof
 	}
@@ -370,7 +370,7 @@ func (s *Sessions) RedeemPairing(req RedemptionRequest) (Redemption, Reason) {
 		s.auditPairingRefusal(ReasonKeyMismatch, req.Peer, checked.ID)
 		return Redemption{}, ReasonKeyMismatch
 	}
-	if checked.Purpose == "own-introduction" {
+	if PairingPurpose(checked.Purpose) == PairingPurposeOwnIntroduction {
 		live, err := s.ownIntroductionLive(checked)
 		if err != nil {
 			log.Printf("identity: read the members of own introduction %s: %v", checked.ID, err)
@@ -548,7 +548,7 @@ func (s *Sessions) resolveDevice(userID string, class DeviceClass, label, platfo
 		return existing, false, ReasonNone
 	case !errors.Is(err, sql.ErrNoRows):
 		log.Printf("identity: read device by thumbprint: %v", err)
-		return store.Device{}, false, ReasonKeyMismatch
+		return store.Device{}, false, ReasonTemporarilyUnavailable
 	}
 	device, err = store.NewPairedDevice(
 		userID, label, string(class), platform,
@@ -602,7 +602,7 @@ func (s *Sessions) mintRedemptionSession(link store.PairingLink, device store.De
 		return store.Session{}, TokenSet{}, err
 	}
 	redemption := store.PairingRedemption{LinkID: link.ID, DeviceSession: written}
-	introduction := link.Purpose == "own-introduction"
+	introduction := PairingPurpose(link.Purpose) == PairingPurposeOwnIntroduction
 	if introduction {
 		redemption.ConfirmedAt = now
 		redemption.AccessExpiresAt = now + RenewablePolicyForDevice(device).Access.Milliseconds()

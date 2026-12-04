@@ -263,3 +263,115 @@ func TestBuildPasskeyRelyingPartiesAndHostsCoexistence(t *testing.T) {
 		t.Fatalf("dedupHosts = %+v, want single tailnet host", dedupHosts)
 	}
 }
+
+func TestPasskeyOriginSchemeEnforcementAndStepUpSessionBinding(t *testing.T) {
+	app := accessApp(t)
+	app.transportServer.Load().SetCanonicalHost("ao.example.test")
+	state := app.identityState()
+
+	// Seed one passkey on ao.example.test and pair two sessions (sessA gets a
+	// local-host-confirmed enrollment permit).
+	if err := app.store.CreatePasskey(store.Passkey{
+		ID:           "pk-scheme-test",
+		UserID:       state.owner.ID,
+		Label:        "Touch ID",
+		CredentialID: []byte("cred-scheme-1"),
+		PublicKey:    []byte("key-scheme-1"),
+		RPID:         "ao.example.test",
+		CreatedAt:    1000,
+	}); err != nil {
+		t.Fatalf("CreatePasskey: %v", err)
+	}
+	pairSession := func(thumb string) string {
+		t.Helper()
+		invite, err := app.MintPasskeySetupPairing(context.Background(), "ao.example.test")
+		if err != nil {
+			t.Fatalf("MintPasskeySetupPairing: %v", err)
+		}
+		_, encoded, _ := strings.Cut(invite.URL, pairingFragmentPrefix)
+		payload, err := identity.DecodePairingPayload(encoded)
+		if err != nil {
+			t.Fatalf("DecodePairingPayload: %v", err)
+		}
+		redemption, reason := state.sessions.RedeemPairing(identity.RedemptionRequest{
+			Token: payload.Token,
+			Proof: identity.DeviceProof{Value: thumb},
+			Label: "Browser",
+		})
+		if reason.Refused() {
+			t.Fatalf("RedeemPairing: %s", reason)
+		}
+		if err := app.ConfirmDevicePairing(context.Background(), redemption.PairingID); err != nil {
+			t.Fatalf("ConfirmDevicePairing: %v", err)
+		}
+		return redemption.Tokens.SessionID
+	}
+	sessA := pairSession("thumb-scheme-a")
+	sessB := pairSession("thumb-scheme-b")
+
+	ctxOrigin := func(sessionID, origin string, stepUp bool) context.Context {
+		ctx, _ := transport.WithConnState(context.Background(), transport.ConnPrincipal{
+			SessionID:     sessionID,
+			RequestHost:   "ao.example.test",
+			RequestOrigin: origin,
+		})
+		return transport.WithCallerProof(ctx, transport.CallerProof{StepUp: stepUp})
+	}
+
+	// Plain HTTP origin on the canonical domain must be rejected everywhere.
+	plainCtx := ctxOrigin(sessA, "http://ao.example.test:8080", true)
+	hosts, err := app.ListPasskeyHosts(plainCtx)
+	if err != nil || len(hosts) != 1 || hosts[0].Current {
+		t.Fatalf("ListPasskeyHosts(plain HTTP) = %+v, %v; want Current=false", hosts, err)
+	}
+	keys, err := app.ListPasskeys(plainCtx)
+	if err != nil || len(keys) != 1 || keys[0].UsableHere {
+		t.Fatalf("ListPasskeys(plain HTTP) = %+v, %v; want UsableHere=false", keys, err)
+	}
+	offered, err := app.PasskeyEnrollmentOffered(plainCtx)
+	if err != nil || offered {
+		t.Fatalf("PasskeyEnrollmentOffered(plain HTTP) = %v, %v; want false", offered, err)
+	}
+	if _, err := app.BeginPairedPasskeyRegistration(plainCtx, "Plain"); err == nil {
+		t.Fatal("BeginPairedPasskeyRegistration succeeded on plain HTTP origin")
+	}
+	if _, err := app.BeginPasskeyRegistration(plainCtx, "Plain"); err == nil {
+		t.Fatal("BeginPasskeyRegistration succeeded on plain HTTP origin")
+	}
+	if _, err := app.BeginPasskeyStepUp(plainCtx); err == nil {
+		t.Fatal("BeginPasskeyStepUp succeeded on plain HTTP origin")
+	}
+
+	// HTTPS origin on the canonical domain is admitted.
+	httpsCtxA := ctxOrigin(sessA, "https://ao.example.test", true)
+	httpsCtxB := ctxOrigin(sessB, "https://ao.example.test", true)
+	hosts, err = app.ListPasskeyHosts(httpsCtxA)
+	if err != nil || len(hosts) != 1 || !hosts[0].Current {
+		t.Fatalf("ListPasskeyHosts(HTTPS) = %+v, %v; want Current=true", hosts, err)
+	}
+	keys, err = app.ListPasskeys(httpsCtxA)
+	if err != nil || len(keys) != 1 || !keys[0].UsableHere {
+		t.Fatalf("ListPasskeys(HTTPS) = %+v, %v; want UsableHere=true", keys, err)
+	}
+	offered, err = app.PasskeyEnrollmentOffered(httpsCtxA)
+	if err != nil || !offered {
+		t.Fatalf("PasskeyEnrollmentOffered(HTTPS) = %v, %v; want true", offered, err)
+	}
+	challenge, err := app.BeginPasskeyStepUp(httpsCtxA)
+	if err != nil {
+		t.Fatalf("BeginPasskeyStepUp(HTTPS): %v", err)
+	}
+
+	// Session B calling App.FinishPasskeyStepUp with session A's ceremony ID
+	// must be refused AND must not burn session A's ceremony.
+	if _, err := app.FinishPasskeyStepUp(httpsCtxB, challenge.CeremonyID, []byte(`{}`)); err == nil {
+		t.Fatal("App.FinishPasskeyStepUp succeeded for wrong session")
+	}
+	// Session A's ceremony is still intact (calling with invalid JSON fails on
+	// assertion parsing/verification with passkey_refused rather than
+	// passkey_challenge_unknown).
+	_, err = app.FinishPasskeyStepUp(httpsCtxA, challenge.CeremonyID, []byte(`{}`))
+	if err == nil || strings.Contains(err.Error(), "passkey_challenge_unknown") {
+		t.Fatalf("owner FinishPasskeyStepUp after wrong-session attempt = %v, want non-unknown error (ceremony still present)", err)
+	}
+}

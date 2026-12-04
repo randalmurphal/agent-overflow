@@ -478,11 +478,16 @@ func (s *Server) handleAuthTicket(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	sessionID, ok := authority.Resolve(r)
-	if !ok || sessionID == "" {
+	res := s.resolveSession(r)
+	if res.Outcome == SessionAuthUnavailable {
+		http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if res.Outcome != SessionAuthAdmitted || res.SessionID == "" {
 		http.NotFound(w, r)
 		return
 	}
+	sessionID := res.SessionID
 	ticket, err := s.wsTickets.mint(sessionID)
 	if err != nil {
 		http.Error(w, "ticket unavailable", http.StatusServiceUnavailable)

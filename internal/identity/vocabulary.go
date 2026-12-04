@@ -24,6 +24,25 @@ import (
 	"agent-overflow/internal/store"
 )
 
+// PairingPurpose names what kind of pairing link is being minted or redeemed.
+// The set is closed and mirrored by the `pairing_links.purpose` CHECK
+// (internal/store migration v90).
+type PairingPurpose string
+
+const (
+	// PairingPurposeStandard is an ordinary user-confirmed pairing invitation.
+	PairingPurposeStandard PairingPurpose = ""
+	// PairingPurposeOwnDevice enrolls a personal own-device member.
+	PairingPurposeOwnDevice PairingPurpose = "own-device"
+	// PairingPurposeOwnIntroduction introduces one own-device member to another.
+	PairingPurposeOwnIntroduction PairingPurpose = "own-introduction"
+)
+
+// Valid reports whether p is a declared pairing purpose.
+func (p PairingPurpose) Valid() bool {
+	return p == PairingPurposeStandard || p == PairingPurposeOwnDevice || p == PairingPurposeOwnIntroduction
+}
+
 // DeviceClass is what kind of client instance a device row describes. The
 // set is closed and mirrored by the `devices.class` CHECK
 // (internal/store migration v79); TestDeclaredValueSetsMatchTheSchemaChecks

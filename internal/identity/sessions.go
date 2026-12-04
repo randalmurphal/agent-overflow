@@ -77,18 +77,18 @@ type Sessions struct {
 	// publication against permit reads and revocation drops so a newly
 	// activated session cannot observe a false negative before publication
 	// and a concurrent revocation cannot be overwritten by a late grant.
-	// Lock order: confirmPermitMu -> pairingGate -> passkeyMu.
+	// Lock order: confirmPermitMu -> pairingGate -> permitMu.
 	confirmPermitMu sync.RWMutex
 
-	// passkeyMu guards the passkey fields below. A lock of its own
-	// rather than `mu`, because `mu` is held on the per-RPC fast path and
-	// must never be waiting behind a ceremony book being scanned.
-	passkeyMu sync.Mutex
 	// relyingParties resolves every relying party a passkey ceremony may run
 	// under right now, from live in-memory network/tailnet state (passkey.go).
-	// Nil until the boot calls SetRelyingParties, and a nil resolver means
-	// every passkey surface refuses rather than guessing a domain.
-	relyingParties func() []RelyingParty
+	// Stored atomically so /healthz and ceremony begins never contend with
+	// SQLite writes or ceremony book operations.
+	relyingParties atomic.Pointer[func() []RelyingParty]
+
+	// passkeyMu guards ONLY the in-memory ceremonies and stepUps maps. Never
+	// held across database I/O so step-up spends and ceremonies stay fast.
+	passkeyMu sync.Mutex
 	// ceremonies is the outstanding-challenge book: bounded, expiring, and
 	// single-use. The library accepts SessionData replay, so this map is
 	// the only thing that makes a challenge answerable once.
@@ -97,6 +97,12 @@ type Sessions struct {
 	// session that proved it. Process-local and short-lived on purpose: a
 	// step-up that survived a restart would be standing elevation.
 	stepUps map[string]stepUpGrant
+
+	// permitMu guards enrollmentPermits and serializes permit-backed passkey
+	// registration commits against concurrent finishes and revocation drops.
+	// Separated from passkeyMu so SQLite writes during registration never
+	// stall /healthz, ceremonies, or step-up token spends.
+	permitMu sync.Mutex
 	// enrollmentPermits holds purpose-scoped, single-use passkey registration
 	// permits granted to freshly host-confirmed full-access sessions. Never
 	// satisfies general //ao:stepup gates.
@@ -339,7 +345,7 @@ func (s *Sessions) Verify(credential string) (store.Session, Reason) {
 			return store.Session{}, ReasonKeyMismatch
 		}
 		log.Printf("identity: read signing key %s: %v", claims.KeyID, err)
-		return store.Session{}, ReasonKeyMismatch
+		return store.Session{}, ReasonTemporarilyUnavailable
 	}
 	want := claimsMAC(payload[:], keySecret.Reveal(), s.backendID)
 	if !hmac.Equal(mac[:], want[:]) {
@@ -537,6 +543,9 @@ type DeviceRevocation struct {
 	SessionsEnded int
 	// ConnectionsClosed is how many live sockets it force-closed.
 	ConnectionsClosed int
+	// OwnRetired reports whether an active own-device membership was retired
+	// atomically with this device revocation.
+	OwnRetired bool
 }
 
 // RevokeDevice ends a device and every session it holds. The store writes
@@ -565,7 +574,35 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 	if err != nil {
 		return DeviceRevocation{}, err
 	}
+	return s.finishDeviceRevocation(deviceID, revoked), nil
+}
+
+// RevokeDeviceAndRetireOwn atomically retires any active own-device membership
+// for deviceID and revokes the device and its sessions in ONE store
+// transaction, then invalidates caches, drops permits, closes live sockets,
+// releases spawn links, and records the audit row.
+func (s *Sessions) RevokeDeviceAndRetireOwn(deviceID string) (DeviceRevocation, error) {
+	if deviceID == "" {
+		return DeviceRevocation{}, nil
+	}
+	s.ownMu.Lock()
+	revoked, err := s.store.RevokeDeviceWithOwn(deviceID, s.now().UnixMilli(), s.backendID)
+	if err == nil {
+		s.forgetAll(revoked.SessionIDs)
+	}
+	s.ownMu.Unlock()
+	if err != nil {
+		return DeviceRevocation{}, err
+	}
+	return s.finishDeviceRevocationAfterForget(deviceID, revoked), nil
+}
+
+func (s *Sessions) finishDeviceRevocation(deviceID string, revoked store.DeviceRevocation) DeviceRevocation {
 	s.forgetAll(revoked.SessionIDs)
+	return s.finishDeviceRevocationAfterForget(deviceID, revoked)
+}
+
+func (s *Sessions) finishDeviceRevocationAfterForget(deviceID string, revoked store.DeviceRevocation) DeviceRevocation {
 	s.dropPasskeyEnrollmentPermits(revoked.SessionIDs)
 	closed := 0
 	for _, id := range revoked.SessionIDs {
@@ -576,8 +613,9 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 		DeviceMoved:       revoked.DeviceMoved,
 		SessionsEnded:     len(revoked.SessionIDs),
 		ConnectionsClosed: closed,
+		OwnRetired:        revoked.OwnRetired,
 	}
-	if revoked.DeviceMoved || result.SessionsEnded > 0 {
+	if revoked.DeviceMoved || result.SessionsEnded > 0 || revoked.OwnRetired {
 		s.audit(store.AuthAuditEntry{
 			Event: string(AuditDeviceRevoked), Outcome: store.AuthAuditOutcomeAllowed,
 			DeviceID: deviceID,
@@ -585,7 +623,7 @@ func (s *Sessions) RevokeDevice(deviceID string) (DeviceRevocation, error) {
 				revoked.DeviceMoved, result.SessionsEnded, closed),
 		})
 	}
-	return result, nil
+	return result
 }
 
 // RestoreDevice re-admits a revoked device's key to pairing. Its sessions

@@ -262,17 +262,17 @@ func dialOverTailnet(t *testing.T, ctx context.Context, client *http.Client, url
 
 type integrationAuthority struct{}
 
-func (integrationAuthority) Resolve(r *http.Request) (string, bool) {
+func (integrationAuthority) Resolve(r *http.Request) transport.SessionAuthResult {
 	creds := transport.SessionCredentials(r)
 	if len(creds) == 0 {
-		return "", true
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthAnonymous}
 	}
 	for _, cred := range creds {
 		if cred == integrationSessionCredential {
-			return integrationSessionID, true
+			return transport.SessionAuthResult{SessionID: integrationSessionID, Outcome: transport.SessionAuthAdmitted}
 		}
 	}
-	return "", false
+	return transport.SessionAuthResult{Outcome: transport.SessionAuthRefused}
 }
 func (integrationAuthority) Check(id string) transport.SessionStatus {
 	if id != integrationSessionID {

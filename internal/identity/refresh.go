@@ -285,7 +285,7 @@ func (s *Sessions) CheckDeviceProof(session store.Session, proof DeviceProof) Re
 	}
 	if err != nil {
 		log.Printf("identity: read device %s: %v", session.DeviceID, err)
-		return ReasonKeyMismatch
+		return ReasonTemporarilyUnavailable
 	}
 	if device.RevokedAt != 0 {
 		// Defensive. Callers check confirmedSession (directly or through Live), which answers

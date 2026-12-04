@@ -870,3 +870,205 @@ func TestRecoverableTokenRouteRequiresCapabilityAndSuccessor(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionAuthUnavailableReturns503(t *testing.T) {
+	t.Run("resolve unavailable returns 503 across auth, bootstrap, ws, pageurl, and attached routes", func(t *testing.T) {
+		f := newServerFixtureWith(t, func(cfg *Config) {
+			cfg.AuthEndpoints = &stubAuth{}
+			cfg.Sessions = &testSessionAuthority{
+				resolveResult: func(*http.Request) SessionAuthResult {
+					return SessionAuthResult{Outcome: SessionAuthUnavailable}
+				},
+			}
+			cfg.AttachedBackends = &fakeAttached{
+				profiles: []AttachedProfile{{ID: "b-1", Name: "Peer"}},
+				carriers: map[string]*fakeCarrier{"b-1": {}},
+			}
+		})
+
+		checkStatus := func(method, path string, headers map[string]string) {
+			t.Helper()
+			req, err := http.NewRequest(method, "http://"+f.srv.Addr()+path, nil)
+			if err != nil {
+				t.Fatalf("new request %s %s: %v", method, path, err)
+			}
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("do %s %s: %v", method, path, err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("%s %s status = %d, want 503", method, path, resp.StatusCode)
+			}
+		}
+
+		// Mint an ambient page cookie so /pageurl and attached routes pass the
+		// page-credential gate and reach pairedSessionBlocksHostHTTP.
+		pageTicket, err := f.srv.cred.MintPageTicket()
+		if err != nil {
+			t.Fatalf("MintPageTicket: %v", err)
+		}
+		cookieRec := httptest.NewRecorder()
+		cookieReq := httptest.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+"/?t="+pageTicket, nil)
+		cookieReq.Host = f.srv.Addr()
+		if ok, _ := f.srv.cred.Exchange(cookieRec, cookieReq); !ok {
+			t.Fatal("Exchange(pageTicket) failed")
+		}
+		var pageCookieHeader string
+		for _, c := range cookieRec.Result().Cookies() {
+			pageCookieHeader = c.Name + "=" + c.Value
+		}
+
+		sessRec := httptest.NewRecorder()
+		WriteSessionCookie(sessRec, cookieReq, "ao1.live-cred")
+		var sessCookieHeader string
+		for _, c := range sessRec.Result().Cookies() {
+			sessCookieHeader = c.Name + "=" + c.Value
+		}
+
+		credHeaders := map[string]string{SessionCredentialHeader: "ao1.live-cred"}
+		hostCookieHeaders := map[string]string{
+			"Cookie": pageCookieHeader + "; " + sessCookieHeader,
+			"Origin": "http://" + f.srv.Addr(),
+		}
+		checkStatus(http.MethodPost, AuthTicketPath, credHeaders)
+		checkStatus(http.MethodGet, "/bootstrap.json", credHeaders)
+		checkStatus(http.MethodGet, "/ws", credHeaders)
+		checkStatus(http.MethodGet, PageURLPath, hostCookieHeaders)
+		checkStatus(http.MethodGet, AttachedBootstrapPrefix+"b-1.json", hostCookieHeaders)
+		checkStatus(http.MethodGet, AttachedWSPrefix+"b-1", hostCookieHeaders)
+		checkStatus(http.MethodGet, AttachedTransferPrefix+"b-1/"+attachedTransferSegment+"x", hostCookieHeaders)
+	})
+
+	t.Run("ws check temporarily_unavailable returns 503", func(t *testing.T) {
+		f := newServerFixtureWith(t, func(cfg *Config) {
+			cfg.Sessions = &testSessionAuthority{
+				resolveResult: func(*http.Request) SessionAuthResult {
+					return SessionAuthResult{SessionID: "sess-1", Outcome: SessionAuthAdmitted}
+				},
+				check: func(string) SessionStatus {
+					return SessionStatus{Refusal: "temporarily_unavailable"}
+				},
+			}
+		})
+		ticket, err := f.srv.wsTickets.mint("sess-1")
+		if err != nil {
+			t.Fatalf("wsTickets.mint: %v", err)
+		}
+		req, err := http.NewRequest(http.MethodGet, "http://"+f.srv.Addr()+"/ws?"+WSTicketParam+"="+ticket, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do /ws: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("/ws status on temporarily_unavailable check = %d, want 503", resp.StatusCode)
+		}
+	})
+}
+
+type wsOriginProbeApp struct {
+	gotOrigin string
+	gotHost   string
+}
+
+func (a *wsOriginProbeApp) ProbeOrigin(ctx context.Context) (string, error) {
+	a.gotOrigin = RequestOriginFromContext(ctx)
+	a.gotHost = RequestHostFromContext(ctx)
+	return a.gotOrigin, nil
+}
+
+func TestNormalizeWebOriginAndWSRequestOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"https://Example.COM.:443", "https://example.com"},
+		{"http://ao.localhost:80", "http://ao.localhost"},
+		{"http://ao.localhost:8080", "http://ao.localhost:8080"},
+		{"https://ao.example.test:8443", "https://ao.example.test:8443"},
+		{"ftp://ao.example.test", ""},
+		{"https://user@ao.example.test", ""},
+		{"https://ao.example.test/path", ""},
+		{"https://ao.example.test?q=1", ""},
+		{"https://ao.example.test#frag", ""},
+		{"not a url", ""},
+		{"", ""},
+	} {
+		if got := normalizeWebOrigin(tc.raw); got != tc.want {
+			t.Errorf("normalizeWebOrigin(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	// requestPasskeyOrigin preserves http for *.localhost canonical hosts,
+	// upgrades loopback reverse-proxied default-port non-localhost canonical
+	// hosts to https, and leaves non-default plain HTTP ports as http.
+	srv := &Server{}
+	srv.SetCanonicalHost("ao.localhost")
+	localReq := httptest.NewRequest(http.MethodGet, "http://ao.localhost/healthz", nil)
+	localReq.RemoteAddr = "127.0.0.1:50000"
+	if got := srv.requestPasskeyOrigin(localReq, false); got != "http://ao.localhost" {
+		t.Fatalf("requestPasskeyOrigin(ao.localhost loopback HTTP) = %q, want http://ao.localhost", got)
+	}
+
+	srv.SetCanonicalHost("ao.example.test")
+	proxyReq := httptest.NewRequest(http.MethodGet, "http://ao.example.test/healthz", nil)
+	proxyReq.RemoteAddr = "127.0.0.1:50000"
+	if got := srv.requestPasskeyOrigin(proxyReq, false); got != "https://ao.example.test" {
+		t.Fatalf("requestPasskeyOrigin(proxied canonical loopback) = %q, want https://ao.example.test", got)
+	}
+	plainPortReq := httptest.NewRequest(http.MethodGet, "http://ao.example.test:8080/healthz", nil)
+	plainPortReq.RemoteAddr = "127.0.0.1:50000"
+	if got := srv.requestPasskeyOrigin(plainPortReq, false); got != "http://ao.example.test:8080" {
+		t.Fatalf("requestPasskeyOrigin(plain HTTP :8080) = %q, want http://ao.example.test:8080", got)
+	}
+
+	// Live /ws upgrade captures normalized Origin into ConnState.RequestOrigin.
+	d := NewDispatcher()
+	probe := &wsOriginProbeApp{}
+	if _, err := d.Register(probe, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatalf("register probe: %v", err)
+	}
+	f := newServerFixtureWith(t, func(cfg *Config) {
+		cfg.Dispatcher = d
+	})
+	f.srv.SetCanonicalHost("ao.example.test")
+	f.srv.SetOriginPatterns([]string{"https://ao.example.test:443", "https://ao.example.test"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://"+f.srv.Addr()+"/ws?token=test-token", &websocket.DialOptions{
+		Host: "ao.example.test",
+		HTTPHeader: http.Header{
+			"Origin": []string{"https://AO.Example.Test:443"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("websocket.Dial: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	// Drain the initial hello frame before issuing the RPC.
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read hello: %v", err)
+	}
+	call := map[string]any{"type": "rpc", "id": "1", "method": "ProbeOrigin", "args": []any{}}
+	body, _ := json.Marshal(call)
+	if err := conn.Write(ctx, websocket.MessageText, body); err != nil {
+		t.Fatalf("write call: %v", err)
+	}
+	_, msg, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read reply: %v", err)
+	}
+	if !strings.Contains(string(msg), "https://ao.example.test") {
+		t.Fatalf("ProbeOrigin reply = %s, want normalized https://ao.example.test", msg)
+	}
+	if probe.gotOrigin != "https://ao.example.test" || probe.gotHost != "ao.example.test" {
+		t.Fatalf("probe captured origin=%q host=%q, want https://ao.example.test / ao.example.test", probe.gotOrigin, probe.gotHost)
+	}
+}

@@ -512,3 +512,93 @@ func (s *Sessions) cachedCount() int {
 	defer s.mu.RUnlock()
 	return len(s.live)
 }
+
+func TestStoreErrorsReturnTemporarilyUnavailableNotKeyMismatch(t *testing.T) {
+	sessions, st, _, owner, device := newFixture(t)
+	session, credential := mustMint(t, sessions, owner, device, time.Hour)
+
+	// Force signing-key cache miss so Verify must read from SQLite.
+	sessions.mu.Lock()
+	clear(sessions.keys)
+	sessions.mu.Unlock()
+
+	if err := st.Close(); err != nil {
+		t.Fatalf("st.Close: %v", err)
+	}
+
+	if _, reason := sessions.Verify(credential); reason != ReasonTemporarilyUnavailable {
+		t.Fatalf("Verify on closed store = %s, want %s", reason, ReasonTemporarilyUnavailable)
+	}
+	if reason := sessions.CheckDeviceProof(session, DeviceProof{Value: "thumb-any"}); reason != ReasonTemporarilyUnavailable {
+		t.Fatalf("CheckDeviceProof on closed store = %s, want %s", reason, ReasonTemporarilyUnavailable)
+	}
+}
+
+func TestRevokeDeviceAndRetireOwnIsAtomic(t *testing.T) {
+	sessions, st, _, owner, _ := newFixture(t)
+	conns := &recordingConns{}
+	sessions.AttachConns(conns)
+
+	// Pair an own-device member and confirm as local host so it also receives
+	// a passkey enrollment permit.
+	dev := newSigningDevice(t)
+	link, err := sessions.MintPairingLink(PairingRequest{
+		UserID:       owner.ID,
+		DeviceClass:  DevicePhone,
+		BindingClass: BindingDeviceBound,
+		Scopes:       Scopes,
+		Purpose:      PairingPurposeOwnDevice,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink: %v", err)
+	}
+	redemption, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: link.Token,
+		Proof: dev.proof(t, "POST", "/auth/pair", link.Token, sessions.now()),
+		Label: "Phone",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing: %s", reason)
+	}
+	confirmed, err := sessions.ConfirmPairingAsOwner(redemption.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner: %v", err)
+	}
+	sessRow, err := st.GetSession(confirmed.SessionID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if !sessions.HasPasskeyEnrollmentPermit(sessRow.ID) {
+		t.Fatal("expected enrollment permit before revocation")
+	}
+
+	revoked, err := sessions.RevokeDeviceAndRetireOwn(sessRow.DeviceID)
+	if err != nil {
+		t.Fatalf("RevokeDeviceAndRetireOwn: %v", err)
+	}
+	if !revoked.DeviceMoved || !revoked.OwnRetired || revoked.SessionsEnded != 1 || revoked.ConnectionsClosed != 1 {
+		t.Fatalf("RevokeDeviceAndRetireOwn = %+v, want DeviceMoved=true OwnRetired=true SessionsEnded=1 ConnectionsClosed=1", revoked)
+	}
+	conns.mustHaveClosed(t, sessRow.ID)
+	if sessions.HasPasskeyEnrollmentPermit(sessRow.ID) {
+		t.Fatal("RevokeDeviceAndRetireOwn left enrollment permit in memory")
+	}
+	if _, reason := sessions.Live(sessRow.ID); reason != ReasonRevokedSession {
+		t.Fatalf("Live after RevokeDeviceAndRetireOwn = %s, want %s", reason, ReasonRevokedSession)
+	}
+	member, err := st.OwnDevice(dev.thumbprint())
+	if err != nil {
+		t.Fatalf("OwnDevice: %v", err)
+	}
+	if !member.Removed {
+		t.Fatalf("own-device member was not retired: %+v", member)
+	}
+
+	// Store errors on own-device lookup must fail loudly rather than be swallowed.
+	if err := st.Close(); err != nil {
+		t.Fatalf("st.Close: %v", err)
+	}
+	if _, err := sessions.RevokeDeviceAndRetireOwn(sessRow.DeviceID); err == nil {
+		t.Fatal("RevokeDeviceAndRetireOwn on closed store returned nil error")
+	}
+}

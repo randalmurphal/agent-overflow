@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/transport"
 )
 
 // Revocation is absolute (docs/specs/remote-access.md §2). These drive the
@@ -34,8 +35,8 @@ func TestRevokedDeviceIsRefusedByEveryHook(t *testing.T) {
 	if scopes, refusal := SessionScopes(app, session.ID); refusal != "" || len(scopes) == 0 {
 		t.Fatalf("SessionScopes before revoke = %v / %q", scopes, refusal)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); !ok {
-		t.Fatal("a live paired credential was refused")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); got.Outcome != transport.SessionAuthAdmitted {
+		t.Fatalf("a live paired credential was refused: %+v", got)
 	}
 
 	revoked, err := app.RevokeAccessDevice(session.DeviceID)
@@ -52,8 +53,8 @@ func TestRevokedDeviceIsRefusedByEveryHook(t *testing.T) {
 	if _, refusal := SessionScopes(app, session.ID); refusal != identity.ReasonRevokedSession.Code() {
 		t.Fatalf("SessionScopes after revoke = %q, want revoked_session", refusal)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); ok {
-		t.Fatal("SessionForRequest still resolves a revoked device's credential")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("SessionForRequest after revoke = %+v, want refused", got)
 	}
 }
 

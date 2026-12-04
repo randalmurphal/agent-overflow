@@ -335,6 +335,23 @@ describe('mintDialTicket', () => {
     expect(hasPairedSession()).toBe(true);
   });
 
+  // Transient backend unavailability (503) and rate-limiting (429) must NOT
+  // rotate or clear a healthy paired session.
+  for (const status of [503, 429]) {
+    it(`preserves the session without renewing on HTTP ${status} from /auth/ticket`, async () => {
+      await pairFirst();
+      const calls: string[] = [];
+      const fetcher = vi.fn(async (path: string) => {
+        calls.push(path);
+        return new Response('try again later', { status });
+      });
+      expect(await mintDialTicket(fetcher as unknown as typeof fetch)).toBeNull();
+      expect(calls).toEqual(['/auth/ticket']);
+      expect(hasPairedSession()).toBe(true);
+      expect((await pairedSessionHeaders())['X-AO-Session']).toBe('cred-1');
+    });
+  }
+
   it('single-flights concurrent mints', async () => {
     await pairFirst();
     let resolveTicket: (r: Response) => void = () => {};

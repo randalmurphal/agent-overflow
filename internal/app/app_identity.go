@@ -150,25 +150,43 @@ func (a *App) identityState() *identityState {
 //   - a live credential whose BINDING CLASS does not reach this peer →
 //     proceed, naming none (bindingAdmitsPeer, below).
 //   - a credential it admits → proceed, naming the session.
-func SessionForRequest(a *App, r *http.Request) (string, bool) {
+func SessionForRequest(a *App, r *http.Request) transport.SessionAuthResult {
 	credentials := transport.SessionCredentials(r)
 	if len(credentials) == 0 {
-		return "", true
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthAnonymous}
 	}
 	state := a.identityState()
 	if state == nil {
-		// A credential was presented and nothing can judge it. Proceeding
-		// would name a session this process cannot revoke.
-		return "", false
+		// A credential was presented and nothing can judge it yet. Returning
+		// unavailable lets the client keep healthy credentials and retry.
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthUnavailable}
 	}
 	proof := deviceProofFrom(r)
 	bindingRejected := false
+	unavailable := false
+	firstRefusal := identity.ReasonNone
+	refusedSessionID := ""
 	for _, credential := range credentials {
 		session, reason := state.sessions.Verify(credential)
+		if reason == identity.ReasonTemporarilyUnavailable {
+			unavailable = true
+			continue
+		}
 		if reason.Refused() {
+			if !firstRefusal.Refused() {
+				firstRefusal = reason
+			}
 			continue
 		}
 		if refused := state.sessions.CheckDeviceProof(session, proof); refused.Refused() {
+			if refused == identity.ReasonTemporarilyUnavailable {
+				unavailable = true
+				continue
+			}
+			if !firstRefusal.Refused() {
+				firstRefusal = refused
+				refusedSessionID = session.ID
+			}
 			// On a forwarded header there is only one candidate so this
 			// refuses immediately. On cookie-only requests, keep trying later
 			// same-named cookies so a shadowed cookie for another device
@@ -179,12 +197,21 @@ func SessionForRequest(a *App, r *http.Request) (string, bool) {
 			bindingRejected = true
 			continue
 		}
-		return session.ID, true
+		return transport.SessionAuthResult{SessionID: session.ID, Outcome: transport.SessionAuthAdmitted}
+	}
+	if unavailable {
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthUnavailable}
 	}
 	if bindingRejected {
-		return "", true
+		return transport.SessionAuthResult{Outcome: transport.SessionAuthAnonymous}
 	}
-	return "", false
+	if firstRefusal.Refused() {
+		// Audit at most once per finally-refused credential (never on anonymous
+		// scans, successful cookie fallbacks, or transient DB outages; never
+		// logging the raw credential).
+		state.sessions.RecordRefusal(firstRefusal, r.RemoteAddr, refusedSessionID)
+	}
+	return transport.SessionAuthResult{Outcome: transport.SessionAuthRefused}
 }
 
 // deviceProofFrom reads a request's proof of possession.

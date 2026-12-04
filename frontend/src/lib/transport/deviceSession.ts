@@ -1011,11 +1011,13 @@ export function mintDialTicket(
     }
     rememberRefreshRecovery(res, held, backend);
     if (!res.ok) {
-      // 404 covers both "not admitted yet" (awaiting confirmation) and
-      // "not admitted any more" (expired between renewals, revoked). One
-      // renewal attempt tells them apart: a live session rotates and the
-      // retried mint succeeds; a dead one refuses the rotation, which
-      // clears the store.
+      // Only trigger refresh recovery on auth refusals (401/404): 404 covers
+      // both "not admitted yet" (awaiting confirmation) and "not admitted any
+      // more" (expired between renewals, revoked). Transient server or rate-
+      // limit responses (503/429/5xx) must NOT rotate or wipe a healthy session.
+      if (res.status !== 401 && res.status !== 404) {
+        return null;
+      }
       if (await renewSession(fetcher, backend)) {
         const renewed = readStoredSession(backend);
         if (!renewed) return null;

@@ -158,6 +158,9 @@ type connProfile struct {
 	// requestHost is the normalized host label from the upgrade request
 	// (Origin host when present, else r.Host).
 	requestHost string
+	// requestOrigin is the normalized WebAuthn origin (scheme://host[:port])
+	// captured from the upgrade request.
+	requestOrigin string
 }
 
 // connSettings carries the server-config knobs runConnHandler needs.
@@ -374,10 +377,11 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	// Handlers that scope durable state read the session first and fall
 	// back to the screen, which is why neither may be dropped here.
 	connCtx, state := WithConnState(connCtx, ConnPrincipal{
-		Client:      profile.client,
-		SessionID:   profile.sessionID,
-		HostWindow:  profile.hostWindow,
-		RequestHost: profile.requestHost,
+		Client:        profile.client,
+		SessionID:     profile.sessionID,
+		HostWindow:    profile.hostWindow,
+		RequestHost:   profile.requestHost,
+		RequestOrigin: profile.requestOrigin,
 	})
 	// Teardown, in order: stop event delivery and cancel every call the
 	// moment the caller is gone, join the calls and loops so nothing still

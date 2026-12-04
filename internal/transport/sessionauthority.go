@@ -5,10 +5,34 @@ import (
 	"time"
 )
 
+// SessionAuthOutcome distinguishes the four outcomes of resolving a request's
+// durable session credential.
+type SessionAuthOutcome uint8
+
+const (
+	// SessionAuthAnonymous means no session credential was presented (or a
+	// presented credential's binding class does not admit this peer).
+	SessionAuthAnonymous SessionAuthOutcome = iota
+	// SessionAuthAdmitted means a live session was verified and admitted.
+	SessionAuthAdmitted
+	// SessionAuthRefused means a presented credential was definitively refused.
+	SessionAuthRefused
+	// SessionAuthUnavailable means verification failed due to a transient
+	// backend/store error; routes answer 503 rather than 404 so clients keep
+	// healthy credentials.
+	SessionAuthUnavailable
+)
+
+// SessionAuthResult is the typed outcome of SessionAuthority.Resolve.
+type SessionAuthResult struct {
+	SessionID string
+	Outcome   SessionAuthOutcome
+}
+
 // SessionAuthority is the complete session admission boundary. A nil authority
 // serves launch-credential loopback clients only and cannot mint session tickets.
 type SessionAuthority interface {
-	Resolve(*http.Request) (sessionID string, ok bool)
+	Resolve(*http.Request) SessionAuthResult
 	Check(sessionID string) SessionStatus
 	AdmitsPeer(sessionID, remoteAddr string) bool
 }
@@ -24,9 +48,12 @@ type SessionStatus struct {
 	Refusal      string
 }
 
-func (s *Server) resolveSession(r *http.Request) (string, bool) {
+func (s *Server) resolveSession(r *http.Request) SessionAuthResult {
 	if s.cfg.Sessions == nil {
-		return "", len(SessionCredentials(r)) == 0
+		if len(SessionCredentials(r)) == 0 {
+			return SessionAuthResult{Outcome: SessionAuthAnonymous}
+		}
+		return SessionAuthResult{Outcome: SessionAuthRefused}
 	}
 	return s.cfg.Sessions.Resolve(r)
 }

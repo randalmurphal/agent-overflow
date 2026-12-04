@@ -323,7 +323,7 @@ func (a *App) MintOwnDevicePairingOnNetwork(ctx context.Context, deviceClass, ne
 	if e := a.enableOwnDevices(); e != nil {
 		return PairingInvite{}, e
 	}
-	return a.mintDevicePairingPurpose(deviceClass, "full", networkChoice, "own-device", false)
+	return a.mintDevicePairingPurpose(deviceClass, "full", networkChoice, identity.PairingPurposeOwnDevice, false)
 }
 
 //ao:scope access:admin
@@ -340,7 +340,7 @@ func (a *App) OpenOwnComputerPairing(ctx context.Context, networkChoice string) 
 	}
 	// Own devices are enabled, which persists, only once the window's
 	// arguments are valid and its caller admitted (openComputerPairing).
-	return a.openComputerPairing(conn, networkChoice, "full", "own-device", a.enableOwnDevices)
+	return a.openComputerPairing(conn, networkChoice, "full", identity.PairingPurposeOwnDevice, a.enableOwnDevices)
 }
 
 //ao:scope session
@@ -375,12 +375,12 @@ func (a *App) mintOwnIntroduction(caller OwnDeviceMember, key string) (PairingIn
 	if e != nil {
 		return PairingInvite{}, e
 	}
-	link, e := state.sessions.MintOwnIntroduction(identity.PairingRequest{Purpose: "own-introduction", ExpectedKey: key, MemberGeneration: target.Generation, SponsorKey: caller.KeyThumbprint, SponsorGeneration: caller.Generation, UserID: state.owner.ID, DeviceClass: ownMemberClass(target), BindingClass: identity.BindingDeviceBound, Scopes: grants, CertFingerprint: pin})
+	link, e := state.sessions.MintOwnIntroduction(identity.PairingRequest{Purpose: identity.PairingPurposeOwnIntroduction, ExpectedKey: key, MemberGeneration: target.Generation, SponsorKey: caller.KeyThumbprint, SponsorGeneration: caller.Generation, UserID: state.owner.ID, DeviceClass: ownMemberClass(target), BindingClass: identity.BindingDeviceBound, Scopes: grants, CertFingerprint: pin})
 	if e != nil {
 		return PairingInvite{}, e
 	}
 	id, _ := a.backendIdentity()
-	payload, e := identity.PairingPayload{Version: identity.PairingPayloadVersion, Purpose: "own-introduction", BackendID: id, BackendName: a.backendDisplayName(), Endpoint: endpoint, Token: link.Token, CertFingerprint: pin}.Encode()
+	payload, e := identity.PairingPayload{Version: identity.PairingPayloadVersion, Purpose: identity.PairingPurposeOwnIntroduction, BackendID: id, BackendName: a.backendDisplayName(), Endpoint: endpoint, Token: link.Token, CertFingerprint: pin}.Encode()
 	if e != nil {
 		return PairingInvite{}, e
 	}
@@ -440,7 +440,7 @@ func (a *App) AcceptOwnDeviceIntroduction(ctx context.Context, link string) erro
 	if e != nil {
 		return e
 	}
-	if payload.Purpose != "own-introduction" {
+	if identity.PairingPurpose(payload.Purpose) != identity.PairingPurposeOwnIntroduction {
 		return errors.New("invitation is not an own-device introduction")
 	}
 	members, e := a.store.OwnDevices()
@@ -521,7 +521,7 @@ func (a *App) MintOwnDevicePairing(ctx context.Context, deviceClass string) (Pai
 	if e := a.enableOwnDevices(); e != nil {
 		return PairingInvite{}, e
 	}
-	return a.mintDevicePairingPurpose(deviceClass, "full", "", "own-device", false)
+	return a.mintDevicePairingPurpose(deviceClass, "full", "", identity.PairingPurposeOwnDevice, false)
 }
 
 func (a *App) mergeOwnDevicesAs(caller OwnDeviceMember, members []OwnDeviceMember) (bool, error) {

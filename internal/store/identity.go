@@ -600,6 +600,9 @@ type DeviceRevocation struct {
 	// released in the same transaction (session_end.go): a computer that
 	// lost its access owns nothing here.
 	ReleasedThreads []string
+	// OwnRetired reports whether this revocation also retired an active
+	// own-device membership in the same transaction.
+	OwnRetired bool
 }
 
 // RevokeDevice marks a device revoked, revokes every session it still
@@ -631,6 +634,17 @@ func (s *Store) RevokeDevice(deviceID string, at int64) (DeviceRevocation, error
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	revoked, err := revokeDeviceTx(tx, deviceID, at)
+	if err != nil {
+		return DeviceRevocation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DeviceRevocation{}, fmt.Errorf("store: revoke device: commit: %w", err)
+	}
+	return revoked, nil
+}
+
+func revokeDeviceTx(tx *sql.Tx, deviceID string, at int64) (DeviceRevocation, error) {
 	result, err := tx.Exec(
 		`UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, deviceID)
 	if err != nil {
@@ -646,9 +660,6 @@ func (s *Store) RevokeDevice(deviceID string, at int64) (DeviceRevocation, error
 	sessionIDs, released, err := endSessionsTx(tx, revokeSessions, at, []string{deviceID}, `device_id = ?`, deviceID)
 	if err != nil {
 		return DeviceRevocation{}, fmt.Errorf("store: revoke device: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return DeviceRevocation{}, fmt.Errorf("store: revoke device: commit: %w", err)
 	}
 	return DeviceRevocation{DeviceMoved: moved > 0, SessionIDs: sessionIDs, ReleasedThreads: released}, nil
 }

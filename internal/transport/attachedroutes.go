@@ -245,9 +245,16 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 		http.NotFound(w, r)
 		return nil
 	}
-	if !s.cred.AuthenticateExplicit(r) && s.hasAdmittedPairedSession(r) {
-		http.NotFound(w, r)
-		return nil
+	if !s.cred.AuthenticateExplicit(r) {
+		blocked, unavailable := s.pairedSessionBlocksHostHTTP(r)
+		if unavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return nil
+		}
+		if blocked {
+			http.NotFound(w, r)
+			return nil
+		}
 	}
 	carrier := s.cfg.AttachedBackends.Carrier(r.Context(), id)
 	if carrier == nil {

@@ -51,7 +51,7 @@ func ownConnectionHostOn(t *testing.T, backend *pairedBackend) ownConnectionHost
 
 func pairOwnConnection(t *testing.T, target ownConnectionHost, source *attachedbackends.Manager, personal bool) {
 	t.Helper()
-	purpose := ""
+	purpose := identity.PairingPurposeStandard
 	if personal {
 		if err := target.app.enableOwnDevices(); err != nil {
 			t.Fatal(err)
@@ -59,7 +59,7 @@ func pairOwnConnection(t *testing.T, target ownConnectionHost, source *attachedb
 		if err := target.app.ensureOwnDeviceHosting(); err != nil {
 			t.Fatal(err)
 		}
-		purpose = "own-device"
+		purpose = identity.PairingPurposeOwnDevice
 	}
 	invite, err := target.app.mintDevicePairingPurpose(string(identity.DeviceDesktop), "full", "", purpose, false)
 	if err != nil {
