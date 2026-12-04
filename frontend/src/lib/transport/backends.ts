@@ -329,12 +329,16 @@ const stagedClients = new Map<string, WSClient>();
 // through the manifest fetcher ./bootstrap.ts installed. Nothing is CALLED
 // on the client here: construction must not open a socket, because the
 // boot sequence decides when that happens.
-function clientFor(id: string, descriptor: () => BackendDescriptor): WSClient {
+function clientFor(
+  id: string,
+  descriptor: () => BackendDescriptor,
+  isCurrent: () => boolean,
+): WSClient {
   const staged = stagedClients.get(id);
   if (staged !== undefined) return staged;
   if (id === HOME_BACKEND) return wsClient;
   return new WSClient({
-    bootstrap: () => fetchBackendManifest(descriptor()),
+    bootstrap: () => fetchBackendManifest(descriptor(), isCurrent),
     // Its own credential slot. Empty on a desktop, where the local
     // process holds the profile and proxies same-origin; a phone's
     // slot per machine is what makes its dial name the right session.
@@ -450,7 +454,10 @@ export function attachBackend(descriptor: BackendDescriptor): BackendEntry {
     }
     return held;
   }
-  const entry = makeEntry(descriptor, clientFor(descriptor.id, () => entry.descriptor));
+  const entry: Entry = makeEntry(
+    descriptor,
+    clientFor(descriptor.id, () => entry.descriptor, () => byId.get(entry.id) === entry),
+  );
   // Home first, then attach order. The fan-out concatenates shares and the
   // machine list renders in this order, and a shell re-pairing its legacy
   // home after other machines are up must not move it to the end.

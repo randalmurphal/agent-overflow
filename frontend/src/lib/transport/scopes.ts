@@ -575,8 +575,13 @@ export function refreshGrantedScopes(backendId: BackendKey = HOME_BACKEND): void
 }
 
 // Keep snapshots synchronized whenever a paired session is saved, renewed, or
-// cleared so no caller can leave stale grants behind after pairing or revocation.
+// cleared (in this tab or across sibling tabs) so no caller can leave stale
+// grants behind after pairing or revocation.
 onPairedSessionChanged((backend) => {
+  if (backend === null) {
+    for (const key of snapshots.keys()) resolve(key);
+    return;
+  }
   resolve(backend);
 });
 

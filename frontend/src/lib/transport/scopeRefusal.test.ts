@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TransportError, DisconnectedError } from './wsClient';
 import {
   SESSION_REFUSAL,
+  STEP_UP_PASSKEY_REFUSAL,
   STEP_UP_REFUSAL,
   UNKNOWN_SCOPE_REFUSAL,
   grantBlockedTitle,
@@ -11,6 +12,8 @@ import {
   scopeRefusalMessage,
   scopeRefusalPresentation,
 } from './scopeRefusal';
+import { HOME_BACKEND } from './backendKey';
+import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from './passkey';
 import { allOfGrants, anyOfGrants } from './scopes';
 
 function refusal(scope?: string): TransportError {
@@ -85,6 +88,39 @@ describe('scopeRefusal', () => {
     expect(isStepUpRefusal(err)).toBe(true);
     expect(isScopeRefusal(err)).toBe(false);
     expect(scopeRefusalPresentation(err)).toEqual(STEP_UP_REFUSAL);
+  });
+
+  it('uses TransportError.backend to choose the step-up remedy for attached computers', () => {
+    __resetPasskeyOfferForTest();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: () => Promise.resolve(null), create: () => Promise.resolve(null) },
+    });
+    try {
+      setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+      setPasskeysAvailableFromBootstrap(false, 'remote-b');
+
+      const remoteErr = new TransportError('step_up_required', 'not authorized', { backend: 'remote-b' });
+      const homeErr = new TransportError('step_up_required', 'not authorized', { backend: HOME_BACKEND });
+
+      expect(scopeRefusalPresentation(remoteErr)).toEqual(STEP_UP_REFUSAL);
+      expect(scopeRefusalPresentation(homeErr)).toEqual(STEP_UP_PASSKEY_REFUSAL);
+      expect(scopeRefusalMessage(remoteErr)).toBe(`${STEP_UP_REFUSAL.title} ${STEP_UP_REFUSAL.hint}`);
+
+      setPasskeysAvailableFromBootstrap(false, HOME_BACKEND);
+      setPasskeysAvailableFromBootstrap(true, 'remote-b');
+      expect(scopeRefusalPresentation(remoteErr)).toEqual(STEP_UP_PASSKEY_REFUSAL);
+      expect(scopeRefusalPresentation(homeErr)).toEqual(STEP_UP_REFUSAL);
+    } finally {
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+    }
   });
 
   it('answers null for anything that is not an authorization refusal', () => {

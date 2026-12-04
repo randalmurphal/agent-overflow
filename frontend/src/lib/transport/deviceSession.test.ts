@@ -357,7 +357,7 @@ describe('mintDialTicket', () => {
   }
 
   it('returns discriminated DialTicketResult and RenewalResult kinds and publishes session changes', async () => {
-    const changed: string[] = [];
+    const changed: Array<string | null> = [];
     const unsub = onPairedSessionChanged((backend) => changed.push(backend));
     try {
       expect(await mintDialTicketResult(vi.fn() as unknown as typeof fetch)).toEqual({ kind: 'unpaired' });

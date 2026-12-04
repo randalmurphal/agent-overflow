@@ -538,7 +538,12 @@ export function validateWsUrl(
 // that never answers fails its first connect onto the reconnect ladder
 // instead of reading as starting forever. The native shell bounds its own
 // route attempts.
-setBackendManifestFetcher(async (descriptor) => {
+setBackendManifestFetcher(async (descriptor, isCurrent) => {
+  const assertCurrent = (): void => {
+    if (isCurrent && !isCurrent()) {
+      throw new Error('backend detached');
+    }
+  };
   const remote = originPartsOf(descriptor.bootstrapUrl);
   const path = new URL(descriptor.bootstrapUrl, window.location.href).pathname;
   const signal = isNativeShell() ? undefined : AbortSignal.timeout(BACKEND_MANIFEST_TIMEOUT_MS);
@@ -546,19 +551,25 @@ setBackendManifestFetcher(async (descriptor) => {
     descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal,
   );
   const data = (await resp.json()) as Partial<Bootstrap>;
+  assertCurrent();
   const wsUrl = typeof data.wsUrl === 'string' ? data.wsUrl : descriptor.wsUrl;
   if (descriptor.backendId && data.backendId !== descriptor.backendId) {
     throw new Error('This address belongs to a different computer. Pair with that computer before connecting.');
   }
   validateWsUrl(wsUrl, originPartsOf(computerResponseURL(resp, descriptor.bootstrapUrl)) ?? remote ?? homeOriginParts());
   await observePairedComputerBootstrap(descriptor.id, data.backendId, data.routes);
+  assertCurrent();
   setBackendIdentityFromBootstrap(
     data.backendId,
     data.replicaGeneration,
     data.backendName ?? descriptor.name,
     descriptor.id,
   );
-  setCarriedSessionScopes(descriptor.id, data.sessionScopes);
+  if (Array.isArray(data.sessionScopes)) {
+    setCarriedSessionScopes(descriptor.id, data.sessionScopes);
+  } else {
+    clearCarriedSessionScopes(descriptor.id);
+  }
   // Carried desktop manifests omit `passkeysAvailable` because WebAuthn on a
   // same-origin proxy cannot assert a remote backend's RP ID; record each
   // attached backend's offer independently without overwriting HOME_BACKEND.

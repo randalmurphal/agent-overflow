@@ -191,10 +191,11 @@ export function presentScope(
  */
 export function scopeRefusalPresentation(
   err: unknown,
-  backend: BackendKey = HOME_BACKEND,
+  backend?: BackendKey,
 ): ScopeRefusalPresentation | null {
-  if (isStepUpRefusal(err)) return stepUpRefusal(backend);
-  if (isScopeRefusal(err)) return presentScope(err.scope, backend);
+  const targetBackend = backend ?? (err instanceof TransportError ? err.backend : HOME_BACKEND);
+  if (isStepUpRefusal(err)) return stepUpRefusal(targetBackend);
+  if (isScopeRefusal(err)) return presentScope(err.scope, targetBackend);
   return null;
 }
 
@@ -205,7 +206,7 @@ export function scopeRefusalPresentation(
  */
 export function scopeRefusalMessage(
   err: unknown,
-  backend: BackendKey = HOME_BACKEND,
+  backend?: BackendKey,
 ): string | null {
   const presentation = scopeRefusalPresentation(err, backend);
   return presentation === null ? null : `${presentation.title} ${presentation.hint}`;

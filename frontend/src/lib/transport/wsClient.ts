@@ -499,6 +499,8 @@ export class TransportError extends Error {
   // field is the whole answer, and ./scopeRefusal.ts is the one place it
   // becomes a sentence.
   scope?: string;
+  /** Registry key of the backend that returned this error. */
+  readonly backend: BackendKey;
   transfer?: { operationId: string; backendId: string };
   // backgroundAgents is set only on code 'background_agents_running' (a
   // refused Stop) and is the frame's payload as received: the element
@@ -564,6 +566,7 @@ export class TransportError extends Error {
     this.code = code;
     this.reason = reason;
     this.scope = scope;
+    this.backend = backend;
     if ((code === 'thread_moved' || code === 'thread_transfer_pending') &&
       typeof transfer?.operationId === 'string' && transfer.operationId.length <= 128 &&
       typeof transfer.backendId === 'string' && transfer.backendId.length <= 128) {

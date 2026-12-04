@@ -1,6 +1,6 @@
 <script lang="ts">
   import { settingsComputer } from './settingsComputer';
-  const { call, onHost } = settingsComputer();
+  const { backend, call, onHost } = settingsComputer();
 
   // Settings → Remote access → Devices → Passkeys: the credentials that let a
   // browser sign in with no link, and that let a REMOTE owner satisfy
@@ -66,7 +66,7 @@
   const isHost = $derived(onHost());
   const hasUsableHere = $derived(passkeys.some((p) => p.usableHere));
   const webAuthnAvailable = $derived(passkeysSupported());
-  const legacyUsable = $derived(passkeysUsable());
+  const legacyUsable = $derived(passkeysUsable(backend));
 
   type AddMode = 'direct' | 'setup-modal' | 'need-host' | 'wrong-origin' | 'unsupported' | 'none';
   const addMode = $derived.by((): AddMode => {
@@ -206,7 +206,10 @@
   $effect(() => {
     if (!refreshOnFocus) return;
     const onFocus = (): void => {
-      refreshOnFocus = false;
+      // Keep listening while the setup modal is open because passkey setup
+      // spans two returns to the desktop window (number confirmation, then
+      // passkey save). Unarm on the first focus once the modal has closed.
+      if (!setupOpen) refreshOnFocus = false;
       void load();
     };
     window.addEventListener('focus', onFocus);

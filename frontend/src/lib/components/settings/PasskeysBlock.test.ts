@@ -7,11 +7,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { HOME_BACKEND } from '../../transport/backendKey';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import PasskeysBlock from './PasskeysBlock.svelte';
+import PasskeysBlockOnComputer from './__tests__/PasskeysBlockOnComputer.svelte';
 
 function passkey(overrides: Record<string, unknown> = {}) {
   return {
@@ -279,7 +281,7 @@ describe('<PasskeysBlock>', () => {
     );
   });
 
-  it('refreshes once on window focus after opening passkey setup modal and unarms afterwards', async () => {
+  it('keeps refreshing on focus while setup modal is open and unarms after closing', async () => {
     setPasskeysAvailableFromBootstrap(false);
     setPageGrantsFromBootstrap(false);
     __setTransportHelloForTest({
@@ -295,26 +297,64 @@ describe('<PasskeysBlock>', () => {
       url: 'https://mac.tail1234.ts.net/#pair=abc',
       expiresAtMs: Date.now() + 60_000,
     }));
+    setBindingMock('CancelDevicePairing', async () => {});
 
-    const { findByRole } = render(PasskeysBlock);
+    const { findByRole, queryByRole } = render(PasskeysBlock);
     const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
     await vi.waitFor(() => {
       expect(listPasskeys).toHaveBeenCalledTimes(1);
       expect(add.disabled).toBe(false);
     });
 
-    // Clicking Add arms the one-shot focus refresh for the setup modal.
+    // Clicking Add opens the setup modal and arms focus refresh.
     await fireEvent.click(add);
     await vi.waitFor(() => expect(listPasskeys.mock.calls.length).toBeGreaterThanOrEqual(2));
     const callsBeforeFocus = listPasskeys.mock.calls.length;
 
+    // First return to desktop (confirming the number) refreshes and stays armed
+    // because the setup modal is still open.
     window.dispatchEvent(new Event('focus'));
     await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 1));
 
-    // Subsequent window focus events must not keep firing RPCs.
+    // Second return to desktop (after saving the passkey in the browser) also refreshes.
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 2));
+
+    // Closing the modal reloads, then a final focus return refreshes once and unarms.
+    const cancelBtn = await findByRole('button', { name: 'Cancel link' });
+    await fireEvent.click(cancelBtn);
+    await vi.waitFor(() => expect(queryByRole('button', { name: 'Cancel link' })).toBeNull());
+    const callsAfterClose = listPasskeys.mock.calls.length;
+    expect(callsAfterClose).toBeGreaterThan(callsBeforeFocus + 2);
+
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsAfterClose + 1));
+
+    // Subsequent window focus events after unarming must not keep firing RPCs.
     window.dispatchEvent(new Event('focus'));
     window.dispatchEvent(new Event('focus'));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 1);
+    expect(listPasskeys).toHaveBeenCalledTimes(callsAfterClose + 1);
+  });
+
+  it('uses the settings computer passkey offer rather than HOME for legacy fallback', async () => {
+    __resetPasskeyOfferForTest();
+    setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+    setPasskeysAvailableFromBootstrap(false, 'remote-b');
+    setPageGrantsFromBootstrap(false);
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => {
+      throw new Error('unsupported on older backend');
+    });
+
+    const view = render(PasskeysBlockOnComputer, { props: { backend: 'remote-b' } });
+    const add = (await view.findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+    await vi.waitFor(() => expect(add.disabled).toBe(true));
+
+    // Flip: HOME false, remote-b true -> Add becomes enabled for remote-b.
+    setPasskeysAvailableFromBootstrap(false, HOME_BACKEND);
+    setPasskeysAvailableFromBootstrap(true, 'remote-b');
+    await vi.waitFor(() => expect(add.disabled).toBe(false));
+    __resetPasskeyOfferForTest();
   });
 });

@@ -175,44 +175,26 @@ async function mountPairing(
       parseError = error instanceof Error ? error.message : String(error);
     }
   }
-  let redialedAfterPair = false;
-  const isPairedSocketConnected = async (): Promise<boolean> => {
-    if (!redialedAfterPair) return false;
-    if (shell) {
-      const { backendById } = await import('./lib/transport/backends');
-      return backendById(backend)?.client.getStatus().status === 'connected';
-    }
-    const { wsClient } = await import('./lib/transport/wsClient');
-    return wsClient.getStatus().status === 'connected';
-  };
-  const connectPairedSession = async (): Promise<boolean> => {
-    // Any socket opened while this screen was up dialed before the
-    // credential existed; the app must attach under the session
-    // that was just confirmed. Module cache, not a new chunk —
-    // App's static graph already carries the client.
-    if (shell) {
-      prepareNativeShell();
-      const { backendById } = await import('./lib/transport/backends');
-      const { setSelectedBackend } = await import('./lib/stores/selectedBackend.svelte');
-      setSelectedBackend(backend);
-      const client = backendById(backend)?.client;
-      if (redialedAfterPair && client?.getStatus().status === 'connected') {
-        return true;
+  const { createPairingConnector } = await import(
+    './lib/components/pairing/pairingConnector'
+  );
+  const connector = createPairingConnector(
+    async () => {
+      if (shell) {
+        const { backendById } = await import('./lib/transport/backends');
+        return backendById(backend)?.client;
       }
-      await client?.redialAfterPairing();
-      const connected = client?.getStatus().status === 'connected';
-      if (connected) redialedAfterPair = true;
-      return connected;
-    }
-    const { wsClient } = await import('./lib/transport/wsClient');
-    if (redialedAfterPair && wsClient.getStatus().status === 'connected') {
-      return true;
-    }
-    await wsClient.redialAfterPairing();
-    const connected = wsClient.getStatus().status === 'connected';
-    if (connected) redialedAfterPair = true;
-    return connected;
-  };
+      const { wsClient } = await import('./lib/transport/wsClient');
+      return wsClient;
+    },
+    shell
+      ? async () => {
+          prepareNativeShell();
+          const { setSelectedBackend } = await import('./lib/stores/selectedBackend.svelte');
+          setSelectedBackend(backend);
+        }
+      : undefined,
+  );
   let screen: ReturnType<typeof mount> | null = null;
   screen = mount(PairingScreen, {
     target,
@@ -220,13 +202,11 @@ async function mountPairing(
       payload,
       parseError,
       backend,
-      connect: connectPairedSession,
+      connect: connector.connect,
       onDone: () => {
         history.replaceState(null, '', location.pathname + location.search);
         void (async () => {
-          if (!(await isPairedSocketConnected())) {
-            await connectPairedSession();
-          }
+          await connector.ensureConnectedOnDone();
           if (screen) await unmount(screen);
           if (shell) {
             await mountUnderLock(target);

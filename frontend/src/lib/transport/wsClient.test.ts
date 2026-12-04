@@ -5009,22 +5009,19 @@ describe('WSClient', () => {
   it('redialAfterPairing refreshes scopes for the client backend rather than home', async () => {
     localStorage.clear();
     try {
-      const grant = async () =>
-        new Response(
-          JSON.stringify({
-            sessionId: 'sess-remote',
-            credential: 'cred-remote',
-            expiresAtMs: Date.now() + 900_000,
-            scopes: ['threads:read', 'git:operate'],
-          }),
-          { status: 200 },
-        );
-      await redeemPairing(
-        { v: 1, backendId: 'b-remote', endpoint: 'http://remote.test', token: 'link-token' },
-        'Test browser',
-        grant as unknown as typeof fetch,
-        'remote-b',
+      // Write directly to localStorage (bypassing storeSession's same-tab
+      // notification) so scopes.ts stays stale until redialAfterPairing()
+      // refreshes `this.backend`.
+      localStorage.setItem(
+        'agent-overflow:deviceSession:remote-b',
+        JSON.stringify({
+          sessionId: 'sess-remote',
+          credential: 'cred-remote',
+          expiresAtMs: Date.now() + 900_000,
+          scopes: ['threads:read', 'git:operate'],
+        }),
       );
+      expect(grantedScopes('remote-b').source).toBe('unknown');
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => new Response(JSON.stringify({ ticket: 'tk-remote', expiresAtMs: Date.now() + 60_000 }), { status: 200 })),
@@ -5042,6 +5039,59 @@ describe('WSClient', () => {
       client.close();
     } finally {
       clearPairedSession('remote-b');
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('enters pairing-required on terminal dial-ticket rejection even on a loopback manifest', async () => {
+    localStorage.clear();
+    try {
+      const grant = async () =>
+        new Response(
+          JSON.stringify({
+            sessionId: 'sess-local',
+            credential: 'cred-local',
+            refreshSecret: 'ref-local',
+            expiresAtMs: Date.now() + 900_000,
+            scopes: ['threads:read'],
+          }),
+          { status: 200 },
+        );
+      await redeemPairing(
+        { v: 1, backendId: 'b', endpoint: 'http://127.0.0.1:8080', token: 'link-token' },
+        'Test browser',
+        grant as unknown as typeof fetch,
+      );
+      // Ticket mint returns 401 -> renewal probes GET /auth/token (405) then
+      // POST /auth/token returns 401 revoked_device -> { kind: 'ended' }.
+      // Because bootstrap returns remote: false on loopback, pairingRequired(false)
+      // is false; only the explicit ticketOutcome.kind === 'ended' branch latches
+      // pairing-required and refuses to dial a bare socket.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          return new Response(JSON.stringify({ reason: 'revoked_device' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }),
+      );
+
+      const client = createWSClient({
+        WebSocketCtor: FakeCtor,
+        bootstrap: async () => ({ wsUrl: 'ws://127.0.0.1:8080/ws', remote: false }),
+      });
+      await expect(client.callByName('Ping', [])).rejects.toThrow(/paired devices only/);
+      expect(client.getStatus().status).toBe('pairing-required');
+      expect(MockWebSocket.instances).toHaveLength(0);
+      expect(hasPairedSession()).toBe(false);
+      client.close();
+    } finally {
+      clearPairedSession();
       vi.unstubAllGlobals();
     }
   });

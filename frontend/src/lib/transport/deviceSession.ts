@@ -355,6 +355,28 @@ function readStoredSession(backend: BackendKey = HOME_BACKEND): StoredSession | 
 
 export { onPairedSessionChanged };
 
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    try {
+      if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
+    } catch {
+      return;
+    }
+    if (event.key === null) {
+      notifyPairedSessionChanged(null);
+      return;
+    }
+    if (event.key === SESSION_STORE_KEY) {
+      notifyPairedSessionChanged(HOME_BACKEND);
+      return;
+    }
+    const prefix = `${SESSION_STORE_KEY}:`;
+    if (event.key.startsWith(prefix)) {
+      notifyPairedSessionChanged(event.key.slice(prefix.length));
+    }
+  });
+}
+
 function storeSession(session: StoredSession | null, backend: BackendKey = HOME_BACKEND): void {
   writeLocal(sessionStoreKey(backend), session === null ? null : JSON.stringify(session));
   notifyPairedSessionChanged(backend);

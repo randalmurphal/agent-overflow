@@ -568,6 +568,10 @@ describe('defaultBootstrap', () => {
       expect(passkeysUsable(HOME_BACKEND)).toBe(true);
       expect(passkeysUsable('desk')).toBe(false);
       expect(passkeyOfferAnswered('desk')).toBe(true);
+      // Omitting sessionScopes on an attached manifest must NOT store a
+      // synthetic empty carried grant; the backend remains unknown unless a
+      // paired session supplies scopes.
+      expect(grantedScopes('desk').source).toBe('unknown');
     } finally {
       if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
       else Reflect.deleteProperty(window, 'PublicKeyCredential');

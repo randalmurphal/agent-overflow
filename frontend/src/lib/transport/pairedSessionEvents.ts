@@ -4,7 +4,11 @@
 
 import type { BackendKey } from './backendKey';
 
-type PairedSessionListener = (backend: BackendKey) => void;
+/**
+ * Listener invoked with the changed backend key, or `null` when storage was
+ * cleared globally (e.g. cross-tab `localStorage.clear()`).
+ */
+type PairedSessionListener = (backend: BackendKey | null) => void;
 
 const listeners = new Set<PairedSessionListener>();
 
@@ -16,8 +20,8 @@ export function onPairedSessionChanged(listener: PairedSessionListener): () => v
   };
 }
 
-/** Notify subscribers that `backend`'s stored paired session changed. */
-export function notifyPairedSessionChanged(backend: BackendKey): void {
+/** Notify subscribers that `backend`'s stored paired session changed (`null` = all). */
+export function notifyPairedSessionChanged(backend: BackendKey | null): void {
   for (const listener of listeners) {
     try {
       listener(backend);

@@ -279,6 +279,54 @@ describe('scopes', () => {
     dispose();
   });
 
+  it('synchronizes paired grant snapshots across sibling tabs via storage events', () => {
+    setPageGrantsFromBootstrap(true);
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+
+    // Simulate another tab writing paired sessions for HOME and remote-b.
+    const homeSession = JSON.stringify({
+      sessionId: 'sess-home',
+      credential: 'cred-home',
+      expiresAtMs: Date.now() + 60_000,
+      scopes: ['threads:read', 'git:operate'],
+    });
+    const remoteSession = JSON.stringify({
+      sessionId: 'sess-remote',
+      credential: 'cred-remote',
+      expiresAtMs: Date.now() + 60_000,
+      scopes: ['files:read'],
+    });
+    localStorage.setItem('agent-overflow:deviceSession', homeSession);
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'agent-overflow:deviceSession',
+      newValue: homeSession,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(hasScope('git:operate', '')).toBe(true);
+
+    localStorage.setItem('agent-overflow:deviceSession:remote-b', remoteSession);
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'agent-overflow:deviceSession:remote-b',
+      newValue: remoteSession,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes('remote-b').source).toBe('paired-session');
+    expect(hasScope('files:read', 'remote-b')).toBe(true);
+
+    // Simulate another tab clearing localStorage globally (key === null).
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: null,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(hasScope('git:operate', '')).toBe(false);
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+    expect(hasScope('files:read', 'remote-b')).toBe(false);
+  });
+
   it('survives a reconnect the way the hello snapshot does', async () => {
     // Nothing clears the answer on a disconnect, and the manifest refetch
     // every reconnect performs re-publishes the same locality. A

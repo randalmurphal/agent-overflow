@@ -34,6 +34,7 @@ vi.mock('./wsClient', async (importOriginal) => ({
 import {
   __attachBackendForTest,
   HOME_BACKEND,
+  attachBackend,
   attachedBackends,
   backendById,
   callEveryBackend,
@@ -539,4 +540,82 @@ it('restores the outer pinned target across nested withBackendTarget calls inclu
     expect(getPinnedBackend()).toBe('outer');
   });
   expect(getPinnedBackend()).toBeNull();
+});
+
+it('forgets passkey offer on detach and ignores late manifests for detached attachments', async () => {
+  const { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable, setPasskeysAvailableFromBootstrap } =
+    await import('./passkey');
+  await import('./bootstrap');
+  const { grantedScopes, hasScope } = await import('./scopes');
+  __resetPasskeyOfferForTest();
+  const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+  const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+  Object.defineProperty(navigator, 'credentials', {
+    configurable: true,
+    value: { get: vi.fn(), create: vi.fn() },
+  });
+  try {
+    attachFake();
+    setPasskeysAvailableFromBootstrap(true, 'laptop');
+    expect(passkeysUsable('laptop')).toBe(true);
+    expect(passkeyOfferAnswered('laptop')).toBe(true);
+
+    detachBackend('laptop');
+    expect(passkeysUsable('laptop')).toBe(false);
+    expect(passkeyOfferAnswered('laptop')).toBe(false);
+
+    // Capture the real bootstrap closure that backends.ts passes into WSClient
+    // (`() => fetchBackendManifest(descriptor(), () => byId.get(entry.id) === entry)`).
+    const { WSClient: WSClientMock } = await import('./wsClient');
+    let capturedBootstrap: (() => Promise<unknown>) | null = null;
+    vi.mocked(WSClientMock).mockImplementationOnce(function (opts?: { bootstrap?: () => Promise<unknown> }) {
+      capturedBootstrap = opts?.bootstrap ?? null;
+      return fakeClient() as unknown as WSClient;
+    } as unknown as typeof WSClient);
+
+    let resolveFetch!: (resp: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    attachBackend({
+      id: 'studio',
+      backendId: 'b-studio',
+      name: 'Studio',
+      wsUrl: `ws://${window.location.host}/ws/backend/studio`,
+      bootstrapUrl: '/bootstrap/studio.json',
+    });
+    expect(capturedBootstrap).not.toBeNull();
+    const inflight = capturedBootstrap!();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    // Detach and re-attach a replacement while the first manifest is still in flight.
+    detachBackend('studio');
+    attachFake({ id: 'studio', backendId: 'b-studio', name: 'Studio Replacement' });
+    setPasskeysAvailableFromBootstrap(false, 'studio');
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          wsUrl: `ws://${window.location.host}/ws/backend/studio`,
+          backendId: 'b-studio',
+          passkeysAvailable: true,
+          sessionScopes: ['threads:read'],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await expect(inflight).rejects.toThrow(/backend detached/);
+    // The stale manifest neither resurrected state on detach nor clobbered the replacement.
+    expect(passkeysUsable('studio')).toBe(false);
+    expect(grantedScopes('studio').source).toBe('unknown');
+    expect(hasScope('threads:read', 'studio')).toBe(false);
+    detachBackend('studio');
+  } finally {
+    vi.unstubAllGlobals();
+    if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+    else Reflect.deleteProperty(window, 'PublicKeyCredential');
+    if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+    else Reflect.deleteProperty(navigator, 'credentials');
+    __resetPasskeyOfferForTest();
+  }
 });
