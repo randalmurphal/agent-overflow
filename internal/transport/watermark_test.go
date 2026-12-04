@@ -175,7 +175,7 @@ type pumpWire struct {
 }
 
 func newPumpWire(sub *Subscriber) *pumpWire {
-	p := &pumpWire{h: &connHandler{sub: sub, profile: connProfile{isLoopback: true}}}
+	p := &pumpWire{h: &connHandler{sub: sub, profile: connProfile{isLoopback: true, hostPresent: true}}}
 	p.buf = newCoalesceBuffer(DefaultCoalesceMaxEvents, time.Hour, func(batch []Event) {
 		p.wire = append(p.wire, batch...)
 	})

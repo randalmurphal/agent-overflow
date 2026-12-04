@@ -373,11 +373,9 @@ func (a *App) BeginPairedPasskeyRegistration(ctx context.Context, label string) 
 }
 
 // requirePasskeyAdminProof enforces fresh proof for passkey-authorizing RPCs.
-// A paired device-bound browser routed through a same-host reverse proxy
-// arrives on loopback (HostPresent == true) without being the local host
-// owner, so passkey-authorizing calls require either genuine local-owner
-// identity (desktop window, CLI, loopback-only channel) or a verified passkey
-// step-up token.
+// Transport sets HostPresent only for local-host channels (never for paired
+// device sessions, even over loopback); this helper mirrors //ao:stepup for
+// direct in-process and unit callers.
 func (a *App) requirePasskeyAdminProof(ctx context.Context, action string) error {
 	if a.callerIsLocalOwner(ctx) || transport.CallerProofFromContext(ctx).StepUp {
 		return nil

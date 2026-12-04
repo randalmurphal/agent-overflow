@@ -223,8 +223,9 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 		return nil
 	}
 	// The peer rule, and it is the whole reason these routes are narrower
-	// than /ws. See the file comment.
-	if !loopback.PeerAddress(r.RemoteAddr) {
+	// than /ws. An explicit paired session header must never ride an ambient
+	// page cookie onto carried routes either.
+	if !loopback.PeerAddress(r.RemoteAddr) || r.Header.Get(SessionCredentialHeader) != "" {
 		http.NotFound(w, r)
 		return nil
 	}

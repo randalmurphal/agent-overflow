@@ -1858,7 +1858,7 @@ func (s *Server) handlePageURL(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !loopback.PeerAddress(r.RemoteAddr) {
+	if !loopback.PeerAddress(r.RemoteAddr) || r.Header.Get(SessionCredentialHeader) != "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -1932,27 +1932,48 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Exchange writes the Set-Cookie for a request that paid with a
-	// ticket, and must run before anything writes a status — including
-	// the readiness and startup-failure paths below, where issuing the
-	// cookie is exactly right: the credential was good, the backend just
-	// is not serving yet, and the retry should not need another ticket.
-	pageAuthed, windowAuthed := s.cred.Exchange(w, r)
-	if !pageAuthed {
-		// The page credential is not the only door: a durable session —
-		// a paired device presenting its credential header, or a session
-		// cookie that outlived the launch credential that planted it —
-		// already admits the /ws upgrade (handleWS's non-ticket arm), so
-		// the manifest, whose whole job is to hand out wsUrl, must not
-		// be stricter than the socket it describes. Without this arm a
-		// paired page whose one-time ?t= is long spent can never load
-		// the manifest again after a backend restart.
-		if !s.sessionAdmitsRequest(r) {
-			// Indistinguishable from "no such path" so a LAN scanner
-			// can't fingerprint the agent-overflow server vs other 404
-			// responses.
+	isLoopback := loopback.PeerAddress(r.RemoteAddr)
+	var pageAuthed, windowAuthed, localHost bool
+	if r.Header.Get(SessionCredentialHeader) != "" {
+		// An explicit paired session header must never fall back to ambient
+		// page cookie authority or receive a local page cookie, attachments,
+		// or host-window privileges — even when proxied over loopback. Resolve
+		// once so single-use device-proof replay protection is not spent twice.
+		id, ok := s.resolveSession(r)
+		if !ok || id == "" {
 			http.NotFound(w, r)
 			return
+		}
+		status := s.checkSession(id)
+		if status.Refusal != "" {
+			http.NotFound(w, r)
+			return
+		}
+		localHost = isLoopback && status.LocalChannel
+	} else {
+		// Exchange writes the Set-Cookie for a request that paid with a
+		// ticket, and must run before anything writes a status — including
+		// the readiness and startup-failure paths below, where issuing the
+		// cookie is exactly right: the credential was good, the backend just
+		// is not serving yet, and the retry should not need another ticket.
+		pageAuthed, windowAuthed = s.cred.Exchange(w, r)
+		if pageAuthed {
+			localHost = isLoopback
+		} else {
+			// A durable session (such as a session cookie that outlived the
+			// launch credential) also admits the manifest; its admitted class
+			// decides whether the caller has local-host posture.
+			id, ok := s.resolveSession(r)
+			if !ok || id == "" {
+				http.NotFound(w, r)
+				return
+			}
+			status := s.checkSession(id)
+			if status.Refusal != "" {
+				http.NotFound(w, r)
+				return
+			}
+			localHost = isLoopback && status.LocalChannel
 		}
 	}
 
@@ -2001,7 +2022,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	// anyway (internal/app bindingAdmitsPeer); not planting it is the
 	// other end of the same rule, so a page is never handed a credential
 	// that would be refused the moment it used one.
-	if issue := s.cfg.PageSessionCredential; issue != nil && pageAuthed && loopback.PeerAddress(r.RemoteAddr) {
+	if issue := s.cfg.PageSessionCredential; issue != nil && pageAuthed && localHost {
 		WriteSessionCookie(w, r, issue())
 	}
 	backendID, replicaGeneration := "", ""
@@ -2014,7 +2035,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	// doors that answer 404. The same condition the local session
 	// credential is planted under, for the same reason.
 	var attached []AttachedBackendEntry
-	if pageAuthed && loopback.PeerAddress(r.RemoteAddr) {
+	if pageAuthed && localHost {
 		attached = s.attachedBackendEntries(r)
 	}
 	routes := s.computerRoutes(backendID)
@@ -2024,11 +2045,11 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// internal addr might say "0.0.0.0:port" (unconnectable).
 		WSURL:    deriveWSURL(r),
 		LaunchID: s.launchID,
-		// Use the exact predicate captured by handleWS before upgrade so
-		// the client posture cannot disagree with LocalOnly enforcement.
-		Remote:            !loopback.PeerAddress(r.RemoteAddr),
+		// Matches handleWS's admitted hostPresent so a paired browser
+		// behind a same-host reverse proxy sees Remote=true.
+		Remote:            !localHost,
 		Harness:           s.cfg.Harness,
-		HostWindow:        s.hostWindow(r, pageAuthed, windowAuthed),
+		HostWindow:        s.hostWindow(r, pageAuthed && localHost, windowAuthed),
 		PageMarker:        s.cfg.PageMarker,
 		HarnessTiming:     s.cfg.FrontendTiming,
 		BackendID:         backendID,
@@ -2413,8 +2434,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ticketProven := false
 	if ticket := r.URL.Query().Get(WSTicketParam); ticket != "" {
 		subject, spent := s.wsTickets.consume(ticket)
-		if !spent || !s.sessionStillLive(subject) ||
-			!s.sessionAdmitsPeer(subject, r.RemoteAddr) {
+		if !spent || !s.sessionStillLive(subject) || !s.sessionAdmitsPeer(subject, r.RemoteAddr) {
 			refuse()
 			return
 		}

@@ -211,14 +211,16 @@ func newSessionFixtureWith(t *testing.T, mutate func(*Config)) *sessionFixture {
 		Dispatcher: d,
 		EventBus:   bus,
 		Token:      "integration-token",
-		Sessions: &testSessionAuthority{resolve: func(*http.Request) (string, bool) {
-			fixture.mu.Lock()
-			defer fixture.mu.Unlock()
-			if fixture.refuse {
-				return "", false
-			}
-			return fixture.session, true
-		},
+		Sessions: &testSessionAuthority{
+			localChannel: true,
+			resolve: func(*http.Request) (string, bool) {
+				fixture.mu.Lock()
+				defer fixture.mu.Unlock()
+				if fixture.refuse {
+					return "", false
+				}
+				return fixture.session, true
+			},
 			live: func(sessionID string) bool {
 				fixture.mu.Lock()
 				defer fixture.mu.Unlock()

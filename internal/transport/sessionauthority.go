@@ -15,10 +15,13 @@ type SessionAuthority interface {
 
 // SessionStatus is a current admission decision, never a connection's cached
 // authorization. A zero Deadline denotes a process-bound local session.
+// LocalChannel is true only for the host's own loopback-only local page
+// channel, never for a paired device session (even when proxied over loopback).
 type SessionStatus struct {
-	Scopes   []string
-	Deadline time.Time
-	Refusal  string
+	Scopes       []string
+	Deadline     time.Time
+	LocalChannel bool
+	Refusal      string
 }
 
 func (s *Server) resolveSession(r *http.Request) (string, bool) {

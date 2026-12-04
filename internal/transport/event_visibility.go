@@ -118,7 +118,13 @@ type eventScopeFilter struct {
 func sessionScopeFilter(granted []string, hostPresent bool) eventScopeFilter {
 	filter := eventScopeFilter{active: true, granted: scopeBits[ScopeSession]}
 	for _, name := range granted {
-		filter.granted |= scopeBits[Scope(name)]
+		scope := Scope(name)
+		// host and session are transport-derived properties, never grants.
+		// Ignore them if a malformed or legacy scope list carries them.
+		if scope == ScopeHost || scope == ScopeSession {
+			continue
+		}
+		filter.granted |= scopeBits[scope]
 	}
 	if hostPresent {
 		filter.granted |= scopeBits[ScopeHost]

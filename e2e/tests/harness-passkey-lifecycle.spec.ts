@@ -765,8 +765,8 @@ test.describe.serial('passkey lifecycle', () => {
     const after = await remotePage.evaluate(() => JSON.parse(localStorage.getItem('agent-overflow:deviceSession')!));
     expect(after.sessionId).toBe(savedSession.sessionId);
     expect(after.scopes).toEqual(savedSession.scopes);
-    // A paired browser routed through loopback must still verify its passkey.
-    // Host presence is accepted for administrative step-up on this connection.
+    // A paired browser routed through loopback must still verify its passkey
+    // and receives paired (non-host) posture rather than local host presence.
     const proxied = await acceptingContext(ownerBrowser);
     try {
       const page = await proxied.newPage();
