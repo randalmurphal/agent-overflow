@@ -207,14 +207,30 @@ const (
 // maxAuthAuditRows bounds lifecycle and session-attributed audit rows.
 const maxAuthAuditRows = 10000
 
-// maxUnauthRefusalAuditRows bounds unauthenticated verification-refused rows
-// (event="verification-refused" with empty session_id) independently of
-// credential lifecycle rows so an unauthenticated flood can never displace
-// grants, revocations, or fill the 50-row Access overview.
+// maxUnauthRefusalAuditRows bounds unauthenticated refusal rows
+// (verification-refused / refresh-refused with no user/device/session
+// attribution, plus pairing-refused for unknown links with empty detail)
+// independently of lifecycle and attributed audit rows so unauthenticated
+// probes can never displace grants, revocations, or fill the 50-row Access
+// overview.
 const (
-	maxUnauthRefusalAuditRows         = 20
-	authAuditEventVerificationRefused = "verification-refused"
+	maxUnauthRefusalAuditRows   = 20
+	unauthRefusalAuditPredicate = `((event IN ('verification-refused', 'refresh-refused') AND user_id = '' AND device_id = '' AND session_id = '') OR (event = 'pairing-refused' AND user_id = '' AND device_id = '' AND session_id = '' AND detail = ''))`
 )
+
+func isUnauthRefusalAudit(entry AuthAuditEntry) bool {
+	if entry.UserID != "" || entry.DeviceID != "" || entry.SessionID != "" {
+		return false
+	}
+	switch entry.Event {
+	case "verification-refused", "refresh-refused":
+		return true
+	case "pairing-refused":
+		return entry.Detail == ""
+	default:
+		return false
+	}
+}
 
 // authAuditPruneEvery is how often an append also prunes. Pruning on every
 // insert would put a second statement on every credential event for a
@@ -967,7 +983,7 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: append auth audit: last insert id: %w", err)
 	}
-	if entry.Event == authAuditEventVerificationRefused && entry.SessionID == "" {
+	if isUnauthRefusalAudit(entry) {
 		if err := s.pruneUnauthRefusalAudit(); err != nil {
 			return id, err
 		}
@@ -981,15 +997,15 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 }
 
 // pruneUnauthRefusalAudit keeps at most maxUnauthRefusalAuditRows newest
-// unauthenticated verification-refused entries so unauthenticated traffic
-// never displaces lifecycle events or crowds out the Access overview.
+// unauthenticated refusal entries so unauthenticated traffic on any auth
+// ingress never displaces lifecycle events or crowds out the Access overview.
 func (s *Store) pruneUnauthRefusalAudit() error {
 	if _, err := s.db.Exec(
 		`DELETE FROM auth_audit
-		 WHERE event = '` + authAuditEventVerificationRefused + `' AND session_id = ''
+		 WHERE ` + unauthRefusalAuditPredicate + `
 		   AND id NOT IN (
 		     SELECT id FROM auth_audit
-		     WHERE event = '` + authAuditEventVerificationRefused + `' AND session_id = ''
+		     WHERE ` + unauthRefusalAuditPredicate + `
 		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxUnauthRefusalAuditRows) + `
 		   )`,
 	); err != nil {
@@ -1008,10 +1024,10 @@ func (s *Store) pruneAuthAudit() error {
 	}
 	if _, err := s.db.Exec(
 		`DELETE FROM auth_audit
-		 WHERE NOT (event = '` + authAuditEventVerificationRefused + `' AND session_id = '')
+		 WHERE NOT ` + unauthRefusalAuditPredicate + `
 		   AND id NOT IN (
 		     SELECT id FROM auth_audit
-		     WHERE NOT (event = '` + authAuditEventVerificationRefused + `' AND session_id = '')
+		     WHERE NOT ` + unauthRefusalAuditPredicate + `
 		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxAuthAuditRows) + `
 		   )`,
 	); err != nil {

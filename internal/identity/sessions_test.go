@@ -679,12 +679,30 @@ func TestRecordRefusalSuppressesPendingAndBoundsFloods(t *testing.T) {
 		t.Fatalf("audit count after single-peer flood = %d, want %d", got, refusalAuditPerPeerBurst)
 	}
 
-	// Distributed unauthenticated flood across distinct peers is capped at refusalAuditGlobalBurst.
-	for i := range 50 {
+	// Distributed unauthenticated flood across distinct peers is capped at
+	// refusalAuditGlobalBurst. Assert BOTH retained row count AND that the
+	// audit autoincrement ID stops advancing once the window is full (proving
+	// RecordRefusal itself suppressed SQLite writes rather than relying on the
+	// store's ring cap).
+	for i := range refusalAuditGlobalBurst - refusalAuditPerPeerBurst {
 		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("198.51.100.%d:3000", i+1), "")
 	}
 	if got := countRefusals(); got != refusalAuditGlobalBurst {
-		t.Fatalf("audit count after multi-peer unauth flood = %d, want %d", got, refusalAuditGlobalBurst)
+		t.Fatalf("audit count at global burst = %d, want %d", got, refusalAuditGlobalBurst)
+	}
+	beforeExcess, err := st.ListRecentAuthAudit(1)
+	if err != nil || len(beforeExcess) != 1 {
+		t.Fatalf("ListRecentAuthAudit(1) at global burst: %+v, %v", beforeExcess, err)
+	}
+	for i := range 35 {
+		sessions.RecordRefusal(ReasonUnknownCredential, fmt.Sprintf("198.51.100.%d:3000", 100+i), "")
+	}
+	afterExcess, err := st.ListRecentAuthAudit(1)
+	if err != nil || len(afterExcess) != 1 {
+		t.Fatalf("ListRecentAuthAudit(1) after excess flood: %+v, %v", afterExcess, err)
+	}
+	if afterExcess[0].ID != beforeExcess[0].ID {
+		t.Fatalf("global refusal rate limiter failed to stop SQLite writes: max audit id advanced %d -> %d", beforeExcess[0].ID, afterExcess[0].ID)
 	}
 
 	// Even during a saturated unauthenticated window, a session-attributed

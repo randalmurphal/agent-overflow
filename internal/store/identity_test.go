@@ -781,23 +781,38 @@ func TestAuthAuditPrunesToItsBound(t *testing.T) {
 
 func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleEvents(t *testing.T) {
 	s := newTestStore(t)
-	// Seed a lifecycle event first so it has the lowest id.
+	// Seed a lifecycle event and a real-link pairing refusal first so both
+	// have low ids (id = 1, 2).
 	if _, err := s.AppendAuthAudit(AuthAuditEntry{
 		At: 1, Event: "device-revoked", Outcome: AuthAuditOutcomeAllowed, DeviceID: "dev-1",
 	}); err != nil {
 		t.Fatalf("AppendAuthAudit(lifecycle): %v", err)
 	}
-	// Flood far more unauthenticated verification-refused rows than both
-	// maxUnauthRefusalAuditRows and authAuditPruneEvery.
-	for i := range 200 {
+	if _, err := s.AppendAuthAudit(AuthAuditEntry{
+		At: 2, Event: "pairing-refused", Outcome: AuthAuditOutcomeRefused, Detail: "link-real-1",
+	}); err != nil {
+		t.Fatalf("AppendAuthAudit(attributed pairing refusal): %v", err)
+	}
+	// Advance sqlite_sequence past the maxAuthAuditRows ID cutoff so periodic
+	// pruneAuthAudit runs with MAX(id) - maxAuthAuditRows > 2: the old MAX(id)
+	// arithmetic query would delete both low-id rows, while surviving-count
+	// pruning must preserve them.
+	if _, err := s.db.Exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = 'auth_audit'`, maxAuthAuditRows+500); err != nil {
+		t.Fatalf("advance sqlite_sequence: %v", err)
+	}
+	// Flood unauthenticated refusals across all three unauth refusal event
+	// types (verification-refused, refresh-refused, and unknown-link
+	// pairing-refused) past authAuditPruneEvery so pruneAuthAudit fires.
+	unauthEvents := []string{"verification-refused", "refresh-refused", "pairing-refused"}
+	for i := range authAuditPruneEvery * 2 {
 		if _, err := s.AppendAuthAudit(AuthAuditEntry{
-			At: int64(i + 10), Event: authAuditEventVerificationRefused, Outcome: AuthAuditOutcomeRefused,
+			At: int64(i + 10), Event: unauthEvents[i%len(unauthEvents)], Outcome: AuthAuditOutcomeRefused,
 		}); err != nil {
 			t.Fatalf("AppendAuthAudit(unauth #%d): %v", i, err)
 		}
 	}
-	var unauthCount, lifecycleCount int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = ? AND session_id = ''`, authAuditEventVerificationRefused).Scan(&unauthCount); err != nil {
+	var unauthCount, lifecycleCount, attributedPairingCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE ` + unauthRefusalAuditPredicate).Scan(&unauthCount); err != nil {
 		t.Fatalf("count unauth: %v", err)
 	}
 	if unauthCount != maxUnauthRefusalAuditRows {
@@ -807,7 +822,13 @@ func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleE
 		t.Fatalf("count lifecycle: %v", err)
 	}
 	if lifecycleCount != 1 {
-		t.Fatalf("lifecycle event count = %d, want 1 (unauth refusals displaced lifecycle row)", lifecycleCount)
+		t.Fatalf("lifecycle event count = %d, want 1 (unauth refusals displaced lifecycle row across ID gap)", lifecycleCount)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = 'pairing-refused' AND detail = 'link-real-1'`).Scan(&attributedPairingCount); err != nil {
+		t.Fatalf("count attributed pairing refusal: %v", err)
+	}
+	if attributedPairingCount != 1 {
+		t.Fatalf("attributed pairing refusal count = %d, want 1", attributedPairingCount)
 	}
 }
 

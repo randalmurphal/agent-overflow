@@ -1094,14 +1094,19 @@ func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
 		t.Fatalf("ConfirmPairingAsOwner: %v", err)
 	}
 	sessB := confirmed.SessionID
-	regCh, reason := sessions.BeginPairedPasskeyRegistration(owner.ID, sessB, "Permit Key", testRPID)
-	if reason.Refused() {
-		t.Fatalf("BeginPairedPasskeyRegistration: %s", reason)
+	row := store.Passkey{
+		ID:           "pk-permit-gate",
+		UserID:       owner.ID,
+		Label:        "Permit Key",
+		CredentialID: []byte("cred-permit-gate"),
+		PublicKey:    []byte("pubkey-permit-gate"),
+		RPID:         testRPID,
+		CreatedAt:    sessions.now().UnixMilli(),
 	}
-	regResp := newSoftAuthenticator(t).register(t, regCh, testOrigin)
 
 	// Hold SQLite's write lock on raw so commitPasskeyRegistration blocks inside
-	// s.store.CreatePasskey while holding its lock.
+	// s.store.CreatePasskey while holding permitMu (calling commitPasskeyRegistration
+	// directly avoids any preliminary HasPasskeyEnrollmentPermit TryLock ambiguity).
 	tx, err := raw.Begin()
 	if err != nil {
 		t.Fatalf("raw.Begin: %v", err)
@@ -1114,17 +1119,20 @@ func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
 
 	regDone := make(chan Reason, 1)
 	go func() {
-		_, r := sessions.FinishPasskeyRegistration(regCh.CeremonyID, sessB, regResp)
-		regDone <- r
+		regDone <- sessions.commitPasskeyRegistration(row, passkeyCeremony{
+			userID:               owner.ID,
+			forSessionID:         sessB,
+			usesEnrollmentPermit: true,
+		}, sessB, sessions.now().UnixMilli())
 	}()
 
-	// Wait until FinishPasskeyRegistration has actually entered
-	// commitPasskeyRegistration and acquired permitMu (blocked on SQLite).
+	// Wait until commitPasskeyRegistration has acquired permitMu (and is now
+	// blocked inside s.store.CreatePasskey waiting on SQLite's write lock).
 	deadline := time.Now().Add(3 * time.Second)
 	for sessions.permitMu.TryLock() {
 		sessions.permitMu.Unlock()
 		if time.Now().After(deadline) {
-			t.Fatal("FinishPasskeyRegistration never acquired permitMu")
+			t.Fatal("commitPasskeyRegistration never acquired permitMu")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -1158,17 +1166,21 @@ func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
 		t.Fatal("passkey ceremonies or step-up blocked while commitPasskeyRegistration was blocked on SQLite")
 	}
 
-	// Release SQLite's write lock and confirm the blocked registration completes cleanly.
+	// Release SQLite's write lock and confirm the blocked commit completes
+	// cleanly and consumes the enrollment permit.
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("raw rollback: %v", err)
 	}
 	select {
 	case reason := <-regDone:
 		if reason.Refused() {
-			t.Fatalf("FinishPasskeyRegistration after releasing write lock: %s", reason)
+			t.Fatalf("commitPasskeyRegistration after releasing write lock: %s", reason)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("FinishPasskeyRegistration did not complete after releasing SQLite write lock")
+		t.Fatal("commitPasskeyRegistration did not complete after releasing SQLite write lock")
+	}
+	if sessions.HasPasskeyEnrollmentPermit(sessB) {
+		t.Fatal("permit survived commitPasskeyRegistration")
 	}
 }
 
