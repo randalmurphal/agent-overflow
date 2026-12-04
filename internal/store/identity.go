@@ -207,29 +207,22 @@ const (
 // maxAuthAuditRows bounds lifecycle and session-attributed audit rows.
 const maxAuthAuditRows = 10000
 
-// maxUnauthRefusalAuditRows bounds unauthenticated refusal rows
-// (verification-refused / refresh-refused with no user/device/session
-// attribution, plus pairing-refused for unknown links with empty detail)
-// independently of lifecycle and attributed audit rows so unauthenticated
-// probes can never displace grants, revocations, or fill the 50-row Access
+// maxUnauthRefusalAuditRows bounds unauthenticated refusal rows (refusals
+// with no user, device, or session attribution, excluding real-link
+// pairing-refused entries that carry a link ID in detail) independently of
+// lifecycle and attributed audit rows so unauthenticated probes on any auth
+// route can never displace grants, revocations, or fill the 50-row Access
 // overview.
 const (
 	maxUnauthRefusalAuditRows   = 20
-	unauthRefusalAuditPredicate = `((event IN ('verification-refused', 'refresh-refused') AND user_id = '' AND device_id = '' AND session_id = '') OR (event = 'pairing-refused' AND user_id = '' AND device_id = '' AND session_id = '' AND detail = ''))`
+	unauthRefusalAuditPredicate = `(outcome = 'refused' AND user_id = '' AND device_id = '' AND session_id = '' AND (event != 'pairing-refused' OR detail = ''))`
 )
 
 func isUnauthRefusalAudit(entry AuthAuditEntry) bool {
-	if entry.UserID != "" || entry.DeviceID != "" || entry.SessionID != "" {
+	if entry.Outcome != AuthAuditOutcomeRefused || entry.UserID != "" || entry.DeviceID != "" || entry.SessionID != "" {
 		return false
 	}
-	switch entry.Event {
-	case "verification-refused", "refresh-refused":
-		return true
-	case "pairing-refused":
-		return entry.Detail == ""
-	default:
-		return false
-	}
+	return entry.Event != "pairing-refused" || entry.Detail == ""
 }
 
 // authAuditPruneEvery is how often an append also prunes. Pruning on every

@@ -800,23 +800,33 @@ func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleE
 	if _, err := s.db.Exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = 'auth_audit'`, maxAuthAuditRows+500); err != nil {
 		t.Fatalf("advance sqlite_sequence: %v", err)
 	}
-	// Flood unauthenticated refusals across all three unauth refusal event
-	// types (verification-refused, refresh-refused, and unknown-link
-	// pairing-refused) past authAuditPruneEvery so pruneAuthAudit fires.
-	unauthEvents := []string{"verification-refused", "refresh-refused", "pairing-refused"}
-	for i := range authAuditPruneEvery * 2 {
-		if _, err := s.AppendAuthAudit(AuthAuditEntry{
-			At: int64(i + 10), Event: unauthEvents[i%len(unauthEvents)], Outcome: AuthAuditOutcomeRefused,
-		}); err != nil {
+	// Flood unauthenticated refusals across all unauth refusal event shapes
+	// (verification-refused, refresh-refused, unknown-link pairing-refused,
+	// and unattributed passkey-refused with non-empty stage detail) past
+	// authAuditPruneEvery so pruneAuthAudit fires.
+	unauthTemplates := []AuthAuditEntry{
+		{Event: "verification-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "refresh-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "pairing-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "passkey-refused", Outcome: AuthAuditOutcomeRefused, Detail: "assertion parse"},
+	}
+	totalUnauth := authAuditPruneEvery * 2
+	for i := range totalUnauth {
+		entry := unauthTemplates[i%len(unauthTemplates)]
+		entry.At = int64(i + 10)
+		if _, err := s.AppendAuthAudit(entry); err != nil {
 			t.Fatalf("AppendAuthAudit(unauth #%d): %v", i, err)
 		}
 	}
-	var unauthCount, lifecycleCount, attributedPairingCount int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE ` + unauthRefusalAuditPredicate).Scan(&unauthCount); err != nil {
-		t.Fatalf("count unauth: %v", err)
+	// Assert total table count independently of the production SQL predicate
+	// so omitting any event shape from pruning leaves extra rows and fails.
+	var totalCount, lifecycleCount, attributedPairingCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit`).Scan(&totalCount); err != nil {
+		t.Fatalf("count total auth_audit: %v", err)
 	}
-	if unauthCount != maxUnauthRefusalAuditRows {
-		t.Fatalf("unauth refusal count = %d, want %d", unauthCount, maxUnauthRefusalAuditRows)
+	wantTotal := 2 + maxUnauthRefusalAuditRows
+	if totalCount != wantTotal {
+		t.Fatalf("total auth_audit rows = %d, want %d (2 seeded + %d unauth refusals)", totalCount, wantTotal, maxUnauthRefusalAuditRows)
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = 'device-revoked'`).Scan(&lifecycleCount); err != nil {
 		t.Fatalf("count lifecycle: %v", err)
@@ -829,6 +839,15 @@ func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleE
 	}
 	if attributedPairingCount != 1 {
 		t.Fatalf("attributed pairing refusal count = %d, want 1", attributedPairingCount)
+	}
+	// Verify the surviving unauth refusals are the newest maxUnauthRefusalAuditRows.
+	var oldestUnauthAt int64
+	if err := s.db.QueryRow(`SELECT MIN(at) FROM auth_audit WHERE at >= 10`).Scan(&oldestUnauthAt); err != nil {
+		t.Fatalf("min unauth at: %v", err)
+	}
+	wantOldestUnauthAt := int64(10 + totalUnauth - maxUnauthRefusalAuditRows)
+	if oldestUnauthAt != wantOldestUnauthAt {
+		t.Fatalf("oldest surviving unauth refusal at = %d, want %d", oldestUnauthAt, wantOldestUnauthAt)
 	}
 }
 

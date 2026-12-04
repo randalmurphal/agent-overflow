@@ -586,12 +586,12 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 		return PasskeySignIn{}, reason
 	}
 	if req.Proof.Value == "" {
-		s.auditPasskeyRefusal(ReasonMissingProof, req.Peer, "")
+		s.auditPasskeyRefusal(ReasonMissingProof, req.Peer, "", "", "")
 		return PasskeySignIn{}, ReasonMissingProof
 	}
 	enrollment, reason := s.enrollmentFor(req.Proof)
 	if reason.Refused() {
-		s.auditPasskeyRefusal(reason, req.Peer, "")
+		s.auditPasskeyRefusal(reason, req.Peer, "", "", "")
 		return PasskeySignIn{}, reason
 	}
 	verified, reason := s.validateAssertion(ceremony, req.Response, req.Peer)
@@ -606,7 +606,7 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 	// true.
 	device, newDevice, reason := s.resolveDevice(verified.userID, DeviceBrowser, req.Label, req.Platform, enrollment)
 	if reason.Refused() {
-		s.auditPasskeyRefusal(reason, req.Peer, verified.row.ID)
+		s.auditPasskeyRefusal(reason, req.Peer, verified.userID, "", verified.row.ID)
 		return PasskeySignIn{}, reason
 	}
 	now := s.now().UnixMilli()
@@ -633,7 +633,7 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 		// which refuses it (store.ErrDeviceRevoked); only any other failure
 		// is this computer's to retry.
 		if errors.Is(err, store.ErrDeviceRevoked) {
-			s.auditPasskeyRefusal(ReasonRevokedDevice, req.Peer, verified.row.ID)
+			s.auditPasskeyRefusal(ReasonRevokedDevice, req.Peer, verified.userID, "", verified.row.ID)
 			return PasskeySignIn{}, ReasonRevokedDevice
 		}
 		log.Printf("identity: write passkey session for %s: %v", device.ID, err)
@@ -707,11 +707,11 @@ func (s *Sessions) FinishPasskeyStepUp(ceremonyID, callerSessionID string, respo
 		// because this is the one decision in the file that a silently
 		// downgraded ceremony would turn into presence-only, and the cost
 		// of the check is one bit.
-		s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, verified.row.ID)
+		s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, session.UserID, session.ID, verified.row.ID)
 		return StepUpGrant{}, ReasonPasskeyRefused
 	}
 	if verified.userID != session.UserID {
-		s.auditPasskeyRefusal(ReasonKeyMismatch, peer, verified.row.ID)
+		s.auditPasskeyRefusal(ReasonKeyMismatch, peer, session.UserID, session.ID, verified.row.ID)
 		return StepUpGrant{}, ReasonKeyMismatch
 	}
 	token, err := newOpaqueSecret(stepUpTokenBytes)
@@ -812,7 +812,7 @@ func (s *Sessions) validateAssertion(ceremony passkeyCeremony, response []byte, 
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(response)
 	if err != nil {
-		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion parse", peer)
+		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion parse", peer, ceremony.userID, ceremony.forSessionID)
 	}
 	var resolved *passkeyAccount
 	handler := func(_, handle []byte) (webauthn.User, error) {
@@ -829,7 +829,7 @@ func (s *Sessions) validateAssertion(ceremony passkeyCeremony, response []byte, 
 	}
 	_, credential, err := auth.ValidatePasskeyLogin(handler, ceremony.session, parsed)
 	if err != nil {
-		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion finish", peer)
+		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion finish", peer, ceremony.userID, ceremony.forSessionID)
 	}
 	if resolved == nil {
 		// Not reachable through the library, which refuses a nil user
@@ -1275,16 +1275,16 @@ func (s *Sessions) refusePasskey(err error, stage, userID string) Reason {
 	return ReasonPasskeyRefused
 }
 
-func (s *Sessions) refusePasskeyAt(err error, stage, peer string) Reason {
+func (s *Sessions) refusePasskeyAt(err error, stage, peer, userID, sessionID string) Reason {
 	logPasskeyError(err, stage)
-	s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, stage)
+	s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, userID, sessionID, stage)
 	return ReasonPasskeyRefused
 }
 
-func (s *Sessions) auditPasskeyRefusal(reason Reason, peer, detail string) {
+func (s *Sessions) auditPasskeyRefusal(reason Reason, peer, userID, sessionID, detail string) {
 	s.audit(store.AuthAuditEntry{
 		Event: string(AuditPasskeyRefused), Outcome: store.AuthAuditOutcomeRefused,
-		Reason: reason.Code(), Peer: peer, Detail: detail,
+		Reason: reason.Code(), UserID: userID, SessionID: sessionID, Peer: peer, Detail: detail,
 	})
 }
 
