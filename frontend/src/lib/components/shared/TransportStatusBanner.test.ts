@@ -10,6 +10,7 @@ import type { TransportStatusSnapshot } from '../../transport/wsClient';
 const h = vi.hoisted(() => ({
   snapshot: { status: 'connected', nextAttemptAt: null } as TransportStatusSnapshot,
   retry: vi.fn(),
+  redialAfterSignIn: vi.fn(async () => {}),
   /** Backends with a recovery out, mapped to whether it is a resync. */
   recovering: new Map<string, boolean>(),
   recoveryListeners: new Set<(id: string, phase: 'start' | 'complete' | 'cancel') => void>(),
@@ -32,6 +33,7 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../stores/transportStatus.svelte')>()),
   getTransportStatus: () => h.snapshot,
   retryTransport: () => h.retry(),
+  redialAfterSignIn: () => h.redialAfterSignIn(),
 }));
 
 import TransportStatusBanner from './TransportStatusBanner.svelte';
@@ -574,5 +576,77 @@ describe('<TransportStatusBanner> and the bundle notice', () => {
     expect(getByTestId('transport-status-banner').textContent).toContain(
       'A newer Agent Overflow is ready.',
     );
+  });
+
+  it('handles passkey sign-in from a terminal banner: redials on success, ignores dismissal, surfaces failures', async () => {
+    const { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } = await import('../../transport/passkey');
+    const { clearPairedSession } = await import('../../transport/deviceSession');
+    const { jsonResponse, makeTokenGrantResponse, mockAssertionCredential, stubWebAuthn } = await import(
+      '../../../test/helpers/auth'
+    );
+    let credResult: Credential | null = mockAssertionCredential('pk-banner');
+    const restoreWebAuthn = stubWebAuthn({
+      get: vi.fn(async () => credResult),
+    });
+    h.redialAfterSignIn.mockClear();
+    try {
+      h.snapshot = { status: 'pairing-required', nextAttemptAt: null };
+      setPasskeysAvailableFromBootstrap(true);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({ ceremonyId: 'cer-b1', options: { challenge: 'AQID', rpId: 'localhost' } });
+          }
+          if (url === '/auth/passkey/finish') {
+            return makeTokenGrantResponse({ sessionId: 'sess-banner', credential: 'cred-banner' });
+          }
+          return new Response('not found', { status: 404 });
+        }),
+      );
+
+      const { getByTestId } = render(TransportStatusBanner);
+      await settleBootGrace();
+      const initialText = getByTestId('transport-status-banner').textContent;
+
+      // 1. Success invokes signInWithPasskey and then redialAfterSignIn.
+      await fireEvent.click(getByTestId('transport-status-passkey'));
+      await vi.waitFor(() => expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1));
+
+      // 2. Dismissed prompt preserves the original banner text and does not redial.
+      credResult = null;
+      await fireEvent.click(getByTestId('transport-status-passkey'));
+      await vi.waitFor(() =>
+        expect((getByTestId('transport-status-passkey') as HTMLButtonElement).disabled).toBe(false),
+      );
+      expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1);
+      expect(getByTestId('transport-status-banner').textContent).toBe(initialText);
+
+      // 3. Server refusal displays the formatted refusal message in the banner.
+      credResult = mockAssertionCredential('pk-banner');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({ ceremonyId: 'cer-b2', options: { challenge: 'AQID', rpId: 'localhost' } });
+          }
+          return jsonResponse({ reason: 'passkey_refused' }, 401);
+        }),
+      );
+      await fireEvent.click(getByTestId('transport-status-passkey'));
+      await vi.waitFor(() =>
+        expect(getByTestId('transport-status-banner').textContent).toContain(
+          'That passkey could not be verified.',
+        ),
+      );
+      expect(h.redialAfterSignIn).toHaveBeenCalledTimes(1);
+    } finally {
+      clearPairedSession();
+      __resetPasskeyOfferForTest();
+      restoreWebAuthn();
+      vi.unstubAllGlobals();
+    }
   });
 });

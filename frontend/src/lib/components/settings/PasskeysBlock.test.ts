@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { mockAttestationCredential, stubWebAuthn } from '../../../test/helpers/auth';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transport/scopes';
@@ -155,6 +156,44 @@ describe('<PasskeysBlock>', () => {
     await vi.waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
     expect(ceremony).not.toHaveBeenCalled();
     expect(getToasts().slice(before)).toEqual([]);
+  });
+
+  it('finishes direct registration, shows confirmation toast, and reloads the new passkey row', async () => {
+    const restoreWebAuthn = stubWebAuthn({
+      create: vi.fn(async () => mockAttestationCredential('pk-new')),
+    });
+    try {
+      let registered = false;
+      setBindingMock('ListPasskeys', async () =>
+        registered ? [passkey({ id: 'pk-new', label: 'MacBook Touch ID' })] : [],
+      );
+      setBindingMock('BeginPasskeyRegistration', async () => ({
+        ceremonyId: 'cer-finish',
+        options: {
+          challenge: 'AQID',
+          rp: { id: 'ao.example.com', name: 'Agent Overflow' },
+          user: { id: 'BAUG', name: 'owner', displayName: 'Owner' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        },
+      }));
+      const finish = setBindingMock('FinishPasskeyRegistration', async () => {
+        registered = true;
+        return passkey({ id: 'pk-new', label: 'MacBook Touch ID' });
+      });
+
+      const { findByRole, findByText } = render(PasskeysBlock);
+      const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(add.disabled).toBe(false));
+      await fireEvent.click(add);
+
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(1));
+      expect(finish.mock.calls[0]?.[0]).toBe('cer-finish');
+      expect(finish.mock.calls[0]?.[1]).toMatchObject({ id: 'pk-new', type: 'public-key' });
+      await findByText('MacBook Touch ID');
+      expect(getToasts().at(-1)?.message).toContain('Added a passkey');
+    } finally {
+      restoreWebAuthn();
+    }
   });
 
   it('reports a refusal the transport could not satisfy', async () => {

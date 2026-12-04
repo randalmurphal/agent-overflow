@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -233,53 +232,81 @@ func TestLiveIsTheAuthorityForEveryCall(t *testing.T) {
 
 // TestRevokeUnderConcurrentLiveNeverResurrects — a Live() miss that reads
 // the row just before a revocation lands must not install what it read.
-// The generation counter is the mechanism; this is the property.
+// The generation counter is the mechanism; this barrier proves it deterministically
+// for both session-level and device-level revocation.
 func TestRevokeUnderConcurrentLiveNeverResurrects(t *testing.T) {
-	sessions, _, _, owner, device := newFixture(t)
-	session, _ := mustMint(t, sessions, owner, device, time.Hour)
-
-	var revoked atomic.Bool
-	var admittedAfterRevoke atomic.Int64
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
-
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
+	cases := []struct {
+		name   string
+		revoke func(t *testing.T, sessions *Sessions, session store.Session)
+	}{
+		{
+			name: "RevokeSession",
+			revoke: func(t *testing.T, sessions *Sessions, session store.Session) {
+				t.Helper()
+				if _, err := sessions.RevokeSession(session.ID); err != nil {
+					t.Fatalf("RevokeSession: %v", err)
 				}
-				// Read the flag BEFORE the call. A read admitted before the
-				// revoke landed, then descheduled past the store, is not an
-				// admission after revocation; only a call that BEGAN after the
-				// revoke returned may be counted against the session core.
-				wasRevoked := revoked.Load()
-				_, reason := sessions.Live(session.ID)
-				if !reason.Refused() && wasRevoked {
-					admittedAfterRevoke.Add(1)
+			},
+		},
+		{
+			name: "RevokeDevice",
+			revoke: func(t *testing.T, sessions *Sessions, session store.Session) {
+				t.Helper()
+				if _, err := sessions.RevokeDevice(session.DeviceID); err != nil {
+					t.Fatalf("RevokeDevice: %v", err)
 				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessions, _, _, owner, device := newFixture(t)
+			session, _ := mustMint(t, sessions, owner, device, time.Hour)
+
+			// Start with a cold cache so Live() falls through to SQLite, reads the
+			// live row, and pauses right before installing into s.live.
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			var once sync.Once
+			hook := func() {
+				once.Do(func() {
+					close(entered)
+					<-release
+				})
 			}
-		}()
-	}
+			sessions.onBeforeLiveCacheInstall.Store(&hook)
+			defer sessions.onBeforeLiveCacheInstall.Store(nil)
+			defer unblock()
 
-	time.Sleep(20 * time.Millisecond)
-	if _, err := sessions.RevokeSession(session.ID); err != nil {
-		t.Fatalf("RevokeSession: %v", err)
-	}
-	revoked.Store(true)
-	time.Sleep(20 * time.Millisecond)
-	close(stop)
-	wg.Wait()
+			done := make(chan Reason, 1)
+			go func() {
+				_, reason := sessions.Live(session.ID)
+				done <- reason
+			}()
 
-	if got := admittedAfterRevoke.Load(); got != 0 {
-		t.Fatalf("%d calls were admitted after the revocation returned", got)
-	}
-	if got := sessions.cachedCount(); got != 0 {
-		t.Fatalf("fast path holds %d entries for a revoked session", got)
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for Live() to reach cache-install barrier")
+			}
+			tc.revoke(t, sessions, session)
+			unblock()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for Live() to finish after barrier release")
+			}
+
+			if got := sessions.cachedCount(); got != 0 {
+				t.Fatalf("fast path holds %d entries after %s", got, tc.name)
+			}
+			if _, reason := sessions.Live(session.ID); reason != ReasonRevokedSession {
+				t.Fatalf("Live after %s = %s, want revoked_session", tc.name, reason)
+			}
+		})
 	}
 }
 

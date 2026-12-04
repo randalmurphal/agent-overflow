@@ -6,6 +6,7 @@ import {
   isAuthFailure,
   isAuthReasonCode,
   presentAuthReason,
+  presentRefusal,
 } from './authReason';
 
 const refusal = (reason?: string) => new TransportError('auth_failed', 'not authorized', { reason });
@@ -97,5 +98,76 @@ describe('isAuthFailure', () => {
     expect(isAuthFailure(new Error('auth_failed'))).toBe(false);
     expect(isAuthFailure('auth_failed')).toBe(false);
     expect(isAuthFailure(undefined)).toBe(false);
+  });
+});
+
+describe('presentRefusal', () => {
+  it('formats 429 rate-limit refusals per operation with Retry-After seconds', () => {
+    expect(presentRefusal('pairing', 429, '', '1')).toEqual({
+      title: 'This computer is limiting pairing attempts.',
+      hint: 'Wait 1 second, then try again.',
+      retryable: true,
+    });
+    expect(presentRefusal('passkey', 429, '', '45')).toEqual({
+      title: 'This computer is limiting sign-in attempts.',
+      hint: 'Wait 45 seconds, then try again.',
+      retryable: true,
+    });
+    expect(presentRefusal('passkey', 429, '', '60')).toEqual({
+      title: 'This computer is limiting sign-in attempts.',
+      hint: 'Wait 1 minute, then try again.',
+      retryable: true,
+    });
+    expect(presentRefusal('pairing', 429, '', '121')).toEqual({
+      title: 'This computer is limiting pairing attempts.',
+      hint: 'Wait 3 minutes, then try again.',
+      retryable: true,
+    });
+    expect(presentRefusal('passkey', 429, '', null)).toEqual({
+      title: 'This computer is limiting sign-in attempts.',
+      hint: 'Wait a moment, then try again.',
+      retryable: true,
+    });
+    expect(presentRefusal('pairing', 429, '', 'not-a-number')).toEqual({
+      title: 'This computer is limiting pairing attempts.',
+      hint: 'Wait a moment, then try again.',
+      retryable: true,
+    });
+  });
+
+  it('words temporarily_unavailable and revoked_device specifically for pairing vs passkey', () => {
+    const pairUnavailable = presentRefusal('pairing', 503, 'temporarily_unavailable', null);
+    expect(pairUnavailable.title).toContain('pairing link');
+    expect(pairUnavailable.retryable).toBe(true);
+
+    const passkeyUnavailable = presentRefusal('passkey', 503, 'temporarily_unavailable', null);
+    expect(passkeyUnavailable.title).toContain('save your sign-in');
+    expect(passkeyUnavailable.retryable).toBe(true);
+
+    const passkeyRevoked = presentRefusal('passkey', 401, 'revoked_device', null);
+    expect(passkeyRevoked.title).toContain('removed');
+    expect(passkeyRevoked.hint).toContain('sign in with your passkey again');
+    expect(passkeyRevoked.retryable).toBe(false);
+
+    // Pairing uses the generic presentAuthReason wording for revoked_device.
+    expect(presentRefusal('pairing', 401, 'revoked_device', null)).toEqual(
+      presentAuthReason('revoked_device'),
+    );
+  });
+
+  it('delegates other reason codes to presentAuthReason and falls back cleanly on empty reason', () => {
+    expect(presentRefusal('passkey', 401, 'outside_time_window', null)).toEqual(
+      presentAuthReason('outside_time_window'),
+    );
+    expect(presentRefusal('pairing', 502, '', null)).toEqual({
+      title: 'The computer refused the request (HTTP 502).',
+      hint: 'Try again, and pair this device again if it keeps happening.',
+      retryable: true,
+    });
+    expect(presentRefusal('passkey', 500, '', null)).toEqual({
+      title: 'The computer refused the sign-in (HTTP 500).',
+      hint: 'Try signing in again.',
+      retryable: true,
+    });
   });
 });

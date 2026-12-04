@@ -431,12 +431,11 @@ func TestAuthzErrorsAreRecognizedThroughWrapping(t *testing.T) {
 // argument-dependent rechecks run there, and a proof that stopped at the
 // gate would leave every one of them refusing a caller the gate admitted.
 func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
-	methodClassification["ReportStepUp"] = MethodMeta{Name: "ReportStepUp", Scope: ScopeSession}
-	t.Cleanup(func() { delete(methodClassification, "ReportStepUp") })
-	spent := 0
+	t.Parallel()
+	var spent atomic.Int32
 	f := newAdmissionFixtureWith(t, func(cfg *Config) {
 		cfg.StepUpProof = func(sessionID, token string) bool {
-			spent++
+			spent.Add(1)
 			return sessionID == admissionSessionID && token == "fresh-proof"
 		}
 	})
@@ -453,7 +452,7 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 
 	ask := func(t *testing.T, id, token string) bool {
 		t.Helper()
-		frame := ClientFrame{Type: frameTypeRPC, ID: id, Method: "ReportStepUp", StepUpToken: token}
+		frame := ClientFrame{Type: frameTypeRPC, ID: id, Method: "GetDeviceName", StepUpToken: token}
 		buf, err := json.Marshal(frame)
 		if err != nil {
 			t.Fatalf("marshal frame: %v", err)
@@ -463,7 +462,7 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 		}
 		answer := readFrameOfType(t, conn, frameTypeRPC)
 		if answer.Error != nil {
-			t.Fatalf("ReportStepUp refused: %#v", answer.Error)
+			t.Fatalf("GetDeviceName refused: %#v", answer.Error)
 		}
 		var proven bool
 		if err := json.Unmarshal(answer.Result, &proven); err != nil {
@@ -475,14 +474,14 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 	if ask(t, "1", "") {
 		t.Fatal("a remote call carrying no token reported a step-up proof")
 	}
-	if spent != 0 {
-		t.Fatalf("the hook was asked %d times for a call with no token", spent)
+	if got := spent.Load(); got != 0 {
+		t.Fatalf("the hook was asked %d times for a call with no token", got)
 	}
 	if !ask(t, "2", "fresh-proof") {
 		t.Fatal("a valid token did not reach the method body")
 	}
-	if spent != 1 {
-		t.Fatalf("the hook was asked %d times, want exactly one spend per call", spent)
+	if got := spent.Load(); got != 1 {
+		t.Fatalf("the hook was asked %d times, want exactly one spend per call", got)
 	}
 	if ask(t, "3", "some-other-token") {
 		t.Fatal("a token this backend refused reported a step-up proof")

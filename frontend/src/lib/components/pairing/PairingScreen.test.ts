@@ -5,6 +5,7 @@ import type { PairingPayload } from '../../transport/deviceSession';
 import { storedBackendEndpoint } from '../../transport/homeEndpoint';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { jsonResponse, makeTokenGrantResponse, mockAssertionCredential, stubWebAuthn } from '../../../test/helpers/auth';
 
 // Driven through the REAL deviceSession module with a stubbed global
 // fetch, not a module mock: the screen's contract is the flow those two
@@ -446,5 +447,71 @@ describe('PairingScreen', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     // Only the initial /auth/pair call ran; no /auth/ticket probe was scheduled after unmount.
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in with a passkey on PairingScreen, handles dismissal quietly, and surfaces refusals', async () => {
+    vi.useFakeTimers();
+    let credResult: Credential | null = mockAssertionCredential('pk-signin');
+    const restoreWebAuthn = stubWebAuthn({
+      get: vi.fn(async () => credResult),
+    });
+    try {
+      setPasskeysAvailableFromBootstrap(true);
+      const onDone = vi.fn();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({
+              ceremonyId: 'cer-signin',
+              options: { challenge: 'AQID', rpId: 'localhost' },
+            });
+          }
+          if (url === '/auth/passkey/finish') {
+            return makeTokenGrantResponse({ sessionId: 'sess-pk', credential: 'cred-pk' });
+          }
+          return new Response('not found', { status: 404 });
+        }),
+      );
+
+      // 1. Successful passkey sign-in transitions to Signed in and invokes onDone.
+      const first = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(first.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => first.getByText('Signed in'));
+      await vi.advanceTimersByTimeAsync(800);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      first.unmount();
+
+      // 2. Dismissing the passkey prompt returns cleanly to intro without error text.
+      credResult = null;
+      const second = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(second.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => second.getByRole('button', { name: 'Sign in with a passkey' }));
+      expect(second.queryByText(/Signing in did not go through/)).toBeNull();
+      second.unmount();
+
+      // 3. Server refusal displays the authReason title and hint.
+      credResult = mockAssertionCredential('pk-signin');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({
+              ceremonyId: 'cer-signin-refused',
+              options: { challenge: 'AQID', rpId: 'localhost' },
+            });
+          }
+          return jsonResponse({ reason: 'revoked_device' }, 401);
+        }),
+      );
+      const third = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(third.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => third.getByText("This device's access was removed."));
+      third.unmount();
+    } finally {
+      restoreWebAuthn();
+    }
   });
 });
