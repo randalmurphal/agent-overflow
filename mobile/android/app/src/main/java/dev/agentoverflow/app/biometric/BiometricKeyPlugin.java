@@ -8,6 +8,7 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
@@ -69,6 +70,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @CapacitorPlugin(name = "BiometricKey")
 public class BiometricKeyPlugin extends Plugin {
 
+    private static final String LOG_TAG = "BiometricKeyPlugin";
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
     private static final String SIGNATURE_ALGORITHM = "SHA256withECDSA";
     private static final String PREFS_NAME = "ao_biometric_step_up_v1";
@@ -969,10 +971,13 @@ public class BiometricKeyPlugin extends Plugin {
                 if (ks.containsAlias(candidateAlias)) {
                     ks.deleteEntry(candidateAlias);
                 }
-                removePendingCandidateDurable(logicalAlias, candidateId);
-            } catch (Exception ignored) {
+                if (!removePendingCandidateDurable(logicalAlias, candidateId)) {
+                    Log.w(LOG_TAG, "failed to clear staged biometric key metadata for candidate " + candidateId);
+                }
+            } catch (Exception e) {
                 // Keep the pending journal entry intact when Keystore deletion
                 // fails so a future sync can retry discarding the alias.
+                Log.w(LOG_TAG, "failed to delete staged biometric key alias; retaining journal for retry", e);
             }
         }
     }

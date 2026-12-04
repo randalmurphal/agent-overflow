@@ -614,4 +614,111 @@ describe('biometricStepUp native lifecycle', () => {
     notifyPairedSessionChanged('mac-1');
     expect(biometricStepUpUsable('mac-1')).toBe(false);
   });
+
+  it('promotes a committed first attempt after a concurrent retry prompt is cancelled', async () => {
+    vi.useFakeTimers();
+    seam.pairedSessions.set('mac-retry', 'sess-retry');
+
+    // Attempt 1 loses Finish reply while server still holds cer-enroll-1 open.
+    seam.finishEnrollError = new Error('network drop');
+    seam.statusByBackend.set('mac-retry', {
+      enrolled: false,
+      canEnroll: true,
+      pendingEnrollmentCeremonyIds: ['cer-enroll-1'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    await expect(enrollBiometricStepUp('mac-retry')).rejects.toThrow('network drop');
+
+    // User retries Enable (Attempt 2 prompt stays open while delayed Finish #1 commits).
+    let rejectRetryPrompt!: (err: Error) => void;
+    seam.bridge!.enrollKey.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRetryPrompt = reject;
+        }),
+    );
+    seam.bridge!.hasKey.mockResolvedValue({
+      exists: false,
+      pendingCandidates: [
+        {
+          candidateId: '0123456789abcdef0123456789abcdef',
+          publicKeyThumbprint: 'thumb-new',
+          createdAtMs: 1,
+          ceremonyId: 'cer-enroll-1',
+        },
+      ],
+    });
+    const retryPromise = enrollBiometricStepUp('mac-retry');
+    await vi.waitFor(() => expect(rejectRetryPrompt).toBeDefined());
+
+    // Delayed Finish #1 commits on the server while Attempt 2 prompt is still open.
+    seam.statusByBackend.set('mac-retry', {
+      enrolled: true,
+      keyLevel: 'strongbox',
+      enrolledAtMs: Date.now(),
+      publicKeyThumbprint: 'thumb-new',
+      canEnroll: false,
+      pendingEnrollmentCeremonyIds: [],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+
+    // Attempt 1's follow-up timer fires during Attempt 2: skips promotion while
+    // in flight, but records deferred reconciliation.
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(seam.bridge!.commitEnrollment).not.toHaveBeenCalled();
+
+    // User cancels Attempt 2: deferred reconciliation immediately runs and promotes Attempt 1!
+    rejectRetryPrompt(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+    await expect(retryPromise).rejects.toBeInstanceOf(PasskeyAbandonedError);
+    await vi.waitFor(() =>
+      expect(seam.bridge!.commitEnrollment).toHaveBeenCalledWith({
+        alias: 'mac-retry',
+        candidateId: '0123456789abcdef0123456789abcdef',
+      }),
+    );
+    expect(biometricStepUpUsable('mac-retry')).toBe(true);
+  });
+
+  it('logs and retries transient discardEnrollment failures with a bounded limit', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      seam.pairedSessions.set('mac-discard', 'sess-discard');
+      seam.statusByBackend.set('mac-discard', {
+        enrolled: false,
+        canEnroll: false,
+        pendingEnrollmentCeremonyIds: [],
+        pendingEnrollmentCeremoniesAuthoritative: true,
+      });
+      seam.bridge!.hasKey.mockResolvedValue({
+        exists: false,
+        pendingCandidates: [
+          {
+            candidateId: 'fedcba9876543210fedcba9876543210',
+            publicKeyThumbprint: 'thumb-abandoned',
+            createdAtMs: 1,
+            ceremonyId: 'cer-closed',
+          },
+        ],
+      });
+      seam.bridge!.discardEnrollment.mockRejectedValue(new Error('keystore busy'));
+
+      await syncBiometricStepUpStatus('mac-discard');
+      expect(warn).toHaveBeenCalledWith(
+        'biometricStepUp: could not discard staged key',
+        expect.any(Error),
+      );
+      expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(1);
+
+      // Retries up to MAX_DISCARD_RETRIES (2) times and then stops (no infinite polling).
+      await vi.advanceTimersByTimeAsync(3_100);
+      await vi.waitFor(() => expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(3_100);
+      await vi.waitFor(() => expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(seam.bridge!.discardEnrollment).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
