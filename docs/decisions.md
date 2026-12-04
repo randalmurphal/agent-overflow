@@ -994,13 +994,17 @@ and anti-changes that live only here:
   exempts `AUTH_DEVICE_CREDENTIAL` keys from biometric-enrollment invalidation,
   while lock-screen removal invalidates the key); API 26-29 configures validity
   duration `-1` with `BIOMETRIC_STRONG` and `setInvalidatedByBiometricEnrollment(true)`.
-  Enrollment is restricted to `DevicePhone` rows, rejects reuse of the device's
-  ordinary session key, stages each candidate under an isolated alias until
-  confirmed on `FinishDeviceStepUpEnrollment`, and issues the same single-use,
-  session-bound `StepUpGrant` via `BeginDeviceStepUp` / `FinishDeviceStepUp`.
-  `LockScreen` remains 100% local and offline, and ordinary WebView IndexedDB
-  device-key session proofs remain untouched so OTA bundle rollback never breaks
-  session authentication.
+  Enrollment is restricted to `DevicePhone` rows (invitations minted as phone
+  pairings; browser-class rows are refused), rejects reuse of the device's
+  ordinary session EC P-256 key point, stages each candidate durably under an
+  isolated alias until confirmed on `FinishDeviceStepUpEnrollment`, and issues
+  the same single-use, session-bound `StepUpGrant` via `BeginDeviceStepUp` /
+  `FinishDeviceStepUp`. Because the backend does not verify Android hardware
+  attestation chains against Google root CAs, confirming a full-access phone
+  pairing explicitly discloses that the paired phone may enroll a biometric
+  confirmation key for remote protected changes. `LockScreen` remains 100%
+  local and offline, and ordinary WebView IndexedDB device-key session proofs
+  remain untouched so OTA bundle rollback never breaks session authentication.
 - Native OS passkeys deferred (2026-12-04): Android `CredentialManager`
   passkeys and iOS Associated Domains passkeys are deferred because WebAuthn
   native RP binding requires hosting `/.well-known/assetlinks.json` (or

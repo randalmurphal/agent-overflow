@@ -111,4 +111,25 @@ func TestDeviceStepUpKeyLifecycleAndRevocationClearsKey(t *testing.T) {
 	if err != nil || clearedAgain {
 		t.Fatalf("second ClearDeviceStepUpKey = %v, %v; want false, nil", clearedAgain, err)
 	}
+
+	// 7. Non-phone device classes and matching ordinary key_thumbprint are rejected by SQL.
+	browser, err := st.CreateDevice(owner.ID, "Chrome", "browser", "mac")
+	if err != nil {
+		t.Fatalf("CreateDevice(browser): %v", err)
+	}
+	browserSess := phoneSess
+	browserSess.ID = "sess-browser"
+	browserSess.DeviceID = browser.ID
+	if err := seedLiveSession(st, browserSess); err != nil {
+		t.Fatalf("seedLiveSession(browser): %v", err)
+	}
+	if ok, err := st.SetDeviceStepUpKeyForLiveSession(browser.ID, browserSess.ID, jwk, "stepup-thumb-browser", "tee", now+4); err != nil || ok {
+		t.Fatalf("SetDeviceStepUpKeyForLiveSession(browser) = %v, %v; want false, nil", ok, err)
+	}
+	if _, err := st.db.Exec(`UPDATE devices SET key_thumbprint = ? WHERE id = ?`, "same-thumb", other.ID); err != nil {
+		t.Fatalf("seed key_thumbprint: %v", err)
+	}
+	if ok, err := st.SetDeviceStepUpKeyForLiveSession(other.ID, otherSess.ID, jwk, "same-thumb", "tee", now+5); err != nil || ok {
+		t.Fatalf("SetDeviceStepUpKeyForLiveSession(same key_thumbprint) = %v, %v; want false, nil", ok, err)
+	}
 }

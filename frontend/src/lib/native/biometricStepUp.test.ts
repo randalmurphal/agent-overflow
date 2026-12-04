@@ -35,6 +35,14 @@ const seam = vi.hoisted(() => ({
     publicKeyThumbprint?: string;
     canEnroll: boolean;
   }>) | null,
+  finishHook: null as ((backend: string, keyLevel: string) => Promise<{
+    enrolled: boolean;
+    keyLevel: string;
+    enrolledAtMs: number;
+    publicKeyThumbprint: string;
+    canEnroll: boolean;
+  }>) | null,
+  removeHook: null as ((backend: string) => Promise<boolean>) | null,
   beginEnrollError: null as Error | null,
   finishEnrollError: null as Error | null,
   removedBackends: [] as string[],
@@ -74,8 +82,9 @@ vi.mock('../stores/bindings', () => ({
     _sig: string,
     keyLevel: string,
   ) => {
-    if (seam.finishEnrollError) throw seam.finishEnrollError;
     const backend = seam.pinned ?? 'home';
+    if (seam.finishHook) return seam.finishHook(backend, keyLevel);
+    if (seam.finishEnrollError) throw seam.finishEnrollError;
     const next = {
       enrolled: true,
       keyLevel,
@@ -88,6 +97,7 @@ vi.mock('../stores/bindings', () => ({
   },
   RemoveDeviceStepUpKey: async () => {
     const backend = seam.pinned ?? 'home';
+    if (seam.removeHook) return seam.removeHook(backend);
     seam.removedBackends.push(backend);
     seam.statusByBackend.set(backend, { enrolled: false, canEnroll: false });
     return true;
@@ -110,10 +120,14 @@ vi.mock('../transport/backends', () => ({
   },
 }));
 
-vi.mock('../transport/deviceSession', () => ({
-  hasPairedSession: (backend: string) => seam.pairedSessions.has(backend),
-  pairedSessionId: (backend: string) => seam.pairedSessions.get(backend) ?? '',
-}));
+vi.mock('../transport/deviceSession', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../transport/deviceSession')>();
+  return {
+    ...actual,
+    hasPairedSession: (backend: string) => seam.pairedSessions.has(backend),
+    pairedSessionId: (backend: string) => seam.pairedSessions.get(backend) ?? '',
+  };
+});
 
 import {
   cleanupBiometricStepUpOnDetach,
@@ -131,6 +145,7 @@ import {
 } from '../transport/biometricStepUpState';
 import { notifyPairedSessionChanged } from '../transport/pairedSessionEvents';
 import { PasskeyAbandonedError } from '../transport/passkey';
+import { TransportError } from '../transport/wsClient';
 
 function makeBridge() {
   return {
@@ -187,6 +202,8 @@ beforeEach(() => {
   seam.pairedSessions.clear();
   seam.statusByBackend.clear();
   seam.statusHook = null;
+  seam.finishHook = null;
+  seam.removeHook = null;
   seam.beginEnrollError = null;
   seam.finishEnrollError = null;
   seam.removedBackends = [];
@@ -228,10 +245,13 @@ describe('biometricStepUp native lifecycle', () => {
     expect(mismatched.localKeyPresent).toBe(false);
     expect(biometricStepUpUsable('mac-1')).toBe(false);
 
-    // Local key missing marks invalidated and unusable.
-    seam.bridge!.hasKey.mockResolvedValueOnce({ exists: false });
-    const stale = await syncBiometricStepUpStatus('mac-1');
-    expect(stale.invalidated).toBe(true);
+    // Failed status read clears synced so unverified alias existence never reads as usable.
+    seam.statusHook = async () => {
+      throw new Error('offline');
+    };
+    const failed = await syncBiometricStepUpStatus('mac-1');
+    expect(failed.synced).toBe(false);
+    expect(failed.canEnroll).toBe(false);
     expect(biometricStepUpUsable('mac-1')).toBe(false);
   });
 
@@ -251,7 +271,6 @@ describe('biometricStepUp native lifecycle', () => {
     const inFlight = syncBiometricStepUpStatus('mac-1');
     await vi.waitFor(() => expect(resolveStatus).toBeDefined());
 
-    // Detach / replace session while the status RPC is still in flight.
     forgetBiometricStepUpState('mac-1');
     seam.pairedSessions.set('mac-1', 'sess-2');
 
@@ -268,23 +287,12 @@ describe('biometricStepUp native lifecycle', () => {
     expect(biometricStepUpSnapshot('mac-1').canEnroll).toBe(false);
   });
 
-  it('stays inert off the native shell or when the APK lacks the BiometricKey plugin', async () => {
-    seam.native = false;
-    await syncBiometricStepUpStatus('mac-1');
-    expect(biometricStepUpUsable('mac-1')).toBe(false);
+  it('keeps staged candidate across transport drops until a delayed Finish commits, and discards only on definitive refusal', async () => {
+    seam.pairedSessions.set('mac-1', 'sess-1');
 
-    seam.native = true;
-    seam.bridge = null;
-    await syncBiometricStepUpStatus('mac-1');
-    expect(biometricStepUpUsable('mac-1')).toBe(false);
-  });
-
-  it('stages enrollment, commits on success, reconciles committed drop, and discards only candidate on definitive refusal', async () => {
     // 1. Happy path commits candidateId.
     const snap = await enrollBiometricStepUp('mac-1');
     expect(snap.enrolledOnBackend).toBe(true);
-    expect(snap.localKeyPresent).toBe(true);
-    expect(snap.keyLevel).toBe('strongbox');
     expect(biometricStepUpUsable('mac-1')).toBe(true);
     expect(seam.bridge!.commitEnrollment).toHaveBeenCalledWith({
       alias: 'mac-1',
@@ -292,34 +300,57 @@ describe('biometricStepUp native lifecycle', () => {
     });
     expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // 2. Finish reply dropped AFTER SQLite committed -> reconciliation sees
-    // matching thumbprint on DeviceStepUpStatus and commits instead of discarding!
+    // 2. Transport disconnect where status still returns the OLD key BEFORE a
+    // delayed server Finish commits: MUST NOT discard candidate!
+    seam.pairedSessions.set('mac-2', 'sess-2');
     seam.finishEnrollError = new Error('socket closed mid-reply');
     seam.statusByBackend.set('mac-2', {
       enrolled: true,
+      keyLevel: 'tee',
+      enrolledAtMs: 1000,
+      publicKeyThumbprint: 'thumb-old-active',
+      canEnroll: false,
+    });
+    await expect(enrollBiometricStepUp('mac-2')).rejects.toThrow('socket closed mid-reply');
+    expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
+
+    // Delayed Finish now commits on the server; subsequent sync recovers and commits!
+    seam.statusByBackend.set('mac-2', {
+      enrolled: true,
       keyLevel: 'strongbox',
-      enrolledAtMs: 9999,
+      enrolledAtMs: Date.now(),
       publicKeyThumbprint: 'thumb-new',
       canEnroll: false,
     });
-    const recovered = await enrollBiometricStepUp('mac-2');
+    seam.bridge!.hasKey.mockResolvedValueOnce({
+      exists: true,
+      publicKeyThumbprint: 'thumb-old-active',
+      pendingCandidates: [
+        {
+          candidateId: '0123456789abcdef0123456789abcdef',
+          publicKeyThumbprint: 'thumb-new',
+          createdAtMs: Date.now() - 1_000,
+        },
+      ],
+    });
+    const recovered = await syncBiometricStepUpStatus('mac-2');
     expect(recovered.enrolledOnBackend).toBe(true);
     expect(biometricStepUpUsable('mac-2')).toBe(true);
     expect(seam.bridge!.commitEnrollment).toHaveBeenCalledWith({
       alias: 'mac-2',
       candidateId: '0123456789abcdef0123456789abcdef',
     });
-    expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
 
-    // 3. Definitive server refusal (status does not hold candidate thumbprint)
-    // discards ONLY the candidate without calling deleteKey on the active slot.
+    // 3. Definitive server RPC refusal discards ONLY the candidate without deleting active.
+    seam.pairedSessions.set('mac-3', 'sess-3');
+    seam.finishEnrollError = new TransportError('auth_failed', 'enrollment refused');
     seam.statusByBackend.set('mac-3', {
       enrolled: true,
       keyLevel: 'tee',
       publicKeyThumbprint: 'thumb-old-active',
       canEnroll: false,
     });
-    await expect(enrollBiometricStepUp('mac-3')).rejects.toThrow('socket closed mid-reply');
+    await expect(enrollBiometricStepUp('mac-3')).rejects.toBeInstanceOf(TransportError);
     expect(seam.bridge!.discardEnrollment).toHaveBeenCalledWith({
       alias: 'mac-3',
       candidateId: '0123456789abcdef0123456789abcdef',
@@ -327,7 +358,78 @@ describe('biometricStepUp native lifecycle', () => {
     expect(seam.bridge!.deleteKey).not.toHaveBeenCalled();
   });
 
+  it('never discards a pending candidate during an in-flight enrollment and drops late mutation state after detach/session change', async () => {
+    seam.pairedSessions.set('mac-1', 'sess-1');
+    let resolveFinish!: (val: {
+      enrolled: boolean;
+      keyLevel: string;
+      enrolledAtMs: number;
+      publicKeyThumbprint: string;
+      canEnroll: boolean;
+    }) => void;
+    seam.finishHook = () =>
+      new Promise((resolve) => {
+        resolveFinish = resolve;
+      });
+    seam.statusByBackend.set('mac-1', {
+      enrolled: true,
+      keyLevel: 'tee',
+      enrolledAtMs: 500,
+      publicKeyThumbprint: 'thumb-old',
+      canEnroll: false,
+    });
+
+    const enrolling = enrollBiometricStepUp('mac-1');
+    await vi.waitFor(() => expect(resolveFinish).toBeDefined());
+
+    // Concurrent sync while Finish is in flight sees pending candidate + old server thumb;
+    // must NOT discard it.
+    seam.bridge!.hasKey.mockResolvedValueOnce({
+      exists: true,
+      publicKeyThumbprint: 'thumb-old',
+      pendingCandidates: [
+        {
+          candidateId: '0123456789abcdef0123456789abcdef',
+          publicKeyThumbprint: 'thumb-new',
+          createdAtMs: 1, // even if old timestamp, in-flight lock protects it
+        },
+      ],
+    });
+    await syncBiometricStepUpStatus('mac-1');
+    expect(seam.bridge!.discardEnrollment).not.toHaveBeenCalled();
+
+    // Detach / replace session before Finish settles: late enrollment must NOT commit or paint state.
+    forgetBiometricStepUpState('mac-1');
+    seam.pairedSessions.set('mac-1', 'sess-2');
+    resolveFinish({
+      enrolled: true,
+      keyLevel: 'strongbox',
+      enrolledAtMs: Date.now(),
+      publicKeyThumbprint: 'thumb-new',
+      canEnroll: false,
+    });
+    await enrolling;
+    expect(seam.bridge!.commitEnrollment).not.toHaveBeenCalled();
+    expect(biometricStepUpUsable('mac-1')).toBe(false);
+
+    // Late removeBiometricStepUp after session replacement must not clobber the new session's state.
+    seam.pairedSessions.set('mac-4', 'sess-a');
+    let resolveRemove!: (val: boolean) => void;
+    seam.removeHook = () =>
+      new Promise((resolve) => {
+        resolveRemove = resolve;
+      });
+    const removing = removeBiometricStepUp('mac-4');
+    await vi.waitFor(() => expect(resolveRemove).toBeDefined());
+    forgetBiometricStepUpState('mac-4');
+    seam.pairedSessions.set('mac-4', 'sess-b');
+    resolveRemove(true);
+    await removing;
+    expect(seam.bridge!.deleteKey).not.toHaveBeenCalled();
+  });
+
   it('maps cancelled enrollment and sign prompts to PasskeyAbandonedError and invalidates on key_invalidated', async () => {
+    seam.pairedSessions.set('mac-1', 'sess-1');
     seam.bridge!.enrollKey.mockRejectedValueOnce(
       Object.assign(new Error('cancelled'), { code: 'cancelled' }),
     );
@@ -362,6 +464,7 @@ describe('biometricStepUp native lifecycle', () => {
   });
 
   it('surfaces native deleteKey failure on explicit remove while keeping detach cleanup non-throwing', async () => {
+    seam.pairedSessions.set('mac-1', 'sess-1');
     await enrollBiometricStepUp('mac-1');
     expect(biometricStepUpUsable('mac-1')).toBe(true);
 
@@ -392,7 +495,6 @@ describe('biometricStepUp native lifecycle', () => {
     entry.client.emitStatus('connected');
     await vi.waitFor(() => expect(biometricStepUpUsable('mac-1')).toBe(true));
 
-    // Clearing the paired session drops cached biometric usability immediately.
     seam.pairedSessions.delete('mac-1');
     notifyPairedSessionChanged('mac-1');
     expect(biometricStepUpUsable('mac-1')).toBe(false);

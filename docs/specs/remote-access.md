@@ -550,28 +550,34 @@ per-backend hardware-backed EC P-256 signing key managed by `BiometricKeyPlugin`
   ambiguous finish failures by matching `publicKeyThumbprint`.
 - **Ceremonies**: `BeginDeviceStepUpEnrollment` and
   `FinishDeviceStepUpEnrollment` (`access:admin`, `//ao:remote`) are restricted
-  to `DevicePhone` rows (full-access browsers use WebAuthn passkeys and cannot
-  enroll device step-up keys), verify a fresh domain-separated challenge
+  to `DevicePhone` rows (invitations minted as phone pairings, excluding
+  browser-class pairing rows), verify a fresh domain-separated challenge
   signature over canonical RFC 4648 base64url P-256 coordinates, reject reuse
-  of the device's ordinary session proof key, and store the canonical RFC 7638
-  JWK, unique thumbprint, and key level (`strongbox` or `tee`) on the
-  non-revoked `devices` row (authorized by either a single-use host-confirmed
-  phone pairing permit or a fresh step-up proof). `BeginDeviceStepUp` and
-  `FinishDeviceStepUp` (`session`, `//ao:remote`) verify a fresh challenge
-  signature and issue the same single-use, session-bound `StepUpGrant`
-  consumed by `SpendStepUpToken`. `DeviceStepUpStatus` exposes the enrolled
-  `publicKeyThumbprint` for local/server reconciliation; `RemoveDeviceStepUpKey`
-  is subtractive and requires no step-up.
-- **Enrollment trust boundary**: the backend enforces phone-class membership,
-  key distinctness from the ordinary session key, cryptographic possession via
-  a fresh server-minted challenge signature, unique thumbprint binding on one
-  live device row, and clearing of all step-up columns on `RevokeDevice` (never
-  revived by `RestoreDevice`). Because the backend does not verify Google
-  hardware-attestation certificate chains against external root CAs, local
-  StrongBox/TEE backing and per-signature biometric/device-credential gating
-  are enforced by the Android shell (`BiometricKeyPlugin` + `KeyInfo` +
-  `BiometricPrompt.CryptoObject`) rather than independently attested on the
-  server.
+  of the device's ordinary session key (checked across all 16 RFC 4648
+  trailing-bit base64url encodings of the EC P-256 point for compatibility with
+  legacy rows paired before strict base64url decoding was enforced in
+  `decodeProofKey`),
+  and store the canonical RFC 7638 JWK, unique thumbprint, and key level
+  (`strongbox` or `tee`) on the non-revoked `devices` row (authorized by either
+  a single-use host-confirmed phone pairing permit or a fresh step-up proof).
+  `BeginDeviceStepUp` and `FinishDeviceStepUp` (`session`, `//ao:remote`)
+  verify a fresh challenge signature and issue the same single-use,
+  session-bound `StepUpGrant` consumed by `SpendStepUpToken`.
+  `DeviceStepUpStatus` exposes the enrolled `publicKeyThumbprint` for
+  local/server reconciliation; `RemoveDeviceStepUpKey` is subtractive and
+  requires no step-up.
+- **Enrollment trust boundary**: the backend enforces phone-class invitation
+  binding, canonical EC point distinctness from the ordinary session key,
+  cryptographic possession via a fresh server-minted challenge signature,
+  unique thumbprint binding on one live device row, and clearing of all
+  step-up columns on `RevokeDevice` (never revived by `RestoreDevice`).
+  Because the backend does not verify Android hardware-attestation certificate
+  chains against Google root CAs, any client that redeems a host-confirmed
+  phone-class pairing link could present a software EC P-256 key and declare
+  `strongbox` or `tee`. Confirming a full-access phone pairing link on the host
+  explicitly discloses this delegation, while the official Android shell
+  (`BiometricKeyPlugin` + `KeyInfo` + `BiometricPrompt.CryptoObject`) enforces
+  local StrongBox/TEE backing and per-signature user verification.
 - **Separation of responsibilities**: `LockScreen` remains strictly local and
   offline, and ordinary WebView IndexedDB device-key session proofs remain
   untouched so OTA bundle rollback cannot break an existing paired session.

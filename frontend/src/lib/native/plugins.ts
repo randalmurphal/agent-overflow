@@ -316,13 +316,19 @@ export interface BiometricKeyAvailability {
   reason: string;
 }
 
+/** A staged candidate key tracked durably by `BiometricKeyPlugin`. */
+export interface BiometricKeyPendingCandidate {
+  candidateId: string;
+  publicKeyThumbprint: string;
+  createdAtMs: number;
+}
+
 /** Result from `BiometricKeyPlugin.hasKey()`. */
 export interface BiometricKeyHasKeyResult {
   exists: boolean;
   publicKeyJwk?: string;
   publicKeyThumbprint?: string;
-  pendingCandidateId?: string;
-  pendingPublicKeyThumbprint?: string;
+  pendingCandidates?: BiometricKeyPendingCandidate[];
 }
 
 /** Result from `BiometricKeyPlugin.enrollKey()`. */

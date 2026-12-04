@@ -301,11 +301,11 @@ func decodeProofKey(jwk deviceProofKey) (*ecdsa.PublicKey, Reason) {
 	if jwk.Kty != deviceProofKeyType || jwk.Crv != deviceProofCurve {
 		return nil, ReasonMalformedProof
 	}
-	x, err := base64.RawURLEncoding.DecodeString(jwk.X)
+	x, err := base64.RawURLEncoding.Strict().DecodeString(jwk.X)
 	if err != nil || len(x) != p256CoordBytes {
 		return nil, ReasonMalformedProof
 	}
-	y, err := base64.RawURLEncoding.DecodeString(jwk.Y)
+	y, err := base64.RawURLEncoding.Strict().DecodeString(jwk.Y)
 	if err != nil || len(y) != p256CoordBytes {
 		return nil, ReasonMalformedProof
 	}

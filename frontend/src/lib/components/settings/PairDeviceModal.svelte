@@ -78,7 +78,7 @@
     | { at: 'passkey-choose'; error: string }
     | { at: 'computer' }
     | { at: 'legacy-computer' }
-    | { at: 'link'; invite: PairingInvite; held: PairingHeld };
+    | { at: 'link'; invite: PairingInvite; held: PairingHeld; deviceClass?: 'phone' | 'browser' };
 
   // The screen a followed link shows, from what the host has said.
   type LinkScreen = 'share' | 'verify' | 'done' | 'ended';
@@ -245,7 +245,7 @@
       if (!at.current) return;
       mintingPasskeyHost = null;
       turn = turns.begin();
-      stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false } };
+      stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false }, deviceClass: 'browser' };
       startWatching(turn, invite.linkId);
     } catch (err) {
       const message = `Failed to mint a passkey setup link: ${errString(err)}`;
@@ -275,7 +275,7 @@
       if (!at.current) return;
       minting = null;
       turn = turns.begin();
-      stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false } };
+      stage = { at: 'link', invite, held: { phase: 'waiting', linkId: invite.linkId, redeemed: false }, deviceClass };
       startWatching(turn, invite.linkId);
     } catch (err) {
       addErrorToast(`Failed to mint a pairing link: ${errString(err)}`, err);
@@ -559,6 +559,12 @@
         {/if}
         Allow it only when the two match.
       </p>
+      {#if link.deviceClass === 'phone' && access === 'full'}
+        <p class="max-w-[34ch] text-[0.71875rem] leading-snug text-fg-hint">
+          Allowing a full-access phone pairing also lets that device enroll a biometric
+          confirmation key to approve protected changes remotely.
+        </p>
+      {/if}
     </div>
   {:else if screen === 'done'}
     <div class="flex flex-col items-center gap-2 py-2 text-center">

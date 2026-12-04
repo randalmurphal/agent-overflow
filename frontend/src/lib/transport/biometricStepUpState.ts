@@ -44,7 +44,9 @@ const EMPTY_SNAPSHOT: BiometricStepUpSnapshot = Object.freeze({
 
 const states = new Map<BackendKey, BiometricStepUpSnapshot>();
 const epochs = new Map<BackendKey, number>();
+const detachGenerations = new Map<BackendKey, number>();
 let globalEpoch = 0;
+let globalDetachGeneration = 0;
 let signer: BiometricStepUpSigner | null = null;
 let notifyChanged: (() => void) | null = null;
 const subscribeState = createSubscriber((update) => {
@@ -58,12 +60,27 @@ function bumpEpoch(backend: BackendKey): void {
   epochs.set(backend, (epochs.get(backend) ?? 0) + 1);
 }
 
+function bumpDetachGeneration(backend: BackendKey): void {
+  detachGenerations.set(backend, (detachGenerations.get(backend) ?? 0) + 1);
+}
+
 /**
  * Monotonic generation token for `backend` (including global clears). Async
- * sync reads capture this before awaiting and drop stale results if it moves.
+ * status sync reads capture this before awaiting and drop stale results if it
+ * moves for any reason (including invalidation, enrollment, or detach).
  */
 export function biometricStepUpEpoch(backend: BackendKey = HOME_BACKEND): string {
   return `${globalEpoch}:${epochs.get(backend) ?? 0}`;
+}
+
+/**
+ * Monotonic detachment generation token for `backend` (bumped only on backend
+ * detach, session-clear forget, or global clear). Async mutations capture this
+ * alongside `pairedSessionId` so a late result cannot republish state after
+ * detach or session replacement.
+ */
+export function biometricStepUpDetachGeneration(backend: BackendKey = HOME_BACKEND): string {
+  return `${globalDetachGeneration}:${detachGenerations.get(backend) ?? 0}`;
 }
 
 function sameSnapshot(a: BiometricStepUpSnapshot, b: BiometricStepUpSnapshot): boolean {
@@ -90,12 +107,18 @@ export function biometricStepUpSnapshot(
 }
 
 /**
- * Whether `backend` has a live hardware-backed biometric step-up key ready to
- * sign on this device right now.
+ * Whether `backend` has a verified, synced hardware-backed biometric step-up
+ * key ready to sign on this device right now.
  */
 export function biometricStepUpUsable(backend: BackendKey = HOME_BACKEND): boolean {
   const snap = biometricStepUpSnapshot(backend);
-  return snap.hardwareAvailable && snap.enrolledOnBackend && snap.localKeyPresent && !snap.invalidated;
+  return (
+    snap.synced &&
+    snap.hardwareAvailable &&
+    snap.enrolledOnBackend &&
+    snap.localKeyPresent &&
+    !snap.invalidated
+  );
 }
 
 /** Merge updated hardware/backend status for `backend`. */
@@ -140,6 +163,7 @@ export function markBiometricStepUpInvalidated(backend: BackendKey): void {
 /** Drop cached state for a detached or cleared backend. */
 export function forgetBiometricStepUpState(backend: BackendKey): void {
   bumpEpoch(backend);
+  bumpDetachGeneration(backend);
   if (!states.delete(backend)) return;
   notifyChanged?.();
 }
@@ -147,7 +171,9 @@ export function forgetBiometricStepUpState(backend: BackendKey): void {
 /** Drop cached state for all backends (e.g. global session storage clear). */
 export function clearAllBiometricStepUpStates(): void {
   globalEpoch += 1;
+  globalDetachGeneration += 1;
   epochs.clear();
+  detachGenerations.clear();
   if (states.size === 0) return;
   states.clear();
   notifyChanged?.();
@@ -171,7 +197,9 @@ export function __resetBiometricStepUpStateForTest(): void {
   const had = states.size > 0 || signer !== null;
   states.clear();
   epochs.clear();
+  detachGenerations.clear();
   globalEpoch += 1;
+  globalDetachGeneration += 1;
   signer = null;
   if (had) notifyChanged?.();
 }

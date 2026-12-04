@@ -321,4 +321,46 @@ func TestDeviceStepUpRejectsBrowserSameKeyAndNonCanonicalJWK(t *testing.T) {
 	if _, _, _, reason := parseDeviceStepUpJWK(string(nonCanonical)); reason != ReasonMalformedProof {
 		t.Fatalf("parseDeviceStepUpJWK(non-canonical) = %s, want %s", reason, ReasonMalformedProof)
 	}
+
+	// 4. Even if an already-paired legacy phone stored a non-canonical
+	// key_thumbprint (with flipped trailing base64url bits on X or Y) for the
+	// same mathematical EC P-256 point, enrolling the canonical encoding of
+	// that same key as its step-up key must still be refused.
+	nonCanonThumb := jwkThumbprint(deviceProofKey{
+		Crv: "P-256", Kty: "EC", X: mutatedX, Y: jwkMap["y"],
+	})
+	if nonCanonThumb == sessionKeyThumb {
+		t.Fatal("expected non-canonical thumbprint to differ from canonical thumbprint")
+	}
+	nonCanonPhoneLink, err := sessions.MintPairingLink(PairingRequest{
+		UserID: owner.ID, DeviceClass: DevicePhone, BindingClass: BindingDeviceBound, Scopes: Scopes,
+	})
+	if err != nil {
+		t.Fatalf("MintPairingLink(nonCanonPhone): %v", err)
+	}
+	nonCanonRedeem, reason := sessions.RedeemPairing(RedemptionRequest{
+		Token: nonCanonPhoneLink.Token,
+		Proof: DeviceProof{Value: nonCanonThumb},
+		Label: "Legacy Pixel", Platform: "android",
+	})
+	if reason.Refused() {
+		t.Fatalf("RedeemPairing(nonCanonPhone): %s", reason)
+	}
+	nonCanonConfirm, err := sessions.ConfirmPairingAsOwner(nonCanonRedeem.PairingID, true)
+	if err != nil {
+		t.Fatalf("ConfirmPairingAsOwner(nonCanonPhone): %v", err)
+	}
+	nonCanonCh, reason := sessions.BeginDeviceStepUpEnrollment(nonCanonConfirm.SessionID, false)
+	if reason.Refused() {
+		t.Fatalf("BeginDeviceStepUpEnrollment(nonCanonPhone): %s", reason)
+	}
+	if _, reason := sessions.FinishDeviceStepUpEnrollment(
+		nonCanonCh.CeremonyID,
+		nonCanonConfirm.SessionID,
+		sessionKeyJWK,
+		signTestStepUpChallenge(t, sessionKeyPriv, nonCanonCh.Challenge),
+		StepUpKeyLevelStrongBox,
+	); reason != ReasonPasskeyRefused {
+		t.Fatalf("enrolling canonical form of non-canonical ordinary device key = %s, want %s", reason, ReasonPasskeyRefused)
+	}
 }

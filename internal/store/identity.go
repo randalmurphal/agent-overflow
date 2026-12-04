@@ -614,7 +614,7 @@ func (s *Store) SetDeviceStepUpKeyForLiveSession(deviceID, sessionID, publicKeyJ
 		    AND class = 'phone'
 		    AND revoked_at IS NULL
 		    AND channel = ''
-		    AND key_thumbprint != ?
+		    AND COALESCE(key_thumbprint, '') != ?
 		    AND EXISTS (
 		        SELECT 1 FROM sessions s
 		         WHERE s.id = ?

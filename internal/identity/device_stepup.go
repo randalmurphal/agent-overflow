@@ -209,7 +209,7 @@ func (s *Sessions) FinishDeviceStepUpEnrollment(
 		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyUnavailable, "non-phone-device")
 		return DeviceStepUpStatus{}, ReasonPasskeyUnavailable
 	}
-	if device.KeyThumbprint != "" && device.KeyThumbprint == thumbprint {
+	if sameDevicePublicKey(device.KeyThumbprint, pub) {
 		s.auditDeviceStepUpRefused(ceremony.userID, ceremony.deviceID, callerSessionID, ReasonPasskeyRefused, "same-as-device-key")
 		return DeviceStepUpStatus{}, ReasonPasskeyRefused
 	}
@@ -461,6 +461,49 @@ func (s *Sessions) auditDeviceStepUpRefused(userID, deviceID, sessionID string, 
 		SessionID: sessionID,
 		Detail:    detail,
 	})
+}
+
+// sameDevicePublicKey reports whether storedThumbprint matches stepUpPub under
+// its canonical RFC 7638 thumbprint OR any of the 15 RFC 4648 non-canonical
+// trailing-bit encodings of the same 32-byte P-256 coordinates (2 unused bits
+// in the 43rd base64url character of X and Y -> 4x4 = 16 total encodings). This
+// guarantees mathematical EC point distinctness even against legacy rows paired
+// before strict base64url decoding was enforced.
+func sameDevicePublicKey(storedThumbprint string, stepUpPub *ecdsa.PublicKey) bool {
+	if storedThumbprint == "" || stepUpPub == nil {
+		return false
+	}
+	var xBuf, yBuf [p256CoordBytes]byte
+	stepUpPub.X.FillBytes(xBuf[:])
+	stepUpPub.Y.FillBytes(yBuf[:])
+	canonX := base64.RawURLEncoding.EncodeToString(xBuf[:])
+	canonY := base64.RawURLEncoding.EncodeToString(yBuf[:])
+	xVariants := coordBase64Variants(canonX)
+	yVariants := coordBase64Variants(canonY)
+	for _, xv := range xVariants {
+		for _, yv := range yVariants {
+			if jwkThumbprint(deviceProofKey{Crv: "P-256", Kty: "EC", X: xv, Y: yv}) == storedThumbprint {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func coordBase64Variants(canon string) [4]string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var out [4]string
+	last := canon[len(canon)-1]
+	idx := strings.IndexByte(alphabet, last)
+	if idx < 0 {
+		return [4]string{canon, canon, canon, canon}
+	}
+	baseIdx := idx &^ 0x03
+	prefix := canon[:len(canon)-1]
+	for i := 0; i < 4; i++ {
+		out[i] = prefix + string(alphabet[baseIdx|i])
+	}
+	return out
 }
 
 func parseDeviceStepUpJWK(raw string) (*ecdsa.PublicKey, string, string, Reason) {

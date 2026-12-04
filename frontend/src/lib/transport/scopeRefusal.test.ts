@@ -126,6 +126,7 @@ describe('scopeRefusal', () => {
         enrolledOnBackend: true,
         localKeyPresent: true,
         invalidated: false,
+        synced: true,
       });
       expect(scopeRefusalPresentation(homeErr)).toEqual(STEP_UP_BIOMETRIC_REFUSAL);
       expect(scopeRefusalPresentation(remoteErr)).toEqual(STEP_UP_PASSKEY_REFUSAL);
