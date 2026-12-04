@@ -537,15 +537,27 @@ func (s *Sessions) auditDeviceStepUpRefused(userID, deviceID, sessionID string, 
 // in the 43rd base64url character of X and Y -> 4x4 = 16 total encodings). This
 // guarantees mathematical EC point distinctness even against legacy rows paired
 // before strict base64url decoding was enforced.
+func ecdsaP256Coords(pub *ecdsa.PublicKey) ([]byte, []byte, bool) {
+	if pub == nil {
+		return nil, nil, false
+	}
+	raw, err := pub.Bytes()
+	if err != nil || len(raw) != 1+2*p256CoordBytes || raw[0] != 0x04 {
+		return nil, nil, false
+	}
+	return raw[1 : 1+p256CoordBytes], raw[1+p256CoordBytes:], true
+}
+
 func sameDevicePublicKey(storedThumbprint string, stepUpPub *ecdsa.PublicKey) bool {
-	if storedThumbprint == "" || stepUpPub == nil {
+	if storedThumbprint == "" {
 		return false
 	}
-	var xBuf, yBuf [p256CoordBytes]byte
-	stepUpPub.X.FillBytes(xBuf[:])
-	stepUpPub.Y.FillBytes(yBuf[:])
-	canonX := base64.RawURLEncoding.EncodeToString(xBuf[:])
-	canonY := base64.RawURLEncoding.EncodeToString(yBuf[:])
+	xBuf, yBuf, ok := ecdsaP256Coords(stepUpPub)
+	if !ok {
+		return false
+	}
+	canonX := base64.RawURLEncoding.EncodeToString(xBuf)
+	canonY := base64.RawURLEncoding.EncodeToString(yBuf)
 	xVariants := coordBase64Variants(canonX)
 	yVariants := coordBase64Variants(canonY)
 	for _, xv := range xVariants {
@@ -586,11 +598,12 @@ func parseDeviceStepUpJWK(raw string) (*ecdsa.PublicKey, string, string, Reason)
 	// Require canonical RFC 4648 base64url encodings of the 32-byte P-256
 	// coordinates so non-canonical trailing bits cannot bypass thumbprint
 	// uniqueness for the same EC point.
-	var xBuf, yBuf [p256CoordBytes]byte
-	pub.X.FillBytes(xBuf[:])
-	pub.Y.FillBytes(yBuf[:])
-	canonX := base64.RawURLEncoding.EncodeToString(xBuf[:])
-	canonY := base64.RawURLEncoding.EncodeToString(yBuf[:])
+	xBuf, yBuf, ok := ecdsaP256Coords(pub)
+	if !ok {
+		return nil, "", "", ReasonMalformedProof
+	}
+	canonX := base64.RawURLEncoding.EncodeToString(xBuf)
+	canonY := base64.RawURLEncoding.EncodeToString(yBuf)
 	if jwk.X != canonX || jwk.Y != canonY {
 		return nil, "", "", ReasonMalformedProof
 	}
