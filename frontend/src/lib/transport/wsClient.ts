@@ -2133,10 +2133,7 @@ export class WSClient {
     }
     // Terminal by construction: a closed client runs no ladder, so a
     // call parked for a transient re-send is settled here with the rest.
-    const closedErr = new DisconnectedError('client closed', { terminal: true });
-    for (const [id] of this.pending.flights()) {
-      this.pending.claim(id)?.reject(closedErr);
-    }
+    this.failPending(new DisconnectedError('client closed', { terminal: true }));
     this.subscribers.clear();
   }
 
