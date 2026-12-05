@@ -1,6 +1,7 @@
 package attachedbackends
 
 import (
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -45,10 +46,9 @@ func TestRunClockJumpWatchDetectsJumpAndIgnoresNormalTicks(t *testing.T) {
 	runClockJumpWatch(ctx, &wg, func() {
 		jumps.Add(1)
 	})
-
-	waitFor(t, "clock jump detected once", func() bool { return jumps.Load() == 1 })
+	waitfor.Until(t, "clock jump detected once", func() bool { return jumps.Load() == 1 })
 	// Let a couple more normal ticks pass to verify no spurious second jump.
-	waitFor(t, "normal ticks after jump", func() bool { return ticks.Load() >= 6 })
+	waitfor.Until(t, "normal ticks after jump", func() bool { return ticks.Load() >= 6 })
 	cancel()
 	wg.Wait()
 

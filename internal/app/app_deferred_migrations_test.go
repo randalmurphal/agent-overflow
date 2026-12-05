@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // seedPendingHistoryRepair leaves the database as an upgrade from before
@@ -50,19 +51,6 @@ func deferredMigrationsPending(t *testing.T, app *App) bool {
 	return pending
 }
 
-// waitFor polls done until it holds. The bound only ends a test whose
-// condition never comes; a loaded shared runner must not reach it.
-func waitFor(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // releaseFirstReads answers both catalog reads the way a client's first
 // page load does, so gated post-boot work starts at once.
 func releaseFirstReads(app *App) {
@@ -93,7 +81,7 @@ func TestDeferredMigrationsFinishInTheBackground(t *testing.T) {
 
 	releaseFirstReads(app)
 	app.startDeferredMigrations()
-	waitFor(t, "the deferred migrations", func() bool { return !deferredMigrationsPending(t, app) })
+	waitfor.Until(t, "the deferred migrations", func() bool { return !deferredMigrationsPending(t, app) })
 	app.stopDeferredMigrations()
 
 	item, _, err := app.store.GetThreadItem("sealed", "i1")
@@ -135,7 +123,7 @@ func TestDeferredMigrationsWaitForTheFirstCatalogReads(t *testing.T) {
 	if _, err := app.ListProjects(); err != nil {
 		t.Fatalf("ListProjects: %v", err)
 	}
-	waitFor(t, "the deferred migrations", func() bool { return !deferredMigrationsPending(t, app) })
+	waitfor.Until(t, "the deferred migrations", func() bool { return !deferredMigrationsPending(t, app) })
 }
 
 // A quit while the run still waits for its first reads returns promptly and
@@ -172,7 +160,7 @@ func TestDeferredMigrationsStopWithoutRecording(t *testing.T) {
 
 	releaseFirstReads(app)
 	app.startDeferredMigrations()
-	waitFor(t, "the first transaction", func() bool { return sealedRowFolded(t, app, "sealed") })
+	waitfor.Until(t, "the first transaction", func() bool { return sealedRowFolded(t, app, "sealed") })
 	stopped := time.Now()
 	app.stopDeferredMigrations()
 	if elapsed := time.Since(stopped); elapsed > 5*time.Second {
@@ -187,7 +175,7 @@ func TestDeferredMigrationsStopWithoutRecording(t *testing.T) {
 
 	app.maintenance.chunkPause = time.Millisecond
 	app.startDeferredMigrations()
-	waitFor(t, "the resumed run", func() bool { return !deferredMigrationsPending(t, app) })
+	waitfor.Until(t, "the resumed run", func() bool { return !deferredMigrationsPending(t, app) })
 	app.stopDeferredMigrations()
 	if _, err := app.store.GetPayloadData("sealed", "orphan"); err == nil {
 		t.Fatal("the resumed run did not prune the orphan")
@@ -223,7 +211,7 @@ func execOnFile(t *testing.T, dbPath, statement string) {
 
 func waitForSends(t *testing.T, recorder *recordingNotificationSender, n int) []notify.Send {
 	t.Helper()
-	waitFor(t, "the deferred migration notice", func() bool { return len(recorder.snapshot()) >= n })
+	waitfor.Until(t, "the deferred migration notice", func() bool { return len(recorder.snapshot()) >= n })
 	return recorder.snapshot()
 }
 

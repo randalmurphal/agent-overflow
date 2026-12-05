@@ -18,6 +18,7 @@ import (
 	"github.com/rjeczalik/notify"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // livenessHarness is a slim fixture for driving the run loop with
@@ -100,7 +101,7 @@ func TestRequestRefreshMissDetectionReinstalls(t *testing.T) {
 		w.livenessQuiet = 0 // every refresh-observed change counts as a miss
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	h.stub.setStatus(gitops.GitStatus{Branch: "main", HasChanges: true, Insertions: 5})
 	h.w.requestRefresh()
@@ -109,8 +110,7 @@ func TestRequestRefreshMissDetectionReinstalls(t *testing.T) {
 	if status.Insertions != 5 {
 		t.Fatalf("broadcast = %+v, want the missed status", status)
 	}
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() >= 2 },
-		"forced reinstall after miss detection")
+	waitfor.Until(t, "forced reinstall after miss detection", func() bool { return h.installs.count() >= 2 })
 }
 
 // A change made while miss detection has the watches out raises no event:
@@ -215,7 +215,7 @@ func TestRequestRefreshPRWarmupDoesNotReinstall(t *testing.T) {
 		w.livenessQuiet = 0
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	h.stub.setStatus(gitops.GitStatus{Branch: "main", OpenPRURL: "https://example.com/pr/1", OpenPRNumber: 1})
 	h.w.requestRefresh()
@@ -237,7 +237,7 @@ func TestRequestRefreshSuppressedWhileEventsFlowing(t *testing.T) {
 	t.Parallel()
 	h := newLivenessHarness(t, nil) // production quiet window (3s)
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	// A real event lands (starting the quiet clock) and its debounced
 	// refresh broadcasts the change.
@@ -265,10 +265,10 @@ func TestLivenessProbeReinstallsAfterSilentMiss(t *testing.T) {
 		w.livenessInterval = 30 * time.Millisecond
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	// Unchanged tree: probes run (no events ever arrived) but stay quiet.
-	waitFor(t, 3*time.Second, func() bool { return h.fastCallCount() >= 2 }, "idle probes")
+	waitfor.Until(t, "idle probes", func() bool { return h.fastCallCount() >= 2 })
 	expectNoUpdate(t, sub, 100*time.Millisecond)
 	if got := h.installs.count(); got != 1 {
 		t.Fatalf("installs = %d, want 1 (clean probe must not reinstall)", got)
@@ -280,8 +280,7 @@ func TestLivenessProbeReinstallsAfterSilentMiss(t *testing.T) {
 	if status.Insertions != 7 {
 		t.Fatalf("broadcast = %+v, want the drifted status", status)
 	}
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() >= 2 },
-		"forced reinstall after probe-detected miss")
+	waitfor.Until(t, "forced reinstall after probe-detected miss", func() bool { return h.installs.count() >= 2 })
 }
 
 // A live event stream stands the probe down entirely: ticks whose
@@ -293,7 +292,7 @@ func TestLivenessProbeSkipsWhileEventsFlowing(t *testing.T) {
 		// open a probe-eligible gap mid-feed.
 		w.livenessInterval = 200 * time.Millisecond
 	})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	// Feed events faster than the interval for several ticks.
 	stop := time.After(700 * time.Millisecond)
@@ -312,7 +311,7 @@ feed:
 	}
 
 	// Silence resumes: the probe comes back.
-	waitFor(t, 3*time.Second, func() bool { return h.fastCallCount() >= 1 }, "probe after silence")
+	waitfor.Until(t, "probe after silence", func() bool { return h.fastCallCount() >= 1 })
 }
 
 // A refresh whose status fetch fails is retried on the polling cadence,
@@ -324,7 +323,7 @@ func TestFailedRefreshIsRetried(t *testing.T) {
 		w.pollInterval = 50 * time.Millisecond
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	h.stub.setStatus(gitops.GitStatus{Branch: "main", HasChanges: true})
 	h.stub.failNext.Store(true)
@@ -398,7 +397,7 @@ func startCountedWatcher(t *testing.T, statusFn, fastFn StatusFn, configure func
 	sub := w.addSubscriber(gitops.GitStatus{Branch: "main"})
 	w.start(gitops.GitStatus{Branch: "main"})
 	t.Cleanup(w.stop)
-	waitFor(t, 3*time.Second, func() bool { return installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return installs.count() == 1 })
 	return w, installs, sub, ws
 }
 
@@ -425,7 +424,7 @@ func TestSlowRequestedRefreshAfterAnEventDoesNotReinstall(t *testing.T) {
 	})
 
 	w.eventsCh <- writeEvent(filepath.Join(ws, "f.txt"))
-	waitFor(t, 3*time.Second, func() bool { return len(w.eventsCh) == 0 }, "event handled")
+	waitfor.Until(t, "event handled", func() bool { return len(w.eventsCh) == 0 })
 	w.requestRefresh()
 	if got := recvWithin(t, sub, 3*time.Second); got.Insertions != 5 {
 		t.Fatalf("broadcast = %+v, want the change", got)
@@ -492,7 +491,7 @@ func TestLivenessProbeWithAnEventDuringItDoesNotReinstall(t *testing.T) {
 	if got := recvWithin(t, sub, 3*time.Second); !got.Equal(drifted) {
 		t.Fatalf("broadcast = %+v, want the drift from the event's refresh", got)
 	}
-	waitFor(t, 3*time.Second, func() bool { return probes.Load() >= 2 }, "a probe after the event's refresh")
+	waitfor.Until(t, "a probe after the event's refresh", func() bool { return probes.Load() >= 2 })
 	if got := installs.count(); got != 1 {
 		t.Fatalf("installs = %d, want 1 (an event during the probe explains its drift)", got)
 	}

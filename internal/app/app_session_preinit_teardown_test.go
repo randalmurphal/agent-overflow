@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -131,7 +132,7 @@ func TestStartupFailureReaperTearsDownAlone(t *testing.T) {
 	if err := f.app.startSessionTakingLock(t.Context(), f.thread.ID); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the reaper to tear the session down", func() bool {
+	waitfor.Until(t, "the reaper to tear the session down", func() bool {
 		_, ok := f.app.sessionManager().get(f.thread.ID)
 		draft, _, _ := f.app.store.GetThreadDraft(f.thread.ID)
 		return !ok && strings.Contains(draft.Content, preinitQueued) && syscall.Kill(f.mockPID(), 0) != nil
@@ -158,7 +159,7 @@ func TestStartupFailureReaperLeavesARetrysReplacement(t *testing.T) {
 	unlock := app.threadLocks().Lock(thread.ID)
 	reaped := make(chan error, 1)
 	go func() { reaped <- app.teardownDeadPreInitSession(thread.ID, "dead") }()
-	waitFor(t, "the reaper to wait for the retry's lock", func() bool { return app.threadLocks().Refs(thread.ID) == 2 })
+	waitfor.Until(t, "the reaper to wait for the retry's lock", func() bool { return app.threadLocks().Refs(thread.ID) == 2 })
 	if err := app.stopExistingSessionLocked(thread.ID); err != nil {
 		t.Fatal(err)
 	}

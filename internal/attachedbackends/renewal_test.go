@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // One minute is deviceclient's renewMargin: a credential this close to
@@ -31,17 +32,6 @@ func seedExpiring(t *testing.T, dir string, p *peer, in time.Duration) {
 		ExpiresAtMs:   time.Now().Add(in).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
-}
-
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s did not happen", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // TestCarrierRenewsBeforeItsWindowClosesAndReportsTheVerdict — a held
@@ -78,7 +68,7 @@ func TestCarrierRenewsBeforeItsWindowClosesAndReportsTheVerdict(t *testing.T) {
 	// The peer issues every credential with the same short window, so the
 	// rotations repeat about every 200ms: any successor proves the renewal
 	// ran, and the next one is what meets the revocation below.
-	waitFor(t, "the rotation", func() bool {
+	waitfor.Until(t, "the rotation", func() bool {
 		stored, err := deviceclient.LoadSession(dir, "peer")
 		return err == nil && stored.Credential != "credential-0"
 	})
@@ -90,7 +80,7 @@ func TestCarrierRenewsBeforeItsWindowClosesAndReportsTheVerdict(t *testing.T) {
 	}
 
 	p.revoke()
-	waitFor(t, "the verdict", func() bool { return len(removed()) == 1 })
+	waitfor.Until(t, "the verdict", func() bool { return len(removed()) == 1 })
 	if got := removed(); got[0].ID != "peer" || got[0].Reason != RemovedByComputer {
 		t.Errorf("observer told %v, want the one ended pairing with its reason", got)
 	}
@@ -113,7 +103,7 @@ func TestRemovingACarrierStopsItsRenewal(t *testing.T) {
 	if _, err := manager.carrier(context.Background(), "peer"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the renewal loop starts", func() bool { return renewalRunning() })
+	waitfor.Until(t, "the renewal loop starts", func() bool { return renewalRunning() })
 	if err := manager.Remove("peer"); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +179,7 @@ func TestCloseJoinsAnIdleRenewal(t *testing.T) {
 	if _, err := manager.carrier(context.Background(), "peer"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the renewal loop starts", func() bool { return renewalRunning() })
+	waitfor.Until(t, "the renewal loop starts", func() bool { return renewalRunning() })
 	// One P: the cancelled loop cannot run until Close blocks, so only a
 	// Close that waits for it sees it gone.
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))

@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 )
@@ -36,7 +37,7 @@ func sendsPendingFrames(t *testing.T, app *App, rec *emitRecorder, threadID stri
 // A test that replaces app.triage waits first: the worker reads the router.
 func waitSendsPendingIdle(t *testing.T, app *App) {
 	t.Helper()
-	waitFor(t, "sends-pending publisher to go idle", func() bool {
+	waitfor.Until(t, "sends-pending publisher to go idle", func() bool {
 		s := &app.sendsPending
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -151,7 +152,7 @@ func TestSendsPendingSpansTheFlushToItsEcho(t *testing.T) {
 	if !app.triage.FlushQueuedItems(thread.ID) {
 		t.Fatal("queue did not drain")
 	}
-	waitFor(t, "the steer to register its pending send", func() bool {
+	waitfor.Until(t, "the steer to register its pending send", func() bool {
 		return app.triage.HasPendingSendForThread(thread.ID) && rec.hasEvent(string(eventchan.ProviderQueueFlushed))
 	})
 	assertSendsPendingFrames(t, app, rec, thread.ID, "flushed, awaiting the echo", true)
@@ -268,7 +269,7 @@ func TestSendsPendingClearsOnDispatcherExits(t *testing.T) {
 		// An empty message (admitted by older clients) is settled and
 		// dropped rather than delivered or requeued.
 		app.enqueueFlushDispatch(thread.ID, []triage.QueuedFlushItem{{ID: "q1", Payload: json.RawMessage(`{}`), NoRow: true}})
-		waitFor(t, "the dispatch worker to finish", func() bool {
+		waitfor.Until(t, "the dispatch worker to finish", func() bool {
 			app.flushDispatch.mu.Lock()
 			defer app.flushDispatch.mu.Unlock()
 			return !app.flushDispatch.running[thread.ID]

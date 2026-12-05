@@ -16,6 +16,7 @@ import (
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // fakeEvent satisfies notify.EventInfo for injecting synthetic fs
@@ -158,10 +159,8 @@ func newRebuildHarness(t *testing.T, initialRoots []gitops.WatchRoot, configure 
 	// Wait past the run loop's startup recompute and the refresh this
 	// event causes, so a test arming statusGate can't accidentally gate
 	// that refresh, and completedCallCount baselines start settled.
-	waitFor(t, 3*time.Second, func() bool { return h.rootsCalls() == 1 },
-		"startup recompute to settle")
-	waitFor(t, 3*time.Second, func() bool { return h.stub.completedCallCount() >= 1 },
-		"startup refresh to settle")
+	waitfor.Until(t, "startup recompute to settle", func() bool { return h.rootsCalls() == 1 })
+	waitfor.Until(t, "startup refresh to settle", func() bool { return h.stub.completedCallCount() >= 1 })
 	return h
 }
 
@@ -230,23 +229,6 @@ func isolateGlobalGitConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 }
 
-func waitFor(t *testing.T, d time.Duration, cond func() bool, msg string) {
-	t.Helper()
-	deadline := time.After(d)
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if cond() {
-			return
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("timed out after %s: %s", d, msg)
-		case <-ticker.C:
-		}
-	}
-}
-
 // TestRebuildOnNewDirUnderAncestorRoot: a directory appearing directly
 // under a KindAncestor root is covered by no existing root, so the
 // watcher must recompute roots and reinstall with the new set.
@@ -269,8 +251,7 @@ func TestRebuildOnNewDirUnderAncestorRoot(t *testing.T) {
 	h.set(func(h *rebuildHarness) { h.rootsResult = grown })
 
 	h.w.eventsCh <- createEvent(newDir)
-	waitFor(t, 3*time.Second, func() bool { return h.installCount() == 2 },
-		"reinstall with grown root set")
+	waitfor.Until(t, "reinstall with grown root set", func() bool { return h.installCount() == 2 })
 	if got := h.lastInstall(); len(got) != 3 || got[2].Path != newDir {
 		t.Fatalf("reinstalled roots = %+v, want grown set including %s", got, newDir)
 	}
@@ -568,8 +549,7 @@ func TestGitignoreEventRecomputesButSkipsIdenticalReinstall(t *testing.T) {
 
 	base := h.rootsCalls()
 	h.w.eventsCh <- writeEvent(filepath.Join(h.ws, ".gitignore"))
-	waitFor(t, 3*time.Second, func() bool { return h.rootsCalls() == base+1 },
-		"rootsFn recompute after .gitignore event")
+	waitfor.Until(t, "rootsFn recompute after .gitignore event", func() bool { return h.rootsCalls() == base+1 })
 	if installs := h.installCount(); installs != 1 {
 		t.Fatalf("installs = %d, want 1 — identical roots must not reinstall", installs)
 	}
@@ -601,8 +581,7 @@ func TestIndexWriteTriggersRebuild(t *testing.T) {
 	}
 
 	h.w.eventsCh <- writeEvent(filepath.Join(gitDir, "index"))
-	waitFor(t, 3*time.Second, func() bool { return h.rootsCalls() == base+1 },
-		"rootsFn recompute after index write")
+	waitfor.Until(t, "rootsFn recompute after index write", func() bool { return h.rootsCalls() == base+1 })
 }
 
 // TestGlobalIgnoreFileEventTriggersRebuild: an event for a root's
@@ -633,8 +612,7 @@ func TestGlobalIgnoreFileEventTriggersRebuild(t *testing.T) {
 	}
 
 	h.w.eventsCh <- writeEvent(filepath.Join(ignoreDir, "ignore"))
-	waitFor(t, 3*time.Second, func() bool { return h.rootsCalls() == base+1 },
-		"rootsFn recompute after global-ignore edit")
+	waitfor.Until(t, "rootsFn recompute after global-ignore edit", func() bool { return h.rootsCalls() == base+1 })
 }
 
 // TestRebuildRecomputeFailureRetriesAtNextEdge: a rootsFn error keeps
@@ -674,8 +652,7 @@ func TestRebuildRecomputeFailureRetriesAtNextEdge(t *testing.T) {
 		h.rootsResult = grown
 	})
 	h.w.eventsCh <- writeEvent(filepath.Join(h.ws, "unrelated.txt"))
-	waitFor(t, 3*time.Second, func() bool { return h.installCount() == 2 },
-		"reinstall after recompute retry on a plain refresh edge")
+	waitfor.Until(t, "reinstall after recompute retry on a plain refresh edge", func() bool { return h.installCount() == 2 })
 }
 
 // TestOverflowBurstForcesReinstall: when the event queue fills, notify
@@ -695,8 +672,7 @@ func TestOverflowBurstForcesReinstall(t *testing.T) {
 	entered := h.statusEnteredCount()
 	h.set(func(h *rebuildHarness) { h.statusGate = gate })
 	h.w.eventsCh <- writeEvent(filepath.Join(h.ws, "spark.txt"))
-	waitFor(t, 3*time.Second, func() bool { return h.statusEnteredCount() > entered },
-		"run loop to reach the gated statusFn")
+	waitfor.Until(t, "run loop to reach the gated statusFn", func() bool { return h.statusEnteredCount() > entered })
 
 	base := h.rootsCalls()
 	installsBefore := h.installCount()
@@ -705,10 +681,11 @@ func TestOverflowBurstForcesReinstall(t *testing.T) {
 	}
 	h.set(func(h *rebuildHarness) { h.statusGate = nil })
 	close(gate)
+	waitfor.Until(t,
 
-	waitFor(t, 5*time.Second, func() bool {
-		return h.rootsCalls() > base && h.installCount() > installsBefore
-	}, "pessimistic recompute + forced reinstall after a full-queue drain")
+		"pessimistic recompute + forced reinstall after a full-queue drain", func() bool {
+			return h.rootsCalls() > base && h.installCount() > installsBefore
+		})
 }
 
 // TestStopDuringRebuildDoesNotLeakWatches: stop() concurrent with a
@@ -738,8 +715,7 @@ func TestStopDuringRebuildDoesNotLeakWatches(t *testing.T) {
 		h.installGate = gate
 	})
 	h.w.eventsCh <- createEvent(subA)
-	waitFor(t, 3*time.Second, func() bool { return h.installStartedCount() > startedBefore },
-		"run loop to enter the gated installFn")
+	waitfor.Until(t, "run loop to enter the gated installFn", func() bool { return h.installStartedCount() > startedBefore })
 
 	stopped := make(chan struct{})
 	go func() {
@@ -911,8 +887,7 @@ func TestUnignoreRestoresWatch(t *testing.T) {
 	if err := os.WriteFile(gitignore, []byte("\n"), 0o644); err != nil {
 		t.Fatalf("rewrite .gitignore: %v", err)
 	}
-	waitFor(t, 5*time.Second, func() bool { return installs.count() >= 2 },
-		"reinstall after un-ignoring node_modules")
+	waitfor.Until(t, "reinstall after un-ignoring node_modules", func() bool { return installs.count() >= 2 })
 	installs.awaitRefreshAfterInstall(t)
 
 	stub.setStatus(gitops.GitStatus{Branch: "main", FileCount: 1})
@@ -1024,14 +999,12 @@ func TestRecreatedSubtreeRegainsWatch(t *testing.T) {
 				roots.open()
 				// The recompute finds src gone and reinstalls without it, so
 				// the recreate below meets the ancestor root alone.
-				waitFor(t, 5*time.Second, func() bool { return installs.count() >= 2 },
-					"reinstall without the deleted src root")
+				waitfor.Until(t, "reinstall without the deleted src root", func() bool { return installs.count() >= 2 })
 			}
 			if err := os.Mkdir(srcDir, 0o755); err != nil {
 				t.Fatalf("recreate src: %v", err)
 			}
-			waitFor(t, 5*time.Second, func() bool { return installs.count() >= tc.installs },
-				"reinstall after src recreate")
+			waitfor.Until(t, "reinstall after src recreate", func() bool { return installs.count() >= tc.installs })
 			installs.awaitRefreshAfterInstall(t)
 
 			stub.setStatus(gitops.GitStatus{Branch: "main", FileCount: 1})
@@ -1115,8 +1088,7 @@ func TestDirCreatedDuringReinstallIsWatched(t *testing.T) {
 		t.Fatalf("mkdir lib: %v", err)
 	}
 	open()
-	waitFor(t, 5*time.Second, func() bool { return installs.count() >= 3 },
-		"reinstall covering the directory created while the watches were out")
+	waitfor.Until(t, "reinstall covering the directory created while the watches were out", func() bool { return installs.count() >= 3 })
 	installs.awaitRefreshAfterInstall(t)
 
 	stub.setStatus(gitops.GitStatus{Branch: "main", FileCount: 1})
@@ -1192,9 +1164,7 @@ func TestRootReplacedDuringInstallIsRewatched(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 	t.Cleanup(sub.Close)
-
-	waitFor(t, 5*time.Second, func() bool { return installs.count() >= 2 },
-		"reinstall of the root replaced during the install")
+	waitfor.Until(t, "reinstall of the root replaced during the install", func() bool { return installs.count() >= 2 })
 	installs.awaitRefreshAfterInstall(t)
 
 	stub.setStatus(gitops.GitStatus{Branch: "main", FileCount: 1})

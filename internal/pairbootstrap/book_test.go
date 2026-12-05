@@ -1,6 +1,7 @@
 package pairbootstrap
 
 import (
+	"agent-overflow/internal/testutil/waitfor"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -95,19 +96,6 @@ func heldMintWindow(t *testing.T, b *Book, id string) (Snapshot, *gate, <-chan e
 	return view, g, revealed
 }
 
-// waitFor polls until cond holds. The bound only ends a test whose
-// condition never comes.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 func (b *Book) pendingLink() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -143,7 +131,7 @@ func TestCloseJoinsAnInFlightMintAndAnswersForItsInvitation(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- b.Close(old.WindowID, EndedClosed) }()
 	// The window is removed before its mint finishes.
-	waitFor(t, "the close to remove the window", func() bool { return !b.Snapshot(old.WindowID).Open })
+	waitfor.Until(t, "the close to remove the window", func() bool { return !b.Snapshot(old.WindowID).Open })
 	g.open()
 	if err := <-closed; !errors.Is(err, errStorage) {
 		t.Fatalf("close during the mint = %v, want the late invitation's cancellation error", err)
@@ -229,7 +217,7 @@ func TestAFailedCancellationRetriesItselfUntilDurable(t *testing.T) {
 	if err := b.Close(w.WindowID, EndedClosed); !errors.Is(err, errStorage) {
 		t.Fatalf("close = %v, want the storage error", err)
 	}
-	waitFor(t, "two retries", func() bool { return l.count("retried") >= 3 })
+	waitfor.Until(t, "two retries", func() bool { return l.count("retried") >= 3 })
 	b.mu.Lock()
 	wait := b.pending.wait
 	b.mu.Unlock()
@@ -240,7 +228,7 @@ func TestAFailedCancellationRetriesItselfUntilDurable(t *testing.T) {
 		t.Fatal("an invitation was confirmable while its retries failed")
 	}
 	l.fail(false)
-	waitFor(t, "a durable retry", func() bool { return b.pendingLink() == "" })
+	waitfor.Until(t, "a durable retry", func() bool { return b.pendingLink() == "" })
 }
 
 // A cancellation made durable by a close while a retry is scheduled ends
@@ -276,7 +264,7 @@ func TestExpiryRetiresTheInvitation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = b.Close(w.WindowID, EndedClosed) })
 	handshake(t, b, newClient(t))
-	waitFor(t, "expiry to cancel the invitation", func() bool { return l.count("expiring") == 1 })
+	waitfor.Until(t, "expiry to cancel the invitation", func() bool { return l.count("expiring") == 1 })
 	if b.Snapshot(w.WindowID).Open {
 		t.Fatal("expired window remained open")
 	}
@@ -379,8 +367,8 @@ func TestAnApprovalAdmittedBeforeTheDeadlineCompletesAfterIt(t *testing.T) {
 	if !wroteAfterDeadline {
 		t.Fatal("the approval's write did not run past the deadline")
 	}
-	waitFor(t, "the expiry's cancellation", func() bool { return l.count("approved") == 1 })
-	waitFor(t, "the expiry to finish", func() bool { return b.pendingLink() == "" })
+	waitfor.Until(t, "the expiry's cancellation", func() bool { return l.count("approved") == 1 })
+	waitfor.Until(t, "the expiry to finish", func() bool { return b.pendingLink() == "" })
 	if b.Snapshot(w.WindowID).Open {
 		t.Fatal("the window stayed open past its expiry")
 	}
@@ -396,7 +384,7 @@ func TestAReplacementWaitsForAnEarlierCloseToFinish(t *testing.T) {
 	l.fail(true)
 	closed := make(chan error, 1)
 	go func() { closed <- b.Close(old.WindowID, EndedClosed) }()
-	waitFor(t, "the close to remove the window", func() bool { return !b.Snapshot(old.WindowID).Open })
+	waitfor.Until(t, "the close to remove the window", func() bool { return !b.Snapshot(old.WindowID).Open })
 	replacementWaits := make(chan struct{}, 1)
 	// Set before the replacement starts; the close holds turn already.
 	b.turn.waiting = func() {
@@ -559,7 +547,7 @@ func TestStopRetiresTheWindowAndEndsEveryRetry(t *testing.T) {
 	if err := b.Close(w.WindowID, EndedClosed); !errors.Is(err, errStorage) {
 		t.Fatalf("close = %v, want the storage error", err)
 	}
-	waitFor(t, "a retry", func() bool { return l.count("stopped") >= 2 })
+	waitfor.Until(t, "a retry", func() bool { return l.count("stopped") >= 2 })
 	if err := b.Stop(); !errors.Is(err, errStorage) {
 		t.Fatalf("stop with an unfinished cancellation = %v, want the storage error", err)
 	}

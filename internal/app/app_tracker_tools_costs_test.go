@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/harness/trackerfake"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/transport"
 )
@@ -34,7 +35,7 @@ func toolRoutes(t *testing.T, f *trackerBoardFixture, threadID, endpoint, tool s
 	}
 	done := trackerWriteCall(t, f.a, endpoint, tool, args)
 	var result [2]any
-	waitFor(t, "the call's answer or its approval", func() bool {
+	waitfor.Until(t, "the call's answer or its approval", func() bool {
 		select {
 		case result = <-done:
 			return true

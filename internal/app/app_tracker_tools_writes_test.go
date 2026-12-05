@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/harness/trackerfake"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/transport"
 )
@@ -52,11 +53,11 @@ func TestTrackerWriteOfOneCommentTwiceAtOnceSendsItOnce(t *testing.T) {
 	}
 	args := map[string]any{"keys": []string{"WEB-1"}, "comment": "Checked on Safari."}
 	first := trackerWriteCall(t, f.a, endpoint, "ticket_update", args)
-	waitFor(t, "the first call's comment held", func() bool { return heldRequests(f, commentRoute) == 1 })
+	waitfor.Until(t, "the first call's comment held", func() bool { return heldRequests(f, commentRoute) == 1 })
 	second := trackerWriteCall(t, f.a, endpoint, "ticket_update", args)
 	var secondResult [2]any
 	answered := false
-	waitFor(t, "the second call's answer, or its comment held", func() bool {
+	waitfor.Until(t, "the second call's answer, or its comment held", func() bool {
 		select {
 		case secondResult = <-second:
 			answered = true
@@ -93,7 +94,7 @@ func TestTrackerWriteLostCommentIsNotAPersonsComment(t *testing.T) {
 	}
 	args := map[string]any{"keys": []string{"WEB-1"}, "comment": "Fixed in the login form."}
 	lost := trackerWriteCall(t, f.a, endpoint, "ticket_update", args)
-	waitFor(t, "the agent's comment held", func() bool { return heldRequests(f, commentRoute) == 1 })
+	waitfor.Until(t, "the agent's comment held", func() bool { return heldRequests(f, commentRoute) == 1 })
 	if err := f.e.Release(trackerBoardOrigin, commentRoute, true); err != nil {
 		t.Fatal(err)
 	}

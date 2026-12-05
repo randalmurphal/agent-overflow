@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/highlight"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // liveRecorder collects pushes and replays them as a client applies them: a
@@ -89,7 +90,7 @@ func newLiveService(t *testing.T) (*Service, *liveRecorder) {
 func waitPush(t *testing.T, rec *liveRecorder, item string, fence, seq int) LiveCodeEvent {
 	t.Helper()
 	var found LiveCodeEvent
-	waitFor(t, func() bool {
+	waitfor.Until(t, "condition", func() bool {
 		for _, event := range rec.snapshot() {
 			if event.ItemID == item && event.Fence == fence && event.Seq == seq {
 				found = event
@@ -112,17 +113,6 @@ func holdLiveWorkers(service *Service) (release func()) {
 		for range cap(slots) {
 			<-slots
 		}
-	}
-}
-
-func waitFor(t *testing.T, condition func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !condition() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition timed out")
-		}
-		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -197,7 +187,7 @@ func testLiveStream(t *testing.T, langName, body string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	service.EndAssistantText("t", "i", text)
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 
 	checkMu.Lock()
 	defer checkMu.Unlock()
@@ -241,7 +231,7 @@ func TestLivePushesArePaced(t *testing.T) {
 	}
 	elapsed := time.Since(start)
 	service.EndAssistantText("t", "i", "")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	pushes := 0
 	for _, event := range rec.snapshot() {
 		if !event.Final && event.Seq > 1 {
@@ -272,7 +262,7 @@ func TestLiveResyncPushesTheOpenFenceWhole(t *testing.T) {
 		t.Fatalf("resync of an unknown row reported fence %d", open)
 	}
 	service.ObserveAssistantTextDelta("t", "i", "", "```\nprose\n")
-	waitFor(t, func() bool { _, ok := finalFor(rec.snapshot(), 0); return ok })
+	waitfor.Until(t, "condition", func() bool { _, ok := finalFor(rec.snapshot(), 0); return ok })
 	if open := service.ResyncLiveCode("t", "i"); open != -1 {
 		t.Fatalf("resync between fences reported fence %d, want -1", open)
 	}
@@ -300,7 +290,7 @@ func TestLiveEndTexts(t *testing.T) {
 				service.EndAssistantText("t", "i", text)
 			}
 			release()
-			waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+			waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 			events := rec.snapshot()
 			for index, source := range tc.want {
 				final, ok := finalFor(events, index)
@@ -316,7 +306,7 @@ func TestLiveFollowsOnlyFencesItCanHighlight(t *testing.T) {
 	service, rec := newLiveService(t)
 	service.ObserveAssistantTextDelta("t", "i", "", "```\nplain fence\n```\n```go\nx := \xff\n")
 	service.EndAssistantText("t", "i", "")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	events := rec.snapshot()
 	if len(events) != 2 || events[0].Fence != 1 || events[0].Seq != 1 {
 		t.Fatalf("events %+v, want the invalid fence's announcement and stop", events)
@@ -338,7 +328,7 @@ func TestLiveTreeBudgetFallsBackToWholeParses(t *testing.T) {
 	}
 	service.EndAssistantText("t", "a", "")
 	service.EndAssistantText("t", "b", "")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	if got := service.live.treeBytes.Load(); got != 0 {
 		t.Fatalf("tree budget holds %d bytes after both rows ended", got)
 	}
@@ -348,14 +338,14 @@ func TestLivePurgeAndCloseRelease(t *testing.T) {
 	service, rec := newLiveService(t)
 	service.ObserveAssistantTextDelta("t1", "i", "", "```go\nx := 1\n")
 	service.ObserveAssistantTextDelta("t2", "i", "", "```go\nx := 1\n")
-	waitFor(t, func() bool { return len(rec.snapshot()) == 4 })
+	waitfor.Until(t, "condition", func() bool { return len(rec.snapshot()) == 4 })
 	service.PurgeThread("t1")
 	if got := service.LiveItemCount(); got != 1 {
 		t.Fatalf("rows after purge = %d, want 1", got)
 	}
 	// The purged row's open fence is stopped, so a client showing it does
 	// not wait for pushes that will not come.
-	waitFor(t, func() bool { return len(rec.snapshot()) == 5 })
+	waitfor.Until(t, "condition", func() bool { return len(rec.snapshot()) == 5 })
 	stop := rec.snapshot()[4]
 	if stop.ThreadID != "t1" || !stop.Final || stop.ContentKey != "" || stop.LineHashes != nil || stop.Seq != 3 {
 		t.Fatalf("purge push = %+v, want a stop of the open fence", stop)
@@ -403,7 +393,7 @@ func TestLiveAnnouncesAFenceBeforeTheCallerEmitsItsText(t *testing.T) {
 	}
 	release()
 	service.EndAssistantText("t", "i", "")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	if len(rec.gaps) > 0 {
 		t.Fatalf("pushes a client could not apply in order: %v", rec.gaps)
 	}
@@ -459,7 +449,7 @@ func TestLiveReplacedTextFinalsOutrankStreamedPushes(t *testing.T) {
 	service.ObserveAssistantTextDelta("t", "i", "", "y := 2\n")
 	waitPush(t, rec, "i", 0, 3)
 	service.EndAssistantText("t", "i", "```go\nz := 3\n```")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	if got := rec.fence("t", "i", 0); !got.final || got.key != highlight.FrontendContentKey("z := 3") {
 		t.Fatalf("fence 0 ended %+v, want the replacement's final", got)
 	}
@@ -482,7 +472,7 @@ func TestLiveEndAssistantTextRetainsTrailingFenceOpenerWithoutNewline(t *testing
 	service, rec := newLiveService(t)
 	service.ObserveAssistantTextDelta("t", "i", "", "```go")
 	service.EndAssistantText("t", "i", "```go")
-	waitFor(t, func() bool { return service.LiveItemCount() == 0 })
+	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
 	if got := rec.fence("t", "i", 0); !got.final {
 		t.Fatalf("fence 0 ended %+v, want final push for trailing languaged fence opener", got)
 	}

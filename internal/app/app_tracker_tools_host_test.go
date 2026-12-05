@@ -11,10 +11,12 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/trackertools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
+
 	"github.com/google/uuid"
 )
 
@@ -42,7 +44,7 @@ func trackerWriteThread(t *testing.T, f *trackerBoardFixture, mode provider.Runt
 func trackerWritePrompt(t *testing.T, a *App, threadID string) (provider.ApprovalRequest, trackertools.Approval) {
 	t.Helper()
 	var open provider.ApprovalRequest
-	waitFor(t, "the tracker write's approval", func() bool {
+	waitfor.Until(t, "the tracker write's approval", func() bool {
 		for _, req := range a.triage.PendingInteractiveRequests(threadID).Approvals {
 			if req.Kind == triage.ApprovalKindTrackerWrite {
 				open = req

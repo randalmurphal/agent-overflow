@@ -17,7 +17,9 @@ import (
 
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/owndevices"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
+
 	"github.com/coder/websocket"
 )
 
@@ -105,7 +107,7 @@ func TestCarrierReachabilityParksRenewalAndRecoversViaProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "initial renewal loop running", renewalRunning)
+	waitfor.Until(t, "initial renewal loop running", renewalRunning)
 	if _, err := held.Manifest(context.Background()); err != nil {
 		t.Fatalf("initial manifest: %v", err)
 	}
@@ -118,7 +120,7 @@ func TestCarrierReachabilityParksRenewalAndRecoversViaProbe(t *testing.T) {
 	}
 
 	// KeepRenewed should be parked while unreachable.
-	waitFor(t, "renewal parked while unreachable", func() bool { return !renewalRunning() })
+	waitfor.Until(t, "renewal parked while unreachable", func() bool { return !renewalRunning() })
 
 	// Passive Manifest polls must answer immediately from cache without dialing.
 	bootstrapBefore := bootstrapHits.Load()
@@ -141,9 +143,8 @@ func TestCarrierReachabilityParksRenewalAndRecoversViaProbe(t *testing.T) {
 	// Bring the computer back online and signal a network/wake event.
 	down.Store(false)
 	manager.NotifyNetworkChange()
-
-	waitFor(t, "SetReachable emitted after probe recovery", func() bool { return reachableCount() == 1 })
-	waitFor(t, "renewal restarted after recovery", renewalRunning)
+	waitfor.Until(t, "SetReachable emitted after probe recovery", func() bool { return reachableCount() == 1 })
+	waitfor.Until(t, "renewal restarted after recovery", renewalRunning)
 	if healthzHits.Load() == 0 {
 		t.Fatal("recovery did not verify /healthz")
 	}
@@ -185,7 +186,7 @@ func TestCarrierHTTP503OnRenewalDoesNotParkAsUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "renewal attempted /auth/token", func() bool { return tokenHits.Load() >= 1 })
+	waitfor.Until(t, "renewal attempted /auth/token", func() bool { return tokenHits.Load() >= 1 })
 	if _, down := held.unreachableError(); down {
 		t.Fatal("HTTP 503 from live backend marked carrier unreachable")
 	}
@@ -265,7 +266,7 @@ func TestCarrierCarryUpgradeOnlyMarksReachableOn101(t *testing.T) {
 	if _, err := held.Manifest(context.Background()); err == nil {
 		t.Fatal("manifest while down succeeded")
 	}
-	waitFor(t, "renewal parked while down", func() bool { return !renewalRunning() })
+	waitfor.Until(t, "renewal parked while down", func() bool { return !renewalRunning() })
 
 	// A failed CarryUpgrade attempt must NOT mark the carrier reachable.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -291,12 +292,11 @@ func TestCarrierCarryUpgradeOnlyMarksReachableOn101(t *testing.T) {
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "")
-
-	waitFor(t, "101 upgrade emitted SetReachable", func() bool { return reachable.Load() == 1 })
+	waitfor.Until(t, "101 upgrade emitted SetReachable", func() bool { return reachable.Load() == 1 })
 	if _, isDown := held.unreachableError(); isDown {
 		t.Fatal("carrier still marked unreachable after 101 upgrade")
 	}
-	waitFor(t, "renewal restarted after 101 upgrade", renewalRunning)
+	waitfor.Until(t, "renewal restarted after 101 upgrade", renewalRunning)
 }
 
 // TestCarrierManifestBodyReadErrorDoesNotMarkUnreachable verifies that a
@@ -645,7 +645,7 @@ func TestCarrierFlappingPeerBackoffGrowsInsteadOfLoopingAt1s(t *testing.T) {
 		nextWait(wantWait)
 		advanceClock(step)
 		fire <- probeNow()
-		waitFor(t, "healthz marked reachable", func() bool { return reachable.Load() == wantReachable })
+		waitfor.Until(t, "healthz marked reachable", func() bool { return reachable.Load() == wantReachable })
 	}
 
 	flap(time.Second, time.Second, 1)
@@ -970,7 +970,7 @@ func TestCarrierProbeRecognizesStartingPeerAndSurfacesStartupProgress(t *testing
 
 	// Bring the peer up in starting/migrating mode.
 	down.Store(false)
-	waitFor(t, "starting peer cleared offline cache", func() bool { return reachable.Load() == 1 })
+	waitfor.Until(t, "starting peer cleared offline cache", func() bool { return reachable.Load() == 1 })
 
 	_, err = held.Manifest(context.Background())
 	var starting *transport.BackendStartingError
