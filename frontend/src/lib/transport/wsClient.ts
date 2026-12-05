@@ -698,20 +698,15 @@ export function rpcWaitMs(methodId: number | undefined): number {
 // RPC without claiming it.
 interface PendingFlight {
   // The frame to re-send if a TRANSIENT close kills this call, or null:
-  // every call off the retry allowlist, and a call whose frame has moved
-  // to `parked`. Holding it costs a reference to the params the caller
+  // every call off the retry allowlist, and a call that already used its
+  // one re-send. Holding it costs a reference to the params the caller
   // already owns, so it is populated only for allowlisted calls: an
   // ordinary RPC's arguments (a full prompt, an attachment manifest) stay
   // collectable the moment the send completes.
   retry: ClientRPCFrame | null;
-  // The frame awaiting its one re-send on the next open. Set only by
-  // failPending, which moves it out of `retry` so a call is parked at most
-  // once; cleared only by resendParked. A parked call keeps its running
-  // timeout, and its frame goes with the entry when the call settles.
-  parked: ClientRPCFrame | null;
-  // Admission time, refreshed by a transient-close re-send. The staleness
-  // watchdog reads it to tell "a response may still be arriving" from
-  // "nothing has come back for a long time".
+  // When the frame was last written, or 0 while it waits in the queue.
+  // The staleness watchdog reads it to tell "a response may still be
+  // arriving" from "nothing has come back for a long time".
   sentAt: number;
 }
 
@@ -723,18 +718,23 @@ interface Pending extends PendingFlight {
 
 type ClaimedCall = Pick<Pending, 'resolve' | 'reject'>;
 
+declare const wireSlot: unique symbol;
+// An RPC frame PendingRPCs.nextForWire released for writing. sendFrame
+// accepts no other RPC frame, so every RPC write goes through the queue.
+type SlottedRPCFrame = ClientRPCFrame & { readonly [wireSlot]: true };
+type WireFrame = Exclude<ClientFrame, ClientRPCFrame> | SlottedRPCFrame;
+
 // PendingRPCs holds the outstanding RPCs by id. `claim` is the only way an
-// entry leaves, so removal and timer disarm cannot be separated and a
-// call cannot be settled twice: the caller that claims it settles it.
+// entry leaves, so removal, timer disarm and dequeue cannot be separated
+// and a call cannot be settled twice: the caller that claims it settles it.
 class PendingRPCs {
   private readonly byId = new Map<string, Pending>();
+  // Frames waiting to be written, oldest first (Map insertion order). A
+  // frame leaves when nextForWire hands it out or its call is claimed.
+  private readonly unsent = new Map<string, ClientRPCFrame>();
 
   get size(): number {
     return this.byId.size;
-  }
-
-  has(id: string): boolean {
-    return this.byId.has(id);
   }
 
   add(id: string, call: Pending): void {
@@ -745,9 +745,31 @@ class PendingRPCs {
     const call = this.byId.get(id);
     if (call === undefined) return undefined;
     this.byId.delete(id);
+    this.unsent.delete(id);
     // A no-op when the timer is what claimed the call.
     clearTimeout(call.timer);
     return call;
+  }
+
+  // queue schedules a call's frame for writing. A settled call has given
+  // its answer, so its frame must never be written.
+  queue(id: string, frame: ClientRPCFrame): void {
+    if (this.byId.has(id)) this.unsent.set(id, frame);
+  }
+
+  queued(): MapIterator<string> {
+    return this.unsent.keys();
+  }
+
+  // nextForWire hands out the oldest queued frame and stamps its call's
+  // sentAt. The caller must write it.
+  nextForWire(): SlottedRPCFrame | undefined {
+    const next = this.unsent.entries().next();
+    if (next.done === true) return undefined;
+    const [id, frame] = next.value;
+    this.unsent.delete(id);
+    this.byId.get(id)!.sentAt = Date.now();
+    return frame as SlottedRPCFrame;
   }
 
   // Claiming the entry being visited is safe: Map iteration tolerates
@@ -2134,7 +2156,7 @@ export class WSClient {
       this.socketAttempt = null;
     }
     // Terminal by construction: a closed client runs no ladder, so a
-    // call parked for a transient re-send is settled here with the rest.
+    // call queued for a transient re-send is settled here with the rest.
     this.failPending(new DisconnectedError('client closed', { terminal: true }));
     this.subscribers.clear();
   }
@@ -2274,7 +2296,7 @@ export class WSClient {
       // Allowlist resolved HERE, once, so a call that will never be
       // retried does not pin its params for the RPC's lifetime.
       const retry = matchesRetryAllowlist(this.retryAllowlist, spec) ? frame : null;
-      this.pending.add(id, { resolve, reject, timer, retry, parked: null, sentAt: Date.now() });
+      this.pending.add(id, { resolve, reject, timer, retry, sentAt: 0 });
 
       // An RPC is live demand: if reconnection is sitting in a queued
       // backoff, run the attempt now instead of making the caller wait
@@ -2287,10 +2309,10 @@ export class WSClient {
       this.collapseBackoffForDemand();
       this.ensureConnected().then(
         () => {
-          // The call may already be settled (a close, its timeout, or
-          // close()); its frame must not be written after its answer.
-          if (!this.pending.has(id)) return;
-          this.sendFrame(frame);
+          // queue ignores a call already settled (a close, its timeout, or
+          // close()): its frame must not be written after its answer.
+          this.pending.queue(id, frame);
+          this.flushRPCs();
         },
         (err) => {
           this.pending.claim(id)?.reject(err);
@@ -2584,7 +2606,9 @@ export class WSClient {
       type: 'replay',
       lastSeqByChannel: replay,
     });
-    this.resendParked();
+    // After the replay frame, so the connection's event cursor is
+    // reconciled before queued work, including re-sends, lands on it.
+    this.flushRPCs();
     this.connectPromise = null;
     this.preOpenFailures = 0;
     this.stopSleepWatch();
@@ -2923,11 +2947,11 @@ export class WSClient {
     if (this.terminal?.status === latch.status) return;
     this.terminal = latch;
     console.warn(log);
-    // Nothing is coming back, so a call parked for its one transient
-    // re-send has nothing left to wait for. Release it with the refusal
-    // as its cause instead of letting it sit out the RPC timeout against
-    // a ladder that will never run again.
-    this.releaseParked(new DisconnectedError(latch.message, {
+    // Nothing is coming back, so a call waiting to be written (including
+    // one queued for its transient re-send) has nothing left to wait for.
+    // Release it with the refusal as its cause instead of letting it sit
+    // out the RPC timeout against a ladder that will never run again.
+    this.rejectUnsent(new DisconnectedError(latch.message, {
       cause: latch.cause,
       terminal: true,
     }));
@@ -3229,15 +3253,23 @@ export class WSClient {
     return this.bootstrapPromise;
   }
 
+  // flushRPCs writes queued RPC frames, oldest first, while the socket is
+  // open. A frame that waits keeps its place for the next open.
+  private flushRPCs(): void {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return;
+    for (let frame = this.pending.nextForWire(); frame !== undefined; frame = this.pending.nextForWire()) {
+      this.sendFrame(frame);
+    }
+  }
+
   // sendFrame is the only path that writes to the socket. Marshals to
   // JSON, refuses frames whose serialized UTF-8 size exceeds the server's
   // inbound read limit (failing only that RPC so the shared socket stays
   // open), and writes; a synchronous send failure immediately fails the
   // matching pending RPC so the caller doesn't block on the RPC timeout.
-  private sendFrame(frame: ClientFrame): void {
-    // Without an open socket the frame is dropped silently. An RPC frame
-    // dropped here keeps its pending entry, so the close that took the
-    // socket parks or settles it, or its timeout does.
+  // RPC frames arrive only from flushRPCs, which checked the socket.
+  private sendFrame(frame: WireFrame): void {
+    // Without an open socket the frame is dropped silently.
     if (!this.ws || this.ws.readyState !== WS_OPEN) {
       return;
     }
@@ -3797,10 +3829,12 @@ export class WSClient {
   //
   // The exception is the allowlisted few (RetryOnTransientCloseEntry):
   // on a NON-terminal close they keep their Pending entry and their
-  // running timeout, and their frame moves from `retry` to `parked` for
+  // running timeout, and their frame moves from `retry` to the queue for
   // one re-send on the next open. A terminal failure, or a closed client,
   // rejects them like everything else: there is no next open to wait
-  // for. A call already parked is rejected too, so it gets at most one.
+  // for. A call that already used its re-send is rejected too, so it gets
+  // at most one. Nothing is written here: the socket may still read OPEN
+  // (forceReconnect), and the queue flushes on the next open.
   //
   // One error instance is shared across the drained set on purpose: the
   // cause genuinely IS shared (one socket died), and minting N copies of
@@ -3816,7 +3850,7 @@ export class WSClient {
     const holdForRetry = !err.terminal && !this.closed;
     for (const [id, flight] of this.pending.flights()) {
       if (holdForRetry && flight.retry !== null) {
-        flight.parked = flight.retry;
+        this.pending.queue(id, flight.retry);
         flight.retry = null;
         continue;
       }
@@ -3824,30 +3858,13 @@ export class WSClient {
     }
   }
 
-  // releaseParked settles calls parked for a re-send that will never
-  // happen. Called when the ladder stops (enterTerminal), so a parked call
-  // does not sit out its RPC timeout against a ladder that will not run.
-  // Calls that are not parked keep their own exit.
-  private releaseParked(err: DisconnectedError): void {
-    for (const [id, flight] of this.pending.flights()) {
-      if (flight.parked !== null) this.pending.claim(id)?.reject(err);
-    }
-  }
-
-  // resendParked re-sends the parked calls on a fresh connection. Runs
-  // after the replay frame so the connection's event cursor is reconciled
-  // before new work lands on it. The slot is cleared before the send, so a
-  // later open (a redialAfterPairing socket swap) cannot send it again.
-  // A call settled during the outage left the table with its frame.
-  private resendParked(): void {
-    for (const [, flight] of this.pending.flights()) {
-      const frame = flight.parked;
-      if (frame === null) continue;
-      flight.parked = null;
-      // Re-issued on a new socket, so the watchdog's window starts again.
-      flight.sentAt = Date.now();
-      this.sendFrame(frame);
-    }
+  // rejectUnsent settles calls whose frame waits for a write that will
+  // never happen. Called when the ladder stops (enterTerminal), so a queued
+  // call does not sit out its RPC timeout against a ladder that will not
+  // run. Calls already written keep their own exit. Claiming the id being
+  // visited is safe: Map iteration tolerates deleting the current key.
+  private rejectUnsent(err: DisconnectedError): void {
+    for (const id of this.pending.queued()) this.pending.claim(id)?.reject(err);
   }
 }
 
