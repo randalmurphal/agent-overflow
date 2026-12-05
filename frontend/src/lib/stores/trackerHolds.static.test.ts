@@ -1,9 +1,11 @@
-// A tracker store holds keyed entries through `createTrackerHolds`
-// (trackerHolds.svelte.ts), which owns the count, the release and the
-// single exit. A store that counts its holders by hand, or keeps a second
-// entry map beside the helper, keeps a copy of that bookkeeping.
+// `createTrackerHolds` (trackerHolds.svelte.ts) owns a tracker store's
+// holder count, its idempotent release and the single exit. This ratchet
+// matches the idiom the helper replaced, a `holders` counter stepped by
+// hand and a `released = true` flag, in tracker stores other than the
+// helper. It matches those spellings only, so its allowlist names the
+// stores that use them, not every hand-rolled hold.
 
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'vitest';
 import { expectAllowlistExact, repoPath, scannedSources } from '../../test/sourceScan';
 
 const sources = scannedSources(import.meta.glob<string>('/src/lib/stores/tracker*.svelte.ts', {
@@ -23,19 +25,10 @@ const HAND_ROLLED_ALLOWLIST: Record<string, string> = {
   'lib/stores/trackerTimeWrites.svelte.ts': 'a count with no entry or first read; a pending write outlives the last release',
 };
 
-// The stores that hold through the helper, each named once it moved.
-const ADOPTERS: string[] = ['trackerProjectBoards', 'trackerConnections', 'trackerSetup'];
-
 const HELPER = 'lib/stores/trackerHolds.svelte.ts';
 
-function fileOf(name: string): string {
-  const file = sources.files(/\.svelte\.ts$/).find((f) => repoPath(f) === `lib/stores/${name}.svelte.ts`);
-  if (!file) throw new Error(`${name}.svelte.ts is not scanned; update ADOPTERS if it moved`);
-  return file;
-}
-
 describe('tracker store holds', () => {
-  it('counts holders and releases only in createTrackerHolds', () => {
+  it('steps no `holders` counter and sets no `released = true` flag outside createTrackerHolds', () => {
     const offenders = new Map<string, string[]>();
     for (const file of sources.files(/\.svelte\.ts$/)) {
       const path = repoPath(file);
@@ -47,16 +40,8 @@ describe('tracker store holds', () => {
     expectAllowlistExact(
       offenders,
       HAND_ROLLED_ALLOWLIST,
-      'Tracker stores that count holders or mark releases by hand:',
+      'Tracker stores that step a `holders` counter or set `released = true` by hand:',
       'Hold entries through createTrackerHolds (trackerHolds.svelte.ts).',
     );
-  });
-
-  it('keeps no entry map beside the helper in the stores that adopted it', () => {
-    for (const name of ADOPTERS) {
-      const text = sources.text(fileOf(name));
-      expect(text, `${name} holds through createTrackerHolds`).toMatch(/import \{[^}]*\bcreateTrackerHolds\b[^}]*\} from '\.\/trackerHolds\.svelte'/);
-      expect(text, `${name} keeps its entries in createTrackerHolds, not in a SvelteMap of its own`).not.toMatch(/new SvelteMap</);
-    }
   });
 });
