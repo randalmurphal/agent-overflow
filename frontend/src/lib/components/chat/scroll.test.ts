@@ -2859,3 +2859,143 @@ describe('row geometry containment — application point', () => {
     }
   });
 });
+
+describe('scroll integration — attributed reader input and nested compaction scrollers', () => {
+  it('routes only real outer reader gestures (not pinch-zoom, typing, or nested wheel) to paging/inputRevision', async () => {
+    const { registerNestedScroller } = await import('../../utils/scroll/wheelAttribution');
+    const items = Array.from({ length: 3 }, (_, i) =>
+      makeItem({ id: `attr:${i}`, turnIndex: i, summary: `msg ${i}` }),
+    );
+    const pane = await buildPane(undefined, items);
+    pane.thread!.id = 'thread-attributed-input';
+    Object.defineProperty(pane, 'hasMoreHistory', { configurable: true, get: () => true });
+    Object.defineProperty(pane, 'loadingOlder', { configurable: true, get: () => false });
+    const loadOlder = vi.spyOn(pane, 'loadOlder').mockResolvedValue({
+      status: 'noop',
+      insertedRows: false,
+      insertedBeforeWindow: false,
+    });
+
+    const { container } = render(MessageTimeline, { props: { pane } });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="message-timeline-scroll"]')).not.toBeNull();
+      expect(pane.scrollController).not.toBeNull();
+    });
+    const scrollEl = container.querySelector('[data-testid="message-timeline-scroll"]') as HTMLElement;
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 600 });
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, get: () => 600 });
+    Object.defineProperty(scrollEl, 'scrollTop', { configurable: true, get: () => 0, set: () => {} });
+    const ctrl = timelineStick();
+    const initialRev = ctrl.readerInputRevision;
+
+    // 1. Pinch-zoom (ctrlKey wheel) must be ignored.
+    const pinch = new WheelEvent('wheel', { deltaY: -80, ctrlKey: true, bubbles: true });
+    Object.defineProperty(pinch, 'ctrlKey', { value: true });
+    scrollEl.dispatchEvent(pinch);
+    expect(ctrl.readerInputRevision).toBe(initialRev);
+    expect(loadOlder).not.toHaveBeenCalled();
+
+    // 2. Typing Space / Shift+Space inside an editable input must be ignored.
+    const input = document.createElement('input');
+    input.type = 'text';
+    scrollEl.appendChild(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }));
+    expect(ctrl.readerInputRevision).toBe(initialRev);
+    expect(loadOlder).not.toHaveBeenCalled();
+
+    // 3. Wheeling inside a registered nested scroller that can consume the delta must be ignored.
+    const nested = document.createElement('div');
+    Object.defineProperty(nested, 'scrollHeight', { configurable: true, get: () => 500 });
+    Object.defineProperty(nested, 'clientHeight', { configurable: true, get: () => 200 });
+    Object.defineProperty(nested, 'scrollTop', { configurable: true, get: () => 100, set: () => {} });
+    scrollEl.appendChild(nested);
+    const unregister = registerNestedScroller(nested);
+    try {
+      nested.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      expect(ctrl.readerInputRevision).toBe(initialRev);
+      expect(loadOlder).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+
+    // 4. Shift+Space on non-editable content inside the timeline IS attributed upward input.
+    scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }));
+    expect(ctrl.readerInputRevision).toBe(initialRev + 1);
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+
+    // 5. Direct upward wheel on the outer scroller IS attributed upward input.
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true }));
+    expect(ctrl.readerInputRevision).toBe(initialRev + 2);
+  });
+
+  it('wheeling inside an expanded CompactionDivider stays owned by the nested detail without escaping MessageTimeline', async () => {
+    setBindingMock('GetPayloadData', async () => ({
+      data: 'Line 1\n'.repeat(40),
+      truncated: false,
+      totalBytes: 280,
+    }));
+    const items = [
+      makeItem({ id: 'pre', turnIndex: 0, itemIndex: 0, summary: 'before' }),
+      makeItem({
+        id: 'cmp-1',
+        turnIndex: 1,
+        itemIndex: 0,
+        kind: 'compaction',
+        summary: 'Context compacted',
+        payloadKind: 'compaction',
+        payloadId: 'payload-cmp-1',
+      }),
+      makeItem({ id: 'post', turnIndex: 2, itemIndex: 0, summary: 'after' }),
+    ];
+    const pane = await buildPane(undefined, items);
+    pane.thread!.id = 'thread-compaction-nested';
+
+    const { container, getByTestId } = render(MessageTimeline, { props: { pane } });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="compaction-toggle"]')).not.toBeNull();
+    });
+
+    const scrollEl = container.querySelector('[data-testid="message-timeline-scroll"]') as HTMLElement;
+    let outerTop = 400;
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, get: () => 1000 });
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, get: () => 600 });
+    Object.defineProperty(scrollEl, 'scrollTop', {
+      configurable: true,
+      get: () => outerTop,
+      set: (v: number) => {
+        outerTop = v;
+      },
+    });
+    const ctrl = timelineStick();
+    ctrl.forceStick({ reason: 'user' });
+    expect(ctrl.escapedFromLock).toBe(false);
+
+    // Expand CompactionDivider so [data-testid="compaction-detail"] mounts with use:nestedScroll.
+    await fireEvent.click(getByTestId('compaction-toggle'));
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="compaction-detail"]')).not.toBeNull();
+    });
+    const detail = container.querySelector('[data-testid="compaction-detail"]') as HTMLElement;
+    let detailTop = 80;
+    Object.defineProperty(detail, 'scrollHeight', { configurable: true, get: () => 400 });
+    Object.defineProperty(detail, 'clientHeight', { configurable: true, get: () => 150 });
+    Object.defineProperty(detail, 'scrollTop', {
+      configurable: true,
+      get: () => detailTop,
+      set: (v: number) => {
+        detailTop = v;
+      },
+    });
+
+    // Wheel up inside the compaction summary box: outer timeline must NOT escape.
+    detail.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    expect(ctrl.escapedFromLock).toBe(false);
+
+    // Even when detail hits its top edge (detailTop = 0) mid-gesture, rubber-band stays owned
+    // by the nested compaction box and does NOT escape outer bottom-follow.
+    detailTop = 0;
+    detail.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    expect(ctrl.escapedFromLock).toBe(false);
+    expect(ctrl.isAtBottom).toBe(true);
+  });
+});

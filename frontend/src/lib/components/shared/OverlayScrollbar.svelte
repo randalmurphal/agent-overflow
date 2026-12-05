@@ -28,6 +28,7 @@
     type ScrollMetrics,
   } from '../../utils/scroll/overlayScrollbar';
   import type { ContentGeometrySource } from '../../utils/scroll/contentGeometryNotifier';
+  import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
 
   let {
@@ -36,6 +37,7 @@
     ariaLabel,
     placement = 'inset-y-0 -right-3 w-1.5',
     ownerDrivenPosition,
+    control,
     onUserScrollStart,
     onUserScrollEnd,
   }: {
@@ -67,6 +69,13 @@
      */
     ownerDrivenPosition?: () => boolean;
     /**
+     * Controller-backed write & intent port (`stick.overlayScrollbarControl`).
+     * When supplied, every thumb drag, track click, and strip wheel routes
+     * through the controller's ledger and intent machine instead of mutating
+     * `target.scrollTop` directly.
+     */
+    control?: OverlayScrollbarControl;
+    /**
      * Fired when the user takes manual control of the position and when they
      * give it back, with where it landed. Every gesture this control offers
      * reports through the pair — a thumb drag, a track-click page, a wheel
@@ -85,6 +94,7 @@
     origin: DragOrigin;
     target: HTMLElement;
     captureOwner: HTMLElement;
+    control: OverlayScrollbarControl | undefined;
     onEnd: ((atBottom: boolean) => void) | undefined;
     notifyEnd: boolean;
   }
@@ -187,19 +197,36 @@
     reportFrontendDiagnostic(message, detail);
   }
 
+  function writeTargetScrollTop(
+    scrollTarget: HTMLElement,
+    top: number,
+    activeControl: OverlayScrollbarControl | undefined,
+  ): void {
+    if (activeControl) {
+      activeControl.scrollTo(top);
+      return;
+    }
+    scrollTarget.scrollTop = top;
+  }
+
   /** Run a complete non-drag gesture without leaving its owner half-notified. */
-  function runDiscreteGesture(scrollTarget: HTMLElement, move: () => void): void {
+  function runDiscreteGesture(
+    scrollTarget: HTMLElement,
+    move: (activeControl: OverlayScrollbarControl | undefined) => void,
+  ): void {
+    const activeControl = control;
     const start = onUserScrollStart;
     const end = onUserScrollEnd;
     const errors: unknown[] = [];
     try {
+      activeControl?.begin();
       start?.();
     } catch (error) {
       errors.push(error);
     }
     if (errors.length === 0) {
       try {
-        move();
+        move(activeControl);
       } catch (error) {
         errors.push(error);
       }
@@ -211,8 +238,10 @@
     } catch (error) {
       errors.push(error);
     }
+    const atBottom = finalMetrics ? isAtBottom(finalMetrics) : false;
     try {
-      end?.(finalMetrics ? isAtBottom(finalMetrics) : false);
+      activeControl?.end(atBottom);
+      end?.(atBottom);
     } catch (error) {
       errors.push(error);
     }
@@ -241,8 +270,10 @@
       errors.push(error);
     }
     if (active.notifyEnd) {
+      const atBottom = finalMetrics ? isAtBottom(finalMetrics) : false;
       try {
-        active.onEnd?.(finalMetrics ? isAtBottom(finalMetrics) : false);
+        active.control?.end(atBottom);
+        active.onEnd?.(atBottom);
       } catch (error) {
         errors.push(error);
       }
@@ -386,8 +417,12 @@
       // intent a drag does — as a complete gesture, since a click has no
       // release to wait for. Without it a bottom-following surface never
       // learns the reader left, and its next growth pulls them back down.
-      runDiscreteGesture(scrollTarget, () => {
-        scrollTarget.scrollTop = scrollTopForTrackClick(offsetY, metrics, trackPx);
+      runDiscreteGesture(scrollTarget, (activeControl) => {
+        writeTargetScrollTop(
+          scrollTarget,
+          scrollTopForTrackClick(offsetY, metrics, trackPx),
+          activeControl,
+        );
       });
       return;
     }
@@ -398,6 +433,7 @@
       origin: { scrollTop: metrics.scrollTop, pointerY: event.clientY },
       target: scrollTarget,
       captureOwner,
+      control,
       onEnd: onUserScrollEnd,
       notifyEnd: false,
     };
@@ -409,6 +445,7 @@
       // Set this before invoking user code. A callback can update its owner
       // and then throw, so the rollback still has to balance that transition.
       active.notifyEnd = true;
+      active.control?.begin();
       onUserScrollStart?.();
     } catch (startError) {
       try {
@@ -432,7 +469,11 @@
       finishDrag(active);
       return;
     }
-    active.target.scrollTop = scrollTopForDrag(active.origin, event.clientY, metrics, trackPx);
+    writeTargetScrollTop(
+      active.target,
+      scrollTopForDrag(active.origin, event.clientY, metrics, trackPx),
+      active.control,
+    );
     sample(active.target);
     markActive();
   }
@@ -483,8 +524,12 @@
     if (!canConsumeDelta(scrollTarget, event.deltaY)) return;
     event.preventDefault();
     event.stopPropagation();
-    runDiscreteGesture(scrollTarget, () => {
-      scrollTarget.scrollTop = scrollTopForWheel(metrics, event.deltaY, event.deltaMode);
+    runDiscreteGesture(scrollTarget, (activeControl) => {
+      writeTargetScrollTop(
+        scrollTarget,
+        scrollTopForWheel(metrics, event.deltaY, event.deltaMode),
+        activeControl,
+      );
       markActive();
     });
   }

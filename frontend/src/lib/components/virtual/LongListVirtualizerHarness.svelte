@@ -21,9 +21,10 @@
     initialRows: LongListRow[];
     limits?: HeldLimits;
     viewportPx?: number;
+    readerInputRevision?: () => number;
   }
 
-  let { initialRows, limits, viewportPx = 600 }: Props = $props();
+  let { initialRows, limits, viewportPx = 600, readerInputRevision }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
   // fixture owns the rows after mount (setRows).
@@ -63,6 +64,7 @@
       {estimate}
       {limits}
       {applyScrollTarget}
+      {readerInputRevision}
       onCompensation={(compensation) => applyScrollTarget(compensation.target)}
     >
       {#snippet children(row: LongListRow)}

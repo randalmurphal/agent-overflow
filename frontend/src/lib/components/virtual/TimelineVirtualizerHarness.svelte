@@ -41,7 +41,17 @@
     footerPx?: number;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
+    onCompensation?: (
+      compensation: EngineCompensation,
+      preTop?: number | null,
+      clampMark?: number | null,
+    ) => void;
+    /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
+    applyScrollTarget?: (top: number) => void;
+    knownScrollTop?: () => number | null;
+    liveScrollTopForMutation?: () => number | null;
+    captureShiftMark?: () => number;
+    readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture
      * keeps the prop shape so suites stay declarative. */
@@ -70,6 +80,11 @@
     onscroll,
     onscrollend,
     onCompensation,
+    applyScrollTarget: applyScrollTargetProp,
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
+    readerInputRevision,
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
@@ -133,6 +148,10 @@
   // chokepoint does: the next compensation starts from the authored
   // offset, not from the last scroll event.
   function applyScrollTarget(top: number): void {
+    if (applyScrollTargetProp) {
+      applyScrollTargetProp(top);
+      return;
+    }
     if (!scrollEl) return;
     scrollEl.scrollTop = top;
     if (forwardWriteReadback) listRef?.noteScrollTopWritten(scrollEl.scrollTop);
@@ -178,6 +197,10 @@
     {onscroll}
     {onscrollend}
     {onCompensation}
+    {knownScrollTop}
+    {liveScrollTopForMutation}
+    {captureShiftMark}
+    {readerInputRevision}
     {trackReadingAnchor}
     {applyScrollTarget}
     headerSize={currentHeaderSize}

@@ -15,18 +15,24 @@ list; only held rows have scroll offsets.
 - Keep this layer surface-agnostic. Surface-specific paging, restore, grouping,
   and scroll intent stay with the consumer. Imports flow from surfaces to this
   adapter, never back into chat or review.
-- The adapter never writes `scrollTop` directly. Return targets through the
-  required `applyScrollTarget` callback so the surface's scroll owner performs
-  every write.
-- Forward authored write readbacks through `noteScrollTopWritten`. Compensation
-  must start from the current authored offset, including during animation.
+- The adapter never writes `scrollTop` or calls `scrollBy` directly (enforced
+  by `scrollContracts.static.test.ts`). Return targets through the required
+  `applyScrollTarget` callback so the surface's scroll owner performs every
+  write.
+- Controller-backed surfaces wire `knownScrollTop`, `liveScrollTopForMutation`,
+  `captureShiftMark`, and `readerInputRevision` alongside `onCompensation` and
+  `applyScrollTarget`, and forward authored write readbacks through
+  `noteScrollTopWritten(top, kind)`. Follow steps (`kind === 'follow'`) never
+  discard a queued coordinate-frame compensation; explicit placements and
+  reader moves do.
 - The reading anchor measures the element spanning the viewport top. Keep it
   enabled unless the consumer already owns bottom-follow positioning.
 - A pending `scrollToIndex` may converge through later measurement passes only
-  while the viewport remains where that journey last placed it. Cancel after
-  unrelated motion rather than overriding reader input or another controller.
-  It follows its destination row by key across data changes; an index is only
-  a per-pass cache.
+  while the viewport remains where that journey last placed it and
+  `readerInputRevision` is unchanged. Cancel immediately on reader input or
+  unrelated motion rather than overriding the reader (including before slicing
+  `held` on deferred off-range jumps in `LongListVirtualizer`). It follows its
+  destination row by key across data changes; an index is only a per-pass cache.
 - Handle reads in index space answer for the `data` the caller last passed:
   each first applies a change not yet rendered, since frame owners sharing
   one native frame read between a change and its flush. Code that computes

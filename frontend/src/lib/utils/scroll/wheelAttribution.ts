@@ -26,14 +26,20 @@
 // to the user.
 const CONSUME_EPSILON_PX = 0.5;
 
+interface NestedScrollerRegistration {
+  count: number;
+  canConsume?: (delta: number) => boolean;
+}
+
 // Refcounted: see `registerNestedScroller`. Weakly keyed so a removed
 // element cannot pin itself here through a leaked release fn.
-const nestedScrollers = new WeakMap<Element, number>();
+const nestedScrollers = new WeakMap<Element, NestedScrollerRegistration>();
 
 /**
- * Can `el` still move in this direction? `delta` uses wheel sign
- * conventions: negative scrolls toward earlier content (up), positive
- * toward later content (down).
+ * Can `el` still move in this direction (or is it actively elastic-bouncing
+ * past that edge on macOS WKWebView)? `delta` uses wheel sign conventions:
+ * negative scrolls toward earlier content (up), positive toward later content
+ * (down).
  *
  * Exported for the one surface that answers this question about an element
  * that is NOT its ancestor: an overlay scrollbar sits beside the scroller it
@@ -42,8 +48,36 @@ const nestedScrollers = new WeakMap<Element, number>();
  * what decides whether a gesture chains out.
  */
 export function canConsumeDelta(el: Element, delta: number): boolean {
-  if (delta < 0) return el.scrollTop > CONSUME_EPSILON_PX;
-  return el.scrollHeight - el.scrollTop - el.clientHeight > CONSUME_EPSILON_PX;
+  if (delta < 0) {
+    const top = el.scrollTop;
+    return top > CONSUME_EPSILON_PX || top < -CONSUME_EPSILON_PX;
+  }
+  const max = el.scrollHeight - el.clientHeight;
+  if (max <= CONSUME_EPSILON_PX) return false;
+  const top = el.scrollTop;
+  return max - top > CONSUME_EPSILON_PX || top > max + CONSUME_EPSILON_PX;
+}
+
+/**
+ * First registered nested scroller strictly between `target` and `boundary`
+ * that can absorb `delta`, or null when the gesture chains to `boundary`.
+ */
+export function findConsumingNestedScroller(
+  target: EventTarget | null,
+  boundary: Element,
+  delta: number,
+): Element | null {
+  if (delta === 0) return null;
+  let cur: Element | null = target instanceof Element ? target : null;
+  while (cur && cur !== boundary) {
+    const entry = nestedScrollers.get(cur);
+    if (entry && entry.count > 0) {
+      const consumes = entry.canConsume ? entry.canConsume(delta) : canConsumeDelta(cur, delta);
+      if (consumes) return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
 }
 
 /**
@@ -61,13 +95,7 @@ export function scrollDeltaConsumedBelow(
   boundary: Element,
   delta: number,
 ): boolean {
-  if (delta === 0) return false;
-  let cur: Element | null = target instanceof Element ? target : null;
-  while (cur && cur !== boundary) {
-    if ((nestedScrollers.get(cur) ?? 0) > 0 && canConsumeDelta(cur, delta)) return true;
-    cur = cur.parentElement;
-  }
-  return false;
+  return findConsumingNestedScroller(target, boundary, delta) !== null;
 }
 
 /** `scrollDeltaConsumedBelow` for a wheel event. */
@@ -98,15 +126,29 @@ export function touchDragConsumedBelow(
  * wheel events to the outer surface. Releasing twice is a no-op for the same
  * reason: it must not drop someone else's count.
  */
-export function registerNestedScroller(el: Element): () => void {
-  nestedScrollers.set(el, (nestedScrollers.get(el) ?? 0) + 1);
+export function registerNestedScroller(
+  el: Element,
+  canConsume?: (delta: number) => boolean,
+): () => void {
+  const existing = nestedScrollers.get(el);
+  if (existing) {
+    existing.count += 1;
+    if (canConsume) existing.canConsume = canConsume;
+  } else {
+    nestedScrollers.set(el, { count: 1, canConsume });
+  }
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    const remaining = (nestedScrollers.get(el) ?? 1) - 1;
-    if (remaining > 0) nestedScrollers.set(el, remaining);
-    else nestedScrollers.delete(el);
+    const current = nestedScrollers.get(el);
+    if (!current) return;
+    current.count -= 1;
+    if (current.count <= 0) {
+      nestedScrollers.delete(el);
+    } else if (canConsume && current.canConsume === canConsume) {
+      current.canConsume = undefined;
+    }
   };
 }
 

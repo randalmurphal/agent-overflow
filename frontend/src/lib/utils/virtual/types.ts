@@ -144,7 +144,7 @@ export interface TimelineVirtualizerHandle {
    * engine's offset never lags an authored write — see
    * `VirtualEngine.noteScrollOffset`.
    */
-  noteScrollTopWritten(top: number): void;
+  noteScrollTopWritten(top: number, kind?: 'follow' | 'shift' | 'place' | 'reader'): void;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;

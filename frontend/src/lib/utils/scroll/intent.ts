@@ -1,40 +1,40 @@
 // User-intent state machine for the sticky-bottom controller
-// (useStickToBottom): escape / re-stick / restore-snap consent, the
-// recent-down-intent window, scrollbar-drag sessions, selection
-// tracking, and the classification machinery that separates user
-// scrolls from programmatic ones (the token ring for controller writes —
-// the chokepoint the controller performs EVERY programmatic scroll
-// through, including the virtualizer's routed scrollToIndex targets).
+// (useStickToBottom): escape / re-stick / restore-snap consent, gesture
+// sessions with observed nested-scroller ownership, recent-down-intent and
+// down-landing tracking, scrollbar-drag sessions, selection tracking, and
+// transient reader-scroll activity for quiet-work deferral.
 //
-// Intent is event-sourced, never geometry-inferred: every transition
-// here is driven by a wheel/key/touch/pointer/scroll event, not by
-// observing where scrollTop happens to be. The reactive intent flags
-// (isAtBottom / escapedFromLock) live in the controller — templates
-// subscribe to them — and the machine reads and flips them through
-// accessor deps. The machine owns everything else: its DOM listeners
-// (attach/detach), the down-intent and drag-session windows, and the
-// one-shot restore consent.
+// Intent is event-sourced, never geometry-inferred: every transition here is
+// driven by an attributed wheel/key/touch/pointer/scrollbar gesture paired
+// with position observations from the single position ledger (`ledger.ts`).
+// The reactive intent flags (`isAtBottom` / `escapedFromLock`) live in the
+// controller; this machine reads and flips them through accessor deps.
 
-import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX, withinArrivalBand } from './resolver';
+import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
+import type { ChokepointWriteKind } from './chokepoint';
+import type { LedgerObservation } from './ledger';
 import type { SpringChase } from './springTypes';
 import { nowMs } from './time';
 import { trace } from './trace';
+import type { AttributedReaderInput } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
-import { canConsumeDelta, scrollDeltaConsumedBelow, touchDragConsumedBelow, wheelConsumedBelow } from './wheelAttribution';
+import {
+  canConsumeDelta,
+  findConsumingNestedScroller,
+  scrollDeltaConsumedBelow,
+} from './wheelAttribution';
 import { observedScrollTopFromEvent, recordScrollEventObservation } from './eventObservation';
 import { wheelDeltaPx } from './overlayScrollbar';
 import { isMacPlatform } from '../platform';
 
 const RECENT_DOWN_INTENT_WINDOW_MS = 250;
 const SCROLLBAR_DRAG_SESSION_FAILSAFE_MS = 30_000;
-const PROGRAMMATIC_SCROLL_EVENT_TOKEN_TTL_MS = 500;
-const MAX_PROGRAMMATIC_SCROLL_EVENT_TOKENS = 128;
-const PROGRAMMATIC_SCROLL_EVENT_DUPLICATE_BUDGET = 4;
-// The 1ms deferral before scroll-intent interpretation, so a concurrent
-// ResizeObserver callback can stamp its resize classification first.
-// Exported because the observer side schedules its resizeDifference
-// clears to land strictly AFTER this window.
-export const RESIZE_CLEAR_PADDING_MS = 1;
+// Gap between consecutive wheel events belonging to the same continuous
+// trackpad or mouse gesture session.
+const GESTURE_SESSION_GAP_MS = 160;
+// Idle tail after the last attributed reader input or scroll event before
+// quiet housekeeping resumes and any unacknowledged `scrollBy` epoch retires.
+const READER_SCROLL_IDLE_MS = 180;
 
 export const UP_KEYS: ReadonlySet<string> = new Set(['PageUp', 'ArrowUp', 'Home']);
 export const DOWN_KEYS: ReadonlySet<string> = new Set(['PageDown', 'ArrowDown', 'End']);
@@ -43,29 +43,15 @@ export const DOWN_KEYS: ReadonlySet<string> = new Set(['PageDown', 'ArrowDown', 
 // scroll the editor when it can move that way and the scroller otherwise.
 const MAC_EDITOR_SCROLL_KEYS: ReadonlySet<string> = new Set(['PageUp', 'PageDown', 'Home', 'End']);
 
+// Interactive elements where Space activates or toggles the control instead of
+// scrolling the viewport.
+const SPACE_INTERACTIVE_SELECTOR =
+  'button, a[href], summary, input, select, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"]';
+
 // Whether the primary button is held, for selection tracking. READ from the
 // browser's own button bitmask on every pointer event, never LATCHED from a
-// mousedown/mouseup pair. The pair is not guaranteed: a native drag-and-drop
-// (a pane title handle, a sidebar row, a browser tab) fires mousedown and
-// then no mouseup or click at all, a release outside the window or one
-// swallowed by a capture listener does the same, and a latched "held" then
-// outlived the gesture until the next click. For that whole stretch
-// `isSelectingInside` was true for any caret near a timeline, so every
-// spring re-armed without moving and no pane followed, with `isAtBottom`
-// still true and therefore no jump button (bug-report-20260903T221457Z).
-// `dragstart` clears synchronously because a native drag takes the pointer
-// away (no pointer events arrive until the drop); `pointermove` resyncs on
-// the next movement for anything else that lost its release. Touch is
-// excluded: a finger on the timeline is a scroll or a tap, and touch
-// text selection is the platform's long-press, outside this stream.
-//
-// A drag that starts INSIDE the scroller from anything but an explicit
-// `draggable="true"` element is vetoed (`handleDragStart`). Pressing on
-// already-selected timeline text and moving would otherwise pick the
-// selection up as a native drag session owned by the browser process, and
-// the app has no drop target for it. The veto keeps the pointer with the
-// page, so the held state is re-read from the event's own button bitmask
-// after the document-level clear above ran.
+// mousedown/mouseup pair (a native drag-and-drop or release outside the window
+// drops mouseup).
 let primaryButtonHeld = false;
 let listenersInstalled = false;
 
@@ -104,7 +90,15 @@ export function setScrollIntentPlatformForTest(isMac: boolean | null): void {
 }
 
 // Input types whose navigation keys move a caret or change a value.
-const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
 
 /**
  * The target takes navigation keys for its caret or value (a writable text
@@ -119,6 +113,10 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   }
   if (target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLElement && target.isContentEditable;
+}
+
+function isSpaceInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(SPACE_INTERACTIVE_SELECTOR) !== null;
 }
 
 /**
@@ -139,17 +137,32 @@ function editorScrollsItself(editor: EventTarget | null, delta: number): boolean
   return (overflow === 'auto' || overflow === 'scroll') && canConsumeDelta(editor, delta);
 }
 
-/** Which way a navigation key scrolls `scrollEl`: -1 up, 1 down, 0 when it
- * does not. A key typed into an editor inside the scroller (a message being
- * edited, a review comment) moves its caret unless macOS binds it to
- * scrolling, and a key that scrolls moves the first box from its target up
- * that can move its way: the editor it was typed into, then a nested
- * scroller. */
-export function navigationKeyScrollDelta(e: KeyboardEvent, scrollEl: HTMLElement | null | undefined): -1 | 0 | 1 {
-  const up = UP_KEYS.has(e.key);
-  if (!up && !DOWN_KEYS.has(e.key)) return 0;
-  if (!navigationKeyScrolls(e)) return 0;
-  const delta = up ? -1 : 1;
+/**
+ * Which way a navigation key scrolls `scrollEl`: -1 up, 1 down, 0 when it
+ * does not. Handles PageUp/PageDown/ArrowUp/ArrowDown/Home/End as well as
+ * Space / Shift+Space when not handled by an editable or interactive target.
+ */
+export function navigationKeyScrollDelta(
+  e: KeyboardEvent,
+  scrollEl: HTMLElement | null | undefined,
+): -1 | 0 | 1 {
+  if (e.defaultPrevented) return 0;
+
+  let delta: -1 | 1;
+  if (UP_KEYS.has(e.key)) {
+    if (!navigationKeyScrolls(e)) return 0;
+    delta = -1;
+  } else if (DOWN_KEYS.has(e.key)) {
+    if (!navigationKeyScrolls(e)) return 0;
+    delta = 1;
+  } else if (e.key === ' ') {
+    if (e.altKey || e.ctrlKey || e.metaKey) return 0;
+    if (isEditableTarget(e.target) || isSpaceInteractiveTarget(e.target)) return 0;
+    delta = e.shiftKey ? -1 : 1;
+  } else {
+    return 0;
+  }
+
   if (isEditableTarget(e.target) && editorScrollsItself(e.target, delta)) return 0;
   if (scrollEl && scrollDeltaConsumedBelow(e.target, scrollEl, delta)) return 0;
   return delta;
@@ -170,19 +183,12 @@ export function isSelectingInside(scrollEl: HTMLElement): boolean {
   const sel = window.getSelection?.();
   if (!sel || sel.rangeCount === 0) return false;
   const range = sel.getRangeAt(0);
-  // Match upstream: a selection counts if it crosses the scroll element
-  // in either direction. Drag-select inside the timeline OR a selection
-  // whose anchor sits in the timeline both pause auto-scroll.
   return (
     range.commonAncestorContainer.contains(scrollEl) ||
     scrollEl.contains(range.commonAncestorContainer)
   );
 }
 
-// Everything the machine needs from the controller. The reactive flags
-// are accessor pairs because they are runes ($state) owned by the
-// controller closure; the rest is geometry and the spring instance
-// (escape bails the chase, re-stick clears the stop request).
 export interface ScrollIntentDeps {
   getScrollEl(): HTMLElement | undefined;
   /** Intent flag: "we want to be glued to the bottom" (isAtBottomState). */
@@ -191,53 +197,33 @@ export interface ScrollIntentDeps {
   escaped(): boolean;
   setEscaped(next: boolean): void;
   /**
-   * Restore-snap consent (see the section comment in createScrollIntent).
-   * Owned by the controller like the escape flag so its public
-   * `restorePending` can tell the defensive escape from a reader's.
+   * Restore-snap consent. Owned by the controller like the escape flag so
+   * `restorePending` can distinguish defensive escape from reader escape.
    */
   restoreConsentArmed(): boolean;
   setRestoreConsentArmed(next: boolean): void;
   /** Trace-data reads only. */
   isNearBottom(): boolean;
   pauseDepth(): number;
+  /** Whether the scroller currently has scrollable overflow. */
+  isScrollable(): boolean;
   /** Feeds the down-scroll re-stick condition (and trace data). */
   distanceFromBottom(): number;
-  /** Behavioral refresh of the geometric near-bottom flag; returns the distance. */
-  refreshIsNearBottom(): number;
   /** Narrowed to what intent may drive: escape bails the chase, re-stick clears the stop request. */
   spring: Pick<SpringChase, 'requestStop' | 'cancel' | 'clearStopRequest' | 'clearStructuralAppend'>;
+  /** Classify a raw DOM scrollTop sample through the single position ledger. */
+  observeScrollTop(rawTop: number): LedgerObservation;
+  /** Seed the ledger's knownTop when unset before a gesture moves the scroller. */
+  seedKnownTopIfUnset(top: number): void;
+  /** Attributed outer-scroller reader input (never pinch-zoom, typing, or nested-only gestures). */
+  onAttributedReaderInput(input: AttributedReaderInput): void;
+  /** Any non-authored, non-clamp scroll movement observed on the scroller (for reconnect recovery). */
+  onObservedScrollMove(): void;
+  /** Fired once reader scrolling settles past the idle tail to retire any pending `unackedShift`. */
+  onReaderQuiescent(): void;
   /**
-   * One-shot sample of "this scroll event is correlated with a content
-   * resize" (observer-owned resizeDifference plus the one-event untagged
-   * budget). Returns the correlation flag and consumes one budget unit.
-   */
-  sampleResizeCorrelation(): boolean;
-  /**
-   * Raw resizeDifference: the content height delta a correlated scroll
-   * event moved with. Tells an anchoring shift from the reader's own
-   * movement on the arrival path, and feeds trace data.
-   */
-  resizeDifferenceNow(): number;
-  /**
-   * A scroll event classified as USER-driven landed at `top`: untagged
-   * (no programmatic token matched) and not resize-correlated. Updates
-   * the controller's provenance ledger — the ledger's invariant is
-   * that every EXPLAINED mover records its position, leaving the
-   * browser's max-scroll clamp as the only mover the ledger cannot
-   * account for. Resize-correlated events are deliberately excluded:
-   * a clamp's scroll event is exactly one of those, and recording it
-   * would launder the very evidence the sentinel's snap recovery
-   * requires.
-   */
-  noteUserScroll(top: number): void;
-  /** The provenance ledger's last explained scrollTop (chokepoint). */
-  lastExplainedScrollTop(): number | null;
-  /** Accepted outer-scroll intent, before the browser moves. */
-  onScrollInput?(): void;
-  /**
-   * A re-stick landed short of a bottom that moved after the gesture
-   * aimed at it: bring the view to the bottom the way growth under a
-   * pinned reader is followed.
+   * A re-stick landed short of a bottom that moved after the gesture aimed
+   * at it: bring the view to the bottom via the normal follow path.
    */
   followBottom(): void;
 }
@@ -254,16 +240,16 @@ export interface ScrollIntent {
   clearRestoreConsent(): void;
   clearRecentDownIntent(): void;
   clearScrollbarDragSession(): void;
-  /**
-   * Record a controller scrollTop write: tags the resulting scroll event
-   * via the token ring and updates the re-stick direction baseline.
-   */
-  noteProgrammaticWrite(top: number): void;
-  /**
-   * Seed the re-stick direction baseline from a post-layout read when attach
-   * skipped the mount-time DOM read.
-   */
-  seedObservedScrollTopIfUnset(top: number): void;
+  /** Record a controller write so intent state stays aligned with the ledger. */
+  noteProgrammaticWrite(top: number, kind: ChokepointWriteKind): void;
+  /** Translate `downIntentShownEnd` when the coordinate frame shifts by `delta`. */
+  translateShownEnd(delta: number): void;
+  /** OverlayScrollbar drag/click hooks so custom scrollbars share this intent machine. */
+  noteOverlayScrollbarStart(): void;
+  noteOverlayScrollbarMove(delta: number): void;
+  noteOverlayScrollbarEnd(atBottom: boolean): void;
+  /** True while the reader is actively scrolling, dragging, touching, or coasting. */
+  readerScrollActive(): boolean;
   /** Snapshot of the machine's windows/consent for the dev-hook dump. */
   debugState(): {
     recentDownIntentActive: boolean;
@@ -271,218 +257,111 @@ export interface ScrollIntent {
     scrollbarDragSessionActive: boolean;
     scrollbarDragSessionVersion: number;
     restoreSnapArmed: boolean;
+    readerScrollActive: boolean;
   };
 }
 
-// A scroll range shrinking beneath scrollTop (a banner row growing the
-// viewport, a spacer remeasure) makes the browser clamp scrollTop to the
-// new maximum and report it as one untagged scroll event. The observers
-// classify that clamp through resizeDifference when their geometry sample
-// precedes the event; a sample delivered after it would leave the clamp
-// read as reader input, which cancels a pending reconnect catch-up. The
-// event's shape is exclusive either way: it lands at the maximum from an
-// explained position beyond it, which no gesture reaches because a gesture
-// ends at or short of the maximum that already held.
-export function isNativeClampEvent(
-  top: number,
-  distanceFromBottom: number,
-  explained: number | null,
-): boolean {
-  return explained !== null
-    && withinArrivalBand(distanceFromBottom, 0)
-    && explained - (top + distanceFromBottom) > ARRIVAL_DISTANCE_PX;
+interface WheelGestureSession {
+  owner: 'self' | 'below';
+  direction: -1 | 1;
+  nestedEl: Element | null;
+  lastInputAt: number;
+  lastDeltaPx: number;
 }
 
 export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   installModuleSelectionListeners();
 
-  // Fixed-cap parallel storage avoids allocating one token object for every
-  // spring frame. At 165 Hz across four panes that object churn was visible in
-  // the allocation profile even though the ring itself stays below its 500 ms
-  // lifetime bound. Compaction below preserves the prior FIFO semantics.
-  const programmaticTokenTops = new Float64Array(MAX_PROGRAMMATIC_SCROLL_EVENT_TOKENS);
-  const programmaticTokenExpirations = new Float64Array(MAX_PROGRAMMATIC_SCROLL_EVENT_TOKENS);
-  const programmaticTokenRemaining = new Uint8Array(MAX_PROGRAMMATIC_SCROLL_EVENT_TOKENS);
-  let programmaticTokenCount = 0;
-
   let recentDownIntentUntil = 0;
   // The bottom target when the latest down input arrived: the end that
-  // input aims at. The browser clamps a gesture to the end that stood when
-  // it computed the gesture, so the gesture lands there even when the
-  // bottom moves while it is in flight (rows mounting at the tail measure
-  // taller than their estimate; an End key's smooth scroll keeps the
-  // target it started with). Landing on it counts as reaching the bottom.
-  // A position past it is not arrival: content inserted above shifts
-  // every position, and a step computed after the bottom moved passed it
-  // without aiming there. -1 when no down input is live: neither the
-  // recent window nor a pending landing (below), which can arrive late.
+  // input aims at. Translated by coordinate-frame shifts (`translateShownEnd`),
+  // cleared on absolute placements (`place`), and `-1` when no down input is live.
   let downIntentShownEnd = -1;
   let recentDownIntentVersion = 0;
   let recentDownIntentClearTimer: ReturnType<typeof setTimeout> | null = null;
+
   // A down gesture made while escaped, still waiting for its scroll to land.
-  // Unlike the recent-down-intent window it has no clock: a loaded host can
-  // deliver the landing scroll events long after the input. A gesture with
-  // a known travel carries it: a wheel its delta, PageDown a viewport, End
-  // no limit. A smooth scroll lands over several events, and each untagged
-  // one spends what it moved; an anchoring shift is layout, not the
-  // gesture, and spends nothing. One that lands at the bottom while travel
-  // remains re-sticks; spending it all, moving up, or moving further than
-  // remains ends the gesture, so a later scroll with no input of its own
-  // (find-in-page, focus, an anchor) finds nothing pending. A controller
-  // write ends an End, whose travel never runs out. An arrow key or touch
-  // has no known travel, so its first untagged scroll is its landing. An
-  // escape, a re-stick or a detach also ends it; the version fences a
-  // deferred check against those.
   let downLandingPending = false;
-  let downLandingVersion = 0;
   let downLandingTravelPx = 0;
   let downLandingOneEvent = false;
+
   let scrollbarDragSessionActive = false;
   let scrollbarDragSessionVersion = 0;
   let scrollbarDragSessionFailsafeTimer: ReturnType<typeof setTimeout> | null = null;
   let detachScrollbarDragEnd: (() => void) | undefined;
+
   let touchStartY: number | null = null;
   let touchStartX: number | null = null;
-  // Baseline so `scrolledDown` can be computed for the re-stick path.
-  // Re-stick requires both down input and a real downward scroll event
-  // landing at the bottom (or at the end that input aimed at); this
-  // baseline keeps layout clamps from masquerading as user-driven down
-  // motion.
-  let lastObservedScrollTopForRestick = -1;
+  let touchActive = false;
+  let touchSession: { owner: 'self' | 'below'; direction: -1 | 1; nestedEl: Element | null } | null = null;
+  let overlayScrollbarDragging = false;
+
+  // Active wheel gesture session for nested-scroller ownership attribution.
+  let wheelSession: WheelGestureSession | null = null;
+  // Last unattributed outer scroll movement (direction + timestamp) so
+  // nested-to-outer confirmation works regardless of whether WebKit fires
+  // `scroll` before or after `wheel`.
+  let lastUnattributedMoveDir: -1 | 0 | 1 = 0;
+  let lastUnattributedMoveAt = Number.NEGATIVE_INFINITY;
+
+  // Transient reader-scroll activity window (gates quiet housekeeping and
+  // schedules `onReaderQuiescent` once momentum settles).
+  let readerScrollActiveUntil = 0;
+  let readerScrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
   let detachListeners: (() => void) | undefined;
-  interface DeferredScrollCheck {
-    scrollTopAtEvent: number;
-    previousObserved: number;
-    distFromBottomAtEvent: number;
-    resizeCorrelatedScroll: boolean;
-    nativeClamp: boolean;
-    layoutShift: boolean;
-    downIntentVersionAtEvent: number;
-    shownEndAtEvent: number;
-    downLandingAtEvent: boolean;
-    downLandingVersionAtEvent: number;
-    scrollbarDragSessionAtEvent: boolean;
-    scrollbarDragSessionVersionAtEvent: number;
-    scrolledDown: boolean;
-    scrolledUp: boolean;
-  }
-  const deferredScrollChecks: DeferredScrollCheck[] = [];
-  let deferredScrollTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function isLandedAtShownEnd(scrollTop: number, shownEnd: number, layoutShift: boolean): boolean {
-    return shownEnd >= 0
-      && !layoutShift
-      && Math.abs(scrollTop - shownEnd) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+  function scheduleReaderScrollIdleCheck(): void {
+    if (readerScrollIdleTimer !== null) return;
+    const remaining = Math.max(0, readerScrollActiveUntil - nowMs());
+    readerScrollIdleTimer = setTimeout(onReaderScrollIdleTimer, remaining);
   }
 
-  function runDeferredScrollCheck(check: DeferredScrollCheck): void {
-    const el = deps.getScrollEl();
-    if (!el) return;
-    const eventCameFromCurrentScrollbarDrag =
-      check.scrollbarDragSessionAtEvent
-      && check.scrollbarDragSessionVersionAtEvent === scrollbarDragSessionVersion;
-    if (eventCameFromCurrentScrollbarDrag && check.scrolledUp) {
-      escapeFromUserInput('pointer');
+  function onReaderScrollIdleTimer(): void {
+    readerScrollIdleTimer = null;
+    if (touchActive || scrollbarDragSessionActive || overlayScrollbarDragging) return;
+    const remaining = readerScrollActiveUntil - nowMs();
+    if (remaining > 0) {
+      readerScrollIdleTimer = setTimeout(onReaderScrollIdleTimer, remaining);
+      return;
     }
+    readerScrollActiveUntil = 0;
+    deps.onReaderQuiescent();
+  }
 
-    // RO race: content just resized, so the scroll event reflects layout,
-    // not user intent. A recent down-intent is proof the user is actively
-    // trying to re-stick, so let that bottom-landing through even during a
-    // measurement cascade. Without recent down intent, layout wins.
-    const hasLiveRecentDownIntent =
-      hasRecentDownIntent()
-      && recentDownIntentVersion === check.downIntentVersionAtEvent;
-    const hasLiveScrollbarDragRestickIntent =
-      eventCameFromCurrentScrollbarDrag
-      && check.scrolledDown;
-    const landedAtShownEnd = isLandedAtShownEnd(
-      check.scrollTopAtEvent,
-      check.shownEndAtEvent,
-      check.layoutShift,
+  function touchReaderScrollActivity(): void {
+    readerScrollActiveUntil = nowMs() + READER_SCROLL_IDLE_MS;
+    scheduleReaderScrollIdleCheck();
+  }
+
+  function clearReaderScrollActivity(notifyQuiescent = false): void {
+    readerScrollActiveUntil = 0;
+    touchActive = false;
+    overlayScrollbarDragging = false;
+    if (readerScrollIdleTimer !== null) {
+      clearTimeout(readerScrollIdleTimer);
+      readerScrollIdleTimer = null;
+    }
+    if (notifyQuiescent) deps.onReaderQuiescent();
+  }
+
+  function readerScrollActive(): boolean {
+    return (
+      touchActive
+      || scrollbarDragSessionActive
+      || overlayScrollbarDragging
+      || readerScrollActiveUntil > nowMs()
     );
-    const landedFromDownGesture = check.downLandingAtEvent
-      && downLandingVersion === check.downLandingVersionAtEvent
-      && check.scrolledDown
-      && !check.nativeClamp
-      && (check.distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
-    const hasLiveDownIntent = hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent
-      || landedFromDownGesture;
-    if (check.resizeCorrelatedScroll && !hasLiveDownIntent) {
-      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.bailRO', () => ({
-        resizeDifference: Math.round(deps.resizeDifferenceNow()),
-        resizeCorrelatedScroll: check.resizeCorrelatedScroll,
-        hasLiveDownIntent,
-        scrollTop: Math.round(el.scrollTop),
-      }));
-      return;
-    }
-
-    if (isSelectingInside(el)) {
-      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred.escapeSelection', () => ({
-        scrollTop: Math.round(el.scrollTop),
-      }));
-      setEscapedFromLock(true);
-      return;
-    }
-
-    const reachedShownEnd = (hasLiveRecentDownIntent || landedFromDownGesture) && landedAtShownEnd;
-    const willRestick = hasLiveDownIntent
-      && check.scrolledDown
-      && deps.escaped()
-      && (check.distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || reachedShownEnd);
-    if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.deferred', () => ({
-      scrollTop: Math.round(check.scrollTopAtEvent),
-      previousObserved: Math.round(check.previousObserved),
-      scrolledDown: check.scrolledDown,
-      hasLiveRecentDownIntent,
-      hasLiveScrollbarDragRestickIntent,
-      hasLiveDownIntent,
-      distFromBottomAtEvent: Math.round(check.distFromBottomAtEvent),
-      distFromBottomNow: Math.round(deps.distanceFromBottom()),
-      shownEnd: Math.round(check.shownEndAtEvent),
-      layoutShift: check.layoutShift,
-      reachedShownEnd,
-      willRestick,
-      isAtBottomState: deps.isAtBottom(),
-      escapedFromLockState: deps.escaped(),
-    }));
-    if (willRestick) {
-      restickFromUserInput('scroll');
-      // The bottom moved after the gesture landed or aimed: the reader
-      // is pinned now, so the growth they were short of is followed.
-      if (deps.distanceFromBottom() > AUTO_FOLLOW_BOTTOM_EPSILON_PX) deps.followBottom();
-    }
   }
 
-  let detachGeneration = 0;
-
-  function flushDeferredScrollChecks(): void {
-    deferredScrollTimer = null;
-    if (deferredScrollChecks.length === 0) return;
-    const gen = detachGeneration;
-    const batch = deferredScrollChecks.splice(0, deferredScrollChecks.length);
-    for (const check of batch) {
-      if (detachGeneration !== gen) break;
-      runDeferredScrollCheck(check);
+  function isAttributedMovement(now: number): boolean {
+    if (touchActive || scrollbarDragSessionActive || overlayScrollbarDragging) return true;
+    if (hasRecentDownIntent() || downLandingPending) return true;
+    if (wheelSession !== null && wheelSession.owner === 'self' && now - wheelSession.lastInputAt <= GESTURE_SESSION_GAP_MS) {
+      return true;
     }
+    return readerScrollActiveUntil > now;
   }
-
-  // ===== Restore-snap consent =====
-  // One-shot flag the thread-switch entry point arms (via
-  // `armRestoreSnap()`, which sets the defensive escape and THEN arms)
-  // immediately before the restore $effect runs.
-  // `forceStick({reason: 'restore'})` consumes the flag and proceeds;
-  // when the flag is unset, that call NO-OPs. Any outer-scroll escape
-  // intent (wheel / key / touch / pointer that can reach the scroll element), plus
-  // selection or explicit user-reason forceStick,
-  // also clears the flag, so a stale restore $effect that fires after
-  // a user escape cannot clobber it. This is
-  // the load-bearing distinguisher between "the user has explicitly
-  // escaped" and "armRestoreSnap just defensively set escape=true
-  // while preparing the new thread for restore." The flag lives in the
-  // controller (`deps.restoreConsentArmed`), which publishes it as
-  // `restorePending` so the scroll-to-bottom chip cannot appear over a
-  // thread that has no reader position yet.
 
   function clearRecentDownIntent(opts: { bumpVersion?: boolean } = {}): void {
     recentDownIntentUntil = 0;
@@ -497,7 +376,6 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   function clearDownLanding(): void {
     endDownLanding();
     downLandingTravelPx = 0;
-    downLandingVersion += 1;
   }
 
   function endDownLanding(): void {
@@ -505,17 +383,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     if (!hasRecentDownIntent()) downIntentShownEnd = -1;
   }
 
-  // Spends one untagged scroll event's movement from the pending gesture.
-  // True when the event is within what the gesture asked for, so it may
-  // be the gesture's landing.
-  function spendDownLanding(moved: number, unattributed: boolean, layoutShift: boolean): boolean {
-    if (layoutShift || (moved === 0 && !unattributed)) return false;
-    if (unattributed || moved < 0 || moved > downLandingTravelPx + AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
+  function spendDownLanding(moved: number): boolean {
+    if (moved === 0) return false;
+    if (moved < 0 || moved > downLandingTravelPx + AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
       endDownLanding();
       return false;
     }
     downLandingTravelPx -= moved;
-    // Under a pixel left is a fractional delta's rounding, not travel.
     if (downLandingOneEvent || !(downLandingTravelPx >= 1)) endDownLanding();
     return true;
   }
@@ -546,6 +420,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       clearTimeout(scrollbarDragSessionFailsafeTimer);
       scrollbarDragSessionFailsafeTimer = null;
     }
+    if (readerScrollActiveUntil > nowMs()) scheduleReaderScrollIdleCheck();
   }
 
   function handleScrollbarDragEnd(): void {
@@ -554,10 +429,8 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function armScrollbarDragSession(): void {
     clearScrollbarDragSession({ invalidateCapturedScrolls: false });
-    if (lastObservedScrollTopForRestick < 0) {
-      const el = deps.getScrollEl();
-      if (el) lastObservedScrollTopForRestick = el.scrollTop;
-    }
+    const el = deps.getScrollEl();
+    if (el) deps.seedKnownTopIfUnset(el.scrollTop);
     scrollbarDragSessionActive = true;
     scrollbarDragSessionVersion += 1;
     document.addEventListener('pointerup', handleScrollbarDragEnd, { capture: true });
@@ -574,9 +447,10 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     );
   }
 
-  function restickFromUserInput(source: 'wheel' | 'key' | 'touch' | 'scroll'): void {
+  function restickFromUserInput(source: 'wheel' | 'key' | 'touch' | 'scroll' | 'scrollbar'): void {
     clearRecentDownIntent({ bumpVersion: false });
     clearDownLanding();
+    lastUnattributedMoveDir = 0;
     deps.setEscaped(false);
     deps.setIsAtBottom(true);
     deps.spring.clearStopRequest();
@@ -590,14 +464,15 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     });
   }
 
-  /**
-   * `travelPx`: how far the gesture asked to move (unbounded for End);
-   * `oneEvent`: no known travel, so its first scroll event is its landing.
-   */
-  function recordRecentDownIntent(source: 'wheel' | 'key' | 'touch', travelPx: number, oneEvent: boolean): void {
-    deps.onScrollInput?.();
+  function recordRecentDownIntent(
+    source: 'wheel' | 'key' | 'touch',
+    travelPx: number,
+    oneEvent: boolean,
+  ): void {
+    deps.onAttributedReaderInput({ source, direction: 1 });
     if (!deps.escaped()) return;
-    clearProgrammaticScrollState();
+    touchReaderScrollActivity();
+    deps.spring.clearStructuralAppend();
     deps.setRestoreConsentArmed(false);
     recentDownIntentVersion += 1;
     extendRecentDownIntent();
@@ -607,11 +482,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     downLandingOneEvent = oneEvent;
     downLandingPending = true;
     const el = deps.getScrollEl();
+    if (el) deps.seedKnownTopIfUnset(el.scrollTop);
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
     const scrollTopNow = el ? el.scrollTop : -1;
-    if (el && lastObservedScrollTopForRestick < 0) {
-      lastObservedScrollTopForRestick = scrollTopNow;
-    }
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
     if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
       source,
@@ -626,76 +499,37 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     }
   }
 
-  function recordProgrammaticScrollEventToken(top: number): void {
-    const now = nowMs();
-    if (programmaticTokenCount === MAX_PROGRAMMATIC_SCROLL_EVENT_TOKENS) {
-      programmaticTokenTops.copyWithin(0, 1);
-      programmaticTokenExpirations.copyWithin(0, 1);
-      programmaticTokenRemaining.copyWithin(0, 1);
-      programmaticTokenCount -= 1;
-    }
-    programmaticTokenTops[programmaticTokenCount] = top;
-    programmaticTokenExpirations[programmaticTokenCount] =
-      now + PROGRAMMATIC_SCROLL_EVENT_TOKEN_TTL_MS;
-    programmaticTokenRemaining[programmaticTokenCount] =
-      PROGRAMMATIC_SCROLL_EVENT_DUPLICATE_BUDGET;
-    programmaticTokenCount += 1;
-  }
-
-  function consumeProgrammaticScrollEventToken(top: number): boolean {
-    if (programmaticTokenCount === 0) return false;
-    const now = nowMs();
-    let consumed = false;
-    let writeIndex = 0;
-    for (let readIndex = 0; readIndex < programmaticTokenCount; readIndex += 1) {
-      const expiresAt = programmaticTokenExpirations[readIndex];
-      if (expiresAt < now) continue;
-      const tokenTop = programmaticTokenTops[readIndex];
-      let remaining = programmaticTokenRemaining[readIndex];
-      if (!consumed && tokenTop === top) {
-        consumed = true;
-        remaining -= 1;
-        if (remaining === 0) continue;
+  function noteProgrammaticWrite(_top: number, kind: ChokepointWriteKind): void {
+    lastUnattributedMoveDir = 0;
+    if (kind === 'place' || kind === 'follow') {
+      // An End key's travel never runs out; a controller placement or follow
+      // write ends it as spending would. Coordinate-frame shifts keep it live.
+      if (downLandingPending && downLandingTravelPx === Number.POSITIVE_INFINITY && !downLandingOneEvent) {
+        endDownLanding();
       }
-      programmaticTokenTops[writeIndex] = tokenTop;
-      programmaticTokenExpirations[writeIndex] = expiresAt;
-      programmaticTokenRemaining[writeIndex] = remaining;
-      writeIndex += 1;
+      if (kind === 'place') {
+        downIntentShownEnd = -1;
+      }
     }
-    programmaticTokenCount = writeIndex;
-    return consumed;
   }
 
-  // Wipe the programmatic-write token ring and the structural-append
-  // window. Internal-only: every caller is an intent transition (escape,
-  // fresh down-intent, detach).
-  function clearProgrammaticScrollState(): void {
-    programmaticTokenCount = 0;
-    deps.spring.clearStructuralAppend();
-  }
-
-  function noteProgrammaticWrite(top: number): void {
-    recordProgrammaticScrollEventToken(top);
-    lastObservedScrollTopForRestick = top;
+  function translateShownEnd(delta: number): void {
+    if (downIntentShownEnd >= 0 && Number.isFinite(delta) && delta !== 0) {
+      downIntentShownEnd = Math.max(0, downIntentShownEnd + delta);
+    }
   }
 
   function setEscapedFromLock(next: boolean): void {
     if (!next && !scrollbarDragSessionActive) clearScrollbarDragSession();
+    if (!next) {
+      wheelSession = null;
+      lastUnattributedMoveDir = 0;
+    }
     clearDownLanding();
     if (next) {
       clearRecentDownIntent();
-      // User explicitly broke from auto-follow — bail any in-flight
-      // spring chase. The tick observes the stop request + new state
-      // and clears the token on the next frame, but we also cancel
-      // here for the "no rAF before next attach" edge case.
       deps.spring.requestStop();
       deps.spring.cancel();
-      // Clear any pending restore-snap consent: a fresh user escape
-      // invalidates a yet-to-be-consumed restore-snap. armRestoreSnap
-      // runs its defensive escape through here BEFORE arming, so this
-      // clear is the right default — a stale consent left over from an
-      // earlier path can't slip through, and a legitimate arm survives
-      // because it is written after this clear.
       deps.setRestoreConsentArmed(false);
     }
     if (deps.escaped() === next) return;
@@ -720,10 +554,6 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function armRestoreSnap(): void {
-    // Defensive escape FIRST (it clears any prior arm), then arm. Folded
-    // into one call so the two consumers (thread switch, channel initial
-    // poll) cannot get the ordering wrong — see the interface doc for why
-    // arm and consume must stay separate calls.
     setEscapedFromLock(true);
     deps.setRestoreConsentArmed(true);
     if (isUiRenderTraceEnabled()) trace('scroll.restoreSnap.arm', () => ({
@@ -745,11 +575,16 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     return false;
   }
 
-  function escapeFromUserInput(source: 'wheel' | 'key' | 'touch' | 'pointer'): void {
+  function escapeFromUserInput(
+    source: 'wheel' | 'key' | 'touch' | 'pointer' | 'scrollbar',
+    direction: -1 | 0 = -1,
+  ): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
-    deps.onScrollInput?.();
-    clearProgrammaticScrollState();
+    deps.seedKnownTopIfUnset(scrollEl.scrollTop);
+    deps.onAttributedReaderInput({ source, direction });
+    touchReaderScrollActivity();
+    deps.spring.clearStructuralAppend();
     if (source !== 'pointer') clearScrollbarDragSession();
     if (!deps.escaped() && isUiRenderTraceEnabled()) {
       trace('scroll.intent.escape', () => ({
@@ -762,33 +597,121 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     setEscapedFromLock(true);
   }
 
+  function hasCorrelatedOuterMove(dir: -1 | 1, scrollEl: HTMLElement, now: number): boolean {
+    if (
+      lastUnattributedMoveDir === dir
+      && now - lastUnattributedMoveAt <= GESTURE_SESSION_GAP_MS
+    ) {
+      lastUnattributedMoveDir = 0;
+      return true;
+    }
+    // Zero-DOM-read fast path when outer has not moved (`rawTop === knownTop`).
+    const obs = deps.observeScrollTop(scrollEl.scrollTop);
+    if (obs.kind === 'moved' && !obs.ambiguousShift) {
+      const moveDir: -1 | 1 = obs.delta < 0 ? -1 : 1;
+      if (moveDir === dir) {
+        lastUnattributedMoveDir = 0;
+        return true;
+      }
+      lastUnattributedMoveDir = moveDir;
+      lastUnattributedMoveAt = now;
+    }
+    return false;
+  }
+
+  function applyWheelDirection(dir: -1 | 1, deltaPx: number): void {
+    if (dir < 0) {
+      escapeFromUserInput('wheel', -1);
+      return;
+    }
+    recordRecentDownIntent('wheel', deltaPx, false);
+  }
+
+  function wheelDownDeltaPx(e: WheelEvent, scrollEl: HTMLElement): number {
+    if (e.deltaMode === 0) return e.deltaY;
+    return wheelDeltaPx(
+      e.deltaY,
+      e.deltaMode,
+      e.deltaMode === 2 ? scrollEl.clientHeight : 0,
+    );
+  }
+
   function handleWheel(e: WheelEvent): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
     if (e.ctrlKey) return;
     if (e.deltaY === 0) return;
     if (!targetIsInsideScrollEl(e)) return;
-    if (scrollEl.scrollHeight <= scrollEl.clientHeight) return;
-    // A nested scroller that can absorb this delta owns the gesture: this
-    // element will not move, so nothing about the user's relationship to
-    // THIS scroller changed. At the nested box's own edge the event
-    // attributes outward and lands here normally.
-    if (wheelConsumedBelow(e, scrollEl)) return;
-    if (e.deltaY < 0) {
-      escapeFromUserInput('wheel');
+
+    const dir: -1 | 1 = e.deltaY < 0 ? -1 : 1;
+    const scrollable = deps.isScrollable();
+    const deltaPx = scrollable && dir > 0 ? wheelDownDeltaPx(e, scrollEl) : 0;
+    const now = nowMs();
+
+    // Continuing a nested-owned gesture session over the same nested scroller:
+    // keep ownership with the nested box (absorbing macOS elastic rubber-band
+    // past its top/bottom edge) unless the outer scroller actually moves in
+    // the same direction. Applies on short non-scrollable windows too so a
+    // nested rubber-band never spuriously triggers upward outer paging.
+    if (
+      wheelSession !== null
+      && wheelSession.owner === 'below'
+      && wheelSession.direction === dir
+      && now - wheelSession.lastInputAt <= GESTURE_SESSION_GAP_MS
+      && wheelSession.nestedEl !== null
+      && wheelSession.nestedEl.isConnected
+      && e.target instanceof Node
+      && wheelSession.nestedEl.contains(e.target)
+    ) {
+      wheelSession.lastInputAt = now;
+      wheelSession.lastDeltaPx = deltaPx;
+      if (scrollable && hasCorrelatedOuterMove(dir, scrollEl, now)) {
+        wheelSession.owner = 'self';
+        applyWheelDirection(dir, deltaPx);
+      }
       return;
     }
 
-    recordRecentDownIntent('wheel', wheelDeltaPx(e.deltaY, e.deltaMode, scrollEl.clientHeight), false);
+    const consumingNested = findConsumingNestedScroller(e.target, scrollEl, e.deltaY);
+    if (consumingNested !== null) {
+      wheelSession = {
+        owner: 'below',
+        direction: dir,
+        nestedEl: consumingNested,
+        lastInputAt: now,
+        lastDeltaPx: deltaPx,
+      };
+      if (scrollable && hasCorrelatedOuterMove(dir, scrollEl, now)) {
+        wheelSession.owner = 'self';
+        applyWheelDirection(dir, deltaPx);
+      }
+      return;
+    }
+
+    wheelSession = {
+      owner: 'self',
+      direction: dir,
+      nestedEl: null,
+      lastInputAt: now,
+      lastDeltaPx: deltaPx,
+    };
+    lastUnattributedMoveDir = 0;
+    if (!scrollable) {
+      // Short non-scrollable windows never escape bottom-follow, but an
+      // upward outer wheel still notifies paging so "load older" can probe.
+      deps.onAttributedReaderInput({ source: 'wheel', direction: dir });
+      return;
+    }
+    applyWheelDirection(dir, deltaPx);
   }
 
   function handlePointerDown(e: PointerEvent): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
-    if (scrollEl.scrollHeight <= scrollEl.clientHeight) return;
+    if (!deps.isScrollable()) return;
     if (!targetIsInsideScrollEl(e)) return;
     if (e.button === 1) {
-      escapeFromUserInput('pointer');
+      escapeFromUserInput('pointer', 0);
       return;
     }
 
@@ -803,139 +726,136 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       isAtBottomState: deps.isAtBottom(),
       escapedFromLockState: deps.escaped(),
     }));
-    escapeFromUserInput('pointer');
+    escapeFromUserInput('pointer', 0);
     armScrollbarDragSession();
   }
 
   function handleScroll(event: Event): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
-    // Capture-phase registration (see `attach`) also delivers every
-    // descendant scroller's events here: scroll does not bubble, but the
-    // capture phase still passes through ancestors. Those are not this
-    // machine's scrolls. Handling them cost a forced geometry read per
-    // nested-clip spring frame (bug-report-20260913T200555Z: 99.5% of the
-    // pane's untagged scroll events had an unchanged scrollTop).
+    // Capture-phase registration also delivers descendant scroll events; ignore them.
     if (event.target !== scrollEl) return;
     const observed = observedScrollTopFromEvent(event);
-    const scrollTopAtEvent = observed ?? scrollEl.scrollTop;
-    // Bug A fix (Change 1): capture distance-from-bottom synchronously
-    // at scroll-event time. The deferred re-stick check (below) must
-    // use THIS value, not re-read distanceFromBottom() from inside the
-    // 1ms timer — by the time the deferred handler runs, a concurrent
-    // contentRO fire from a streaming chunk may have grown scrollHeight
-    // and pushed the user past the re-stick epsilon, producing a false
-    // negative (the user reached the bottom but the bottom moved away
-    // in the 1ms window). This was Bug A in long Opus threads.
-    // Self-tag consumption: one write records one token; the token FIFO
-    // is TTL-bounded, so a genuine user scroll landing at the same
-    // scrollTop value long after our write is NOT swallowed, and the
-    // per-token duplicate budget absorbs browser-coalesced event
-    // duplicates for the same write.
-    const tagged = consumeProgrammaticScrollEventToken(scrollTopAtEvent);
-    if (observed === undefined) recordScrollEventObservation(event, scrollTopAtEvent);
-    // Tagged programmatic write — bail synchronously without scheduling
-    // the deferral timer. Steady-state streaming fires a sync-pin write
-    // on every contentRO positive delta; allocating a closure + timer
-    // registration for each one just to no-op inside the callback was
-    // hundreds of throwaway allocs/sec on long assistant turns. The 1 ms
-    // RO-race deferral below isn't needed for tagged writes — the token
-    // is recorded synchronously at the write chokepoint, so we already
-    // know this event reflects our own write, not user intent. The
-    // refreshIsNearBottom call and trace allocation below are also
-    // skipped on the tagged path — the spring fires at 60Hz during a
-    // chase, and both are wasted work when we already know this is our
-    // own write.
-    if (tagged) {
-      // An End's travel never runs out; the controller moving the view
-      // ends it as spending would.
-      if (downLandingPending && downLandingTravelPx === Number.POSITIVE_INFINITY && !downLandingOneEvent) endDownLanding();
+    const rawTop = observed ?? scrollEl.scrollTop;
+    if (observed === undefined) recordScrollEventObservation(event, rawTop);
+
+    const obs = deps.observeScrollTop(rawTop);
+    if (obs.kind === 'clamp') {
+      endDownLanding();
       return;
     }
-    const distFromBottomAtEvent = deps.refreshIsNearBottom();
-    // No tagged field here: the tagged bail above means this record only
-    // ever describes untagged (user-attributed) events.
+    if (obs.kind === 'authored' || obs.kind === 'elastic') {
+      // Even before any prior write seeds `knownTop` (e.g. during an async
+      // anchor restore), an active drag-selection scroll must still escape
+      // and advance the reader-gesture epoch. Gated strictly on `initialized`
+      // so a zero-travel pre-commit duplicate from an authored shift never
+      // falsely escapes a stationary selection.
+      if (obs.kind === 'authored' && obs.initialized === true && isSelectingInside(scrollEl)) {
+        deps.onAttributedReaderInput({ source: 'pointer', direction: 0 });
+        touchReaderScrollActivity();
+        setEscapedFromLock(true);
+      }
+      return;
+    }
+
+    // `obs.kind === 'moved'`
+    const now = nowMs();
+    const moveDir: -1 | 1 = obs.delta < 0 ? -1 : 1;
+
     if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent', () => ({
-      scrollTop: Math.round(scrollTopAtEvent),
-      scrollHeight: Math.round(scrollEl.scrollHeight),
-      clientHeight: Math.round(scrollEl.clientHeight),
-      resizeDifference: Math.round(deps.resizeDifferenceNow()),
+      scrollTop: Math.round(obs.top),
+      delta: Math.round(obs.delta),
+      distFromBottom: Math.round(obs.distFromBottom),
+      ambiguousShift: obs.ambiguousShift,
       isAtBottomState: deps.isAtBottom(),
       escapedFromLockState: deps.escaped(),
       pauseDepth: deps.pauseDepth(),
       isNearBottomState: deps.isNearBottom(),
     }));
-    const resizeCorrelatedScroll = deps.sampleResizeCorrelation();
-    const nativeClamp = isNativeClampEvent(scrollTopAtEvent, distFromBottomAtEvent, deps.lastExplainedScrollTop());
+
+    // Post-stall or intermediate `scrollBy` epoch overlap must never infer
+    // reader movement, selection autoscroll, nested takeover, or bottom re-stick.
+    if (obs.ambiguousShift) return;
+
+    deps.onObservedScrollMove();
+
+    // Confirm nested-to-outer takeover if a `'below'` wheel or touch session
+    // is live in the same direction (covers both Chromium chaining and WebKit
+    // wheel-before-scroll misattribution).
     if (
-      !resizeCorrelatedScroll
-      && !nativeClamp
-    ) deps.noteUserScroll(scrollTopAtEvent);
-    const previousObserved = lastObservedScrollTopForRestick;
-    const downIntentVersionAtEvent = recentDownIntentVersion;
+      wheelSession !== null
+      && wheelSession.owner === 'below'
+      && wheelSession.direction === moveDir
+      && now - wheelSession.lastInputAt <= GESTURE_SESSION_GAP_MS
+    ) {
+      wheelSession.owner = 'self';
+      wheelSession.lastInputAt = now;
+      lastUnattributedMoveDir = 0;
+      applyWheelDirection(moveDir, wheelSession.lastDeltaPx);
+    } else if (
+      touchSession !== null
+      && touchSession.owner === 'below'
+      && touchSession.direction === moveDir
+    ) {
+      touchSession.owner = 'self';
+      touchActive = true;
+      lastUnattributedMoveDir = 0;
+      if (moveDir < 0) escapeFromUserInput('touch', -1);
+      else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+    } else if (!isAttributedMovement(now)) {
+      lastUnattributedMoveDir = moveDir;
+      lastUnattributedMoveAt = now;
+    }
+
+    if (isAttributedMovement(now)) {
+      touchReaderScrollActivity();
+    }
+
+    if (scrollbarDragSessionActive && obs.delta < 0) {
+      escapeFromUserInput('pointer', -1);
+    }
+
+    if (isSelectingInside(scrollEl)) {
+      if (isUiRenderTraceEnabled()) trace('scroll.scrollEvent.escapeSelection', () => ({
+        scrollTop: Math.round(obs.top),
+      }));
+      deps.onAttributedReaderInput({ source: 'pointer', direction: moveDir });
+      touchReaderScrollActivity();
+      setEscapedFromLock(true);
+      return;
+    }
+
+    // Capture `downIntentShownEnd` BEFORE `spendDownLanding` so spending the
+    // exact final pixel of travel does not erase the aimed-at end before the
+    // landing comparison below runs.
     const shownEndAtEvent = downIntentShownEnd;
-    const resizeDifferenceAtEvent = deps.resizeDifferenceNow();
-    const downLandingVersionAtEvent = downLandingVersion;
-    // A move the content resize accounts for whole is an anchoring shift,
-    // not the reader's.
-    const layoutShift = resizeCorrelatedScroll
-      && previousObserved >= 0
-      && Math.abs(scrollTopAtEvent - previousObserved - resizeDifferenceAtEvent) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
-    const downLandingAtEvent = downLandingPending
-      && spendDownLanding(scrollTopAtEvent - previousObserved, previousObserved < 0 || nativeClamp, layoutShift);
-    const scrollbarDragSessionAtEvent = scrollbarDragSessionActive;
-    const scrollbarDragSessionVersionAtEvent = scrollbarDragSessionVersion;
-    const scrolledDown = previousObserved < 0
-      ? false
-      : scrollTopAtEvent > previousObserved;
-    const scrolledUp = previousObserved < 0
-      ? false
-      : scrollTopAtEvent < previousObserved;
-    lastObservedScrollTopForRestick = scrollTopAtEvent;
-    // Native wheel and touch motion can outlast the input event. Continued
-    // user movement renews consent; layout and controller writes do not.
-    if (scrolledDown && hasRecentDownIntent() && !resizeCorrelatedScroll && !nativeClamp) {
+    const downLandingAtEvent = downLandingPending && spendDownLanding(obs.delta);
+    if (obs.delta > 0 && hasRecentDownIntent()) {
       extendRecentDownIntent();
     }
-    const shouldRunDeferredScrollIntentCheck =
-      deps.escaped()
-      || primaryButtonHeld
-      || scrollbarDragSessionActive;
-    if (!shouldRunDeferredScrollIntentCheck) return;
-    // Skip scheduling a timer when no deferred outcome (scrollbar-drag escape,
-    // selection escape while not yet escaped, or bottom/shown-end re-stick) can
-    // fire for this scroll event (e.g. ordinary reading scrolls through middle
-    // of the thread at 60-165Hz). Keep running under UI trace for trace parity.
-    if (!isUiRenderTraceEnabled()) {
-      const canEscapeScrollbarDrag = scrollbarDragSessionAtEvent && scrolledUp;
-      const canEscapeSelection = primaryButtonHeld;
-      const landedAtShownEnd = isLandedAtShownEnd(scrollTopAtEvent, shownEndAtEvent, layoutShift);
-      const canRestick = deps.escaped()
-        && scrolledDown
-        && (distFromBottomAtEvent <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
-      if (!canEscapeScrollbarDrag && !canEscapeSelection && !canRestick) return;
-    }
-    // Defer 1ms so a concurrent RO callback can update resizeDifference
-    // before we interpret direction. Coalesced onto one standing timer so
-    // bursty scroll events don't allocate a timer per frame.
-    deferredScrollChecks.push({
-      scrollTopAtEvent,
-      previousObserved,
-      distFromBottomAtEvent,
-      resizeCorrelatedScroll,
-      nativeClamp,
-      layoutShift,
-      downIntentVersionAtEvent,
-      shownEndAtEvent,
-      downLandingAtEvent,
-      downLandingVersionAtEvent,
-      scrollbarDragSessionAtEvent,
-      scrollbarDragSessionVersionAtEvent,
-      scrolledDown,
-      scrolledUp,
-    });
-    if (deferredScrollTimer === null) {
-      deferredScrollTimer = setTimeout(flushDeferredScrollChecks, RESIZE_CLEAR_PADDING_MS);
+
+    if (!deps.escaped() || obs.delta <= 0) return;
+
+    const hasLiveRecentDownIntent = hasRecentDownIntent();
+    const hasLiveScrollbarDragRestickIntent = scrollbarDragSessionActive;
+    const landedAtShownEnd =
+      shownEndAtEvent >= 0
+      && Math.abs(obs.top - shownEndAtEvent) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+    const landedFromDownGesture =
+      downLandingAtEvent
+      && (obs.distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
+    const hasLiveDownIntent =
+      hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent || landedFromDownGesture;
+    const reachedShownEnd = downLandingAtEvent && landedAtShownEnd;
+    const willRestick =
+      (hasLiveDownIntent && obs.distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX)
+      || reachedShownEnd;
+
+    if (willRestick) {
+      restickFromUserInput('scroll');
+      if (deps.distanceFromBottom() > AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
+        deps.followBottom();
+      }
     }
   }
 
@@ -944,15 +864,22 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const scrollEl = deps.getScrollEl();
     const delta = navigationKeyScrollDelta(e, scrollEl);
     if (delta === 0) return;
-    if (delta < 0) escapeFromUserInput('key');
+    if (delta < 0) escapeFromUserInput('key', -1);
     else if (e.key === 'End') recordRecentDownIntent('key', Number.POSITIVE_INFINITY, false);
-    else if (e.key === 'PageDown') recordRecentDownIntent('key', scrollEl?.clientHeight ?? 0, false);
-    else recordRecentDownIntent('key', Number.POSITIVE_INFINITY, true);
+    else if (e.key === 'PageDown' || e.key === ' ') {
+      recordRecentDownIntent('key', scrollEl?.clientHeight ?? 0, false);
+    } else {
+      recordRecentDownIntent('key', Number.POSITIVE_INFINITY, true);
+    }
   }
+
   function handleTouchStart(e: TouchEvent): void {
+    touchSession = null;
+    touchActive = false;
     touchStartY = e.touches[0]?.clientY ?? null;
     touchStartX = e.touches[0]?.clientX ?? null;
   }
+
   function handleTouchMove(e: TouchEvent): void {
     if (touchStartY === null) return;
     const y = e.touches[0]?.clientY ?? touchStartY;
@@ -961,39 +888,106 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const dx = touchStartX === null ? 0 : x - touchStartX;
     touchStartY = y;
     touchStartX = x;
-    // A sideways drag pans a nested horizontal box (a wide table, an
-    // unwrapped code block); its vertical jitter is not an intent to leave
-    // the bottom. Both baselines still advance so a gesture that turns
-    // vertical is measured from where it turned.
     if (Math.abs(dx) > Math.abs(dy)) return;
+    if (Math.abs(dy) <= 1) return;
+
     const scrollEl = deps.getScrollEl();
-    // Same attribution as wheel — a drag inside a nested box moves that box,
-    // not this one. The baseline above is still advanced so the gesture
-    // stays continuous if it later chains out at the nested box's edge.
-    if (scrollEl && touchDragConsumedBelow(e.target, scrollEl, dy)) return;
-    // Finger moves DOWN visually → page scrolls UP (scrollTop decreases)
-    // → user wants to see content above → escape (UP intent). Finger
-    // moves UP while already escaped is the matching "scroll back toward
-    // bottom" input signal (DOWN intent).
-    if (dy > 1) escapeFromUserInput('touch');
-    if (dy < -1) recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
-  }
-  function handleTouchEnd(): void {
-    touchStartY = null;
-    touchStartX = null;
+    if (!scrollEl) return;
+    // Finger moving down (`dy > 0`) scrolls content up (`dir = -1`); finger
+    // moving up (`dy < 0`) scrolls content down (`dir = +1`).
+    const dir: -1 | 1 = dy > 0 ? -1 : 1;
+    const now = nowMs();
+
+    // Continuing a nested-owned vertical touch drag over the same nested box:
+    // keep ownership with the nested box when it reaches its edge unless the
+    // outer scroller actually moves in `dir`.
+    if (
+      touchSession !== null
+      && touchSession.owner === 'below'
+      && touchSession.direction === dir
+      && touchSession.nestedEl !== null
+      && touchSession.nestedEl.isConnected
+      && e.target instanceof Node
+      && touchSession.nestedEl.contains(e.target)
+    ) {
+      if (hasCorrelatedOuterMove(dir, scrollEl, now)) {
+        touchSession.owner = 'self';
+        touchActive = true;
+        if (dir < 0) escapeFromUserInput('touch', -1);
+        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+      }
+      return;
+    }
+
+    const consumingNested = findConsumingNestedScroller(e.target, scrollEl, dir);
+    if (consumingNested !== null) {
+      touchSession = { owner: 'below', direction: dir, nestedEl: consumingNested };
+      if (hasCorrelatedOuterMove(dir, scrollEl, now)) {
+        touchSession.owner = 'self';
+        touchActive = true;
+        if (dir < 0) escapeFromUserInput('touch', -1);
+        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+      }
+      return;
+    }
+
+    touchSession = { owner: 'self', direction: dir, nestedEl: null };
+    touchActive = true;
+    if (dir < 0) escapeFromUserInput('touch', -1);
+    else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
   }
 
-  // Only an element that asked to be dragged starts a drag from inside the
-  // scroller. Everything else, a text selection above all, stays a
-  // selection; canceling `dragstart` is the spec's veto and the browser
-  // never opens a drag session. Runs after the document-level clear, so
-  // the held state is re-read from this event: a vetoed drag leaves the
-  // button down and the pointer stream continuing.
+  function handleTouchEnd(): void {
+    touchSession = null;
+    touchActive = false;
+    touchStartY = null;
+    touchStartX = null;
+    if (readerScrollActiveUntil > nowMs()) scheduleReaderScrollIdleCheck();
+  }
+
   function handleDragStart(e: DragEvent): void {
     const target = e.target instanceof Element ? e.target : null;
     if (target?.closest('[draggable="true"]')) return;
     e.preventDefault();
     primaryButtonHeld = (e.buttons & 1) !== 0;
+  }
+
+  function handleVisibilityChange(): void {
+    if (typeof document !== 'undefined' && document.hidden) {
+      clearReaderScrollActivity(true);
+    }
+  }
+
+  function noteOverlayScrollbarStart(): void {
+    overlayScrollbarDragging = true;
+    wheelSession = null;
+    touchSession = null;
+    lastUnattributedMoveDir = 0;
+    escapeFromUserInput('scrollbar', 0);
+  }
+
+  function noteOverlayScrollbarMove(delta: number): void {
+    lastUnattributedMoveDir = 0;
+    touchReaderScrollActivity();
+    if (!overlayScrollbarDragging) {
+      const dir: -1 | 0 | 1 = delta < 0 ? -1 : delta > 0 ? 1 : 0;
+      deps.onAttributedReaderInput({ source: 'scrollbar', direction: dir });
+      if (delta < 0) setEscapedFromLock(true);
+    } else if (delta < 0) {
+      setEscapedFromLock(true);
+    }
+  }
+
+  function noteOverlayScrollbarEnd(atBottom: boolean): void {
+    overlayScrollbarDragging = false;
+    if (atBottom && deps.escaped()) {
+      restickFromUserInput('scrollbar');
+    }
+    if (readerScrollActiveUntil > nowMs()) {
+      scheduleReaderScrollIdleCheck();
+    } else {
+      deps.onReaderQuiescent();
+    }
   }
 
   function attach(el: HTMLElement): void {
@@ -1008,7 +1002,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     el.addEventListener('touchend', handleTouchEnd, { passive: true });
     el.addEventListener('touchcancel', handleTouchEnd, { passive: true });
     el.addEventListener('dragstart', handleDragStart, { capture: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     detachListeners = () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       el.removeEventListener('dragstart', handleDragStart, { capture: true });
       el.removeEventListener('wheel', handleWheel);
       el.removeEventListener('scroll', handleScroll, { capture: true });
@@ -1019,39 +1019,23 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       el.removeEventListener('touchend', handleTouchEnd);
       el.removeEventListener('touchcancel', handleTouchEnd);
     };
-    // Defer the initial scrollTop baseline instead of forcing a synchronous
-    // layout read inside mount-time $effect attach(); seeded lazily on first
-    // user gesture, programmatic write, or post-layout geometry read.
-    lastObservedScrollTopForRestick = -1;
   }
 
   function detach(): void {
-    detachGeneration += 1;
     detachListeners?.();
     detachListeners = undefined;
-    if (deferredScrollTimer !== null) {
-      clearTimeout(deferredScrollTimer);
-      deferredScrollTimer = null;
-    }
-    deferredScrollChecks.length = 0;
-    clearProgrammaticScrollState();
+    deps.spring.clearStructuralAppend();
     clearRecentDownIntent();
     clearDownLanding();
     clearScrollbarDragSession();
+    clearReaderScrollActivity(false);
+    wheelSession = null;
+    touchSession = null;
+    lastUnattributedMoveDir = 0;
+    lastUnattributedMoveAt = Number.NEGATIVE_INFINITY;
     touchStartY = null;
-    lastObservedScrollTopForRestick = -1;
-    // DELIBERATELY leave the restore consent untouched. attach() calls
-    // detach() up-front when scrollEl / contentEl change, and on first
-    // mount that wipe ran BETWEEN the consumer's $effect.pre arm and
-    // the restore $effect's forceStick({reason:'restore'}), making
-    // the consent effectively unusable for the initial-mount path.
-    // The flag is invalidated by outer-scroll escape intent (wheel / key /
-    // touch / pointer that can reach the scroll element), selection,
-    // explicit user-reason forceStick, and the
-    // consume-on-restore path itself — that's
-    // enough to keep it from leaking stale consent across legitimate
-    // lifecycles. True teardown also discards the entire controller
-    // instance, so a residual `true` here has no observable effect.
+    touchStartX = null;
+    // DELIBERATELY leave restore consent untouched across mount-time detach().
   }
 
   return {
@@ -1069,15 +1053,18 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     },
     clearScrollbarDragSession: () => clearScrollbarDragSession(),
     noteProgrammaticWrite,
-    seedObservedScrollTopIfUnset: (top: number): void => {
-      if (lastObservedScrollTopForRestick < 0) lastObservedScrollTopForRestick = top;
-    },
+    translateShownEnd,
+    noteOverlayScrollbarStart,
+    noteOverlayScrollbarMove,
+    noteOverlayScrollbarEnd,
+    readerScrollActive,
     debugState: () => ({
       recentDownIntentActive: hasRecentDownIntent(),
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
       scrollbarDragSessionActive,
       scrollbarDragSessionVersion,
       restoreSnapArmed: deps.restoreConsentArmed(),
+      readerScrollActive: readerScrollActive(),
     }),
   };
 }

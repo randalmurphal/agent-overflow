@@ -25,12 +25,21 @@ function makeRows(count: number, heightPx = 100, estimatePx = heightPx, prefix =
   return Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}`, index, heightPx, estimatePx }));
 }
 
-async function mountHarness(rows: LongListRow[], limits: HeldLimits | undefined = LIMITS) {
+async function mountHarness(
+  rows: LongListRow[],
+  limits: HeldLimits | undefined = LIMITS,
+  opts: { readerInputRevision?: () => number } = {},
+) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const harness = mount(LongListVirtualizerHarness, {
     target: host,
-    props: { initialRows: rows, limits, viewportPx: VIEWPORT_PX },
+    props: {
+      initialRows: rows,
+      limits,
+      viewportPx: VIEWPORT_PX,
+      readerInputRevision: opts.readerInputRevision,
+    },
   });
   mounted.push({ app: harness, host });
   const scrollEl = host.querySelector('[data-testid="long-scroll"]') as HTMLElement;
@@ -241,5 +250,23 @@ describe('LongListVirtualizer', () => {
     await settle(scrollEl);
     expect(contentPosition(scrollEl, 100)).toBe(position + 1234);
     await raf();
+  });
+
+  it('cancels a deferred off-range scrollToIndex when readerInputRevision changes before tick', async () => {
+    let inputRev = 0;
+    const { harness, scrollEl } = await mountHarness(makeRows(1000), LIMITS, {
+      readerInputRevision: () => inputRev,
+    });
+    const before = topRow(scrollEl);
+    expect(harness.handle()!.holds(900)).toBe(false);
+
+    // Issue a jump outside the held range (schedules the inner scrollToIndex after await tick()),
+    // then simulate a reader gesture landing before that tick resolves.
+    harness.handle()!.scrollToIndex(900);
+    inputRev += 1;
+    await settle(scrollEl);
+
+    expect(topRow(scrollEl)).toEqual(before);
+    expect(scrollEl.scrollTop).toBe(0);
   });
 });

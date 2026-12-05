@@ -32,6 +32,12 @@ export interface SizeStore {
   /** Measured px per row; UNMEASURED until the row's RO delivers. */
   sizes: number[];
   /**
+   * Committed effective size per row (measured size, or the estimate latched
+   * on first use). Keeps memoized `offsets[]` and pre-mutation deltas coherent
+   * even when the caller's `estimate` callback resolves against live state.
+   */
+  effectiveSizes: number[];
+  /**
    * offsets[i] = top of row i; length+1 entries so offsets[length] is the
    * total size. Entries past the watermark are stale/UNMEASURED.
    */
@@ -39,9 +45,9 @@ export interface SizeStore {
   /** Highest offsets index that is computed and valid (-1 = none). */
   offsetWatermark: number;
   /**
-   * Fallback size for unmeasured rows. MUST be stable per index between
-   * structural changes — computed offsets bake estimates in and are only
-   * invalidated by setItemSize/updateLength/spliceHead.
+   * Fallback size for unmeasured rows not yet committed to `effectiveSizes`.
+   * Consulted once per unmeasured row and latched so later changes to the
+   * callback cannot diverge from already-memoized prefix sums.
    */
   estimate: (index: number) => number;
 }
@@ -53,17 +59,24 @@ export function initSizeStore(length: number, estimate: (index: number) => numbe
   return {
     length,
     sizes: Array<number>(length).fill(UNMEASURED),
+    effectiveSizes: Array<number>(length).fill(UNMEASURED),
     offsets: Array<number>(length + 1).fill(UNMEASURED),
     offsetWatermark: -1,
     estimate,
   };
 }
 
-/** A row outside the store has no size. */
+/** A row outside the store has no size. Latches estimates on first read so
+ * committed prefix sums and later measurements agree on the row's prior size. */
 export function getItemSize(store: SizeStore, index: number): number {
   if (index < 0 || index >= store.length) return 0;
   const size = store.sizes[index];
-  return size === UNMEASURED ? store.estimate(index) : size;
+  if (size !== UNMEASURED) return size;
+  const latched = store.effectiveSizes[index];
+  if (latched !== UNMEASURED) return latched;
+  const estimated = store.estimate(index);
+  store.effectiveSizes[index] = estimated;
+  return estimated;
 }
 
 export function isMeasured(store: SizeStore, index: number): boolean {
@@ -74,6 +87,7 @@ export function isMeasured(store: SizeStore, index: number): boolean {
 export function setItemSize(store: SizeStore, index: number, size: number): boolean {
   const isInitialMeasurement = store.sizes[index] === UNMEASURED;
   store.sizes[index] = size;
+  store.effectiveSizes[index] = size;
   // Offsets at or below `index` are unaffected; everything after is stale.
   store.offsetWatermark = Math.min(index, store.offsetWatermark);
   return isInitialMeasurement;
@@ -178,26 +192,27 @@ export function updateLength(store: SizeStore, length: number): number {
   const diff = length - store.length;
   const oldLength = store.length;
   store.offsetWatermark = Math.min(length - 1, store.offsetWatermark);
-  store.length = length;
 
   if (diff > 0) {
-    for (let i = 0; i < diff; i++) {
-      store.sizes.push(UNMEASURED);
-      store.offsets.push(UNMEASURED);
-    }
+    store.length = length;
     let added = 0;
     for (let i = oldLength; i < length; i++) {
-      added += store.estimate(i);
+      const estimated = store.estimate(i);
+      store.sizes.push(UNMEASURED);
+      store.effectiveSizes.push(estimated);
+      store.offsets.push(UNMEASURED);
+      added += estimated;
     }
     return added;
   }
 
   let removed = 0;
   for (let i = length; i < oldLength; i++) {
-    const size = store.sizes[i];
-    removed += size === UNMEASURED ? store.estimate(i) : size;
+    removed += getItemSize(store, i);
   }
+  store.length = length;
   store.sizes.splice(diff);
+  store.effectiveSizes.splice(diff);
   store.offsets.splice(diff);
   return -removed;
 }
@@ -236,10 +251,18 @@ export function remapSizes(store: SizeStore, prevIndexByNewIndex: readonly numbe
   }
 
   const oldSizes = store.sizes;
+  const oldEffective = store.effectiveSizes;
   const sizes = Array<number>(newLength);
+  const effectiveSizes = Array<number>(newLength);
   for (let i = 0; i < newLength; i++) {
     const prev = prevIndexByNewIndex[i];
-    sizes[i] = prev >= 0 && prev < oldLength ? oldSizes[prev] : UNMEASURED;
+    if (prev >= 0 && prev < oldLength) {
+      sizes[i] = oldSizes[prev];
+      effectiveSizes[i] = oldEffective[prev];
+    } else {
+      sizes[i] = UNMEASURED;
+      effectiveSizes[i] = UNMEASURED;
+    }
   }
 
   const offsets = Array<number>(newLength + 1).fill(UNMEASURED);
@@ -250,6 +273,7 @@ export function remapSizes(store: SizeStore, prevIndexByNewIndex: readonly numbe
 
   store.length = newLength;
   store.sizes = sizes;
+  store.effectiveSizes = effectiveSizes;
   store.offsets = offsets;
   store.offsetWatermark = keepWatermark;
   return true;
@@ -281,12 +305,16 @@ function prependHead(store: SizeStore, count: number): number {
   // Rebuild the memo in one pass instead of discarding it: the new head
   // rows are estimate-sized prefix entries, and every previously computed
   // offset shifts by exactly their sum.
+  const headEffective = Array<number>(count);
   const offsets = Array<number>(store.length + 1).fill(UNMEASURED);
   let top = 0;
   for (let i = 0; i < count; i++) {
     offsets[i] = top;
-    top += store.estimate(i);
+    const estimated = store.estimate(i);
+    headEffective[i] = estimated;
+    top += estimated;
   }
+  store.effectiveSizes = headEffective.concat(store.effectiveSizes);
   offsets[count] = top; // old offsets[0] was 0 by definition
   for (let i = 1; i <= oldWatermark; i++) {
     offsets[count + i] = oldOffsets[i] + top;
@@ -307,6 +335,7 @@ function removeHead(store: SizeStore, count: number): number {
     const newWatermark = store.offsetWatermark - count;
     store.length -= count;
     store.sizes = store.sizes.slice(count);
+    store.effectiveSizes = store.effectiveSizes.slice(count);
     const offsets = Array<number>(store.length + 1).fill(UNMEASURED);
     for (let i = 0; i <= newWatermark; i++) {
       offsets[i] = oldOffsets[i + count] - removedSize;
@@ -320,11 +349,11 @@ function removeHead(store: SizeStore, count: number): number {
   // drop the memo.
   let removedSize = 0;
   for (let i = 0; i < count; i++) {
-    const size = store.sizes[i];
-    removedSize += size === UNMEASURED ? store.estimate(i) : size;
+    removedSize += getItemSize(store, i);
   }
   store.length -= count;
   store.sizes = store.sizes.slice(count);
+  store.effectiveSizes = store.effectiveSizes.slice(count);
   store.offsets = Array<number>(store.length + 1).fill(UNMEASURED);
   store.offsetWatermark = -1;
   return -removedSize;

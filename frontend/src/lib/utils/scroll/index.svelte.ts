@@ -60,7 +60,9 @@ import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
 import { createContentObserver } from './observers';
+import { createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
+import { canConsumeDelta } from './wheelAttribution';
 import type { EngineCompensation } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
@@ -78,10 +80,13 @@ import type { SpringWriteRefusalEvent } from './springTypes';
 import { nowMs } from './time';
 import { trace } from './trace';
 import type {
+  AttributedReaderInput,
+  OverlayScrollbarControl,
   RequestBottomOptions,
   ReconnectScrollRecovery,
   ScrollObservationKind,
   ScrollWriteCaller,
+  ScrollWriteOutcome,
   UseStickToBottomController,
   UseStickToBottomOptions,
   WarmReason,
@@ -192,30 +197,16 @@ export function createUseStickToBottomController(
   // gate (see `WarmReason`). Driven by the same observer pipeline via
   // `setWarmReason`; no decision in this controller reads it back.
   let warmReason: WarmReason = $state(null);
-  // ===== Geometry =====
+  // ===== Position ledger & geometry =====
+  // Single authoritative owner of bounded position (`knownTop`), unacked
+  // relative shifts, monotonic clamp sequence, and cached post-layout metrics.
+  const ledger = createScrollLedger({
+    cacheBottomTarget:
+      options.externalContentGeometry === true || options.cacheObservedBottomTarget === true,
+  });
+
   function targetScrollTop(): number {
-    if (!scrollEl) return 0;
-    // Land at the actual bottom (scrollHeight - clientHeight). Upstream
-    // use-stick-to-bottom subtracts an extra -1 px to avoid sub-pixel
-    // rounding flipping their geometric isAtBottom check, but this
-    // controller's public isAtBottom uses a 70 px visual band while
-    // auto-follow re-stick uses a sub-pixel epsilon. Neither needs the
-    // target itself to sit short of the actual browser bottom.
-    // Subtracting -1 here just left the user 1 px above the actual
-    // bottom; the scrollbar showed a one-tick gap and the snap felt
-    // incomplete.
-    const scrollHeight = scrollEl.scrollHeight;
-    const clientHeight = scrollEl.clientHeight;
-    const target = Math.max(0, scrollHeight - clientHeight);
-    cachedScrollHeight = scrollHeight;
-    cachedClientHeight = clientHeight;
-    cachedMetricsValid = true;
-    cachedGeometryFloored = scrollHeight <= clientHeight;
-    if (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true) {
-      cachedBottomTarget = target;
-      cachedBottomTargetValid = true;
-    }
-    return target;
+    return ledger.targetScrollTop(scrollEl, true);
   }
 
   function scrollTopIsAtTarget(target: number): boolean {
@@ -227,205 +218,64 @@ export function createUseStickToBottomController(
     return scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
   }
 
-  // ===== Read-free content geometry =====
-  // scrollHeight/scrollTop/clientHeight are layout-dependent reads: the
-  // first one after a style write forces a synchronous layout pass, and
-  // the content-delivery path used to pay one per delivery — interleaved
-  // with other panes' flush writes, up to four forced passes landed in a
-  // single 3-pane streaming frame (storm capture 2026-08-26). But a
-  // delivery already has the geometry. The virtualizer sample carries
-  // both the total content height and the scroller's content-box viewport
-  // height, so its bottom target is `height - viewportHeight`. Padding is
-  // present in both DOM scrollHeight and clientHeight and cancels from
-  // their difference. The hot path therefore needs no learned target and
-  // reads no layout.
-  //
-  // Cached scrollTop and the external source's absolute bottom target are
-  // separate facts. Every path that moves scrollTop resyncs the first. Every
-  // virtualizer sample publishes `height - viewportHeight` as the second.
-  // Ordinary spring frames can then advance using scrollTop readback plus the
-  // published target without re-reading scrollHeight/clientHeight at display
-  // rate. Write-refusal retries and non-external sentinel ticks force the real
-  // target read. A viewport change or width reflow still takes the read path
-  // once so a browser clamp that raced the delivery cannot leave cached
-  // scrollTop stale. RO-sourced pipelines have no viewport sample and
-  // always take the real-read path.
-  //
-  // A resync taken while FLOORED (scrollHeight clamped to clientHeight)
-  // cannot prove whether a browser clamp raced it, so short threads keep
-  // real reads until scrollable content returns. Those are the panes where
-  // the read is cheap.
-  let cachedScrollTop = 0;
-  let cachedScrollHeight = 0;
-  let cachedClientHeight = 0;
-  let cachedMetricsValid = false;
-  let cachedGeometryValid = false;
-  let cachedGeometryFloored = false;
-  let cachedBottomTarget = 0;
-  let cachedBottomTargetValid = false;
-
   function setIsNearBottomFromDistance(dist: number): void {
     const next = dist <= STICK_TO_BOTTOM_OFFSET_PX;
     if (next !== isNearBottomState) isNearBottomState = next;
   }
 
   function cacheExternalBottomTarget(height: number, viewportHeight: number): void {
-    const target = height - viewportHeight;
-    if (!Number.isFinite(target)) {
-      cachedBottomTargetValid = false;
-      return;
-    }
-    cachedBottomTarget = Math.max(0, target);
-    cachedBottomTargetValid = true;
-    if (cachedMetricsValid && Number.isFinite(height) && Number.isFinite(viewportHeight)) {
-      // Keep cachedScrollHeight in sync with external content height so
-      // secondary geometry consumers (OverlayScrollbar) can update without
-      // forcing a synchronous scrollHeight/clientHeight layout pass.
-      const padding = Math.max(0, cachedClientHeight - viewportHeight);
-      cachedScrollHeight = Math.max(cachedClientHeight, height + padding);
-    }
+    ledger.cacheExternalBottomTarget(height, viewportHeight);
   }
 
   function springCurrentClientHeight(forceLayoutRead = false): number {
-    if (!scrollEl) return 0;
-    if (!forceLayoutRead && cachedClientHeight > 0) {
-      return cachedClientHeight;
-    }
-    const clientHeight = scrollEl.clientHeight;
-    cachedClientHeight = clientHeight;
-    return clientHeight;
+    return ledger.currentClientHeight(scrollEl, forceLayoutRead);
   }
 
   function springTargetScrollTop(forceLayoutRead = false): number {
-    if (
-      !forceLayoutRead
-      && (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true)
-      && cachedBottomTargetValid
-    ) {
-      return cachedBottomTarget;
-    }
-    return targetScrollTop();
+    return ledger.targetScrollTop(scrollEl, forceLayoutRead);
   }
 
   function springCurrentScrollTop(forceLayoutRead = false): number {
-    if (!scrollEl) return 0;
-    if (
-      !forceLayoutRead
-      && (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true)
-      && cachedGeometryValid
-    ) {
-      return cachedScrollTop;
-    }
-    const scrollTop = scrollEl.scrollTop;
-    cachedScrollTop = scrollTop;
-    cachedGeometryValid = true;
-    return scrollTop;
+    return ledger.currentTop(scrollEl, forceLayoutRead);
   }
 
   function refreshIsNearBottom(): number {
-    let dist = 0;
-    if (scrollEl) {
-      const scrollTop = scrollEl.scrollTop;
-      const scrollHeight = scrollEl.scrollHeight;
-      const clientHeight = scrollEl.clientHeight;
-      dist = scrollHeight - scrollTop - clientHeight;
-      cachedScrollTop = scrollTop;
-      cachedScrollHeight = scrollHeight;
-      cachedClientHeight = clientHeight;
-      cachedMetricsValid = true;
-      cachedGeometryValid = true;
-      cachedGeometryFloored = scrollHeight <= clientHeight;
-      if (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true) {
-        cachedBottomTarget = Math.max(0, scrollHeight - clientHeight);
-        cachedBottomTargetValid = true;
-      }
-      intent.seedObservedScrollTopIfUnset(scrollTop);
-    }
-    // No scrollEl (empty timeline) still refreshes the band from dist 0
-    // — markAtBottom's empty-thread branch relies on it.
-    setIsNearBottomFromDistance(dist);
-    return dist;
+    const { distFromBottom } = ledger.readBottomGeometry(scrollEl);
+    setIsNearBottomFromDistance(distFromBottom);
+    return distFromBottom;
   }
 
   function readBottomGeometry(): { target: number; scrollTop: number } {
-    if (!scrollEl) {
-      setIsNearBottomFromDistance(0);
-      return { target: 0, scrollTop: 0 };
-    }
-    const scrollTop = scrollEl.scrollTop;
-    const scrollHeight = scrollEl.scrollHeight;
-    const clientHeight = scrollEl.clientHeight;
-    const target = Math.max(0, scrollHeight - clientHeight);
-    cachedScrollTop = scrollTop;
-    cachedScrollHeight = scrollHeight;
-    cachedClientHeight = clientHeight;
-    cachedMetricsValid = true;
-    cachedGeometryValid = true;
-    cachedGeometryFloored = scrollHeight <= clientHeight;
-    intent.seedObservedScrollTopIfUnset(scrollTop);
-    if (options.externalContentGeometry === true || options.cacheObservedBottomTarget === true) {
-      cachedBottomTarget = target;
-      cachedBottomTargetValid = true;
-    }
-    setIsNearBottomFromDistance(scrollHeight - scrollTop - clientHeight);
+    const { target, scrollTop, distFromBottom } = ledger.readBottomGeometry(scrollEl);
+    setIsNearBottomFromDistance(distFromBottom);
     return { target, scrollTop };
   }
 
   function refreshIsNearBottomAfterWrite(scrollTop: number, bottomTarget?: number): number {
-    // The chokepoint already read back the position. Spring writes also
-    // carry their same-tick target; reuse both before notifying consumers.
-    cachedScrollTop = scrollTop;
-    cachedGeometryValid = true;
-    let target = bottomTarget;
-    if (target === undefined) {
-      const height = scrollEl?.scrollHeight ?? 0;
-      const viewport = scrollEl?.clientHeight ?? 0;
-      cachedScrollHeight = height;
-      cachedClientHeight = viewport;
-      cachedMetricsValid = scrollEl !== undefined;
-      cachedGeometryFloored = height <= viewport;
-      target = Math.max(0, height - viewport);
-    } else if (target > 0) {
-      cachedGeometryFloored = false;
-    }
-    const dist = target - scrollTop;
+    const dist = ledger.syncAfterWrite(scrollEl, scrollTop, bottomTarget);
     setIsNearBottomFromDistance(dist);
     return dist;
   }
 
-  /**
-   * Read-free decision inputs for an authoritative virtualizer sample,
-   * or null when cached scrollTop cannot be trusted. The caller then
-   * takes the real-read path. Also refreshes the near-bottom band from
-   * the same arithmetic, mirroring refreshIsNearBottom.
-   */
   function contentGeometryForSample(
     height: number,
     viewportHeight: number,
   ): { target: number; scrollTop: number } | null {
-    if (!scrollEl || !cachedGeometryValid || cachedGeometryFloored) {
-      return null;
-    }
-    const target = Math.max(0, height - viewportHeight);
-    const next = target - cachedScrollTop <= STICK_TO_BOTTOM_OFFSET_PX;
-    if (next !== isNearBottomState) isNearBottomState = next;
-    return { target, scrollTop: cachedScrollTop };
+    const sample = ledger.contentGeometryForSample(scrollEl, height, viewportHeight);
+    if (!sample) return null;
+    setIsNearBottomFromDistance(sample.target - sample.scrollTop);
+    return sample;
   }
 
   // ===== Write chokepoint =====
-  // The single programmatic-write site and its satellites — the
-  // provenance ledger, arrival-readback acceptance, spring-tick trace
-  // sampling live in scroll/chokepoint.ts as one unit. The late-bound
-  // dep closes over `intent` (created below) and is only invoked at
-  // write time.
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
-    currentScrollTop: () => springCurrentScrollTop(false),
+    ledger,
     scrollTopIsAtTarget,
-    refreshIsNearBottom: refreshIsNearBottomAfterWrite,
-    noteProgrammaticWrite: (top) => {
-      intent.noteProgrammaticWrite(top);
-      options.onScrollTopWritten?.(top);
+    setIsNearBottomFromDistance,
+    noteProgrammaticWrite: (top, kind) => {
+      intent.noteProgrammaticWrite(top, kind);
+      options.onScrollTopWritten?.(top, kind);
     },
     traceState: () => ({
       isAtBottomState,
@@ -436,7 +286,9 @@ export function createUseStickToBottomController(
   });
   const {
     writeScrollTop,
-    scrollTopUnexplained,
+    writeShift,
+    writeRelativeStep,
+    clampSeq,
     arrivalReadback,
     forceNextSpringTickTrace,
   } = chokepoint;
@@ -565,11 +417,12 @@ export function createUseStickToBottomController(
     sentinelRequiresGeometryRead: options.externalContentGeometry !== true,
     arrival: arrivalReadback,
     writeScrollTop,
+    writeRelativeStep,
     liveContentActive: liveContentActiveNow,
     prefersReducedMotion: motionReduced,
     scrollGrid: () => documentScrollGrid(scrollEl?.ownerDocument ?? document),
     forceNextSpringTickTrace,
-    scrollTopUnexplained,
+    clampSeq,
     reportWriteRefusal,
   });
 
@@ -609,26 +462,15 @@ export function createUseStickToBottomController(
     writeScrollTop,
     resolverStateSnapshot,
     prefersReducedMotion: motionReduced,
-    contentGeometryProcessed: (scrollable, metricsFresh = true) =>
-      options.onContentGeometryProcessed?.(
-        scrollable,
-        metricsFresh && cachedMetricsValid && cachedGeometryValid
-          ? { scrollTop: cachedScrollTop, scrollHeight: cachedScrollHeight, clientHeight: cachedClientHeight }
-          : undefined,
-      ),
-    cachedScrollableHint: () => (
-      cachedMetricsValid
-        ? cachedScrollHeight - cachedClientHeight > 1
-        : null
-    ),
+    contentGeometryProcessed: (scrollable, metricsFresh = true) => {
+      const metrics = metricsFresh ? ledger.cachedMetrics() : null;
+      options.onContentGeometryProcessed?.(scrollable, metrics ?? undefined);
+    },
+    cachedScrollableHint: () => ledger.cachedScrollableHint(),
     spring,
   });
 
   // ===== Intent machine =====
-  // Escape / re-stick / restore-snap consent, down-intent and drag-session
-  // windows, and user-vs-programmatic scroll classification live in
-  // scroll/intent.ts. The reactive flags stay here (templates subscribe);
-  // the machine flips them through the accessor pair.
   const intent = createScrollIntent({
     getScrollEl: () => scrollEl,
     isAtBottom: () => isAtBottomState,
@@ -648,17 +490,34 @@ export function createUseStickToBottomController(
     },
     isNearBottom: () => isNearBottomState,
     pauseDepth: () => pauseDepth,
-    distanceFromBottom,
-    refreshIsNearBottom,
-    spring,
-    sampleResizeCorrelation: observers.sampleResizeCorrelation,
-    resizeDifferenceNow: observers.resizeDifferenceNow,
-    noteUserScroll: (top) => {
-      scrollInputRevision += 1;
-      chokepoint.noteUserScroll(top);
+    isScrollable: () => {
+      if (!scrollEl) return false;
+      if (options.externalContentGeometry === true) {
+        const metrics = ledger.cachedMetrics();
+        if (metrics && metrics.scrollHeight > metrics.clientHeight) return true;
+      }
+      return scrollEl.scrollHeight > scrollEl.clientHeight;
     },
-    lastExplainedScrollTop: () => chokepoint.lastExplainedScrollTop(),
-    onScrollInput: () => { scrollInputRevision += 1; },
+    distanceFromBottom,
+    spring,
+    observeScrollTop: (rawTop) => {
+      if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
+      const grid = documentScrollGrid(scrollEl.ownerDocument ?? document);
+      const obs = ledger.observe(rawTop, scrollEl, grid);
+      if (obs.distFromBottom !== undefined) {
+        setIsNearBottomFromDistance(obs.distFromBottom);
+      }
+      return obs;
+    },
+    seedKnownTopIfUnset: (top) => ledger.seedIfUnset(top),
+    onAttributedReaderInput: (input: AttributedReaderInput) => {
+      scrollInputRevision += 1;
+      options.onAttributedReaderInput?.(input);
+    },
+    onObservedScrollMove: () => {
+      scrollInputRevision += 1;
+    },
+    onReaderQuiescent: () => ledger.retireUnacked(scrollEl),
     followBottom: notifyLiveContentMaybeGrew,
   });
 
@@ -691,7 +550,11 @@ export function createUseStickToBottomController(
   // the one write through the chokepoint. Detached (no scrollEl): drop —
   // an unapplied compensation cannot desync the engine (its offset
   // follows real scroll events).
-  function applyEngineCompensation(compensation: EngineCompensation): boolean {
+  function applyEngineCompensation(
+    compensation: EngineCompensation,
+    preTop?: number | null,
+    clampMark?: number | null,
+  ): boolean {
     if (!scrollEl) return false;
     const observation: EngineCompensationObservation = {
       kind: compensation.kind,
@@ -714,40 +577,75 @@ export function createUseStickToBottomController(
       escapedFromLockState,
       pauseDepth,
     }));
-    const writtenTop = writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget);
-    if (
-      decision.write.caller === 'engine.compensation'
-      && writtenTop !== undefined
-      && spring.isActive()
-    ) {
-      // Both scrollTop and target shifted together in coordinate space; keep
-      // the active glide's velocity law and sub-pixel residual intact instead
-      // of rebasing it back to cold onset.
-      spring.shiftPosition(writtenTop);
+    if (decision.write.caller === 'engine.compensation') {
+      const shiftResult = writeShift('engine.compensation', compensation.delta, preTop, {
+        clampMark,
+      });
+      // Always translate the reader's shown-end target by the full content shift
+      // even when the browser's maxScroll clamp absorbed part of a shrink.
+      intent.translateShownEnd(compensation.delta);
+      if (shiftResult !== undefined && spring.isActive()) {
+        spring.shiftPosition(shiftResult.top);
+      }
+      return true;
     }
-    // A DISPLACED redirect — the anchor-redirect tier recovering a
-    // pinned viewport that a large post-warm remeasure burst threw off
-    // the bottom (bug-report-20260822T020840Z) — proves a measurement-
-    // correction wave is in flight. Open the settle window so the wave's
-    // trailing height deltas classify as layout correction (sync-pin,
-    // never glide). An ordinary already-pinned redirect (displacement
-    // within the epsilon, the common streaming case) opens nothing:
-    // gating on real displacement is what keeps live-follow glides
-    // untouched.
+    writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget, 'follow');
     if (
       decision.write.caller === 'engine.anchorRedirect'
       && observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX
     ) {
       observers.openPinnedRemeasureSettleWindow();
     }
-    // A head splice displaces scrollTop with the content height (and so
-    // the bottom target) unchanged — the exact numeric shape of a
-    // browser clamp after a dip-restore. No special-casing is needed:
-    // the write above updated the provenance ledger, so the sentinel's
-    // oscillation guards see an EXPLAINED position, find no clamp
-    // evidence, and glide the splice's hidden growth in instead of
-    // snapping it (bug-report-20260801T213259Z).
     return true;
+  }
+
+  function applyRelativeShift(
+    delta: number,
+    caller: 'activityRun.prepend' | 'preserveScrollAnchor',
+    opts?: { skipClampAdjustment?: boolean },
+  ): ScrollWriteOutcome {
+    if (!scrollEl) return { status: 'declined', reason: 'detached' };
+    const result = writeShift(caller, delta, null, opts);
+    intent.translateShownEnd(delta);
+    if (!result) return { status: 'declined', reason: 'detached' };
+    if (spring.isActive()) {
+      spring.shiftPosition(result.top);
+    }
+    return {
+      status: 'applied',
+      kind: 'shift',
+      top: result.top,
+      actualDelta: result.actualDelta,
+    };
+  }
+
+  const overlayScrollbarControl: OverlayScrollbarControl = {
+    begin(): void {
+      intent.noteOverlayScrollbarStart();
+    },
+    scrollTo(top: number): void {
+      if (!scrollEl) return;
+      const before = ledger.currentTop(scrollEl, false);
+      const delta = top - before;
+      intent.noteOverlayScrollbarMove(delta);
+      writeScrollTop('overlayScrollbar', top, undefined, 'reader');
+    },
+    end(atBottom: boolean): void {
+      intent.noteOverlayScrollbarEnd(atBottom);
+    },
+  };
+
+  function canConsumeWheelDelta(delta: number): boolean {
+    if (!scrollEl) return false;
+    const metrics = ledger.cachedMetrics();
+    if (metrics && options.externalContentGeometry === true) {
+      const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+      if (max <= 1) return false;
+      if (delta < 0) return metrics.scrollTop > 0.5;
+      if (delta > 0) return metrics.scrollTop < max - 0.5;
+      return false;
+    }
+    return canConsumeDelta(scrollEl, delta);
   }
 
   // Virtualizer-requested imperative scrolls (the scrollToIndex
@@ -755,7 +653,7 @@ export function createUseStickToBottomController(
   // chokepoint-tagged; intent semantics (escape vs preserve) stay with
   // the navigation call sites.
   function applyScrollTarget(top: number): void {
-    writeScrollTop('virtualizer.scrollTarget', top);
+    writeScrollTop('virtualizer.scrollTarget', top, undefined, 'place');
   }
 
 
@@ -791,7 +689,7 @@ export function createUseStickToBottomController(
         const afterTop = anchor.getBoundingClientRect().top;
         const delta = afterTop - beforeTop;
         if (Number.isFinite(delta) && Math.abs(delta) >= 0.5) {
-          writeScrollTop('preserveScrollAnchor', targetScrollEl.scrollTop + delta);
+          applyRelativeShift(delta, 'preserveScrollAnchor', { skipClampAdjustment: true });
         }
       }
     } finally {
@@ -959,11 +857,8 @@ export function createUseStickToBottomController(
     caller: ScrollWriteCaller,
     knownTarget?: number,
   ): void {
-    // Stamped BEFORE the write so the resulting scroll event is treated
-    // as RO-correlated, not user-driven (see the observer pipeline).
-    observers.stampSyntheticResizeCorrelation();
     const target = knownTarget ?? targetScrollTop();
-    writeScrollTop(caller, target, target);
+    writeScrollTop(caller, target, target, 'follow');
   }
 
   // Mid-flight, the bottom target belongs to the chase. Both notify
@@ -1019,7 +914,7 @@ export function createUseStickToBottomController(
     if (kind === 'composer-geometry') {
       // Viewport/padding changed outside contentRO: force fresh DOM reads on
       // this observation and any subsequent spring frame even if gated out.
-      cachedBottomTargetValid = false;
+      ledger.invalidateBottomTarget();
     }
     const gate = readNotifyContentGate();
     // Liveness IS load-bearing here, unlike the growth-delta path. This
@@ -1063,13 +958,16 @@ export function createUseStickToBottomController(
       kind === 'live-content'
       && options.externalContentGeometry === true
       && spring.isActive()
-      && cachedBottomTargetValid
-      && cachedGeometryValid
-      && !cachedGeometryFloored
-      && cachedScrollTop - cachedBottomTarget <= SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX
+      && !ledger.isFloored()
     ) {
-      spring.markTargetChanged();
-      return;
+      const knownTopNow = ledger.knownTop();
+      if (
+        knownTopNow !== null
+        && knownTopNow - ledger.targetScrollTop(scrollEl, false) <= SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX
+      ) {
+        spring.markTargetChanged();
+        return;
+      }
     }
 
     const target = targetScrollTop();
@@ -1331,14 +1229,9 @@ export function createUseStickToBottomController(
     // sentinel state; only the stop request needs a separate clear.
     spring.cancel();
     spring.clearStopRequest();
-    chokepoint.resetLedger();
+    ledger.reset();
     scrollEl = undefined;
     contentEl = undefined;
-    cachedScrollHeight = 0;
-    cachedClientHeight = 0;
-    cachedMetricsValid = false;
-    cachedGeometryValid = false;
-    cachedBottomTargetValid = false;
   }
 
   return {
@@ -1370,10 +1263,18 @@ export function createUseStickToBottomController(
     get warmReason() {
       return warmReason;
     },
+    get readerInputRevision() {
+      return scrollInputRevision;
+    },
     pauseAutoScroll,
     observe,
-    markStructuralContentPending: spring.markStructuralAppend,
-    autoScrollInFlight: () => spring.isActive() || spring.structuralAppendPending(),
+    markStructuralContentPending: () => {
+      if (escapedFromLockState) return;
+      spring.markStructuralAppend();
+    },
+    autoScrollInFlight: () =>
+      spring.isActive() || (!escapedFromLockState && spring.structuralAppendPending()),
+    readerScrollActive: intent.readerScrollActive,
     preserveScrollAnchor,
     attach,
     detach,
@@ -1389,6 +1290,12 @@ export function createUseStickToBottomController(
     armRestoreSnap: intent.armRestoreSnap,
     clearRestoreConsent: intent.clearRestoreConsent,
     applyEngineCompensation,
+    applyRelativeShift,
+    overlayScrollbarControl,
+    knownScrollTop: () => ledger.knownTop(),
+    liveScrollTopForMutation: () => ledger.liveTopForMutation(scrollEl),
+    captureShiftMark: () => ledger.captureShiftMark(),
+    canConsumeWheelDelta,
     applyScrollTarget,
     deliverContentGeometry: observers.deliverSample,
   };

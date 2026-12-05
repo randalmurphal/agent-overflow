@@ -177,7 +177,7 @@
 
   const stick = createUseStickToBottomController({
     externalContentGeometry: true,
-    onScrollTopWritten: (top) => listRef?.noteScrollTopWritten(top),
+    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
 
   // The scroller exists only while there are rows, so unlike chat's it
@@ -465,6 +465,10 @@
         renderAll={IS_TEST}
         applyScrollTarget={stick.applyScrollTarget}
         onCompensation={stick.applyEngineCompensation}
+        knownScrollTop={stick.knownScrollTop}
+        liveScrollTopForMutation={stick.liveScrollTopForMutation}
+        captureShiftMark={stick.captureShiftMark}
+        readerInputRevision={() => stick.readerInputRevision}
         trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
       >
         {#snippet children(row: LogRow)}
