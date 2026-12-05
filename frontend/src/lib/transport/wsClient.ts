@@ -3794,19 +3794,20 @@ export class WSClient {
   // cause genuinely IS shared (one socket died), and minting N copies of
   // it would allocate per in-flight call at exactly the moment the app
   // is already doing reconnect work.
+  //
+  // One pass drains the whole table before any caller hears: each reject
+  // is the promise's own capability from sendRPC, so its handlers run as
+  // microtasks after this returns, and a call they issue is admitted
+  // rather than rejected by the same failure.
   private failPending(err: DisconnectedError): void {
     if (this.pending.size === 0) return;
     const holdForRetry = !err.terminal && !this.closed;
-    const drained: string[] = [];
     for (const [id, flight] of this.pending.flights()) {
       if (holdForRetry && flight.retry !== null) {
         flight.parked = flight.retry;
         flight.retry = null;
         continue;
       }
-      drained.push(id);
-    }
-    for (const id of drained) {
       this.pending.claim(id)?.reject(err);
     }
   }
