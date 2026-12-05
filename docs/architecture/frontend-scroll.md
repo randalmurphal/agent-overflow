@@ -51,7 +51,7 @@ scroll controller (`utils/scroll/`).
     move content above the viewport surface as `EngineCompensation`
     observations; imperative scrolls (`scrollToIndex`) compute their
     target in the engine and perform the write through the controller
-    chokepoint (the `applyScrollTarget` prop). There is no second
+    chokepoint (`scrollHost.applyScrollTarget`). There is no second
     scrollTop writer to guard against by construction.
   - **The engine's offset never trails a controller write.** Every
     chokepoint write is reported back (`onScrollTopWritten` →
@@ -904,7 +904,7 @@ Programmatic scrolls go through the controller:
 The virtualizer's own imperative scrolls route through the same
 chokepoint: `listRef.scrollToIndex(...)` computes the target in the
 engine and performs the write via the controller's `applyScrollTarget`
-(wired as a `<TimelineVirtualizer>` prop), so index scrolls are tagged
+(reached through `scrollHost={stick.virtualizerHost}`), so index scrolls are tagged
 and attributed like every other controller write, with no wrapper call at
 the call site. Engine compensation observations arrive through
 `applyEngineCompensation` (see **Engine Compensation Routing**).
@@ -1035,8 +1035,9 @@ the clip, sideways and textarea cases in the same describe, and
 `readRow` in `ao-tool-rows-more-helpers.ts`, which checks a row opens
 downward from where it was clicked.
 
-Tracking is gated on `trackReadingAnchor`, which chat wires to "the
-controller does *not* hold bottom-follow intent". While pinned, the
+Tracking is gated on `scrollHost.trackReadingAnchor`, which the
+controller's `virtualizerHost` answers as "the controller does *not* hold
+bottom-follow intent". While pinned, the
 per-beat pin write already absorbs growth anywhere in the content, so the
 correction is unnecessary and a hit-test per scroll event would be pure
 cost. The gate is re-read when the measurer is *called*, not only when the

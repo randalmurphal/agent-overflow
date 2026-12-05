@@ -63,7 +63,7 @@ import { createContentObserver } from './observers';
 import { createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
 import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
-import type { EngineCompensation } from '../virtual/types';
+import type { ControlledVirtualizerScrollHost, EngineCompensation } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
   AUTO_FOLLOW_BOTTOM_EPSILON_PX,
@@ -1299,10 +1299,28 @@ export function createUseStickToBottomController(
     contentEl = undefined;
   }
 
+  function isSticky(): boolean {
+    void escapeRevision;
+    return isAtBottomState && !escapedFromLockState && pauseDepth === 0;
+  }
+
+  const knownScrollTop = () => ledger.knownTop();
+  const liveScrollTopForMutation = () => ledger.liveTopForMutation(scrollEl);
+  const captureShiftMark = () => ledger.captureShiftMark();
+  const virtualizerHost: ControlledVirtualizerScrollHost = {
+    kind: 'controlled',
+    applyScrollTarget,
+    onCompensation: applyEngineCompensation,
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
+    readerInputRevision: () => scrollInputRevision,
+    trackReadingAnchor: () => !isSticky(),
+  };
+
   return {
     get isSticky() {
-      void escapeRevision;
-      return isAtBottomState && !escapedFromLockState && pauseDepth === 0;
+      return isSticky();
     },
     get isAtBottom() {
       void escapeRevision;
@@ -1361,11 +1379,12 @@ export function createUseStickToBottomController(
     applyEngineCompensation,
     applyRelativeShift,
     overlayScrollbarControl,
-    knownScrollTop: () => ledger.knownTop(),
-    liveScrollTopForMutation: () => ledger.liveTopForMutation(scrollEl),
-    captureShiftMark: () => ledger.captureShiftMark(),
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
     canConsumeWheelDelta,
     applyScrollTarget,
+    virtualizerHost,
     deliverContentGeometry: observers.deliverSample,
   };
 }

@@ -1,6 +1,6 @@
 <script lang="ts" module>
   import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
-  import type { ScrollShiftMark, ScrollWriteKind } from '../../utils/scroll/types';
+  import type { ScrollWriteKind } from '../../utils/scroll/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
@@ -42,9 +42,9 @@
     type HeldRange,
   } from '../../utils/virtual/heldRows';
   import type {
-    EngineCompensation,
     RowEstimate,
     TimelineVirtualizerHandle,
+    VirtualizerScrollHost,
   } from '../../utils/virtual/types';
 
   // A TimelineVirtualizer over a list that may be taller than a browser
@@ -67,17 +67,8 @@
     renderAll?: boolean;
     /** The virtualizer's mounted-row plane: a scroll controller's content element. */
     renderPlane?: HTMLDivElement;
-    applyScrollTarget: (top: number) => void;
-    onCompensation?: (
-      compensation: EngineCompensation,
-      preTop?: number | null,
-      clampMark?: ScrollShiftMark | null,
-    ) => void;
-    knownScrollTop?: () => number | null;
-    liveScrollTopForMutation?: () => number | null;
-    captureShiftMark?: () => ScrollShiftMark;
-    readerInputRevision?: () => number;
-    trackReadingAnchor?: (offset?: number) => boolean;
+    /** Forwarded to the virtualizer; see `VirtualizerScrollHost`. */
+    scrollHost: VirtualizerScrollHost;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
     /** Test seam: smaller limits so a test list can pass them. */
@@ -92,13 +83,7 @@
     scrollRef,
     renderAll = false,
     renderPlane = $bindable(),
-    applyScrollTarget,
-    onCompensation,
-    knownScrollTop,
-    liveScrollTopForMutation,
-    captureShiftMark,
-    readerInputRevision,
-    trackReadingAnchor,
+    scrollHost,
     onscroll,
     onscrollend,
     limits = HELD_LIMITS,
@@ -153,8 +138,8 @@
     const cancelledJump =
       move !== null
       && move.jumpInputRevision !== undefined
-      && readerInputRevision !== undefined
-      && readerInputRevision() !== move.jumpInputRevision;
+      && scrollHost.readerInputRevision !== undefined
+      && scrollHost.readerInputRevision() !== move.jumpInputRevision;
     const fresh = move !== null && move !== planned && !cancelledJump;
     planned = move;
     const count = keys.length;
@@ -249,10 +234,11 @@
       return;
     }
     const key = getKey(data[target], target);
-    const startInputRevision = readerInputRevision?.() ?? 0;
+    const startInputRevision = scrollHost.readerInputRevision?.() ?? 0;
     request = { key, jumpInputRevision: startInputRevision };
     void tick().then(() => {
       if (seq !== jumpSeq) return;
+      const readerInputRevision = scrollHost.readerInputRevision;
       if (readerInputRevision && readerInputRevision() !== startInputRevision) return;
       const local = heldKeys.indexOf(key);
       if (local >= 0) list?.scrollToIndex(local, opts);
@@ -315,13 +301,7 @@
   {scrollRef}
   estimate={localEstimate}
   {renderAll}
-  {applyScrollTarget}
-  {onCompensation}
-  {knownScrollTop}
-  {liveScrollTopForMutation}
-  {captureShiftMark}
-  {readerInputRevision}
-  {trackReadingAnchor}
+  {scrollHost}
   onscroll={handleScroll}
   {onscrollend}
 >

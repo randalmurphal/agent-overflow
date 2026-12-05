@@ -25,6 +25,7 @@
     EngineUpdate,
     RowEstimate,
     ScrollToIndexAlign,
+    VirtualizerScrollHost,
   } from '../../utils/virtual/types';
   import type { ScrollShiftMark, ScrollWriteKind } from '../../utils/scroll/types';
   import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
@@ -41,14 +42,15 @@
   //
   // Ownership contract (plan §2): this component NEVER writes scrollTop.
   // Geometry changes that would move content above the viewport surface
-  // as `onCompensation` observations for the scroll controller's
-  // resolver; imperative scrolls (scrollToIndex) go through the REQUIRED
-  // `applyScrollTarget` prop so the controller performs and tags the
-  // write — test harnesses pass a direct writer, so the exception lives
-  // in test code, not here. The component is also the
-  // controller's content-geometry source: the spacer height it writes IS
-  // the content height, so chat runs no second ResizeObserver over the
-  // content element. The ONLY way out is `subscribeContentGeometry` on
+  // as `scrollHost.onCompensation` observations for the scroll
+  // controller's resolver; imperative scrolls (scrollToIndex) go through
+  // the required `scrollHost.applyScrollTarget` so the controller performs
+  // and tags the write. Standalone surfaces and test harnesses pass a
+  // direct writer, so the exception lives outside this adapter. The
+  // component is also the controller's content-geometry source: the
+  // spacer height it writes IS the content height, so chat runs no second
+  // ResizeObserver over the content element. The ONLY way out is
+  // `subscribeContentGeometry` on
   // the handle: replayable and instance-bound, so a consumer subscribes
   // AFTER its own machinery (the scroll controller's `attach`) is ready
   // and still receives the sample this instance already published. A
@@ -144,36 +146,10 @@
     renderPlane?: HTMLDivElement;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
-    /** Engine compensation observations → scroll controller resolver. */
-    onCompensation?: (
-      compensation: EngineCompensation,
-      preTop?: number | null,
-      clampMark?: ScrollShiftMark | null,
-    ) => void;
-    /** Performs an imperative scroll write (controller chokepoint).
-     * Required — the adapter can never write scrollTop itself; test
-     * harnesses pass a direct writer. */
-    applyScrollTarget: (top: number) => void;
-    /** Authoritative bounded scroll position from the scroll ledger, when backed
-     * by a controller, so post-stall pre-commit scroll events never recenter the
-     * window to a stale ScrollingTree offset. */
-    knownScrollTop?: () => number | null;
-    /** Live scroll position resolved against any pending unacked `scrollBy`
-     * shift, for pre-mutation anchoring and measurement classification before
-     * the next scroll event arrives. */
-    liveScrollTopForMutation?: () => number | null;
-    /** Monotonic shrink-clamp mark captured when queueing compensation so the
-     * controller deducts only clamps witnessed after this shift was queued. */
-    captureShiftMark?: () => ScrollShiftMark;
-    /** Monotonic reader-input revision from the scroll controller so an in-flight
-     * `scrollToIndex` convergence yields immediately on any reader input. */
-    readerInputRevision?: () => number;
-    /** Whether the viewport top is a READING position that must be held
-     * stationary. False while the controller holds bottom-follow intent:
-     * there the per-beat pin write already absorbs growth anywhere in the
-     * content, so tracking a reading anchor would cost a hit-test per
-     * scroll event and change nothing. Defaults to always-track. */
-    trackReadingAnchor?: (offset?: number) => boolean;
+    /** The scroll owner: performs every write and, when controller-backed,
+     * supplies ledger reads and the reading-anchor policy. See
+     * `VirtualizerScrollHost`. */
+    scrollHost: VirtualizerScrollHost;
     children: Snippet<[item: T, index: number]>;
   }
 
@@ -192,13 +168,7 @@
     renderPlane = $bindable(),
     onscroll,
     onscrollend,
-    onCompensation,
-    applyScrollTarget,
-    knownScrollTop,
-    liveScrollTopForMutation,
-    captureShiftMark,
-    readerInputRevision,
-    trackReadingAnchor,
+    scrollHost,
     children,
   }: Props = $props();
 
@@ -246,7 +216,7 @@
   function viewportTop(): number {
     const scroller = observedScroller;
     if (!scroller) return actualScrollOffset;
-    return liveScrollTopForMutation?.() ?? knownScrollTop?.() ?? Math.max(0, scroller.scrollTop);
+    return scrollHost.liveScrollTopForMutation?.() ?? scrollHost.knownScrollTop?.() ?? Math.max(0, scroller.scrollTop);
   }
 
   function engineOffsetFor(offset: number): number {
@@ -310,7 +280,7 @@
     if (!prior) {
       pendingCompensation = next;
       pendingCompensationPreTop = actualScrollOffset;
-      pendingCompensationClampMark = captureShiftMark?.() ?? null;
+      pendingCompensationClampMark = scrollHost.captureShiftMark?.() ?? null;
       return;
     }
     // Two engine updates in one flush (e.g. a head splice and a
@@ -355,7 +325,7 @@
         readingAnchor = null;
       }
     }
-    liveMirrorAheadOfKnownTop = knownScrollTop?.() ?? null;
+    liveMirrorAheadOfKnownTop = scrollHost.knownScrollTop?.() ?? null;
     actualScrollOffset = liveTop;
     engine.noteScrollOffset(engineOffsetFor(liveTop));
   }
@@ -390,7 +360,7 @@
     const effective = rebaseCompensationToLiveScroll(compensation);
     deliveringCompensationTarget = effective.target;
     try {
-      onCompensation?.(effective, preTop, clampMark);
+      scrollHost.onCompensation?.(effective, preTop, clampMark);
     } finally {
       deliveringCompensationTarget = null;
     }
@@ -457,7 +427,7 @@
       if (compensation) {
         deliverCompensation(compensation, preTop, clampMark);
         syncEngineToLiveScrollTop();
-        if (onCompensation) noteCompensationForIndexScroll(compensation.delta);
+        if (scrollHost.onCompensation) noteCompensationForIndexScroll(compensation.delta);
       }
       convergeIndexScroll();
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
@@ -853,7 +823,7 @@
   }
 
   function readingAnchorWanted(offset?: number): boolean {
-    return trackReadingAnchor?.(offset) ?? true;
+    return scrollHost.trackReadingAnchor?.(offset) ?? true;
   }
 
   // Pure engine geometry check: a row can only straddle the viewport top if
@@ -896,7 +866,7 @@
   }
 
   function syncEngineToLiveScrollTop(): void {
-    const top = knownScrollTop?.() ?? observedScroller?.scrollTop;
+    const top = scrollHost.knownScrollTop?.() ?? observedScroller?.scrollTop;
     if (top === undefined) return;
     liveMirrorAheadOfKnownTop = null;
     actualScrollOffset = top;
@@ -1187,7 +1157,7 @@
     const scroller = observedScroller;
     if (!scroller || event.target !== scroller) return;
     lastScrollTime = performance.now();
-    const offset = knownScrollTop?.() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
+    const offset = scrollHost.knownScrollTop?.() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
     if (offset !== anchorScrollTop) refreshReadingAnchor(offset, true);
     if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
       engine.clearAnchorBoundary();
@@ -1385,7 +1355,7 @@
   function convergeIndexScroll(): void {
     const pending = pendingIndexScroll;
     if (!pending) return;
-    if (readerInputRevision && readerInputRevision() !== pending.inputRevision) {
+    if (scrollHost.readerInputRevision && scrollHost.readerInputRevision() !== pending.inputRevision) {
       clearIndexScroll();
       return;
     }
@@ -1483,7 +1453,7 @@
     pending.passesLeft--;
     pending.lastTarget = target;
     armIndexScrollSettle(pending);
-    applyScrollTarget(target);
+    scrollHost.applyScrollTarget(target);
     if (
       pending.align === 'end' &&
       !Number.isFinite(pending.destinationSizeBaseline) &&
@@ -1536,7 +1506,7 @@
       destinationSizeBaseline: Number.NaN,
       tailExtentBaseline: Number.NaN,
       passesLeft: INDEX_SCROLL_MAX_PASSES,
-      inputRevision: readerInputRevision?.() ?? 0,
+      inputRevision: scrollHost.readerInputRevision?.() ?? 0,
       settleTimer: undefined,
       settleFrame: undefined,
     };
@@ -1561,8 +1531,8 @@
     const paddingTop = Number.parseFloat(style.paddingTop) || 0;
     const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
     applyUpdate(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
-    const ledgerTop = knownScrollTop?.() ?? null;
-    const currentTop = liveScrollTopForMutation?.() ?? ledgerTop ?? Math.max(0, scroller.scrollTop);
+    const ledgerTop = scrollHost.knownScrollTop?.() ?? null;
+    const currentTop = scrollHost.liveScrollTopForMutation?.() ?? ledgerTop ?? Math.max(0, scroller.scrollTop);
     liveMirrorAheadOfKnownTop =
       ledgerTop !== null && Math.abs(currentTop - ledgerTop) > 0.01 ? ledgerTop : null;
     actualScrollOffset = currentTop;
@@ -1599,7 +1569,7 @@
   // Read-only handle (see TimelineVirtualizerHandle in utils/virtual/types)
   // ------------------------------------------------------------------
   export function getScrollOffset(): number {
-    const ledgerTop = knownScrollTop?.();
+    const ledgerTop = scrollHost.knownScrollTop?.();
     if (ledgerTop !== undefined && ledgerTop !== null) {
       if (liveMirrorAheadOfKnownTop !== null && ledgerTop === liveMirrorAheadOfKnownTop) {
         return actualScrollOffset;

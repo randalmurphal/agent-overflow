@@ -1,7 +1,10 @@
 <script lang="ts" generics="T">
   import { tick, untrack, type Snippet } from 'svelte';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
+  import type {
+    ControlledVirtualizerScrollHost,
+    TimelineVirtualizerHandle,
+  } from '../../utils/virtual/types';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -43,6 +46,12 @@
     onContentGeometryProcessed: scrollbarGeometry.notify,
     onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
+  // A clip follows while near the bottom, not only while strictly sticky,
+  // so it tracks a reading anchor only once the reader leaves that zone.
+  const scrollHost: ControlledVirtualizerScrollHost = {
+    ...stick.virtualizerHost,
+    trackReadingAnchor: () => !stick.isAtBottom || stick.escapedFromLock,
+  };
 
   let scrollEl = $state<HTMLElement | undefined>();
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
@@ -107,13 +116,7 @@
       bufferSize={480}
       renderAll={IS_HAPPY_DOM}
       onscroll={handleScroll}
-      onCompensation={stick.applyEngineCompensation}
-      applyScrollTarget={stick.applyScrollTarget}
-      knownScrollTop={stick.knownScrollTop}
-      liveScrollTopForMutation={stick.liveScrollTopForMutation}
-      captureShiftMark={stick.captureShiftMark}
-      readerInputRevision={() => stick.readerInputRevision}
-      trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
+      {scrollHost}
     >
       {#snippet children(node)}
         {@render renderNode(node, depth)}

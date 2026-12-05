@@ -460,13 +460,7 @@
         scrollRef={scrollEl}
         {estimate}
         renderAll={IS_TEST}
-        applyScrollTarget={stick.applyScrollTarget}
-        onCompensation={stick.applyEngineCompensation}
-        knownScrollTop={stick.knownScrollTop}
-        liveScrollTopForMutation={stick.liveScrollTopForMutation}
-        captureShiftMark={stick.captureShiftMark}
-        readerInputRevision={() => stick.readerInputRevision}
-        trackReadingAnchor={() => !stick.isSticky}
+        scrollHost={stick.virtualizerHost}
       >
         {#snippet children(row: LogRow)}
           {#if row.kind === 'section'}

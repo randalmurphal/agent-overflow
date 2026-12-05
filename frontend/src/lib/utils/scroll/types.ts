@@ -6,7 +6,11 @@
 // options, the observation-kind hint, and the closed union of programmatic
 // write callers.
 
-import type { ContentGeometrySample, EngineCompensation } from '../virtual/types';
+import type {
+  ContentGeometrySample,
+  ControlledVirtualizerScrollHost,
+  EngineCompensation,
+} from '../virtual/types';
 import type { ContentWriteCaller, EngineWriteCaller } from './resolver';
 
 /** Snapshot of scroll container geometry shared across ledger, scrollbar, and attribution. */
@@ -565,8 +569,7 @@ export interface UseStickToBottomController {
    * follow-up: the engine re-reads the DOM offset from the next scroll
    * event, so an unapplied compensation cannot desync it.
    *
-   * The consumer wires this directly:
-   * `<TimelineVirtualizer onCompensation={stick.applyEngineCompensation}>`.
+   * Reaches the virtualizer as `virtualizerHost.onCompensation`.
    */
   applyEngineCompensation(
     compensation: EngineCompensation,
@@ -581,10 +584,17 @@ export interface UseStickToBottomController {
    * `markEscaped` / `markAtBottom` alongside the navigation this
    * write serves.
    *
-   * Wired as
-   * `<TimelineVirtualizer applyScrollTarget={stick.applyScrollTarget}>`.
+   * Reaches the virtualizer as `virtualizerHost.applyScrollTarget`.
    */
   applyScrollTarget(top: number): void;
+  /**
+   * The complete virtualizer wiring for this controller:
+   * `<TimelineVirtualizer scrollHost={stick.virtualizerHost}>`. Stable for
+   * the controller's lifetime. `trackReadingAnchor` answers `!isSticky`;
+   * a surface with a different reading-anchor policy spreads this host and
+   * replaces only that member.
+   */
+  readonly virtualizerHost: ControlledVirtualizerScrollHost;
   /**
    * External content-geometry entry (`externalContentGeometry` option):
    * one engine-sourced sample into the same delivery pipeline a contentEl

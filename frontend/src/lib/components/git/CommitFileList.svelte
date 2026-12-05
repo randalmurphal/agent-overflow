@@ -8,7 +8,7 @@
   import Icon from '../primitives/Icon.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import type { CommitFile } from '../../types/git';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
   import { randomId } from '../../utils/randomId';
   import { commitFileStatus, splitPath } from './commitFiles';
 
@@ -45,6 +45,9 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+  const scrollHost = standaloneScrollHost(applyScrollTarget, {
+    onCompensation: (compensation) => applyScrollTarget(compensation.target),
+  });
 
   // The engine tail-seeds until its first scroll input; the list opens at
   // its top.
@@ -123,8 +126,7 @@
     scrollRef={scrollEl}
     {estimate}
     renderAll={IS_TEST}
-    {applyScrollTarget}
-    onCompensation={(compensation) => applyScrollTarget(compensation.target)}
+    {scrollHost}
   >
     {#snippet children(file: CommitFile)}
       {@const index = indexByPath.get(file.path) ?? 0}

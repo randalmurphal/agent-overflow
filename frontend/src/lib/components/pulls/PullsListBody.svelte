@@ -4,7 +4,7 @@
   import PullsGroupHeader from './PullsGroupHeader.svelte';
   import PullsProjectError from './PullsProjectError.svelte';
   import { headingIndexOf, type PullsListHeading, type PullsListItem } from './pullsListItems';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
 
   // The scrolling body of one of the page's lists, virtualized: only the
   // rows near the viewport are mounted, so a list of any length costs the
@@ -71,6 +71,9 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+  const scrollHost = standaloneScrollHost(applyScrollTarget, {
+    onCompensation: (compensation) => compensate(compensation.target),
+  });
 
   function update(): void {
     const ref = listRef;
@@ -194,8 +197,7 @@
     scrollRef={scrollEl}
     {estimate}
     renderAll={IS_TEST}
-    {applyScrollTarget}
-    onCompensation={(compensation) => compensate(compensation.target)}
+    {scrollHost}
     onscroll={update}
   >
     {#snippet children(item: PullsListItem<R>)}
