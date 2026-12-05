@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -9,6 +9,7 @@ help:
 	@printf '%s\n' \
 		'Build:   make build | make check | make verify | make frontend-build' \
 		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make script-tests' \
+		'Affected: make affected [BASE=origin/main] | make affected-plan' \
 		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
@@ -257,15 +258,15 @@ gocache-trim-around = $(gocache-trim-pass); trap 'status=$$?; $(gocache-trim-pas
 # ./internal/app alone runs past 10 minutes. A -timeout in GO_TEST_FLAGS
 # replaces it.
 GO_TEST_EXCLUDE ?=
-# The targets that run cached tests turn VCS stamping off for every Go
-# command they start, the tests' own included. With it on, `go list` and
-# `go build` of a main package run `git status`, which refreshes the index
-# through .git/index.lock and so changes .git's entry in the checkout root's
-# listing; Go keys a cached test result by that listing, so every test that
+# The targets that run cached tests, or list the packages for them, turn
+# VCS stamping off for every Go command they start, the tests' own
+# included. With it on, `go list` and `go build` of a main package run
+# `git status`, which refreshes the index through .git/index.lock and so
+# changes .git's entry in the checkout root's listing; Go keys a cached test result by that listing, so every test that
 # lists the root would rerun after any other package's run. Test binaries
 # carry no VCS stamp either way.
 go-test-tags = $(if $(GO_TEST_TAGS),-tags $(GO_TEST_TAGS))
-go-test go-test-noremote test-race: override GOFLAGS := $(filter-out -buildvcs=false,$(GOFLAGS)) -buildvcs=false
+go-test go-test-noremote test-race affected affected-plan: override GOFLAGS := $(filter-out -buildvcs=false,$(GOFLAGS)) -buildvcs=false
 go-test: netns-tool gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
 	packages=$$(go list $(go-test-tags) $(GO_TEST_PKGS)); \
@@ -936,6 +937,13 @@ test: $(FRONTEND_DEPS)
 
 vitest-unit vitest-browser: netns-tool $(FRONTEND_DEPS)
 	cd frontend && AO_PERF_CONTRACT=1 "$(NETNS)" pnpm run $(if $(filter vitest-browser,$@),test:browser,test)$(if $(VITEST_BASE),:affected '$(VITEST_BASE)')
+
+# affected runs, as Make goals, the checks the diff from the merge base of
+# BASE and HEAD can affect, untracked files included, and stops at the
+# first failure (scripts/affected.mjs); affected-plan prints them.
+BASE ?= origin/main
+affected affected-plan:
+	@GO_PACKAGE_ROOTS="$(GO_PACKAGE_ROOTS)" AO_MAKE="$(MAKE)" node scripts/affected.mjs $(if $(filter affected-plan,$@),--plan) "$(BASE)"
 
 # script-tests runs the tests of the scripts under scripts/: every
 # scripts/*.test.mjs and the shell scripts' own tests.
