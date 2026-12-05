@@ -84,7 +84,9 @@ func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Cl
 		// The mint is where a revoked session is found out: its rotation
 		// refuses, and that verdict retires the row the way a manifest's
 		// does, so no loop keeps dialling a pairing that is gone.
-		c.ended(err)
+		if !c.ended(err) && ctx.Err() == nil && deviceclient.IsUnreachable(err) {
+			c.markUnreachable(err)
+		}
 		return nil, err
 	}
 	address, err := c.client.DialURL(ticket)
@@ -103,15 +105,21 @@ func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Cl
 	logging.LogSlowStep(slowStepComponent, stepPeerDial, started, dialOutcome)
 	if err != nil {
 		// net/http includes the one-use socket ticket in URL.Error.URL.
-		// Retain the useful network cause without publishing that credential.
+		// Redact before logging, caching, or returning so the credential never
+		// reaches logs or Settings sync error text.
+		var dialErr error
 		var requestError *url.Error
 		if errors.As(err, &requestError) {
-			return nil, fmt.Errorf("could not connect to the paired computer: %w", requestError.Err)
+			dialErr = fmt.Errorf("could not connect to the paired computer: %w", requestError.Err)
+		} else if response != nil {
+			dialErr = fmt.Errorf("the paired computer refused the connection (HTTP %d)", response.StatusCode)
+		} else {
+			dialErr = errors.New("could not connect to the paired computer")
 		}
-		if response != nil {
-			return nil, fmt.Errorf("the paired computer refused the connection (HTTP %d)", response.StatusCode)
+		if response == nil && ctx.Err() == nil {
+			c.markUnreachable(dialErr)
 		}
-		return nil, errors.New("could not connect to the paired computer")
+		return nil, dialErr
 	}
 	rpc := rpcclient.New(conn)
 	started = time.Now()

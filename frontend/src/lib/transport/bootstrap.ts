@@ -63,9 +63,11 @@ export class BootstrapRejectedError extends Error {
 // than "try again later".
 const CREDENTIAL_REFUSED_STATUSES = new Set([401, 403, 404]);
 
-/** Bounds one attached computer's manifest fetch; the desktop proxy's
- *  upstream bound (internal/backendproxy bootstrapFetchTimeout) matches. */
-export const BACKEND_MANIFEST_TIMEOUT_MS = 5_000;
+/** Bounds one attached computer's manifest fetch with a 1s margin above
+ *  the desktop proxy's single upstream fetch timeout (internal/backendproxy
+ *  bootstrapFetchTimeout, 5s) so an ordinary unreachable-upstream timeout
+ *  settles at the proxy instead of racing client cancellation. */
+export const BACKEND_MANIFEST_TIMEOUT_MS = 6_000;
 
 // The URL parameter carrying the one-time page ticket. Mirrors
 // transport.PageTicketParam (internal/transport/credential.go).
@@ -636,13 +638,16 @@ export function validateWsUrl(
 // that never answers fails its first connect onto the reconnect ladder
 // instead of reading as starting forever. The native shell bounds its own
 // route attempts.
-setBackendManifestFetcher(async (descriptor, isCurrent) => {
+setBackendManifestFetcher(async (descriptor, isCurrent, opts) => {
   const remote = originPartsOf(descriptor.bootstrapUrl);
   const path = new URL(descriptor.bootstrapUrl, window.location.href).pathname;
+  const requestUrl = opts?.probe && remote === null
+    ? `${descriptor.bootstrapUrl}${descriptor.bootstrapUrl.includes('?') ? '&' : '?'}probe=1`
+    : descriptor.bootstrapUrl;
   const signal = isNativeShell() ? undefined : AbortSignal.timeout(BACKEND_MANIFEST_TIMEOUT_MS);
   const binding = captureManifestBinding(descriptor.bootstrapUrl, descriptor.id, isCurrent);
   const resp = await fetchAuthenticatedManifest(
-    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, binding,
+    requestUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, binding,
   );
   const data = (await resp.json()) as Partial<Bootstrap>;
   binding.assertStillBound();

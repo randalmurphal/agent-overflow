@@ -132,6 +132,21 @@ type AttachedProfile struct {
 // keeps it reconnecting.
 var ErrAttachedSessionEnded = errors.New("transport: the attached backend no longer honours this installation's session")
 
+type forceProbeKey struct{}
+
+// WithForceProbe marks a carrier.Manifest context as explicit user demand that
+// should probe the paired computer live rather than answer from a cached
+// unreachable state.
+func WithForceProbe(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceProbeKey{}, true)
+}
+
+// ForceProbe reports whether ctx carries WithForceProbe.
+func ForceProbe(ctx context.Context) bool {
+	v, _ := ctx.Value(forceProbeKey{}).(bool)
+	return v
+}
+
 // BackendCarrier is one attached machine's hop.
 type BackendCarrier interface {
 	// Manifest asks that backend what it says about itself, with the
@@ -322,7 +337,11 @@ func (s *Server) handleAttachedBootstrap(w http.ResponseWriter, r *http.Request)
 	h := w.Header()
 	h.Set("Cache-Control", "no-store, max-age=0")
 	WriteSecurityHeaders(h, s.csp)
-	manifest, err := carrier.Manifest(r.Context())
+	manifestCtx := r.Context()
+	if r.URL.Query().Get("probe") == "1" {
+		manifestCtx = WithForceProbe(manifestCtx)
+	}
+	manifest, err := carrier.Manifest(manifestCtx)
 	if errors.Is(err, ErrAttachedSessionEnded) {
 		// The verdict: that machine has forgotten this device. The same
 		// unfingerprintable 404 a removed profile gets, which the SPA

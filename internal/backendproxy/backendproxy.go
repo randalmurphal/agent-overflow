@@ -97,7 +97,22 @@ type Config struct {
 	// Name identifies this carrier in the handful of lines it logs. A
 	// process running several needs to know which one failed.
 	Name string
+
+	// OnUpgrade, when set, runs once the upstream accepts a carried WebSocket
+	// upgrade with HTTP 101 Switching Protocols.
+	OnUpgrade func()
 }
+
+// ErrUpstreamUnreachable marks a transport-level failure from FetchBootstrap's
+// upstream HTTP call, distinct from local authorization, body-read, or
+// observation errors.
+var ErrUpstreamUnreachable = errors.New("backendproxy: upstream unreachable")
+
+type upstreamUnreachableError struct{ err error }
+
+func (e upstreamUnreachableError) Error() string        { return e.err.Error() }
+func (e upstreamUnreachableError) Unwrap() error        { return e.err }
+func (e upstreamUnreachableError) Is(target error) bool { return target == ErrUpstreamUnreachable }
 
 // Carrier is one built hop. Safe for concurrent use: everything mutable
 // lives behind the relay session's own lock, and each request carries its
@@ -257,7 +272,7 @@ func (c *Carrier) FetchBootstrap(ctx context.Context) (status int, _ []byte, err
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, upstreamUnreachableError{err: err}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBootstrapBytes))
@@ -453,6 +468,9 @@ func (c *Carrier) newWSProxy() (*httputil.ReverseProxy, error) {
 				outcome = "refused"
 			}
 			logUpgradeStep(resp.Request.Context(), outcome)
+			if resp.StatusCode == http.StatusSwitchingProtocols && c.cfg.OnUpgrade != nil {
+				c.cfg.OnUpgrade()
+			}
 			if session != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 				session.Stale()
 			}

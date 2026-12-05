@@ -101,7 +101,13 @@ enter dormant cadence, but explicit demand and platform resume probe immediately
 Repeated passive demand may not outpace the ladder: collapsing a queued backoff
 is rate-limited by the pending rung, so a polling caller cannot set the cadence.
 A background native lease schedules no probes and active resume reuses the
-existing queued attempt.
+existing queued attempt. Through a desktop proxy, passive manifest polls for an
+offline paired computer may be answered from Go's cached unreachable state,
+while explicit wake paths (`triggerReconnect`, `online`, sleep gap, `resume`,
+persisted `pageshow`, `setLease('active')`) pass `?probe=1` to bypass the cache.
+A host `reachable` event (`notifyBackendReachable`) wakes a disconnected ladder
+without clearing terminal latches, disturbing an open socket, or dialing under a
+background lease.
 
 After resume, an open socket must receive a frame before recent outbound RPCs can
 justify keeping it. Lifecycle resume timestamps do not count as network traffic.

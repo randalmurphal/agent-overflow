@@ -144,6 +144,14 @@ export const SESSION_RENEWAL_CHECK_INTERVAL_MS = 30_000;
 // Consecutive close-before-open failures that invalidate the cached
 // bootstrap (see preOpenFailures).
 export const BOOTSTRAP_INVALIDATE_AFTER_FAILURES = 2;
+// How often the sleep-gap watcher samples Date.now() while a reconnect is
+// queued, and how large a wall-clock jump counts as OS sleep/suspension.
+// The threshold sits safely above Chrome/Safari's 1-minute hidden-tab timer
+// throttling so background tabs never false-trigger while real laptop/phone
+// sleeps reset the ladder immediately on wake.
+export const SLEEP_WATCH_INTERVAL_MS = 10_000;
+export const SLEEP_GAP_THRESHOLD_MS = 90_000;
+
 // How long a connection must survive before it counts as STABLE and
 // earns a backoff reset. Resetting on `open` alone let an
 // accept-then-immediately-close server (a backend that upgrades then
@@ -933,7 +941,7 @@ const WS_OPEN = 1;
 // short-circuit for any mode — which is what makes the refetch after a
 // run of failures able to observe that the credential is no longer
 // honoured.
-type BootstrapFetcher = () => Promise<Bootstrap>;
+type BootstrapFetcher = (opts?: { probe?: boolean }) => Promise<Bootstrap>;
 
 interface WSClientOptions {
   // For tests: a constructor that yields a fake WSLike.
@@ -1038,6 +1046,9 @@ export class WSClient {
   // and the session cookie authenticates the upgrade with nothing added.
   private bootstrap: Bootstrap | null = null;
   private bootstrapPromise: Promise<Bootstrap> | null = null;
+  // Set by explicit triggerReconnect so the next desktop proxy manifest fetch
+  // carries `?probe=1` and bypasses Go's cached unreachable state.
+  private nextBootstrapForced = false;
 
   // Connection state. `connectPromise` is the in-flight connect; it
   // resolves once the socket reaches OPEN. `ws` is the live socket.
@@ -1072,6 +1083,9 @@ export class WSClient {
     fire: () => void;
     // This rung's un-jittered delay. See collapseBackoffForDemand.
     demandFloorMs: number;
+    // Wall-clock deadline for the timer; detects suspension even if this
+    // overdue timeout fires before the sleep-watch interval or visibilitychange.
+    scheduledFor: number;
   } | null = null;
   // Wall-clock start of the most recent connect attempt. Passive
   // demand-collapse refuses to fire a queued attempt sooner than
@@ -1155,11 +1169,19 @@ export class WSClient {
   // because a demand-collapsed attempt advances the counter without
   // meaning any time has passed.
   //
-  // Cleared exactly where reconnectAttempt is: a connection that proved
-  // STABLE, a page resume, a manual Retry, a lease going active. Not on
-  // `open` — an accept-then-close backend would otherwise leave dormancy
-  // every five minutes and re-earn a full ladder each time, which is the
-  // storm BACKOFF_RESET_AFTER_MS exists to refuse.
+  // Wall-clock sleep-gap watcher armed only while a reconnect timer is queued.
+  // Detects process suspension regardless of which DOM events a webview fires.
+  private sleepWatchTimer: ReturnType<typeof setInterval> | null = null;
+  private sleepWatchLastTickAt = 0;
+  private pendingSleepWake = false;
+
+  // Cleared on a connection that proved STABLE, a manual Retry, true sleep/
+  // thaw (`resume`, BFCache `pageshow`, or a detected wall-clock sleep gap),
+  // connectivity returning (`online`), or a native lease going active. Not on
+  // `open`: an accept-then-close backend would otherwise leave dormancy every
+  // five minutes and re-earn a full ladder each time, which is the storm
+  // BACKOFF_RESET_AFTER_MS exists to refuse. Not on ordinary `visibilitychange`
+  // without a sleep gap: window/Space switching is passive demand.
   private ladderStartedAt = 0;
 
   // The sink (wired by frontendErrorCapture at install) persists one
@@ -1292,6 +1314,7 @@ export class WSClient {
     this.maxFrameBytes = opts.maxFrameBytes ?? MAX_FRAME_BYTES;
     this.maxOutboundFrameBytes = opts.maxOutboundFrameBytes ?? MAX_OUTBOUND_FRAME_BYTES;
     this.probeLoopbackOrigin = opts.loopbackOrigin ?? pageServedOverLoopback;
+    this.remoteBackend = this.backend !== HOME_BACKEND || !this.probeLoopbackOrigin();
     this.retryAllowlist = opts.retryOnTransientClose ?? RETRY_ON_TRANSIENT_CLOSE;
     this.detachLifecycleListeners = this.attachLifecycleListeners();
   }
@@ -1308,41 +1331,55 @@ export class WSClient {
   // handler.
   private attachLifecycleListeners(): (() => void) | null {
     if (typeof document === 'undefined') return null;
-    const onLifecycleResume = (): void => {
-      this.handleLifecycleResume();
+    const onVisibilityChange = (): void => {
+      this.handleLifecycleResume('visibilitychange');
+    };
+    const onResume = (): void => {
+      this.handleLifecycleResume('resume');
+    };
+    const onOnline = (): void => {
+      this.handleLifecycleResume('online');
     };
     const onPageShow = (event: PageTransitionEvent): void => {
       // Initial document loads also fire pageshow with persisted === false;
       // only a BFCache restore (common on iOS Safari / Firefox WebKit) needs
       // the wake-up path.
-      if (event.persisted) this.handleLifecycleResume();
+      if (event.persisted) this.handleLifecycleResume('pageshow');
     };
-    document.addEventListener('visibilitychange', onLifecycleResume);
-    document.addEventListener('resume', onLifecycleResume);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('resume', onResume);
     // Connectivity returning is the same signal from the network's side:
     // a queued attempt should fire now, and an open socket that predates
     // the change has to prove itself (see awaitingFrameSinceResume).
-    window.addEventListener('online', onLifecycleResume);
+    window.addEventListener('online', onOnline);
     window.addEventListener('pageshow', onPageShow);
     return () => {
-      document.removeEventListener('visibilitychange', onLifecycleResume);
-      document.removeEventListener('resume', onLifecycleResume);
-      window.removeEventListener('online', onLifecycleResume);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('resume', onResume);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('pageshow', onPageShow);
     };
   }
 
-  // handleLifecycleResume fires the queued reconnect attempt the moment
-  // the page becomes interactive again. Attempts made while hidden or
-  // frozen carry no signal about server health, so the ladder restarts
-  // from zero — the visible session earns its own backoff. No-ops when
-  // nothing is queued: connected needs nothing, and an attempt already
-  // in flight is left to finish (racing a second connect against it
-  // would clobber `this.ws`).
-  private handleLifecycleResume(): void {
+  // handleLifecycleResume responds when the page becomes interactive again or
+  // connectivity returns. Real suspension (a wall-clock sleep gap, `resume`,
+  // persisted `pageshow`) and network restoration (`online`) reset the ladder
+  // so Wi-Fi/VPN bring-up after sleep rides the full fast ladder. Plain
+  // `visibilitychange` with no sleep gap is just a window/Space switch and
+  // goes through rate-limited passive demand (`collapseBackoffForDemand`) so
+  // it never resets dormancy or storms on rapid Alt-Tabbing.
+  private handleLifecycleResume(source: 'visibilitychange' | 'resume' | 'online' | 'pageshow'): void {
     if (this.closed) return;
     if (documentHidden() || this.lease === 'background') {
       this.setAwaitingFrameSinceResume(false);
+      // WebView2's Resume() (Windows minimise restore) and Chrome's
+      // frozen->hidden transition deliver `resume` before the page becomes
+      // visible; `online` and persisted `pageshow` can also land while hidden.
+      // Remember them so the following `visibilitychange` wakes the ladder
+      // immediately instead of sitting out a demand floor or dormant interval.
+      if (source !== 'visibilitychange') {
+        this.pendingSleepWake = true;
+      }
       return;
     }
     if (this.ws !== null && this.ws.readyState === WS_OPEN) {
@@ -1354,7 +1391,55 @@ export class WSClient {
       // while the page slept.
       void this.renewSessionIfDue();
     }
-    this.wakeReconnectLadder();
+    const slept = this.consumeSleepGap();
+    if (slept || source !== 'visibilitychange') {
+      this.wakeReconnectLadder();
+      return;
+    }
+    this.collapseBackoffForDemand();
+  }
+
+  private startSleepWatch(): void {
+    if (this.sleepWatchTimer !== null) return;
+    if (this.sleepWatchLastTickAt === 0) {
+      this.sleepWatchLastTickAt = Date.now();
+    }
+    this.sleepWatchTimer = setInterval(() => {
+      if (this.closed || this.queuedAttempt === null) {
+        this.stopSleepWatch();
+        return;
+      }
+      const now = Date.now();
+      const gap = now - this.sleepWatchLastTickAt;
+      this.sleepWatchLastTickAt = now;
+      if (gap < SLEEP_GAP_THRESHOLD_MS) return;
+      if (documentHidden() || this.lease === 'background') {
+        this.pendingSleepWake = true;
+        return;
+      }
+      this.pendingSleepWake = false;
+      this.wakeReconnectLadder();
+    }, SLEEP_WATCH_INTERVAL_MS);
+  }
+
+  private stopSleepWatch(): void {
+    if (this.sleepWatchTimer !== null) {
+      clearInterval(this.sleepWatchTimer);
+      this.sleepWatchTimer = null;
+    }
+  }
+
+  private consumeSleepGap(): boolean {
+    let slept = this.pendingSleepWake;
+    this.pendingSleepWake = false;
+    if (this.sleepWatchLastTickAt !== 0) {
+      const now = Date.now();
+      if (now - this.sleepWatchLastTickAt >= SLEEP_GAP_THRESHOLD_MS) {
+        slept = true;
+      }
+      this.sleepWatchLastTickAt = now;
+    }
+    return slept;
   }
 
   // callByID sends an `rpc` frame with a numeric methodId and resolves
@@ -1674,6 +1759,14 @@ export class WSClient {
     // a fresh connect) settles the scheduled connectPromise, so RPCs
     // already queued behind the backoff ride the retried attempt instead
     // of hanging on an abandoned promise until their 60s timeout.
+    // Drop any cached attached-backend manifest on explicit Retry so the user's
+    // click fetches `/bootstrap/<id>.json?probe=1` immediately (bypassing Go's
+    // offline cache and resetting its prober) instead of burning cached wsUrl
+    // dials and then falling back to a passive cached-offline manifest fetch.
+    if (this.backend !== HOME_BACKEND) {
+      this.bootstrap = null;
+      this.bootstrapPromise = null;
+    }
     if (this.queuedAttempt !== null) {
       this.wakeReconnectLadder();
       return;
@@ -1681,6 +1774,8 @@ export class WSClient {
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.lastDemandCollapseAt = 0;
+    this.pendingSleepWake = false;
+    this.nextBootstrapForced = true;
     if (this.connectPromise !== null) {
       // An attempt is in flight. Racing a second connect against it
       // would mint a parallel socket and orphan one of the two — let
@@ -1690,6 +1785,22 @@ export class WSClient {
     void this.ensureConnected().catch((err) => {
       console.warn('wsClient: triggerReconnect failed', err);
     });
+  }
+
+  /**
+   * Probe immediately when the local host reports that this backend answered
+   * `/healthz` (`backend:set-changed` `reachable`). Unlike `triggerReconnect`,
+   * this never clears terminal auth/pairing latches, never disturbs an already
+   * open socket, respects a backgrounded native lease, and preserves
+   * accumulated outage age (`ladderStartedAt`) until real WebSocket traffic
+   * succeeds — so a peer that answers `/healthz` while dropping upgrades
+   * cannot reset browser dormancy.
+   */
+  notifyBackendReachable(): void {
+    if (this.closed || this.terminal !== null || this.lease === 'background') return;
+    if (this.ws !== null && this.ws.readyState === WS_OPEN) return;
+    if (this.queuedAttempt === null) return;
+    this.queuedAttempt.fire();
   }
 
   /**
@@ -1972,6 +2083,9 @@ export class WSClient {
     this.detachLifecycleListeners?.();
     this.stopStaleWatchdog();
     this.stopSessionRenewal();
+    this.stopSleepWatch();
+    this.sleepWatchLastTickAt = 0;
+    this.pendingSleepWake = false;
     if (this.queuedAttempt !== null) {
       clearTimeout(this.queuedAttempt.timer);
       this.queuedAttempt = null;
@@ -2451,6 +2565,9 @@ export class WSClient {
     this.flushRetryQueue();
     this.connectPromise = null;
     this.preOpenFailures = 0;
+    this.stopSleepWatch();
+    this.sleepWatchLastTickAt = 0;
+    this.pendingSleepWake = false;
     this.startStaleWatchdog();
     this.startSessionRenewal();
     this.setStatus({ status: 'connected', nextAttemptAt: null });
@@ -2853,6 +2970,7 @@ export class WSClient {
   // (an RPC, Retry, the lease going active) calls. Disarmed, the client
   // puts nothing on the network and still answers demand instantly.
   private disarmQueuedAttempt(): void {
+    this.stopSleepWatch();
     if (this.queuedAttempt === null) return;
     clearTimeout(this.queuedAttempt.timer);
   }
@@ -2889,18 +3007,26 @@ export class WSClient {
   }
 
   // wakeReconnectLadder is the shared body of every DEMAND path that
-  // deserves a fresh ladder: a page resume, the banner's Retry, the whole
-  // app coming back to the foreground. Each is a person acting, so the
-  // ladder's accumulated pessimism (its height, its age, and the budget
-  // passive demand has spent) is discarded and the queued attempt runs now.
+  // deserves a fresh ladder: true page thaw (`resume` / BFCache `pageshow`),
+  // connectivity returning (`online`), the banner's Retry, or the native app
+  // coming back to the foreground. The ladder's accumulated pessimism (its
+  // height, its age, and the budget passive demand has spent) is discarded
+  // and the queued attempt runs now.
   //
   // Deliberately NOT what an RPC does: an RPC collapses the wait without
   // resetting anything, so a background poll cannot talk a genuinely
   // unreachable backend out of its dormancy.
-  private wakeReconnectLadder(): void {
+  private wakeReconnectLadder(opts: { forceProbe?: boolean } = {}): void {
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.lastDemandCollapseAt = 0;
+    this.pendingSleepWake = false;
+    if (this.sleepWatchLastTickAt !== 0) {
+      this.sleepWatchLastTickAt = Date.now();
+    }
+    if (opts.forceProbe !== false) {
+      this.nextBootstrapForced = true;
+    }
     if (this.queuedAttempt === null) return;
     this.queuedAttempt.fire();
   }
@@ -2940,6 +3066,16 @@ export class WSClient {
       // past 'open' by then — never re-fires the event the supersede
       // guard reaps on, so both would stay attached.
       return;
+    }
+    if (this.consumeSleepGap()) {
+      if (documentHidden() || this.lease === 'background') {
+        this.pendingSleepWake = true;
+      } else {
+        this.reconnectAttempt = 0;
+        this.ladderStartedAt = 0;
+        this.lastDemandCollapseAt = 0;
+        this.nextBootstrapForced = true;
+      }
     }
     const attempt = this.reconnectAttempt;
     this.reconnectAttempt = attempt + 1;
@@ -2987,8 +3123,10 @@ export class WSClient {
   // anyone already awaiting connectPromise — rather than racing a second
   // connect against it. `beforeAttempt` publishes the in-flight status.
   private queueAttempt(delay: number, demandFloorMs: number, beforeAttempt: () => void): void {
+    const scheduledFor = Date.now() + delay;
     const promise = new Promise<void>((resolve, reject) => {
       const fire = (): void => {
+        this.stopSleepWatch();
         if (this.queuedAttempt !== null) {
           clearTimeout(this.queuedAttempt.timer);
           this.queuedAttempt = null;
@@ -2997,10 +3135,21 @@ export class WSClient {
           reject(new DisconnectedError('client closed', { terminal: true }));
           return;
         }
+        if (this.consumeSleepGap() || Date.now() - scheduledFor >= SLEEP_GAP_THRESHOLD_MS) {
+          if (documentHidden() || this.lease === 'background') {
+            this.pendingSleepWake = true;
+          } else {
+            this.reconnectAttempt = 0;
+            this.ladderStartedAt = 0;
+            this.lastDemandCollapseAt = 0;
+            this.nextBootstrapForced = true;
+          }
+        }
         beforeAttempt();
         this.connect().then(resolve, reject);
       };
-      this.queuedAttempt = { timer: setTimeout(fire, delay), fire, demandFloorMs };
+      this.queuedAttempt = { timer: setTimeout(fire, delay), fire, demandFloorMs, scheduledFor };
+      this.startSleepWatch();
     });
     this.connectPromise = promise;
     // Swallow rejections on this branch — see scheduleReconnect.
@@ -3039,9 +3188,11 @@ export class WSClient {
   // cached either: nulling the promise on rejection lets the next
   // reconnect retry instead of permanently re-throwing the cached error.
   private getBootstrap(): Promise<Bootstrap> {
+    const probe = this.nextBootstrapForced;
+    this.nextBootstrapForced = false;
     if (this.bootstrap) return Promise.resolve(this.bootstrap);
     if (!this.bootstrapPromise) {
-      const p = this.fetchBootstrap().then((b) => {
+      const p = this.fetchBootstrap(probe ? { probe: true } : undefined).then((b) => {
         // Only a still-current fetch may populate the cache: the close
         // handler nulls bootstrapPromise mid-flight when it invalidates
         // the cache, and a superseded fetch landing late must not

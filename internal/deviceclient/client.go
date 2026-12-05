@@ -103,6 +103,30 @@ var ErrSessionEnded = errors.New(
 var ErrAwaitingConfirmation = errors.New(
 	"deviceclient: this pairing is waiting for the owner to confirm the verification number")
 
+// ErrUnreachable marks a transport-level failure to reach the paired backend
+// (dial error, timeout, no verified route), distinct from an HTTP answer such
+// as 503 or 429 from a live backend.
+var ErrUnreachable = errors.New("deviceclient: backend unreachable")
+
+type unreachableError struct{ err error }
+
+func (e unreachableError) Error() string        { return e.err.Error() }
+func (e unreachableError) Unwrap() error        { return e.err }
+func (e unreachableError) Is(target error) bool { return target == ErrUnreachable }
+
+func wrapUnreachable(err error) error {
+	if err == nil || errors.Is(err, ErrUnreachable) {
+		return err
+	}
+	return unreachableError{err: err}
+}
+
+// IsUnreachable reports whether err represents a transport-level failure to
+// reach the paired backend rather than an HTTP status response from it.
+func IsUnreachable(err error) bool {
+	return errors.Is(err, ErrUnreachable)
+}
+
 // Refusal is a credential route's typed refusal: the HTTP status and the
 // code from `internal/identity`'s closed set. Carried rather than
 // flattened so a caller that wants the code for a log has it, while
@@ -606,7 +630,7 @@ func (c *Client) mintTicket(ctx context.Context) (_ string, err error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("deviceclient: mint a socket ticket: %w", err)
+		return "", wrapUnreachable(fmt.Errorf("deviceclient: mint a socket ticket: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -786,7 +810,7 @@ func (c *Client) exchange(ctx context.Context, hc *http.Client, path string, bod
 		if then != "" {
 			unreached = fmt.Errorf("%w; %s", unreached, then)
 		}
-		return grant{}, unreached
+		return grant{}, wrapUnreachable(unreached)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

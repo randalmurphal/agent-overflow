@@ -12,10 +12,18 @@ import (
 // re-reading the wall clock keeps the rotation on time.
 const renewWakeInterval = 30 * time.Second
 
-// renewRetryDelay is how long KeepRenewed waits after a rotation that
-// failed for a transient reason before trying again. A variable so a test
-// can retry an outage without waiting it out.
-var renewRetryDelay = 15 * time.Second
+// renewRetryDelay is the initial wait after a rotation that failed for a
+// transient reason. While the held credential is still unexpired, retries stay
+// at renewRetryDelay so an open socket gets every chance to rotate before its
+// window closes; once expired, consecutive failures double up to renewRetryMax
+// and reset once a rotation succeeds or the credential moves outside
+// renewMargin. Variables so tests can exercise backoff without wall-clock
+// waits.
+var (
+	renewRetryDelay = 15 * time.Second
+	renewRetryMax   = 5 * time.Minute
+	renewSleep      = sleepCtx
+)
 
 // KeepRenewed rotates the session shortly before each access window
 // closes, for an owner whose sockets outlive one window. A renewal extends
@@ -25,24 +33,29 @@ var renewRetryDelay = 15 * time.Second
 // that lives longer than the window would be refused for age on every call
 // until the next dial.
 //
-// Transient failures are reported and retried until the rotation lands; the
-// refresh secret outlives the access window by days, and an aged credential
-// still renews. Returns ctx.Err() when stopped, and ErrSessionEnded once the
-// session cannot rotate again, which retires the owner when the backend
-// refused it for good.
+// Transient failures are reported and retried until the rotation lands: at
+// renewRetryDelay while the current access window is still open, then with
+// exponential backoff up to renewRetryMax once it has lapsed. The refresh
+// secret outlives the access window by days, and an aged credential still
+// renews. Returns ctx.Err() when stopped, and ErrSessionEnded once the session
+// cannot rotate again, which retires the owner when the backend refused it for
+// good.
 func (c *Client) KeepRenewed(ctx context.Context, report func(error)) error {
+	var retryDelay time.Duration
 	for {
 		if c.Retired() {
 			return ErrSessionEnded
 		}
 		if wait := c.untilRenewal(); wait > 0 {
-			if err := sleepCtx(ctx, min(wait, renewWakeInterval)); err != nil {
+			retryDelay = 0
+			if err := renewSleep(ctx, min(wait, renewWakeInterval)); err != nil {
 				return err
 			}
 			continue
 		}
 		err := c.renew(ctx)
 		if err == nil {
+			retryDelay = 0
 			continue
 		}
 		if ctx.Err() != nil {
@@ -52,10 +65,29 @@ func (c *Client) KeepRenewed(ctx context.Context, report func(error)) error {
 			return err
 		}
 		report(err)
-		if err := sleepCtx(ctx, renewRetryDelay); err != nil {
+		if !c.accessWindowExpired() {
+			retryDelay = 0
+			if err := renewSleep(ctx, renewRetryDelay); err != nil {
+				return err
+			}
+			continue
+		}
+		if retryDelay <= 0 {
+			retryDelay = renewRetryDelay
+		} else {
+			retryDelay = min(retryDelay*2, renewRetryMax)
+		}
+		if err := renewSleep(ctx, retryDelay); err != nil {
 			return err
 		}
 	}
+}
+
+func (c *Client) accessWindowExpired() bool {
+	c.mu.Lock()
+	expiresAt := c.session.ExpiresAtMs
+	c.mu.Unlock()
+	return expiresAt > 0 && c.now().UnixMilli() >= expiresAt
 }
 
 // untilRenewal is how long the held credential stays outside renewMargin

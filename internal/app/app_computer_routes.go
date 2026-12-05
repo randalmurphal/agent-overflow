@@ -178,6 +178,7 @@ func (a *App) publishComputerRoutes() publishedNetwork {
 		// that was unreachable from the old addresses may be reachable now.
 		if a.backends != nil {
 			a.backends.WakeOwnDevices()
+			a.backends.NotifyNetworkChange()
 		}
 	}
 	return published

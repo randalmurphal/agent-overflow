@@ -320,6 +320,8 @@ func SetAttachedBackends(a *App, manager *attachedbackends.Manager) {
 		manager.SetNetwork(func() string { id, _ := a.backendIdentity(); return id }, a.dialComputer)
 		if a.netReach.LoopbackOnly() {
 			manager.DisableLANDiscovery()
+		} else {
+			manager.StartNetworkWatch()
 		}
 		a.observePairedComputers(manager)
 	}
@@ -336,6 +338,12 @@ func (a *App) observePairedComputers(manager *attachedbackends.Manager) {
 // forgotten, then every client is told.
 func (a *App) backendSetChanged(change attachedbackends.SetChange) {
 	switch change.Action {
+	case attachedbackends.SetReachable:
+		// Reachability is a transport-liveness hint for local UI clients, not
+		// a pairing/configuration mutation: avoid churning live MCP sessions or
+		// agent-computer config on reachability edges.
+		a.emit(attachedbackends.SetChangedChannel.With(change))
+		return
 	case attachedbackends.SetRemoved:
 		if change.Reason == attachedbackends.RemovedByComputer {
 			a.endRevokedPairing(change)
