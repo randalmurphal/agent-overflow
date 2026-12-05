@@ -428,9 +428,8 @@ $(FRONTEND_DEPS): frontend/pnpm-lock.yaml
 
 # frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json)
 # with warnings denied across the whole tree.
-OXLINT_FLAGS ?=
 frontend-lint: $(FRONTEND_DEPS)
-	cd frontend && pnpm exec oxlint --deny-warnings $(OXLINT_FLAGS)
+	cd frontend && pnpm exec oxlint --deny-warnings
 
 # frontend-deadcode runs knip over the frontend, counting the Playwright
 # suite's imports (knip.config.ts): a file, export, type or dependency
