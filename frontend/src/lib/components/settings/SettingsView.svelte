@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import { Version } from '../../stores/bindings';
 
   // App version is static for the lifetime of a build; cache once resolved so
@@ -149,7 +150,7 @@
       })
       .catch((err) => {
         if (cancelled) return;
-        pageLoadError = err instanceof Error ? err.message : String(err);
+        pageLoadError = errString(err);
       });
     return () => {
       cancelled = true;

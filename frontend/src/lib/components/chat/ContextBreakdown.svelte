@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { threadScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   // Claude's canonical `/context` breakdown, read on demand from the live
@@ -90,7 +91,7 @@
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        state = { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+        state = { kind: 'error', message: errString(err) };
       });
     // A response that lands after the popover closed must not write into a
     // reopened popover's state — the reopened one is running its own fetch.

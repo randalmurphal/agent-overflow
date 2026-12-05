@@ -1,3 +1,4 @@
+import { errString } from './errors';
 import { GetPayloadChunk, GetPayloadData, GetPayloadPreview } from '../stores/bindings';
 import { seedPayloadPatchSpans } from './diffSpanCache.svelte';
 import { payloadVersionKey, readPayloadCache, writePayloadCache } from './payloadDataCache';
@@ -336,7 +337,7 @@ export function createPayloadExpansion(
         return true;
       } catch (err) {
         if (generation !== requestGeneration || !expanded) return false;
-        error = err instanceof Error ? err.message : String(err);
+        error = errString(err);
       } finally {
         if (generation === requestGeneration) {
           loadingPreview = false;
@@ -547,7 +548,7 @@ export function createPayloadExpansion(
         writeLoadedPayloadCache(ownerThreadID, id, version);
       } catch (err) {
         if (generation !== requestGeneration || !expanded) return;
-        error = err instanceof Error ? err.message : String(err);
+        error = errString(err);
       } finally {
         if (generation === requestGeneration) {
           loadingFull = false;

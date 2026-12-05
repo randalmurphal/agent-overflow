@@ -1,3 +1,4 @@
+import { errString } from '../../utils/errors';
 // Git writes whose answer a client can lose: commit, push, pull and create
 // PR. Each call carries a fresh attempt id. When the answer is lost (the
 // connection dropped, or the wait ran out), the computer is asked what that
@@ -61,7 +62,7 @@ export async function runGitAttempt(
     result = await write(attemptId) as GitActionResult;
   } catch (err) {
     if (isTransportClassError(err)) return askGitAttempt(workspace, action, attemptId);
-    return { kind: 'failed', message: err instanceof Error ? err.message : String(err), error: err };
+    return { kind: 'failed', message: errString(err), error: err };
   }
   if (result.error) return { kind: 'failed', message: result.error };
   return { kind: 'done', result };

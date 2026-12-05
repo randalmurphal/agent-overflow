@@ -1,3 +1,4 @@
+import { errString } from './errors';
 import { GetThreadItemProjectionSource } from '../stores/bindings';
 import { payloadVersionKey } from './payloadDataCache';
 
@@ -275,7 +276,7 @@ function startItemProjectionSourceRequest(
       // Cached as a failure rather than left absent, so an expanded card
       // shows the error and its retry instead of re-firing the same
       // failing call on every repaint.
-      store(key, { source: null, error: err instanceof Error ? err.message : String(err) });
+      store(key, { source: null, error: errString(err) });
       if (pending.cleared) evictOnRelease.add(key);
     }
   })();

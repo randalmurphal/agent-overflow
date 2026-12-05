@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { networkFetch } from './networkFetch';
 import { fetchPairedComputer } from './deviceSession';
 import { RequestNotSentError } from './computerRoutes';
@@ -151,7 +152,7 @@ export async function uploadTrackerAttachmentBytes(backend: BackendKey, connecti
  * computer could be used. Nothing was attached. */
 export class UploadNotSentError extends Error {
   constructor(cause: unknown) {
-    super(`Not sent: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    super(`Not sent: ${errString(cause)}`, { cause });
     this.name = 'UploadNotSentError';
   }
 }

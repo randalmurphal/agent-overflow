@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { GetEditDiffImage, GetReviewDiffFileSizes, GetReviewDiffImage } from './bindings';
 import { withBackendTarget } from '../transport/backends';
 import { TransportError } from '../transport/wsClient';
@@ -203,7 +204,7 @@ export type DiffReadAction = 'retry' | 'reload';
  * alone. Unreadable and refused files offer nothing: every read answers the
  * same. */
 export function diffReadFailure(err: unknown): { reason: string; action: DiffReadAction | null } {
-  const reason = err instanceof Error ? err.message : String(err);
+  const reason = errString(err);
   switch (refusalCode(err)) {
     case DIFF_FILES_UNREADABLE:
     case DIFF_FILE_REFUSED:

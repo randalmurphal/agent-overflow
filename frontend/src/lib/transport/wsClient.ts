@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { presentAuthReason } from './authReason';
 import { parseErrorDetail, type ErrorDetail } from './errorDetail';
 import {
@@ -2678,7 +2679,7 @@ export class WSClient {
     console.warn('wsClient: connection preparation failed', err);
     this.diagnosticsSink?.(
       'transport: connection preparation failed',
-      err instanceof Error ? err.message : String(err),
+      errString(err),
     );
   }
 

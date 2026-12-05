@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // The frontend half of the harness ui-query protocol (§4 of
 // docs/specs/testing-harness.md): one dispatch function over a tagged,
 // versioned query union. Lifecycle state for the mutation clock and teardown
@@ -356,6 +357,6 @@ export async function answerHarnessQuery(rawSpec: unknown): Promise<unknown> {
   try {
     return await dispatch(spec);
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err));
+    return fail(errString(err));
   }
 }

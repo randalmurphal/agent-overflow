@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // Native connection routes are frontend metadata, bound to one pairing. They
 // never share a storage write or lock with credential renewal. Every delayed
 // result rechecks that pairing before publishing or saving an address.
@@ -164,7 +165,7 @@ function waitForRoute(state: State, signal?: AbortSignal | null): Promise<Comput
  * computer, so the caller knows its effect did not happen. */
 export class RequestNotSentError extends Error {
   constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(errString(cause), { cause });
     this.name = 'RequestNotSentError';
   }
 }

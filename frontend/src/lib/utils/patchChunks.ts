@@ -1,3 +1,4 @@
+import { errString } from './errors';
 import { patchMemory, type EvictableText } from './patchMemory.svelte';
 
 // The chunk texts of one patch and their residency under the memory
@@ -306,7 +307,7 @@ export class PatchChunks implements EvictableText {
         // show, whatever the cause; its owner reads the diff again.
         const lost = err instanceof PatchTextLost
           ? err
-          : new PatchTextLost(`patch text: ${err instanceof Error ? err.message : String(err)}`);
+          : new PatchTextLost(`patch text: ${errString(err)}`);
         if (!this.lost && !this.disposed) {
           this.lost = lost;
           const listeners = this.lostListeners;

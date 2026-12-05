@@ -5,6 +5,8 @@
  * so the ledger records every other ErrorEvent too. Use only inside a browser
  * test and always assert that `messages` is empty.
  */
+import { errString } from '../../lib/utils/errors';
+
 export function captureResizeObserverLoopErrors(): {
   messages: string[];
   stop(): void;
@@ -12,7 +14,7 @@ export function captureResizeObserverLoopErrors(): {
   const messages: string[] = [];
   const onError = (event: ErrorEvent): void => {
     const message = event.message ||
-      (event.error instanceof Error ? event.error.message : String(event.error));
+      errString(event.error);
     messages.push(message);
     if (event.message.includes('ResizeObserver loop')) event.preventDefault();
   };

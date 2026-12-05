@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { threadScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   // Popover-anchored right-click menu for a thread row. Mirrors the
@@ -268,7 +269,7 @@
         });
       } catch (err) {
         failures += 1;
-        lastError = err instanceof Error ? err.message : String(err);
+        lastError = errString(err);
         lastCause = err;
       }
     }

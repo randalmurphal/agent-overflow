@@ -437,7 +437,7 @@ function speakFrom(index: number): void {
       // The computer's switch went off or was written there on purpose: the
       // reading stops quietly and the picker and controls catch up.
       else if (isReadAloudSwitchedOff(err)) void refreshReadAloudSource(route.backend);
-      else addErrorToast(`Read aloud stopped: ${err instanceof Error ? err.message : String(err)}`, err);
+      else addErrorToast(`Read aloud stopped: ${errString(err)}`, err);
     },
   );
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // The one render boundary. A throw during an update flush (a keyed-each
   // collision, a nullable read on a row that is not there yet) is otherwise
   // uncaught: svelte aborts the whole batch and every region the traversal
@@ -27,13 +28,10 @@
 
   let { label, testId, children }: Props = $props();
 
-  function failureMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-  }
 
   function report(error: unknown): void {
     reportFrontendDiagnostic(
-      `${label} failed to render: ${failureMessage(error)}`,
+      `${label} failed to render: ${errString(error)}`,
       error instanceof Error ? (error.stack ?? '') : '',
     );
   }
@@ -47,7 +45,7 @@
       role="alert"
       data-testid={testId}
     >
-      <div>{label} failed to render: {failureMessage(error)}</div>
+      <div>{label} failed to render: {errString(error)}</div>
       <div>
         <button
           type="button"

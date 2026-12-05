@@ -10,6 +10,7 @@
    * is warm and synchronous.
    */
   import type { Component } from 'svelte';
+  import { errString } from '../../utils/errors';
 
   interface Props {
     /** Module loader; called once, on the first `active`. */
@@ -45,7 +46,7 @@
         role="alert"
         data-testid="lazy-overlay-load-error"
       >
-        Failed to load: {err instanceof Error ? err.message : String(err)}
+        Failed to load: {errString(err)}
       </div>
     </div>
   {/await}

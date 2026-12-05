@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { errString } from '../../utils/errors';
   import { retryingLoad } from '../../utils/retryingLoad';
   // The time draft card loads on the first row that shows one; one stable
   // import for every row, tried again after a failed load.
@@ -269,7 +270,7 @@
       {:then mod}
         <mod.default backend={verifiedThreadMachine(item.threadId)} thread={item.threadId} call={row.call} connection={row.connection} days={row.days} />
       {:catch err}
-        <div class="ml-5 mt-1 not-italic text-error" role="alert" data-testid="time-draft-card-load-error">The drafted time could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</div>
+        <div class="ml-5 mt-1 not-italic text-error" role="alert" data-testid="time-draft-card-load-error">The drafted time could not load: {errString(err)}. Reload the window to try again.</div>
       {/await}
     {:else}
       <div class="ml-5 mt-1 not-italic text-fg-subtle" data-testid="time-draft-card-disabled">Issue trackers are turned off in Settings &gt; Experimental.</div>

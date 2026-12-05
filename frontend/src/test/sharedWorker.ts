@@ -1,3 +1,4 @@
+import { errString } from '../lib/utils/errors';
 // The file lifecycle of the `unit` project, whose workers run many files in
 // one process against one happy-dom window (vitest.config.ts). The
 // worker's one lifecycle (sharedWorkerRunner.ts) opens a file as the
@@ -131,9 +132,6 @@ function captureOf(options: boolean | EventListenerOptions | undefined): boolean
   return typeof options === 'boolean' ? options : options?.capture === true;
 }
 
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** One file's state: what its code installed and imported while it was
  * open. A retirement holds only its own file's. */
@@ -180,7 +178,7 @@ export class OpenFile {
           },
           (error: unknown) => {
             this.pending.delete(entry);
-            if (!attaching || entry.late) this.rejections.push(`${entry.label}: ${describe(error)}`);
+            if (!attaching || entry.late) this.rejections.push(`${entry.label}: ${errString(error)}`);
           },
         );
       }));

@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { ReadReviewDiff, ReleaseReviewDiff, type ReviewDiffChunk, type ReviewDiffOpened } from './bindings';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
@@ -159,13 +160,13 @@ export class ReviewDiffSource {
     withBackendTarget(this.backend, () => ReleaseReviewDiff(id)).catch((err: unknown) => {
       // The backend closes the diff with its connection, so a failed
       // release holds it at most until then.
-      reportFrontendDiagnostic('review diff: release failed', err instanceof Error ? err.message : String(err));
+      reportFrontendDiagnostic('review diff: release failed', errString(err));
     });
   }
 }
 
 function retryableReadError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errString(err);
   return message.includes('review diff: not open')
     || message.includes('the diff changed since it was opened');
 }

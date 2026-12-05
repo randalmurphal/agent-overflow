@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { isEnterKey } from '../../utils/localEnter';
   import { untrack } from 'svelte';
   import Modal from '../primitives/Modal.svelte';
@@ -87,7 +88,7 @@
       subject = message.subject;
       body = message.body;
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = errString(err);
       addErrorToast(`Couldn't generate commit message: ${reason}`, err);
     }
   }

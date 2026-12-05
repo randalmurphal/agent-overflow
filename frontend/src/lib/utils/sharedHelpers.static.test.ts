@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
 import { repoPath, scannedSources } from '../../test/sourceScan';
 
@@ -6,6 +7,11 @@ const sources = scannedSources(import.meta.glob<string>(
   ['/src/**/*.{ts,js,svelte}', '!/src/test/**', '!**/*.{test,spec}.{ts,js}'],
   { query: '?raw', import: 'default', eager: true },
 ), { includeManual: true });
+
+const errorSources = import.meta.glob<string>(
+  '/src/**/*.{ts,js,svelte}',
+  { query: '?raw', import: 'default', eager: true },
+);
 
 const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
 
@@ -108,5 +114,86 @@ describe('shared helper declarations', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+function findErrorTernaries(file: string, source: string): number {
+  if (!source.includes('instanceof')) return 0;
+  let count = 0;
+  const scan = (text: string): void => {
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      if (ts.isConditionalExpression(node)) {
+        const condition = unwrapExpression(node.condition);
+        const yes = unwrapExpression(node.whenTrue);
+        const no = unwrapExpression(node.whenFalse);
+        if (ts.isBinaryExpression(condition) && condition.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
+          ts.isPropertyAccessExpression(yes) && yes.name.text === 'message' &&
+          ts.isCallExpression(no) && no.arguments.length === 1) {
+          const left = unwrapExpression(condition.left);
+          const right = unwrapExpression(condition.right);
+          const receiver = unwrapExpression(yes.expression);
+          const callee = unwrapExpression(no.expression);
+          const arg = unwrapExpression(no.arguments[0]);
+          if (ts.isIdentifier(left) && ts.isIdentifier(right) && right.text === 'Error' &&
+            ts.isIdentifier(receiver) && ts.isIdentifier(callee) && callee.text === 'String' &&
+            ts.isIdentifier(arg) && left.text === receiver.text && left.text === arg.text) count++;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  };
+  if (file.endsWith('.svelte')) {
+    const ast = parse(source, { modern: true });
+    for (const script of [ast.instance, ast.module]) {
+      if (script) {
+        const content = script.content as unknown as { start: number; end: number };
+        scan(source.slice(content.start, content.end));
+      }
+    }
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object') return;
+      if (Array.isArray(value)) {
+        for (const child of value) visit(child);
+        return;
+      }
+      const node = value as Record<string, unknown>;
+      if (node.type === 'ConditionalExpression' && typeof node.start === 'number' && typeof node.end === 'number') {
+        scan(`(${source.slice(node.start, node.end)})`);
+        return;
+      }
+      for (const child of Object.values(node)) visit(child);
+    };
+    visit(ast.fragment);
+  } else {
+    scan(source);
+  }
+  return count;
+}
+
+describe('shared error formatting', () => {
+  it.each([
+    ['sample.ts', 'const m = (err instanceof Error) ? (err.message) : (String(err));'],
+    ['sample.ts', 'const m = (err) instanceof (Error) ? (err).message : (String)((err));'],
+    ['sample.js', 'const m = error instanceof Error ? error.message : String(error);'],
+    ['sample.svelte', '<script lang="ts">const m = err instanceof Error ? err.message : String(err);</script>'],
+    ['sample.svelte', '<script lang="ts" generics="T extends Record<string, unknown>">const m = err instanceof Error ? err.message : String(err);</script>'],
+    ['sample.svelte', '<p>{err instanceof Error ? err.message : String(err)}</p>'],
+    ['sample.svelte', '<p>{`Failed: ${err instanceof Error ? err.message : String(err)}`}</p>'],
+  ])('recognizes the duplicate in %s', (file, source) => {
+    expect(findErrorTernaries(file, source)).toBe(1);
+  });
+
+  it('does not flag distinct expressions', () => {
+    expect(findErrorTernaries('sample.ts', 'const m = err instanceof Error ? err.message : String(other);')).toBe(0);
+    expect(findErrorTernaries('sample.svelte', '<p>{err instanceof Error ? err.message : "fallback"}</p>')).toBe(0);
+  });
+
+  it('uses errString from lib/utils/errors.ts instead of hand-rolled formatting', () => {
+    const offenders = Object.entries(errorSources)
+      .filter(([file, source]) => file !== '/src/lib/utils/errors.ts' && findErrorTernaries(file, source))
+      .map(([file]) => file.slice('/src/'.length));
+    expect(offenders, 'Use errString from lib/utils/errors.ts').toEqual([]);
   });
 });
