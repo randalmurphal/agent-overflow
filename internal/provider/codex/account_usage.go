@@ -258,24 +258,7 @@ func (f *AccountUsageFetcher) Fetch(ctx context.Context) (_ AccountUsage, retErr
 // usage request arrives, ignoring everything else (the initialize reply and
 // any notification the opt-out list did not cover).
 func readAccountUsageResponse(ctx context.Context, proc *provider.Process) (AccountUsage, error) {
-	type readResult struct {
-		line []byte
-		err  error
-	}
-	ch := make(chan readResult, 1)
-	go func() {
-		for {
-			line, err := proc.ReadLine()
-			select {
-			case ch <- readResult{line: line, err: err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	ch := startLineReader(ctx, proc)
 
 	for {
 		select {

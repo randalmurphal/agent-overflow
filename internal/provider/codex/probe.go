@@ -350,20 +350,22 @@ type readResult struct {
 // the first read error or when ctx ends.
 func startLineReader(ctx context.Context, proc *provider.Process) <-chan readResult {
 	ch := make(chan readResult, 1)
-	go func() {
-		for {
-			line, err := proc.ReadLine()
-			select {
-			case ch <- readResult{line: line, err: err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	go readProbeLines(ctx, proc, ch)
 	return ch
+}
+
+func readProbeLines(ctx context.Context, proc interface{ ReadLine() ([]byte, error) }, ch chan<- readResult) {
+	for {
+		line, err := proc.ReadLine()
+		select {
+		case ch <- readResult{line: line, err: err}:
+		case <-ctx.Done():
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // awaitConsumeResponse waits for the consume answer, skipping every other

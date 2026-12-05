@@ -70,24 +70,7 @@ func ProbeIdentity(ctx context.Context, cfg ProbeConfig) (_ provider.AccountInfo
 }
 
 func readIdentityResponse(ctx context.Context, proc *provider.Process) (provider.AccountInfo, error) {
-	type readResult struct {
-		line []byte
-		err  error
-	}
-	results := make(chan readResult, 1)
-	go func() {
-		for {
-			line, err := proc.ReadLine()
-			select {
-			case results <- readResult{line: line, err: err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	results := startLineReader(ctx, proc)
 
 	for {
 		select {
