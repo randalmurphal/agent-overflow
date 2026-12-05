@@ -243,12 +243,12 @@ gocache-trim-tool:
 	@[ -n "$$CI" ] || { $(call go-build-tool,bin/ao-gocache-trim,./cmd/ao-gocache-trim); }
 
 gocache-trim: gocache-trim-tool
-	@[ -n "$$CI" ] || $(GOCACHE_TRIM)
+	@[ -n "$$CI" ] || "$(GOCACHE_TRIM)"
 
 # gocache-trim-around opens a recipe's shell: it runs a pass now and traps
 # the shell's exit to run one after, keeping the recipe's exit status
 # unless that pass fails.
-gocache-trim-pass = { [ -n "$$CI" ] || $(GOCACHE_TRIM) -warn; }
+gocache-trim-pass = { [ -n "$$CI" ] || "$(GOCACHE_TRIM)" -warn; }
 gocache-trim-around = $(gocache-trim-pass); trap 'status=$$?; $(gocache-trim-pass) || status=$$?; exit $$status' EXIT
 
 # GO_TEST_EXCLUDE is an extended regexp over import paths to leave out,
@@ -272,7 +272,7 @@ go-test: netns-tool gocache-trim-tool
 	if [ -n "$(GO_TEST_EXCLUDE)" ]; then packages=$$(printf '%s\n' $$packages | grep -vE '$(GO_TEST_EXCLUDE)' || true); fi; \
 	if [ -z "$$packages" ]; then echo "ERROR: no Go packages found"; exit 1; fi; \
 	$(call go-prefetch,$(go-test-tags) $(GO_PACKAGE_ROOTS)); \
-	$(NETNS) go test -timeout 30m $(go-test-tags) $(GO_TEST_FLAGS) $$packages
+	"$(NETNS)" go test -timeout 30m $(go-test-tags) $(GO_TEST_FLAGS) $$packages
 
 # go-test-noremote runs, compiled with -tags noremote
 # (docs/architecture/noremote-build.md), every package whose test binary the
@@ -457,7 +457,7 @@ RACE_PKGS := ./internal/transport/... ./internal/triage/... ./internal/provider/
 test-race: netns-tool gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
 	$(call go-prefetch,$(GO_PACKAGE_ROOTS)); \
-	$(NETNS) go test -race -timeout 1800s $(RACE_PKGS)
+	"$(NETNS)" go test -race -timeout 1800s $(RACE_PKGS)
 
 # provider-smoke is the real-provider gate: it drives one trivial workflow
 # through the REAL `claude` and `codex` binaries (default PATH resolution — no
@@ -505,7 +505,7 @@ service-artifact-smoke: netns-tool
 		{ echo 'Set AO_SERVICE_SMOKE_BASELINE and AO_SERVICE_SMOKE_CANDIDATE to absolute artifact paths.'; exit 1; }
 	$(call go-prefetch,./internal/supervise)
 	AO_SERVICE_SMOKE_BASELINE="$(AO_SERVICE_SMOKE_BASELINE)" AO_SERVICE_SMOKE_CANDIDATE="$(AO_SERVICE_SMOKE_CANDIDATE)" \
-		$(NETNS) go test ./internal/supervise -run TestProductionServiceArtifact -v -count=1 -timeout 4m
+		"$(NETNS)" go test ./internal/supervise -run TestProductionServiceArtifact -v -count=1 -timeout 4m
 
 # import-corpus-smoke is the manual session-import gate: it runs the Claude
 # transcript reader, the Codex rollout reader, and the store writer over a COPY
@@ -536,7 +536,7 @@ service-artifact-smoke: netns-tool
 import-corpus-smoke: netns-tool
 	$(call go-prefetch,./internal/app)
 	AO_IMPORT_CORPUS_CLAUDE="$(AO_IMPORT_CORPUS_CLAUDE)" AO_IMPORT_CORPUS_CODEX="$(AO_IMPORT_CORPUS_CODEX)" \
-		$(NETNS) go test -run 'TestImportCorpusSmoke' -v -count=1 -timeout 20m ./internal/app
+		"$(NETNS)" go test -run 'TestImportCorpusSmoke' -v -count=1 -timeout 20m ./internal/app
 
 # playwright install is idempotent and cached (~/.cache/ms-playwright);
 # the Chromium binary backs the frontend browser test project
@@ -922,15 +922,15 @@ test: $(FRONTEND_DEPS)
 	$(MAKE) vitest-browser
 
 vitest-unit vitest-browser: netns-tool $(FRONTEND_DEPS)
-	cd frontend && AO_PERF_CONTRACT=1 $(NETNS) pnpm run $(if $(filter vitest-browser,$@),test:browser,test)$(if $(VITEST_BASE),:affected '$(VITEST_BASE)')
+	cd frontend && AO_PERF_CONTRACT=1 "$(NETNS)" pnpm run $(if $(filter vitest-browser,$@),test:browser,test)$(if $(VITEST_BASE),:affected '$(VITEST_BASE)')
 
 # script-tests runs the tests of the scripts under scripts/: every
 # scripts/*.test.mjs and the shell scripts' own tests.
 script-tests: netns-tool
-	$(NETNS) node --test scripts/*.test.mjs
-	$(NETNS) sh scripts/test-install-download.sh
-	$(NETNS) sh scripts/test-ci-change.sh
-	$(NETNS) sh scripts/test-playwright-browsers.sh
+	"$(NETNS)" node --test scripts/*.test.mjs
+	"$(NETNS)" sh scripts/test-install-download.sh
+	"$(NETNS)" sh scripts/test-ci-change.sh
+	"$(NETNS)" sh scripts/test-playwright-browsers.sh
 
 check: $(FRONTEND_DEPS)
 	$(MAKE) go-build
