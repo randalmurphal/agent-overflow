@@ -88,12 +88,22 @@ export function documentScrollGrid(doc: Document): ScrollGrid {
     };
     documents.set(doc, state);
     const ownedState = state;
-    win.addEventListener('resize', () => { ownedState.dirty = true; }, { passive: true });
+    const markDirty = () => { ownedState.dirty = true; };
+    win.addEventListener('resize', markDirty, { passive: true });
+    win.visualViewport?.addEventListener('resize', markDirty, { passive: true });
   }
   const ratio = win.devicePixelRatio;
-  if (state.grid && !state.dirty && state.ratio === ratio) return state.grid;
   const visualScale = win.visualViewport?.scale ?? 1;
   const inlineZoom = doc.documentElement.style.zoom ?? '';
+  if (
+    state.grid
+    && !state.dirty
+    && state.ratio === ratio
+    && state.visualScale === visualScale
+    && state.inlineZoom === inlineZoom
+  ) {
+    return state.grid;
+  }
   const computedZoom = win.getComputedStyle(doc.documentElement).zoom ?? '';
   if (
     state.grid

@@ -12,12 +12,12 @@ export interface SpringWriteRefusalEvent {
 
 /** Acceptance of an exact target request that the browser rounded or clamped. */
 export interface ArrivalReadback {
-  matches(target: number): boolean;
-  record(target: number): void;
-  shouldWriteExact(target: number): boolean;
-  writeExact(caller: ScrollWriteCaller, target: number): void;
+  matches(target: number, currentTop?: number, tolerancePx?: number): boolean;
+  record(target: number, currentTop?: number, tolerancePx?: number): void;
+  shouldWriteExact(target: number, currentTop?: number, tolerancePx?: number): boolean;
+  writeExact(caller: ScrollWriteCaller, target: number, tolerancePx?: number): void;
   clear(): void;
-  invalidateStale(target: number): void;
+  invalidateStale(target: number, tolerancePx?: number): void;
 }
 
 export interface SpringChaseDeps {
@@ -31,6 +31,8 @@ export interface SpringChaseDeps {
   /** Force a native geometry read for sentinel/clamp/refusal arbitration. */
   targetScrollTop(forceLayoutRead?: boolean): number;
   currentScrollTop(forceLayoutRead?: boolean): number;
+  /** Atomic live DOM geometry read (target + bounded scrollTop + clamp witness). */
+  readBottomGeometry?(): { target: number; scrollTop: number };
   /** Client height for sentinel rebasing; avoids forcing layout when cached. */
   currentClientHeight?(forceLayoutRead?: boolean): number;
   /** True when the surface has no scroller viewport RO pushing resizes, so

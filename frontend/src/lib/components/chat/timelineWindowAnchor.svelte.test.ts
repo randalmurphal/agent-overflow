@@ -33,9 +33,11 @@ function leaf(id: string): TimelineNode {
 function makeHarness({
   autoScrollInFlight,
   holdingBottom = true,
+  hasMoreNewer = false,
 }: {
   autoScrollInFlight: boolean;
   holdingBottom?: boolean;
+  hasMoreNewer?: boolean;
 }) {
   const scrollToIndex = vi.fn();
   const observe = vi.fn();
@@ -68,7 +70,7 @@ function makeHarness({
   const nodes = [leaf('a'), leaf('b'), leaf('c')];
   let token = 0;
   const anchor = createTimelineWindowAnchor({
-    getPane: () => ({ switchGeneration: 1 }) as ThreadPane,
+    getPane: () => ({ switchGeneration: 1, hasMoreNewer }) as ThreadPane,
     stick,
     getListRef: () =>
       ({
@@ -125,6 +127,14 @@ describe('canPreserveTimelineWindow', () => {
     const keepsItem = vi.fn((itemId: string) => itemId === 'a');
 
     expect(h.anchor.canPreserveTimelineWindow(keepsItem)).toBe(true);
+    expect(keepsItem).toHaveBeenCalledWith('a');
+  });
+
+  it('protects visible mid-history rows when hasMoreNewer is true even if stick.isSticky is true', () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: true, hasMoreNewer: true });
+    const keepsItem = vi.fn(() => false);
+
+    expect(h.anchor.canPreserveTimelineWindow(keepsItem)).toBe(false);
     expect(keepsItem).toHaveBeenCalledWith('a');
   });
 });

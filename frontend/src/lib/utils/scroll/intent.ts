@@ -211,8 +211,10 @@ export interface ScrollIntentDeps {
   distanceFromBottom(): number;
   /** Narrowed to what intent may drive: escape bails the chase, re-stick clears the stop request. */
   spring: Pick<SpringChase, 'requestStop' | 'cancel' | 'clearStopRequest' | 'clearStructuralAppend'>;
-  /** Classify a raw DOM scrollTop sample through the single position ledger. */
+  /** Classify a raw DOM scrollTop sample through the single position ledger and commit state (scroll event only). */
   observeScrollTop(rawTop: number): LedgerObservation;
+  /** Pure read-only classification against current ledger state without mutating `knownTop` or pending shifts. */
+  peekScrollTop?(rawTop: number): LedgerObservation;
   /** Seed the ledger's knownTop when unset before a gesture moves the scroller. */
   seedKnownTopIfUnset(top: number): void;
   /** Attributed outer-scroller reader input (never pinch-zoom, typing, or nested-only gestures). */
@@ -484,7 +486,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const el = deps.getScrollEl();
     if (el) deps.seedKnownTopIfUnset(el.scrollTop);
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
-    const scrollTopNow = el ? el.scrollTop : -1;
+    const scrollTopNow = el ? Math.max(0, el.scrollTop) : -1;
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
     if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
       source,
@@ -605,8 +607,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       lastUnattributedMoveDir = 0;
       return true;
     }
-    // Zero-DOM-read fast path when outer has not moved (`rawTop === knownTop`).
-    const obs = deps.observeScrollTop(scrollEl.scrollTop);
+    // Pure read-only check so wheel/touch handlers never mutate ledger state
+    // or swallow the real `scroll` event that follows.
+    const obs = (deps.peekScrollTop ?? deps.observeScrollTop)(scrollEl.scrollTop);
     if (obs.kind === 'moved' && !obs.ambiguousShift) {
       const moveDir: -1 | 1 = obs.delta < 0 ? -1 : 1;
       if (moveDir === dir) {
@@ -853,7 +856,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     if (willRestick) {
       restickFromUserInput('scroll');
-      if (deps.distanceFromBottom() > AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
+      if (obs.distFromBottom > AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
         deps.followBottom();
       }
     }

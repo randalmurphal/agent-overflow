@@ -2826,6 +2826,42 @@ describe('scroll integration — draft placeholder transitions', () => {
     expect(ctrl.isAtBottom).toBe(true);
     expect(container.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
   });
+
+  it('does not detach and re-attach the scroll controller across thread switches', async () => {
+    const pane = await buildPane(makeThread({ id: 'thread-keep-attach-a' }), [
+      makeItem({ id: 'a1', threadId: 'thread-keep-attach-a' }),
+    ]);
+    render(MessageTimeline, { props: { pane } });
+    await tick();
+    await tick();
+
+    const ctrl = timelineStick();
+    const attachSpy = vi.spyOn(ctrl, 'attach');
+    const detachSpy = vi.spyOn(ctrl, 'detach');
+
+    const threadB = makeThread({ id: 'thread-keep-attach-b' });
+    setBindingMock('SwitchThread', async () => threadB);
+    setBindingMock('ListThreadSliceAround', async () => ({
+      items: [makeItem({ id: 'b1', threadId: threadB.id })],
+      oldestTurnIndex: 0,
+      hasMore: false,
+    }));
+    setBindingMock('GetThreadLiveState', async () => ({
+      threadId: threadB.id,
+      activeTurn: null,
+      queueItems: [],
+      interactive: { approvals: [], userInputs: [] },
+      todo: null,
+    }));
+    setBindingMock('ListRecentTurns', async () => []);
+
+    await pane.switchThread(threadB);
+    await tick();
+    await tick();
+
+    expect(detachSpy).not.toHaveBeenCalled();
+    expect(attachSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('row geometry containment — application point', () => {

@@ -7,8 +7,17 @@
 // write callers.
 
 import type { ContentGeometrySample, EngineCompensation } from '../virtual/types';
-import type { ScrollMetrics } from './overlayScrollbar';
 import type { ContentWriteCaller, EngineWriteCaller } from './resolver';
+
+/** Snapshot of scroll container geometry shared across ledger, scrollbar, and attribution. */
+export interface ScrollMetrics {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/** Semantic category of a programmatic or scrollbar scroll write. */
+export type ScrollWriteKind = 'follow' | 'shift' | 'place' | 'reader';
 
 // Every programmatic scrollTop write names its origin AT the single write
 // site (`writeScrollTop(caller, value)`). Trace attribution and the
@@ -57,34 +66,45 @@ export type ScrollWriteCaller =
  * Only tests import this today; production code keys behavior off the
  * caller value itself, never off this classification.
  */
-export const SCROLL_WRITE_CALLER_PHYSICS: Record<
-  ScrollWriteCaller,
-  'program' | 'placement'
-> = {
-  'contentRO.firstFire': 'placement',
-  'contentRO.overshoot': 'placement',
-  'contentRO.positiveDelta': 'placement',
-  'contentRO.negativeDelta': 'placement',
-  'contentRO.negativeDeltaReflow': 'placement',
-  'contentRO.oscillationSnap': 'placement',
-  'engine.compensation': 'placement',
-  'engine.anchorRedirect': 'placement',
-  'virtualizer.scrollTarget': 'placement',
-  'spring.tick': 'program',
-  'spring.overshoot': 'program',
-  'spring.arrive': 'program',
-  'spring.oscillationSnap': 'placement',
-  'spring.catchupSnap': 'placement',
-  notifyContentMaybeGrew: 'placement',
-  notifyLiveContentMaybeGrew: 'placement',
-  'notifyLiveContentMaybeGrew.arrive': 'program',
-  forceStick: 'placement',
-  preserveScrollAnchor: 'placement',
-  'pauseAutoScroll.release': 'placement',
-  requestBottom: 'placement',
-  'reconnect.catchup': 'placement',
-  overlayScrollbar: 'placement',
-  'activityRun.prepend': 'placement',
+export interface ScrollWriteCallerMeta {
+  readonly physics: 'program' | 'placement';
+  readonly kind: ScrollWriteKind;
+  /** C3: autonomous follow callers forbidden while escaped. */
+  readonly followOnly: boolean;
+}
+
+/**
+ * Exhaustive classification of every programmatic write caller.
+ *
+ * Adding a new member to `ScrollWriteCaller` without classifying it here is a
+ * compile error. Both runtime chokepoint checks (`kind` and C3 `followOnly`)
+ * and the interleaving invariant suite (`physics`) derive from this single table.
+ */
+export const SCROLL_WRITE_CALLER_META: Record<ScrollWriteCaller, ScrollWriteCallerMeta> = {
+  'contentRO.firstFire': { physics: 'placement', kind: 'place', followOnly: true },
+  'contentRO.overshoot': { physics: 'placement', kind: 'place', followOnly: true },
+  'contentRO.positiveDelta': { physics: 'placement', kind: 'place', followOnly: true },
+  'contentRO.negativeDelta': { physics: 'placement', kind: 'place', followOnly: true },
+  'contentRO.negativeDeltaReflow': { physics: 'placement', kind: 'place', followOnly: true },
+  'contentRO.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true },
+  'engine.compensation': { physics: 'placement', kind: 'shift', followOnly: false },
+  'engine.anchorRedirect': { physics: 'placement', kind: 'place', followOnly: true },
+  'virtualizer.scrollTarget': { physics: 'placement', kind: 'place', followOnly: false },
+  'spring.tick': { physics: 'program', kind: 'follow', followOnly: true },
+  'spring.overshoot': { physics: 'program', kind: 'follow', followOnly: true },
+  'spring.arrive': { physics: 'program', kind: 'follow', followOnly: true },
+  'spring.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true },
+  'spring.catchupSnap': { physics: 'placement', kind: 'place', followOnly: true },
+  notifyContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true },
+  notifyLiveContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true },
+  'notifyLiveContentMaybeGrew.arrive': { physics: 'program', kind: 'follow', followOnly: true },
+  forceStick: { physics: 'placement', kind: 'place', followOnly: false },
+  preserveScrollAnchor: { physics: 'placement', kind: 'shift', followOnly: false },
+  'pauseAutoScroll.release': { physics: 'placement', kind: 'place', followOnly: true },
+  requestBottom: { physics: 'placement', kind: 'place', followOnly: false },
+  'reconnect.catchup': { physics: 'placement', kind: 'place', followOnly: true },
+  overlayScrollbar: { physics: 'placement', kind: 'reader', followOnly: false },
+  'activityRun.prepend': { physics: 'placement', kind: 'shift', followOnly: false },
 };
 
 /** Discriminated outcome returned by chokepoint / port writes so virtualizers
@@ -92,7 +112,7 @@ export const SCROLL_WRITE_CALLER_PHYSICS: Record<
 export type ScrollWriteOutcome =
   | {
       readonly status: 'applied';
-      readonly kind: 'follow' | 'shift' | 'place' | 'reader';
+      readonly kind: ScrollWriteKind;
       readonly top: number;
       readonly actualDelta: number;
     }
@@ -325,7 +345,12 @@ export interface UseStickToBottomController {
   beginContentReconciliation(): () => void;
 
   /** Bind the controller to its scroll container and measured content element. */
-  attach(scrollEl: HTMLElement, contentEl: HTMLElement): void;
+  /**
+   * Bind the controller to the scroll surface DOM element (and `contentEl`
+   * when observing content via ResizeObserver; optional when
+   * `externalContentGeometry` is true).
+   */
+  attach(scrollEl: HTMLElement, contentEl?: HTMLElement): void;
   detach(): void;
 
   /**
@@ -589,6 +614,13 @@ export interface UseStickToBottomOptions {
    */
   quietContextSignal?: () => boolean;
   /**
+   * Invoked every time the warm-up gate is armed (`attach()`, `armWarmup()`,
+   * or `forceStick({ reason: 'restore' })`), so consumers with external
+   * typesetting-settled flags (e.g. `anyMarkdownSettledSinceArm`) reset
+   * uniformly across every warmup entry point.
+   */
+  onWarmupArmed?: () => void;
+  /**
    * When true, the controller creates NO contentEl ResizeObserver: the
    * consumer's virtualizer is the content-geometry source and delivers
    * `ContentGeometrySample`s through `deliverContentGeometry`. Chat's
@@ -603,12 +635,11 @@ export interface UseStickToBottomOptions {
    */
   externalContentGeometry?: boolean;
   /**
-   * When true on an RO-backed surface whose consumer also reports viewport
-   * resizes via `observe('composer-geometry')` (ActivityRun's clip), spring
-   * frames reuse the bottom target and scrollTop refreshed by post-layout
-   * ResizeObserver deliveries instead of forcing `scrollHeight`/`clientHeight`
-   * reads on every rAF tick. Sentinel arrival checks and write-refusal retries
-   * still force a fresh DOM read.
+   * When true on an RO-backed surface (ActivityRun's clip), the controller
+   * observes both `contentEl` and `scrollEl` for viewport/cap resizes and
+   * reuses the cached bottom target and scrollTop on spring frames instead of
+   * forcing `scrollHeight`/`clientHeight` reads on every rAF tick. Sentinel
+   * arrival checks and write-refusal retries still force a fresh DOM read.
    */
   cacheObservedBottomTarget?: boolean;
   /**
@@ -624,7 +655,7 @@ export interface UseStickToBottomOptions {
    * semantic kind so virtualizers keep offsets coherent without guessing
    * takeover from raw offset differences.
    */
-  onScrollTopWritten?: (top: number, kind?: 'follow' | 'shift' | 'place' | 'reader') => void;
+  onScrollTopWritten?: (top: number, kind?: ScrollWriteKind) => void;
   /**
    * Fired on every attributed outer-scroller reader gesture (never pinch-zoom,
    * plain typing, or nested-scroller gestures). Lets timeline paging/restore

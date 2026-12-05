@@ -19,11 +19,9 @@
 //
 // Pure on purpose — every number below is testable without a DOM.
 
-export interface ScrollMetrics {
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-}
+import type { ScrollMetrics } from './types';
+
+export type { ScrollMetrics };
 
 export interface ThumbMetrics {
   topPx: number;

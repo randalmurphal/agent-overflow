@@ -144,6 +144,26 @@ function harness(
         ambiguousShift,
       };
     },
+    peekScrollTop: (rawTop: number): LedgerObservation => {
+      if (state.elasticNext || rawTop < 0) {
+        return { kind: 'elastic', top: Math.max(0, rawTop), rawTop, distFromBottom: state.distanceFromBottom };
+      }
+      if (state.knownTop === null) {
+        return { kind: 'authored', top: rawTop, delta: 0, distFromBottom: state.distanceFromBottom };
+      }
+      if (Math.abs(rawTop - state.knownTop) <= 0.5) {
+        return { kind: 'authored', top: state.knownTop, delta: 0 };
+      }
+      const from = state.knownTop;
+      return {
+        kind: 'moved',
+        from,
+        top: rawTop,
+        delta: rawTop - from,
+        distFromBottom: state.distanceFromBottom,
+        ambiguousShift: state.ambiguousNext,
+      };
+    },
     seedKnownTopIfUnset: (top: number) => {
       if (state.knownTop === null) state.knownTop = top;
     },
@@ -1733,5 +1753,36 @@ describe('selection tracking: primary button state', () => {
     pointer('pointerdown', { buttons: 1, pointerType: 'touch' });
 
     expect(isSelectingInside(h.scrollEl)).toBe(false);
+  });
+});
+
+describe('nested wheel peek does not swallow subsequent scroll event', () => {
+  it('detects outer movement during nested wheel via peekScrollTop without mutating knownTop', () => {
+    const h = build();
+    h.state.knownTop = 500;
+    h.scrollEl.scrollTop = 500;
+    const nested = document.createElement('div');
+    Object.defineProperty(nested, 'scrollHeight', { configurable: true, value: 400 });
+    Object.defineProperty(nested, 'clientHeight', { configurable: true, value: 100 });
+    nested.scrollTop = 50;
+    h.scrollEl.appendChild(nested);
+    const unregister = registerNestedScroller(nested);
+    try {
+      // Outer scroller moved upward before its scroll event dispatched.
+      h.scrollEl.scrollTop = 440;
+      wheel(nested, { deltaY: -40 });
+
+      // Wheel escaped via correlated outer move, but did NOT mutate ledger knownTop.
+      expect(h.state.escaped).toBe(true);
+      expect(h.state.knownTop).toBe(500);
+      expect(h.onObservedScrollMove).not.toHaveBeenCalled();
+
+      // When the real scroll event arrives, handleScroll still sees the -60px move.
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.state.knownTop).toBe(440);
+      expect(h.onObservedScrollMove).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 });

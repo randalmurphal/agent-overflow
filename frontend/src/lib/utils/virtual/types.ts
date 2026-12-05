@@ -97,6 +97,8 @@ export interface ContentGeometrySample {
   viewportHeight?: number;
 }
 
+import type { ScrollWriteKind } from '../scroll/types';
+
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 
 /**
@@ -144,7 +146,7 @@ export interface TimelineVirtualizerHandle {
    * engine's offset never lags an authored write — see
    * `VirtualEngine.noteScrollOffset`.
    */
-  noteScrollTopWritten(top: number, kind?: 'follow' | 'shift' | 'place' | 'reader'): void;
+  noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;

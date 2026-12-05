@@ -33,7 +33,7 @@ import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from './index.svelte';
-import { SCROLL_WRITE_CALLER_PHYSICS, type ScrollWriteCaller } from './types';
+import { SCROLL_WRITE_CALLER_META, type ScrollWriteCaller } from './types';
 import { SPRING_MAX_CATCHUP_STEPS, SPRING_MAX_VELOCITY_PX_PER_FRAME } from './motion';
 import {
   clearUiRenderTrace,
@@ -51,8 +51,8 @@ import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry'
 // record entry is a compile error in types.ts, and the classification
 // decision happens in the change that adds the writer.
 const BOUNDED_CALLERS = new Set<string>(
-  (Object.keys(SCROLL_WRITE_CALLER_PHYSICS) as ScrollWriteCaller[]).filter(
-    (caller) => SCROLL_WRITE_CALLER_PHYSICS[caller] === 'program',
+  (Object.keys(SCROLL_WRITE_CALLER_META) as ScrollWriteCaller[]).filter(
+    (caller) => SCROLL_WRITE_CALLER_META[caller].physics === 'program',
   ),
 );
 const MAX_FRAME_STEP =
