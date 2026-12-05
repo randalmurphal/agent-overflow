@@ -244,13 +244,14 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
   const cacheBottomTarget = options.cacheBottomTarget === true;
 
   let knownTop: number | null = null;
-  // Monotonic sequence bumped on every `knownTop` commit so `captureShiftMark()`
-  // can tell whether `knownTop` advanced strictly after a pre-mutation `preTop`.
-  let knownTopSeq = 0;
+  // Monotonic sequence bumped on every non-clamp `knownTop` commit so
+  // `captureShiftMark()` knows whether `knownTop` advanced via observation or
+  // authored write strictly after a pre-mutation `preTop` was captured.
+  let nonClampKnownTopSeq = 0;
 
-  function setKnownTop(next: number): void {
+  function setKnownTop(next: number, fromClamp = false): void {
     knownTop = next;
-    knownTopSeq += 1;
+    if (!fromClamp) nonClampKnownTopSeq += 1;
   }
   let unackedShift = 0;
   // Individual pending `scrollBy` deltas in FIFO order so partial multi-shift
@@ -330,6 +331,29 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       travel: bestTravel,
       fullyCommitted: bestCount === count,
     };
+  }
+
+  /**
+   * Min and max total travel across every possible commit boundary `c = 0..k`
+   * of `unackedShifts`. When both bounds share a strict sign (`max < -eps` or
+   * `min > eps`), the movement direction is proven even if the exact magnitude
+   * across epochs is ambiguous.
+   */
+  function pendingEpochTravelBounds(
+    v: number,
+    baseKnownTop: number,
+    preShiftTravel: number,
+  ): { min: number; max: number } {
+    let remaining = unackedShift;
+    let min = v - (baseKnownTop - remaining) + preShiftTravel;
+    let max = min;
+    for (let i = 0; i < unackedShifts.length; i++) {
+      remaining -= unackedShifts[i];
+      const candidate = v - (baseKnownTop - remaining) + preShiftTravel;
+      if (candidate < min) min = candidate;
+      if (candidate > max) max = candidate;
+    }
+    return { min, max };
   }
 
   function recordWitnessedClamp(clampDelta: number): void {
@@ -413,9 +437,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     if (atNewMax && wasAboveNewMax) {
       if (commit) {
         recordWitnessedClamp(bounded - from);
-        setKnownTop(bounded);
+        setKnownTop(bounded, true);
         clearUnackedShifts();
-        pendingPreShiftTravel = 0;
       }
       return { bounded, clamped: true, from };
     }
@@ -588,6 +611,14 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       : { committedCount: 0, committedDelta: 0, travel: v - knownTop, fullyCommitted: true };
     const { travel, fullyCommitted } = epoch;
 
+    const preShiftTravel = pendingPreShiftTravel;
+    // Combine any post-shift epoch travel with main-thread pre-shift reader
+    // travel. Resolve `nextTop` from `epochTravel` before testing `totalTravel`
+    // so opposing pre/post-shift reader deltas that cancel to zero still
+    // advance `knownTop` to the viewport's real position.
+    const epochTravel = Math.abs(travel) <= eps ? 0 : travel;
+    const totalTravel = epochTravel + preShiftTravel;
+
     let ambiguousShift = !fullyCommitted;
     if (fullyCommitted) {
       if (
@@ -595,23 +626,20 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         && travel * prevUnackedSum < 0
         && Math.abs(travel) <= Math.abs(prevUnackedSum) + eps
       ) {
-        ambiguousShift = true;
+        const bounds = pendingEpochTravelBounds(v, knownTop, preShiftTravel);
+        const provenDirection =
+          (totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps);
+        if (!provenDirection) {
+          ambiguousShift = true;
+        }
       }
       if (commit) clearUnackedShifts();
     } else if (commit && epoch.committedCount > 0) {
       unackedShifts.splice(0, epoch.committedCount);
       unackedShift -= epoch.committedDelta;
     }
-
-    const preShiftTravel = pendingPreShiftTravel;
     if (commit) pendingPreShiftTravel = 0;
 
-    // Combine any post-shift epoch travel with main-thread pre-shift reader
-    // travel. Resolve `nextTop` from `epochTravel` before testing `totalTravel`
-    // so opposing pre/post-shift reader deltas that cancel to zero still
-    // advance `knownTop` to the viewport's real position.
-    const epochTravel = Math.abs(travel) <= eps ? 0 : travel;
-    const totalTravel = epochTravel + preShiftTravel;
     const nextTop = clampBounded(knownTop + epochTravel, maxScroll);
 
     if (Math.abs(totalTravel) <= eps) {
@@ -653,21 +681,15 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       if (!obs.ambiguousShift) {
         return { liveTop: obs.top, travel: obs.delta };
       }
-      // Even when an unacknowledged relative-shift epoch makes exact magnitude
-      // ambiguous, refuse follow writes if EVERY possible commit boundary
-      // `c = 0..k` yields strictly upward net travel (`< -eps`).
       if (unackedShifts.length > 0) {
         const eps = readbackEpsilon(grid);
         const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-        const v = clampBounded(raw, maxScroll);
-        let remaining = unackedShift;
-        let maxPossibleTravel = v - (knownTop - remaining) + pendingPreShiftTravel;
-        for (let i = 0; i < unackedShifts.length; i++) {
-          remaining -= unackedShifts[i];
-          const candidate = v - (knownTop - remaining) + pendingPreShiftTravel;
-          if (candidate > maxPossibleTravel) maxPossibleTravel = candidate;
-        }
-        if (maxPossibleTravel < -eps) {
+        const bounds = pendingEpochTravelBounds(
+          clampBounded(raw, maxScroll),
+          knownTop,
+          pendingPreShiftTravel,
+        );
+        if (bounds.max < -eps) {
           return { liveTop: obs.top, travel: obs.delta };
         }
       }
@@ -741,29 +763,46 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     //   the clamped boundary (`before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX`).
     let clampedByBrowser = 0;
     let witnessedClamp = 0;
-    let maxPossibleClamp = 0;
+    let staleWitnessedUpwardGap = 0;
     let usedFreshPreTop = false;
     if (delta < 0 && !opts?.skipClampAdjustment) {
       witnessedClamp = mark !== null ? totalClampDelta - mark.clampDelta : 0;
-      const knownAdvancedWithoutClamp =
-        witnessedClamp === 0 && mark !== null && knownTopSeq > mark.knownTopSeq;
-      let clampBase: number;
-      if (preTop !== undefined && preTop !== null) {
-        if (knownAdvancedWithoutClamp && priorKnown !== null) {
-          clampBase = priorKnown;
-        } else {
-          clampBase = preTop;
-          usedFreshPreTop =
-            witnessedClamp === 0 && (mark !== null || (priorKnown !== null && preTop < priorKnown));
-        }
-      } else {
-        clampBase = priorKnown ?? before;
-      }
-      maxPossibleClamp = Math.min(0, maxScroll - clampBase);
+      const knownAdvancedSinceMark =
+        mark !== null && nonClampKnownTopSeq > mark.knownTopSeq;
       if (witnessedClamp < 0) {
-        clampedByBrowser = Math.max(delta, Math.max(witnessedClamp, maxPossibleClamp));
-      } else if (before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX) {
-        clampedByBrowser = Math.max(delta, maxPossibleClamp);
+        // When an intervening `reconcileClamp` measured from stale
+        // `mark.knownAtMark` while fresh `preTop` was strictly lower (and no
+        // non-clamp commit advanced `knownTop` after `mark`), subtract the
+        // pre-clamp upward gap from `witnessedClamp` rather than capping
+        // against post-regrowth `maxScroll - preTop`.
+        if (
+          !knownAdvancedSinceMark
+          && mark !== null
+          && mark.knownAtMark !== null
+          && preTop !== undefined
+          && preTop !== null
+          && preTop < mark.knownAtMark - ELASTIC_EDGE_TOLERANCE_PX
+        ) {
+          staleWitnessedUpwardGap = mark.knownAtMark - preTop;
+        }
+        const effectiveWitnessedClamp = Math.min(0, witnessedClamp + staleWitnessedUpwardGap);
+        clampedByBrowser = Math.max(delta, effectiveWitnessedClamp);
+      } else {
+        let clampBase: number;
+        if (preTop !== undefined && preTop !== null) {
+          if (knownAdvancedSinceMark && priorKnown !== null) {
+            clampBase = priorKnown;
+          } else {
+            clampBase = preTop;
+            usedFreshPreTop = mark !== null || (priorKnown !== null && preTop < priorKnown);
+          }
+        } else {
+          clampBase = priorKnown ?? before;
+        }
+        const maxPossibleClamp = Math.min(0, maxScroll - clampBase);
+        if (before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX) {
+          clampedByBrowser = Math.max(delta, maxPossibleClamp);
+        }
       }
     }
     const remaining = delta - clampedByBrowser;
@@ -782,26 +821,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         ? clampBounded(priorKnown + unwitnessedClamp, maxScroll)
         : before;
     if (priorKnown !== null) {
-      // If an intervening `reconcileClamp` witnessed a clamp from stale
-      // `mark.knownAtMark` that exceeded `maxPossibleClamp` from fresh `preTop`,
-      // recover the swallowed pre-clamp upward travel so intent and `writeFollow`
-      // do not lose it.
-      if (
-        witnessedClamp < 0
-        && mark !== null
-        && mark.knownAtMark !== null
-        && preTop !== undefined
-        && preTop !== null
-        && preTop < mark.knownAtMark - ELASTIC_EDGE_TOLERANCE_PX
-        && witnessedClamp < maxPossibleClamp - ELASTIC_EDGE_TOLERANCE_PX
-      ) {
-        const swallowedUpward = Math.max(
-          witnessedClamp - maxPossibleClamp,
-          preTop - mark.knownAtMark,
-        );
-        if (swallowedUpward < -ELASTIC_EDGE_TOLERANCE_PX) {
-          pendingPreShiftTravel += swallowedUpward;
-        }
+      if (staleWitnessedUpwardGap > ELASTIC_EDGE_TOLERANCE_PX) {
+        pendingPreShiftTravel -= staleWitnessedUpwardGap;
       }
 
       if (unackedShifts.length === 0) {
@@ -812,8 +833,9 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         }
       } else {
         // Resolve `before` against pending shifts: fold unambiguous movement
-        // from the latest epoch into `pendingPreShiftTravel`, or drop any
-        // earlier partial delta when the second write overlaps ambiguously.
+        // from the latest epoch into `pendingPreShiftTravel`; when ambiguous,
+        // preserve the conservative guaranteed bound if every commit boundary
+        // proves the same strict travel sign.
         const preClampTravel = preTopHandled ? preTop - priorKnown : 0;
         const preClampAmbiguous =
           preClampTravel * unackedShift < 0
@@ -828,7 +850,18 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
             pendingPreShiftTravel += combined;
           }
         } else {
-          pendingPreShiftTravel = 0;
+          const bounds = pendingEpochTravelBounds(
+            before,
+            expectedBefore,
+            pendingPreShiftTravel + preClampTravel,
+          );
+          if (bounds.max < -ELASTIC_EDGE_TOLERANCE_PX) {
+            pendingPreShiftTravel = bounds.max;
+          } else if (bounds.min > ELASTIC_EDGE_TOLERANCE_PX) {
+            pendingPreShiftTravel = bounds.min;
+          } else {
+            pendingPreShiftTravel = 0;
+          }
         }
       }
     }
@@ -905,7 +938,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
 
   function reset(): void {
     knownTop = null;
-    knownTopSeq = 0;
+    nonClampKnownTopSeq = 0;
     clearUnackedShifts();
     pendingPreShiftTravel = 0;
     subpixelShiftResidual = 0;
@@ -923,7 +956,11 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     knownTop: () => knownTop,
     currentTop,
     clampSeq: () => clampSeq,
-    captureShiftMark: () => ({ clampDelta: totalClampDelta, knownTopSeq, knownAtMark: knownTop }),
+    captureShiftMark: () => ({
+      clampDelta: totalClampDelta,
+      knownTopSeq: nonClampKnownTopSeq,
+      knownAtMark: knownTop,
+    }),
     unackedShift: () => unackedShift,
     hasKnownTop: () => knownTop !== null,
     isFloored: () => cachedGeometryFloored,
