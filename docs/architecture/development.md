@@ -131,11 +131,15 @@ stopping at the first failure, the checks the working tree's diff from the
 merge base of `BASE` and `HEAD` can affect, untracked files included.
 `make affected-plan` prints the same goals and runs nothing.
 `scripts/affected.mjs` holds the selection: `scripts/ci-suites.mjs` decides
-the frontend and Vitest goals, and the Go packages are the owners of the
-changed paths, their importers, the packages whose tests import those, the
-packages whose tests name a changed file's path in a string literal, and
-`internal/treecheck` for any Go change. A `go.mod` or `go.sum` change runs
-every package. A diff of documentation and guide files alone runs nothing.
+the frontend and Vitest goals and the Vitest tooling checks
+(`vitest-test-selection`, `vitest-stall-watchdog`), and the Go packages are
+the owners of the changed paths, their importers, the packages whose tests
+import those, the packages whose tests name a changed file's path in a
+string literal, and `internal/treecheck` for any Go change. A `go.mod` or
+`go.sum` change runs every package. A diff of documentation and guide files
+alone runs nothing. A path `scripts/ci-suites.mjs` puts in no class (the
+Makefile, `scripts/`, `build/`, `.github/`, a file under `docs/` that is not
+Markdown) runs every frontend and Vitest goal, as it runs every CI suite.
 
 It does not reach:
 
@@ -150,6 +154,10 @@ It does not reach:
   suite.
 
 CI's plan covers them on the pull request.
+
+`frontend-build` rewrites `frontend/dist` and leaves `bin/agent-overflow`
+as it was, so a harness binary built before it embeds a stale bundle;
+`make harness-build` rebuilds both.
 
 ## Continuous integration
 
