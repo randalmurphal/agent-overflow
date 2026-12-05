@@ -444,6 +444,9 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         recordWitnessedClamp(bounded - from);
         setKnownTop(bounded, true);
         clearUnackedShifts();
+        // A shrink clamp dropping `maxScroll` onto the reader must never let
+        // prior downward travel re-stick an escaped viewport at dist=0.
+        if (pendingPreShiftTravel > 0) pendingPreShiftTravel = 0;
       }
       return { bounded, clamped: true, from };
     }
@@ -594,8 +597,23 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     // so `knownTop > maxScroll + 1` proves the live DOM range shrank beneath it.
     // Reconcile this before pending-shift decoding so a shrink clamp arriving
     // while a relative step is unacknowledged never erases `clampSeq` or `totalClampDelta`.
+    // When upward `pendingPreShiftTravel` is already pending, consume and report
+    // it on this coalesced scroll event so intent processes it once and follow
+    // writes are never wedged waiting for a scroll event that will not arrive.
+    const preShiftBeforeClamp = pendingPreShiftTravel;
     const clampCheck = reconcileClamp(rawTop, maxScroll, commit);
     if (clampCheck.clamped) {
+      if (commit) pendingPreShiftTravel = 0;
+      if (preShiftBeforeClamp < -eps) {
+        return {
+          kind: 'moved',
+          from: clampBounded(clampCheck.bounded - preShiftBeforeClamp, maxScroll),
+          top: clampCheck.bounded,
+          delta: preShiftBeforeClamp,
+          distFromBottom: maxScroll - clampCheck.bounded,
+          ambiguousShift: false,
+        };
+      }
       return {
         kind: 'clamp',
         from: clampCheck.from,
@@ -690,9 +708,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const raw = scrollEl.scrollTop;
     if (raw === knownTop && pendingPreShiftTravel === 0) return null;
     const obs = evaluateObservation(raw, scrollEl, grid, false);
-    if (obs.kind === 'clamp' && pendingPreShiftTravel < -readbackEpsilon(grid)) {
-      return { liveTop: obs.top, travel: pendingPreShiftTravel };
-    }
     if (obs.kind === 'moved' && obs.delta < 0) {
       if (!obs.ambiguousShift) {
         return { liveTop: obs.top, travel: obs.delta };
@@ -837,7 +852,13 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         ? clampBounded(priorKnown + unwitnessedClamp, maxScroll)
         : before;
     if (priorKnown !== null) {
-      if (Math.abs(staleWitnessedGap) > ELASTIC_EDGE_TOLERANCE_PX) {
+      // Only fold a stale witnessed-clamp baseline gap into `pendingPreShiftTravel`
+      // when this shift actually writes to the DOM (`remaining !== 0`) so a
+      // follow-up scroll event is guaranteed to drain it.
+      if (
+        Math.abs(staleWitnessedGap) > ELASTIC_EDGE_TOLERANCE_PX
+        && Math.abs(remaining) > 1e-6
+      ) {
         pendingPreShiftTravel -= staleWitnessedGap;
       }
 
@@ -883,6 +904,9 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     }
 
     if (Math.abs(remaining) <= 1e-6) {
+      if (unwitnessedClamp < 0 && pendingPreShiftTravel > 0) {
+        pendingPreShiftTravel = 0;
+      }
       setKnownTop(before);
       return {
         before,

@@ -3366,6 +3366,45 @@ describe('createUseStickToBottomController — spring chase', () => {
       controller.requestBottom({ takeover: 'yield' });
       expect(geom.scrollTop).toBe(350);
     });
+
+    it('does not wedge bottom follow after an unattributed upward move, shift, and coalesced shrink-clamp scroll event', async () => {
+      liveContent = false;
+      const ro = getRO();
+      geom.scrollHeight = 1100;
+      geom.contentHeight = 900;
+      ro.fire(contentEl, 900);
+      await waitMs(150);
+      expect(controller.isWarm).toBe(true);
+      expect(geom.scrollTop).toBe(500);
+
+      // Unattributed native move (e.g. focus scroll) 500 -> 480, then +100 above-viewport
+      // shift lands at 580 with pendingPreShiftTravel = -20.
+      geom.scrollTop = 480;
+      geom.scrollHeight = 1200;
+      geom.contentHeight = 1000;
+      expect(
+        controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 100, target: 580 }, 480),
+      ).toBe(true);
+      expect(geom.scrollTop).toBe(580);
+
+      // Tail height shrinks so maxScroll = 530 and browser clamps scrollTop 580 -> 530.
+      geom.scrollHeight = 1130;
+      geom.contentHeight = 930;
+      geom.scrollTop = 530;
+
+      // Coalesced scroll event arrives at 530; intent observes the -20 unattributed move
+      // without escaping, and drains pendingPreShiftTravel so bottom follow is not wedged.
+      fireScroll(scrollEl);
+      expect(controller.escapedFromLock).toBe(false);
+
+      // Later tail growth must follow to bottom on every step.
+      for (const target of [600, 650, 700, 1000]) {
+        geom.scrollHeight = target + geom.clientHeight;
+        geom.contentHeight = target + geom.clientHeight;
+        controller.observe('content');
+        expect(geom.scrollTop).toBe(target);
+      }
+    });
   });
 
   describe('warm-up gate', () => {

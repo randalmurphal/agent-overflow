@@ -1013,7 +1013,9 @@ describe('createScrollLedger', () => {
         expect(obs.ambiguousShift).toBe(false);
       }
 
-      // Same trace when observe(530) witnesses the -50 clamp BEFORE the marked -100 shift.
+      // Same trace when observe(530) witnesses the -50 clamp BEFORE the marked -100 shift:
+      // before observe(530), follow refuses; observe(530) witnesses the clamp AND delivers
+      // moved(-20) once while consuming pendingPreShiftTravel so later follow writes do not wedge.
       const b = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
       const ledgerB = createScrollLedger();
       ledgerB.writePlacement(b.el, 500, 1000);
@@ -1022,20 +1024,116 @@ describe('createScrollLedger', () => {
       const markB = ledgerB.captureShiftMark();
       b.state.scrollHeight = 1130;
       b.state.scrollTop = 530;
-      expect(ledgerB.observe(530, b.el, UNIT_GRID).kind).toBe('clamp');
-      const secondB = ledgerB.writeShift(b.el, -100, 580, { clampMark: markB });
-      expect(secondB.after).toBe(480);
       expect(ledgerB.writeFollow(b.el, 530, 530, UNIT_GRID)).toEqual({
         written: false,
-        liveTop: 480,
+        liveTop: 530,
         travel: -20,
       });
-      const obsB = ledgerB.observe(480, b.el, UNIT_GRID);
-      expect(obsB.kind).toBe('moved');
-      if (obsB.kind === 'moved') {
-        expect(obsB.delta).toBe(-20);
-        expect(obsB.ambiguousShift).toBe(false);
+      const clampObsB = ledgerB.observe(530, b.el, UNIT_GRID);
+      expect(ledgerB.clampSeq()).toBe(1);
+      expect(clampObsB.kind).toBe('moved');
+      if (clampObsB.kind === 'moved') {
+        expect(clampObsB.top).toBe(530);
+        expect(clampObsB.delta).toBe(-20);
+        expect(clampObsB.ambiguousShift).toBe(false);
       }
+      const secondB = ledgerB.writeShift(b.el, -100, 580, { clampMark: markB });
+      expect(secondB.clampedByBrowser).toBe(-50);
+      expect(secondB.sentDelta).toBe(-50);
+      expect(secondB.after).toBe(480);
+      expect(ledgerB.observe(480, b.el, UNIT_GRID).kind).toBe('authored');
+      // Follow writes are not wedged after the coalesced clamp scroll event was observed.
+      b.state.scrollHeight = 1200;
+      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(true);
+      expect(b.state.scrollTop).toBe(600);
+    });
+
+    it('drains pending upward travel on a coalesced clamp scroll event so bottom follow never wedges', () => {
+      // Case 1: unattributed move 500->480, +100 shift -> 580, tail shrink clamps to 530,
+      // coalesced scroll event at 530 arrives, then tail grows to 600, 650, 700, 1000.
+      const a = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
+      const ledgerA = createScrollLedger();
+      ledgerA.writePlacement(a.el, 500, 1000);
+      a.state.scrollTop = 480;
+      ledgerA.writeShift(a.el, 100);
+      a.state.scrollHeight = 1130;
+      a.state.scrollTop = 530;
+
+      // Before the coalesced scroll event arrives, follow refuses.
+      expect(ledgerA.writeFollow(a.el, 530, 530, UNIT_GRID)).toEqual({
+        written: false,
+        liveTop: 530,
+        travel: -20,
+      });
+
+      // Coalesced scroll event witnesses the clamp and delivers moved(-20) once.
+      const obsA = ledgerA.observe(530, a.el, UNIT_GRID);
+      expect(ledgerA.clampSeq()).toBe(1);
+      expect(obsA).toMatchObject({ kind: 'moved', top: 530, delta: -20, ambiguousShift: false });
+
+      // Subsequent growth must follow cleanly without wedging.
+      for (const target of [600, 650, 700, 1000]) {
+        a.state.scrollHeight = target + 600;
+        const res = ledgerA.writeFollow(a.el, target, target, UNIT_GRID);
+        expect(res.written).toBe(true);
+        expect(a.state.scrollTop).toBe(target);
+      }
+
+      // Case 2: a marked -50 compensation fully absorbed by the -50 clamp (sentDelta=0)
+      // must not re-wedge follow whether it runs before or after observe(530).
+      const b = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
+      const ledgerB = createScrollLedger();
+      ledgerB.writePlacement(b.el, 500, 1000);
+      b.state.scrollTop = 480;
+      ledgerB.writeShift(b.el, 100);
+      const markB = ledgerB.captureShiftMark();
+      b.state.scrollHeight = 1130;
+      b.state.scrollTop = 530;
+      const absorbed = ledgerB.writeShift(b.el, -50, 580, { clampMark: markB });
+      expect(absorbed.sentDelta).toBe(0);
+      const obsB = ledgerB.observe(530, b.el, UNIT_GRID);
+      expect(obsB).toMatchObject({ kind: 'moved', top: 530, delta: -20, ambiguousShift: false });
+      b.state.scrollHeight = 1200;
+      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(true);
+      expect(b.state.scrollTop).toBe(600);
+
+      // Case 3: witnessed clamp from stale mark followed by a fully absorbed shift (sentDelta=0)
+      // must not strand staleWitnessedGap into pendingPreShiftTravel.
+      const c = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
+      const ledgerC = createScrollLedger();
+      ledgerC.writePlacement(c.el, 5300, 5300);
+      c.state.scrollTop = 5100;
+      const preTopC = ledgerC.liveTopForMutation(c.el);
+      const markC = ledgerC.captureShiftMark();
+      c.state.scrollHeight = 4944;
+      c.state.scrollTop = 4344;
+      expect(ledgerC.observe(4344, c.el, UNIT_GRID).kind).toBe('clamp');
+      const absorbedC = ledgerC.writeShift(c.el, -756, preTopC, { clampMark: markC });
+      expect(absorbedC.sentDelta).toBe(0);
+      c.state.scrollHeight = 5600;
+      expect(ledgerC.writeFollow(c.el, 5000, 5000, UNIT_GRID).written).toBe(true);
+      expect(c.state.scrollTop).toBe(5000);
+
+      // Case 4: downward pendingPreShiftTravel before a shrink clamp still reports kind='clamp'
+      // (never moved(+delta) at distFromBottom=0) whether observed directly or after readBottomGeometry.
+      const d = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
+      const ledgerD = createScrollLedger();
+      ledgerD.writePlacement(d.el, 500, 1000);
+      d.state.scrollTop = 520;
+      ledgerD.writeShift(d.el, 100);
+      d.state.scrollHeight = 1130;
+      d.state.scrollTop = 530;
+      expect(ledgerD.observe(530, d.el, UNIT_GRID).kind).toBe('clamp');
+
+      const e = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
+      const ledgerE = createScrollLedger();
+      ledgerE.writePlacement(e.el, 500, 1000);
+      e.state.scrollTop = 520;
+      ledgerE.writeShift(e.el, 100);
+      e.state.scrollHeight = 1130;
+      e.state.scrollTop = 530;
+      expect(ledgerE.readBottomGeometry(e.el).clamped).toBe(true);
+      expect(ledgerE.observe(530, e.el, UNIT_GRID).kind).toBe('authored');
     });
 
     it('deducts full witnessed clamp when knownTop advanced before clamp or tail regrew before shift delivery', () => {
