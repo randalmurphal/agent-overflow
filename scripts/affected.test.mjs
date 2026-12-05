@@ -28,6 +28,8 @@ const graph = new Map(Object.entries({
   'internal/ui': { imports: [], testImports: ['internal/app'] },
   'internal/uiuser': { imports: ['internal/ui'], testImports: [] },
   'cmd/tool': { imports: ['internal/store'], testImports: [] },
+  // A package under a root other than cmd/ and internal/.
+  'tools/gen': { imports: [], testImports: [] },
   [TREECHECK]: { imports: [], testImports: [] },
 }).map(([dir, { imports, testImports }]) => [dir, { imports: new Set(imports), testImports: new Set(testImports) }]));
 
@@ -77,7 +79,7 @@ test('script-tests runs for the paths the scripts read', () => {
     'frontend/vitest.config.ts', 'frontend/scripts/vitest-changed.mjs', 'e2e/tests/stalled-page-capture.spec.ts']) {
     assert.ok(goals(fixturePlan([path])).includes('script-tests'), path);
   }
-  for (const path of ['internal/app/testdata/x.json', 'frontend/src/lib/a.ts', 'e2e/tests/pane-find.spec.ts', 'internal/app/app.go']) {
+  for (const path of ['internal/app/testdata/x.json', 'tools/gen/testdata/x.json', 'frontend/src/lib/a.ts', 'e2e/tests/pane-find.spec.ts', 'internal/app/app.go']) {
     assert.ok(!goals(fixturePlan([path])).includes('script-tests'), path);
   }
 });
@@ -102,6 +104,23 @@ test('Go selection follows imports, test imports and owners', () => {
   assert.deepEqual(select(['build/config.yml', 'frontend/src/lib/a.ts', 'internal/AGENTS.md']), pkgs());
   assert.deepEqual(select(['frontend/src/lib/a.ts'], ['internal/app/mirror_test.go', 'e2e/x_test.go']), pkgs('./internal/app'));
   assert.deepEqual(select(['go.sum', 'internal/app/app.go']), { all: true, packages: [] });
+  // The owner is whatever package go list lists, under any root.
+  assert.deepEqual(select(['tools/gen/testdata/x.json']), pkgs('./tools/gen'));
+  assert.deepEqual(select(['e2e/helpers/x.go', 'scripts/x/testdata/y.json']), pkgs(`./${TREECHECK}`));
+});
+
+test('deleting the last file of a package selects the packages that still import it', () => {
+  // internal/gone had one file, now deleted: go list lists its importers,
+  // with the import, but not the package.
+  const deletedGraph = new Map([
+    ['.', { imports: new Set(['internal/client']), testImports: new Set() }],
+    ['internal/client', { imports: new Set(['internal/gone']), testImports: new Set() }],
+    ['internal/fixtures', { imports: new Set(), testImports: new Set(['internal/gone']) }],
+    ['internal/other', { imports: new Set(), testImports: new Set() }],
+    [TREECHECK, { imports: new Set(), testImports: new Set() }],
+  ]);
+  assert.deepEqual(goPackages({ paths: ['internal/gone/gone.go'], graph: deletedGraph, readers: [], harnessPackages: harness }),
+    { all: false, packages: ['.', './internal/client', './internal/fixtures', `./${TREECHECK}`] });
 });
 
 test('Go selection refuses what it cannot pass on', () => {

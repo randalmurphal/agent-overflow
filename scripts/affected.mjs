@@ -115,13 +115,12 @@ export function findReaders(cwd, paths, harnessPackages) {
 const isTestInput = path => path.endsWith('_test.go') || /(^|\/)testdata\//.test(path);
 
 // owner names the package directory a path belongs to: the nearest
-// ancestor directory under cmd/ or internal/ that is a package, or the
-// root package for a top-level Go file. Embedded files, testdata and files
-// a build tag excludes all belong to the package around them.
+// ancestor directory go list lists, or the root package for a top-level Go
+// file. Embedded files, testdata and files a build tag excludes all belong
+// to the package around them.
 function owner(path, graph) {
   if (!path.includes('/')) return path.endsWith('.go') && graph.has('.') ? '.' : null;
-  if (!/^(cmd|internal)\//.test(path)) return null;
-  for (let dir = posix.dirname(path); dir.includes('/'); dir = posix.dirname(dir)) {
+  for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) {
     if (graph.has(dir)) return dir;
   }
   return null;
@@ -135,6 +134,8 @@ function owner(path, graph) {
 //   3. every package whose tests import a built package;
 //   4. the owners of readers, the test files that name a changed file;
 //   5. TREECHECK, when any Go file changed.
+// A changed Go file whose directory go list does not list was the last
+// file of a deleted package: the packages that still import it are built.
 // A test import does not reach the importers of the test's package, so a
 // change to a test fixture package runs the tests that use it and no more.
 // A change to go.mod or go.sum selects every package ({ all: true }).
@@ -154,16 +155,21 @@ export function goPackages({ paths, graph, readers, harnessPackages }) {
     built.add(dir);
     for (const importer of importedBy.get(dir) ?? []) visit(importer);
   };
+  const deleted = new Set();
   for (const path of paths) {
     if (classify(path, harnessPackages) === 'docs') continue;
+    if (path.endsWith('.go') && path.includes('/') && !graph.has(posix.dirname(path))) deleted.add(posix.dirname(path));
     const dir = owner(path, graph);
     if (dir === null) continue;
     if (isTestInput(path)) selected.add(dir);
     else visit(dir);
   }
+  for (const dir of deleted) {
+    for (const importer of importedBy.get(dir) ?? []) visit(importer);
+  }
   for (const dir of built) selected.add(dir);
   for (const [dir, { testImports }] of graph) {
-    if ([...testImports].some(imported => built.has(imported))) selected.add(dir);
+    if ([...testImports].some(imported => built.has(imported) || deleted.has(imported))) selected.add(dir);
   }
   for (const reader of readers) {
     const dir = owner(reader, graph);
@@ -182,10 +188,10 @@ export function goPackages({ paths, graph, readers, harnessPackages }) {
 }
 
 // readsScripts tells whether a path can change the result of make
-// script-tests: a path no class matches outside the Go tree (the
+// script-tests: a path no class matches that no Go package owns (the
 // Makefile, scripts/, build/, .github/), or a file a ci-suites table names.
-function readsScripts(path, harnessPackages) {
-  if (classify(path, harnessPackages) === 'other' && !/^(cmd|internal)\//.test(path)) return true;
+function readsScripts(path, harnessPackages, graph) {
+  if (classify(path, harnessPackages) === 'other' && owner(path, graph) === null) return true;
   return path in toolingSpecs || Object.values(vitestChecks).some(reads => reads(path));
 }
 
@@ -197,8 +203,12 @@ export function plan({ paths, mergeBase, harnessPackages, listGraph, listReaders
   const add = (goal, vars = {}) => steps.push({ goal, vars });
   const suite = suites(paths, harnessPackages);
   let go = { all: false, packages: [] };
+  // Every path outside the docs class, and so every path readsScripts
+  // reads the graph for, lists it.
+  let graph = null;
   if (paths.some(path => classify(path, harnessPackages) !== 'docs')) {
-    go = goPackages({ paths, graph: listGraph(), readers: listReaders(paths), harnessPackages });
+    graph = listGraph();
+    go = goPackages({ paths, graph, readers: listReaders(paths), harnessPackages });
   }
   const goSelected = go.all || go.packages.length > 0;
   const packages = name => (go.all ? {} : { [name]: go.packages.join(' ') });
@@ -213,7 +223,7 @@ export function plan({ paths, mergeBase, harnessPackages, listGraph, listReaders
   // The root package embeds frontend/dist.
   if (suite.frontend || ((go.all || go.packages.includes('.')) && !distBuilt())) add('frontend-build');
   if (goSelected) add('go-vet', packages('GO_VET_PKGS'));
-  if (paths.some(path => readsScripts(path, harnessPackages))) add('script-tests');
+  if (paths.some(path => readsScripts(path, harnessPackages, graph))) add('script-tests');
   if (goSelected) add('go-test', packages('GO_TEST_PKGS'));
   if (suite.vitest) {
     add('vitest-unit', { VITEST_BASE: mergeBase });
