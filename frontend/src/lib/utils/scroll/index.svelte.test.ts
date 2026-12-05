@@ -3339,6 +3339,33 @@ describe('createUseStickToBottomController — spring chase', () => {
         settings.lowPowerMode = prevLowPower;
       }
     });
+
+    it('falls back to relative engine compensation when anchorRedirect yields on unobserved upward travel', async () => {
+      liveContent = false;
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      await waitMs(150);
+      expect(controller.isWarm).toBe(true);
+      expect(geom.scrollTop).toBe(400);
+
+      // Native upward scroll moves DOM 400 -> 200 before scroll/wheel arrive,
+      // then a row above the viewport grows +150px (bottomTarget becomes 550).
+      geom.scrollTop = 200;
+      geom.scrollHeight = 1150;
+      geom.contentHeight = 950;
+      const applied = controller.applyEngineCompensation(
+        { kind: 'remeasure-above', delta: 150, target: 350 },
+        200,
+      );
+      // Must NOT jump to bottom (550), AND must NOT drop the +150 compensation:
+      // relative shift holds the reader's position at 200 + 150 = 350.
+      expect(applied).toBe(true);
+      expect(geom.scrollTop).toBe(350);
+
+      // Follow writes still yield (the -200 upward travel is preserved until observed).
+      controller.requestBottom({ takeover: 'yield' });
+      expect(geom.scrollTop).toBe(350);
+    });
   });
 
   describe('warm-up gate', () => {

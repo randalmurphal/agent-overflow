@@ -587,7 +587,7 @@ export function createUseStickToBottomController(
       escapedFromLockState,
       pauseDepth,
     }));
-    if (decision.write.caller === 'engine.compensation') {
+    const applyRelativeCompensation = (): boolean => {
       const shiftResult = writeShift('engine.compensation', compensation.delta, preTop, {
         clampMark,
       });
@@ -597,10 +597,21 @@ export function createUseStickToBottomController(
       if (shiftResult !== undefined && spring.isActive()) {
         spring.shiftPosition(shiftResult.top);
       }
-      return true;
+      return shiftResult !== undefined;
+    };
+    if (decision.write.caller === 'engine.compensation') {
+      return applyRelativeCompensation();
     }
     const outcome = writeFollow(decision.write.caller, decision.write.value, observation.bottomTarget);
-    if (outcome.status !== 'applied') return false;
+    if (outcome.status !== 'applied') {
+      // If an absolute bottom redirect yielded because the reader already
+      // scrolled upward on the main thread, still apply the relative
+      // above-viewport compensation so content does not jump under them.
+      if (outcome.status === 'declined' && outcome.reason === 'unobserved-travel') {
+        return applyRelativeCompensation();
+      }
+      return false;
+    }
     if (
       decision.write.caller === 'engine.anchorRedirect'
       && observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX

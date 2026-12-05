@@ -229,10 +229,12 @@ export function createTimelineWindowAnchor(
     if (holdingBottom()) {
       intent = { mode: 'bottom', switchGeneration, takeover };
     } else if (takeover === 'claim') {
+      const anchorOffset =
+        options.stick.liveScrollTopForMutation?.() ?? listRef.getScrollOffset();
       const anchor = captureTimelineTailAnchor(
         options.getRevealedNodes(),
         listRef,
-        listRef.getScrollOffset(),
+        anchorOffset,
       );
       intent = anchor
         ? { mode: 'tail-anchor', switchGeneration, anchor }

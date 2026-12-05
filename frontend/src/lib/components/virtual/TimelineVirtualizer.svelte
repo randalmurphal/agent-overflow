@@ -326,6 +326,12 @@
   // owner taking the viewport over (see noteScrollTopWritten).
   let deliveringCompensationTarget: number | null = null;
 
+  // When `syncLiveScrollBeforeMutation` advances `actualScrollOffset` ahead of
+  // `knownScrollTop()`, remember the stale ledger value it was ahead of so
+  // `getScrollOffset()` keeps returning the fresher mirror until the ledger
+  // catches up or silently resyncs to another position.
+  let liveMirrorAheadOfKnownTop: number | null = null;
+
   // Synchronize the engine's scrollOffset and `actualScrollOffset` to the live
   // scroller position before anchoring a splice/reorder or classifying row
   // measurements. Fast compositor scrolling whose scroll event has not arrived
@@ -349,6 +355,7 @@
         readingAnchor = null;
       }
     }
+    liveMirrorAheadOfKnownTop = knownScrollTop?.() ?? null;
     actualScrollOffset = liveTop;
     engine.noteScrollOffset(engineOffsetFor(liveTop));
   }
@@ -891,6 +898,7 @@
   function syncEngineToLiveScrollTop(): void {
     const top = knownScrollTop?.() ?? observedScroller?.scrollTop;
     if (top === undefined) return;
+    liveMirrorAheadOfKnownTop = null;
     actualScrollOffset = top;
     // Geometry updates select a window at their requested compensation.
     // The controller can redirect that request to an already-pinned bottom,
@@ -1184,6 +1192,7 @@
     if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
       engine.clearAnchorBoundary();
     }
+    liveMirrorAheadOfKnownTop = null;
     actualScrollOffset = offset;
     applyUpdate(engine.applyScroll(engineOffsetFor(offset)));
     onscroll?.(offset);
@@ -1552,7 +1561,10 @@
     const paddingTop = Number.parseFloat(style.paddingTop) || 0;
     const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
     applyUpdate(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
-    const currentTop = liveScrollTopForMutation?.() ?? knownScrollTop?.() ?? Math.max(0, scroller.scrollTop);
+    const ledgerTop = knownScrollTop?.() ?? null;
+    const currentTop = liveScrollTopForMutation?.() ?? ledgerTop ?? Math.max(0, scroller.scrollTop);
+    liveMirrorAheadOfKnownTop =
+      ledgerTop !== null && Math.abs(currentTop - ledgerTop) > 0.01 ? ledgerTop : null;
     actualScrollOffset = currentTop;
     applyUpdate(engine.applyScroll(engineOffsetFor(currentTop)));
   }
@@ -1587,7 +1599,15 @@
   // Read-only handle (see TimelineVirtualizerHandle in utils/virtual/types)
   // ------------------------------------------------------------------
   export function getScrollOffset(): number {
-    return knownScrollTop?.() ?? actualScrollOffset;
+    const ledgerTop = knownScrollTop?.();
+    if (ledgerTop !== undefined && ledgerTop !== null) {
+      if (liveMirrorAheadOfKnownTop !== null && ledgerTop === liveMirrorAheadOfKnownTop) {
+        return actualScrollOffset;
+      }
+      liveMirrorAheadOfKnownTop = null;
+      return ledgerTop;
+    }
+    return actualScrollOffset;
   }
   // An authored write that moves the viewport, other than onto the
   // compensation being delivered, is the scroll owner taking it over: a
@@ -1612,6 +1632,7 @@
         : deliveringCompensationTarget === null
           ? Math.abs(top - actualScrollOffset) > 0.01
           : Math.abs(top - deliveringCompensationTarget) > SCROLL_TAKEOVER_TOLERANCE_PX;
+    liveMirrorAheadOfKnownTop = null;
     actualScrollOffset = top;
     engine.noteScrollOffset(engineOffsetFor(top));
     if (!takeover) return;

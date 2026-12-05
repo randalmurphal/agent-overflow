@@ -20,6 +20,7 @@ export interface ScrollMetrics {
 export interface ScrollShiftMark {
   readonly clampDelta: number;
   readonly knownTopSeq: number;
+  readonly knownAtMark: number | null;
 }
 
 /** Semantic category of a programmatic or scrollbar scroll write. */
