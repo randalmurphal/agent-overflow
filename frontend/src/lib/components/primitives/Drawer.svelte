@@ -9,6 +9,7 @@
    * track the live value during drag rather than only on drag-end.
    */
   import { onDestroy, type Snippet } from 'svelte';
+  import { clamp } from '../../utils/math';
 
   type Position = 'bottom' | 'right';
 
@@ -70,10 +71,6 @@
 
   let dragMax = Infinity;
 
-  function clamp(value: number): number {
-    return Math.max(minSize, Math.min(dragMax, value));
-  }
-
   function flushPendingSize(): void {
     if (dragFrame) {
       cancelAnimationFrame(dragFrame);
@@ -119,7 +116,7 @@
     // grows when the pointer moves left. Invert the delta in both
     // cases so positive drag-towards-center grows the drawer.
     const delta = startPointer - pointer;
-    const next = clamp(startSize + delta);
+    const next = clamp(startSize + delta, minSize, dragMax);
     if (typeof requestAnimationFrame === 'undefined') {
       size = next;
       return;

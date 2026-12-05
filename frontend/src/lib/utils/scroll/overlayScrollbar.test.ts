@@ -94,6 +94,10 @@ describe('scrollTopForTrackClick', () => {
 describe('scrollTopForWheel', () => {
   const surface = metrics(100, 100, 400);
 
+  it('preserves the upper bound when content is shorter than the viewport', () => {
+    expect(scrollTopForWheel(metrics(0, 100, 80), 10, 0)).toBe(-20);
+  });
+
   it.each([
     ['applies a downward pixel notch as it arrives', 60, 0, 160],
     ['applies an upward pixel notch as it arrives', -60, 0, 40],

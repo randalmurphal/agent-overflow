@@ -12,8 +12,11 @@ describe('scannedSources', () => {
 
   it('rejects a glob that loaded a test, an operator driver or the test tree', () => {
     for (const key of ['/src/lib/a.test.ts', '/src/lib/a.spec.js', '/src/lib/a.manual.ts', '/src/test/helpers/x.ts']) {
-      expect(() => scannedSources({ [key]: '' })).toThrow(`${key}: a tripwire's glob must exclude tests, operator drivers and /src/test/`);
+      expect(() => scannedSources({ [key]: '' })).toThrow(`${key}: a tripwire's glob must exclude tests and /src/test/, and manual drivers unless opted in`);
     }
+    expect(scannedSources({ '/src/lib/a.manual.ts': 'driver' }, { includeManual: true }).files(/\.ts$/))
+      .toEqual([join(SRC_ROOT, 'lib', 'a.manual.ts')]);
+    expect(() => scannedSources({ '/src/lib/a.test.ts': '' }, { includeManual: true })).toThrow('must exclude tests');
     expect(() => scannedSources({ './a.ts': '' })).toThrow("./a.ts: a tripwire's glob names files from /src/");
   });
 });

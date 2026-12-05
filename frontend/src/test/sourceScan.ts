@@ -18,7 +18,8 @@ import { expect } from 'vitest';
 export const SRC_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // The files a tripwire applies to: those its glob names under `src/`,
-// except tests, operator-run drivers, and this `src/test/` helper tree.
+// except tests and this `src/test/` helper tree. Operator-run drivers are
+// excluded unless a rule opts in.
 //
 // Tests exist to drive, mock and PIN the very seams these rules protect — a
 // test importing a binding, or asserting the exact hex an xterm theme
@@ -29,7 +30,7 @@ export const SRC_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // loads only what it scans and `vitest --changed` selects it when one of
 // those files changes. Vite expands a glob where it is written, so the
 // pattern cannot live here; this checks what each glob loaded.
-const NOT_SCANNED = /^\/src\/test\/|\.(?:test|spec)\.[tj]s$|\.manual\.ts$/;
+const NOT_SCANNED = /^\/src\/test\/|\.(?:test|spec)\.[tj]s$/;
 
 export type ScannedSources = {
   /**
@@ -45,13 +46,14 @@ export type ScannedSources = {
 /**
  * The sources `glob` loaded: a tripwire's own
  * `import.meta.glob<string>([...], { query: '?raw', import: 'default', eager: true })`
- * with patterns from `/src/` that exclude tests, `*.manual.ts` and `/src/test/`.
+ * with patterns from `/src/` that exclude tests and `/src/test/`. Exclude
+ * `*.manual.ts` too unless `includeManual` is set.
  */
-export function scannedSources(glob: Record<string, string>): ScannedSources {
+export function scannedSources(glob: Record<string, string>, options: { includeManual?: boolean } = {}): ScannedSources {
   const sources = new Map<string, string>();
   for (const [key, text] of Object.entries(glob)) {
     if (!key.startsWith('/src/')) throw new Error(`${key}: a tripwire's glob names files from /src/`);
-    if (NOT_SCANNED.test(key)) throw new Error(`${key}: a tripwire's glob must exclude tests, operator drivers and /src/test/`);
+    if (NOT_SCANNED.test(key) || (!options.includeManual && key.endsWith('.manual.ts'))) throw new Error(`${key}: a tripwire's glob must exclude tests and /src/test/, and manual drivers unless opted in`);
     sources.set(join(SRC_ROOT, ...key.split('/').slice(2)), text);
   }
   return {

@@ -41,6 +41,7 @@
 // and integer `start` / `colspan` / `rowspan`. No `style`, no event
 // handlers, no `title`, no `img`.
 
+import { escapeHtml } from './html';
 import { fenceLanguage, lex } from '../markdown';
 
 /**
@@ -222,9 +223,9 @@ function renderInline(tokens: MdToken[]): string {
 function renderInlineToken(token: MdToken): string {
   switch (token.type) {
     case 'text':
-      return token.tokens ? renderInline(token.tokens) : escape(token.text ?? '');
+      return token.tokens ? renderInline(token.tokens) : escapeHtml(token.text ?? '');
     case 'escape':
-      return escape(token.text ?? '');
+      return escapeHtml(token.text ?? '');
     case 'strong':
       return wrapNonEmpty('strong', renderInline(token.tokens ?? []));
     case 'em':
@@ -232,10 +233,10 @@ function renderInlineToken(token: MdToken): string {
     case 'del':
       return wrapNonEmpty('del', renderInline(token.tokens ?? []));
     case 'codespan':
-      return wrapNonEmpty('code', escape(token.text ?? ''));
+      return wrapNonEmpty('code', escapeHtml(token.text ?? ''));
     case 'math':
       // Inline math: source in a code span, same reasoning as the block form.
-      return wrapNonEmpty('code', escape(token.text ?? ''));
+      return wrapNonEmpty('code', escapeHtml(token.text ?? ''));
     case 'br':
       return '<br>';
     case 'link':
@@ -244,21 +245,21 @@ function renderInlineToken(token: MdToken): string {
       // `img` is not on the allowlist — a pasted remote image would make
       // the paste target fetch from the network. Alt text is the
       // truthful text-only stand-in.
-      return token.tokens ? renderInline(token.tokens) : escape(token.text ?? '');
+      return token.tokens ? renderInline(token.tokens) : escapeHtml(token.text ?? '');
     case 'footnoteRef':
-      return escape(`[^${token.label ?? ''}]`);
+      return escapeHtml(`[^${token.label ?? ''}]`);
     case 'html':
       return '';
     default:
       // `sub`, `sup`, `inline-citations`, `mdx` and any future inline
       // extension: keep the content, drop the markup we have no
       // allowlisted tag for. Never emits a tag, always escapes.
-      return token.tokens ? renderInline(token.tokens) : escape(token.text ?? '');
+      return token.tokens ? renderInline(token.tokens) : escapeHtml(token.text ?? '');
   }
 }
 
 function renderCode(text: string, lang: string | undefined): string {
-  return `<pre><code${languageClass(lang)}>${escape(text)}</code></pre>`;
+  return `<pre><code${languageClass(lang)}>${escapeHtml(text)}</code></pre>`;
 }
 
 function renderAlert(token: MdToken): string {
@@ -267,7 +268,7 @@ function renderAlert(token: MdToken): string {
   // line, is what survives a paste intact.
   const variant = typeof token.variant === 'string' ? token.variant : '';
   const label = variant
-    ? `<p><strong>${escape(variant.charAt(0).toUpperCase() + variant.slice(1))}</strong></p>`
+    ? `<p><strong>${escapeHtml(variant.charAt(0).toUpperCase() + variant.slice(1))}</strong></p>`
     : '';
   return wrapNonEmpty('blockquote', label + renderFlow(token.tokens ?? [], 'p'));
 }
@@ -336,7 +337,7 @@ function renderTableCell(cell: MdToken): string {
   // emit; spans are integers and change the table's SHAPE, so dropping
   // them would misalign every following cell.
   const attrs = spanAttribute('colspan', cell.colspan) + spanAttribute('rowspan', cell.rowspan);
-  const content = cell.tokens?.length ? renderInline(cell.tokens) : escape(cell.text ?? '');
+  const content = cell.tokens?.length ? renderInline(cell.tokens) : escapeHtml(cell.text ?? '');
   // Deliberately not wrapNonEmpty: an empty cell still occupies a
   // column, and dropping it would shift the rest of the row left.
   return `<${tag}${attrs}>${content}</${tag}>`;
@@ -363,10 +364,10 @@ function renderDescriptionList(token: MdToken): string {
 }
 
 function renderLink(token: MdToken): string {
-  const inner = token.tokens ? renderInline(token.tokens) : escape(token.text ?? '');
+  const inner = token.tokens ? renderInline(token.tokens) : escapeHtml(token.text ?? '');
   const href = safeHref(token.href);
   if (!href) return inner;
-  return `<a href="${escape(href)}">${inner}</a>`;
+  return `<a href="${escapeHtml(href)}">${inner}</a>`;
 }
 
 /**
@@ -402,23 +403,4 @@ function languageClass(lang: string | undefined): string {
 
 function wrapNonEmpty(tag: string, inner: string): string {
   return inner ? `<${tag}>${inner}</${tag}>` : '';
-}
-
-const ENTITIES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
-/**
- * HTML-escape for BOTH text and attribute-value contexts.
- *
- * One escaper for both is deliberate: a branch that picks the weaker
- * one by context is a branch that can be picked wrong. Quotes are
- * escaped in text too, which is harmless.
- */
-function escape(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => ENTITIES[ch]);
 }

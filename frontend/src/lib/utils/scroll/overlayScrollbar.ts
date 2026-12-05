@@ -19,6 +19,7 @@
 //
 // Pure on purpose — every number below is testable without a DOM.
 
+import { clamp } from '../math';
 import type { ScrollMetrics } from './types';
 
 export type { ScrollMetrics };
@@ -35,10 +36,6 @@ export const MIN_THUMB_PX = 24;
 
 /** Sub-pixel overflow is rounding noise, not a scrollable surface. */
 const OVERFLOW_EPSILON_PX = 1;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
 
 function scrollableRange(metrics: ScrollMetrics): number {
   return metrics.scrollHeight - metrics.clientHeight;
@@ -122,10 +119,11 @@ export function scrollTopForWheel(
   deltaY: number,
   deltaMode: number,
 ): number {
+  const range = scrollableRange(metrics);
   return clamp(
     metrics.scrollTop + wheelDeltaPx(deltaY, deltaMode, metrics.clientHeight),
-    0,
-    scrollableRange(metrics),
+    Math.min(0, range),
+    range,
   );
 }
 

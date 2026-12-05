@@ -1,3 +1,4 @@
+import { clamp } from '../../utils/math';
 // PaneHost's promote/demote controller: moves the strip toward the layout
 // store's promoted pane (`getPromotedPaneId`) with a clip reveal.
 //
@@ -69,7 +70,6 @@ export interface FollowOptions {
   present(paneId: string): boolean;
 }
 
-const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;

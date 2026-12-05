@@ -25,6 +25,8 @@
 // note 1). Bottom-anchoring is engine/controller policy, not a coordinate
 // system.
 
+import { clamp } from '../math';
+
 export const UNMEASURED = -1;
 
 export interface SizeStore {
@@ -51,9 +53,6 @@ export interface SizeStore {
    */
   estimate: (index: number) => number;
 }
-
-export const clamp = (value: number, minValue: number, maxValue: number): number =>
-  Math.min(maxValue, Math.max(minValue, value));
 
 export function initSizeStore(length: number, estimate: (index: number) => number): SizeStore {
   return {
@@ -139,6 +138,7 @@ export function findIndex(
   low: number = 0,
   high: number = store.length - 1,
 ): number {
+  if (store.length === 0) return -1;
   let found = low;
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);

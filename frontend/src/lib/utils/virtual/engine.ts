@@ -1,3 +1,4 @@
+import { clamp } from '../math';
 // The virtualizer engine reducer: data-length changes, row measurements,
 // viewport resizes, and scroll positions in → mount window + totalSize +
 // at most one compensation observation out (plan §2 "The engine ↔
@@ -12,7 +13,6 @@
 // machine, which arbitrates what the engine reports.
 
 import {
-  clamp,
   findIndex,
   getItemOffset as storeItemOffset,
   getItemSize as storeItemSize,

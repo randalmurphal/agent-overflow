@@ -1,3 +1,4 @@
+import { escapeHtml } from '../../utils/html';
 /**
  * The `renderHtml` policy for surfaces that opt into embedded forge HTML
  * (see `parser/extensions/embeddedHtml.ts` for the split of duties).
@@ -332,9 +333,6 @@ const videoClaim = (element: Element, options: SanitizeEmbeddedHtmlOptions | und
 	}
 	return null;
 };
-
-const escapeHtml = (text: string): string =>
-	text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Marks an island placeholder in a region's HTML: `${nonce}:${index}`. */
 const ISLAND_ATTR = 'data-markdown-island';

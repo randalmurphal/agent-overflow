@@ -49,6 +49,12 @@ describe('markdownToClipboardHtml — inline', () => {
     );
   });
 
+  it('escapes apostrophes in text and query separators in link attributes', () => {
+    expect(markdownToClipboardHtml("[it's here](https://example.com/?a=1&b=2)")).toBe(
+      '<p><a href="https://example.com/?a=1&amp;b=2">it&#39;s here</a></p>',
+    );
+  });
+
   it('escapes inside code spans too', () => {
     expect(markdownToClipboardHtml('`a && b<c>`')).toBe(
       '<p><code>a &amp;&amp; b&lt;c&gt;</code></p>',
