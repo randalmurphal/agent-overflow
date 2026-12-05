@@ -3,7 +3,8 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/workflow/def"
@@ -92,12 +93,7 @@ func canonicalResources(resources []string) []string {
 			set[resource] = struct{}{}
 		}
 	}
-	result := make([]string, 0, len(set))
-	for resource := range set {
-		result = append(result, resource)
-	}
-	sort.Strings(result)
-	return result
+	return slices.Sorted(maps.Keys(set))
 }
 
 // resourceCapacity reads the live project profile at every acquisition, so

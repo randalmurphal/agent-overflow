@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -213,12 +214,7 @@ func storedPRListKeys(t *testing.T, app *App) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := make([]string, 0, len(records))
-	for key := range records {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
+	return slices.Sorted(maps.Keys(records))
 }
 
 // The subscribe answers from the store before any forge read: the stored

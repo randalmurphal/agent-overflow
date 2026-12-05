@@ -3,6 +3,7 @@ package provideraccountapp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,12 +125,7 @@ func reservedIDs(t *testing.T, dir, providerName string) []string {
 	if err := json.Unmarshal(data, &state); err != nil {
 		t.Fatal(err)
 	}
-	ids := make([]string, 0)
-	for id := range state.Providers[providerName].ReservedSlots {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
+	return slices.Sorted(maps.Keys(state.Providers[providerName].ReservedSlots))
 }
 
 // Every data root on a machine shares the provider home and its saved
