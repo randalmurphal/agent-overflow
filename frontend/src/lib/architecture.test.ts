@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SRC_ROOT,
   expectAllowlistExact,
+  expectSiteAllowlistExact,
   repoPath,
   scannedSources,
 } from '../test/sourceScan';
@@ -328,15 +329,15 @@ const ENTITY_BINDING_ALLOWLIST: Record<string, string> = {};
 // The exceptions below are all the same shape: the payload is consumed and
 // dropped — a refetch trigger, a lifecycle signal, a byte stream written into a
 // widget — so there is no entity state to share.
-const WAILS_EVENT_ALLOWLIST: Record<string, string> = {
+const WAILS_EVENT_ALLOWLIST: Record<string, { count: number; reason: string }> = {
   'lib/components/composer/activityRailBackground.svelte.ts':
-    'a transport gap on its thread is a rate-bounded refetch trigger for the tray; no payload state is kept (the tray\'s deltas arrive through stores/eventsBackgroundTray.ts)',
+    { count: 1, reason: 'a transport gap on its thread is a rate-bounded refetch trigger for the tray; no payload state is kept (the tray\'s deltas arrive through stores/eventsBackgroundTray.ts)' },
   'lib/components/composer/workspace/EnvPicker.svelte':
-    'turn/background activity re-fetches the OPEN popover\'s worktree rows; the subscription lives and dies with the popover',
+    { count: 1, reason: 'turn/background activity re-fetches the OPEN popover\'s worktree rows; the subscription lives and dies with the popover' },
   'lib/components/takecontrol/TakeControlPane.svelte':
-    'provider:session_died is this pane\'s own close signal — pane lifecycle, not shared state',
+    { count: 1, reason: 'provider:session_died is this pane\'s own close signal — pane lifecycle, not shared state' },
   'lib/components/takecontrol/TakeControlTerminal.svelte':
-    'provider:terminal_output is a byte stream written straight into this pane\'s xterm; buffering it in a store would duplicate the terminal\'s scrollback',
+    { count: 1, reason: 'provider:terminal_output is a byte stream written straight into this pane\'s xterm; buffering it in a store would duplicate the terminal\'s scrollback' },
 };
 
 // Authored promotion creates a second paint position outside the scrollTop
@@ -739,11 +740,11 @@ const SIDEBAR_FENCED_IMPORTS: ReadonlyMap<string, Readonly<Record<string, string
 ]);
 // Shrink-only. Project-level surfaces that happen to live in this directory,
 // not readers of the sidebar tree.
-const SIDEBAR_PROJECT_READ_ALLOWLIST: Record<string, string> = {
+const SIDEBAR_PROJECT_READ_ALLOWLIST: Record<string, { count: number; reason: string }> = {
   'lib/components/sidebar/AssistantProjectsPicker.svelte':
-    'ticks the projects one assistant serves, which is a list of projects and not the sidebar tree',
+    { count: 1, reason: 'ticks the projects one assistant serves, which is a list of projects and not the sidebar tree' },
   'lib/components/sidebar/AssistantsSection.svelte':
-    "labels the projects an assistant serves on its card, which is not a project row's label",
+    { count: 1, reason: "labels the projects an assistant serves on its card, which is not a project row's label" },
 };
 
 // Rule: under components/sidebar/, a group's and the Assistants section's list
@@ -1119,7 +1120,7 @@ describe('architecture', () => {
     // gone the rule would hold over a directory that had found another way.
     expect([...ownerReads].map(repoPath).sort(), `${SIDEBAR_ENTRY_OWNER} reads the stores it projects`)
       .toEqual([...SIDEBAR_FENCED_IMPORTS.keys()].map(repoPath).sort());
-    expectAllowlistExact(
+    expectSiteAllowlistExact(
       offenders,
       SIDEBAR_PROJECT_READ_ALLOWLIST,
       'New violations.',
@@ -1335,7 +1336,7 @@ describe('architecture', () => {
       }
       if (reasons.length > 0) offenders.set(source.path, reasons);
     }
-    expectAllowlistExact(
+    expectSiteAllowlistExact(
       offenders,
       WAILS_EVENT_ALLOWLIST,
       'New violations.',
@@ -1680,11 +1681,11 @@ describe('architecture', () => {
       if (findings.length > 0) offenders.set(repoPath(file), findings);
     }
     expect(enterReads, 'the scan found no Enter handlers; it would pass vacuously').toBeGreaterThan(20);
-    expectAllowlistExact(
+    expectSiteAllowlistExact(
       offenders,
       {
         'lib/components/composer/composerKeyboard.ts':
-          'popoverNav reduces key names; popoverYieldsKey applies the rule before any caller consults it.',
+          { count: 1, reason: 'popoverNav reduces key names; popoverYieldsKey applies the rule before any caller consults it.' },
       },
       'New violations.',
       'Read the key with isLocalEnter(event) from utils/localEnter.ts, or isEnterKey(event) where the handler'
