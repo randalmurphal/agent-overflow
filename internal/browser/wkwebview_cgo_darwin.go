@@ -926,6 +926,13 @@ func wkCaptureFrame(fx, fy, fw, fh, pw, ph, tw, th float64, presented, flipped b
 	return float64(ox), float64(oy), float64(ow), float64(oh)
 }
 
+// wkExerciseCaptureRestore exposes ao_wkv_exercise_capture_restore to darwin unit tests.
+func wkExerciseCaptureRestore(mode int) (x, y, w, h, bw, bh float64) {
+	var ox, oy, ow, oh, obw, obh C.double
+	C.ao_wkv_exercise_capture_restore(C.int(mode), &ox, &oy, &ow, &oh, &obw, &obh)
+	return float64(ox), float64(oy), float64(ow), float64(oh), float64(obw), float64(obh)
+}
+
 // wkCancelDownload cancels p's download id on the main thread
 // (withDownloadOnUI), where a released download is let go after it leaves
 // p.downloads (releaseDownload), so the one it finds is still held through

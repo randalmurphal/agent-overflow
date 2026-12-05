@@ -42,11 +42,9 @@ extern void aoWKVFindDone(uint64_t call_id, int found);
 #define AO_DL_CANCELED 2
 #define AO_DL_FAILED 3
 
-// Association keys. The address is the key, so each needs storage of its own.
-static const char kAOPageIDKey;
-static const char kAOOpenerIDKey;
-static const char kAOPopupIDKey;
-static const char kAOProfileIDKey;
+// Association keys for WKDownload. Apple constructs WKDownload instances so we
+// cannot subclass them; per-view state lives directly on AOWebView instead of
+// boxing C scalars and structs into associated objects under MRC.
 static const char kAODownloadIDKey;
 static const char kAODownloadPageKey;
 static const char kAODownloadPopupKey;
@@ -54,14 +52,47 @@ static const char kAODownloadProfileKey;
 static const char kAODownloadPathKey;
 static const char kAODownloadDecisionKey;
 static const char kAODownloadFailedKey;
-static const char kAOBackgroundKey;
-static const char kAOClipKey;
-static const char kAOPageSizeKey;
-static const char kAOPlacementGenKey;
-static const char kAOCaptureSavedFrameKey;
-static const char kAOCaptureSavedGenKey;
-static const char kAOCaptureDepthKey;
 static int kAOObserverContext;
+
+// AOViewGeometry holds one page view's logical viewport, placement generation,
+// and in-flight full-document snapshot expansion as plain value fields. Storing
+// these directly on AOWebView (rather than boxing NSRect/NSSize into NSValue
+// associated objects) avoids heap allocations and makes MRC use-after-free on
+// restore structurally impossible.
+typedef struct {
+  NSSize page_size;
+  BOOL has_page_size;
+  uint64_t placement_gen;
+  uint64_t capture_depth;
+  uint64_t capture_saved_gen;
+  NSRect capture_saved_frame;
+  BOOL has_capture_saved_frame;
+} AOViewGeometry;
+
+@interface AOWebView : WKWebView {
+ @public
+  uint64_t aoPageID;
+  uint64_t aoOpenerID;
+  uint64_t aoPopupID;
+  uint64_t aoProfileID;
+  int aoBackground;
+  NSView *aoClip;
+  AOViewGeometry aoGeometry;
+}
+@end
+
+static AOWebView *ao_as_webview(id view) {
+  return [view isKindOfClass:[AOWebView class]] ? (AOWebView *)view : nil;
+}
+
+// ao_take_associated_object detaches and returns a +1 retained object under
+// MRC. Always retain BEFORE clearing the key to nil so an association-only
+// owner does not deallocate the object before the caller reads it.
+static id ao_take_associated_object(id object, const void *key, objc_AssociationPolicy clearPolicy) {
+  id value = [objc_getAssociatedObject(object, key) retain];
+  objc_setAssociatedObject(object, key, nil, clearPolicy);
+  return value;
+}
 
 // ao_dup copies a UTF-8 string into malloc'd memory the Go half owns from that
 // point on and releases through ao_wkv_free.
@@ -78,18 +109,21 @@ static uint64_t ao_number(id value) {
 }
 
 static uint64_t ao_view_page_id(id view) {
-  return ao_number(objc_getAssociatedObject(view, &kAOPageIDKey));
+  AOWebView *v = ao_as_webview(view);
+  return v == nil ? 0 : v->aoPageID;
 }
 
 static uint64_t ao_view_profile_id(id view) {
-  return ao_number(objc_getAssociatedObject(view, &kAOProfileIDKey));
+  AOWebView *v = ao_as_webview(view);
+  return v == nil ? 0 : v->aoProfileID;
 }
 
 // ao_view_popup_id is the number the Go side gave the view when WebKit
 // created it as a popup, zero for any other view. It names the popup before
 // and after the Manager adopts it.
 static uint64_t ao_view_popup_id(id view) {
-  return ao_number(objc_getAssociatedObject(view, &kAOPopupIDKey));
+  AOWebView *v = ao_as_webview(view);
+  return v == nil ? 0 : v->aoPopupID;
 }
 
 // ao_view_policy_page_id names the page whose navigation policy answers for
@@ -97,11 +131,11 @@ static uint64_t ao_view_popup_id(id view) {
 // popup, the page that opened it (set when WebKit asks for the popup). Zero
 // refuses.
 static uint64_t ao_view_policy_page_id(id view) {
-  uint64_t page_id = ao_view_page_id(view);
-  if (page_id != 0) {
-    return page_id;
+  AOWebView *v = ao_as_webview(view);
+  if (v == nil) {
+    return 0;
   }
-  return ao_number(objc_getAssociatedObject(view, &kAOOpenerIDKey));
+  return v->aoPageID != 0 ? v->aoPageID : v->aoOpenerID;
 }
 
 // ---------------------------------------------------------------------------
@@ -118,9 +152,6 @@ static uint64_t ao_view_policy_page_id(id view) {
 // page: Go only observes it. Plain typing never crosses; the page keeps
 // every chord AO does not bind.
 // ---------------------------------------------------------------------------
-
-@interface AOWebView : WKWebView
-@end
 
 // ao_key_name spells an NSEvent's key the way KeyboardEvent.key does, which is
 // the spelling keybindings are written in. nil for keys no chord is bound to.
@@ -189,6 +220,21 @@ static BOOL ao_claim_chord(WKWebView *view, NSEvent *event) {
 }
 
 @implementation AOWebView
+- (instancetype)initWithFrame:(NSRect)frameRect
+                configuration:(WKWebViewConfiguration *)configuration {
+  self = [super initWithFrame:frameRect configuration:configuration];
+  if (self != nil) {
+    aoBackground = -1;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [aoClip release];
+  aoClip = nil;
+  [super dealloc];
+}
+
 // Cmd and Ctrl chords arrive here, before any keyDown. Option-only chords do
 // not, hence the second override.
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -297,12 +343,13 @@ static WKWebView *ao_app_view = nil;
 // it, because a page must not relayout just because part of it stopped being
 // visible.
 //
-// The container is associated with the page view, so it is per page (see the
-// tree above) and dies with it — unlike ao_park, which is the process's one
-// permanent host. Presented-ness is read off the same pair rather than from a
-// static, which is what lets two threads present at once.
+// The container lives on AOWebView, so it is per page (see the tree above) and
+// dies with it — unlike ao_park, which is the process's one permanent host.
+// Presented-ness is read off the same pair rather than from a static, which is
+// what lets two threads present at once.
 static NSView *ao_view_clip(NSView *view) {
-  return (NSView *)objc_getAssociatedObject(view, &kAOClipKey);
+  AOWebView *v = ao_as_webview(view);
+  return v == nil ? nil : v->aoClip;
 }
 
 // The viewport a view lays out at before the Manager applies one. It is
@@ -310,32 +357,49 @@ static NSView *ao_view_clip(NSView *view) {
 #define AO_PAGE_DEFAULT_W 1280
 #define AO_PAGE_DEFAULT_H 720
 
+static NSSize ao_geometry_page_size(const AOViewGeometry *g) {
+  if (g == NULL || !g->has_page_size) {
+    return NSMakeSize(AO_PAGE_DEFAULT_W, AO_PAGE_DEFAULT_H);
+  }
+  return g->page_size;
+}
+
 // ao_page_size answers the page's viewport: the bounds size every placement
 // keeps, whatever frame the view is drawn into.
 static NSSize ao_page_size(NSView *view) {
-  NSValue *stored = objc_getAssociatedObject(view, &kAOPageSizeKey);
-  if (stored == nil) {
-    return NSMakeSize(AO_PAGE_DEFAULT_W, AO_PAGE_DEFAULT_H);
+  AOWebView *v = ao_as_webview(view);
+  return v == nil ? NSMakeSize(AO_PAGE_DEFAULT_W, AO_PAGE_DEFAULT_H)
+                  : ao_geometry_page_size(&v->aoGeometry);
+}
+
+// ao_capture_base_frame returns the view's real placement frame, ignoring any
+// in-flight full-document snapshot expansion at the current placement
+// generation.
+static NSRect ao_capture_base_frame(NSView *view, const AOViewGeometry *g) {
+  if (g != NULL && g->capture_depth > 0 && g->has_capture_saved_frame &&
+      g->capture_saved_gen == g->placement_gen) {
+    return g->capture_saved_frame;
   }
-  return [stored sizeValue];
+  return [view frame];
 }
 
-static uint64_t ao_placement_gen(NSView *view) {
-  return ao_number(objc_getAssociatedObject(view, &kAOPlacementGenKey));
+// ao_place_geometry puts a view at a frame and restores its viewport as the
+// bounds, advancing placement_gen so any in-flight snapshot does not clobber
+// the new placement on completion.
+static void ao_place_geometry(NSView *view, AOViewGeometry *g, NSRect frame) {
+  if (g != NULL) {
+    g->placement_gen += 1;
+  }
+  [view setFrame:frame];
+  [view setBoundsSize:ao_geometry_page_size(g)];
 }
 
-static void ao_bump_placement_gen(NSView *view) {
-  uint64_t next = ao_placement_gen(view) + 1;
-  objc_setAssociatedObject(view, &kAOPlacementGenKey, @(next), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-// ao_place puts a view at a frame and restores its viewport as the bounds.
+// ao_place puts a page view at a frame and restores its viewport as the bounds.
 // setFrame: resets the bounds to the frame's size, so the bounds are set
 // after it on every placement, not only when the scale changes.
 static void ao_place(NSView *view, NSRect frame) {
-  ao_bump_placement_gen(view);
-  [view setFrame:frame];
-  [view setBoundsSize:ao_page_size(view)];
+  AOWebView *v = ao_as_webview(view);
+  ao_place_geometry(view, v == nil ? NULL : &v->aoGeometry, frame);
 }
 
 int ao_wkv_on_main_thread(void) { return [NSThread isMainThread] ? 1 : 0; }
@@ -471,24 +535,18 @@ static NSColor *ao_bg_color(int bg) {
                              alpha:1.0];
 }
 
-// ao_view_background answers the base colour last set on the view, or -1
-// when none was.
-static int ao_view_background(NSView *view) {
-  NSNumber *stored = objc_getAssociatedObject(view, &kAOBackgroundKey);
-  return stored == nil ? -1 : [stored intValue];
-}
-
 // ao_clip_for answers one page's clipping container, creating it on first
-// present and re-attaching it if it ever lost its superview. The association
-// owns it; ao_wkv_view_close is what takes it down, because a per-page view
-// left in the host would both leak and keep painting.
+// present and re-attaching it if it ever lost its superview. AOWebView owns
+// it; ao_wkv_view_close takes it down, because a per-page view left in the
+// host would both leak and keep painting.
 static NSView *ao_clip_for(NSView *view) {
-  if (ao_host == nil) {
+  AOWebView *v = ao_as_webview(view);
+  if (ao_host == nil || v == nil) {
     return nil;
   }
-  NSView *clip = ao_view_clip(view);
+  NSView *clip = v->aoClip;
   if (clip == nil) {
-    clip = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)] autorelease];
+    clip = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
     [clip setWantsLayer:YES];
     // The masked layer is what actually crops a WKWebView — the exact
     // mechanism the 1x1 park view has always used. clipsToBounds is asked for
@@ -501,10 +559,9 @@ static NSView *ao_clip_for(NSView *view) {
     // Hidden until the page is actually inside it: an empty container carrying
     // the page's base colour would paint over the SPA.
     [clip setHidden:YES];
-    NSColor *base = ao_bg_color(ao_view_background(view));
+    NSColor *base = ao_bg_color(v->aoBackground);
     [[clip layer] setBackgroundColor:base == nil ? NULL : [base CGColor]];
-    // The association is the retain that keeps it alive past this pool.
-    objc_setAssociatedObject(view, &kAOClipKey, clip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    v->aoClip = clip;
   }
   if ([clip superview] != ao_host) {
     [ao_host addSubview:clip positioned:NSWindowAbove relativeTo:nil];
@@ -514,16 +571,17 @@ static NSView *ao_clip_for(NSView *view) {
 
 // ao_release_clip takes one page's container down for good. Called from
 // ao_wkv_view_close AFTER the page view has been unparked out of it, so the
-// container holds nothing: dropping the association then releases it, and
-// removing it from the host is what stops it painting and what breaks the
-// host's own retain.
+// container holds nothing: removing it from the host stops it painting and
+// releasing our ivar reference frees it.
 static void ao_release_clip(NSView *view) {
-  NSView *clip = ao_view_clip(view);
-  if (clip == nil) {
+  AOWebView *v = ao_as_webview(view);
+  if (v == nil || v->aoClip == nil) {
     return;
   }
+  NSView *clip = v->aoClip;
+  v->aoClip = nil;
   [clip removeFromSuperview];
-  objc_setAssociatedObject(view, &kAOClipKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [clip release];
 }
 
 // ao_wkv_view_set_background paints the page's base colour (the Manager's
@@ -536,19 +594,18 @@ static void ao_release_clip(NSView *view) {
 // creates later takes it too (ao_clip_for).
 void ao_wkv_view_set_background(void *view, int bg) {
   @autoreleasepool {
-    if (view == NULL) {
+    AOWebView *v = ao_as_webview((id)view);
+    if (v == nil) {
       return;
     }
-    WKWebView *v = (WKWebView *)view;
-    objc_setAssociatedObject(v, &kAOBackgroundKey, [NSNumber numberWithInt:bg],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    v->aoBackground = bg;
     NSColor *color = ao_bg_color(bg);
     CGColorRef cg = color == nil ? NULL : [color CGColor];
     [v setUnderPageBackgroundColor:color];
     if ([v layer] != nil) {
       [[v layer] setBackgroundColor:cg];
     }
-    NSView *clip = ao_view_clip(v);
+    NSView *clip = v->aoClip;
     if ([clip layer] != nil) {
       [[clip layer] setBackgroundColor:cg];
     }
@@ -865,7 +922,7 @@ static void ao_attach_download(WKWebView *view, WKDownload *download) {
   // The configuration WebKit hands over carries the opener's data store and
   // process, which is what makes the popup part of the same workspace profile.
   // It is never replaced.
-  WKWebView *popup = [[AOWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)
+  AOWebView *popup = [[AOWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)
                                         configuration:configuration];
   // The popup starts loading as soon as this returns, before the Manager can
   // adopt it, so every navigation in it is checked from the first one. It is
@@ -877,10 +934,8 @@ static void ao_attach_download(WKWebView *view, WKDownload *download) {
   // parses, before adoption, and names this view by its popup number until
   // then. Its dialogs and pickers are refused while it has no page id
   // (aoWKVPagePresented answers no), as a hidden page's are.
-  objc_setAssociatedObject(popup, &kAOOpenerIDKey, @(ao_view_policy_page_id(webView)),
-                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  objc_setAssociatedObject(popup, &kAOProfileIDKey, @(ao_view_profile_id(webView)),
-                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  popup->aoOpenerID = ao_view_policy_page_id(webView);
+  popup->aoProfileID = ao_view_profile_id(webView);
   [popup setNavigationDelegate:ao_delegate()];
   [popup setUIDelegate:ao_delegate()];
   NSURL *url = [[navigationAction request] URL];
@@ -889,7 +944,7 @@ static void ao_attach_download(WKWebView *view, WKDownload *download) {
   uint64_t popup_id = aoWKVPopup(ao_view_page_id(webView), ao_view_popup_id(webView),
                                  ao_view_profile_id(webView), popup, ao_dup([url absoluteString]));
   // A download the popup starts names it by this (ao_attach_download).
-  objc_setAssociatedObject(popup, &kAOPopupIDKey, @(popup_id), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  popup->aoPopupID = popup_id;
   return popup;
 }
 
@@ -1226,11 +1281,10 @@ void ao_wkv_clear_data(uint64_t call_id) {
 // View
 // ---------------------------------------------------------------------------
 
-static void ao_connect_view(WKWebView *view, uint64_t page_id, uint64_t profile_id,
+static void ao_connect_view(AOWebView *view, uint64_t page_id, uint64_t profile_id,
                             const char *user_script, const char *console_handler) {
-  objc_setAssociatedObject(view, &kAOPageIDKey, @(page_id), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  objc_setAssociatedObject(view, &kAOProfileIDKey, @(profile_id),
-                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  view->aoPageID = page_id;
+  view->aoProfileID = profile_id;
 
   WKUserContentController *controller = [[view configuration] userContentController];
   if (controller != nil && console_handler != NULL) {
@@ -1298,7 +1352,7 @@ void *ao_wkv_view_new(void *store, uint64_t page_id, uint64_t profile_id,
     }
     WKUserContentController *controller = [[[WKUserContentController alloc] init] autorelease];
     [configuration setUserContentController:controller];
-    WKWebView *view = [[AOWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)
+    AOWebView *view = [[AOWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)
                                          configuration:configuration];
     if (view == nil) {
       return NULL;
@@ -1311,8 +1365,8 @@ void *ao_wkv_view_new(void *store, uint64_t page_id, uint64_t profile_id,
 void ao_wkv_view_adopt(void *view, uint64_t page_id, uint64_t profile_id,
                        const char *user_script, const char *console_handler) {
   @autoreleasepool {
-    if (view != NULL) {
-      WKWebView *v = (WKWebView *)view;
+    AOWebView *v = ao_as_webview((id)view);
+    if (v != nil) {
       ao_connect_view(v, page_id, profile_id, user_script, console_handler);
       // The popup's URL and title changed unobserved until now: report them
       // as they are, so its tab starts from them.
@@ -1326,12 +1380,15 @@ int ao_wkv_view_close(void *view) {
     if (view == NULL) {
       return 0;
     }
-    WKWebView *v = (WKWebView *)view;
+    AOWebView *v = ao_as_webview((id)view);
+    if (v == nil) {
+      return 0;
+    }
     BOOL held = ao_view_holds_focus(v);
     ao_wkv_host_unpark(view);
     // Unpark first, then the container: it holds nothing by that point, so
-    // dropping the association releases it for good. A per-page view left in
-    // the host would keep painting the pane's background over the SPA and
+    // dropping the ivar releases it for good. A per-page view left in the
+    // host would keep painting the pane's background over the SPA and
     // accumulate one leaked view per page ever presented.
     ao_release_clip((NSView *)v);
     [v stopLoading];
@@ -1351,31 +1408,35 @@ int ao_wkv_view_close(void *view) {
               [refused reason]);
       }
     }
-    objc_setAssociatedObject(v, &kAOPageIDKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    v->aoPageID = 0;
     [v release];
     return ao_release_focus(held);
   }
 }
 
+static void ao_set_page_size(NSView *v, AOViewGeometry *g, BOOL presented, int width, int height) {
+  NSSize page = NSMakeSize((CGFloat)width, (CGFloat)height);
+  g->page_size = page;
+  g->has_page_size = YES;
+  NSRect frame = ao_capture_base_frame(v, g);
+  if (presented) {
+    // Presented: the frame is the fitted rect the Manager placed and stays
+    // put until the next placement carries the new scale; only the layout
+    // size changes here.
+    ao_place_geometry(v, g, frame);
+    return;
+  }
+  frame.size = page;
+  ao_place_geometry(v, g, frame);
+}
+
 void ao_wkv_view_set_size(void *view, int width, int height) {
   @autoreleasepool {
-    if (view == NULL || width <= 0 || height <= 0) {
+    AOWebView *v = ao_as_webview((id)view);
+    if (v == nil || width <= 0 || height <= 0) {
       return;
     }
-    NSView *v = (NSView *)view;
-    NSSize page = NSMakeSize((CGFloat)width, (CGFloat)height);
-    objc_setAssociatedObject(v, &kAOPageSizeKey, [NSValue valueWithSize:page],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSRect frame = [v frame];
-    if (ao_wkv_host_presented(view)) {
-      // Presented: the frame is the fitted rect the Manager placed and stays
-      // put until the next placement carries the new scale; only the layout
-      // size changes here.
-      ao_place(v, frame);
-      return;
-    }
-    frame.size = page;
-    ao_place(v, frame);
+    ao_set_page_size(v, &v->aoGeometry, ao_wkv_host_presented(view) == 1, width, height);
   }
 }
 
@@ -1620,84 +1681,141 @@ void ao_wkv_capture_frame(double frame_x, double frame_y, double frame_w, double
   *out_h = new_h;
 }
 
+static BOOL ao_capture_begin(NSView *v, AOViewGeometry *g, NSView *clip, int presented,
+                             int width, int height) {
+  NSSize page = ao_geometry_page_size(g);
+  NSSize currentBounds = [v bounds].size;
+  if (width == (int)currentBounds.width && height == (int)currentBounds.height) {
+    return NO;
+  }
+  NSRect baseFrame;
+  if (g->capture_depth > 0 && g->has_capture_saved_frame &&
+      g->capture_saved_gen == g->placement_gen) {
+    baseFrame = g->capture_saved_frame;
+  } else {
+    baseFrame = [v frame];
+    g->capture_saved_frame = baseFrame;
+    g->capture_saved_gen = g->placement_gen;
+    g->has_capture_saved_frame = YES;
+  }
+  g->capture_depth += 1;
+  int flipped = (clip != nil && [clip isFlipped]) ? 1 : 0;
+  double fx = 0, fy = 0, fw = 0, fh = 0;
+  ao_wkv_capture_frame(baseFrame.origin.x, baseFrame.origin.y, baseFrame.size.width,
+                       baseFrame.size.height, page.width, page.height, (double)width,
+                       (double)height, presented, flipped, &fx, &fy, &fw, &fh);
+  [v setFrame:NSMakeRect((CGFloat)fx, (CGFloat)fy, (CGFloat)fw, (CGFloat)fh)];
+  [v setBoundsSize:NSMakeSize((CGFloat)width, (CGFloat)height)];
+  return YES;
+}
+
+static void ao_capture_end(NSView *v, AOViewGeometry *g, BOOL alive) {
+  if (g->capture_depth > 0) {
+    g->capture_depth -= 1;
+  }
+  if (g->capture_depth > 0) {
+    return;
+  }
+  BOOL hasSaved = g->has_capture_saved_frame;
+  NSRect savedFrame = g->capture_saved_frame;
+  uint64_t savedGen = g->capture_saved_gen;
+  g->has_capture_saved_frame = NO;
+  g->capture_saved_frame = NSZeroRect;
+  g->capture_saved_gen = 0;
+  if (hasSaved && alive && g->placement_gen == savedGen) {
+    [v setFrame:savedFrame];
+    [v setBoundsSize:ao_geometry_page_size(g)];
+  }
+}
+
+void ao_wkv_exercise_capture_restore(int mode, double *out_x, double *out_y, double *out_w,
+                                     double *out_h, double *out_bw, double *out_bh) {
+  NSView *clip = nil;
+  NSView *v = nil;
+  AOViewGeometry geom = {0};
+  static const char kAOTestAssocKey;
+  @autoreleasepool {
+    clip = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    v = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 640, 360)];
+    geom.page_size = NSMakeSize(1280, 720);
+    geom.has_page_size = YES;
+    [clip addSubview:v];
+    ao_place_geometry(v, &geom, NSMakeRect(10, 20, 640, 360));
+    ao_capture_begin(v, &geom, clip, 1, 1280, 2400);
+    // Also exercise ao_take_associated_object across a drained pool (the MRC
+    // handoff used by WKDownload) so NSZombieEnabled=YES checks both paths.
+    objc_setAssociatedObject(v, &kAOTestAssocKey, [NSValue valueWithRect:NSMakeRect(1, 2, 3, 4)],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (mode == 1) {
+    @autoreleasepool {
+      ao_capture_begin(v, &geom, clip, 1, 1280, 3000);
+    }
+    @autoreleasepool {
+      ao_capture_end(v, &geom, YES);
+    }
+  } else if (mode == 2) {
+    @autoreleasepool {
+      ao_place_geometry(v, &geom, NSMakeRect(0, 0, 800, 600));
+    }
+  } else if (mode == 3) {
+    @autoreleasepool {
+      ao_set_page_size(v, &geom, YES, 1000, 600);
+    }
+  }
+  @autoreleasepool {
+    NSValue *taken =
+        ao_take_associated_object(v, &kAOTestAssocKey, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    (void)[taken rectValue];
+    [taken release];
+    ao_capture_end(v, &geom, YES);
+    NSRect f = [v frame];
+    NSSize b = [v bounds].size;
+    if (out_x) *out_x = (double)f.origin.x;
+    if (out_y) *out_y = (double)f.origin.y;
+    if (out_w) *out_w = (double)f.size.width;
+    if (out_h) *out_h = (double)f.size.height;
+    if (out_bw) *out_bw = (double)b.width;
+    if (out_bh) *out_bh = (double)b.height;
+    [v removeFromSuperview];
+    [v release];
+    [clip release];
+  }
+}
+
 void ao_wkv_view_snapshot(void *view, int target_width, int target_height, uint64_t call_id) {
   @autoreleasepool {
-    if (view == NULL) {
+    AOWebView *v = ao_as_webview((id)view);
+    if (v == nil) {
       aoWKVSnapshotDone(call_id, NULL, 0, 0, 0, strdup("browser: the page is gone"));
       return;
     }
-    WKWebView *v = (WKWebView *)view;
-    NSSize page = ao_page_size(v);
+    NSSize page = ao_geometry_page_size(&v->aoGeometry);
     int width = target_width > 0 ? target_width : (int)page.width;
     int height = target_height > 0 ? target_height : (int)page.height;
-    NSSize currentBounds = [v bounds].size;
-    BOOL resized = (width != (int)currentBounds.width || height != (int)currentBounds.height);
-    if (resized) {
-      uint64_t gen = ao_placement_gen(v);
-      uint64_t depth = ao_number(objc_getAssociatedObject(v, &kAOCaptureDepthKey));
-      NSValue *stored = objc_getAssociatedObject(v, &kAOCaptureSavedFrameKey);
-      NSRect baseFrame;
-      if (depth > 0 && stored != nil &&
-          ao_number(objc_getAssociatedObject(v, &kAOCaptureSavedGenKey)) == gen) {
-        baseFrame = [stored rectValue];
-      } else {
-        baseFrame = [v frame];
-        objc_setAssociatedObject(v, &kAOCaptureSavedFrameKey, [NSValue valueWithRect:baseFrame],
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(v, &kAOCaptureSavedGenKey, @(gen),
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      }
-      objc_setAssociatedObject(v, &kAOCaptureDepthKey, @(depth + 1),
-                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      int presented = ao_wkv_host_presented(view);
-      NSView *clip = ao_view_clip(v);
-      int flipped = (clip != nil && [clip isFlipped]) ? 1 : 0;
-      double fx = 0, fy = 0, fw = 0, fh = 0;
-      ao_wkv_capture_frame(baseFrame.origin.x, baseFrame.origin.y, baseFrame.size.width,
-                           baseFrame.size.height, page.width, page.height, (double)width,
-                           (double)height, presented, flipped, &fx, &fy, &fw, &fh);
-      [v setFrame:NSMakeRect((CGFloat)fx, (CGFloat)fy, (CGFloat)fw, (CGFloat)fh)];
-      [v setBoundsSize:NSMakeSize((CGFloat)width, (CGFloat)height)];
-    }
+    BOOL resized =
+        ao_capture_begin(v, &v->aoGeometry, v->aoClip, ao_wkv_host_presented(view), width, height);
     WKSnapshotConfiguration *config = [[[WKSnapshotConfiguration alloc] init] autorelease];
     [config setAfterScreenUpdates:YES];
     [config setSnapshotWidth:@(width)];
     // Under MRC, capturing capturedView in the block has the block runtime
     // retain it when WebKit copies the block and release it when the block is
     // destroyed, even if the completion handler is never invoked.
-    WKWebView *capturedView = resized ? v : nil;
+    AOWebView *capturedView = resized ? v : nil;
     [v takeSnapshotWithConfiguration:config
                    completionHandler:^(NSImage *image, NSError *error) {
-                     if (capturedView != nil) {
-                       uint64_t depth =
-                           ao_number(objc_getAssociatedObject(capturedView, &kAOCaptureDepthKey));
-                       if (depth > 0) {
-                         depth -= 1;
-                         objc_setAssociatedObject(capturedView, &kAOCaptureDepthKey, @(depth),
-                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                     @autoreleasepool {
+                       if (capturedView != nil) {
+                         ao_capture_end(capturedView, &capturedView->aoGeometry,
+                                        capturedView->aoPageID != 0);
                        }
-                       if (depth == 0) {
-                         NSValue *saved =
-                             objc_getAssociatedObject(capturedView, &kAOCaptureSavedFrameKey);
-                         uint64_t savedGen = ao_number(
-                             objc_getAssociatedObject(capturedView, &kAOCaptureSavedGenKey));
-                         objc_setAssociatedObject(capturedView, &kAOCaptureSavedFrameKey, nil,
-                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                         objc_setAssociatedObject(capturedView, &kAOCaptureSavedGenKey, nil,
-                                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                         if (saved != nil && ao_view_page_id(capturedView) != 0 &&
-                             ao_placement_gen(capturedView) == savedGen) {
-                           [capturedView setFrame:[saved rectValue]];
-                           [capturedView setBoundsSize:ao_page_size(capturedView)];
-                         }
+                       if (error != nil) {
+                         aoWKVSnapshotDone(call_id, NULL, 0, 0, 0,
+                                           ao_dup([error localizedDescription]));
+                         return;
                        }
+                       ao_snapshot_deliver(call_id, image, width, height);
                      }
-                     if (error != nil) {
-                       aoWKVSnapshotDone(call_id, NULL, 0, 0, 0,
-                                         ao_dup([error localizedDescription]));
-                       return;
-                     }
-                     ao_snapshot_deliver(call_id, image, width, height);
                    }];
   }
 }
@@ -1729,8 +1847,8 @@ void ao_wkv_download_cancel(void *download) {
 int ao_wkv_download_decide(void *download, const char *path) {
   @autoreleasepool {
     WKDownload *target = (WKDownload *)download;
-    void (^decide)(NSURL *) = [objc_getAssociatedObject(target, &kAODownloadDecisionKey) retain];
-    objc_setAssociatedObject(target, &kAODownloadDecisionKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    void (^decide)(NSURL *) =
+        ao_take_associated_object(target, &kAODownloadDecisionKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (decide == nil) {
       return 0;
     }

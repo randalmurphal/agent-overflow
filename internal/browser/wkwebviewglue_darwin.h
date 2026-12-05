@@ -184,6 +184,14 @@ void ao_wkv_capture_frame(double frame_x, double frame_y, double frame_w, double
                           int presented, int flipped,
                           double *out_x, double *out_y, double *out_w, double *out_h);
 
+// ao_wkv_exercise_capture_restore drives the real capture expand/restore
+// helpers on an offscreen NSView across separate autorelease pools so darwin
+// unit tests can verify MRC lifetime and frame restoration without a window.
+// Modes: 0 = single expand/restore, 1 = nested captures, 2 = placement during
+// capture, 3 = viewport resize while presented and capturing.
+void ao_wkv_exercise_capture_restore(int mode, double *out_x, double *out_y, double *out_w,
+                                     double *out_h, double *out_bw, double *out_bh);
+
 // ao_wkv_policy_finish answers a navigation decision aoWKVAllow deferred, and
 // releases the copied decision block. Exactly one call per deferred decision.
 // The verdict is AO_POLICY_CANCEL, AO_POLICY_ALLOW, or AO_POLICY_DOWNLOAD —
