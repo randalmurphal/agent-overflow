@@ -646,4 +646,194 @@ describe('auto-collapse release vs streaming appends', () => {
       'the resumed stream must have regrown the tail row',
     ).toBeGreaterThan(heightAfterFold + 40);
   });
+
+  it('escaped reader above bottom: offscreen auto-collapse release emits no scrollToIndex and holds reading position through collapse and streaming growth', async () => {
+    setUiRenderTraceEnabled(true);
+    clearUiRenderTrace();
+    const THREAD_ID = 'thread-escaped-release-holds-position';
+    const { pane, scrollEl, heldRunId } = await mountHeldRunFixture(THREAD_ID);
+
+    // Mount an actively streaming final assistant report below the held run.
+    pane.applyProviderItemUpserts([
+      makeItem({
+        id: 'final-report',
+        threadId: THREAD_ID,
+        turnIndex: 110,
+        itemIndex: 0,
+        kind: 'assistant_text',
+        role: 'assistant',
+        status: 'streaming',
+        summary: '',
+        createdAt: 110,
+        updatedAt: 110,
+      }),
+    ]);
+    await tick();
+    pane.applyItemDelta({
+      threadId: THREAD_ID,
+      itemId: 'final-report',
+      kind: 'assistant_text',
+      delta: `${PROSE.replyLead(110)}\n\n${PROSE.replyLead(111)}\n\n${PROSE.replyList}`,
+      updatedAt: 111,
+    });
+    await waitForQuietBottom(scrollEl, 'initial streaming settle', QUIET_BOTTOM);
+
+    // Reader scrolls up slightly (d ~ 180px above bottom) with the trackpad
+    // while output is still streaming.
+    const ESCAPE_OFFSET_PX = 180;
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    scrollEl.scrollTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight - ESCAPE_OFFSET_PX);
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await raf();
+    await raf();
+
+    const distBeforeRelease = distanceToBottom(scrollEl);
+    expect(distBeforeRelease).toBeGreaterThan(120);
+
+    // Record the top visible row and its viewport-relative top edge before the collapse.
+    const scrollerRect = scrollEl.getBoundingClientRect();
+    const rowsBefore = Array.from(scrollEl.querySelectorAll<HTMLElement>('[data-row-index]'));
+    const anchorRow = rowsBefore.find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > scrollerRect.top + 4 && r.top <= scrollerRect.top + 4;
+    });
+    expect(anchorRow, 'must have a visible row spanning the viewport top').toBeDefined();
+    const anchorIndex = anchorRow!.dataset.rowIndex!;
+    const anchorTopBefore = anchorRow!.getBoundingClientRect().top;
+
+    // Trigger the unasked offscreen auto-collapse release while streaming continues.
+    const releaseSince = lastTraceSeq();
+    const heightBeforeRelease = scrollEl.scrollHeight;
+    pane.activityRuns.releaseOpenedLive([heldRunId]);
+    await tick();
+    await raf();
+    await raf();
+    await raf();
+
+    expect(pane.activityRuns.openedLiveRunIds()).not.toContain(heldRunId);
+    expect(scrollEl.scrollHeight).toBeLessThan(heightBeforeRelease);
+
+    // Continue streaming into the final report after the release.
+    pane.applyItemDelta({
+      threadId: THREAD_ID,
+      itemId: 'final-report',
+      kind: 'assistant_text',
+      delta: `\n\n${PROSE.replyLead(112)}\n\n${PROSE.replyLead(113)}\n\n${PROSE.replyList}`,
+      updatedAt: 112,
+    });
+    await sleep(250);
+    await raf();
+    await raf();
+
+    // Unasked release on an escaped reader must NEVER issue virtualizer.scrollTarget
+    // placements; relative engine compensation alone holds the viewport stationary.
+    const navWrites = getUiRenderTraceRecords().filter(
+      (r) =>
+        r.seq > releaseSince &&
+        r.label === 'scroll.write' &&
+        (r.data as Record<string, unknown>)?.caller === 'virtualizer.scrollTarget',
+    );
+    expect(
+      navWrites.map((r) => JSON.stringify(r.data)),
+      'escaped release must not issue virtualizer.scrollTarget placements',
+    ).toEqual([]);
+
+    const anchorAfter = scrollEl.querySelector<HTMLElement>(
+      `[data-row-index="${CSS.escape(anchorIndex)}"]`,
+    );
+    expect(anchorAfter, 'anchor row must remain mounted').not.toBeNull();
+    expect(
+      Math.abs(anchorAfter!.getBoundingClientRect().top - anchorTopBefore),
+      `top visible row must stay stationary within 1px\n${scrollTraceSince(releaseSince)}`,
+    ).toBeLessThanOrEqual(1.5);
+    expect(distanceToBottom(scrollEl)).toBeGreaterThan(distBeforeRelease);
+  });
+
+  it('escaped reader straddling a streaming volatile markdown tail sees zero spurious compensation when blocks seal', async () => {
+    setUiRenderTraceEnabled(true);
+    clearUiRenderTrace();
+    const THREAD_ID = 'thread-escaped-volatile-reading-anchor';
+    const seedItems = seedTimelineItems(THREAD_ID, PROSE);
+    const { pane, scrollEl } = await mountTimeline(THREAD_ID, seedItems, QUIET_BOTTOM);
+
+    // Stream a tall assistant message whose single open block in .md-volatile
+    // exceeds the viewport height so the viewport top can genuinely straddle
+    // inside .md-volatile while escaped.
+    const longParagraph = Array.from({ length: 45 }, (_, i) =>
+      `Streaming sentence ${i} inside the volatile tail of the active assistant report so this single unsealed block spans well beyond one full viewport height.`,
+    ).join(' ');
+    pane.applyProviderItemUpserts([
+      makeItem({
+        id: 'stream-volatile',
+        threadId: THREAD_ID,
+        turnIndex: 120,
+        itemIndex: 0,
+        kind: 'assistant_text',
+        role: 'assistant',
+        status: 'streaming',
+        summary: longParagraph,
+        createdAt: 120,
+        updatedAt: 120,
+      }),
+    ]);
+    await tick();
+    await waitForQuietBottom(scrollEl, 'initial volatile tail', QUIET_BOTTOM);
+
+    const volatileEl = scrollEl.querySelector<HTMLElement>('.md-volatile');
+    expect(volatileEl).not.toBeNull();
+    expect(volatileEl!.hasAttribute('data-reading-anchor-unstable')).toBe(true);
+    expect(
+      volatileEl!.getBoundingClientRect().height,
+      'volatile tail must exceed viewport height so the viewport top can straddle inside it',
+    ).toBeGreaterThan(scrollEl.clientHeight + 80);
+
+    // Escape and position the viewport top strictly inside .md-volatile so
+    // document.elementFromPoint at viewport top lands on its index-0 block.
+    const scrollerRect = scrollEl.getBoundingClientRect();
+    const volatileRect = volatileEl!.getBoundingClientRect();
+    const targetTop = Math.max(0, scrollEl.scrollTop + (volatileRect.top - scrollerRect.top) + 40);
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    scrollEl.scrollTop = targetTop;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    await raf();
+    await raf();
+
+    const hitAtTop = document.elementFromPoint(
+      scrollerRect.left + scrollerRect.width / 2,
+      scrollerRect.top + scrollEl.clientTop + 1,
+    );
+    expect(
+      hitAtTop && volatileEl!.contains(hitAtTop),
+      'viewport top must hit inside .md-volatile before sealing',
+    ).toBe(true);
+
+    const scrollTopBeforeSeal = scrollEl.scrollTop;
+    const sealSince = lastTraceSeq();
+
+    // Append paragraph breaks + more content so the first block seals into
+    // .md-committed and .md-volatile reuses its index-0 block slot for the new
+    // trailing block below the sealed paragraph.
+    pane.applyItemDelta({
+      threadId: THREAD_ID,
+      itemId: 'stream-volatile',
+      kind: 'assistant_text',
+      delta: `\n\n${PROSE.replyLead(21)}\n\n${PROSE.replyLead(22)}\n\n${PROSE.replyList}`,
+      updatedAt: 122,
+    });
+    await sleep(400);
+    await raf();
+    await raf();
+
+    const compRecords = getUiRenderTraceRecords().filter(
+      (r) =>
+        r.seq > sealSince &&
+        r.label === 'scroll.engineCompensation' &&
+        Math.abs(Number((r.data as Record<string, unknown>)?.delta ?? 0)) > 0,
+    );
+    expect(
+      compRecords.map((r) => JSON.stringify(r.data)),
+      `sealing volatile blocks must not trigger downward straddle compensation\n${scrollTraceSince(sealSince)}`,
+    ).toEqual([]);
+    expect(Math.abs(scrollEl.scrollTop - scrollTopBeforeSeal)).toBeLessThanOrEqual(1);
+  });
 });

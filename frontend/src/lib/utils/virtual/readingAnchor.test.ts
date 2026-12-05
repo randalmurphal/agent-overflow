@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  READING_ANCHOR_UNSTABLE_ATTR,
   measureReadingAnchorShift,
   readingAnchorContainsOffset,
   sampleReadingAnchor,
@@ -102,6 +103,30 @@ describe('sampleReadingAnchor', () => {
     sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) });
 
     expect(document.elementFromPoint).toHaveBeenCalledWith(440, 124); // left + width/2, top + clientTop + 1
+  });
+
+  it('returns null when the hit sits inside a container marked data-reading-anchor-unstable', () => {
+    const { scroller, row, inner } = makeScroller();
+    const volatile = document.createElement('div');
+    volatile.setAttribute(READING_ANCHOR_UNSTABLE_ATTR, '');
+    const volatileBlock = document.createElement('p');
+    volatile.appendChild(volatileBlock);
+    row.appendChild(volatile);
+    stubRect(row, -300);
+    stubRect(inner, -200);
+    stubRect(volatile, -60);
+    stubRect(volatileBlock, -40);
+
+    hit = volatileBlock;
+    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+
+    hit = volatile;
+    expect(sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) })).toBeNull();
+
+    // Sibling content outside the unstable container remains eligible.
+    hit = inner;
+    const stableAnchor = sampleReadingAnchor({ scroller, rowFor: () => ({ el: row, index: 7 }) });
+    expect(stableAnchor?.anchorEl).toBe(inner);
   });
 });
 

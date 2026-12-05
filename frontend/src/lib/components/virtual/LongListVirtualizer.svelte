@@ -1,6 +1,6 @@
 <script lang="ts" module>
   import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import type { ScrollShiftMark, ScrollWriteKind } from '../../utils/scroll/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
@@ -71,11 +71,11 @@
     onCompensation?: (
       compensation: EngineCompensation,
       preTop?: number | null,
-      clampMark?: number | null,
+      clampMark?: ScrollShiftMark | null,
     ) => void;
     knownScrollTop?: () => number | null;
     liveScrollTopForMutation?: () => number | null;
-    captureShiftMark?: () => number;
+    captureShiftMark?: () => ScrollShiftMark;
     readerInputRevision?: () => number;
     trackReadingAnchor?: (offset?: number) => boolean;
     onscroll?: (offset: number) => void;

@@ -31,12 +31,21 @@ import {
   type TimelineTailAnchor,
 } from './timelineScroll';
 
-interface ViewportBottomIntent {
-  switchGeneration: number;
-  holdingBottom: boolean;
-  anchor: TimelineTailAnchor | null;
-  takeover: RequestBottomTakeover;
-}
+type ViewportBottomIntent =
+  | {
+      mode: 'bottom';
+      switchGeneration: number;
+      takeover: RequestBottomTakeover;
+    }
+  | {
+      mode: 'tail-anchor';
+      switchGeneration: number;
+      anchor: TimelineTailAnchor;
+    }
+  | {
+      mode: 'engine';
+      switchGeneration: number;
+    };
 
 export interface TimelineWindowAnchorOptions {
   getPane(): PaneSession & TimelineWindow;
@@ -179,7 +188,7 @@ export function createTimelineWindowAnchor(
       if (!options.isHoldCurrent(token)) return;
       if (options.getPane().switchGeneration !== intent.switchGeneration) return;
 
-      if (intent.holdingBottom) {
+      if (intent.mode === 'bottom') {
         // An unasked transaction (the auto-collapse gate) can race a
         // streamed append landing in the flushes between its change and
         // this restore. Claiming the bottom then would include the new
@@ -194,8 +203,10 @@ export function createTimelineWindowAnchor(
         restoreBottomEdge(intent.takeover);
         return;
       }
-      if (!options.getListRef() || !intent.anchor) return;
-      restoreTailAnchor(intent.anchor);
+      if (intent.mode === 'tail-anchor') {
+        if (!options.getListRef()) return;
+        restoreTailAnchor(intent.anchor);
+      }
     } finally {
       await waitForMeasurementFlush();
       release();
@@ -212,18 +223,25 @@ export function createTimelineWindowAnchor(
       return;
     }
 
-    const intent: ViewportBottomIntent = {
-      switchGeneration: options.getPane().switchGeneration,
-      holdingBottom: holdingBottom(),
-      anchor: null,
-      takeover: opts?.takeover ?? 'claim',
-    };
-    if (!intent.holdingBottom) {
-      intent.anchor = captureTimelineTailAnchor(
+    const switchGeneration = options.getPane().switchGeneration;
+    const takeover: RequestBottomTakeover = opts?.takeover ?? 'claim';
+    let intent: ViewportBottomIntent;
+    if (holdingBottom()) {
+      intent = { mode: 'bottom', switchGeneration, takeover };
+    } else if (takeover === 'claim') {
+      const anchor = captureTimelineTailAnchor(
         options.getRevealedNodes(),
         listRef,
         listRef.getScrollOffset(),
       );
+      intent = anchor
+        ? { mode: 'tail-anchor', switchGeneration, anchor }
+        : { mode: 'engine', switchGeneration };
+    } else {
+      // Unasked ('yield') transactions while not holding bottom never issue
+      // an absolute scrollToIndex placement: offscreen above-viewport shrinks
+      // are handled by TimelineVirtualizer's relative engine compensation.
+      intent = { mode: 'engine', switchGeneration };
     }
 
     // The pause is what keeps the spring out of this. Without it the growth

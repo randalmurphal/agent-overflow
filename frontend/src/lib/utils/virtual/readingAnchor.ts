@@ -29,6 +29,15 @@
 // detached anchor all yield "no information", and the engine falls back to
 // the historical behavior of compensating nothing for that row.
 
+/**
+ * Marker attribute for containers whose descendant DOM nodes are reused across
+ * distinct content items (such as Streamdown's index-keyed streaming tail).
+ * `sampleReadingAnchor` rejects hits inside such containers instead of mistaking
+ * node reassignment for intra-row growth above the reading point.
+ */
+export const READING_ANCHOR_UNSTABLE_ATTR = 'data-reading-anchor-unstable';
+const READING_ANCHOR_UNSTABLE_SELECTOR = `[${READING_ANCHOR_UNSTABLE_ATTR}]`;
+
 /** A resolved mounted row: its element and its live index. */
 export interface AnchorRow {
   el: HTMLElement;
@@ -83,6 +92,7 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
 
   const hit = document.elementFromPoint(x, y);
   if (!(hit instanceof HTMLElement)) return null;
+  if (hit.closest(READING_ANCHOR_UNSTABLE_SELECTOR)) return null;
 
   const row = rowFor(hit);
   // `hit === row.el` means the point landed on the row wrapper itself with

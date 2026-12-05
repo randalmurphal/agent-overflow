@@ -19,7 +19,7 @@
 //
 // Each delivery is gathered here, decided by the pure resolver
 // (scroll/resolver.ts), and applied here — through the controller's
-// writeScrollTop chokepoint and spring instance, both reached via the
+// writeFollow chokepoint and spring instance, both reached via the
 // deps interface — so everything about "a content delivery" reads in
 // one place. The reactive `warm` flag stays controller-owned (consumers
 // subscribe to `isWarm`); this module drives it through accessors.
@@ -32,7 +32,7 @@ import {
 import type { SpringChase } from './springTypes';
 import { nowMs } from './time';
 import { trace } from './trace';
-import type { ScrollWriteCaller, WarmReason } from './types';
+import type { FollowWriteCaller, ScrollWriteOutcome, WarmReason } from './types';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import type { ContentGeometrySample } from '../virtual/types';
@@ -208,7 +208,7 @@ export interface ContentObserverDeps {
   ): { target: number; scrollTop: number } | null;
   /** Publish the exact bottom target carried by an external geometry sample. */
   cacheExternalBottomTarget(height: number, viewportHeight: number): void;
-  writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget?: number): void;
+  writeFollow(caller: FollowWriteCaller, value: number, bottomTarget?: number): ScrollWriteOutcome;
   resolverStateSnapshot(): ResolverState;
   /** OS prefers-reduced-motion OR the app's low-power setting. */
   prefersReducedMotion(): boolean;
@@ -558,7 +558,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
         clientHeight: Math.round(scrollEl.clientHeight),
       }));
       if (decision.write) {
-        deps.writeScrollTop(decision.write.caller, decision.write.value, firstTarget);
+        deps.writeFollow(decision.write.caller, decision.write.value, firstTarget);
       } else {
         deps.refreshIsNearBottom();
       }
@@ -634,7 +634,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // take the real reads below, which resync cached scrollTop. A shrink
     // the browser clamps ahead of us is seen here as overshoot and
     // resolved by the same overshoot-snap the real read produced; the
-    // chokepoint's own fresh-read clamp still guards the actual write.
+    // chokepoint's `writeFollow` guards the actual write against unobserved
+    // main-thread upward travel.
     const cachedGeometry = viewportStable && !widthChanged && delta > 0
       ? deps.contentGeometryForSample(nextHeight, nextViewportHeight)
       : null;
@@ -721,7 +722,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       // upward jolt on an above-viewport image row remeasure).
       deps.spring.snapOscillationToBottom(decision.write.caller, decision.write.value);
     } else if (decision.write) {
-      deps.writeScrollTop(decision.write.caller, decision.write.value, target);
+      deps.writeFollow(decision.write.caller, decision.write.value, target);
     }
     if (decision.startSpring) {
       deps.spring.markTargetChanged();

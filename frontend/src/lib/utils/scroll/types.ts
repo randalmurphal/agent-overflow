@@ -16,12 +16,18 @@ export interface ScrollMetrics {
   clientHeight: number;
 }
 
+/** Opaque shrink-clamp mark captured before a mutation queues a negative shift. */
+export interface ScrollShiftMark {
+  readonly clampDelta: number;
+  readonly knownTopSeq: number;
+}
+
 /** Semantic category of a programmatic or scrollbar scroll write. */
 export type ScrollWriteKind = 'follow' | 'shift' | 'place' | 'reader';
 
 // Every programmatic scrollTop write names its origin AT the single write
-// site (`writeScrollTop(caller, value)`). Trace attribution and the
-// spring-tick trace sampling both key off it; the closed union keeps a new
+// site (`writeFollow` / `writePlacement` / `writeShift`). Trace attribution
+// and spring-tick trace sampling both key off it; the closed union keeps a new
 // write path from landing without declaring itself here. The contentRO.*
 // and engine.* members come from the resolver's decision unions so the
 // two cannot drift.
@@ -41,6 +47,7 @@ export type ScrollWriteCaller =
   | 'preserveScrollAnchor'
   | 'pauseAutoScroll.release'
   | 'requestBottom'
+  | 'requestBottom.yield'
   | 'reconnect.catchup'
   | 'overlayScrollbar'
   | 'activityRun.prepend';
@@ -80,7 +87,7 @@ export interface ScrollWriteCallerMeta {
  * compile error. Both runtime chokepoint checks (`kind` and C3 `followOnly`)
  * and the interleaving invariant suite (`physics`) derive from this single table.
  */
-export const SCROLL_WRITE_CALLER_META: Record<ScrollWriteCaller, ScrollWriteCallerMeta> = {
+export const SCROLL_WRITE_CALLER_META = {
   'contentRO.firstFire': { physics: 'placement', kind: 'place', followOnly: true },
   'contentRO.overshoot': { physics: 'placement', kind: 'place', followOnly: true },
   'contentRO.positiveDelta': { physics: 'placement', kind: 'place', followOnly: true },
@@ -102,10 +109,26 @@ export const SCROLL_WRITE_CALLER_META: Record<ScrollWriteCaller, ScrollWriteCall
   preserveScrollAnchor: { physics: 'placement', kind: 'shift', followOnly: false },
   'pauseAutoScroll.release': { physics: 'placement', kind: 'place', followOnly: true },
   requestBottom: { physics: 'placement', kind: 'place', followOnly: false },
+  'requestBottom.yield': { physics: 'placement', kind: 'place', followOnly: true },
   'reconnect.catchup': { physics: 'placement', kind: 'place', followOnly: true },
   overlayScrollbar: { physics: 'placement', kind: 'reader', followOnly: false },
   'activityRun.prepend': { physics: 'placement', kind: 'shift', followOnly: false },
-};
+} as const satisfies Record<ScrollWriteCaller, ScrollWriteCallerMeta>;
+
+type ScrollWriteCallerMetaMap = typeof SCROLL_WRITE_CALLER_META;
+
+/** Autonomous bottom-follow callers; subject to escape and unobserved-upward-travel guards. */
+export type FollowWriteCaller = {
+  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['followOnly'] extends true ? K : never;
+}[ScrollWriteCaller];
+
+/** Relative coordinate-frame shift callers (scrollBy). */
+export type ShiftWriteCaller = {
+  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['kind'] extends 'shift' ? K : never;
+}[ScrollWriteCaller];
+
+/** Explicit placement and reader-driven absolute write callers. */
+export type PlacementWriteCaller = Exclude<ScrollWriteCaller, FollowWriteCaller | ShiftWriteCaller>;
 
 /** Discriminated outcome returned by chokepoint / port writes so virtualizers
  * and callers know what actually landed instead of inferring takeover from offsets. */
@@ -124,7 +147,7 @@ export type ScrollWriteOutcome =
     }
   | {
       readonly status: 'declined';
-      readonly reason: 'escaped' | 'detached' | 'stale-permit';
+      readonly reason: 'escaped' | 'detached' | 'stale-permit' | 'unobserved-travel';
     };
 
 /** Attributed outer-scroller reader gesture emitted by the intent pipeline. */
@@ -160,23 +183,38 @@ export interface OverlayScrollbarControl {
  */
 export type RequestBottomTakeover = 'claim' | 'yield';
 
-export interface RequestBottomOptions {
-  takeover: RequestBottomTakeover;
-  /**
-   * Trace attribution for the default placement write. Ignored when
-   * `write` is supplied (the callback's own writes carry their tags).
-   */
-  caller?: ScrollWriteCaller;
-  /**
-   * Custom placement for surfaces whose bottom is not a raw scrollTop
-   * write — chat's virtualized timeline places via
-   * `scrollToIndex(last, {align:'end'})` + `markAtBottom()` so the
-   * engine converges its measurement passes. Runs INSTEAD of the
-   * default write once the takeover has resolved to "place now"; the
-   * spring-cancel half of a `'claim'` still happens first.
-   */
-  write?: () => void;
-}
+export type RequestBottomOptions =
+  | {
+      takeover: 'claim';
+      /**
+       * Trace attribution for the default placement write. Ignored when
+       * `write` is supplied (the callback's own writes carry their tags).
+       */
+      caller?: PlacementWriteCaller;
+      /**
+       * Custom placement for surfaces whose bottom is not a raw scrollTop
+       * write — chat's virtualized timeline places via
+       * `scrollToIndex(last, {align:'end'})` + `markAtBottom()` so the
+       * engine converges its measurement passes. Runs INSTEAD of the
+       * default write once the takeover has resolved to "place now"; the
+       * spring-cancel half of a `'claim'` still happens first.
+       */
+      write?: () => void;
+    }
+  | {
+      takeover: 'yield';
+      /**
+       * Trace attribution for the default follow write. Ignored when
+       * `write` is supplied (the callback's own writes carry their tags).
+       */
+      caller?: FollowWriteCaller;
+      /**
+       * Custom placement for surfaces whose bottom is not a raw scrollTop
+       * write. Runs only when not escaped, no program is engaged, and no
+       * unobserved upward travel is pending on the main thread.
+       */
+      write?: () => void;
+    };
 
 export interface ReconnectScrollRecovery {
   finish(): void;
@@ -488,7 +526,7 @@ export interface UseStickToBottomController {
    * negative shift so `applyEngineCompensation` deducts only browser clamps
    * witnessed after that mark (never stale clamps from unrelated shrinks).
    */
-  captureShiftMark(): number;
+  captureShiftMark(): ScrollShiftMark;
   /**
    * Can this controller's scroller still consume `delta`? Read-free when
    * cached metrics are valid; falls back to DOM geometry before first sample.
@@ -532,7 +570,7 @@ export interface UseStickToBottomController {
   applyEngineCompensation(
     compensation: EngineCompensation,
     preTop?: number | null,
-    clampMark?: number | null,
+    clampMark?: ScrollShiftMark | null,
   ): boolean;
   /**
    * Perform a virtualizer-requested imperative scroll (the scrollToIndex

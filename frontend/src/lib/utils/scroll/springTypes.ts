@@ -1,4 +1,4 @@
-import type { ScrollWriteCaller } from './types';
+import type { FollowWriteCaller, ScrollWriteOutcome } from './types';
 import type { ScrollGrid } from './grid';
 
 export interface SpringWriteRefusalEvent {
@@ -15,7 +15,7 @@ export interface ArrivalReadback {
   matches(target: number, currentTop?: number, tolerancePx?: number): boolean;
   record(target: number, currentTop?: number, tolerancePx?: number): void;
   shouldWriteExact(target: number, currentTop?: number, tolerancePx?: number): boolean;
-  writeExact(caller: ScrollWriteCaller, target: number, tolerancePx?: number): void;
+  writeExact(caller: FollowWriteCaller, target: number, tolerancePx?: number): ScrollWriteOutcome;
   clear(): void;
   invalidateStale(target: number, tolerancePx?: number): void;
 }
@@ -39,7 +39,7 @@ export interface SpringChaseDeps {
    *  sentinel ticks must read live DOM geometry (e.g. ActivityRun). */
   sentinelRequiresGeometryRead?: boolean;
   arrival: ArrivalReadback;
-  writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget: number): number | undefined;
+  writeFollow(caller: FollowWriteCaller, value: number, bottomTarget: number): ScrollWriteOutcome;
   liveContentActive(): boolean;
   prefersReducedMotion(): boolean;
   scrollGrid(): ScrollGrid;
@@ -53,7 +53,7 @@ export interface SpringChase {
   start(): void;
   cancel(): void;
   shiftPosition(readback: number): void;
-  snapOscillationToBottom(caller: ScrollWriteCaller, top: number): void;
+  snapOscillationToBottom(caller: FollowWriteCaller, top: number): void;
   gateOpen(): boolean;
   isActive(): boolean;
   token(): number;

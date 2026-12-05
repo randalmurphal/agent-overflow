@@ -330,7 +330,7 @@ describe('createUseStickToBottomController', () => {
     for (let i = 0; i < 6; i++) await nextFrame();
     expect(writes).toHaveBeenCalledTimes(6);
     expect(height).toHaveBeenCalledTimes(6);
-    expect(top).toHaveBeenCalledTimes(12); // pre-tick current + post-write readback
+    expect(top).toHaveBeenCalledTimes(18); // pre-tick current + writeFollow guard + post-write readback
     expect(geom.scrollTop).toBeGreaterThan(400);
     expect(geom.scrollTop).toBeLessThan(1000);
     // A viewport change still refreshes real geometry on the next tick.
@@ -773,6 +773,7 @@ describe('createUseStickToBottomController', () => {
       // bottom AND the content shrinking at the same layout pass.
       // distance = 900 - 200 - 600 = 100, outside the 70px band.
       geom.scrollTop = 200;
+      fireScroll(scrollEl);
       geom.scrollHeight = 900;
       geom.contentHeight = 700;
       ro.fire(contentEl, 700);
@@ -2877,6 +2878,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
       geom.scrollTop = 300; // position DOM below bottom (600) directly
+      fireScroll(scrollEl);
       expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 })).toBe(true);
       expect(geom.scrollTop).toBe(600); // redirected to the bottom, no spring owed
     });
@@ -2895,6 +2897,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
       geom.scrollTop = 300;
+      fireScroll(scrollEl);
       controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 });
       expect(geom.scrollTop).toBe(600);
 
@@ -2915,6 +2918,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       geom.scrollHeight = 1200;
       geom.contentHeight = 1000;
       geom.scrollTop = 300;
+      fireScroll(scrollEl);
       controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 50, target: 350 });
       expect(geom.scrollTop).toBe(600);
 
@@ -3212,6 +3216,129 @@ describe('createUseStickToBottomController — spring chase', () => {
       for (let i = 0; i < 5; i++) await nextFrame();
       expect(geom.scrollTop).toBe(midGlide);
     });
+
+    it("'yield' with a custom write skips placement when unobserved upward travel is present", async () => {
+      liveContent = false;
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      await waitMs(150);
+      expect(geom.scrollTop).toBe(400);
+
+      geom.scrollHeight = 1200;
+      geom.contentHeight = 1000;
+      // Native upward scroll moves DOM before the scroll/wheel event arrives.
+      geom.scrollTop = 260;
+
+      const write = vi.fn();
+      controller.requestBottom({ takeover: 'yield', write });
+      expect(write).not.toHaveBeenCalled();
+      expect(geom.scrollTop).toBe(260);
+    });
+  });
+
+  describe('unobserved upward travel guard across spring, sentinel, and reduced motion', () => {
+    it('yields mid-chase without overwriting or latching write refusal, escapes on scroll+wheel, and resumes on unattributed scroll alone', async () => {
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      await waitMs(150);
+      expect(geom.scrollTop).toBe(400);
+
+      // Start a spring chase toward 700.
+      geom.scrollHeight = 1300;
+      geom.contentHeight = 1100;
+      ro.fire(contentEl, 1100);
+      await nextFrame();
+      const midChase = geom.scrollTop;
+      expect(midChase).toBeGreaterThan(400);
+      expect(midChase).toBeLessThan(700);
+
+      // Unobserved upward scroll moves DOM before the scroll/wheel events arrive.
+      const scrolledUp = midChase - 120;
+      geom.scrollTop = scrolledUp;
+
+      // Across more than SPRING_WRITE_REFUSAL_LATCH_TICKS ticks, no follow write
+      // overwrites the upward position and no write-refusal latch triggers.
+      setUiRenderTraceEnabled(true);
+      clearUiRenderTrace();
+      for (let i = 0; i < 8; i++) await nextFrame();
+      expect(geom.scrollTop).toBe(scrolledUp);
+      const refusalTraces = getUiRenderTraceRecords().filter((r) => r.label === 'scroll.writeRefusal');
+      expect(refusalTraces).toEqual([]);
+      setUiRenderTraceEnabled(false);
+
+      // Unattributed scroll event alone (e.g. find-in-page / focus scroll):
+      // knownTop catches up to scrolledUp and follow resumes cleanly from there.
+      fireScroll(scrollEl);
+      await advanceUntil(() => Math.abs(geom.scrollTop - 700) <= 1);
+      expect(controller.escapedFromLock).toBe(false);
+
+      // Now repeat mid-chase followed by scroll + wheel: escapes cleanly at upward top.
+      geom.scrollHeight = 1600;
+      geom.contentHeight = 1400;
+      ro.fire(contentEl, 1400);
+      await nextFrame();
+      const secondMid = geom.scrollTop;
+      const escapedTop = secondMid - 140;
+      geom.scrollTop = escapedTop;
+      await nextFrame();
+      await nextFrame();
+      expect(geom.scrollTop).toBe(escapedTop);
+
+      fireScroll(scrollEl);
+      fireWheel(scrollEl, -120);
+      expect(controller.escapedFromLock).toBe(true);
+      for (let i = 0; i < 6; i++) await nextFrame();
+      expect(geom.scrollTop).toBe(escapedTop);
+    });
+
+    it('yields at sentinel settle when unobserved upward travel lands right as the chase arrives', async () => {
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      await waitMs(150);
+
+      // Chase to 600 and settle into the live sentinel.
+      geom.scrollHeight = 1200;
+      geom.contentHeight = 1000;
+      ro.fire(contentEl, 1000);
+      await advanceUntil(() => Math.abs(geom.scrollTop - 600) <= 1);
+      for (let i = 0; i < 25; i++) await nextFrame();
+
+      // Unobserved upward scroll right at sentinel settle + concurrent tail growth.
+      geom.scrollTop = 440;
+      geom.scrollHeight = 1280;
+      geom.contentHeight = 1080;
+      ro.fire(contentEl, 1080);
+      for (let i = 0; i < 8; i++) await nextFrame();
+      expect(geom.scrollTop).toBe(440);
+
+      fireWheel(scrollEl, -80);
+      fireScroll(scrollEl);
+      expect(controller.escapedFromLock).toBe(true);
+      for (let i = 0; i < 6; i++) await nextFrame();
+      expect(geom.scrollTop).toBe(440);
+    });
+
+    it('yields on reduced-motion contentRO.positiveDelta when DOM moved upward before the scroll event', async () => {
+      const settings = getSettings();
+      const prevLowPower = settings.lowPowerMode;
+      settings.lowPowerMode = true;
+      try {
+        const ro = getRO();
+        ro.fire(contentEl, 800);
+        await waitMs(150);
+        expect(geom.scrollTop).toBe(400);
+
+        // Unobserved upward scroll + immediate content growth under reduced motion.
+        geom.scrollTop = 260;
+        geom.scrollHeight = 1200;
+        geom.contentHeight = 1000;
+        ro.fire(contentEl, 1000);
+
+        expect(geom.scrollTop).toBe(260);
+      } finally {
+        settings.lowPowerMode = prevLowPower;
+      }
+    });
   });
 
   describe('warm-up gate', () => {
@@ -3423,6 +3550,7 @@ describe('createUseStickToBottomController — spring chase', () => {
       // preserve it). No scroll event fires — isAtBottomState stays
       // true even though we're now 100 px above the geometric bottom.
       geom.scrollTop = 300;
+      fireScroll(scrollEl);
 
       // Content shrinks: scrollHeight 1000 -> 940. New target = 340.
       // scrollTop (300) is BELOW the new target (340), so overshoot
@@ -7292,6 +7420,7 @@ describe('createUseStickToBottomController — spring chase', () => {
 
       // Simulate sub-pixel rounding leaving scrollTop 1px short.
       geom.scrollTop = 499;
+      fireScroll(scrollEl);
       controller.observe('live-content');
 
       // Should NOT start a visible spring animation for 1px.
@@ -8046,7 +8175,8 @@ describe('createUseStickToBottomController — external content-geometry source'
       expect(geom.scrollTop).toBeGreaterThan(400);
       expect(geom.scrollTop).toBeLessThan(800);
       expect(layoutReads()).toBe(0);
-      expect(scrollTopAccesses.reads()).toBe(scrollTopAccesses.writes());
+      // Each writeFollow performs one pre-write guard read + one post-write readback, with 0 layout reads.
+      expect(scrollTopAccesses.reads()).toBe(scrollTopAccesses.writes() * 2);
     });
 
     it('cache synced while floored (content shorter than viewport) stays on real reads', () => {

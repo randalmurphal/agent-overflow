@@ -26,7 +26,7 @@
     RowEstimate,
     ScrollToIndexAlign,
   } from '../../utils/virtual/types';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import type { ScrollShiftMark, ScrollWriteKind } from '../../utils/scroll/types';
   import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import VirtualRow from './VirtualRow.svelte';
@@ -148,7 +148,7 @@
     onCompensation?: (
       compensation: EngineCompensation,
       preTop?: number | null,
-      clampMark?: number | null,
+      clampMark?: ScrollShiftMark | null,
     ) => void;
     /** Performs an imperative scroll write (controller chokepoint).
      * Required — the adapter can never write scrollTop itself; test
@@ -164,7 +164,7 @@
     liveScrollTopForMutation?: () => number | null;
     /** Monotonic shrink-clamp mark captured when queueing compensation so the
      * controller deducts only clamps witnessed after this shift was queued. */
-    captureShiftMark?: () => number;
+    captureShiftMark?: () => ScrollShiftMark;
     /** Monotonic reader-input revision from the scroll controller so an in-flight
      * `scrollToIndex` convergence yields immediately on any reader input. */
     readerInputRevision?: () => number;
@@ -299,7 +299,7 @@
   // applier seam had, which the resolver tiers were calibrated against.
   let pendingCompensation: EngineCompensation | null = null;
   let pendingCompensationPreTop: number | null = null;
-  let pendingCompensationClampMark: number | null = null;
+  let pendingCompensationClampMark: ScrollShiftMark | null = null;
   let deliveredGeometryVersion = -1;
   let deliveredContentGeometryTrigger = -1;
   let deliveredDataSnapshot: object | null = null;
@@ -378,7 +378,7 @@
   function deliverCompensation(
     compensation: EngineCompensation,
     preTop: number | null,
-    clampMark: number | null,
+    clampMark: ScrollShiftMark | null,
   ): void {
     const effective = rebaseCompensationToLiveScroll(compensation);
     deliveringCompensationTarget = effective.target;
@@ -1587,7 +1587,7 @@
   // Read-only handle (see TimelineVirtualizerHandle in utils/virtual/types)
   // ------------------------------------------------------------------
   export function getScrollOffset(): number {
-    return actualScrollOffset;
+    return knownScrollTop?.() ?? actualScrollOffset;
   }
   // An authored write that moves the viewport, other than onto the
   // compensation being delivered, is the scroll owner taking it over: a

@@ -142,8 +142,10 @@ export function makeHarness(
     shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t),
     writeExact: (caller, t) => {
       writes.push({ caller, value: t });
+      const before = scrollTop;
       store(t);
       arrival.record(t);
+      return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     clear: () => { acceptedTarget = null; },
     invalidateStale: (t) => {
@@ -177,10 +179,11 @@ export function makeHarness(
       return opts.clientHeight ?? 0;
     },
     arrival,
-    writeScrollTop: (caller, value) => {
+    writeFollow: (caller, value) => {
       writes.push({ caller, value });
+      const before = scrollTop;
       store(value);
-      return scrollTop;
+      return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     liveContentActive: () => liveContentActive,
     prefersReducedMotion: () => false,

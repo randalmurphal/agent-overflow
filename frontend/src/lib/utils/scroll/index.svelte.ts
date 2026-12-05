@@ -81,11 +81,12 @@ import { nowMs } from './time';
 import { trace } from './trace';
 import type {
   AttributedReaderInput,
+  FollowWriteCaller,
   OverlayScrollbarControl,
   RequestBottomOptions,
   ReconnectScrollRecovery,
   ScrollObservationKind,
-  ScrollWriteCaller,
+  ScrollShiftMark,
   ScrollWriteOutcome,
   UseStickToBottomController,
   UseStickToBottomOptions,
@@ -98,6 +99,7 @@ export type {
   RequestBottomOptions,
   RequestBottomTakeover,
   ScrollObservationKind,
+  ScrollShiftMark,
   UseStickToBottomController,
   UseStickToBottomOptions,
 } from './types';
@@ -262,10 +264,15 @@ export function createUseStickToBottomController(
     return sample;
   }
 
+  function currentScrollGrid() {
+    return documentScrollGrid(scrollEl?.ownerDocument ?? document);
+  }
+
   // ===== Write chokepoint =====
   const chokepoint = createWriteChokepoint({
     getScrollEl: () => scrollEl,
     ledger,
+    scrollGrid: currentScrollGrid,
     scrollTopIsAtTarget,
     setIsNearBottomFromDistance,
     noteProgrammaticWrite: (top, kind) => {
@@ -280,7 +287,8 @@ export function createUseStickToBottomController(
     }),
   });
   const {
-    writeScrollTop,
+    writeFollow,
+    writePlacement,
     writeShift,
     clampSeq,
     arrivalReadback,
@@ -412,10 +420,10 @@ export function createUseStickToBottomController(
     sentinelRequiresGeometryRead:
       options.externalContentGeometry !== true && options.cacheObservedBottomTarget !== true,
     arrival: arrivalReadback,
-    writeScrollTop,
+    writeFollow,
     liveContentActive: liveContentActiveNow,
     prefersReducedMotion: motionReduced,
-    scrollGrid: () => documentScrollGrid(scrollEl?.ownerDocument ?? document),
+    scrollGrid: currentScrollGrid,
     forceNextSpringTickTrace,
     clampSeq,
     reportWriteRefusal,
@@ -456,7 +464,7 @@ export function createUseStickToBottomController(
     viewportGeometryChanged: notifyLiveContentMaybeGrew,
     cacheExternalBottomTarget,
     contentGeometryForSample,
-    writeScrollTop,
+    writeFollow,
     resolverStateSnapshot,
     prefersReducedMotion: motionReduced,
     contentGeometryProcessed: (scrollable, metricsFresh = true) => {
@@ -555,7 +563,7 @@ export function createUseStickToBottomController(
   function applyEngineCompensation(
     compensation: EngineCompensation,
     preTop?: number | null,
-    clampMark?: number | null,
+    clampMark?: ScrollShiftMark | null,
   ): boolean {
     if (!scrollEl) return false;
     const observation: EngineCompensationObservation = {
@@ -591,7 +599,8 @@ export function createUseStickToBottomController(
       }
       return true;
     }
-    writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget);
+    const outcome = writeFollow(decision.write.caller, decision.write.value, observation.bottomTarget);
+    if (outcome.status !== 'applied') return false;
     if (
       decision.write.caller === 'engine.anchorRedirect'
       && observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX
@@ -630,7 +639,7 @@ export function createUseStickToBottomController(
       const before = ledger.currentTop(scrollEl, false);
       const delta = top - before;
       intent.noteOverlayScrollbarMove(delta);
-      writeScrollTop('overlayScrollbar', top, undefined, 'reader');
+      writePlacement('overlayScrollbar', top, undefined, 'reader');
     },
     end(atBottom: boolean): void {
       intent.noteOverlayScrollbarEnd(atBottom);
@@ -651,7 +660,7 @@ export function createUseStickToBottomController(
   // chokepoint-tagged; intent semantics (escape vs preserve) stay with
   // the navigation call sites.
   function applyScrollTarget(top: number): void {
-    writeScrollTop('virtualizer.scrollTarget', top, undefined, 'place');
+    writePlacement('virtualizer.scrollTarget', top, undefined, 'place');
   }
 
 
@@ -785,17 +794,44 @@ export function createUseStickToBottomController(
         notifyLiveContentMaybeGrew();
         return;
       }
+      if (opts.write) {
+        if (scrollEl) {
+          const unobserved = ledger.detectUnobservedUpwardTravel(scrollEl, currentScrollGrid());
+          if (unobserved) {
+            if (isUiRenderTraceEnabled()) {
+              trace('scroll.follow.yield', () => ({
+                caller: opts.caller ?? 'requestBottom.yield',
+                requested: null,
+                liveTop: Math.round(unobserved.liveTop),
+                travel: Math.round(unobserved.travel),
+                isAtBottomState,
+                escapedFromLockState,
+                pauseDepth,
+                isNearBottomState,
+              }));
+            }
+            return;
+          }
+        }
+        opts.write();
+        return;
+      }
+      if (!scrollEl) return;
+      const target = targetScrollTop();
+      const outcome = writeFollow(opts.caller ?? 'requestBottom.yield', target, target);
+      if (outcome.status === 'applied') {
+        isAtBottomState = true;
+      }
+      return;
     }
-    if (opts.takeover === 'claim') {
-      // Reader-asked placement preempts any program and re-establishes
-      // bottom-follow intent: an escape ends here, with the same
-      // intent-state sweep forceStick and markAtBottom perform (consent
-      // consumed, gesture windows cleared). Clear the stop flag after
-      // cancel so the next streaming chunk can re-engage the spring.
-      markAtBottom();
-      spring.cancel();
-      spring.clearStopRequest();
-    }
+    // Reader-asked placement preempts any program and re-establishes
+    // bottom-follow intent: an escape ends here, with the same
+    // intent-state sweep forceStick and markAtBottom perform (consent
+    // consumed, gesture windows cleared). Clear the stop flag after
+    // cancel so the next streaming chunk can re-engage the spring.
+    markAtBottom();
+    spring.cancel();
+    spring.clearStopRequest();
     if (opts.write) {
       opts.write();
       return;
@@ -803,7 +839,7 @@ export function createUseStickToBottomController(
     if (!scrollEl) return;
     isAtBottomState = true;
     const target = targetScrollTop();
-    writeScrollTop(opts.caller ?? 'requestBottom', target, target);
+    writePlacement(opts.caller ?? 'requestBottom', target, target);
   }
 
   function markAtBottom(): void {
@@ -856,11 +892,11 @@ export function createUseStickToBottomController(
   }
 
   function instantPinAfterExternalGeometryChange(
-    caller: ScrollWriteCaller,
+    caller: FollowWriteCaller,
     knownTarget?: number,
   ): void {
     const target = knownTarget ?? targetScrollTop();
-    writeScrollTop(caller, target, target);
+    writeFollow(caller, target, target);
   }
 
   // Mid-flight, the bottom target belongs to the chase. Both notify
@@ -1135,7 +1171,7 @@ export function createUseStickToBottomController(
         spring.clearStopRequest();
         if (decision === 'snap') {
           spring.cancel();
-          writeScrollTop('reconnect.catchup', target, target);
+          writeFollow('reconnect.catchup', target, target);
         } else {
           spring.start();
         }

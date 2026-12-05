@@ -16,7 +16,7 @@ import type {
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
-import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController, type ScrollShiftMark } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
   resetFrontendErrorCaptureForTest,
@@ -64,12 +64,12 @@ function mountHarness(
     onCompensation: (
       compensation: EngineCompensation,
       preTop?: number | null,
-      clampMark?: number | null,
+      clampMark?: ScrollShiftMark | null,
     ) => void;
     applyScrollTarget: (top: number) => void;
     knownScrollTop: () => number | null;
     liveScrollTopForMutation: () => number | null;
-    captureShiftMark: () => number;
+    captureShiftMark: () => ScrollShiftMark;
     readerInputRevision: () => number;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
@@ -2302,5 +2302,39 @@ describe('controller-backed virtualizer contracts', () => {
     expect(scrollEl.scrollHeight).toBe(expectedWithoutFooter);
     expect(samples.at(-1)?.height).toBe(expectedWithoutFooter);
     expect(scrollEl.querySelector('[data-virtual-footer]')).toBeNull();
+  });
+
+  it('answers getScrollOffset from knownScrollTop after a silent ledger resync while uncontrolled falls back to mirror', async () => {
+    let ledgerKnown: number | null = 900;
+    const { harness: controlled, scrollEl: controlledEl } = mountHarness({
+      initialRows: makeRows(40),
+      estimate: { at: () => ROW_PX },
+      knownScrollTop: () => ledgerKnown,
+    });
+    await waitForStableGeometry(controlledEl, 'controlled mount');
+    const controlledHandle = controlled.handle()!;
+
+    controlledEl.scrollTop = 900;
+    controlledHandle.noteScrollTopWritten(900, 'place');
+    expect(controlledHandle.getScrollOffset()).toBe(900);
+
+    // Silent ledger resync (e.g. retireUnacked at quiescence) without a scroll event or write callback.
+    ledgerKnown = 640;
+    expect(controlledHandle.getScrollOffset()).toBe(640);
+
+    // When knownScrollTop returns null (unseeded/detached), fall back to the mirror.
+    ledgerKnown = null;
+    expect(controlledHandle.getScrollOffset()).toBe(900);
+
+    // Uncontrolled virtualizer (no knownScrollTop prop) uses its internal mirror directly.
+    const { harness: uncontrolled, scrollEl: uncontrolledEl } = mountHarness({
+      initialRows: makeRows(40),
+      estimate: { at: () => ROW_PX },
+    });
+    await waitForStableGeometry(uncontrolledEl, 'uncontrolled mount');
+    const uncontrolledHandle = uncontrolled.handle()!;
+    uncontrolledEl.scrollTop = 750;
+    uncontrolledHandle.noteScrollTopWritten(750, 'place');
+    expect(uncontrolledHandle.getScrollOffset()).toBe(750);
   });
 });
