@@ -1,3 +1,4 @@
+import { escapeHtml } from '../../utils/html';
 import type { StreamdownContext } from './context.svelte';
 import type { Alignment, StreamdownToken } from '../parser/index';
 import { alignedTokens } from '../parser/extensions/align';
@@ -17,24 +18,9 @@ import {
 	previewOfToken,
 } from './previewLink';
 
-const HTML_ESCAPE_PROBE_RE = /[&<>"']/;
-const HTML_ESCAPE_RE = /[&<>"']/g;
-const HTML_ESCAPE_MAP: Record<string, string> = {
-	'&': '&amp;',
-	'<': '&lt;',
-	'>': '&gt;',
-	'"': '&quot;',
-	"'": '&#39;',
-};
 const NO_TOKENS: readonly StreamdownToken[] = [];
 const NO_PREFIXES: string[] = [];
 const TABLE_ALIGNMENTS = new Set(['left', 'center', 'right', 'justify', 'char']);
-
-function escapeHtml(value: unknown): string {
-	const str = String(value ?? '');
-	if (!HTML_ESCAPE_PROBE_RE.test(str)) return str;
-	return str.replace(HTML_ESCAPE_RE, (ch) => HTML_ESCAPE_MAP[ch]);
-}
 
 function attribute(name: string, value: unknown): string {
 	return value === null || value === undefined || (name === 'class' && value === '')

@@ -15,7 +15,7 @@
 // (internal/cilog/search.go `stripHidden`) is the same scan; the vectors in
 // src/test/fixtures/ansiShownVectors.json hold both sides to it.
 
-import { escapeHtml } from './markdownRender';
+import { escapeHtml } from './html';
 
 const ESC = 0x1b;
 const BEL = 0x07;

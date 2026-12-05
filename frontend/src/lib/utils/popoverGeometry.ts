@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // Pure placement + clip math for the Popover primitive. Everything here is
 // viewport-space arithmetic with no DOM access, so the fit/flip/clamp rules
 // and the clip-boundary rules are unit-testable without a component render.
@@ -94,10 +95,6 @@ export function overflowsPrimaryAxis(
   }
 }
 
-function clamp(value: number, min: number, max: number): number {
-  if (max < min) return min;
-  return Math.min(Math.max(value, min), max);
-}
 
 /**
  * Clamp a placed position into the fit bounds: the viewport inset by
