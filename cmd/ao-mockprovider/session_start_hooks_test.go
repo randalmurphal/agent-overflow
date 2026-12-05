@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
+	"agent-overflow/internal/stringsx"
 )
 
 // Matchers read as both CLIs read them: empty and "*" take everything, a list
@@ -70,7 +71,7 @@ func newHookScripts(t *testing.T) hookScripts {
 
 // record is a command that saves its input as name.json and prints out.
 func (h hookScripts) record(name, out string) string {
-	return "cat > " + shellQuoteTest(filepath.Join(h.dir, name+".json")) + "; printf '%s\\n' " + shellQuoteTest(out)
+	return "cat > " + stringsx.ShellQuote(filepath.Join(h.dir, name+".json")) + "; printf '%s\\n' " + stringsx.ShellQuote(out)
 }
 
 // input is the hook input the command named name last received.
@@ -85,10 +86,6 @@ func (h hookScripts) input(t *testing.T, name string) map[string]string {
 		t.Fatalf("hook %s input %q: %v", name, data, err)
 	}
 	return input
-}
-
-func shellQuoteTest(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func jsonContext(text string) string {

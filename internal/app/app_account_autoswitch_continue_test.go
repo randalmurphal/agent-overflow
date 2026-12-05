@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/accountswitch"
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/usermessage"
@@ -43,7 +44,7 @@ while IFS= read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
       ;;
     *'"type":"user"'*)
-      printf '%s\n' "$line" >> ` + shellQuoteForTest(stdinLog) + `
+      printf '%s\n' "$line" >> ` + stringsx.ShellQuote(stdinLog) + `
       n=$((n + 1))
       if [ "$n" -eq 1 ]; then
         printf '%s\n' '` + mockClaudeInitLine + `'

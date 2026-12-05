@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -32,16 +33,16 @@ func completedTurnOutcome(meta turnCompleteMeta, persistErr error) turnOutcome {
 		return turnOutcome{kind: turnOutcomePersistenceFailure, description: persistErr.Error()}
 	}
 	if meta.Aborted {
-		return turnOutcome{kind: turnOutcomeInterrupted, description: firstNonEmptyOutcomeDescription(meta.Error, "turn aborted")}
+		return turnOutcome{kind: turnOutcomeInterrupted, description: stringsx.FirstNonEmpty(meta.Error, "turn aborted")}
 	}
 	if meta.Truncated {
-		return turnOutcome{kind: turnOutcomeInterrupted, description: firstNonEmptyOutcomeDescription(meta.Error, "turn truncated")}
+		return turnOutcome{kind: turnOutcomeInterrupted, description: stringsx.FirstNonEmpty(meta.Error, "turn truncated")}
 	}
 	switch canonicalStopReason(meta) {
 	case "interrupted":
-		return turnOutcome{kind: turnOutcomeInterrupted, description: firstNonEmptyOutcomeDescription(meta.Error, "turn interrupted")}
+		return turnOutcome{kind: turnOutcomeInterrupted, description: stringsx.FirstNonEmpty(meta.Error, "turn interrupted")}
 	case "error":
-		return turnOutcome{kind: turnOutcomeProviderError, description: firstNonEmptyOutcomeDescription(meta.Error, "provider turn failed")}
+		return turnOutcome{kind: turnOutcomeProviderError, description: stringsx.FirstNonEmpty(meta.Error, "provider turn failed")}
 	}
 	if meta.Error != "" {
 		return turnOutcome{kind: turnOutcomeProviderError, description: meta.Error}
@@ -49,17 +50,10 @@ func completedTurnOutcome(meta turnCompleteMeta, persistErr error) turnOutcome {
 	return turnOutcome{kind: turnOutcomeCompleted}
 }
 
-func firstNonEmptyOutcomeDescription(value, fallback string) string {
-	if value != "" {
-		return value
-	}
-	return fallback
-}
-
 func providerErrorTurnOutcome(description string) turnOutcome {
 	return turnOutcome{
 		kind:        turnOutcomeProviderError,
-		description: firstNonEmptyOutcomeDescription(description, "provider turn failed"),
+		description: stringsx.FirstNonEmpty(description, "provider turn failed"),
 	}
 }
 

@@ -1183,7 +1183,7 @@ func (r *Router) stashBackgroundTaskTerminal(evt provider.ProviderEvent, meta ba
 		ThreadID:   evt.ThreadID,
 		TaskID:     meta.TaskID,
 		ToolUseID:  toolUseID,
-		Status:     stringsxFirst(meta.Status, "completed"),
+		Status:     stringsx.FirstNonEmptyTrimmed(meta.Status, "completed"),
 		OutputFile: meta.OutputFile,
 		Source:     meta.Source,
 		CreatedAt:  now,
@@ -2486,7 +2486,7 @@ func (r *Router) settleStashedTerminalForLateLaunch(evt provider.ProviderEvent, 
 	meta := backgroundTaskTerminalMeta{
 		TaskID:    taskID,
 		ToolUseID: toolUseID,
-		Source:    stringsxFirst(stash.Source, "task_updated"),
+		Source:    stringsx.FirstNonEmptyTrimmed(stash.Source, "task_updated"),
 	}
 	mergeStashIntoTerminalMeta(&meta, stash)
 	if err := r.writeBackgroundCompletionSibling(evt, meta, true); err != nil {

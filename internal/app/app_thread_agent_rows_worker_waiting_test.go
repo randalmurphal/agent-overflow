@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadtools"
 )
@@ -72,7 +73,7 @@ while IFS= read -r line; do
       n=$((n + 1))
       printf '%s\n' '` + mockClaudeInitLine + `'
       replay "$line"
-      printf '{"type":"assistant","message":{"id":"msg-%s","role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$n" ` + shellQuoteForTest(quoteJSON(reply)) + `
+      printf '{"type":"assistant","message":{"id":"msg-%s","role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$n" ` + stringsx.ShellQuote(quoteJSON(reply)) + `
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
       ;;
   esac

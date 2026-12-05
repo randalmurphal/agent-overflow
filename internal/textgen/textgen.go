@@ -369,18 +369,6 @@ func RedactError(err error) string {
 	return message
 }
 
-// FirstNonEmptyMessage picks the first non-blank candidate after
-// trimming. stderr wins over stdout when both are populated, but an
-// empty stderr falls through to whatever else we have.
-func FirstNonEmptyMessage(candidates ...string) string {
-	for _, c := range candidates {
-		if t := strings.TrimSpace(c); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
 // RunCodex drives `codex exec --ephemeral` with a JSON schema scratch
 // file and reads the structured response back from the output file.
 // Returns the raw output bytes for the caller to decode.
@@ -439,7 +427,7 @@ func RunCodex(
 		return nil, TranslateCLINotFound("codex", timeout, err)
 	}
 	if result.ExitCode != 0 {
-		return nil, fmt.Errorf("codex CLI failed: %s", FirstNonEmptyMessage(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
+		return nil, fmt.Errorf("codex CLI failed: %s", stringsx.FirstNonEmptyTrimmed(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
 	}
 	return ReadOutputFile(outputPath)
 }
@@ -502,7 +490,7 @@ func RunClaude(
 		return nil, TranslateCLINotFound("claude", timeout, err)
 	}
 	if result.ExitCode != 0 {
-		return nil, fmt.Errorf("claude CLI failed: %s", FirstNonEmptyMessage(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
+		return nil, fmt.Errorf("claude CLI failed: %s", stringsx.FirstNonEmptyTrimmed(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
 	}
 	return []byte(result.Stdout), nil
 }
@@ -570,7 +558,7 @@ func RunAgy(
 		return nil, TranslateCLINotFound("agy", timeout, err)
 	}
 	if result.ExitCode != 0 {
-		return nil, fmt.Errorf("agy CLI failed: %s", FirstNonEmptyMessage(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
+		return nil, fmt.Errorf("agy CLI failed: %s", stringsx.FirstNonEmptyTrimmed(result.Stderr, result.Stdout, "exit code "+fmt.Sprint(result.ExitCode)))
 	}
 	return []byte(result.Stdout), nil
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflowhost"
@@ -827,8 +828,8 @@ while IFS= read -r line; do
       ;;
   esac
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fanout-takeover","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}'
-  if [[ "$line" == *BETA-UNIT* && ! -f ` + workflowShellQuote(hangMarker) + ` ]]; then
-    : > ` + workflowShellQuote(hangMarker) + `
+  if [[ "$line" == *BETA-UNIT* && ! -f ` + stringsx.ShellQuote(hangMarker) + ` ]]; then
+    : > ` + stringsx.ShellQuote(hangMarker) + `
     continue
   fi
   if [[ "$line" == *workflow-system-instructions* ]]; then

@@ -1,6 +1,10 @@
 package codex
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"agent-overflow/internal/stringsx"
+)
 
 // enrichItemMeta augments item/started and item/completed params with the
 // normalized provider-event Meta contract. Triage consumes this event shape
@@ -217,10 +221,10 @@ func imageViewMetaExtras(item map[string]json.RawMessage) map[string]any {
 func imageGenerationMetaExtras(item map[string]json.RawMessage) map[string]any {
 	extras := map[string]any{"toolName": "ImageGeneration"}
 	input := map[string]any{}
-	if path := firstNonEmptyString(readRawString(item, "savedPath"), readRawString(item, "saved_path")); path != "" {
+	if path := stringsx.FirstNonEmpty(readRawString(item, "savedPath"), readRawString(item, "saved_path")); path != "" {
 		input["path"] = path
 	}
-	if prompt := firstNonEmptyString(readRawString(item, "revisedPrompt"), readRawString(item, "revised_prompt")); prompt != "" {
+	if prompt := stringsx.FirstNonEmpty(readRawString(item, "revisedPrompt"), readRawString(item, "revised_prompt")); prompt != "" {
 		input["prompt"] = prompt
 	}
 	if len(input) > 0 {

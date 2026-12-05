@@ -182,8 +182,6 @@ func extractLastJSONStringField(text []byte, key string) string {
 	return last
 }
 
-// firstNonEmpty returns the first non-empty argument, or "".
-
 var (
 	// sessionUUIDRe is the filename admission rule: a session transcript
 	// is `<uuid>.jsonl`. Anything else in a project directory (subagent
