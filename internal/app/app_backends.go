@@ -337,14 +337,13 @@ func (a *App) observePairedComputers(manager *attachedbackends.Manager) {
 // machine's pairing ends here (endPairing) and its Agents rows are
 // forgotten, then every client is told.
 func (a *App) backendSetChanged(change attachedbackends.SetChange) {
-	if change.Action == attachedbackends.SetReachable {
+	switch change.Action {
+	case attachedbackends.SetReachable:
 		// Reachability is a transport-liveness hint for local UI clients, not
 		// a pairing/configuration mutation: avoid churning live MCP sessions or
 		// agent-computer config on reachability edges.
 		a.emit(attachedbackends.SetChangedChannel.With(change))
 		return
-	}
-	switch change.Action {
 	case attachedbackends.SetRemoved:
 		if change.Reason == attachedbackends.RemovedByComputer {
 			a.endRevokedPairing(change)
