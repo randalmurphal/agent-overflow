@@ -79,7 +79,6 @@
   import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
 
   let snapshot = $derived(backend === HOME_BACKEND ? getTransportStatus() : getTransportStatusFor(backend));
-  let removed = $derived(backend !== HOME_BACKEND && !attachedBackendEntry(backend));
   let computerName = $derived.by(() => {
     const entry = attachedBackendEntry(backend);
     return entry && attachedBackendCount() > 1 ? backendDisplayName(entry) : '';
@@ -139,7 +138,7 @@
   // once the transport is healthy again.
   let starting = $derived(snapshot.status === 'starting');
   let reason = $derived(transportBannerReason({
-    paired: backend !== HOME_BACKEND && !removed,
+    paired: backend !== HOME_BACKEND,
     status: snapshot.status,
     checking: snapshot.checkingConnection === true,
     resyncing,
@@ -256,7 +255,6 @@
   });
 
   let message = $derived.by(() => {
-    if (removed) return 'This computer was removed. Choose another computer.';
     if (checking) return 'Checking connection…';
     if (syncing) return 'Syncing…';
     if (snapshot.status === 'connected') return connectedNotice;
@@ -331,14 +329,6 @@
     }
     unpairHome();
     location.reload();
-  }
-
-  // The removed state's one action: Settings → Remote access → Connect to
-  // a computer, the same page the shell's Pair again opens. No computer is
-  // named, because the one this banner is about is exactly the one that no
-  // longer exists to be a settings target.
-  function handleChooseComputer(): void {
-    openSettingsOverlay('systems');
   }
 
   // Compact holds the banner in the layout, so a fade-out would keep its
@@ -436,18 +426,8 @@
         Pair again
       </button>
     {/if}
-    {#if removed}
-      <button
-        type="button"
-        onclick={handleChooseComputer}
-        data-testid="transport-status-choose-computer"
-        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-      >
-        Choose computer
-      </button>
-    {/if}
     <!-- No Retry while starting: the client already asks every half second. -->
-    {#if (snapshot.status !== 'connected' || checking) && !removed && !starting}
+    {#if (snapshot.status !== 'connected' || checking) && !starting}
       <button
         type="button"
         onclick={handleRetry}

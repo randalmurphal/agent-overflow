@@ -27,6 +27,8 @@ import { rememberedIdentity } from './rememberedIdentity';
 import { isNativeShell } from '../native/platform';
 
 let descriptors: readonly BackendDescriptor[] = [];
+// False until a manifest has named the list. An empty list is then an answer.
+let published = false;
 const listeners = new Set<() => void>();
 
 /**
@@ -75,10 +77,14 @@ export function manifestBackendDescriptors(): readonly BackendDescriptor[] {
  *
  * Notifies only when the list actually MOVED: a reconnect repeats the same
  * array, and re-running the attach sweep on every reconnect would be pure
- * work for an answer that did not change.
+ * work for an answer that did not change. The first publication always
+ * notifies: it is when the catalog becomes known (`backendCatalogKnown`),
+ * which the registry's sync reports, and an empty list equals the initial
+ * one.
  */
 export function publishManifestBackends(next: readonly BackendDescriptor[]): void {
-  if (sameDescriptors(descriptors, next)) return;
+  if (published && sameDescriptors(descriptors, next)) return;
+  published = true;
   descriptors = next;
   for (const listener of listeners) listener();
 }
@@ -103,6 +109,16 @@ function sameDescriptors(
     }
   }
   return true;
+}
+
+/**
+ * Whether `defaultBackendDescriptors` answers the whole catalog. A shell's
+ * stored map always is. A manifest's list is once one has been published:
+ * before that the source names the page's own backend alone, and a computer
+ * it does not name is not yet a computer this frontend lacks.
+ */
+export function backendCatalogKnown(): boolean {
+  return isNativeShell() || published;
 }
 
 export function onManifestBackendsChanged(listener: () => void): () => void {
@@ -151,6 +167,7 @@ export function fetchBackendManifest(
  *  is deliberately kept. */
 export function __resetManifestBackendsForTest(): void {
   descriptors = [];
+  published = false;
 }
 
 // ---------------------------------------------------------------------------
