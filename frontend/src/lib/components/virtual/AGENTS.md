@@ -22,11 +22,16 @@ list; only held rows have scroll offsets.
 - Controller-backed surfaces wire `knownScrollTop`, `liveScrollTopForMutation`,
   `captureShiftMark`, and `readerInputRevision` alongside `onCompensation` and
   `applyScrollTarget`, and forward authored write readbacks through
-  `noteScrollTopWritten(top, kind)`. Follow steps (`kind === 'follow'`) never
-  discard a queued coordinate-frame compensation; explicit placements and
-  reader moves do.
+  `noteScrollTopWritten(top, kind)`. `getScrollOffset()` answers from
+  `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
+  offset reads, while the internal mirror stays pre-clamp for shift accounting.
+  Follow steps (`kind === 'follow'`) never discard a queued coordinate-frame
+  compensation; explicit placements and reader moves do.
 - The reading anchor measures the element spanning the viewport top. Keep it
-  enabled unless the consumer already owns bottom-follow positioning.
+  enabled unless the consumer already owns bottom-follow positioning. Mark
+  containers that reuse descendant DOM nodes across distinct content items with
+  `data-reading-anchor-unstable` (`READING_ANCHOR_UNSTABLE_ATTR`) so sampling
+  rejects hits inside them.
 - A pending `scrollToIndex` may converge through later measurement passes only
   while the viewport remains where that journey last placed it and
   `readerInputRevision` is unchanged. Cancel immediately on reader input or

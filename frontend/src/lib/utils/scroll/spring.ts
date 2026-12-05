@@ -10,7 +10,7 @@ import {
   getCurrentFrameStepMs,
   __resetAnimationFrameCoordinatorForTest,
 } from '../animationFrameBatcher';
-import type { ScrollWriteCaller } from './types';
+import type { FollowWriteCaller } from './types';
 import type { SpringChase, SpringChaseDeps } from './springTypes';
 import {
   createFrameStep,
@@ -116,6 +116,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   let writeRefusalLatched = false;
   let refusalLatchedAt = 0;
   let lastRefusalRetryAt = 0;
+  let tickYielded = false;
 
   function witnessClampIfUnexplained(): boolean {
     if (sentinelEntryTarget < 0 || sentinelEntryClampSeq < 0) return false;
@@ -321,11 +322,13 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     endChaseTelemetry();
   }
 
-  function snapOscillationToBottom(caller: ScrollWriteCaller, top: number): void {
-    deps.writeScrollTop(caller, top, top);
+  function snapOscillationToBottom(caller: FollowWriteCaller, top: number): void {
+    const outcome = deps.writeFollow(caller, top, top);
     motion.reset();
-    sentinelEntryTarget = -1;
-    sentinelEntryClampSeq = -1;
+    if (outcome.status === 'applied') {
+      sentinelEntryTarget = -1;
+      sentinelEntryClampSeq = -1;
+    }
   }
 
   function gateOpen(): boolean {
@@ -340,10 +343,15 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
 
   function writeMotion(current: number, position: number, request: number, target: number, overshot: boolean): number {
     const now = nowMs();
-    if (chaseTelemetry) chaseTelemetry.zeroStepTicks -= 1;
-    const postWriteTop = deps.writeScrollTop(
+    const outcome = deps.writeFollow(
       overshot ? 'spring.overshoot' : 'spring.tick', request, target,
-    ) ?? current;
+    );
+    if (outcome.status !== 'applied') {
+      tickYielded = true;
+      return current;
+    }
+    if (chaseTelemetry) chaseTelemetry.zeroStepTicks -= 1;
+    const postWriteTop = outcome.top;
     if (chaseTelemetry) chaseTelemetry.writeTicks += 1;
     if (position === target) deps.arrival.record(target);
     if (postWriteTop !== current) {
@@ -497,13 +505,19 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       const tickTargetChanged = lastTickTarget >= 0 && target !== lastTickTarget;
       lastTickTarget = target;
       let tickParked = false;
+      tickYielded = false;
       const tickArrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, target));
       deps.arrival.invalidateStale(target, tickArrivalTol);
       witnessClampIfUnexplained();
 
       if (deps.prefersReducedMotion()) {
         if (deps.arrival.shouldWriteExact(target, current, tickArrivalTol)) {
-          deps.arrival.writeExact('spring.arrive', target, tickArrivalTol);
+          const outcome = deps.arrival.writeExact('spring.arrive', target, tickArrivalTol);
+          if (outcome.status !== 'applied') {
+            motion.reset();
+            springFrameHandle = requestFrame(tick);
+            return;
+          }
         }
         cancel();
         return;
@@ -542,15 +556,17 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           if (resumedFromDiscontinuity) {
             const chaseLimitPx = el.clientHeight * SPRING_MAX_CHASE_DISTANCE_VIEWPORTS;
             if (chaseLimitPx > 0 && Math.abs(target - current) > chaseLimitPx) {
-              const catchupReadback = deps.writeScrollTop('spring.catchupSnap', target, target);
-              if (catchupReadback !== undefined && catchupReadback !== current) {
-                current = catchupReadback;
+              const catchupOutcome = deps.writeFollow('spring.catchupSnap', target, target);
+              if (catchupOutcome.status === 'applied' && catchupOutcome.top !== current) {
+                current = catchupOutcome.top;
                 motion.reset();
                 if (chaseTelemetry) chaseTelemetry.distanceJumps += 1;
+              } else if (catchupOutcome.status !== 'applied') {
+                tickYielded = true;
               }
             }
           }
-          if (integrationFrames > 0) {
+          if (!tickYielded && integrationFrames > 0) {
             if (chaseTelemetry) chaseTelemetry.zeroStepTicks += 1;
             current = motion.step(current, target, integrationFrames, grid, writeMotion);
           }
@@ -558,6 +574,11 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       } else {
         motion.park(dtFrames, withinTargetChangeRetainWindow);
         tickParked = true;
+      }
+      if (tickYielded) {
+        motion.reset();
+        springFrameHandle = requestFrame(tick);
+        return;
       }
       recordChaseTick(
         previousFrameTimestamp === null ? null : frameTimestamp - previousFrameTimestamp,
@@ -591,7 +612,12 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
               return;
             }
             if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
-              deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
+              const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
+              if (outcome.status !== 'applied') {
+                motion.reset();
+                springFrameHandle = requestFrame(tick);
+                return;
+              }
             }
             motion.reset();
             if (chaseTelemetry) chaseTelemetry.sentinelTicks += 1;
@@ -621,7 +647,12 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           return;
         }
         if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
-          deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
+          const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
+          if (outcome.status !== 'applied') {
+            motion.reset();
+            springFrameHandle = requestFrame(tick);
+            return;
+          }
         }
         cancel();
         return;

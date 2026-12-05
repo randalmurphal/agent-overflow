@@ -27,6 +27,7 @@
     RowEstimate,
     TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
+  import type { ScrollShiftMark } from '../../utils/scroll/types';
 
   interface Props {
     initialRows: HarnessRow[];
@@ -46,13 +47,13 @@
     onCompensation?: (
       compensation: EngineCompensation,
       preTop?: number | null,
-      clampMark?: number | null,
+      clampMark?: ScrollShiftMark | null,
     ) => void;
     /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
     applyScrollTarget?: (top: number) => void;
     knownScrollTop?: () => number | null;
     liveScrollTopForMutation?: () => number | null;
-    captureShiftMark?: () => number;
+    captureShiftMark?: () => ScrollShiftMark;
     readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture

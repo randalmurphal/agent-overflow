@@ -10,7 +10,12 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
   const refreshIsNearBottom = vi.fn(() => 0);
   const viewportGeometryChanged = vi.fn();
   const contentGeometryProcessed = vi.fn();
-  const writeScrollTop = vi.fn();
+  const writeFollow = vi.fn(() => ({
+    status: 'applied' as const,
+    kind: 'place' as const,
+    top: 0,
+    actualDelta: 0,
+  }));
   const cacheExternalBottomTarget = vi.fn();
 
   const subject = createContentObserver({
@@ -32,7 +37,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
     viewportGeometryChanged,
     contentGeometryForSample: () => null,
     cacheExternalBottomTarget,
-    writeScrollTop,
+    writeFollow,
     resolverStateSnapshot: () => ({
       isAtBottom: true,
       isNearBottom: true,
@@ -63,7 +68,7 @@ function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
     refreshIsNearBottom,
     viewportGeometryChanged,
     contentGeometryProcessed,
-    writeScrollTop,
+    writeFollow,
     cacheExternalBottomTarget,
   };
 }

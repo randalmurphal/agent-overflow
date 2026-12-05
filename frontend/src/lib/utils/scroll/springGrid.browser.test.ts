@@ -45,11 +45,17 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
     targetScrollTop: () => target, currentScrollTop: () => scroller.scrollTop,
     arrival: {
       matches: () => false, record: () => {}, shouldWriteExact: (top) => scroller.scrollTop !== top,
-      writeExact: (_, top) => { scroller.scrollTop = top; }, clear: () => {}, invalidateStale: () => {},
+      writeExact: (_, top) => {
+        const before = scroller.scrollTop;
+        scroller.scrollTop = top;
+        return { status: 'applied', kind: 'follow', top: scroller.scrollTop, actualDelta: scroller.scrollTop - before };
+      },
+      clear: () => {}, invalidateStale: () => {},
     },
-    writeScrollTop: (_, top) => {
+    writeFollow: (_, top) => {
+      const before = scroller.scrollTop;
       scroller.scrollTop = top;
-      return scroller.scrollTop;
+      return { status: 'applied', kind: 'follow', top: scroller.scrollTop, actualDelta: scroller.scrollTop - before };
     },
     liveContentActive: () => true, prefersReducedMotion: () => false,
     scrollGrid: () => grid, forceNextSpringTickTrace: () => {},

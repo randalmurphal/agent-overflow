@@ -81,9 +81,13 @@ scroll controller (`utils/scroll/`).
     snaps, and `grid.ts` calibration probes share `writeCalibratedScrollTop`
     (`scrollTop = value`) so calibration and runtime spring writes cannot
     diverge onto different DOM scroll APIs.
-  - `chokepoint.ts` wraps `ledger.ts` with caller tagging, dev/test C3
-    enforcement (follow-only writers throw while escaped), arrival-readback
-    acceptance, and spring-tick trace sampling. Each spring write carries its
+  - `chokepoint.ts` wraps `ledger.ts` with typed write classes
+    (`writeFollow`, `writePlacement`, `writeShift`), C3 enforcement
+    (follow-only writers throw in dev/test and decline in production while
+    escaped, and yield without mutating DOM or ledger state when main-thread
+    `scrollTop` already shows unobserved non-clamp upward travel),
+    arrival-readback acceptance, and spring-tick trace sampling. Each spring
+    write carries its
     same-tick bottom target; the post-write near-bottom update uses that
     target and the authoritative write readback. RO-backed scrollers still
     refresh geometry each tick, but no longer reread the same range and
@@ -532,21 +536,20 @@ later. Holds and navigations have separate lifetimes in the restore session
 navigation ends every hold when it writes. The verb can only expand, so the
 hold-free path cannot be borrowed for a collapse. The releases are
 not reader-requested (the gate fires precisely because the reader is
-provably elsewhere), but they ride the same transaction: the runs they
-change are out of sight by construction, and the anchor restore is what
-makes that a guarantee for a mid-list reader rather than a property of
-engine estimate compensation. One caveat follows from being unasked: the
+provably elsewhere), and they ride the same pause-lease transaction with
+takeover `'yield'` (reader-asked toggles keep the default `'claim'`). When
+the reader is holding the bottom, the yielded `requestBottom` hands off to
+any armed or active spring instead of writing a bottom that already contains
+a newly appended row. When the reader is NOT holding the bottom (escaped or
+reading older history), an unasked `'yield'` transaction uses `'engine'`
+mode: it skips tail-anchor capture and issues no absolute `scrollToIndex`,
+leaving offscreen above-viewport shrinks to `TimelineVirtualizer`'s relative
+engine compensation (`writeShift`). Reader-asked `'claim'` toggles still
+hold the bottom edge via `captureTimelineTailAnchor` + `scrollToIndex(align: 'end')`.
+One caveat follows from being unasked: the
 gate runs as a 'quiet' pass of the quiet scheduler (`timelineQuietWork.ts`),
 so it never fires while `autoScrollInFlight()` reports a glide running or
-armed. The transaction's bottom-pinned restore is a direct write and would
-snap an animation the reader is watching; explicit clicks keep their
-instant behavior, because for them the snap IS the intent. The stand-down can only
-see motion that exists when the pass runs, so the gate's transaction also
-restores with takeover `'yield'` (reader-asked toggles keep the default
-`'claim'`): a wire append landing between the release and its restore arms
-the structural one-shot, and the yielded `requestBottom` hands the trip to
-the armed spring instead of writing a bottom that already contains the new
-row. The transaction shares the prune's shape (capture intent, pause the
+armed. The transaction shares the prune's shape (capture intent, pause the
 spring, run the change, restore after the flush) and differs in which edge
 it holds:
 
@@ -915,18 +918,24 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 - Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
   shifts (`writeShift`) use `scrollBy({ top, behavior: 'instant' })` so macOS
   WKWebView preserves native ScrollingTree momentum during above-viewport
-  compensations. Spring ticks and placements (`writeScrollTop`) assign
-  `scrollTop = request` directly so they match the `grid.ts` lattice calibration
-  and macOS WKWebView's synchronous `setScrollTop` presentation path. A single
+  compensations. Autonomous follow writes (`writeFollow`) and explicit
+  placements (`writePlacement`) assign `scrollTop = request` directly through
+  `writeCalibratedScrollTop` so they match `grid.ts` lattice calibration and
+  macOS WKWebView's synchronous `setScrollTop` presentation path. `writeFollow`
+  checks live `scrollTop` through the ledger classifier first and refuses
+  without mutating DOM or ledger state if unobserved non-clamp upward travel is
+  already visible on the main thread. A single
   non-mutating `resolvePendingEpoch` decoder is shared by `observe()` and
   `liveTopForMutation()`, handling pre-commit drain events, partial prefix
   commits (with or without coalesced motion), and full commits consistently.
-- Monotonic `clampSeq` and cumulative `totalClampDelta`: incremented whenever
-  the live DOM range shrinks beneath `knownTop` (`knownTop > maxScroll + 1`
-  at the new `maxScroll`). `clampSeq` is never laundered by later writes or
-  reads, so sentinel oscillation recovery checks `clampSeq !== entrySeq`.
-  `captureShiftMark()` scopes negative `writeShift` browser-clamp deductions to
-  clamps witnessed strictly after that compensation was queued.
+- Monotonic `clampSeq`, cumulative `totalClampDelta`, and `knownTopSeq`:
+  `clampSeq` increments whenever the live DOM range shrinks beneath `knownTop`
+  (`knownTop > maxScroll + 1` at the new `maxScroll`), so sentinel oscillation
+  recovery checks `clampSeq !== entrySeq`. `captureShiftMark()` returns an
+  opaque `ScrollShiftMark` (`{ clampDelta, knownTopSeq }`) that scopes negative
+  `writeShift` browser-clamp deductions to clamps witnessed strictly after that
+  compensation was queued and ensures a stale pre-scroll `knownTop` never
+  overrides a fresh `preTop` captured before the shrink.
 - External bottom target rounding: `Math.round(height) - Math.round(viewportHeight)`
   matches CSSOM integer `scrollHeight - clientHeight` during read-free
   streaming frames, and `spring.ts` verifies once against live DOM
@@ -940,8 +949,10 @@ Architectural guardrails:
   (except `grid.ts`'s detached calibration probe) or inside
   `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
   transcript container under `components/chat/` with `use:nestedScroll`.
-- Enforced at runtime in dev/test by `chokepoint.ts`: never allow a
-  follow-only write caller while `escapedFromLock` is true (C3).
+- Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
+  only through `writeFollow`, which throws in dev/test and declines in
+  production while `escapedFromLock` is true (C3) and refuses to overwrite
+  unobserved main-thread non-clamp upward travel.
 - Architecture rules backed by owning code and behavior tests:
   - Route custom scrollbars (`OverlayScrollbar`) through
     `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
