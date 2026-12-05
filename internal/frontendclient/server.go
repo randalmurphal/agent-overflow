@@ -64,8 +64,12 @@ func Serve(cfg Config) (*Server, error) {
 	services, err := newService(ctx, cancel, cfg, computers, bus)
 	if err != nil {
 		cancel()
+		computers.Close()
 		bus.Close()
 		return nil, err
+	}
+	if !cfg.LoopbackOnly {
+		computers.StartNetworkWatch()
 	}
 	dispatcher := transport.NewDispatcher()
 	// These are the existing App wire methods, backed by the same small

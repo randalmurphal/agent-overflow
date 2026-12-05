@@ -48,7 +48,13 @@ and so does 404, the upgrade's own answer for a spent ticket or a dead session.
 whose sockets outlive one access window also runs `KeepRenewed`, which rotates
 before each window closes: a renewal extends the session row every open socket
 keys on, so a carried socket stays authorized without a re-dial. Transient
-failures are reported and retried; a terminal refusal returns `ErrSessionEnded`.
+failures are reported and retried at `renewRetryDelay` while the current access
+window is still open, then with exponential backoff up to five minutes once it
+has lapsed; a terminal refusal returns `ErrSessionEnded`. Transport-level
+reachability failures wrap `ErrUnreachable` (`IsUnreachable`) so an owner such
+as `internal/attachedbackends` can park `KeepRenewed` while a peer is offline
+and rely on `Client.Probe` (credential-free `GET /healthz` through
+`routeTransport`) to detect recovery.
 
 Renewal's shared contract is [session-renewal.md](../../docs/architecture/session-renewal.md).
 Save the proposed successor before sending to `/auth/token/recover`. Never

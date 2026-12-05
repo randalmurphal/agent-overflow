@@ -4163,9 +4163,10 @@ failing for five minutes goes dormant: one probe every five minutes with
 jitter, none at all under a `background` lease, `dormant` and
 `lastConnectedAt` on the status snapshot, and the banner reads "Offline.
 Last seen 12m ago. Checking every 5 minutes." Every demand
-path still probes at once; Retry, a page resume and the foreground
-transition also reset the ladder's age, an RPC or a fresh subscribe
-deliberately does not. Dormancy changes what is DIALED and nothing
+path still probes at once; Retry, `online`, true sleep/thaw (wall-clock gap,
+`resume`, persisted `pageshow`) and the foreground transition also reset the
+ladder's age, while ordinary `visibilitychange`, an RPC or a fresh subscribe
+uses rate-limited passive demand without resetting dormancy. Dormancy changes what is DIALED and nothing
 about what a connection carries. (9) The per-thread flush queue is
 durable (`flush_queue_items`, migration v85): the row is written before
 the in-memory register, deleted through the existing `FlushSettlement`

@@ -118,9 +118,16 @@ export function onManifestBackendsChanged(listener: () => void): () => void {
  * ./backends.ts when it constructs a client — the same one-direction rule
  * as the list above.
  */
+export interface ManifestFetchOptions {
+  /** Explicit user demand (e.g. Retry) that asks a desktop proxy to probe
+   *  live instead of answering from its cached unreachable state. */
+  probe?: boolean;
+}
+
 export type BackendManifestFetcher = (
   descriptor: BackendDescriptor,
   isCurrent?: () => boolean,
+  opts?: ManifestFetchOptions,
 ) => Promise<Bootstrap>;
 
 let fetcher: BackendManifestFetcher | null = null;
@@ -132,11 +139,12 @@ export function setBackendManifestFetcher(next: BackendManifestFetcher): void {
 export function fetchBackendManifest(
   descriptor: BackendDescriptor,
   isCurrent?: () => boolean,
+  opts?: ManifestFetchOptions,
 ): Promise<Bootstrap> {
   if (fetcher === null) {
     return Promise.reject(new Error('backend manifest fetcher not installed'));
   }
-  return fetcher(descriptor, isCurrent);
+  return fetcher(descriptor, isCurrent, opts);
 }
 
 /** Test seam: forget the published list. The fetcher is module wiring and

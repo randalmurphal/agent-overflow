@@ -14,13 +14,15 @@
 //   - internal/transport owns the routes and who may reach them.
 //
 // What this package adds is the set: which profiles exist, what to call
-// them, and one live carrier per profile. It holds no history, no merged
-// view and no reachability probe of the machines it holds — the SPA merges
-// what several backends say, and each socket is the only current answer to
-// whether the machine behind it is awake. Discovery probes candidates a
-// person is about to pair with, and a carried manifest fetch is the page's
-// own request; that fetch is also the one place the far side's verdict on
-// a session is read and acted on.
+// them, one live carrier per profile, and reachability ownership for those
+// carriers. When a carrier observes a transport-level failure, it marks the
+// computer unreachable, parks background session renewal (no open socket needs
+// keeping alive while offline), runs a single credential-free /healthz prober
+// with backoff (woken by OS sleep/wake, network changes, or explicit Retry),
+// answers passive manifest polls immediately, and emits SetReachable once the
+// computer responds again. Discovery probes candidates a person is about to
+// pair with; a carried manifest fetch is still the one place the far side's
+// verdict on a session is read and acted on.
 package attachedbackends
 
 import (
@@ -110,9 +112,11 @@ type Manager struct {
 	// ran, which deviceclient's own tests inject at the release itself.
 	releaseFault error
 	// closed refuses new carriers once Close has begun, and renewals joins
-	// the renewal goroutine each carrier runs.
-	closed   bool
-	renewals sync.WaitGroup
+	// the renewal, reachability-probe, and clock-watch goroutines.
+	closed       bool
+	renewals     sync.WaitGroup
+	netWatchMu   sync.Mutex
+	netWatchStop func()
 	// life ends when shutdown begins (BeginClose), with errShuttingDown as
 	// its cause. Network waits the manager owns end with it: rotations
 	// (deviceclient.WithLifetime), a redemption not yet sent, and the
@@ -247,10 +251,17 @@ func (m *Manager) wire(built *carrier, id string) {
 			(*f)(id)
 		}
 	}
+	built.id = id
+	built.wg = &m.renewals
+	built.life = m.life
 	built.labelGetter, built.platform = m.localLabel, m.platform
 	built.nameSyncChanged = func() { m.notifyChanged(SetChange{Action: SetDeviceNameSync, ID: id}) }
+	built.onReachable = func() {
+		m.notifyChanged(SetChange{Action: SetReachable, ID: id})
+		m.WakeOwnDevices()
+	}
 	built.onEnded = func() { m.endSession(id, built) }
-	built.keepRenewed(id, &m.renewals)
+	built.startRenewal()
 }
 
 // BeginClose is the start of shutdown: it ends the network waits the
@@ -279,6 +290,9 @@ func (m *Manager) BeginClose() {
 // idempotent.
 func (m *Manager) Close() {
 	m.BeginClose()
+	m.netWatchMu.Lock()
+	stopWatch := m.netWatchStop
+	m.netWatchStop = nil
 	m.mu.Lock()
 	m.closed = true
 	held := make([]*carrier, 0, len(m.carriers))
@@ -287,6 +301,10 @@ func (m *Manager) Close() {
 		delete(m.carriers, id)
 	}
 	m.mu.Unlock()
+	if stopWatch != nil {
+		stopWatch()
+	}
+	m.netWatchMu.Unlock()
 	for _, c := range held {
 		c.leave(ErrClosed)
 	}
@@ -573,11 +591,17 @@ func (m *Manager) RepairAddress(ctx context.Context, id, endpoint string) (strin
 		return "", err
 	}
 	route, err := held.client.RepairAddress(ctx, endpoint)
+	if err == nil {
+		held.markReachable()
+	}
 	return route.Endpoint, err
 }
 
 // carrier is one attached machine's live hop.
 type carrier struct {
+	id              string
+	wg              *sync.WaitGroup
+	life            context.Context
 	labelGetter     func() (string, error)
 	platform        string
 	nameSync        atomic.Bool
@@ -585,14 +609,32 @@ type carrier struct {
 	// onEnded is the manager's verdict path (endSession), fired once per
 	// carrier by ended below.
 	onContact     func()
+	onReachable   func()
 	onEnded       func()
 	nameErrorMu   sync.Mutex
 	nameSyncError string
 	ownSyncError  string
 	client        *deviceclient.Client
 	proxy         *backendproxy.Carrier
-	// stopRenewal ends keepRenewed when this carrier leaves the manager.
-	stopRenewal context.CancelFunc
+
+	// reachMu guards reachability state, the renewal goroutine, and the single
+	// per-carrier reachability prober so transitions and Close never race.
+	reachMu          sync.Mutex
+	left             bool
+	unreachable      bool
+	unreachableErr   error
+	reachableAt      time.Time
+	lastProbeAt      time.Time
+	probeDelay       time.Duration
+	probeWindowUntil time.Time
+	renewalRunning   bool
+	stopRenewal      context.CancelFunc
+	probing          bool
+	probeGen         uint64
+	stopProbe        context.CancelFunc
+	probeCh          chan struct{}
+	pendingSignal    probeSignal
+
 	// peers is every connection this carrier opened that is still open
 	// (openRPC), so none outlives the pairing it was opened under.
 	peers peerConns
@@ -609,6 +651,13 @@ func newCarrier(client *deviceclient.Client, name string) (*carrier, error) {
 	if err != nil {
 		return nil, err
 	}
+	built := &carrier{
+		id:          name,
+		client:      client,
+		stopRenewal: func() {},
+		stopProbe:   func() {},
+		probeCh:     make(chan struct{}, 1),
+	}
 	proxy, err := backendproxy.New(backendproxy.Config{
 		WSURL:  wsURL,
 		Paired: client,
@@ -617,45 +666,86 @@ func newCarrier(client *deviceclient.Client, name string) (*carrier, error) {
 		// addressing and is stripped before the request crosses.
 		TransferPrefix: transport.AttachedTransferPrefix + name,
 		Name:           name,
+		OnUpgrade:      built.reached,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &carrier{client: client, proxy: proxy, stopRenewal: func() {}}, nil
+	built.proxy = proxy
+	return built, nil
+}
+
+func (c *carrier) startRenewal() {
+	c.reachMu.Lock()
+	c.startRenewalLocked()
+	c.reachMu.Unlock()
+}
+
+// startRenewalLocked launches keepRenewed while the carrier is live and
+// reachable. Caller holds c.reachMu.
+func (c *carrier) startRenewalLocked() {
+	if c.renewalRunning || c.unreachable || c.left || c.wg == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.renewalRunning = true
+	c.stopRenewal = cancel
+	c.wg.Add(1)
+	go c.keepRenewed(ctx, c.id, c.wg)
 }
 
 // keepRenewed rotates the session before each access window closes for
-// as long as this carrier is held. The page's sockets ride one session for
-// hours, and the far side judges every call on that session's current
-// window; a rotation only at dial time left them refused for age between
-// the window closing and the next dial. A verdict from the far side takes
-// the same path a refused manifest does.
-func (c *carrier) keepRenewed(id string, wg *sync.WaitGroup) {
-	ctx, cancel := context.WithCancel(context.Background())
-	c.stopRenewal = cancel
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := c.client.KeepRenewed(ctx, func(err error) {
-			log.Printf("attachedbackends: renew the session with %s: %v", id, err)
-		})
-		if ctx.Err() != nil || c.ended(err) {
+// as long as this carrier is held and reachable. The page's sockets ride one
+// session for hours, and the far side judges every call on that session's
+// current window; a rotation only at dial time left them refused for age
+// between the window closing and the next dial. A transport-level failure
+// marks the carrier unreachable and parks renewal until reachability returns;
+// a verdict from the far side takes the same path a refused manifest does.
+func (c *carrier) keepRenewed(ctx context.Context, id string, wg *sync.WaitGroup) {
+	defer wg.Done()
+	err := c.client.KeepRenewed(ctx, func(err error) {
+		if c.life != nil && c.life.Err() != nil {
 			return
 		}
-		log.Printf("attachedbackends: session renewal with %s stopped: %v", id, err)
-	}()
+		if deviceclient.IsUnreachable(err) {
+			c.markUnreachable(err)
+			return
+		}
+		log.Printf("attachedbackends: renew the session with %s: %v", id, err)
+	})
+	if ctx.Err() != nil || (c.life != nil && c.life.Err() != nil) || c.ended(err) {
+		return
+	}
+	log.Printf("attachedbackends: session renewal with %s stopped: %v", id, err)
 }
 
 // leave stops what a carrier runs on its own once the manager drops it:
-// its session renewal and every connection it opened, idle or in use. A
-// call on one fails with verdict, the reason the carrier left.
+// its session renewal, reachability prober, and every connection it opened,
+// idle or in use. A call on one fails with verdict, the reason the carrier
+// left.
 func (c *carrier) leave(verdict error) {
-	c.stopRenewal()
+	c.reachMu.Lock()
+	c.left = true
+	stopRenewal := c.stopRenewal
+	stopProbe := c.stopProbe
+	c.stopRenewal = func() {}
+	c.stopProbe = func() {}
+	c.renewalRunning = false
+	c.probing = false
+	c.probeGen++
+	c.reachMu.Unlock()
+	if stopRenewal != nil {
+		stopRenewal()
+	}
+	if stopProbe != nil {
+		stopProbe()
+	}
 	c.peers.close(verdict)
 }
 
 func (c *carrier) reached() {
 	c.lastReachedMs.Store(time.Now().UnixMilli())
+	c.markReachable()
 	if c.onContact != nil {
 		c.onContact()
 	}
@@ -706,6 +796,12 @@ func credentialRefused(status int) bool {
 // transport.AttachedManifest declares, so a field that machine adds later
 // cannot start answering for this page by arriving in a JSON body.
 func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, error) {
+	if !transport.ForceProbe(ctx) {
+		if cause, down := c.unreachableError(); down {
+			c.nudgeProbeFromPassiveDemand()
+			return transport.AttachedManifest{}, errCachedUnreachable(c.id, cause)
+		}
+	}
 	status, body, err := c.proxy.FetchBootstrap(ctx)
 	if err == nil && credentialRefused(status) {
 		// The browser's rule (bootstrap.ts): one renewal, one retry. A
@@ -720,6 +816,12 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 	if err != nil {
 		if c.ended(err) {
 			return transport.AttachedManifest{}, fmt.Errorf("%w: %w", transport.ErrAttachedSessionEnded, err)
+		}
+		if ctx.Err() == nil && (errors.Is(err, backendproxy.ErrUpstreamUnreachable) || deviceclient.IsUnreachable(err)) {
+			c.markUnreachable(err)
+			if transport.ForceProbe(ctx) {
+				c.resetProber()
+			}
 		}
 		return transport.AttachedManifest{}, err
 	}
@@ -755,7 +857,6 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 
 func (c *carrier) CarryUpgrade(w http.ResponseWriter, r *http.Request) {
 	c.syncDeviceName()
-	c.reached()
 	c.proxy.CarryUpgrade(w, r)
 }
 

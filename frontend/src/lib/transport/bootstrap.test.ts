@@ -623,6 +623,23 @@ describe('defaultBootstrap', () => {
     }
   });
 
+  it('appends ?probe=1 for same-origin desktop proxy manifests only when probe is requested', async () => {
+    const fetchMock = vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, backendId: 'b-desk' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchBackendManifest(
+      { id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json' },
+      undefined,
+      { probe: true },
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith('/bootstrap/desk.json?probe=1', expect.anything());
+
+    await fetchBackendManifest(
+      { id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json' },
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith('/bootstrap/desk.json', expect.anything());
+  });
+
   it.each([
     ['a JSON 503 that is not a report', JSON.stringify({ reason: 'draining' })],
     ['a truncated report', '{"reason":"starting","phase":'],

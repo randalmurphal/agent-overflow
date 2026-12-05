@@ -5,6 +5,7 @@ package deviceclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -375,5 +376,218 @@ func TestComputerRoutesAllowColdVPNPath(t *testing.T) {
 	}
 	if sent.Load() != 1 {
 		t.Fatalf("requests sent = %d, want exactly one", sent.Load())
+	}
+}
+
+func TestClientProbe_SingleAndMultiRoute(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	primary, primaryRoute := candidateServer(t, "backend-probe", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	session := Session{
+		BackendID:       "backend-probe",
+		Endpoint:        primaryRoute.Endpoint,
+		CertFingerprint: primaryRoute.CertFingerprint,
+		SessionID:       "s1",
+		Credential:      "c1",
+		RefreshSecret:   "r1",
+	}
+	if _, err := EnrollDeviceKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSession(dir, session); err != nil {
+		t.Fatal(err)
+	}
+	client, err := Open(dir, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-route live probe succeeds.
+	if err := client.Probe(context.Background()); err != nil {
+		t.Fatalf("single-route Probe = %v, want nil", err)
+	}
+
+	// Multi-route probe switches onto a reachable alternative when primary is down.
+	alt, altRoute := candidateServer(t, "backend-probe", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	learnRoutes(t, client, primaryRoute, altRoute)
+	primary.Close()
+	if err := client.Probe(context.Background()); err != nil {
+		t.Fatalf("multi-route Probe with live alternative = %v, want nil", err)
+	}
+
+	// All routes down classifies as ErrUnreachable.
+	alt.Close()
+	if err := client.Probe(context.Background()); err == nil || !IsUnreachable(err) {
+		t.Fatalf("Probe with all routes down = %v, want IsUnreachable", err)
+	}
+
+	// Retired client returns ErrSessionEnded.
+	client.Retire()
+	if err := client.Probe(context.Background()); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("Probe on retired client = %v, want ErrSessionEnded", err)
+	}
+}
+
+func TestRepairAddressPreemptsInFlightStaleRouteSelection(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// Primary and old alternative hang /healthz until canceled.
+	inStaleProbe := make(chan struct{}, 2)
+	staleCanceled := make(chan struct{}, 2)
+	hangingServer := func() (*httptest.Server, computerroute.Route) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/healthz" {
+				select {
+				case inStaleProbe <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case staleCanceled <- struct{}{}:
+				default:
+				}
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(srv.Close)
+		return srv, computerroute.Route{Endpoint: srv.URL, CertFingerprint: servercert.Fingerprint(srv.Certificate().Raw)}
+	}
+	_, primaryRoute := hangingServer()
+	_, oldAltRoute := hangingServer()
+
+	session := Session{
+		BackendID:       "backend-repair",
+		Endpoint:        primaryRoute.Endpoint,
+		CertFingerprint: primaryRoute.CertFingerprint,
+		SessionID:       "s1",
+		Credential:      "c1",
+		RefreshSecret:   "r1",
+		Routes:          []computerroute.Route{primaryRoute, oldAltRoute},
+	}
+	if _, err := EnrollDeviceKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSession(dir, session); err != nil {
+		t.Fatal(err)
+	}
+	client, err := Open(dir, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a background Probe that enters a stale 20s selectRoute flight.
+	probeDone := make(chan error, 1)
+	go func() {
+		probeDone <- client.Probe(context.Background())
+	}()
+	select {
+	case <-inStaleProbe:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale route selection did not start")
+	}
+
+	// Bring up a healthy replacement endpoint with the same pinned cert? Use
+	// candidateServer + learn its cert via RepairAddress using primaryRoute's cert
+	// or add a new trusted route via ObserveComputerRoutes + verify immediate switch.
+	live, liveRoute := candidateServer(t, "backend-repair", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	_ = live
+	if err := client.ObserveComputerRoutes(context.Background(), "backend-repair", []computerroute.Route{liveRoute}); err != nil {
+		t.Fatalf("ObserveComputerRoutes: %v", err)
+	}
+	client.routes.invalidate()
+
+	// The stale selection must have been canceled promptly, and a fresh Probe
+	// must adopt the new route immediately instead of waiting 20s on the old flight.
+	select {
+	case <-staleCanceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("route update did not cancel stale selection flight")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := client.Probe(ctx); err != nil {
+		t.Fatalf("Probe after route update = %v, want immediate nil", err)
+	}
+	<-probeDone
+}
+
+func TestMultiRouteSelectionCancelsOnOwnerLifetimeEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	inProbe := make(chan struct{}, 2)
+	canceled := make(chan struct{}, 2)
+	makeHanging := func() computerroute.Route {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/healthz" {
+				select {
+				case inProbe <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case canceled <- struct{}{}:
+				default:
+				}
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(srv.Close)
+		return computerroute.Route{Endpoint: srv.URL, CertFingerprint: servercert.Fingerprint(srv.Certificate().Raw)}
+	}
+	r1 := makeHanging()
+	r2 := makeHanging()
+
+	session := Session{
+		BackendID:       "backend-life",
+		Endpoint:        r1.Endpoint,
+		CertFingerprint: r1.CertFingerprint,
+		SessionID:       "s1",
+		Credential:      "c1",
+		RefreshSecret:   "r1",
+		Routes:          []computerroute.Route{r1, r2},
+	}
+	if _, err := EnrollDeviceKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSession(dir, session); err != nil {
+		t.Fatal(err)
+	}
+	life, endLife := context.WithCancel(context.Background())
+	client, err := Open(dir, session, WithLifetime(life))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	probeDone := make(chan error, 1)
+	go func() {
+		probeDone <- client.Probe(context.Background())
+	}()
+	select {
+	case <-inProbe:
+	case <-time.After(5 * time.Second):
+		t.Fatal("multi-route selection did not start")
+	}
+
+	endLife()
+
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ending owner lifetime did not cancel multi-route selection probes")
+	}
+	select {
+	case <-probeDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Probe did not return after owner lifetime ended")
 	}
 }

@@ -39,9 +39,11 @@ type dialRoute struct {
 }
 
 type routeSelection struct {
-	done  chan struct{}
-	route *dialRoute
-	err   error
+	done     chan struct{}
+	revision uint64
+	cancel   context.CancelFunc
+	route    *dialRoute
+	err      error
 }
 
 type routeTransport struct {
@@ -103,6 +105,10 @@ func (t *routeTransport) update(routes []computerroute.Route) {
 	}
 	t.alternatives = next
 	t.revision++
+	if t.selecting != nil {
+		t.selecting.cancel()
+		t.selecting = nil
+	}
 	for _, route := range next {
 		if route.Endpoint == t.current.Endpoint && route.CertFingerprint != t.current.CertFingerprint {
 			t.failed = true
@@ -126,6 +132,10 @@ func closeIdleRoute(route *dialRoute) {
 func (t *routeTransport) CloseIdleConnections() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.selecting != nil {
+		t.selecting.cancel()
+		t.selecting = nil
+	}
 	closeIdleRoute(t.initial)
 	closeIdleRoute(t.current)
 	for _, route := range t.alternatives {
@@ -184,13 +194,18 @@ func (t *routeTransport) choose(ctx context.Context) (*dialRoute, error) {
 		return route, nil
 	}
 	flight := t.selecting
-	if flight == nil {
+	if flight == nil || flight.revision != t.revision {
 		if time.Now().Before(t.retryAt) {
 			err := t.lastError
 			t.mu.Unlock()
 			return nil, err
 		}
-		flight = &routeSelection{done: make(chan struct{})}
+		parent := t.owner.lifetime
+		if parent == nil {
+			parent = context.Background()
+		}
+		selCtx, cancel := context.WithTimeout(parent, routeProbeTimeout)
+		flight = &routeSelection{done: make(chan struct{}), revision: t.revision, cancel: cancel}
 		t.selecting = flight
 		current := t.current
 		candidates := append([]*dialRoute(nil), t.alternatives...)
@@ -198,7 +213,7 @@ func (t *routeTransport) choose(ctx context.Context) (*dialRoute, error) {
 		if !slices.ContainsFunc(candidates, func(route *dialRoute) bool { return route.Endpoint == t.initial.Endpoint }) {
 			candidates = append(candidates, t.initial)
 		}
-		go t.selectRoute(flight, candidates, current, t.revision)
+		go t.selectRoute(selCtx, flight, candidates, current, t.revision)
 	}
 	t.mu.Unlock()
 	select {
@@ -209,6 +224,74 @@ func (t *routeTransport) choose(ctx context.Context) (*dialRoute, error) {
 	}
 }
 
+// Probe verifies whether the paired computer is currently reachable using a
+// credential-free GET /healthz. Multi-route clients probe all known routes
+// through route selection and adopt the verified winner; single-route clients
+// verify their endpoint directly.
+func (c *Client) Probe(ctx context.Context) error {
+	if c.Retired() {
+		return ErrSessionEnded
+	}
+	if c.routes == nil {
+		return fmt.Errorf("%w: routes unavailable", ErrUnreachable)
+	}
+	return c.routes.probe(ctx)
+}
+
+func (t *routeTransport) probe(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if t.owner.lifetime != nil {
+		if err := t.owner.lifetime.Err(); err != nil {
+			return err
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := context.AfterFunc(t.owner.lifetime, cancel)
+		defer func() {
+			stop()
+			cancel()
+		}()
+	}
+	t.mu.Lock()
+	hasAlts := len(t.alternatives) > 0
+	if hasAlts {
+		t.failed = true
+		t.retryAt = time.Time{}
+	}
+	current := t.current
+	t.mu.Unlock()
+	t.owner.mu.Lock()
+	backendID := t.owner.session.BackendID
+	t.owner.mu.Unlock()
+	if hasAlts {
+		_, err := t.choose(ctx)
+		if err != nil && ctx.Err() == nil && errors.Is(err, ErrUnreachable) && current.CertFingerprint != "" {
+			// A TLS-pinned current route whose /healthz answers with a version
+			// and empty backendId is this computer booting/migrating before its
+			// store opens; clear failed so Manifest can return startup progress
+			// without adopting an unverified alternative route.
+			if errors.Is(verifyComputerRoute(ctx, current, backendID), errPeerStarting) {
+				t.mu.Lock()
+				if t.current == current {
+					t.failed = false
+				}
+				t.mu.Unlock()
+				return nil
+			}
+		}
+		return err
+	}
+	if err := verifyComputerRoute(ctx, current, backendID); err != nil {
+		if errors.Is(err, errPeerStarting) {
+			return nil
+		}
+		return wrapUnreachable(err)
+	}
+	return nil
+}
+
 // invalidate makes the next request select a route again, at once: a repair
 // just added an address worth preferring over whatever is current.
 func (t *routeTransport) invalidate() {
@@ -217,23 +300,25 @@ func (t *routeTransport) invalidate() {
 	t.mu.Unlock()
 }
 
-func (t *routeTransport) selectRoute(flight *routeSelection, candidates []*dialRoute, failed *dialRoute, revision uint64) {
-	// A cancelled waiter cannot cancel another request's selection. Work
-	// remains bounded to five credential-free probes and one connection deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), routeProbeTimeout)
-	defer cancel()
+func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection, candidates []*dialRoute, failed *dialRoute, revision uint64) {
+	// A cancelled waiter cannot cancel another request's selection, while
+	// route updates, client retirement, and owner lifetime cancel stale flights.
+	defer flight.cancel()
 	t.owner.mu.Lock()
 	backendID := t.owner.session.BackendID
 	t.owner.mu.Unlock()
 	flight.route = firstVerifiedRoute(ctx, candidates, backendID, failed)
 	if flight.route == nil {
-		flight.err = errors.New("deviceclient: no verified route to this computer is reachable")
+		if t.owner.lifetime != nil && t.owner.lifetime.Err() != nil {
+			flight.err = t.owner.lifetime.Err()
+		} else {
+			flight.err = wrapUnreachable(errors.New("deviceclient: no verified route to this computer is reachable"))
+		}
 	}
 	t.mu.Lock()
 	if t.revision != revision {
 		flight.route, flight.err = nil, errors.New("deviceclient: computer routes changed while verifying; retry the connection")
-	}
-	if flight.route != nil {
+	} else if flight.route != nil {
 		old := t.current
 		t.current, t.failed = flight.route, false
 		if old != t.initial && !slices.Contains(t.alternatives, old) {
@@ -256,7 +341,9 @@ func (t *routeTransport) selectRoute(flight *routeSelection, candidates []*dialR
 		})
 	}
 	t.mu.Lock()
-	t.selecting = nil
+	if t.selecting == flight {
+		t.selecting = nil
+	}
 	close(flight.done)
 	t.mu.Unlock()
 }
@@ -344,13 +431,19 @@ func healthProbe(ctx context.Context, step string, client *http.Client, endpoint
 	return response.StatusCode, response.Header, body, nil
 }
 
+var errPeerStarting = errors.New("computer is starting")
+
 // healthIdentity checks that a health body names the paired computer.
 func healthIdentity(body []byte, backendID string) error {
 	var health struct {
+		Version   string `json:"version"`
 		BackendID string `json:"backendId"`
 	}
 	if err := json.Unmarshal(body, &health); err != nil {
 		return err
+	}
+	if health.BackendID == "" && health.Version != "" {
+		return errPeerStarting
 	}
 	if health.BackendID != backendID {
 		return errors.New("route belongs to a different computer")

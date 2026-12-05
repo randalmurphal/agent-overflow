@@ -339,7 +339,7 @@ function clientFor(
   if (staged !== undefined) return staged;
   if (id === HOME_BACKEND) return wsClient;
   return new WSClient({
-    bootstrap: () => fetchBackendManifest(descriptor(), isCurrent),
+    bootstrap: (opts) => fetchBackendManifest(descriptor(), isCurrent, opts),
     // Its own credential slot. Empty on a desktop, where the local
     // process holds the profile and proxies same-origin; a phone's
     // slot per machine is what makes its dial name the right session.
