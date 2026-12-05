@@ -73,12 +73,14 @@ describe('a held connection list', () => {
     const read = setBindingMock('TrackerConnections', () => answers.shift()!);
     const release = acquireTrackerConnections(HOME_BACKEND);
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const old = trackerConnectionsOf(HOME_BACKEND);
     release();
     const again = acquireTrackerConnections(HOME_BACKEND);
     await vi.waitFor(() => expect(trackerConnectionsOf(HOME_BACKEND).loaded).toBe(true));
     late.resolve([trackerConnection({ label: 'Old' })]);
     await flush();
     expect(trackerConnectionsOf(HOME_BACKEND).list[0].label).toBe('New');
+    expect(old).toMatchObject({ loaded: false, list: [], answer: 'none' });
     again();
   });
 

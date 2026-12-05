@@ -112,12 +112,14 @@ describe('a held project board list', () => {
     const read = setBindingMock('ProjectTrackerBoards', () => answers.shift()!);
     const release = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const old = trackerProjectBoardsOf(HOME_BACKEND, 'p1');
     release();
     const again = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
     await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
     late.resolve([a]);
     await flush();
     expect(ids(trackerProjectBoardsOf(HOME_BACKEND, 'p1').list)).toEqual(['2']);
+    expect(old).toMatchObject({ loaded: false, current: false, list: [] });
     again();
   });
 
