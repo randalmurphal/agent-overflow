@@ -54,11 +54,7 @@ import {
   storedBackendEndpoint,
 } from '../../transport/homeEndpoint';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
-import {
-  getSettingsSection,
-  isSettingsOpen,
-  resetSettingsOverlayForTest,
-} from '../../stores/settingsOverlay.svelte';
+import { __resetSelectedBackendForTest, setSelectedBackend } from '../../stores/selectedBackend.svelte';
 
 // The banner is gated behind a 1s boot grace (so a momentary pre-handshake
 // disconnect doesn't flash on mount). Trip it with fake timers.
@@ -92,18 +88,20 @@ describe('<TransportStatusBanner>', () => {
     vi.useRealTimers();
   });
 
-  it('explains a removed target without offering a retry that cannot run', async () => {
-    resetSettingsOverlayForTest();
-    const view = render(ComputerTransportStatus, { backend: 'removed-computer' });
+  it("reports this page's own connection while the chosen computer is not one it has", async () => {
+    setSelectedBackend('not-attached');
+    const view = render(TransportStatusBanner);
     await settleBootGrace();
-    expect(view.getByTestId('transport-status-banner')).toHaveTextContent('This computer was removed. Choose another computer.');
-    expect(view.queryByTestId('transport-status-retry')).toBeNull();
-    // The one action a removed computer has: the page where another one
-    // is chosen — the same destination the shell's Pair again opens.
-    await fireEvent.click(view.getByTestId('transport-status-choose-computer'));
-    expect(isSettingsOpen()).toBe(true);
-    expect(getSettingsSection()).toBe('systems');
-    resetSettingsOverlayForTest();
+    expect(view.queryByTestId('transport-status-banner')).toBeNull();
+    view.unmount();
+
+    h.snapshot = { status: 'disconnected', nextAttemptAt: null };
+    const down = render(TransportStatusBanner);
+    await settleBootGrace();
+    expect(down.getByTestId('transport-status-banner')).toHaveTextContent('Disconnected from the agent backend.');
+    await fireEvent.click(down.getByTestId('transport-status-retry'));
+    expect(h.retry).toHaveBeenCalledTimes(1);
+    __resetSelectedBackendForTest();
   });
 
   it('reserves no layout height on the happy path (connected)', async () => {

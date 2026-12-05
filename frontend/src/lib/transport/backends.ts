@@ -61,6 +61,7 @@ import { grantedScopes, refreshGrantedScopes, forgetGrantedScopes, type ScopeSna
 import { forgetPasskeyOffer } from './passkey';
 import { forgetBiometricStepUpState } from './biometricStepUpState';
 import {
+  backendCatalogKnown,
   defaultBackendDescriptors,
   fetchBackendManifest,
   onManifestBackendsChanged,
@@ -182,6 +183,7 @@ export interface BackendDetachment {
 }
 
 const detachListeners = new Set<(detached: BackendDetachment) => void>();
+const catalogListeners = new Set<() => void>();
 
 // Subscriptions that must exist on EVERY attached backend, so a backend
 // attached later gets them too. ./runtime.ts's event fan-out is the one
@@ -555,6 +557,19 @@ export function onBackendsChanged(listener: () => void): () => void {
 
 function notifyBackendsChanged(): void {
   for (const listener of changeListeners) listener();
+}
+
+/**
+ * Subscribe to the registry holding the whole catalog: after every sync
+ * whose source answered and is known (`backendCatalogKnown`). Before that a
+ * computer the registry lacks may only be one the source has not named yet;
+ * after it, the computer is one this frontend does not have.
+ */
+export function onBackendCatalogSynced(listener: () => void): () => void {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
 }
 
 /**
@@ -967,6 +982,9 @@ export function syncAttachedBackends(): void {
   }
   for (const entry of entries.slice()) {
     if (!keep.has(entry.id)) detachBackend(entry.id);
+  }
+  if (backendCatalogKnown()) {
+    for (const listener of catalogListeners) listener();
   }
 }
 

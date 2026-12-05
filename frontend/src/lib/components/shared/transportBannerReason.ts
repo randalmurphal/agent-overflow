@@ -4,10 +4,7 @@ import type { TransportStatus } from '../../transport/wsClient';
 export type TransportBannerReason = 'outage' | 'checking' | 'syncing' | 'notice';
 
 export interface TransportBannerInput {
-  /**
-   * A paired computer that is still attached. Removal is a fact to act on,
-   * not a drop, so a removed computer is judged as this page's own is.
-   */
+  /** A paired computer, as opposed to this page's own. */
   paired: boolean;
   status: TransportStatus;
   /** The connection is open and a resume check is asking it to answer. */

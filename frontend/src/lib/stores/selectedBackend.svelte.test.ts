@@ -21,7 +21,7 @@ it('remembers this frontend’s explicit computer across launches and catalog or
   const reopened = await import('./selectedBackend.svelte');
   reopened.initializeSelectedBackend([{ id: 'mac' }, { id: 'gpu' }]);
   expect(reopened.selectedBackend()).toBe('gpu');
-  // Catalog removal is not permission to send a command to a different host.
+  // A shell calls this with a list still attaching: a missing computer is not yet a removed one.
   reopened.initializeSelectedBackend([{ id: 'mac' }]);
   expect(reopened.selectedBackend()).toBe('gpu');
 });
