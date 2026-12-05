@@ -189,17 +189,19 @@ endif
 # The `noremote` passes compile the variant without remote access
 # (internal/buildvariant): the desktop half the noremote harness binary
 # uses, the nogui half its WSL payload ships, and its Windows launcher.
+# Each go list is its own assignment, so set -e stops on its failure; a
+# package the template skips is an empty line, which word splitting drops.
 go-build: gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
-	packages=$$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	packages=$$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	if [ -z "$$packages" ]; then echo "ERROR: no Go packages found"; exit 1; fi; \
 	go build $$packages; \
-	nogui=$$(go list -tags nogui -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	nogui=$$(go list -tags nogui -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	if [ -z "$$nogui" ]; then echo "ERROR: no Go packages found for the nogui build"; exit 1; fi; \
 	go build -tags nogui $$nogui; \
-	noremote=$$(go list -tags noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	noremote=$$(go list -tags noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	go build -tags noremote $$noremote; \
-	noremote_nogui=$$(go list -tags nogui,noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	noremote_nogui=$$(go list -tags nogui,noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	go build -tags nogui,noremote $$noremote_nogui; \
 	GOOS=windows CGO_ENABLED=0 go build -tags noremote -o /dev/null ./cmd/agent-overflow-windows
 
@@ -380,13 +382,14 @@ go-lint-host-files: $(GOLANGCI_LINT_BUILD)
 
 # go-vet vets GO_VET_PKGS under each tag set that selects its own files.
 # An explicit package whose files a tag excludes fails go vet, so each pass
-# vets the packages go list finds files for under its tags.
+# vets the packages go list finds files for under its tags. The go list is
+# its own assignment, as in go-build, so set -e stops on its failure.
 GO_VET_PKGS ?= $(GO_PACKAGE_ROOTS)
 go-vet:
 	@set -e; vetted=; for tags in "" nogui noremote; do \
-		packages=$$(go list -e -tags "$$tags" -f '$(GO_HAS_FILES)' $(GO_VET_PKGS) | sed '/^$$/d'); \
+		packages=$$(go list -e -tags "$$tags" -f '$(GO_HAS_FILES)' $(GO_VET_PKGS)); \
 		[ -n "$$packages" ] || continue; \
-		echo "go vet -tags '$$tags': $$(echo "$$packages" | wc -l | tr -d ' ') packages"; \
+		echo "go vet -tags '$$tags': $$(echo $$packages | wc -w | tr -d ' ') packages"; \
 		go vet -tags "$$tags" $$packages; vetted=1; \
 	done; \
 	if [ -z "$$vetted" ]; then echo "ERROR: no Go packages to vet in $(GO_VET_PKGS)"; exit 1; fi

@@ -329,19 +329,47 @@ printf 'agent-overflow/internal/treecheck\\tagent-overflow\\t\\t\\t\\n'
   assert.equal(make(['affected', 'BASE=main']).trim(), 'affected: 1 changed path, none read by a check');
 });
 
-test('make go-vet skips a tag pass that finds no packages and fails when none does', t => {
-  // go list finds the package except under the nogui tag, or never when
-  // NONE is set.
-  const { capture, make } = checkout(t, `case "$1" in
-list) [ -z "$NONE" ] && [ "$4" != nogui ] && echo agent-overflow/internal/a; exit 0;;
-vet) echo "vet $*" >> "$CAPTURE";;
+// fakeGoList lists agent-overflow/internal/a, around empty lines for the
+// packages a template skips, except under SKIP_TAGS; it fails under
+// FAIL_TAGS and lists nothing when NONE is set. go vet and go build log
+// their arguments.
+const fakeGoList = `case "$1" in
+list)
+  tags=; prev=; for arg; do [ "$prev" = -tags ] && tags=$arg; prev=$arg; done
+  [ "$tags" = "\${FAIL_TAGS-none}" ] && { echo "go list failed" >&2; exit 1; }
+  echo; [ -z "$NONE" ] && [ "$tags" != "\${SKIP_TAGS-none}" ] && echo agent-overflow/internal/a; echo; exit 0;;
+vet|build) echo "$*" >> "$CAPTURE";;
 esac
-`);
-  make(['go-vet', 'GO_VET_PKGS=./internal/a']);
+`;
+
+test('make go-vet skips a tag pass that finds no packages and fails when none does', t => {
+  const { capture, make } = checkout(t, fakeGoList);
+  make(['go-vet', 'GO_VET_PKGS=./internal/a'], { SKIP_TAGS: 'nogui' });
   assert.deepEqual(readFileSync(capture, 'utf8').trim().split('\n'),
-    ['vet vet -tags  agent-overflow/internal/a', 'vet vet -tags noremote agent-overflow/internal/a']);
+    ['vet -tags  agent-overflow/internal/a', 'vet -tags noremote agent-overflow/internal/a']);
   assert.throws(() => make(['go-vet', 'GO_VET_PKGS=./internal/a'], { NONE: '1' }),
     error => /no Go packages to vet in \.\/internal\/a/.test(error.stdout));
+  // A go list that fails stops the target; it is not a pass with no packages.
+  unlinkSync(capture);
+  assert.throws(() => make(['go-vet', 'GO_VET_PKGS=./internal/a'], { FAIL_TAGS: 'nogui' }),
+    error => /go list failed/.test(error.stderr));
+  assert.deepEqual(readFileSync(capture, 'utf8').trim().split('\n'), ['vet -tags  agent-overflow/internal/a']);
+});
+
+test('make go-build stops when a go list fails', t => {
+  const { capture, make } = checkout(t, fakeGoList);
+  make(['go-build'], { CI: '1' });
+  assert.deepEqual(readFileSync(capture, 'utf8').trim().split('\n'), [
+    'build agent-overflow/internal/a',
+    'build -tags nogui agent-overflow/internal/a',
+    'build -tags noremote agent-overflow/internal/a',
+    'build -tags nogui,noremote agent-overflow/internal/a',
+    'build -tags noremote -o /dev/null ./cmd/agent-overflow-windows',
+  ]);
+  unlinkSync(capture);
+  assert.throws(() => make(['go-build'], { CI: '1', FAIL_TAGS: 'noremote' }), error => /go list failed/.test(error.stderr));
+  assert.deepEqual(readFileSync(capture, 'utf8').trim().split('\n'),
+    ['build agent-overflow/internal/a', 'build -tags nogui agent-overflow/internal/a']);
 });
 
 test('make fmt-check reads untracked Go files', t => {
