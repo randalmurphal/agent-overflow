@@ -85,6 +85,7 @@ const OPS = [
   'composer-shrink',
   'restore-snap',
   'user-escape',
+  'unobserved-upward-move',
 ] as const;
 type Op = (typeof OPS)[number];
 
@@ -333,6 +334,21 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       case 'user-escape':
         fireWheel(scrollEl, -100);
         return;
+      case 'unobserved-upward-move': {
+        // Native compositor upward move before the scroll event arrives: follow
+        // ticks must yield without overwriting it, then the scroll event lands
+        // and subsequent growth (when idle and still sticky) resumes following.
+        const movedTop = Math.max(0, geom.scrollTop - 80);
+        geom.scrollTop = movedTop;
+        await nextFrame();
+        await nextFrame();
+        expect(geom.scrollTop).toBe(movedTop);
+        fireScroll(scrollEl);
+        if (!controller.escapedFromLock && !controller.autoScrollInFlight() && controller.isSticky) {
+          grow(40);
+        }
+        return;
+      }
     }
   }
 

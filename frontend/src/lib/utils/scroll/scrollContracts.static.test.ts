@@ -74,7 +74,8 @@ describe('scroll architecture static contracts', () => {
     expect(chokepointCode).toBeDefined();
 
     expect(gridCode).toContain('writeCalibratedScrollTop(');
-    expect(ledgerCode).toMatch(/function writeAbsolute[\s\S]*?writeCalibratedScrollTop\(/);
+    expect(ledgerCode).toMatch(/function writePlacement[\s\S]*?writeCalibratedScrollTop\(/);
+    expect(ledgerCode).toMatch(/function writeFollow[\s\S]*?writePlacement\(/);
     expect(ledgerCode).not.toMatch(/from\s+['"]\.\/(?:resolver|overlayScrollbar)['"]/);
     expect(springCode).not.toMatch(/\b(?:writeShift|writeRelativeStep|scrollBy)\b/);
     expect(chokepointCode).not.toMatch(/\bwriteRelativeStep\b/);

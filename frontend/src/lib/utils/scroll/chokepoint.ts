@@ -5,14 +5,20 @@
 // readback, and trace attribution stay consistent by construction.
 
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
+import type { ScrollGrid } from './grid';
 import type { ScrollLedger } from './ledger';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback } from './springTypes';
 import { trace } from './trace';
 import {
   SCROLL_WRITE_CALLER_META,
+  type FollowWriteCaller,
+  type PlacementWriteCaller,
+  type ScrollShiftMark,
   type ScrollWriteCaller,
   type ScrollWriteKind,
+  type ScrollWriteOutcome,
+  type ShiftWriteCaller,
 } from './types';
 
 // Spring-tick writes fire at display rate during a chase — sample 1 in 12
@@ -24,6 +30,7 @@ export type ChokepointWriteKind = ScrollWriteKind;
 export interface WriteChokepointDeps {
   getScrollEl(): HTMLElement | undefined;
   ledger: ScrollLedger;
+  scrollGrid(): ScrollGrid;
   /** ≤1px arrival tolerance over the live/cached scrollTop. */
   scrollTopIsAtTarget(target: number): boolean;
   /** Update the controller's reactive `isNearBottomState` from distance-to-bottom. */
@@ -37,22 +44,30 @@ export interface WriteChokepointDeps {
     pauseDepth: number;
     isNearBottomState: boolean;
   };
+  /** Throw on C3 follow-while-escaped (defaults true in dev/test, false in production). */
+  throwOnEscapedFollow?: boolean;
 }
 
 export interface WriteChokepoint {
-  /** Absolute `scrollTop = value` write (placements, pins, forceStick, scrollToIndex). */
-  writeScrollTop(
-    caller: ScrollWriteCaller,
+  /** Autonomous bottom-follow `scrollTop = value` write (spring ticks, contentRO, anchorRedirect, reconnect). */
+  writeFollow(
+    caller: FollowWriteCaller,
+    value: number,
+    bottomTarget?: number,
+  ): ScrollWriteOutcome;
+  /** Explicit absolute `scrollTop = value` placement (restores, scrollToIndex, scrollbar drag, forceStick). */
+  writePlacement(
+    caller: PlacementWriteCaller,
     value: number,
     bottomTarget?: number,
     kind?: ChokepointWriteKind,
   ): number | undefined;
   /** Relative coordinate-frame shift via `scrollBy({ top: remaining, behavior: 'instant' })`. */
   writeShift(
-    caller: ScrollWriteCaller,
+    caller: ShiftWriteCaller,
     delta: number,
     preTop?: number | null,
-    opts?: { skipClampAdjustment?: boolean; clampMark?: number | null },
+    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
   ): { top: number; actualDelta: number; clampedByBrowser: number } | undefined;
   /** Monotonic clamp counter from the position ledger. */
   clampSeq(): number;
@@ -112,9 +127,12 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
       if (!isAtTarget(target, pos, tolerancePx)) return true;
       return !arrivalReadback.matches(target, pos, tolerancePx);
     },
-    writeExact(caller: ScrollWriteCaller, target: number, tolerancePx?: number): void {
-      const landed = writeScrollTop(caller, target, target);
-      arrivalReadback.record(target, landed, tolerancePx);
+    writeExact(caller: FollowWriteCaller, target: number, tolerancePx?: number): ScrollWriteOutcome {
+      const outcome = writeFollow(caller, target, target);
+      if (outcome.status === 'applied') {
+        arrivalReadback.record(target, outcome.top, tolerancePx);
+      }
+      return outcome;
     },
     clear(): void {
       arrivalReadbackAcceptedTarget = null;
@@ -148,28 +166,92 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     return recordTrace && isUiRenderTraceEnabled();
   }
 
-  function assertContractC3(caller: ScrollWriteCaller): void {
-    if (!(import.meta.env.DEV || import.meta.env.MODE === 'test')) return;
-    if (!SCROLL_WRITE_CALLER_META[caller].followOnly) return;
+  const throwOnEscapedFollow =
+    deps.throwOnEscapedFollow ?? (import.meta.env.DEV || import.meta.env.MODE === 'test');
+
+  function enforceFollowNotEscaped(caller: FollowWriteCaller): boolean {
     const state = deps.traceState();
-    if (state.escapedFromLockState) {
+    if (!state.escapedFromLockState) return true;
+    if (throwOnEscapedFollow) {
       throw new Error(`scroll C3 violation: follow caller "${caller}" wrote while escaped`);
     }
+    return false;
   }
 
   function defaultKindFor(caller: ScrollWriteCaller): ChokepointWriteKind {
     return SCROLL_WRITE_CALLER_META[caller].kind;
   }
 
-  function writeScrollTop(
-    caller: ScrollWriteCaller,
+  function writeFollow(
+    caller: FollowWriteCaller,
+    value: number,
+    bottomTarget?: number,
+  ): ScrollWriteOutcome {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return { status: 'declined', reason: 'detached' };
+    if (!enforceFollowNotEscaped(caller)) {
+      return { status: 'declined', reason: 'escaped' };
+    }
+
+    const kind = defaultKindFor(caller);
+    const shouldTrace = shouldTraceWrite(caller);
+    let beforeTop = 0;
+    let beforeHeight = 0;
+    let beforeClient = 0;
+    if (shouldTrace) {
+      beforeTop = scrollEl.scrollTop;
+      beforeHeight = scrollEl.scrollHeight;
+      beforeClient = scrollEl.clientHeight;
+    }
+
+    const result = ledger.writeFollow(scrollEl, value, bottomTarget, deps.scrollGrid());
+    if (!result.written) {
+      if (isUiRenderTraceEnabled()) {
+        trace('scroll.follow.yield', () => ({
+          caller,
+          requested: Math.round(value),
+          liveTop: Math.round(result.liveTop),
+          travel: Math.round(result.travel),
+          ...deps.traceState(),
+        }));
+      }
+      return { status: 'declined', reason: 'unobserved-travel' };
+    }
+
+    const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
+    deps.setIsNearBottomFromDistance(target - result.after);
+    deps.noteProgrammaticWrite(result.after, kind, result.actualDelta);
+
+    if (shouldTrace) {
+      trace('scroll.write', () => ({
+        caller,
+        requested: Math.round(value),
+        beforeTop: Math.round(beforeTop),
+        afterTop: Math.round(scrollEl.scrollTop),
+        scrollHeight: Math.round(beforeHeight),
+        clientHeight: Math.round(beforeClient),
+        maxTarget: Math.round(Math.max(0, beforeHeight - beforeClient)),
+        taggedTop: result.after,
+        quantizationError: Math.round((value - result.after) * 100) / 100,
+        ...deps.traceState(),
+      }));
+    }
+    return {
+      status: 'applied',
+      kind,
+      top: result.after,
+      actualDelta: result.actualDelta,
+    };
+  }
+
+  function writePlacement(
+    caller: PlacementWriteCaller,
     value: number,
     bottomTarget?: number,
     kind: ChokepointWriteKind = defaultKindFor(caller),
   ): number | undefined {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return undefined;
-    assertContractC3(caller);
 
     const shouldTrace = shouldTraceWrite(caller);
     let beforeTop = 0;
@@ -181,7 +263,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
       beforeClient = scrollEl.clientHeight;
     }
 
-    const result = ledger.writeAbsolute(scrollEl, value, bottomTarget);
+    const result = ledger.writePlacement(scrollEl, value, bottomTarget);
     const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
     deps.setIsNearBottomFromDistance(target - result.after);
     deps.noteProgrammaticWrite(result.after, kind, result.actualDelta);
@@ -204,14 +286,13 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   }
 
   function writeShift(
-    caller: ScrollWriteCaller,
+    caller: ShiftWriteCaller,
     delta: number,
     preTop?: number | null,
-    opts?: { skipClampAdjustment?: boolean; clampMark?: number | null },
+    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
   ): { top: number; actualDelta: number; clampedByBrowser: number } | undefined {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return undefined;
-    assertContractC3(caller);
 
     const shouldTrace = shouldTraceWrite(caller);
     let beforeTop = 0;
@@ -253,7 +334,8 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   }
 
   return {
-    writeScrollTop,
+    writeFollow,
+    writePlacement,
     writeShift,
     clampSeq: () => ledger.clampSeq(),
     arrivalReadback,

@@ -501,6 +501,7 @@
 	bind:this={element}
 	class={className}
 	data-streamdown-last-block={lastRenderedBlockType}
+	data-reading-anchor-unstable={parseIncompleteMarkdown ? '' : undefined}
 >
 	{#if isStatic}
 		{#if staticCompactHtml === null}
