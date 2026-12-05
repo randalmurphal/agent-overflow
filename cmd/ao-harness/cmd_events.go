@@ -56,15 +56,6 @@ func optionalWhere(expr string) (*whereMatcher, error) {
 	return &parsed, nil
 }
 
-func sortedKeys(m map[string]int) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
 // subscribeAndReplay narrows the connection and pulls the retained ring.
 func subscribeAndReplay(ctx context.Context, client *harnessclient.Client, channels []string, history bool) error {
 	if len(channels) > 0 {

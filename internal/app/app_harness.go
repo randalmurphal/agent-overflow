@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"time"
 
 	appbrowser "agent-overflow/internal/browser"
@@ -355,12 +356,7 @@ func (h *harnessHost) ListItems(threadID string, inlinePreviews bool) ([]store.I
 func (h *harnessHost) AwaitSessionEndWork() []string {
 	h.app.threadRequestSettling.Wait()
 	h.app.agentNoticeWork.wg.Wait()
-	live := make([]string, 0)
-	for threadID := range h.app.sessionManager().snapshot() {
-		live = append(live, threadID)
-	}
-	sort.Strings(live)
-	return live
+	return slices.Sorted(maps.Keys(h.app.sessionManager().snapshot()))
 }
 
 func (h *harnessHost) DeleteProject(projectID string) error {

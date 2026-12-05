@@ -2,7 +2,8 @@ package claude
 
 import (
 	"log"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -78,7 +79,7 @@ func (s *Session) noteCapabilities(names []string) {
 
 	if shouldLog {
 		log.Printf("claude: session %s advertises capabilities: %s",
-			s.threadID, strings.Join(sortedCapabilityNames(set), ", "))
+			s.threadID, strings.Join(slices.Sorted(maps.Keys(set)), ", "))
 	}
 }
 
@@ -112,17 +113,5 @@ func (s *Session) Capabilities() []string {
 	}
 	s.liveStateMu.Lock()
 	defer s.liveStateMu.Unlock()
-	return sortedCapabilityNames(s.capabilities)
-}
-
-func sortedCapabilityNames(set map[string]struct{}) []string {
-	if len(set) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(set))
-	for name := range set {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(s.capabilities))
 }

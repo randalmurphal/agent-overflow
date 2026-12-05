@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -507,7 +508,7 @@ func postView(refs []TimeEntryRefView, read, now []store.TimeEntry, applied map[
 		}
 		fmt.Fprintf(&b, " %s %s.", entryName(n.e), strings.TrimSuffix(n.why, "."))
 	}
-	for _, d := range sortedKeys(questions) {
+	for _, d := range slices.Sorted(maps.Keys(questions)) {
 		if questions[d] == 1 {
 			fmt.Fprintf(&b, " 1 question for %s is still open.", dayLabel(d))
 		} else {
@@ -540,15 +541,6 @@ func ReadBackSentence(stale []StaleView) string {
 		parts = append(parts, fmt.Sprintf("The posted time shows on %s after the next read: %s.", DayRange(unread), strings.TrimSuffix(st.Failure.Message, ".")))
 	}
 	return strings.Join(parts, " ")
-}
-
-func sortedKeys(m map[string]int) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // entryName names an entry in a sentence: WEB-12, 1h 30m.

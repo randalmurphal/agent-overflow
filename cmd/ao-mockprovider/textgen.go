@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"agent-overflow/internal/providerschema"
@@ -185,7 +185,7 @@ func cannedValue(node map[string]any, name string) (any, error) {
 	case "object":
 		properties, _ := node["properties"].(map[string]any)
 		out := make(map[string]any, len(properties))
-		for _, key := range sortedPropertyNames(properties) {
+		for _, key := range slices.Sorted(maps.Keys(properties)) {
 			child, ok := properties[key].(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("property %q is not a schema object", key)
@@ -269,13 +269,4 @@ func cannedText(name string) string {
 		return "ao-mockprovider text generation"
 	}
 	return "mock " + name
-}
-
-func sortedPropertyNames(properties map[string]any) []string {
-	names := make([]string, 0, len(properties))
-	for name := range properties {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

@@ -3,7 +3,8 @@ package rollout
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/provider"
@@ -520,19 +521,10 @@ func collabStatusText(raw json.RawMessage) (label, text string) {
 	if json.Unmarshal(raw, &obj) != nil {
 		return "", ""
 	}
-	for _, key := range sortedRawKeys(obj) {
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		var body string
 		_ = json.Unmarshal(obj[key], &body)
 		return key, body
 	}
 	return "", ""
-}
-
-func sortedRawKeys(obj map[string]json.RawMessage) []string {
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

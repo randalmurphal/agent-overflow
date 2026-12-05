@@ -3,6 +3,7 @@ package forgefake
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -184,7 +185,7 @@ func ghJobLogs(e *Engine, c *call, m []string) response {
 // not scoped to a repository, so every seeded GitHub repository is
 // searched.
 func ghAttachment(e *Engine, c *call, m []string) response {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" {
 			continue
@@ -222,15 +223,6 @@ func firstErr(errs ...error) error {
 		}
 	}
 	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // diffFile is one file's line counts in a unified diff.

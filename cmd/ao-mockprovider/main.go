@@ -15,10 +15,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
-	"sort"
 	"syscall"
 
 	"agent-overflow/internal/harness/control"
@@ -245,19 +245,7 @@ func promptFileContent(path string) string {
 }
 
 func claudeMCPServerNames(raw string) []string {
-	return sortedMCPServerNames(claudeMCPServerSpecs(raw))
-}
-
-func sortedMCPServerNames(servers map[string]json.RawMessage) []string {
-	if len(servers) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(servers))
-	for name := range servers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(claudeMCPServerSpecs(raw)))
 }
 
 func randomHex(n int) string {

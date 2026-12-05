@@ -2,6 +2,8 @@ package rollout
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -282,7 +284,7 @@ func (c *converter) applyFileChangeItem(p itemCompletedPayload, item turnItem) {
 	case "completed":
 		ev.enrich.itemStatus = "completed"
 	}
-	if paths := changedPaths(item.Changes); len(paths) > 0 {
+	if paths := slices.Sorted(maps.Keys(item.Changes)); len(paths) > 0 {
 		ev.enrich.extra["files"] = paths
 		ev.input = map[string]any{}
 		if len(paths) == 1 {
@@ -503,7 +505,7 @@ func (c *converter) applyCollabAgentToolCallItem(p itemCompletedPayload, item tu
 		}
 	}
 	var b strings.Builder
-	for _, threadID := range sortedRawKeys(item.AgentsStates) {
+	for _, threadID := range slices.Sorted(maps.Keys(item.AgentsStates)) {
 		label, text := collabStatusText(item.AgentsStates[threadID])
 		nickname := byThread[threadID].AgentNickname
 		writeCollabStatus(&b, names[1], nickname, label, text)

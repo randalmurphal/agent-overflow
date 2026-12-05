@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1375,7 +1376,7 @@ func (s *Subscriber) prepareDeliverEventLocked(e Event) (Event, bool) {
 	// WireBytes is shared across subscribers and must not be mutated.
 	stamped := e
 	stamped.Gap = true
-	stamped.GapThreads = gapThreadList(threads)
+	stamped.GapThreads = slices.Sorted(maps.Keys(threads))
 	if wire, err := encodeEventFrame(stamped); err == nil {
 		stamped.WireBytes = wire
 		return stamped, true
@@ -1490,7 +1491,7 @@ func (s *Subscriber) buildGapMarkerLocked(channel string, threads map[string]str
 		Channel:    channel,
 		Seq:        seq,
 		Gap:        true,
-		GapThreads: gapThreadList(threads),
+		GapThreads: slices.Sorted(maps.Keys(threads)),
 		emitOrder:  s.gappedOrder[channel],
 	}
 	wire, err := encodeEventFrame(marker)
@@ -1645,20 +1646,6 @@ func (s *Subscriber) noteDropLocked(e Event) {
 	}
 	s.hasGapped.Store(true)
 	s.signalLatestWake()
-}
-
-// gapThreadList is the wire form of a gapped channel's set: sorted, and
-// nil for an unattributed loss.
-func gapThreadList(threads map[string]struct{}) []string {
-	if threads == nil {
-		return nil
-	}
-	list := make([]string, 0, len(threads))
-	for id := range threads {
-		list = append(list, id)
-	}
-	slices.Sort(list)
-	return list
 }
 
 // Close detaches the subscriber from the bus and signals Done. Safe

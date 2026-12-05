@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"agent-overflow/internal/harnessclient"
@@ -108,7 +110,7 @@ func eventsCount(e *env, args []string) error {
 			return e.writeJSON(counts)
 		}
 		rows := make([][]string, 0, len(counts))
-		for _, channel := range sortedKeys(counts) {
+		for _, channel := range slices.Sorted(maps.Keys(counts)) {
 			rows = append(rows, []string{channel, fmt.Sprint(counts[channel])})
 		}
 		if len(rows) == 0 {

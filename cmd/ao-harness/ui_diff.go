@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -169,12 +171,12 @@ func diffViewports(before, after uiViewport, thresholdPx float64) uiDiff {
 
 	beforePanes := indexPanes(before.Panes)
 	afterPanes := indexPanes(after.Panes)
-	for _, id := range sortedPaneIDs(afterPanes) {
+	for _, id := range slices.Sorted(maps.Keys(afterPanes)) {
 		if _, ok := beforePanes[id]; !ok {
 			diff.PanesAdded = append(diff.PanesAdded, id)
 		}
 	}
-	for _, id := range sortedPaneIDs(beforePanes) {
+	for _, id := range slices.Sorted(maps.Keys(beforePanes)) {
 		afterPane, ok := afterPanes[id]
 		if !ok {
 			diff.PanesRemoved = append(diff.PanesRemoved, id)
@@ -291,15 +293,6 @@ func indexRows(rows []uiRow) map[string]uiRow {
 		out[row.ItemID] = row
 	}
 	return out
-}
-
-func sortedPaneIDs(panes map[string]uiPane) []string {
-	ids := make([]string, 0, len(panes))
-	for id := range panes {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 // sortedRowIDs keeps DOCUMENT order rather than sorting: a reader scanning

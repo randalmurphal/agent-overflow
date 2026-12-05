@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -108,7 +110,7 @@ func (s *Store) ReconcileImportedForkLineage(
 	for _, source := range sources {
 		sourcesByThread[source.threadID] = source
 		key := ProviderSessionRef{Provider: source.provider, SessionID: source.parentSessionID}
-		parents := sortedClaimants(claims[key])
+		parents := slices.Sorted(maps.Keys(claims[key]))
 		switch len(parents) {
 		case 0:
 			// The parent has not been imported yet. Clearing a stale resolved
@@ -291,15 +293,6 @@ func loadForkGraph(tx *sql.Tx) (map[string]string, error) {
 		return nil, fmt.Errorf("store: thread fork graph rows: %w", err)
 	}
 	return graph, nil
-}
-
-func sortedClaimants(claims map[string]struct{}) []string {
-	result := make([]string, 0, len(claims))
-	for threadID := range claims {
-		result = append(result, threadID)
-	}
-	sort.Strings(result)
-	return result
 }
 
 func forkCycleNodes(graph map[string]string) map[string]bool {

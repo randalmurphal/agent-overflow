@@ -850,7 +850,7 @@ func ghPRCommentsPage(e *Engine, c *call, v graphQLVars) response {
 // repositories on the request's host, with its repository and pull.
 // Callers hold mu.
 func (e *Engine) githubThread(c *call, id string) (*Repo, *Pull, *Thread) {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -901,7 +901,7 @@ func ghRollupContextsPage(e *Engine, c *call, v graphQLVars) response {
 	}
 	repoID, _ := strconv.ParseInt(m[1], 10, 64)
 	number, _ := strconv.Atoi(m[2])
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || r.ID != repoID || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -1062,7 +1062,7 @@ func ghPRStates(e *Engine, c *call, v graphQLVars) response {
 // githubPullNode is the PRStates selection of the pull whose node id is
 // id on the request's host, or nil.
 func (e *Engine) githubPullNode(c *call, id string) map[string]any {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -1322,7 +1322,7 @@ func (e *Engine) ghMutationPull(c *call, v graphQLVars, field string) (*Repo, *P
 	if err != nil {
 		return nil, nil, unhandled("%s: %v", field, err), false
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -1481,7 +1481,7 @@ func ghDismissReview(e *Engine, c *call, v graphQLVars) response {
 	if err := firstErr(err, err1); err != nil {
 		return unhandled("DismissReview: %v", err)
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue

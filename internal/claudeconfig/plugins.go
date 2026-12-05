@@ -3,8 +3,10 @@ package claudeconfig
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -152,12 +154,7 @@ func pluginServerNames(installPath string) ([]string, error) {
 		}
 	}
 
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names, nil
+	return slices.Sorted(maps.Keys(seen)), nil
 }
 
 func addManifestMCPNames(installPath string, spec json.RawMessage, seen map[string]struct{}) error {
