@@ -328,16 +328,17 @@ const ENTITY_BINDING_ALLOWLIST: Record<string, string> = {};
 //
 // The exceptions below are all the same shape: the payload is consumed and
 // dropped — a refetch trigger, a lifecycle signal, a byte stream written into a
-// widget — so there is no entity state to share.
+// widget — so there is no entity state to share. Counts include the import
+// finding and each subscription call.
 const WAILS_EVENT_ALLOWLIST: Record<string, { count: number; reason: string }> = {
   'lib/components/composer/activityRailBackground.svelte.ts':
-    { count: 1, reason: 'a transport gap on its thread is a rate-bounded refetch trigger for the tray; no payload state is kept (the tray\'s deltas arrive through stores/eventsBackgroundTray.ts)' },
+    { count: 2, reason: 'a transport gap on its thread is a rate-bounded refetch trigger for the tray; no payload state is kept (the tray\'s deltas arrive through stores/eventsBackgroundTray.ts)' },
   'lib/components/composer/workspace/EnvPicker.svelte':
-    { count: 1, reason: 'turn/background activity re-fetches the OPEN popover\'s worktree rows; the subscription lives and dies with the popover' },
+    { count: 6, reason: 'turn/background activity re-fetches the OPEN popover\'s worktree rows; the subscription lives and dies with the popover' },
   'lib/components/takecontrol/TakeControlPane.svelte':
-    { count: 1, reason: 'provider:session_died is this pane\'s own close signal — pane lifecycle, not shared state' },
+    { count: 2, reason: 'provider:session_died is this pane\'s own close signal — pane lifecycle, not shared state' },
   'lib/components/takecontrol/TakeControlTerminal.svelte':
-    { count: 1, reason: 'provider:terminal_output is a byte stream written straight into this pane\'s xterm; buffering it in a store would duplicate the terminal\'s scrollback' },
+    { count: 3, reason: 'provider:terminal_output is written into this pane\'s xterm; transport:gap reports interruptions to the terminal' },
 };
 
 // Authored promotion creates a second paint position outside the scrollTop
@@ -898,18 +899,45 @@ function isDollarEffectRootCall(expr: ts.Expression): boolean {
   );
 }
 
-interface ReactiveAstScan {
+interface SourceAstScan {
   readonly reactiveCollectionFindings: string[];
   readonly discardedEffectRoots: string[];
+  readonly wireSubscriptionCalls: string[];
 }
 
-function scanReactiveAst(file: string, text: string): ReactiveAstScan {
+function scanSourceAst(file: string, text: string): SourceAstScan {
   const reactiveCollectionFindings: string[] = [];
   const discardedEffectRoots: string[] = [];
+  const wireSubscriptionCalls: string[] = [];
 
   for (const code of scriptBlocksOf(file, text)) {
     const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const eventNames = new Set(['wailsEventOn']);
+    const eventNamespaces = new Set<string>();
+    for (const statement of sf.statements) {
+      if (!ts.isImportDeclaration(statement) || !statement.importClause || statement.importClause.isTypeOnly) continue;
+      const bindings = statement.importClause.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const binding of bindings.elements) {
+          if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === 'wailsEventOn') eventNames.add(binding.name.text);
+        }
+      } else if (bindings && ts.isNamespaceImport(bindings) && ts.isStringLiteral(statement.moduleSpecifier)
+        && /(?:^|\/)wailsEvents$/.test(statement.moduleSpecifier.text)) {
+        eventNamespaces.add(bindings.name.text);
+      }
+    }
     const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if ((ts.isIdentifier(callee) && eventNames.has(callee.text))
+          || (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)
+            && eventNamespaces.has(callee.expression.text) && callee.name.text === 'wailsEventOn')) {
+          wireSubscriptionCalls.push('calls wailsEventOn');
+        } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)
+          && callee.expression.text === 'Events' && callee.name.text === 'On') {
+          wireSubscriptionCalls.push('calls Events.On, the raw subscription behind wailsEventOn');
+        }
+      }
       if (ts.isExpressionStatement(node) && isDollarEffectRootCall(node.expression)) {
         discardedEffectRoots.push('discards the disposer returned by a standalone $effect.root(...) statement');
       }
@@ -974,6 +1002,7 @@ function scanReactiveAst(file: string, text: string): ReactiveAstScan {
   return {
     reactiveCollectionFindings,
     discardedEffectRoots,
+    wireSubscriptionCalls,
   };
 }
 
@@ -983,7 +1012,7 @@ describe('architecture', () => {
   // nothing but resident bytes.
   const sources = SCANNED.files(SOURCE_EXTENSIONS).map((file) => {
     const text = SCANNED.text(file);
-    const reactiveAst = scanReactiveAst(file, text);
+    const sourceAst = scanSourceAst(file, text);
     return {
       file,
       path: repoPath(file),
@@ -993,8 +1022,9 @@ describe('architecture', () => {
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
       callsSetInterval: SET_INTERVAL_CALL.test(text),
       namesSendOptionsType: SEND_OPTIONS_TYPE.test(text),
-      reactiveCollectionFindings: reactiveAst.reactiveCollectionFindings,
-      discardedEffectRoots: reactiveAst.discardedEffectRoots,
+      reactiveCollectionFindings: sourceAst.reactiveCollectionFindings,
+      discardedEffectRoots: sourceAst.discardedEffectRoots,
+      wireSubscriptionCalls: sourceAst.wireSubscriptionCalls,
       namesDispatchRefusalText: DISPATCH_REFUSAL_TEXT.test(text),
       inStores: file.startsWith(STORES_DIR + sep),
     };
@@ -1331,9 +1361,7 @@ describe('architecture', () => {
         if (parsed.specifier !== '@wailsio/runtime') continue;
         reasons.push('imports @wailsio/runtime directly, which carries the raw Events surface');
       }
-      if (source.callsEventsOn) {
-        reasons.push('calls Events.On, the raw subscription behind wailsEventOn');
-      }
+      reasons.push(...source.wireSubscriptionCalls);
       if (reasons.length > 0) offenders.set(source.path, reasons);
     }
     expectSiteAllowlistExact(
@@ -1342,6 +1370,22 @@ describe('architecture', () => {
       'New violations.',
       'Route the event through the store that owns the entity it describes; see frontend/CLAUDE.md → State Boundaries.',
     );
+  });
+
+  it('counts each wire subscription call, including aliases, without counting comments', () => {
+    const findings = scanSourceAst('sample.svelte', `
+      <script lang="ts">
+        import { wailsEventOn as onEvent } from '../stores/wailsEvents';
+        import * as events from '../stores/wailsEvents';
+        onEvent('one', handler);
+        onEvent('two', handler);
+        events.wailsEventOn('three', handler);
+        Events.On('four', handler);
+        // onEvent('ignored', handler);
+      </script>
+    `).wireSubscriptionCalls;
+    expect(findings).toEqual(['calls wailsEventOn', 'calls wailsEventOn', 'calls wailsEventOn',
+      'calls Events.On, the raw subscription behind wailsEventOn']);
   });
 
   it('keeps lib/harness/ behind its one dynamic import', () => {
@@ -1869,7 +1913,7 @@ describe('architecture', () => {
   });
 
   it('catches non-raw collection state, mutable $state.raw collections, and standalone $effect.root in both .ts and .svelte files', () => {
-    const badTs = scanReactiveAst('sample.svelte.ts', `
+    const badTs = scanSourceAst('sample.svelte.ts', `
       let a = $state(new Map<string, number>());
       let b = $state<Set<string>>(new Set());
       let c = $state.raw(new Map<string, number>());
@@ -1881,7 +1925,7 @@ describe('architecture', () => {
     expect(badTs.reactiveCollectionFindings).toHaveLength(5);
     expect(badTs.discardedEffectRoots).toHaveLength(2);
 
-    const badSvelte = scanReactiveAst('Sample.svelte', `
+    const badSvelte = scanSourceAst('Sample.svelte', `
       <!-- <script lang="ts">$effect.root(() => {});</script> -->
       <script lang="ts">
         let open = $state(new SvelteSet<string>());
@@ -1892,7 +1936,7 @@ describe('architecture', () => {
     expect(badSvelte.reactiveCollectionFindings).toHaveLength(1);
     expect(badSvelte.discardedEffectRoots).toHaveLength(1);
 
-    const ok = scanReactiveAst('ok.svelte.ts', `
+    const ok = scanSourceAst('ok.svelte.ts', `
       // $state(new Map()) and $effect.root(() => {}) in comments are ignored
       const live = new SvelteMap<string, number>();
       let snap = $state.raw<ReadonlyMap<string, number>>(new Map());
