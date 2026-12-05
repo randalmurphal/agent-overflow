@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -7,9 +7,10 @@
 # only caller-supplied copies of provider homes.
 help:
 	@printf '%s\n' \
-		'Build:   make build | make check | make verify' \
-		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make script-tests' \
-		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make bindings-check | make go-vuln' \
+		'Build:   make build | make check | make verify | make frontend-build' \
+		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make script-tests' \
+		'Affected: make affected [BASE=origin/main] | make affected-plan' \
+		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
 		'Harness: make harness | make harness-window | make harness-wsl' \
@@ -188,17 +189,19 @@ endif
 # The `noremote` passes compile the variant without remote access
 # (internal/buildvariant): the desktop half the noremote harness binary
 # uses, the nogui half its WSL payload ships, and its Windows launcher.
+# Each go list is its own assignment, so set -e stops on its failure; a
+# package the template skips is an empty line, which word splitting drops.
 go-build: gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
-	packages=$$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	packages=$$(go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	if [ -z "$$packages" ]; then echo "ERROR: no Go packages found"; exit 1; fi; \
 	go build $$packages; \
-	nogui=$$(go list -tags nogui -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	nogui=$$(go list -tags nogui -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	if [ -z "$$nogui" ]; then echo "ERROR: no Go packages found for the nogui build"; exit 1; fi; \
 	go build -tags nogui $$nogui; \
-	noremote=$$(go list -tags noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	noremote=$$(go list -tags noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	go build -tags noremote $$noremote; \
-	noremote_nogui=$$(go list -tags nogui,noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS) | sed '/^$$/d'); \
+	noremote_nogui=$$(go list -tags nogui,noremote -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' $(GO_PACKAGE_ROOTS)); \
 	go build -tags nogui,noremote $$noremote_nogui; \
 	GOOS=windows CGO_ENABLED=0 go build -tags noremote -o /dev/null ./cmd/agent-overflow-windows
 
@@ -257,15 +260,15 @@ gocache-trim-around = $(gocache-trim-pass); trap 'status=$$?; $(gocache-trim-pas
 # ./internal/app alone runs past 10 minutes. A -timeout in GO_TEST_FLAGS
 # replaces it.
 GO_TEST_EXCLUDE ?=
-# The targets that run cached tests turn VCS stamping off for every Go
-# command they start, the tests' own included. With it on, `go list` and
-# `go build` of a main package run `git status`, which refreshes the index
-# through .git/index.lock and so changes .git's entry in the checkout root's
-# listing; Go keys a cached test result by that listing, so every test that
+# The targets that run cached tests, or list the packages for them, turn
+# VCS stamping off for every Go command they start, the tests' own
+# included. With it on, `go list` and `go build` of a main package run
+# `git status`, which refreshes the index through .git/index.lock and so
+# changes .git's entry in the checkout root's listing; Go keys a cached test result by that listing, so every test that
 # lists the root would rerun after any other package's run. Test binaries
 # carry no VCS stamp either way.
 go-test-tags = $(if $(GO_TEST_TAGS),-tags $(GO_TEST_TAGS))
-go-test go-test-noremote test-race: override GOFLAGS := $(filter-out -buildvcs=false,$(GOFLAGS)) -buildvcs=false
+go-test go-test-noremote test-race affected affected-plan: override GOFLAGS := $(filter-out -buildvcs=false,$(GOFLAGS)) -buildvcs=false
 go-test: netns-tool gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
 	packages=$$(go list $(go-test-tags) $(GO_TEST_PKGS)); \
@@ -377,14 +380,25 @@ go-lint-host-files: $(GOLANGCI_LINT_BUILD)
 	echo "go-lint-host-files:" $$(echo "$$packages" | wc -l) "packages:" $$packages; \
 	$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages
 
+# go-vet vets GO_VET_PKGS under each tag set that selects its own files.
+# An explicit package whose files a tag excludes fails go vet, so each pass
+# vets the packages go list finds files for under its tags. The go list is
+# its own assignment, as in go-build, so set -e stops on its failure.
+GO_VET_PKGS ?= $(GO_PACKAGE_ROOTS)
 go-vet:
-	go vet $(GO_PACKAGE_ROOTS)
-	go vet -tags nogui $(GO_PACKAGE_ROOTS)
-	go vet -tags noremote $(GO_PACKAGE_ROOTS)
+	@set -e; vetted=; for tags in "" nogui noremote; do \
+		packages=$$(go list -e -tags "$$tags" -f '$(GO_HAS_FILES)' $(GO_VET_PKGS)); \
+		[ -n "$$packages" ] || continue; \
+		echo "go vet -tags '$$tags': $$(echo $$packages | wc -w | tr -d ' ') packages"; \
+		go vet -tags "$$tags" $$packages; vetted=1; \
+	done; \
+	if [ -z "$$vetted" ]; then echo "ERROR: no Go packages to vet in $(GO_VET_PKGS)"; exit 1; fi
 
-# gofmt -l prints nothing when every tracked Go file is formatted.
+# gofmt -l prints nothing when every Go file is formatted: tracked files
+# and untracked ones git does not ignore. A file gofmt cannot parse fails
+# it (set -e) with gofmt's error.
 fmt-check:
-	@unformatted=$$(git ls-files -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
+	@set -e; unformatted=$$(git ls-files --cached --others --exclude-standard -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
 	if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 
 # go.mod and go.sum must already be tidy. Development builds run `go mod
@@ -419,15 +433,19 @@ $(FRONTEND_DEPS): frontend/pnpm-lock.yaml
 
 # frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json)
 # with warnings denied across the whole tree.
-OXLINT_FLAGS ?=
 frontend-lint: $(FRONTEND_DEPS)
-	cd frontend && pnpm exec oxlint --deny-warnings $(OXLINT_FLAGS)
+	cd frontend && pnpm exec oxlint --deny-warnings
 
 # frontend-deadcode runs knip over the frontend, counting the Playwright
 # suite's imports (knip.config.ts): a file, export, type or dependency
 # nothing uses fails it.
 frontend-deadcode: $(FRONTEND_DEPS)
 	cd frontend && pnpm run deadcode
+
+# svelte-check type-checks the frontend; frontend-build writes the
+# production bundle to frontend/dist, which the root package embeds.
+svelte-check frontend-build: $(FRONTEND_DEPS)
+	cd frontend && pnpm run $(if $(filter svelte-check,$@),check,build)
 
 # test-race exercises the concurrency-sensitive packages under -race.
 # Scoped to packages with non-trivial goroutine wiring rather than the
@@ -924,6 +942,19 @@ test: $(FRONTEND_DEPS)
 vitest-unit vitest-browser: netns-tool $(FRONTEND_DEPS)
 	cd frontend && AO_PERF_CONTRACT=1 "$(NETNS)" pnpm run $(if $(filter vitest-browser,$@),test:browser,test)$(if $(VITEST_BASE),:affected '$(VITEST_BASE)')
 
+# vitest-test-selection and vitest-stall-watchdog run the checks of the
+# Vitest tooling (scripts/ci-suites.mjs vitestChecks) that CI's vitest job
+# runs after the unit and browser projects.
+vitest-test-selection vitest-stall-watchdog: netns-tool $(FRONTEND_DEPS)
+	cd frontend && "$(NETNS)" pnpm run check:$(patsubst vitest-%,%,$@)
+
+# affected runs, as Make goals, the checks the diff from the merge base of
+# BASE and HEAD can affect, untracked files included, and stops at the
+# first failure (scripts/affected.mjs); affected-plan prints them.
+BASE ?= origin/main
+affected affected-plan:
+	@GO_PACKAGE_ROOTS="$(GO_PACKAGE_ROOTS)" AO_MAKE="$(MAKE)" node scripts/affected.mjs $(if $(filter affected-plan,$@),--plan) "$(BASE)"
+
 # script-tests runs the tests of the scripts under scripts/: every
 # scripts/*.test.mjs and the shell scripts' own tests.
 script-tests: netns-tool
@@ -934,7 +965,7 @@ script-tests: netns-tool
 
 check: $(FRONTEND_DEPS)
 	$(MAKE) go-build
-	cd frontend && pnpm run check
+	$(MAKE) svelte-check
 
 verify:
 	./scripts/release-check.sh
