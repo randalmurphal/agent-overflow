@@ -406,4 +406,7 @@ test('make fmt-check reads untracked Go files', t => {
   make(['fmt-check']);
   write(repo, 'internal/a/a.go', 'package a\nfunc  F( ) {}\n');
   assert.throws(() => make(['fmt-check']), error => /gofmt needed:\s+internal\/a\/a\.go/.test(error.stdout));
+  // A file gofmt cannot parse fails the check with gofmt's error.
+  write(repo, 'internal/a/a.go', 'package a\nfunc (\n');
+  assert.throws(() => make(['fmt-check']), error => /internal\/a\/a\.go:\d+:\d+: expected/.test(error.stderr));
 });

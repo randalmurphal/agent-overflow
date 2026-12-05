@@ -395,9 +395,10 @@ go-vet:
 	if [ -z "$$vetted" ]; then echo "ERROR: no Go packages to vet in $(GO_VET_PKGS)"; exit 1; fi
 
 # gofmt -l prints nothing when every Go file is formatted: tracked files
-# and untracked ones git does not ignore.
+# and untracked ones git does not ignore. A file gofmt cannot parse fails
+# it (set -e) with gofmt's error.
 fmt-check:
-	@unformatted=$$(git ls-files --cached --others --exclude-standard -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
+	@set -e; unformatted=$$(git ls-files --cached --others --exclude-standard -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
 	if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 
 # go.mod and go.sum must already be tidy. Development builds run `go mod
