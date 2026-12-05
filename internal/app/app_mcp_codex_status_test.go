@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"os"
@@ -470,13 +471,13 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"codex-thread-mcp","turns":[]}}}\n' "$id"
         ;;
       *'"method":"mcpServerStatus/list"'*)
-        if [ ! -f ` + shellQuote(notifSentMarker) + ` ]; then
-            : > ` + shellQuote(notifSentMarker) + `
+        if [ ! -f ` + stringsx.ShellQuote(notifSentMarker) + ` ]; then
+            : > ` + stringsx.ShellQuote(notifSentMarker) + `
 ` + notifLines.String() + `        fi
         printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" '` + listResult + `'
         ;;
       *'"method":"config/mcpServer/reload"'*)
-        printf '%s\n' "$line" >> ` + shellQuote(capture) + `
+        printf '%s\n' "$line" >> ` + stringsx.ShellQuote(capture) + `
         printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
         ;;
     esac
@@ -598,7 +599,7 @@ func TestCodexMCPMenuToggleRoundTrip(t *testing.T) {
 	script := strings.Replace(mockScript(t, binary), "set -u", "set -u\nruntimeResult='"+off+"'", 1)
 	script = strings.Replace(script, "\"$id\" '"+off+"'", `"$id" "$runtimeResult"`, 1)
 	script = strings.Replace(script, `*'"method":"config/mcpServer/reload"'*)`, `*'"method":"config/mcpServer/reload"'*)
-        if /usr/bin/grep -q 'enabled = true' `+shellQuote(configPath)+`; then
+        if /usr/bin/grep -q 'enabled = true' `+stringsx.ShellQuote(configPath)+`; then
             runtimeResult='`+on+`'
         else
             runtimeResult='`+off+`'

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker/trackerapi"
 )
 
@@ -326,7 +327,7 @@ func (c *Client) findUser(ctx context.Context, who string, picked bool, scope *A
 			return u, nil
 		}
 	}
-	return User{}, &MatchError{What: "user who can be assigned " + firstNonEmpty(q.Issue, "in "+q.Project), Input: who}
+	return User{}, &MatchError{What: "user who can be assigned " + stringsx.FirstNonEmptyTrimmed(q.Issue, "in "+q.Project), Input: who}
 }
 
 // eligible reports a user a value may name: active and not an app.

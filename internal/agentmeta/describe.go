@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -116,7 +117,7 @@ func headline(d Described) string {
 	}
 	names := make([]string, 0, len(d.Facts.Threads))
 	for _, thread := range d.Facts.Threads {
-		names = append(names, firstNonEmpty(thread.Title, thread.ThreadID))
+		names = append(names, stringsx.FirstNonEmpty(thread.Title, thread.ThreadID))
 	}
 	return strings.Join(names, ", ")
 }
@@ -259,12 +260,3 @@ var (
 	quotedWakeToken = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"`)
 	wakeEscape      = regexp.MustCompile(`\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)`)
 )
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}

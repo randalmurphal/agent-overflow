@@ -210,7 +210,7 @@ func (c *converter) applyExecCommandEnd(env envelope) {
 			cwd:      p.Cwd,
 			exitCode: p.ExitCode,
 			isError:  p.ExitCode != nil && *p.ExitCode != 0,
-			output:   firstNonEmpty(p.AggregatedOutput, p.Stdout, p.Stderr),
+			output:   firstNonBlank(p.AggregatedOutput, p.Stdout, p.Stderr),
 			extra:    map[string]any{},
 		},
 	}
@@ -237,7 +237,7 @@ func (c *converter) applyPatchApplyEnd(env envelope) {
 		itemType: "fileChange",
 		what:     "patch result",
 		enrich: toolEnrichment{
-			output:    firstNonEmpty(p.Stdout, p.Stderr),
+			output:    firstNonBlank(p.Stdout, p.Stderr),
 			diffPatch: assembleUnifiedPatch(p.Changes),
 			extra:     map[string]any{},
 		},
@@ -426,7 +426,8 @@ func (c *converter) applyWebSearchEnd(env envelope) {
 	c.applyEndEvent(ev)
 }
 
-func firstNonEmpty(values ...string) string {
+// firstNonBlank skips blank values but preserves the original whitespace.
+func firstNonBlank(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
 			return v

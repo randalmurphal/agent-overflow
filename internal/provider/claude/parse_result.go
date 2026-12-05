@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // parseResult converts a Claude `result` envelope into an
@@ -93,7 +94,7 @@ func (p *Parser) parseResult(threadID string, raw map[string]json.RawMessage, no
 	// asked for the abort) — leave the error path alone in that case.
 	var errorMessage string
 	if !aborted && (isErrorSubtype(subtype) || (subtype == "success" && isError)) {
-		errorMessage = firstNonEmpty(joinErrors(raw["errors"]), boundedProviderErrorMessage(readRawString(raw["result"])))
+		errorMessage = stringsx.FirstNonEmpty(joinErrors(raw["errors"]), boundedProviderErrorMessage(readRawString(raw["result"])))
 	}
 
 	if aborted {

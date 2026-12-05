@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // Subagent reasoning effort (claude-wire.md §"Agent effort").
@@ -403,7 +404,7 @@ func (p *Parser) observeMirroredRunEfforts(threadID, agentID, metadataToolUseID 
 			}
 			p.runEffortSourceRows.set(row.uuid, struct{}{})
 		}
-		rowID := firstNonEmpty(p.taskToolUseRef(agentID).ToolUseID, metadataToolUseID)
+		rowID := stringsx.FirstNonEmpty(p.taskToolUseRef(agentID).ToolUseID, metadataToolUseID)
 		events = append(events, p.recordRunEffort(threadID, agentID, rowID, row.effort, now)...)
 	}
 	return events

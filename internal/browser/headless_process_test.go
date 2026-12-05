@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 
 	"agent-overflow/internal/testutil/mockexec"
 )
@@ -96,7 +97,7 @@ func TestAChromiumGroupStopCouldNotKillStaysWatched(t *testing.T) {
 // No browser starts without a reaper to end it with the backend.
 func TestStartChromiumRefusesALaunchNoReaperWatches(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
-	binary := writeChromiumScript(t, "touch "+shellQuote(marker)+"\n")
+	binary := writeChromiumScript(t, "touch "+stringsx.ShellQuote(marker)+"\n")
 	if _, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), nil, binary, nil, nil); !errors.Is(err, procutil.ErrNoReaper) {
 		t.Fatalf("start without a reaper: %v, want ErrNoReaper", err)
 	}
@@ -143,7 +144,7 @@ func TestStartChromiumKeepsReadingAfterTheEndpoint(t *testing.T) {
 			// Sixteen times a Linux pipe's default capacity.
 			"head -c 1048576 /dev/zero\n"+
 			"head -c 1048576 /dev/zero >&2\n"+
-			"echo done > "+shellQuote(marker)+"\n"+
+			"echo done > "+stringsx.ShellQuote(marker)+"\n"+
 			"exec sleep 300\n")
 	process, wsURL, err := startChromium(testLaunchContext(t, headlessTestDeadline), procutiltest.Reaper(), binary, nil, nil)
 	if err != nil {
@@ -174,7 +175,7 @@ func TestStartChromiumInheritsTheEnvironment(t *testing.T) {
 	t.Setenv("AO_HEADLESS_TEST_MARKER", "from the backend")
 	seen := filepath.Join(t.TempDir(), "env")
 	binary := writeChromiumScript(t,
-		"printf '%s' \"$AO_HEADLESS_TEST_MARKER\" > "+shellQuote(seen)+"\n"+
+		"printf '%s' \"$AO_HEADLESS_TEST_MARKER\" > "+stringsx.ShellQuote(seen)+"\n"+
 			"echo 'DevTools listening on "+fakeDevToolsURL+"' >&2\n"+
 			"exec sleep 300\n")
 	process, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), procutiltest.Reaper(), binary, nil, nil)
@@ -196,7 +197,7 @@ func TestStartChromiumInheritsTheEnvironment(t *testing.T) {
 func TestStartChromiumFailsWhenTheOutputEndsWithoutAnEndpoint(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	binary := writeChromiumScript(t,
-		"echo $$ > "+shellQuote(pidFile)+"\n"+
+		"echo $$ > "+stringsx.ShellQuote(pidFile)+"\n"+
 			"echo 'Missing X server or $DISPLAY' >&2\n"+
 			"exec >&- 2>&-\n"+
 			"exec sleep 300\n")
@@ -252,7 +253,7 @@ func TestStartChromiumTimesOutAndReapsASilentBrowser(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	binary := writeChromiumScript(t,
 		"echo 'still starting' >&2\n"+
-			"echo $$ > "+shellQuote(pidFile)+"\n"+
+			"echo $$ > "+stringsx.ShellQuote(pidFile)+"\n"+
 			"exec sleep 300\n")
 	bound := newLaunchBound(t)
 	launched := make(chan error, 1)
@@ -281,7 +282,7 @@ func TestStopKeepsOutputTheReaderHasNotTakenYet(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	binary := writeChromiumScript(t,
 		"echo 'Failed to move to new namespace' >&2\n"+
-			"echo $$ > "+shellQuote(pidFile)+"\n"+
+			"echo $$ > "+stringsx.ShellQuote(pidFile)+"\n"+
 			"exec sleep 300\n")
 	output, input, err := os.Pipe()
 	if err != nil {

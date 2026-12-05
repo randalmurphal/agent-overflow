@@ -325,7 +325,7 @@ func (in githubMergeInputs) conditions(status string) (blockers, settled []Merge
 	var counted, approvedBy, changesBy []string
 	var changeRequests []ChangeRequest
 	for _, review := range in.pull.LatestOpinionatedReviews.Nodes {
-		name := firstNonEmpty(review.Author.Name, review.Author.Login)
+		name := firstNonBlank(review.Author.Name, review.Author.Login)
 		switch strings.ToUpper(review.State) {
 		case "APPROVED":
 			approvedBy = append(approvedBy, name)
@@ -713,7 +713,7 @@ func githubReviewEvents(items []githubTimelineItemRaw) []ReviewEvent {
 		case "ReviewRequestedEvent":
 			event.Kind = EventReviewRequested
 			if reviewer := item.RequestedReviewer; reviewer != nil {
-				event.Ref = firstNonEmpty(reviewer.Login, reviewer.CombinedSlug)
+				event.Ref = firstNonBlank(reviewer.Login, reviewer.CombinedSlug)
 			}
 		default:
 			continue

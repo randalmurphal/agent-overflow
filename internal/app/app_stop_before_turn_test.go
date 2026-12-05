@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/triage"
@@ -33,7 +34,7 @@ const (
 // interrupt, and after the stops-th one resolves the message as resolution.
 func writeClaudeStopBeforeTurnBinary(t *testing.T, resolution string, stops int) string {
 	t.Helper()
-	static := func(line string) string { return "      printf '%s\\n' " + shellQuote(line) + "\n" }
+	static := func(line string) string { return "      printf '%s\\n' " + stringsx.ShellQuote(line) + "\n" }
 	lifecycle := func(state string) string {
 		return `      printf '{"type":"command_lifecycle","command_uuid":"%s","state":"` + state + `"}\n' "$uuid"` + "\n"
 	}

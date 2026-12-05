@@ -2,12 +2,12 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -325,13 +325,9 @@ func writeClaudeMarkerBinary(t *testing.T, markerPath string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "claude-marker.sh")
-	script := "#!/bin/sh\nprintf started >" + shellQuote(markerPath) + "\ncat >/dev/null\n"
+	script := "#!/bin/sh\nprintf started >" + stringsx.ShellQuote(markerPath) + "\ncat >/dev/null\n"
 	mockexec.Write(t, path, script)
 	return path
-}
-
-func shellQuote(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 // TestInterruptTurn_SerializesWithThreadLock pins R12-5 (round 12):

@@ -229,7 +229,7 @@ func (c PRLabelChange) Validate() error {
 		case strings.TrimSpace(key) == "":
 			return fmt.Errorf("label %q carries no id", label.Name)
 		case seen[key]:
-			return fmt.Errorf("label %s is named twice", firstNonEmpty(label.Name, key))
+			return fmt.Errorf("label %s is named twice", firstNonBlank(label.Name, key))
 		}
 		seen[key] = true
 	}

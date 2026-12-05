@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/usermessage"
@@ -204,7 +205,7 @@ func agentMessageLabelCases(t *testing.T) []agentMessageLabelCase {
 		if w.Cause.Code == threadtools.CauseUserStop {
 			kind = "stopped"
 		}
-		add("made in a past thread: "+kind+" from "+strconv.Itoa(len(w.Sources))+" sources, "+firstNonEmpty(w.Cause.Answer(w.Text), "no text"), text, meta)
+		add("made in a past thread: "+kind+" from "+strconv.Itoa(len(w.Sources))+" sources, "+stringsx.FirstNonEmptyTrimmed(w.Cause.Answer(w.Text), "no text"), text, meta)
 	}
 	text, meta = answer(threadtools.Wake{Kind: threadtools.WakeReply, Sources: []threadtools.WakeSource{{Title: worker, ThreadID: "t-worker", Tokens: []string{"tok-1"}}}, Text: "Untitled reply."}, nil)
 	add("a reply whose attribution names no thread", text, meta)

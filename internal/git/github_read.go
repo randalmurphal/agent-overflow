@@ -880,7 +880,7 @@ func githubCheckSummary(checks []CheckStatus) CheckSummary {
 }
 
 func addCheckBucket(summary *CheckSummary, check CheckStatus) {
-	switch strings.ToUpper(firstNonEmpty(check.Conclusion, check.Status)) {
+	switch strings.ToUpper(firstNonBlank(check.Conclusion, check.Status)) {
 	case "SUCCESS":
 		summary.Success++
 	case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
@@ -894,7 +894,8 @@ func addCheckBucket(summary *CheckSummary, check CheckStatus) {
 	}
 }
 
-func firstNonEmpty(values ...string) string {
+// firstNonBlank skips blank values but preserves the original whitespace.
+func firstNonBlank(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
 			return value

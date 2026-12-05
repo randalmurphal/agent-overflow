@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 const maxTrackedDirectSlashCommands = 64
@@ -274,7 +275,7 @@ func (p *Parser) finishMirroredCommand(threadID, commandUUID string, terminal pr
 		metaFields["directCommandFork"] = true
 		metaFields["skillFork"] = map[string]string{
 			"agentId":     command.agentID,
-			"commandName": firstNonEmpty(command.skillName, command.command.Name),
+			"commandName": stringsx.FirstNonEmpty(command.skillName, command.command.Name),
 		}
 	}
 	var content strings.Builder
@@ -299,7 +300,7 @@ func (p *Parser) finishMirroredCommand(threadID, commandUUID string, terminal pr
 			resultMeta.AgentResult = &provider.CommandAgentResultMeta{
 				LaunchID:   command.launchID,
 				SourceKind: "skill",
-				SourceName: firstNonEmpty(command.skillName, command.command.Name),
+				SourceName: stringsx.FirstNonEmpty(command.skillName, command.command.Name),
 			}
 			output.Meta, _ = json.Marshal(resultMeta)
 			// Keep the result top-level. Parenting it to the Skill would make the

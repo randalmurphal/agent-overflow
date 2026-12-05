@@ -1437,11 +1437,8 @@ func (p *Parser) clearSnapshotRecoveryState() {
 }
 
 // firstNonEmpty is a tiny alias for stringsx.FirstNonEmpty. Kept package-
-// local so the dense parser expressions (firstNonEmpty(a, b, c)) stay
+// local so the dense parser expressions (stringsx.FirstNonEmpty(a, b, c)) stay
 // readable; the behavior matches exactly — return the first v != "".
-func firstNonEmpty(values ...string) string {
-	return stringsx.FirstNonEmpty(values...)
-}
 
 // toolProgressActivity is deliberately session-only. Synthetic heartbeat tool
 // IDs are not tool starts, and elapsed time does not open or complete a turn.

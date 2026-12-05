@@ -30,6 +30,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionfork"
+	"agent-overflow/internal/stringsx"
 )
 
 // isReplayEnvelope reports whether a `user` envelope is the CLI's
@@ -267,7 +268,7 @@ func (p *Parser) parseUserReplay(threadID string, raw map[string]json.RawMessage
 		return events, nil
 	}
 
-	providerItemID := firstNonEmpty(msg.ID, readRawString(raw["uuid"]))
+	providerItemID := stringsx.FirstNonEmpty(msg.ID, readRawString(raw["uuid"]))
 	parentUUID := readRawString(raw["parentUuid"])
 	// The echo's content blocks, fingerprinted. This is the ONLY signal that
 	// distinguishes the CLI's boundary-drain merge from an ordinary ack: the
@@ -332,7 +333,7 @@ func (p *Parser) parseUserReplay(threadID string, raw map[string]json.RawMessage
 		// renders the peer's words rather than XML — but never to empty:
 		// an unparseable body keeps the original text, because losing the
 		// message entirely is the failure this branch exists to prevent.
-		content = firstNonEmpty(peer.Body, content)
+		content = stringsx.FirstNonEmpty(peer.Body, content)
 	}
 
 	return []provider.ProviderEvent{{
@@ -374,9 +375,9 @@ type CrossSessionMessage struct {
 // origin and the wrapper are two views of one delivery, and either can be
 // missing a piece the other has.
 func (m CrossSessionMessage) merge(fallback CrossSessionMessage) CrossSessionMessage {
-	m.From = firstNonEmpty(m.From, fallback.From)
-	m.Name = firstNonEmpty(m.Name, fallback.Name)
-	m.Body = firstNonEmpty(m.Body, fallback.Body)
+	m.From = stringsx.FirstNonEmpty(m.From, fallback.From)
+	m.Name = stringsx.FirstNonEmpty(m.Name, fallback.Name)
+	m.Body = stringsx.FirstNonEmpty(m.Body, fallback.Body)
 	return m
 }
 
