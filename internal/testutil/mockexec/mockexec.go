@@ -12,8 +12,8 @@
 // WriteFile and CopyFile are for an executable whose bytes must be the file
 // itself. They install it through procutil.InstallExecutable, as every
 // executable test code writes must be:
-// TestEveryTestExecutableIsWrittenWithForksHeldOff fails test code that
-// writes one any other way.
+// internal/treecheck's EveryTestExecutableIsWrittenWithForksHeldOff fails
+// test code that writes one any other way.
 //
 // The package depends only on the standard library, procutil and reporoot,
 // none of which imports another package of this module, so any test package

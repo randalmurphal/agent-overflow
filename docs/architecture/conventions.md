@@ -55,8 +55,8 @@ reads) writes it with `mockexec.WriteFile` or `mockexec.CopyFile`, which
 replace what is at the path and hold process starts off while the new file is
 open for writing (`procutil.InstallExecutable`, `CopyExecutable`): a child a parallel test forks
 then keeps the file busy, and running it fails with "text file busy".
-`TestEveryTestExecutableIsWrittenWithForksHeldOff` fails any other write of an
-executable in test code.
+`internal/treecheck`'s `EveryTestExecutableIsWrittenWithForksHeldOff` fails
+any other write of an executable in test code.
 
 Use temporary roots and explicit fixtures. Tests must not depend on shared
 machine state. Session-capable fixtures follow

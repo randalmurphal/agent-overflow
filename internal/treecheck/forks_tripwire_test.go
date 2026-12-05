@@ -1,4 +1,4 @@
-package mockexec
+package treecheck
 
 import (
 	"errors"
@@ -8,12 +8,12 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
-
-	"agent-overflow/internal/testutil/reporoot"
 )
 
 // controlSite is the one raw executable write test code may make: the test
@@ -23,13 +23,13 @@ var controlSite = scanSite{
 	fn:   "TestAChildHoldingTheWriteDescriptorMakesTheExecutableBusy",
 }
 
-// TestEveryTestExecutableIsWrittenWithForksHeldOff is a tripwire, because
-// nothing in the type system stops test code from calling os.WriteFile with
-// an executable mode. Test code writes an executable only through
-// procutil.InstallExecutable or CopyExecutable, which mockexec's WriteFile
-// and CopyFile use, or as a link with mockexec.Write: a child that a
-// parallel test forks while the file is open for writing keeps it busy, and
-// running it fails with "text file busy".
+// forksTripwireCheck is a tripwire, because nothing in the type system stops
+// test code from calling os.WriteFile with an executable mode. Test code
+// writes an executable only through procutil.InstallExecutable or
+// CopyExecutable, which mockexec's WriteFile and CopyFile use, or as a link
+// with mockexec.Write: a child that a parallel test forks while the file is
+// open for writing keeps it busy, and running it fails with "text file
+// busy".
 //
 // It scans the files of the Makefile's GO_PACKAGE_ROOTS that are test code:
 // test files and the files of test-support packages (under internal/testutil,
@@ -39,31 +39,62 @@ var controlSite = scanSite{
 // executable when its execute bits are set or are not constants the scan can
 // read in the package. It does not judge os.Chmod, which cannot tell a file
 // from a directory, or what a function does later with a path it wrote.
-func TestEveryTestExecutableIsWrittenWithForksHeldOff(t *testing.T) {
-	found, err := scanTree(reporoot.Dir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, problem := range checkFindings(found) {
-		t.Error(problem)
+func forksTripwireCheck(root string) goFileCheck {
+	hasGoMod := map[string]bool{}
+	var statErr error
+	scan := newForksScan()
+	return goFileCheck{
+		name: "EveryTestExecutableIsWrittenWithForksHeldOff",
+		visit: func(fset *token.FileSet, rel string, file *ast.File) {
+			scanned, err := forksScanned(rel, func(dir string) (bool, error) {
+				if found, ok := hasGoMod[dir]; ok {
+					return found, nil
+				}
+				_, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "go.mod"))
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return false, err
+				}
+				hasGoMod[dir] = err == nil
+				return err == nil, nil
+			})
+			if err != nil {
+				statErr = errors.Join(statErr, err)
+				return
+			}
+			if scanned {
+				scan.visit(fset, rel, file)
+			}
+		},
+		report: func(t *testing.T) {
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			for _, problem := range checkFindings(scan.findings()) {
+				t.Error(problem)
+			}
+		},
 	}
 }
 
-// scanTree scans the test code of the project rooted at root.
-func scanTree(root string) ([]scanSite, error) {
-	dirs, err := packageRootDirs(root)
-	if err != nil {
-		return nil, err
-	}
-	var found []scanSite
-	for _, dir := range dirs {
-		sites, err := scanDir(root, dir.path, dir.recursive)
-		if err != nil {
-			return nil, err
+// forksScanned reports whether the go command builds the file at rel, a
+// slash path from the checkout's root that reporoot.GoFiles lists: what a
+// ./... pattern skips is a file or directory whose name starts with "." or
+// "_", testdata, and a nested module, a directory below the root holding a
+// go.mod.
+func forksScanned(rel string, hasGoMod func(dir string) (bool, error)) (bool, error) {
+	segments := strings.Split(rel, "/")
+	for _, segment := range segments {
+		if strings.HasPrefix(segment, ".") || strings.HasPrefix(segment, "_") || segment == "testdata" {
+			return false, nil
 		}
-		found = append(found, sites...)
 	}
-	return found, nil
+	for i := 1; i < len(segments); i++ {
+		nested, err := hasGoMod(path.Join(segments[:i]...))
+		if err != nil || nested {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 type scanSite struct {
@@ -93,152 +124,89 @@ func checkFindings(found []scanSite) []string {
 	return problems
 }
 
-type rootDir struct {
-	path      string
-	recursive bool
+// forksScan collects, from the files it visits, the constants of each
+// package and the mode-bearing writes of test code. A mode may name a
+// constant of a file the walk reaches later, so the writes are judged once
+// every file has been seen.
+type forksScan struct {
+	consts    map[packageKey]map[string]ast.Expr
+	ambiguous map[packageKey]map[string]bool
+	writes    []fileWrites
 }
 
-// packageRootDirs reads GO_PACKAGE_ROOTS from the Makefile, the roots make
-// go-test runs.
-func packageRootDirs(root string) ([]rootDir, error) {
-	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
-	if err != nil {
-		return nil, err
-	}
-	for _, line := range strings.Split(string(makefile), "\n") {
-		value, ok := strings.CutPrefix(line, "GO_PACKAGE_ROOTS := ")
-		if !ok {
-			continue
-		}
-		var dirs []rootDir
-		for _, pattern := range strings.Fields(value) {
-			dir, recursive := strings.CutSuffix(pattern, "/...")
-			dirs = append(dirs, rootDir{path: filepath.Join(root, filepath.FromSlash(dir)), recursive: recursive})
-		}
-		return dirs, nil
-	}
-	return nil, fmt.Errorf("the Makefile sets no GO_PACKAGE_ROOTS")
+// packageKey is one package: the files of one directory that name it.
+type packageKey struct{ dir, name string }
+
+// fileWrites is the writes of one test-code file, with the constants it
+// declares itself, which shadow its package's.
+type fileWrites struct {
+	rel   string
+	pkg   packageKey
+	local map[string]ast.Expr
+	calls []writeCall
 }
 
-// scanDir scans the test code of the packages in dir, and under it when
-// recursive, skipping what a ./... pattern skips: a directory whose name
-// starts with "." or "_", testdata, and a nested module.
-func scanDir(root, dir string, recursive bool) ([]scanSite, error) {
+// writeCall is a write whose mode decides whether it may make an
+// executable: os.WriteFile, os.OpenFile for writing, or File.Chmod.
+type writeCall struct {
+	fn   string
+	line int
+	mode ast.Expr
+}
+
+func newForksScan() *forksScan {
+	return &forksScan{
+		consts:    map[packageKey]map[string]ast.Expr{},
+		ambiguous: map[packageKey]map[string]bool{},
+	}
+}
+
+// visit records the constants of file, and its writes when it is test code.
+func (s *forksScan) visit(fset *token.FileSet, rel string, file *ast.File) {
+	key := packageKey{dir: path.Dir(rel), name: file.Name.Name}
+	if s.consts[key] == nil {
+		s.consts[key], s.ambiguous[key] = map[string]ast.Expr{}, map[string]bool{}
+	}
+	local := fileConstants(file)
+	for name, value := range local {
+		if _, seen := s.consts[key][name]; seen {
+			s.ambiguous[key][name] = true // one per build tag
+		}
+		s.consts[key][name] = value
+	}
+	if !inTestScope(rel) {
+		return
+	}
+	if writes := collectWrites(file, fset); len(writes.calls) > 0 {
+		writes.rel, writes.pkg = rel, key
+		s.writes = append(s.writes, writes)
+	}
+}
+
+// findings judges the recorded writes against their packages' constants.
+func (s *forksScan) findings() []scanSite {
 	var found []scanSite
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		if path != dir {
-			name := d.Name()
-			if !recursive || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" {
-				return filepath.SkipDir
+	for _, writes := range s.writes {
+		resolve := func(name string) (ast.Expr, bool) {
+			if s.ambiguous[writes.pkg][name] {
+				return nil, false
 			}
-			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-				return filepath.SkipDir
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
+			value, ok := s.consts[writes.pkg][name]
+			return value, ok
 		}
-		sites, err := scanPackageDir(root, path)
-		found = append(found, sites...)
-		return err
-	})
-	return found, err
-}
-
-// scanPackageDir scans the test code in one directory. Each file is parsed
-// at most once: the test code always, another file of its package only when
-// a mode names a constant the test code's file does not declare.
-func scanPackageDir(root, dir string) ([]scanSite, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	fset := token.NewFileSet()
-	parsed := map[string]*ast.File{}
-	parse := func(name string) (*ast.File, error) {
-		if file, ok := parsed[name]; ok {
-			return file, nil
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
-		parsed[name] = file
-		return file, nil
-	}
-	var goFiles []string
-	for _, entry := range entries {
-		// The go command ignores a file whose name starts with "_" or ".".
-		name := entry.Name()
-		if !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasPrefix(name, "_") && !strings.HasPrefix(name, ".") {
-			goFiles = append(goFiles, name)
-		}
-	}
-	var packageConsts map[string]map[string]ast.Expr // package name -> constants
-	var resolveErr error
-	resolve := func(pkg, name string) (ast.Expr, bool) {
-		if packageConsts == nil {
-			packageConsts = map[string]map[string]ast.Expr{}
-			ambiguous := map[string]map[string]bool{}
-			for _, goFile := range goFiles {
-				file, err := parse(goFile)
-				if err != nil {
-					resolveErr = err
-					return nil, false
-				}
-				p := file.Name.Name
-				if packageConsts[p] == nil {
-					packageConsts[p], ambiguous[p] = map[string]ast.Expr{}, map[string]bool{}
-				}
-				for constName, value := range fileConstants(file) {
-					if _, seen := packageConsts[p][constName]; seen {
-						ambiguous[p][constName] = true // one per build tag
-					}
-					packageConsts[p][constName] = value
-				}
-			}
-			for p, names := range ambiguous {
-				for constName := range names {
-					delete(packageConsts[p], constName)
-				}
-			}
-		}
-		value, ok := packageConsts[pkg][name]
-		return value, ok
-	}
-	var found []scanSite
-	for _, goFile := range goFiles {
-		rel, err := filepath.Rel(root, filepath.Join(dir, goFile))
-		if err != nil {
-			return nil, err
-		}
-		rel = filepath.ToSlash(rel)
-		if !inTestScope(rel) {
-			continue
-		}
-		file, err := parse(goFile)
-		if err != nil {
-			return nil, err
-		}
-		pkg := file.Name.Name
-		for _, site := range executableWrites(file, fset, func(name string) (ast.Expr, bool) { return resolve(pkg, name) }) {
-			site.file = rel
+		for _, site := range writes.executable(resolve) {
+			site.file = writes.rel
 			found = append(found, site)
 		}
 	}
-	return found, resolveErr
+	return found
 }
 
 func inTestScope(rel string) bool {
 	if strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "internal/testutil/") {
 		return true
 	}
-	dir := filepath.Base(filepath.Dir(rel))
+	dir := path.Base(path.Dir(rel))
 	return strings.HasPrefix(rel, "internal/") && (strings.HasSuffix(dir, "test") || strings.HasSuffix(dir, "fake"))
 }
 
@@ -246,18 +214,14 @@ func inTestScope(rel string) bool {
 // function they are in. resolve looks up a constant the file does not
 // declare.
 func executableWrites(file *ast.File, fset *token.FileSet, resolve func(string) (ast.Expr, bool)) []scanSite {
-	osName := importName(file, "os")
-	local := fileConstants(file)
-	consts := func(name string) (ast.Expr, bool) {
-		if value, ok := local[name]; ok {
-			return value, true
-		}
-		if resolve == nil {
-			return nil, false
-		}
-		return resolve(name)
-	}
-	var found []scanSite
+	return collectWrites(file, fset).executable(resolve)
+}
+
+// collectWrites returns the writes in file whose mode decides whether they
+// may make an executable, and the constants file declares.
+func collectWrites(file *ast.File, fset *token.FileSet) fileWrites {
+	osName := importAlias(file, "os")
+	writes := fileWrites{local: fileConstants(file)}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
@@ -269,20 +233,42 @@ func executableWrites(file *ast.File, fset *token.FileSet, resolve func(string) 
 				return true
 			}
 			name, fromOS := osFunc(call, osName)
-			executable := false
+			var mode ast.Expr
 			switch {
 			case fromOS && name == "WriteFile" && len(call.Args) == 3:
-				executable = mayExecute(call.Args[2], consts)
+				mode = call.Args[2]
 			case fromOS && name == "OpenFile" && len(call.Args) == 3:
-				executable = opensForWriting(call.Args[1], osName) && mayExecute(call.Args[2], consts)
+				if opensForWriting(call.Args[1], osName) {
+					mode = call.Args[2]
+				}
 			case !fromOS && name == "Chmod" && len(call.Args) == 1:
-				executable = mayExecute(call.Args[0], consts) // File.Chmod
+				mode = call.Args[0] // File.Chmod
 			}
-			if executable {
-				found = append(found, scanSite{fn: fn.Name.Name, line: fset.Position(call.Pos()).Line})
+			if mode != nil {
+				writes.calls = append(writes.calls, writeCall{fn: fn.Name.Name, line: fset.Position(call.Pos()).Line, mode: mode})
 			}
 			return true
 		})
+	}
+	return writes
+}
+
+// executable returns the writes whose mode may be executable.
+func (w fileWrites) executable(resolve func(string) (ast.Expr, bool)) []scanSite {
+	consts := func(name string) (ast.Expr, bool) {
+		if value, ok := w.local[name]; ok {
+			return value, true
+		}
+		if resolve == nil {
+			return nil, false
+		}
+		return resolve(name)
+	}
+	var found []scanSite
+	for _, call := range w.calls {
+		if mayExecute(call.mode, consts) {
+			found = append(found, scanSite{fn: call.fn, line: call.line})
+		}
 	}
 	return found
 }
@@ -299,18 +285,6 @@ func osFunc(call *ast.CallExpr, osName string) (string, bool) {
 		return fn.Name, osName == "."
 	}
 	return "", false
-}
-
-func importName(file *ast.File, path string) string {
-	for _, spec := range file.Imports {
-		if p, _ := strconv.Unquote(spec.Path.Value); p == path {
-			if spec.Name != nil {
-				return spec.Name.Name
-			}
-			return filepath.Base(path)
-		}
-	}
-	return ""
 }
 
 // fileConstants maps the constants file declares to their expressions.
@@ -437,7 +411,7 @@ func TestTheTripwireFindsEachKindOfExecutableWrite(t *testing.T) {
 		{"os imported with a dot", `. "os"`, `OpenFile(p, O_CREATE|O_WRONLY, 0o755)`, true},
 		{"a dot import read only", `. "os"`, `OpenFile(p, O_RDONLY, 0o755)`, false},
 		{"another package's WriteFile", `"os"; xos "example.com/os"`, `xos.WriteFile(p, nil, 0o755)`, false},
-		// The reviewer's first case: a hold does not make a raw write pass.
+		// A hold does not make a raw write pass.
 		{"a write after its hold is released", `"os"`, "release := procutil.HoldForks()\nrelease()\nos.WriteFile(p, nil, 0o755)", true},
 		{"a write a hold covers", `"os"`, "release := procutil.HoldForks()\ndefer release()\nos.WriteFile(p, nil, 0o755)", true},
 		{"an installed executable", `"os"`, `mockexec.WriteFile(t, p, nil, 0o755)`, false},
@@ -457,58 +431,43 @@ func TestTheTripwireFindsEachKindOfExecutableWrite(t *testing.T) {
 	}
 }
 
-// The scan reads what the go command builds in the package roots, and
-// nothing else: not a file the go command ignores, a nested module, a
-// directory outside the roots, or testdata.
+// The scan reads what the go command builds, and nothing else: not a file
+// the go command ignores, a nested module, or testdata. Which directories
+// are package roots is reporoot.GoFiles' listing.
 func TestTheTripwireScansTheProjectsPackagesOnly(t *testing.T) {
 	t.Parallel()
-	const raw = "package p\n\nimport \"os\"\n\nfunc f() { os.WriteFile(p, nil, 0o755) }\n"
+	hasGoMod := func(dir string) (bool, error) { return dir == "internal/nested", nil }
 	for _, tc := range []struct {
 		name string
 		file string
-		want int
+		want bool
 	}{
-		{"a test file of a package", "internal/p/p_test.go", 1},
-		{"a test file of the root package", "root_test.go", 1},
-		{"a file whose name starts with _", "internal/p/_draft_test.go", 0},
-		{"a file whose name starts with .", "internal/p/.draft_test.go", 0},
-		{"a nested module", "internal/nested/n_test.go", 0},
-		{"a directory outside the roots", "scratch/example_test.go", 0},
-		{"a directory under the root package", "sub/s_test.go", 0},
-		{"testdata", "internal/p/testdata/t_test.go", 0},
-		{"a directory whose name starts with _", "internal/_old/o_test.go", 0},
+		{"a test file of a package", "internal/p/p_test.go", true},
+		{"a test file of the root package", "root_test.go", true},
+		{"a file whose name starts with _", "internal/p/_draft_test.go", false},
+		{"a file whose name starts with .", "internal/p/.draft_test.go", false},
+		{"a nested module", "internal/nested/n_test.go", false},
+		{"a package under a nested module", "internal/nested/sub/n_test.go", false},
+		{"testdata", "internal/p/testdata/t_test.go", false},
+		{"a directory whose name starts with _", "internal/_old/o_test.go", false},
+		{"a directory whose name starts with .", "internal/.old/o_test.go", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
-			files := map[string]string{
-				"Makefile":               "GO_PACKAGE_ROOTS := . ./cmd/... ./internal/...\n",
-				"go.mod":                 "module example\n",
-				"internal/nested/go.mod": "module nested\n",
-				tc.file:                  raw,
-			}
-			for name, content := range files {
-				path := filepath.Join(root, filepath.FromSlash(name))
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.MkdirAll(filepath.Join(root, "cmd"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			found, err := scanTree(root)
-			if err != nil || len(found) != tc.want {
-				t.Fatalf("found %v, %v; want %d", found, err, tc.want)
+			got, err := forksScanned(tc.file, hasGoMod)
+			if err != nil || got != tc.want {
+				t.Fatalf("forksScanned(%s) = %v, %v; want %v", tc.file, got, err, tc.want)
 			}
 		})
+	}
+	failure := errors.New("stat failed")
+	if _, err := forksScanned("internal/p/p_test.go", func(string) (bool, error) { return false, failure }); !errors.Is(err, failure) {
+		t.Fatalf("a failed go.mod lookup returned %v, want %v", err, failure)
 	}
 }
 
 // The control site passes only alone: a second raw write in its function or
-// its file (the reviewer's third case), or none at all, fails.
+// its file, or none at all, fails.
 func TestTheTripwireAcceptsOnlyTheControlSiteOnce(t *testing.T) {
 	t.Parallel()
 	control := scanSite{file: controlSite.file, fn: controlSite.fn, line: 1}
@@ -533,41 +492,49 @@ func TestTheTripwireAcceptsOnlyTheControlSiteOnce(t *testing.T) {
 }
 
 // A mode named by a constant of another file of the package is read from
-// that file; a name two files declare, one per build tag, cannot be read.
+// that file, whichever the walk reaches first; a name two files declare, one
+// per build tag, cannot be read.
 func TestTheTripwireReadsConstantsOfTheTestsPackage(t *testing.T) {
 	t.Parallel()
+	const test = "package p\n\nimport \"os\"\n\nfunc f() { os.WriteFile(p, nil, filePerm) }\n"
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
 		want  int
 	}{
 		{"a data mode of the package", map[string]string{"perm.go": "package p\n\nconst filePerm = 0o600\n"}, 0},
+		{"a data mode in a file after the test", map[string]string{"zperm.go": "package p\n\nconst filePerm = 0o600\n"}, 0},
 		{"an executable mode of the package", map[string]string{"perm.go": "package p\n\nconst filePerm = 0o700\n"}, 1},
 		{"a constant of another package in the directory", map[string]string{"perm.go": "package q\n\nconst filePerm = 0o600\n"}, 1},
+		{"a constant of the package in another directory", map[string]string{"../r/perm.go": "package p\n\nconst filePerm = 0o600\n"}, 1},
 		{"a constant declared per build tag", map[string]string{
-			"perm_linux.go": "package p\n\nconst filePerm = 0o600\n",
-			"perm_other.go": "package p\n\nconst filePerm = 0o700\n",
+			"perm_linux.go": "package p\n\nconst filePerm = 0o700\n",
+			"perm_other.go": "package p\n\nconst filePerm = 0o600\n",
 		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
-			dir := filepath.Join(root, "internal", "p")
-			files := map[string]string{"p_test.go": "package p\n\nimport \"os\"\n\nfunc f() { os.WriteFile(p, nil, filePerm) }\n"}
+			files := map[string]string{"p_test.go": test}
 			for name, src := range tc.files {
 				files[name] = src
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
+			names := make([]string, 0, len(files))
+			for name := range files {
+				names = append(names, name)
 			}
-			for name, src := range files {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			slices.Sort(names)
+			fset := token.NewFileSet()
+			scan := newForksScan()
+			for _, name := range names {
+				rel := path.Join("internal/p", name)
+				file, err := parser.ParseFile(fset, rel, files[name], parser.SkipObjectResolution)
+				if err != nil {
 					t.Fatal(err)
 				}
+				scan.visit(fset, rel, file)
 			}
-			found, err := scanPackageDir(root, dir)
-			if err != nil || len(found) != tc.want {
-				t.Fatalf("found %v, %v; want %d", found, err, tc.want)
+			if found := scan.findings(); len(found) != tc.want {
+				t.Fatalf("found %v; want %d", found, tc.want)
 			}
 		})
 	}
