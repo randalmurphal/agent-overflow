@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
@@ -168,7 +169,7 @@ func modelSwitchMockBinary(t *testing.T) (string, *backgroundScriptCapture) {
 	capture := newBackgroundScriptCapture(t)
 	script := `#!/bin/bash
 while IFS= read -r line; do
- printf '%s\n' "$line" >> ` + shellSingleQuoteForBackground(capture.capturePath) + `
+ printf '%s\n' "$line" >> ` + stringsx.ShellQuote(capture.capturePath) + `
  case "$line" in
   *'"request_id"'*)
    reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')

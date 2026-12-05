@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 // Agent stops (claude-wire.md §E6b; docs/specs/agent-visibility.md
@@ -205,7 +206,7 @@ func (r *Router) writeParkedStop(evt provider.ProviderEvent, meta backgroundTask
 	if err != nil {
 		return err
 	}
-	parentID, err := r.agentStopScope(evt.ThreadID, stringsxFirst(launch.ParentID, eventParentID(evt), meta.ParentToolUseID))
+	parentID, err := r.agentStopScope(evt.ThreadID, stringsx.FirstNonEmptyTrimmed(launch.ParentID, eventParentID(evt), meta.ParentToolUseID))
 	if err != nil {
 		return err
 	}

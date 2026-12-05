@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker/adf"
 	"agent-overflow/internal/tracker/trackerapi"
 )
@@ -86,7 +87,7 @@ func (c *Client) ApplyCreate(ctx context.Context, p *CreatePlan) (CreateResult, 
 	}
 	finishReq := trackerapi.Request{Method: http.MethodPut, Path: apiPath + "issue/" + url.PathEscape(res.ID), Body: map[string]any{"fields": finish}}
 	if _, err := c.write(ctx, finishReq, emptyAnswer(http.StatusNoContent), nil); err != nil {
-		return res, &StepError{Step: StepFinish, Err: fmt.Errorf("jira: write the images into %s: %w", firstNonEmpty(res.Key, res.ID), err)}
+		return res, &StepError{Step: StepFinish, Err: fmt.Errorf("jira: write the images into %s: %w", stringsx.FirstNonEmptyTrimmed(res.Key, res.ID), err)}
 	}
 	return res, nil
 }

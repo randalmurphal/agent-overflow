@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
@@ -109,13 +110,9 @@ func writeClaudeStdinCapture(t *testing.T, capturePath string) string {
 	// /bin/cat reads until EOF; we append to the capture file so concurrent
 	// sends within a single test survive. The redirect order matters: stdin
 	// → capture file, stdout → /dev/null.
-	script := "#!/bin/sh\ncat >> " + shellQuoteComposer(capturePath) + "\n"
+	script := "#!/bin/sh\ncat >> " + stringsx.ShellQuote(capturePath) + "\n"
 	mockexec.Write(t, path, script)
 	return path
-}
-
-func shellQuoteComposer(p string) string {
-	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // TestComposer_DraftSaveLoadRoundTrip confirms SaveDraft + GetDraft are a

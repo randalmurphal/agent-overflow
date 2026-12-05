@@ -327,7 +327,7 @@ func (f *Flavor) resolveSubagentDisplayLabel(ctx context.Context, ownerSessionID
 		return ""
 	}
 	if desc := f.lookupSubagentDescriptor(ownerSessionID, targetID); desc.Role != "" || desc.TypeName != "" {
-		return firstNonEmpty(desc.Role, desc.TypeName)
+		return firstNonBlank(desc.Role, desc.TypeName)
 	}
 	if parentToolUseID != "" && isSafeConversationID(ownerSessionID) {
 		if parentConvID, _, handled := f.LookupSubagentParent(ctx, ownerSessionID); handled && parentConvID != "" {
@@ -338,7 +338,7 @@ func (f *Flavor) resolveSubagentDisplayLabel(ctx context.Context, ownerSessionID
 				return "Parent Agent"
 			}
 			if desc := f.lookupSubagentDescriptor(parentConvID, targetID); desc.Role != "" || desc.TypeName != "" {
-				return firstNonEmpty(desc.Role, desc.TypeName)
+				return firstNonBlank(desc.Role, desc.TypeName)
 			}
 		}
 	}

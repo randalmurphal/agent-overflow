@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // CI actions: what retry, cancel and play do to a pipeline's jobs on both
@@ -65,7 +67,7 @@ func (job *Job) normalizeArtifacts() error {
 	if job.Artifacts.ID != 0 || job.Artifacts.Expired || job.Artifacts.ExpiresAt != "" {
 		return errors.New("a GitLab artifacts archive has no id and does not expire here")
 	}
-	job.Artifacts.Name = defaultString(job.Artifacts.Name, "artifacts.zip")
+	job.Artifacts.Name = stringsx.FirstNonEmpty(job.Artifacts.Name, "artifacts.zip")
 	return job.Artifacts.normalize()
 }
 
@@ -261,7 +263,7 @@ func (e *Engine) AdvanceJob(advance JobAdvance) (Job, error) {
 			return Job{}, errors.New("a job archive is a GitLab build's")
 		}
 		artifacts := *advance.Artifacts
-		artifacts.Name = defaultString(artifacts.Name, "artifacts.zip")
+		artifacts.Name = stringsx.FirstNonEmpty(artifacts.Name, "artifacts.zip")
 		if err := artifacts.normalize(); err != nil {
 			return Job{}, err
 		}

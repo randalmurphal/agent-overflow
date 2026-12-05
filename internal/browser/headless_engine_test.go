@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -332,7 +333,7 @@ func TestHeadlessProfileSurfacesWhyTheBrowserRefusedToStart(t *testing.T) {
 	binary := filepath.Join(dir, "chromium")
 	pidFile := filepath.Join(dir, "pid")
 	script := "#!/bin/sh\n" +
-		"echo $$ > " + shellQuote(pidFile) + "\n" +
+		"echo $$ > " + stringsx.ShellQuote(pidFile) + "\n" +
 		"echo 'Failed to move to new namespace: Operation not permitted' >&2\n" +
 		"exit 1\n"
 	mockexec.Write(t, binary, script)

@@ -348,15 +348,6 @@ func parseCodexRetryCounts(message string) (attempt int, maxRetries int) {
 	return attempt, maxRetries
 }
 
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func prettyJSONIfMeaningful(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""

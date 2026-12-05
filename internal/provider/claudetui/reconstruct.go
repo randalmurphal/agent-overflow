@@ -100,7 +100,7 @@ type initEnvelope struct {
 // provider_item_id onto the optimistic user row. The reconstructor synthesizes
 // one per AO Send so the TUI path confirms sends exactly as headless does. The
 // top-level uuid becomes provider_item_id (parse_user_replay.go reads
-// firstNonEmpty(message.id, raw["uuid"])).
+// stringsx.FirstNonEmpty(message.id, raw["uuid"])).
 type replayUserEnvelope struct {
 	Type     string            `json:"type"`     // "user"
 	IsReplay bool              `json:"isReplay"` // true — routes to parseUserReplay

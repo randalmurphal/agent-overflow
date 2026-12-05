@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // classifyTurnNotification handles `turn/*` methods.
@@ -44,7 +45,7 @@ func classifyTurnNotification(threadID, method string, params json.RawMessage, n
 		return []provider.ProviderEvent{{
 			Kind:      provider.EventDiff,
 			ThreadID:  threadID,
-			TurnID:    firstNonEmptyString(p.TurnID, p.Turn.ID),
+			TurnID:    stringsx.FirstNonEmpty(p.TurnID, p.Turn.ID),
 			Content:   p.Diff,
 			Meta:      json.RawMessage(`{"source":"turn/diff/updated","upgrade_only":true}`),
 			Timestamp: now,

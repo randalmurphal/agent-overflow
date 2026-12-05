@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/orphanreaper"
 	"agent-overflow/internal/orphanreaper/orphanreapertest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/helperproc"
 )
 
@@ -36,8 +37,8 @@ func TestChromiumBackendHelper(t *testing.T) {
 	// renderer, GPU and utility processes.
 	binary := writeChromiumScript(t,
 		"sleep 300 &\n"+
-			"echo $! > "+shellQuote(filepath.Join(dir, "child"))+"\n"+
-			"echo $$ > "+shellQuote(filepath.Join(dir, "leader"))+"\n"+
+			"echo $! > "+stringsx.ShellQuote(filepath.Join(dir, "child"))+"\n"+
+			"echo $$ > "+stringsx.ShellQuote(filepath.Join(dir, "leader"))+"\n"+
 			"echo 'DevTools listening on "+fakeDevToolsURL+"' >&2\n"+
 			"exec sleep 300\n")
 	// The sidecar the app starts at boot (app_orphan_reaper.go).

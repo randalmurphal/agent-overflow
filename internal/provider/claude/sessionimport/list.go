@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/importir"
+	"agent-overflow/internal/stringsx"
 )
 
 // Options configures a listing pass.
@@ -254,7 +255,7 @@ func parseSessionInfo(c candidate, lite liteFile) (SessionInfo, bool) {
 	// summary beats the first prompt in the file. Tail before head at
 	// every step — these records are appended, so the tail copy is the
 	// current one.
-	title := firstNonEmpty(
+	title := stringsx.FirstNonEmpty(
 		extractLastJSONStringField(lite.Tail, "customTitle"),
 		extractLastJSONStringField(lite.Head, "customTitle"),
 		extractLastJSONStringField(lite.Tail, "aiTitle"),
@@ -271,7 +272,7 @@ func parseSessionInfo(c candidate, lite liteFile) (SessionInfo, bool) {
 		SessionID:      c.sessionID,
 		Path:           c.path,
 		ProjectPath:    extractJSONStringField(lite.Head, "cwd"),
-		GitBranch:      firstNonEmpty(extractLastJSONStringField(lite.Tail, "gitBranch"), extractJSONStringField(lite.Head, "gitBranch")),
+		GitBranch:      stringsx.FirstNonEmpty(extractLastJSONStringField(lite.Tail, "gitBranch"), extractJSONStringField(lite.Head, "gitBranch")),
 		Title:          title,
 		LastActivityAt: lite.ModTimeMillis,
 		SizeBytes:      lite.Size,

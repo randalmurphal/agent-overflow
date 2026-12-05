@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The reads of a repository's pull request history (internal/git
@@ -80,11 +82,11 @@ func (e *Engine) githubHistoryPull(r *Repo, p *Pull) map[string]any {
 	if p.State == "merged" {
 		mergedAt = p.MergedAt
 	}
-	if defaultString(p.State, "open") != "open" {
+	if stringsx.FirstNonEmpty(p.State, "open") != "open" {
 		closedAt = p.ClosedAt
 	}
 	return map[string]any{
-		"number": p.Number, "url": githubPullURL(r, p), "title": p.Title, "state": strings.ToUpper(defaultString(p.State, "open")),
+		"number": p.Number, "url": githubPullURL(r, p), "title": p.Title, "state": strings.ToUpper(stringsx.FirstNonEmpty(p.State, "open")),
 		"isDraft": p.Draft, "headRefName": p.HeadRef, "headRepository": e.githubHeadRepository(r, p),
 		"createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt, "mergedAt": mergedAt, "closedAt": closedAt,
 		"author": githubHistoryActor(p.Author, p.AuthorName),

@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // thread_spawn, thread_send and thread_ask: the three calls that start
@@ -416,7 +417,7 @@ func (c *session) ack(receipt RequestAck, kind string) ackResult {
 	id, name := c.stamp(Computer{ID: receipt.ComputerID, Name: receipt.Computer})
 	result := ackResult{
 		Token:      receipt.Token,
-		Kind:       firstNonEmpty(receipt.Kind, kind),
+		Kind:       stringsx.FirstNonEmpty(receipt.Kind, kind),
 		ThreadID:   receipt.ThreadID,
 		ComputerID: id,
 		Computer:   name,
@@ -460,15 +461,6 @@ func ackNote(result ackResult) string {
 		}
 		return "Still working. With no wait and no notify, this thread hears back only if that thread calls thread_reply; its last message is not delivered when its turn ends. To have the outcome delivered either way, call thread_status with token " + result.Token + " and wait_seconds: a wait that ends first arms the message."
 	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // ResolveSpawnPlacement resolves a spawn's placement: owned by default,

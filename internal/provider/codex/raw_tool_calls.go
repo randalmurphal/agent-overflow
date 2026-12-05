@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 const maxRawToolCallRecords = 512
@@ -44,7 +45,7 @@ func (s *Session) observeRawResponseItem(method string, params json.RawMessage) 
 }
 
 func (s *Session) rememberRawToolCall(item map[string]json.RawMessage, providerThreads ...string) {
-	callID := strings.TrimSpace(firstNonEmptyString(readRawString(item, "call_id"), readRawString(item, "id")))
+	callID := strings.TrimSpace(stringsx.FirstNonEmpty(readRawString(item, "call_id"), readRawString(item, "id")))
 	name := strings.TrimSpace(readRawString(item, "name"))
 	if callID == "" || name == "" {
 		return

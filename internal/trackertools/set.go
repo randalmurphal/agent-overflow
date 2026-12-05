@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerapp"
 )
@@ -204,20 +205,13 @@ func estimateValue(text, unit, board string) (float64, error) {
 		return 0, invalidf("Board %s estimates in points; give a number, such as 5 or \"5 points\".", quoteName(board))
 	case "time":
 		if m := timeForm().FindStringSubmatch(text); m != nil && (m[1] != "" || m[2] != "") {
-			hours, _ := strconv.ParseFloat(cmpOr(m[1], "0"), 64)
-			minutes, _ := strconv.ParseFloat(cmpOr(m[2], "0"), 64)
+			hours, _ := strconv.ParseFloat(stringsx.FirstNonEmpty(m[1], "0"), 64)
+			minutes, _ := strconv.ParseFloat(stringsx.FirstNonEmpty(m[2], "0"), 64)
 			return math.Round(hours*3600 + minutes*60), nil
 		}
 		return 0, invalidf("Board %s estimates in time; give it as 45m, 2h or 1h 30m.", quoteName(board))
 	}
 	return 0, invalidf("Board %s has no estimates.", quoteName(board))
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // stampForm is a date-time as a read prints it (stamp).

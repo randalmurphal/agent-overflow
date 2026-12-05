@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerapp"
 )
@@ -383,7 +384,7 @@ func refusalText(kind string, r *trackerapp.RefusalView, creating bool, named fu
 				names = append(names, fmt.Sprintf("%d more", len(r.Candidates)-10))
 				break
 			}
-			n := quoteName(cmpOr(c.Name, c.ID))
+			n := quoteName(stringsx.FirstNonEmpty(c.Name, c.ID))
 			if withID && c.Name != "" {
 				n += " (" + strconv.Quote(c.ID) + ")"
 			}

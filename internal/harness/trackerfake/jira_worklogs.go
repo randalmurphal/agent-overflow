@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 func (s *jiraSite) worklogJSON(is *JiraIssue, w *JiraWorklog) map[string]any {
 	out := map[string]any{
 		"self": s.self("issue/" + is.ID + "/worklog/" + w.ID), "id": w.ID, "issueId": is.ID,
-		"author": s.userJSON(w.Author), "updateAuthor": s.userJSON(orString(w.UpdateAuthor, w.Author)),
+		"author": s.userJSON(w.Author), "updateAuthor": s.userJSON(stringsx.FirstNonEmpty(w.UpdateAuthor, w.Author)),
 		"started": jiraTime(w.Started), "timeSpent": spentText(w.TimeSpent), "timeSpentSeconds": w.TimeSpent,
 		"created": jiraTime(w.Created), "updated": jiraTime(w.Updated),
 	}

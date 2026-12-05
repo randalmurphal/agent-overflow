@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub handlers. The PR reads, open and merged lists, the thread
@@ -282,7 +284,7 @@ func ghPRCreate(e *Engine, c *call) response {
 	if err != nil {
 		return response{exit: 1, stderr: err.Error() + "\n"}
 	}
-	req := createRequest{title: c.flag("title"), body: c.flag("body"), base: defaultString(c.flag("base"), defaultBaseRef), draft: c.has("draft")}
+	req := createRequest{title: c.flag("title"), body: c.flag("body"), base: stringsx.FirstNonEmpty(c.flag("base"), defaultBaseRef), draft: c.has("draft")}
 	if strings.TrimSpace(req.title) == "" {
 		return response{exit: 1, stderr: "GraphQL: Title can't be blank (createPullRequest)\n"}
 	}
@@ -333,7 +335,7 @@ func ghPullReview(e *Engine, c *call, m []string) response {
 	if p == nil {
 		return ghHTTPNotFound()
 	}
-	commit := defaultString(in.CommitID, p.HeadSHA)
+	commit := stringsx.FirstNonEmpty(in.CommitID, p.HeadSHA)
 	switch {
 	case in.CommitID != "" && !gitSHA.MatchString(in.CommitID):
 		return ghUnprocessable("commit_id is not part of the pull request")

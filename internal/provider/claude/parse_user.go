@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/stringsx"
 )
 
 // parseUser picks up the Claude `user` echo of a prior assistant tool_use.
@@ -585,7 +586,7 @@ func (p *Parser) appendTaskOutputCompletion(
 		Kind:            provider.EventBackgroundTaskTerminal,
 		ThreadID:        threadID,
 		ItemID:          originalToolUseID,
-		Content:         firstNonEmpty(taskOutput.Output, taskOutput.Summary, content),
+		Content:         stringsx.FirstNonEmpty(taskOutput.Output, taskOutput.Summary, content),
 		Meta:            meta,
 		ParentToolUseID: taskRef.ParentToolUseID,
 		Timestamp:       now,
@@ -1242,18 +1243,18 @@ func extractTaskOutputCompletion(content json.RawMessage, toolUseResult json.Raw
 		return taskOutputCompletion{}, false
 	}
 
-	taskID := firstNonEmpty(readRawString(task["task_id"]), readRawString(task["taskId"]))
-	status := NormalizeTaskTerminalStatus(firstNonEmpty(readRawString(task["status"]), readRawString(payload["status"])))
+	taskID := stringsx.FirstNonEmpty(readRawString(task["task_id"]), readRawString(task["taskId"]))
+	status := NormalizeTaskTerminalStatus(stringsx.FirstNonEmpty(readRawString(task["status"]), readRawString(payload["status"])))
 	if taskID == "" || status == "" {
 		return taskOutputCompletion{}, false
 	}
 
 	result := taskOutputCompletion{
 		TaskID:     taskID,
-		Summary:    firstNonEmpty(readRawString(task["description"]), extractToolResultText(content)),
+		Summary:    stringsx.FirstNonEmpty(readRawString(task["description"]), extractToolResultText(content)),
 		Output:     extractTaskOutputBody(task),
 		IsError:    status != "completed",
-		OutputFile: firstNonEmpty(readRawString(task["output_file"]), readRawString(task["outputFile"]), readRawString(payload["output_file"]), readRawString(payload["outputFile"])),
+		OutputFile: stringsx.FirstNonEmpty(readRawString(task["output_file"]), readRawString(task["outputFile"]), readRawString(payload["output_file"]), readRawString(payload["outputFile"])),
 	}
 
 	// exit_code / exitCode can live in any of these places depending

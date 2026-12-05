@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // handleReviewSpecialNotification consumes review-only lifecycle shapes that
@@ -81,7 +82,7 @@ func (s *Session) handleReviewEntered(params json.RawMessage) bool {
 	s.claimTurnStart(outerTurnID)
 	input := map[string]any{
 		"tool":             "review",
-		"prompt":           firstNonEmptyString(reviewPrompt, targetLabel),
+		"prompt":           stringsx.FirstNonEmpty(reviewPrompt, targetLabel),
 		"model":            model,
 		"newAgentNickname": "Code review",
 		"newAgentRole":     "review",
@@ -229,7 +230,7 @@ func (s *Session) handleReviewOuterTurnCompleted(params json.RawMessage) bool {
 	}
 	hasReviewResult := result != ""
 	if wire.Turn.Status == "failed" && !hasReviewResult {
-		message := firstNonEmptyString(wire.Turn.Error.Message, copy.errorMessage)
+		message := stringsx.FirstNonEmpty(wire.Turn.Error.Message, copy.errorMessage)
 		if strings.TrimSpace(message) != "" {
 			result = "Code review failed: " + strings.TrimSpace(message)
 		}

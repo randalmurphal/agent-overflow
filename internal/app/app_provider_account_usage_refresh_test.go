@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"crypto/sha256"
@@ -61,7 +62,7 @@ func writeClaudeRefreshMockBinaryReporting(
 		"  exit 1\n" +
 		"fi\n" +
 		"read -r _ || true\n" +
-		"printf '%s' '" + rotated + "' > " + shellQuote(credentialPath) + "\n" +
+		"printf '%s' '" + rotated + "' > " + stringsx.ShellQuote(credentialPath) + "\n" +
 		"printf '%s\\n' '" + response + "'\n" +
 		"exit 0\n"
 	mockexec.Write(t, path, script)

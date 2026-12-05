@@ -1,9 +1,11 @@
 package treecheck
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/testutil/reporoot"
@@ -32,6 +34,7 @@ func TestEveryGoFile(t *testing.T) {
 		jiraDevDataCheck(),
 		libraryExitCheck(),
 		containerListCheck(),
+		sharedStringHelpersCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
@@ -45,5 +48,34 @@ func TestEveryGoFile(t *testing.T) {
 	}
 	for _, check := range checks {
 		t.Run(check.name, check.report)
+	}
+}
+
+// sharedStringHelpersCheck keeps production copies of shared helpers out of the tree.
+func sharedStringHelpersCheck() goFileCheck {
+	var offenders []string
+	return goFileCheck{
+		name: "SharedStringHelpers",
+		visit: func(fset *token.FileSet, path string, file *ast.File) {
+			if strings.HasSuffix(path, "_test.go") || strings.HasPrefix(path, "internal/stringsx/") {
+				return
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				switch fn.Name.Name {
+				case "firstNonEmpty", "firstNonEmptyTrimmed", "shellQuote":
+					pos := fset.Position(fn.Pos())
+					offenders = append(offenders, fmt.Sprintf("%s:%d: %s", path, pos.Line, fn.Name.Name))
+				}
+			}
+		},
+		report: func(t *testing.T) {
+			if len(offenders) != 0 {
+				t.Fatalf("use internal/stringsx.FirstNonEmpty / FirstNonEmptyTrimmed / ShellQuote instead of local helpers:\n  %s", strings.Join(offenders, "\n  "))
+			}
+		},
 	}
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"crypto/sha256"
 	"fmt"
@@ -154,9 +155,9 @@ func writeRotatingProbeMockBinary(
 		`"request_id":"ao-probe-init","response":{"account":` + accountJSON + `}}}`
 	script := "#!/bin/bash\n" +
 		"read -r _ || true\n" +
-		"if [ ! -f " + shellQuote(marker) + " ]; then\n" +
-		"  printf '%s' '" + rotated + "' > " + shellQuote(credentialPath) + "\n" +
-		"  : > " + shellQuote(marker) + "\n" +
+		"if [ ! -f " + stringsx.ShellQuote(marker) + " ]; then\n" +
+		"  printf '%s' '" + rotated + "' > " + stringsx.ShellQuote(credentialPath) + "\n" +
+		"  : > " + stringsx.ShellQuote(marker) + "\n" +
 		"fi\n" +
 		"printf '%s\\n' '" + response + "'\n" +
 		"exit 0\n"

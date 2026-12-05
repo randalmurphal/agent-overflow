@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // These tests cover the Windows-only helpers that compile under the
@@ -98,8 +100,8 @@ func TestShellQuote(t *testing.T) {
 	}{
 		{name: "empty", in: "", want: "''"},
 		{name: "no_specials", in: "/usr/bin/agent-overflow", want: "'/usr/bin/agent-overflow'"},
-		{name: "single_quote", in: "Bob's Path", want: `'Bob'"'"'s Path'`},
-		{name: "multiple_quotes", in: "a''b", want: `'a'"'"''"'"'b'`},
+		{name: "single_quote", in: "Bob's Path", want: `'Bob'\''s Path'`},
+		{name: "multiple_quotes", in: "a''b", want: `'a'\'''\''b'`},
 		// $/`/\ must NOT be interpreted by the shell — single-quoted
 		// strings disable all shell expansion. The bytes pass through
 		// verbatim inside the quotes.
@@ -112,9 +114,9 @@ func TestShellQuote(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := shellQuote(tc.in)
+			got := stringsx.ShellQuote(tc.in)
 			if got != tc.want {
-				t.Fatalf("shellQuote(%q) = %q; want %q", tc.in, got, tc.want)
+				t.Fatalf("stringsx.ShellQuote(%q) = %q; want %q", tc.in, got, tc.want)
 			}
 		})
 	}

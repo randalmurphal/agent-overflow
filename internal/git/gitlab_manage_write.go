@@ -229,7 +229,7 @@ func logins(people []PRPerson) []string {
 func labelNames(labels []PRLabel) []string {
 	out := make([]string, 0, len(labels))
 	for _, label := range labels {
-		out = append(out, firstNonEmpty(label.Name, label.ID))
+		out = append(out, firstNonBlank(label.Name, label.ID))
 	}
 	return out
 }

@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 // The transcript root (claude-wire.md §E6).
@@ -133,7 +134,7 @@ func (r *Router) transcriptRoot(threadID string, carrier store.Item) (store.Item
 	}
 
 	visited := map[string]struct{}{carrier.ID: {}}
-	next := strings.TrimSpace(firstNonEmptyString(meta.TranscriptRootID, meta.ResumesToolUseID))
+	next := strings.TrimSpace(stringsx.FirstNonEmptyTrimmed(meta.TranscriptRootID, meta.ResumesToolUseID))
 	current := carrier
 	for hops := 0; next != "" && hops < maxTranscriptRootHops; hops++ {
 		if _, seen := visited[next]; seen {
@@ -152,7 +153,7 @@ func (r *Router) transcriptRoot(threadID string, carrier store.Item) (store.Item
 		current = candidate
 		candidateMeta := DecodeToolStartMeta([]byte(candidate.Meta))
 		// Reached a row that is not itself a carrier: this is the root.
-		next = strings.TrimSpace(firstNonEmptyString(candidateMeta.TranscriptRootID, candidateMeta.ResumesToolUseID))
+		next = strings.TrimSpace(stringsx.FirstNonEmptyTrimmed(candidateMeta.TranscriptRootID, candidateMeta.ResumesToolUseID))
 	}
 	if current.ID != carrier.ID {
 		r.rememberCarrierRoot(threadID, carrier.ID, current.ID)
@@ -240,7 +241,7 @@ func stampTranscriptRootOnCarrier(patch map[string]string, carrierMeta ToolStart
 // is the defect transcript_root.go exists to prevent. A named row that is
 // not persisted yet is used as named.
 func (r *Router) promptScopeRoot(threadID, stampedRootID, boundID string) (string, error) {
-	id := firstNonEmptyString(stampedRootID, boundID)
+	id := stringsx.FirstNonEmptyTrimmed(stampedRootID, boundID)
 	row, found, err := r.store.GetThreadItem(threadID, id)
 	if err != nil {
 		return "", fmt.Errorf("triage: prompt scope lookup %s/%s: %w", threadID, id, err)

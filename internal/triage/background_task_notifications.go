@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 const claudeCommandOutputFileMaxBytes = 8 * 1024 * 1024
@@ -190,7 +191,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	}
 
 	now := eventTimestampMillis(evt)
-	parentID := stringsxFirst(launch.ParentID, eventParentID(evt), meta.ParentToolUseID)
+	parentID := stringsx.FirstNonEmptyTrimmed(launch.ParentID, eventParentID(evt), meta.ParentToolUseID)
 	turnIndex, err := r.backgroundCompletionTurnIndex(evt.ThreadID, launch.TurnIndex, parentID)
 	if err != nil {
 		log.Printf("triage: task notification turn index %s: %v", meta.TaskID, err)
@@ -223,7 +224,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	// content no other row carries.
 	writeBell := strings.TrimSpace(launch.ParentID) == "" || watchTask
 
-	summary := stringsxFirst(evt.Content, backgroundTaskNotificationPlaceholderSummary)
+	summary := stringsx.FirstNonEmptyTrimmed(evt.Content, backgroundTaskNotificationPlaceholderSummary)
 	notification := store.Item{
 		ID:        nextTaskNotificationID(meta.TaskID, meta.UUID),
 		ThreadID:  evt.ThreadID,
@@ -413,9 +414,9 @@ func (r *Router) writeNotificationTerminal(evt provider.ProviderEvent, meta back
 
 	syntheticEvt := provider.ProviderEvent{
 		ThreadID:        evt.ThreadID,
-		ItemID:          stringsxFirst(evt.ItemID, terminalMeta.ToolUseID, launch.ID),
+		ItemID:          stringsx.FirstNonEmptyTrimmed(evt.ItemID, terminalMeta.ToolUseID, launch.ID),
 		Content:         evt.Content,
-		ParentToolUseID: stringsxFirst(eventParentID(evt), meta.ParentToolUseID),
+		ParentToolUseID: stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID),
 		Timestamp:       evt.Timestamp,
 	}
 	return r.writeBackgroundCompletionSibling(syntheticEvt, terminalMeta, true)
@@ -1073,15 +1074,6 @@ func backgroundTerminalHasRichSummary(content string, meta backgroundTaskTermina
 func truthy(value any) bool {
 	v, ok := value.(bool)
 	return ok && v
-}
-
-func stringsxFirst(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 func formatByteCount(bytes int64) string {

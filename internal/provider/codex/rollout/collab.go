@@ -456,14 +456,14 @@ func (c *converter) applyCollabEnd(env envelope, kind collabEndKind) {
 		what:     "collab agent result",
 		enrich:   toolEnrichment{extra: map[string]any{}},
 	}
-	agent := firstNonEmpty(p.NewAgentNickname, p.ReceiverAgentNickname)
+	agent := firstNonBlank(p.NewAgentNickname, p.ReceiverAgentNickname)
 	if agent != "" {
 		ev.enrich.extra["agentNickname"] = agent
 	}
-	if role := firstNonEmpty(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
+	if role := firstNonBlank(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
 		ev.enrich.extra["agentRole"] = role
 	}
-	if childID := firstNonEmpty(p.NewThreadID, p.ReceiverThreadID); childID != "" {
+	if childID := firstNonBlank(p.NewThreadID, p.ReceiverThreadID); childID != "" {
 		ev.enrich.extra["agentThreadId"] = childID
 	}
 	if p.Prompt != "" {

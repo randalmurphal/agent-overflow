@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // nonToolItemTypes is the deny-list for Codex item type strings that
@@ -720,10 +721,10 @@ func decodeCollabAgentState(raw json.RawMessage) collabAgentState {
 
 func imageGenerationContent(item map[string]json.RawMessage) string {
 	parts := make([]string, 0, 2)
-	if prompt := firstNonEmptyString(readRawString(item, "revisedPrompt"), readRawString(item, "revised_prompt")); prompt != "" {
+	if prompt := stringsx.FirstNonEmpty(readRawString(item, "revisedPrompt"), readRawString(item, "revised_prompt")); prompt != "" {
 		parts = append(parts, "Revised prompt:\n"+prompt)
 	}
-	if path := firstNonEmptyString(readRawString(item, "savedPath"), readRawString(item, "saved_path")); path != "" {
+	if path := stringsx.FirstNonEmpty(readRawString(item, "savedPath"), readRawString(item, "saved_path")); path != "" {
 		parts = append(parts, "Saved to:\n"+path)
 	}
 	return strings.Join(parts, "\n\n")
@@ -790,7 +791,7 @@ func dynamicContentItemsText(raw json.RawMessage) string {
 					continue
 				}
 			case "inputImage":
-				if imageURL := firstNonEmptyString(readRawString(item, "imageUrl"), readRawString(item, "image_url")); imageURL != "" {
+				if imageURL := stringsx.FirstNonEmpty(readRawString(item, "imageUrl"), readRawString(item, "image_url")); imageURL != "" {
 					parts = append(parts, "Image: "+imageURL)
 					continue
 				}

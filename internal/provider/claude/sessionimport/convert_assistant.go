@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // Assistant-row conversion: API-error rows, CLI-executed command output,
@@ -145,9 +146,9 @@ func (c *converter) nextBlockItemID(messageID string, row Row) string {
 // transcript: the SDK `error` enum on (or next to) the message, and the
 // CLI's own `isApiErrorMessage` row carrying an HTTP status.
 func assistantAPIError(row Row, msg map[string]any) (enum, summary string, ok bool) {
-	enum = strings.TrimSpace(firstNonEmpty(rawString(msg, "error"), rawString(row.Raw, "error")))
+	enum = strings.TrimSpace(stringsx.FirstNonEmpty(rawString(msg, "error"), rawString(row.Raw, "error")))
 	if enum == "" && rawBool(row.Raw, "isApiErrorMessage") {
-		enum = strings.TrimSpace(firstNonEmpty(
+		enum = strings.TrimSpace(stringsx.FirstNonEmpty(
 			rawString(row.Raw, "apiErrorStatus"),
 			formatNumber(row.Raw["apiErrorStatus"]),
 		))

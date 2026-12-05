@@ -131,7 +131,7 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 		}, nil
 	case err := <-waitDone:
 		_ = proc.Close()
-		detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonEmpty(tail.summary(), proc.StderrTail())))
+		detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonBlank(tail.summary(), proc.StderrTail())))
 		if detail != "" {
 			return nil, fmt.Errorf("agy login exited before providing a sign-in link: %s", detail)
 		}
@@ -172,7 +172,7 @@ func (s *LoginSession) SubmitCode(ctx context.Context, pasted string) error {
 	select {
 	case err := <-s.waitDone:
 		if err != nil {
-			detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonEmpty(s.proc.StderrTail(), s.outputTail.summary())))
+			detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonBlank(s.proc.StderrTail(), s.outputTail.summary())))
 			if detail != "" {
 				return fmt.Errorf("agy login failed: %s", detail)
 			}

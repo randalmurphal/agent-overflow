@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/stringsx"
 )
 
 // transcript_mirror is the live, append-only view enabled by
@@ -839,8 +840,8 @@ func (i *mirrorEntryInspection) merge(next mirrorEntryInspection) error {
 			return err
 		}
 	}
-	i.agentID = firstNonEmpty(i.agentID, next.agentID)
-	i.attributionSkill = firstNonEmpty(i.attributionSkill, next.attributionSkill)
+	i.agentID = stringsx.FirstNonEmpty(i.agentID, next.agentID)
+	i.attributionSkill = stringsx.FirstNonEmpty(i.attributionSkill, next.attributionSkill)
 	if !next.firstTimestamp.IsZero() && (i.firstTimestamp.IsZero() || next.firstTimestamp.Before(i.firstTimestamp)) {
 		i.firstTimestamp = next.firstTimestamp
 	}
@@ -902,7 +903,7 @@ func inspectMirrorEntries(entries []json.RawMessage) (mirrorEntryInspection, err
 			continue
 		}
 		if raw.Type == "agent_metadata" {
-			if err := facts.observeAgentMetadata(firstNonEmpty(raw.ToolUseID, raw.LegacyToolUseID)); err != nil {
+			if err := facts.observeAgentMetadata(stringsx.FirstNonEmpty(raw.ToolUseID, raw.LegacyToolUseID)); err != nil {
 				return mirrorEntryInspection{}, err
 			}
 		}
@@ -924,9 +925,9 @@ func inspectMirrorEntries(entries []json.RawMessage) (mirrorEntryInspection, err
 			fact.turnOrigin = strings.TrimSpace(raw.TurnOrigin)
 		}
 		facts.entries = append(facts.entries, fact)
-		facts.agentID = firstNonEmpty(facts.agentID,
+		facts.agentID = stringsx.FirstNonEmpty(facts.agentID,
 			strings.TrimSpace(raw.AgentID), strings.TrimSpace(raw.LegacyAgentID))
-		facts.attributionSkill = firstNonEmpty(facts.attributionSkill,
+		facts.attributionSkill = stringsx.FirstNonEmpty(facts.attributionSkill,
 			strings.TrimSpace(raw.AttributionSkill), strings.TrimSpace(raw.LegacySkill),
 			strings.TrimSpace(raw.Attribution.Skill), strings.TrimSpace(raw.Attribution.SkillName))
 		if effort := strings.TrimSpace(raw.Effort); raw.Type == "assistant" && !raw.APIError && IsLiveEffortTier(effort) {

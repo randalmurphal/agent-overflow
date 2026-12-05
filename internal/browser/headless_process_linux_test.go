@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -64,7 +65,7 @@ func TestStopKillsEveryProcessInChromiumsGroup(t *testing.T) {
 	helperFile := filepath.Join(t.TempDir(), "helper")
 	binary := writeChromiumScript(t,
 		"sleep 300 &\n"+
-			"echo $! > "+shellQuote(helperFile)+"\n"+
+			"echo $! > "+stringsx.ShellQuote(helperFile)+"\n"+
 			"echo 'DevTools listening on "+fakeDevToolsURL+"' >&2\n"+
 			"exec sleep 300\n")
 	process, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), procutiltest.Reaper(), binary, nil, nil)
@@ -170,7 +171,7 @@ func TestStopIsNotHeldByAProcessThatLeftTheGroup(t *testing.T) {
 	escapeeFile := filepath.Join(t.TempDir(), "escapee")
 	binary := writeChromiumScript(t,
 		"setsid sleep 300 &\n"+
-			"echo $! > "+shellQuote(escapeeFile)+"\n"+
+			"echo $! > "+stringsx.ShellQuote(escapeeFile)+"\n"+
 			"echo 'DevTools listening on "+fakeDevToolsURL+"' >&2\n"+
 			"exec sleep 300\n")
 	process, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), procutiltest.Reaper(), binary, nil, nil)
@@ -362,7 +363,7 @@ func TestAnEphemeralProfileIsRemovedAfterItsLastWriter(t *testing.T) {
 	}
 	writer := "for arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\n" +
 		"(while :; do mkdir -p \"$profile/Default\" && echo x > \"$profile/Default/index\"; sleep 0.01; done) &\n" +
-		"echo $! > " + shellQuote(writerFile) + "\n"
+		"echo $! > " + stringsx.ShellQuote(writerFile) + "\n"
 	script = []byte(strings.Replace(string(script), "#!/bin/sh\n", "#!/bin/sh\n"+writer, 1))
 	mockexec.Write(t, browser.path, string(script))
 	engine := newTestHeadlessEngine(t, browser.path)

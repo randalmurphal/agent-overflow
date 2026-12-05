@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
@@ -33,11 +34,11 @@ func (f *requestFixture) mockClaudeHoldingTheTurnRecording(t *testing.T, reply s
 	}
 	var script strings.Builder
 	script.WriteString("#!/bin/sh\nset -u\nanswered=0\nwhile IFS= read -r line; do\n")
-	script.WriteString("  printf '%s\\n' \"$line\" >> " + shellQuoteForTest(stdinLog) + "\n")
+	script.WriteString("  printf '%s\\n' \"$line\" >> " + stringsx.ShellQuote(stdinLog) + "\n")
 	script.WriteString("  case \"$line\" in\n    *'\"type\":\"user\"'*)\n")
 	script.WriteString("      [ \"$answered\" = 1 ] && continue\n      answered=1\n")
 	for _, wire := range answer {
-		script.WriteString("      printf '%s\\n' " + shellQuoteForTest(wire) + "\n")
+		script.WriteString("      printf '%s\\n' " + stringsx.ShellQuote(wire) + "\n")
 	}
 	script.WriteString("      ;;\n  esac\ndone\n")
 	binary := filepath.Join(t.TempDir(), "claude-holding.sh")

@@ -158,6 +158,7 @@ func ciArtifactFileName(artifact gitops.CIArtifact, subject string) string {
 	return strings.Join(parts, "-") + ".zip"
 }
 
+// firstNonEmptyString skips blank values but preserves their original whitespace.
 func firstNonEmptyString(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {

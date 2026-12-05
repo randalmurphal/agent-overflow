@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/platform"
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/stringsx"
 )
 
 func resolveCommand(opts LaunchOptions) CommandRunner {
@@ -219,14 +220,14 @@ func InstallPayload(ctx context.Context, distro, hostPath, wslPath string) error
 func installPayloadScript(wslHostPath, wslPath, tmpPath string) string {
 	return fmt.Sprintf(
 		"set -e; mkdir -p %s; rm -f %s; trap %s EXIT; cp %s %s; chmod +x %s; mv -f %s %s; trap - EXIT",
-		shellQuote(parentDir(wslPath)),
-		shellQuote(tmpPath),
-		shellQuote("rm -f "+tmpPath),
-		shellQuote(wslHostPath),
-		shellQuote(tmpPath),
-		shellQuote(tmpPath),
-		shellQuote(tmpPath),
-		shellQuote(wslPath),
+		stringsx.ShellQuote(parentDir(wslPath)),
+		stringsx.ShellQuote(tmpPath),
+		stringsx.ShellQuote("rm -f "+tmpPath),
+		stringsx.ShellQuote(wslHostPath),
+		stringsx.ShellQuote(tmpPath),
+		stringsx.ShellQuote(tmpPath),
+		stringsx.ShellQuote(tmpPath),
+		stringsx.ShellQuote(wslPath),
 	)
 }
 
@@ -274,24 +275,6 @@ func parentDir(p string) string {
 		}
 	}
 	return "."
-}
-
-// shellQuote wraps a path in single quotes and escapes embedded single
-// quotes the POSIX way (' -> '"'"'). Sufficient for paths from the
-// embedded payload (no special chars expected) but robust against the
-// user installing into a directory with spaces.
-func shellQuote(s string) string {
-	out := make([]byte, 0, len(s)+2)
-	out = append(out, '\'')
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\'' {
-			out = append(out, "'\"'\"'"...)
-		} else {
-			out = append(out, s[i])
-		}
-	}
-	out = append(out, '\'')
-	return string(out)
 }
 
 // jobObjectLauncher pins a child process to a Win32 Job Object whose

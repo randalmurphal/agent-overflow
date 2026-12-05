@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The fixture of the management actions: who can be asked to review or
@@ -213,8 +215,8 @@ func (r *Repo) normalizeManage(ids *idSource) error {
 		if strings.TrimSpace(label.Name) == "" {
 			return fmt.Errorf("labels[%d]: a name is required", i)
 		}
-		label.Color = strings.ToLower(defaultString(label.Color, "#ededed"))
-		label.TextColor = strings.ToLower(defaultString(label.TextColor, labelTextColor(label.Color)))
+		label.Color = strings.ToLower(stringsx.FirstNonEmpty(label.Color, "#ededed"))
+		label.TextColor = strings.ToLower(stringsx.FirstNonEmpty(label.TextColor, labelTextColor(label.Color)))
 		if label.ID == "" {
 			label.ID = "LA_ao" + strconv.FormatInt(ids.next(), 10)
 			if r.Forge == "gitlab" {
@@ -257,8 +259,8 @@ func (p *Pull) normalizeStateEvents(ids *idSource) error {
 		if event.ID == 0 {
 			event.ID = ids.next()
 		}
-		event.Actor = defaultString(event.Actor, p.Author)
-		event.At = defaultString(event.At, "2026-01-01T00:00:00Z")
+		event.Actor = stringsx.FirstNonEmpty(event.Actor, p.Author)
+		event.At = stringsx.FirstNonEmpty(event.At, "2026-01-01T00:00:00Z")
 	}
 	has := func(state string) bool {
 		return slices.ContainsFunc(p.StateEvents, func(e StateEvent) bool { return e.State == state })

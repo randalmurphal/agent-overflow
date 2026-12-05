@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/slicesx"
+	"agent-overflow/internal/stringsx"
 )
 
 func (p *Parser) parseSystem(threadID string, raw map[string]json.RawMessage, now time.Time, line []byte) ([]provider.ProviderEvent, error) {
@@ -643,7 +644,7 @@ func parsePermissionDeniedEvent(
 	// is written to steer it rather than to inform the user). The CLI's
 	// own debug renderer picks the same order:
 	// `v1(r,"decision_reason",500)??v1(r,"message",500)`.
-	detail := firstNonEmpty(reason, message)
+	detail := stringsx.FirstNonEmpty(reason, message)
 	boundary := isClaudeWorkspaceBoundaryDenial(reasonType)
 
 	fields := map[string]any{
@@ -862,7 +863,7 @@ func (p *Parser) parseTaskStartedEvent(
 		return nil, nil
 	}
 	taskType := readRawString(raw["task_type"])
-	toolUseID := firstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
+	toolUseID := stringsx.FirstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
 	if toolUseID == "" {
 		// Two shapes name no tool_use: a parked agent's wake
 		// (claude-wire.md §E6b), for a task already bound, and a typed
@@ -935,7 +936,7 @@ func (p *Parser) parseTaskStartedEvent(
 		taskID:       taskID,
 		resumes:      resumesToolUseID,
 		description:  readRawString(raw["description"]),
-		subagentType: firstNonEmpty(readRawString(raw["subagent_type"]), readRawString(raw["subagentType"])),
+		subagentType: stringsx.FirstNonEmpty(readRawString(raw["subagent_type"]), readRawString(raw["subagentType"])),
 		prompt:       readRawString(raw["prompt"]),
 	}
 	p.rememberTaskToolUse(taskID, toolUseID)
@@ -1130,7 +1131,7 @@ func (p *Parser) parseTaskWakeEvent(threadID, taskID string, raw map[string]json
 	}
 	if blocks := ExtractAllTaskNotificationFields(prompt); len(blocks) > 0 {
 		first := blocks[0]
-		shellRef = firstNonEmpty(first.ToolUseID, first.TaskID)
+		shellRef = stringsx.FirstNonEmpty(first.ToolUseID, first.TaskID)
 		if first.TaskID != "" {
 			fields[provider.MetaWakeTaskIDKey] = first.TaskID
 		}
@@ -1235,7 +1236,7 @@ func (p *Parser) parseTaskProgressEvent(threadID string, raw map[string]json.Raw
 	if taskID == "" {
 		return nil, nil
 	}
-	envelopeToolUseID := firstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
+	envelopeToolUseID := stringsx.FirstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
 	// Reconnect re-seed, same as task_started and the §E5 async ack: an
 	// envelope carrying BOTH ids re-establishes a binding a restarted
 	// parser lost, so the later terminal still resolves to this launch.
@@ -1246,18 +1247,18 @@ func (p *Parser) parseTaskProgressEvent(threadID string, raw map[string]json.Raw
 		p.rememberTaskToolUse(taskID, envelopeToolUseID)
 	}
 	taskRef := p.taskToolUseRef(taskID)
-	toolUseID := firstNonEmpty(envelopeToolUseID, taskRef.ToolUseID)
+	toolUseID := stringsx.FirstNonEmpty(envelopeToolUseID, taskRef.ToolUseID)
 	if toolUseID == "" {
 		log.Printf("claude: task_progress for task %s has no resolvable tool_use_id; dropping tick", taskID)
 		return nil, nil
 	}
-	parentToolUseID := firstNonEmpty(taskRef.ParentToolUseID, p.toolUseParent(toolUseID))
+	parentToolUseID := stringsx.FirstNonEmpty(taskRef.ParentToolUseID, p.toolUseParent(toolUseID))
 
 	progress, _ := readTaskUsage(raw["usage"])
 	progress.TaskID = taskID
 	progress.Activity = readRawString(raw["description"])
-	progress.LastToolName = firstNonEmpty(readRawString(raw["last_tool_name"]), readRawString(raw["lastToolName"]))
-	progress.AgentType = firstNonEmpty(readRawString(raw["subagent_type"]), readRawString(raw["subagentType"]))
+	progress.LastToolName = stringsx.FirstNonEmpty(readRawString(raw["last_tool_name"]), readRawString(raw["lastToolName"]))
+	progress.AgentType = stringsx.FirstNonEmpty(readRawString(raw["subagent_type"]), readRawString(raw["subagentType"]))
 	progress.Summary = readRawString(raw["summary"])
 
 	meta, err := json.Marshal(progress)
@@ -1311,7 +1312,7 @@ func (p *Parser) parseTaskLifecycleEvent(threadID string, raw map[string]json.Ra
 	if json.Unmarshal(raw["patch"], &patch) != nil {
 		return nil, nil
 	}
-	status := NormalizeTaskTerminalStatus(firstNonEmpty(
+	status := NormalizeTaskTerminalStatus(stringsx.FirstNonEmpty(
 		readRawString(patch["status"]),
 		readRawString(raw["status"]),
 	))
@@ -1336,8 +1337,8 @@ func (p *Parser) parseTaskLifecycleEvent(threadID string, raw map[string]json.Ra
 	// look the row up via items.meta.task_id. If triage finds no match
 	// the event is dropped there.
 	taskRef := p.taskToolUseRef(taskID)
-	toolUseID := firstNonEmpty(taskRef.ToolUseID, readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
-	parentToolUseID := firstNonEmpty(taskRef.ParentToolUseID, readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"]))
+	toolUseID := stringsx.FirstNonEmpty(taskRef.ToolUseID, readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
+	parentToolUseID := stringsx.FirstNonEmpty(taskRef.ParentToolUseID, readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"]))
 
 	// Terminal resolves the task: release the liveness flag so a
 	// LATER tool_result for this tool_use (an awaited agent's real
@@ -1347,7 +1348,7 @@ func (p *Parser) parseTaskLifecycleEvent(threadID string, raw map[string]json.Ra
 	p.releaseOwnedBackgroundTask(taskID)
 	// Sidechain rows stay parented to the transcript root, not a resume's
 	// carrier tool_use.
-	p.releaseSubagentRecoveredBlocks(firstNonEmpty(p.taskTranscriptRoot(taskID), toolUseID))
+	p.releaseSubagentRecoveredBlocks(stringsx.FirstNonEmpty(p.taskTranscriptRoot(taskID), toolUseID))
 	// A killed agent never wakes and gets no task_notification (§E6b),
 	// so its mirror projection closes here, parked or not.
 	var events []provider.ProviderEvent
@@ -1378,7 +1379,7 @@ func (p *Parser) parseTaskLifecycleEvent(threadID string, raw map[string]json.Ra
 		Kind:            provider.EventBackgroundTaskTerminal,
 		ThreadID:        threadID,
 		ItemID:          toolUseID,
-		Content:         firstNonEmpty(readRawString(patch["description"]), readRawString(raw["summary"])),
+		Content:         stringsx.FirstNonEmpty(readRawString(patch["description"]), readRawString(raw["summary"])),
 		Meta:            meta,
 		ParentToolUseID: parentToolUseID,
 		Timestamp:       now,
@@ -1420,12 +1421,12 @@ func (p *Parser) parseTaskBackgroundedPatch(
 	}
 
 	taskRef := p.taskToolUseRef(taskID)
-	toolUseID := firstNonEmpty(taskRef.ToolUseID, readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
+	toolUseID := stringsx.FirstNonEmpty(taskRef.ToolUseID, readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"]))
 	if toolUseID == "" {
 		log.Printf("claude: task_updated is_backgrounded for task %s has no resolvable tool_use_id; dropping", taskID)
 		return nil, nil
 	}
-	parentToolUseID := firstNonEmpty(taskRef.ParentToolUseID, readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"]))
+	parentToolUseID := stringsx.FirstNonEmpty(taskRef.ParentToolUseID, readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"]))
 	p.noteMirrorTaskScope(taskID, toolUseID, false)
 
 	meta, err := json.Marshal(provider.SubagentBackgroundedMeta{TaskID: taskID})
@@ -1476,10 +1477,10 @@ func (p *Parser) parseTaskNotificationEvent(threadID string, raw map[string]json
 	}
 	fields := backgroundTaskNotificationFields{
 		TaskID:          taskID,
-		ToolUseID:       firstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"])),
-		ParentToolUseID: firstNonEmpty(readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"])),
-		Status:          strings.TrimSpace(firstNonEmpty(readRawString(raw["status"]), readRawString(raw["patch"]))),
-		OutputFile:      firstNonEmpty(readRawString(raw["output_file"]), readRawString(raw["outputFile"])),
+		ToolUseID:       stringsx.FirstNonEmpty(readRawString(raw["tool_use_id"]), readRawString(raw["toolUseId"])),
+		ParentToolUseID: stringsx.FirstNonEmpty(readRawString(raw["parent_tool_use_id"]), readRawString(raw["parentToolUseId"])),
+		Status:          strings.TrimSpace(stringsx.FirstNonEmpty(readRawString(raw["status"]), readRawString(raw["patch"]))),
+		OutputFile:      stringsx.FirstNonEmpty(readRawString(raw["output_file"]), readRawString(raw["outputFile"])),
 		Summary:         readRawString(raw["summary"]),
 		UUID:            readRawString(raw["uuid"]),
 	}
@@ -1489,7 +1490,7 @@ func (p *Parser) parseTaskNotificationEvent(threadID string, raw map[string]json
 	// liveness flag as the task_updated terminal does: a depth-2 fork's
 	// result carries no tool_use_result and would otherwise read as an ack.
 	if terminal := NormalizeTaskTerminalStatus(fields.Status); terminal != "" {
-		p.clearLiveAgentTask(firstNonEmpty(fields.ToolUseID, p.taskToolUseRef(taskID).ToolUseID))
+		p.clearLiveAgentTask(stringsx.FirstNonEmpty(fields.ToolUseID, p.taskToolUseRef(taskID).ToolUseID))
 		p.noteMirroredForkTerminal(taskID, terminal)
 	}
 	events := p.finishMirroredTask(threadID, taskID, false)
@@ -1547,8 +1548,8 @@ type backgroundTaskNotificationFields struct {
 // event.
 func (p *Parser) buildBackgroundTaskNotificationEvent(threadID string, fields backgroundTaskNotificationFields, now time.Time) provider.ProviderEvent {
 	taskRef := p.taskToolUseRef(fields.TaskID)
-	toolUseID := firstNonEmpty(fields.ToolUseID, taskRef.ToolUseID)
-	parentToolUseID := firstNonEmpty(fields.ParentToolUseID, taskRef.ParentToolUseID)
+	toolUseID := stringsx.FirstNonEmpty(fields.ToolUseID, taskRef.ToolUseID)
+	parentToolUseID := stringsx.FirstNonEmpty(fields.ParentToolUseID, taskRef.ParentToolUseID)
 
 	metaFields := map[string]any{
 		"task_id": fields.TaskID,
@@ -1712,7 +1713,7 @@ func readNestedErrorMessage(data map[string]json.RawMessage) string {
 	if json.Unmarshal(raw, &asObj) != nil {
 		return ""
 	}
-	return firstNonEmpty(readRawString(asObj["formatted"]), readRawString(asObj["message"]))
+	return stringsx.FirstNonEmpty(readRawString(asObj["formatted"]), readRawString(asObj["message"]))
 }
 
 // extractSessionInfo reads fields from the init message top level.
