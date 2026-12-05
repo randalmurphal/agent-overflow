@@ -5,9 +5,20 @@ import type { ScrollGrid } from './grid';
 
 const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 
-function makeScroller(initial: { scrollHeight: number; clientHeight: number; scrollTop: number }) {
+function makeScroller(initial: {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+  quantize?: boolean;
+}) {
   const el = document.createElement('div');
-  const state = { ...initial, heightReads: 0, clientReads: 0 };
+  const state = {
+    scrollHeight: initial.scrollHeight,
+    clientHeight: initial.clientHeight,
+    scrollTop: initial.scrollTop,
+    heightReads: 0,
+    clientReads: 0,
+  };
   Object.defineProperty(el, 'scrollHeight', {
     configurable: true,
     get: () => {
@@ -26,7 +37,8 @@ function makeScroller(initial: { scrollHeight: number; clientHeight: number; scr
     configurable: true,
     get: () => state.scrollTop,
     set: (v: number) => {
-      state.scrollTop = Math.max(0, Math.min(v, state.scrollHeight - state.clientHeight));
+      const clamped = Math.max(0, Math.min(v, state.scrollHeight - state.clientHeight));
+      state.scrollTop = initial.quantize ? Math.round(clamped) : clamped;
     },
   });
   Object.defineProperty(el, 'scrollBy', {
@@ -1113,6 +1125,60 @@ describe('createScrollLedger', () => {
       c.state.scrollHeight = 5600;
       expect(ledgerC.writeFollow(c.el, 5000, 5000, UNIT_GRID).written).toBe(true);
       expect(c.state.scrollTop).toBe(5000);
+
+      // Case 3b: fractional remaining (-50.25 after -50 effective clamp) whose DOM
+      // readback stays unchanged under 1px quantization OR carried +0.25 subpixel residual
+      // must not strand staleWitnessedGap into pendingPreShiftTravel.
+      const cFrac = makeScroller({
+        scrollHeight: 1600,
+        clientHeight: 600,
+        scrollTop: 1000,
+        quantize: true,
+      });
+      const ledgerCFrac = createScrollLedger();
+      ledgerCFrac.writePlacement(cFrac.el, 1000, 1000);
+      cFrac.state.scrollTop = 950;
+      const preTopCFrac = ledgerCFrac.liveTopForMutation(cFrac.el);
+      const markCFrac = ledgerCFrac.captureShiftMark();
+      cFrac.state.scrollHeight = 1500;
+      cFrac.state.scrollTop = 900;
+      expect(ledgerCFrac.observe(900, cFrac.el, UNIT_GRID).kind).toBe('clamp');
+      const fracRes = ledgerCFrac.writeShift(cFrac.el, -50.25, preTopCFrac, {
+        clampMark: markCFrac,
+      });
+      expect(fracRes.after).toBe(900);
+      for (const target of [950, 1000, 1050]) {
+        cFrac.state.scrollHeight = target + 600;
+        expect(ledgerCFrac.writeFollow(cFrac.el, target, target, UNIT_GRID).written).toBe(true);
+        expect(cFrac.state.scrollTop).toBe(target);
+      }
+
+      const cCarry = makeScroller({
+        scrollHeight: 1600,
+        clientHeight: 600,
+        scrollTop: 990,
+        quantize: true,
+      });
+      const ledgerCCarry = createScrollLedger();
+      ledgerCCarry.writePlacement(cCarry.el, 990, 1000);
+      // Seed +0.25 carried subpixel residual via +10.25 shift -> quantized DOM lands at 1000.
+      ledgerCCarry.writeShift(cCarry.el, 10.25);
+      expect(ledgerCCarry.observe(1000, cCarry.el, UNIT_GRID).kind).toBe('authored');
+      cCarry.state.scrollTop = 950;
+      const preTopCCarry = ledgerCCarry.liveTopForMutation(cCarry.el);
+      const markCCarry = ledgerCCarry.captureShiftMark();
+      cCarry.state.scrollHeight = 1500;
+      cCarry.state.scrollTop = 900;
+      expect(ledgerCCarry.observe(900, cCarry.el, UNIT_GRID).kind).toBe('clamp');
+      const carryRes = ledgerCCarry.writeShift(cCarry.el, -50.25, preTopCCarry, {
+        clampMark: markCCarry,
+      });
+      expect(carryRes.after).toBe(900);
+      for (const target of [950, 1000, 1050]) {
+        cCarry.state.scrollHeight = target + 600;
+        expect(ledgerCCarry.writeFollow(cCarry.el, target, target, UNIT_GRID).written).toBe(true);
+        expect(cCarry.state.scrollTop).toBe(target);
+      }
 
       // Case 4: downward pendingPreShiftTravel before a shrink clamp still reports kind='clamp'
       // (never moved(+delta) at distFromBottom=0) whether observed directly or after readBottomGeometry.

@@ -852,16 +852,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         ? clampBounded(priorKnown + unwitnessedClamp, maxScroll)
         : before;
     if (priorKnown !== null) {
-      // Only fold a stale witnessed-clamp baseline gap into `pendingPreShiftTravel`
-      // when this shift actually writes to the DOM (`remaining !== 0`) so a
-      // follow-up scroll event is guaranteed to drain it.
-      if (
-        Math.abs(staleWitnessedGap) > ELASTIC_EDGE_TOLERANCE_PX
-        && Math.abs(remaining) > 1e-6
-      ) {
-        pendingPreShiftTravel -= staleWitnessedGap;
-      }
-
       if (unackedShifts.length === 0) {
         const preClampTravel = preTopHandled ? preTop - priorKnown : 0;
         const preShiftTravel = (before - expectedBefore) + preClampTravel;
@@ -932,6 +922,13 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
 
     setKnownTop(after);
     if (Math.abs(appliedDom) > 1e-4) {
+      // Only fold a stale witnessed-clamp baseline gap into `pendingPreShiftTravel`
+      // when the DOM actually moved (`appliedDom !== 0`) so a follow-up scroll
+      // event is guaranteed to drain it (1px quantization or subpixel residual
+      // cancellation can leave `appliedDom === 0` even when `remaining !== 0`).
+      if (priorKnown !== null && Math.abs(staleWitnessedGap) > ELASTIC_EDGE_TOLERANCE_PX) {
+        pendingPreShiftTravel -= staleWitnessedGap;
+      }
       pushUnackedShift(appliedDom);
     }
 
