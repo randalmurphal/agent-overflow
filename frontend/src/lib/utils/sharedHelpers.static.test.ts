@@ -8,6 +8,11 @@ const sources = scannedSources(import.meta.glob<string>(
   { query: '?raw', import: 'default', eager: true },
 ), { includeManual: true });
 
+const errorSources = import.meta.glob<string>(
+  '/src/**/*.{ts,js,svelte}',
+  { query: '?raw', import: 'default', eager: true },
+);
+
 const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
 
 function scriptBlocksOf(file: string, source: string): string[] {
@@ -185,9 +190,9 @@ describe('shared error formatting', () => {
   });
 
   it('uses errString from lib/utils/errors.ts instead of hand-rolled formatting', () => {
-    const offenders = sources.files(/\.(?:ts|js|svelte)$/)
-      .filter((file) => repoPath(file) !== 'lib/utils/errors.ts' && findErrorTernaries(file, sources.text(file)))
-      .map(repoPath);
+    const offenders = Object.entries(errorSources)
+      .filter(([file, source]) => file !== '/src/lib/utils/errors.ts' && findErrorTernaries(file, source))
+      .map(([file]) => file.slice('/src/'.length));
     expect(offenders, 'Use errString from lib/utils/errors.ts').toEqual([]);
   });
 });
