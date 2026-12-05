@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AffectedError, TREECHECK, changedPaths, describe, findReaders, goPackages, parseGoList, plan, runSteps } from './affected.mjs';
-import { harnessTestPackages, suites } from './ci-suites.mjs';
+import { harnessTestPackages, suites, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 
 // The temporary repositories read no user or system git configuration.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -72,6 +72,14 @@ test('the frontend and Vitest steps are ci-suites rule for every class', () => {
     }
     for (const goal of ['vitest-unit', 'vitest-browser']) assert.equal(steps.includes(goal), want.vitest, `${kind} ${path} ${goal}`);
   }
+  for (const path of [...Object.values(samples), 'frontend/vitest.config.ts', 'frontend/scripts/vitest-changed.check.mjs',
+    'frontend/scripts/check-stalled-page-watchdog.mjs', 'frontend/src/test/stalledPage/x.ts']) {
+    const want = vitestCheckRuns('pull_request', [path], harness);
+    const steps = goals(fixturePlan([path]));
+    for (const check of Object.keys(vitestChecks)) assert.equal(steps.includes(`vitest-${check}`), want[check], `${path} ${check}`);
+  }
+  assert.ok(goals(fixturePlan(['frontend/scripts/check-stalled-page-watchdog.mjs'])).includes('vitest-stall-watchdog'));
+  assert.ok(goals(fixturePlan(['frontend/scripts/vitest-changed.check.mjs'])).includes('vitest-test-selection'));
 });
 
 test('script-tests runs for the paths the scripts read', () => {
@@ -273,6 +281,8 @@ test('every goal a plan holds is a Makefile target', () => {
   const added = [...source.matchAll(/\badd\('([^']+)'/g)].map(([, goal]) => goal);
   assert.ok(added.length >= 10, 'the scan found the steps');
   for (const goal of added) assert.ok(targets.has(goal), `the Makefile has no ${goal} target`);
+  // Every check of the Vitest tooling ci-suites names has a goal.
+  for (const check of Object.keys(vitestChecks)) assert.ok(added.includes(`vitest-${check}`), `no goal runs the ${check} check`);
 });
 
 test('the selection reuses the ci-suites classification', () => {

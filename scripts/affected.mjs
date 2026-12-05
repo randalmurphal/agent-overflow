@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classify, harnessTestPackages, suites, toolingSpecs, vitestChecks } from './ci-suites.mjs';
+import { classify, harnessTestPackages, suites, toolingSpecs, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -229,6 +229,11 @@ export function plan({ paths, mergeBase, harnessPackages, listGraph, listReaders
     add('vitest-unit', { VITEST_BASE: mergeBase });
     add('vitest-browser', { VITEST_BASE: mergeBase });
   }
+  // The checks of the Vitest tooling, as a pull request's vitest job runs
+  // them.
+  const checks = vitestCheckRuns('pull_request', paths, harnessPackages);
+  if (checks['test-selection']) add('vitest-test-selection');
+  if (checks['stall-watchdog']) add('vitest-stall-watchdog');
   return steps;
 }
 
