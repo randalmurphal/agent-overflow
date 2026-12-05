@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -7,9 +7,9 @@
 # only caller-supplied copies of provider homes.
 help:
 	@printf '%s\n' \
-		'Build:   make build | make check | make verify' \
+		'Build:   make build | make check | make verify | make frontend-build' \
 		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make script-tests' \
-		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make bindings-check | make go-vuln' \
+		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
 		'Harness: make harness | make harness-window | make harness-wsl' \
@@ -377,10 +377,18 @@ go-lint-host-files: $(GOLANGCI_LINT_BUILD)
 	echo "go-lint-host-files:" $$(echo "$$packages" | wc -l) "packages:" $$packages; \
 	$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages
 
+# go-vet vets GO_VET_PKGS under each tag set that selects its own files.
+# An explicit package whose files a tag excludes fails go vet, so each pass
+# vets the packages go list finds files for under its tags.
+GO_VET_PKGS ?= $(GO_PACKAGE_ROOTS)
 go-vet:
-	go vet $(GO_PACKAGE_ROOTS)
-	go vet -tags nogui $(GO_PACKAGE_ROOTS)
-	go vet -tags noremote $(GO_PACKAGE_ROOTS)
+	@set -e; vetted=; for tags in "" nogui noremote; do \
+		packages=$$(go list -e -tags "$$tags" -f '$(GO_HAS_FILES)' $(GO_VET_PKGS) | sed '/^$$/d'); \
+		[ -n "$$packages" ] || continue; \
+		echo "go vet -tags '$$tags': $$(echo "$$packages" | wc -l | tr -d ' ') packages"; \
+		go vet -tags "$$tags" $$packages; vetted=1; \
+	done; \
+	if [ -z "$$vetted" ]; then echo "ERROR: no Go packages to vet in $(GO_VET_PKGS)"; exit 1; fi
 
 # gofmt -l prints nothing when every Go file is formatted: tracked files
 # and untracked ones git does not ignore.
@@ -429,6 +437,11 @@ frontend-lint: $(FRONTEND_DEPS)
 # nothing uses fails it.
 frontend-deadcode: $(FRONTEND_DEPS)
 	cd frontend && pnpm run deadcode
+
+# svelte-check type-checks the frontend; frontend-build writes the
+# production bundle to frontend/dist, which the root package embeds.
+svelte-check frontend-build: $(FRONTEND_DEPS)
+	cd frontend && pnpm run $(if $(filter svelte-check,$@),check,build)
 
 # test-race exercises the concurrency-sensitive packages under -race.
 # Scoped to packages with non-trivial goroutine wiring rather than the
@@ -935,7 +948,7 @@ script-tests: netns-tool
 
 check: $(FRONTEND_DEPS)
 	$(MAKE) go-build
-	cd frontend && pnpm run check
+	$(MAKE) svelte-check
 
 verify:
 	./scripts/release-check.sh
