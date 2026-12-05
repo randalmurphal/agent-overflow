@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerapp"
 )
@@ -180,7 +181,7 @@ func (s *Server) createSteps(wctx context.Context, caller Caller, tg createTarge
 		if err := pc.planStep(p, nv); err != nil {
 			_, msg, _ := errorsx.PublicDetails(err)
 			// Nothing is sent: every step but the one refused is not sent.
-			out.Refused, out.NotSent = strings.TrimSpace(nv.name)+": "+cmpOr(msg, "it could not be set."), slices.Delete(names(0), i, i+1)
+			out.Refused, out.NotSent = strings.TrimSpace(nv.name)+": "+stringsx.FirstNonEmpty(msg, "it could not be set."), slices.Delete(names(0), i, i+1)
 			return
 		}
 	}
@@ -268,7 +269,7 @@ func (s *Server) createTarget(threadID, project string) (createTarget, error) {
 		if errors.Is(err, trackerapp.ErrNotMirrored) {
 			// The board is listed, but no screen has shown it since it was,
 			// so its project and sprints are not here yet.
-			unread = cmpOr(unread, asked[i].Site)
+			unread = stringsx.FirstNonEmpty(unread, asked[i].Site)
 			continue
 		}
 		if err != nil {
@@ -341,7 +342,7 @@ func (s *Server) issueType(ctx context.Context, tg createTarget, given string) (
 	if len(names) == 0 {
 		return "", invalidf("%s has no issue types the user's account can create.", tg.key)
 	}
-	return "", invalidf("%s has no issue type %s; it has %s.", tg.key, quoteName(cmpOr(given, want)), sayList(names, "and"))
+	return "", invalidf("%s has no issue type %s; it has %s.", tg.key, quoteName(stringsx.FirstNonEmpty(given, want)), sayList(names, "and"))
 }
 
 // createFields are set's fields as the create sends them, and the

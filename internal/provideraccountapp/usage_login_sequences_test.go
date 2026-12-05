@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -85,7 +86,7 @@ func newLoginRig(t *testing.T) loginRig {
 	rig.write(t, "canonical-path", canonicalPath)
 	rig.write(t, "ratelimits.json", loginRigRateLimits+"\n")
 	binary := mockexec.Write(t, filepath.Join(rig.dir, "mock-codex"), "#!/bin/bash\n"+
-		"dir="+shellQuoteForTest(rig.dir)+"\n"+
+		"dir="+stringsx.ShellQuote(rig.dir)+"\n"+
 		"if [ -n \"$CODEX_HOME\" ]; then\n"+
 		"  printf 'home:%s\\n' \"$(grep -o '\"refresh_token\":\"[^\"]*\"' \"$CODEX_HOME/auth.json\" | head -1 | cut -d'\"' -f4)\" >> \"$dir/starts.log\"\n"+
 		"  account=\"$dir/home-account.json\"\n"+
@@ -588,7 +589,7 @@ func TestASelectedClaudeRefreshToALoginThatNamesNobodyIsNotSaved(t *testing.T) {
 	}
 	cli := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-claude"), "#!/bin/bash\n"+
 		"read -r _ || true\n"+
-		"printf '%s' "+shellQuoteForTest(unnamed)+" > "+shellQuoteForTest(canonicalPath)+"\n"+
+		"printf '%s' "+stringsx.ShellQuote(unnamed)+" > "+stringsx.ShellQuote(canonicalPath)+"\n"+
 		`printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ao-probe-init","response":{"account":{"email":"current@example.com"}}}}'`+"\n")
 	manager.deps.ProviderBinary = func(string) string { return cli }
 	rejecting := &claudeUsageRejecting{claudeEndpoints: endpoints, bearer: claudeAccessToken(t, current)}

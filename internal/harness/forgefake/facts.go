@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The facts reads (internal/git forge_facts_*.go): one document per slot
@@ -69,14 +71,14 @@ type Snippet struct {
 func (a *Account) normalize() error {
 	switch a.Forge {
 	case "github":
-		a.Host = defaultString(a.Host, "github.com")
-		a.Kind = defaultString(a.Kind, "user")
+		a.Host = stringsx.FirstNonEmpty(a.Host, "github.com")
+		a.Kind = stringsx.FirstNonEmpty(a.Kind, "user")
 		if a.Kind != "user" && a.Kind != "org" {
 			return fmt.Errorf("a GitHub account's kind %q is not user or org", a.Kind)
 		}
 	case "gitlab":
-		a.Host = defaultString(a.Host, "gitlab.com")
-		a.Kind = defaultString(a.Kind, "user")
+		a.Host = stringsx.FirstNonEmpty(a.Host, "gitlab.com")
+		a.Kind = stringsx.FirstNonEmpty(a.Kind, "user")
 		if a.Kind != "user" && a.Kind != "group" {
 			return fmt.Errorf("a GitLab account's kind %q is not user or group", a.Kind)
 		}
@@ -100,7 +102,7 @@ func normalizeIssues(issues []Issue, taken map[int]bool) error {
 	seen := map[int]bool{}
 	for i := range issues {
 		issue := &issues[i]
-		issue.State = defaultString(issue.State, "open")
+		issue.State = stringsx.FirstNonEmpty(issue.State, "open")
 		switch {
 		case issue.Number <= 0:
 			return fmt.Errorf("issue %d: a positive number is required", i)
@@ -256,7 +258,7 @@ func ghFacts(slots int) func(e *Engine, c *call, v graphQLVars) response {
 func ghFactItem(r *Repo, number int) map[string]any {
 	for i := range r.Pulls {
 		if p := &r.Pulls[i]; p.Number == number {
-			return map[string]any{"__typename": "PullRequest", "title": p.Title, "prState": strings.ToUpper(defaultString(p.State, "open")), "url": githubPullURL(r, p)}
+			return map[string]any{"__typename": "PullRequest", "title": p.Title, "prState": strings.ToUpper(stringsx.FirstNonEmpty(p.State, "open")), "url": githubPullURL(r, p)}
 		}
 	}
 	for _, issue := range r.Issues {
@@ -343,7 +345,7 @@ func (e *Engine) glabFactProject(host, path, number, title, snippet string, flag
 		project["mergeRequest"] = nil
 		for i := range r.Pulls {
 			if p := &r.Pulls[i]; strconv.Itoa(p.Number) == number {
-				project["mergeRequest"] = map[string]any{"title": p.Title, "state": glabFactState(defaultString(p.State, "open")), "webUrl": gitlabMRURL(r, p)}
+				project["mergeRequest"] = map[string]any{"title": p.Title, "state": glabFactState(stringsx.FirstNonEmpty(p.State, "open")), "webUrl": gitlabMRURL(r, p)}
 			}
 		}
 	}

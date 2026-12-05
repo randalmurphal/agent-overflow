@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/mdsuggest"
+	"agent-overflow/internal/stringsx"
 )
 
 // Suggested changes. A pull's Files are its head branch at HeadSHA. On
@@ -113,7 +114,7 @@ func (e *Engine) commitFile(r *Repo, p *Pull, path, content, message string) (st
 	if e.opts.Commit != nil {
 		var err error
 		sha, err = e.opts.Commit(CommitRequest{
-			Forge: r.Forge, Host: r.Host, Project: cmpOr(p.HeadRepo, r.Project), Number: p.Number, Branch: p.HeadRef,
+			Forge: r.Forge, Host: r.Host, Project: stringsx.FirstNonEmpty(p.HeadRepo, r.Project), Number: p.Number, Branch: p.HeadRef,
 			Parent: p.HeadSHA, Path: path, Content: content, Message: message,
 		})
 		if err != nil {
@@ -239,7 +240,7 @@ func ghBlob(e *Engine, c *call, m []string) response {
 		}
 		for i := range r.Pulls {
 			p := &r.Pulls[i]
-			if !strings.EqualFold(cmpOr(p.HeadRepo, r.Project), m[1]) {
+			if !strings.EqualFold(stringsx.FirstNonEmpty(p.HeadRepo, r.Project), m[1]) {
 				continue
 			}
 			for _, path := range sortedKeys(p.Files) {
@@ -267,20 +268,13 @@ func (e *Engine) githubHeadPull(c *call, repo, branch, sha string) *Pull {
 		}
 		for i := range r.Pulls {
 			p := &r.Pulls[i]
-			head := cmpOr(p.HeadRepo, r.Project)
+			head := stringsx.FirstNonEmpty(p.HeadRepo, r.Project)
 			if strings.EqualFold(head, repo) && (branch == "" || p.HeadRef == branch) && (sha == "" || p.HeadSHA == sha) {
 				return p
 			}
 		}
 	}
 	return nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // ghSuggestionTarget answers SuggestionTarget: the viewer, the thread with
@@ -311,7 +305,7 @@ func ghSuggestionTarget(e *Engine, c *call, v graphQLVars) response {
 	for _, comment := range thread.Comments {
 		ids = append(ids, map[string]any{"id": githubCommentNodeID("PRRC", comment.ID)})
 	}
-	var headRepo any = map[string]any{"nameWithOwner": cmpOr(p.HeadRepo, r.Project)}
+	var headRepo any = map[string]any{"nameWithOwner": stringsx.FirstNonEmpty(p.HeadRepo, r.Project)}
 	data["thread"] = map[string]any{
 		"__typename": "PullRequestReviewThread", "id": thread.ID, "isResolved": thread.Resolved, "isOutdated": thread.Outdated,
 		"path": thread.Path, "line": node["line"], "startLine": node["startLine"], "diffSide": node["diffSide"],
@@ -488,5 +482,5 @@ func keepGitLabSuggestionsFrom(p *Pull) {
 // credits the author's commit email, which the fixture has none of: the
 // fake writes login@example.com).
 func gitlabSuggestionCommitMessage(note Comment) string {
-	return fmt.Sprintf("Apply 1 suggestion(s) to 1 file(s)\n\nCo-authored-by: %s <%s@example.com>", cmpOr(note.AuthorName, note.Author), note.Author)
+	return fmt.Sprintf("Apply 1 suggestion(s) to 1 file(s)\n\nCo-authored-by: %s <%s@example.com>", stringsx.FirstNonEmpty(note.AuthorName, note.Author), note.Author)
 }

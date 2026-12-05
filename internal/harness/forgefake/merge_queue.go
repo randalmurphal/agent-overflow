@@ -2,6 +2,8 @@ package forgefake
 
 import (
 	"fmt"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub's merge queue. A repository whose merge.mergeQueue is set
@@ -31,8 +33,8 @@ func (q *QueueEntry) normalize(author string) error {
 	if q.Position < 0 {
 		return fmt.Errorf("queued position %d is negative", q.Position)
 	}
-	q.By = defaultString(q.By, author)
-	q.At = defaultString(q.At, githubNow())
+	q.By = stringsx.FirstNonEmpty(q.By, author)
+	q.At = stringsx.FirstNonEmpty(q.At, githubNow())
 	return nil
 }
 

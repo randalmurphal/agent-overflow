@@ -10,26 +10,21 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // commentJSON is a comment as Jira reads it back.
 func (s *jiraSite) commentJSON(is *JiraIssue, cm *JiraComment) map[string]any {
 	out := map[string]any{
 		"self": s.self("issue/" + is.ID + "/comment/" + cm.ID), "id": cm.ID,
-		"author": s.userJSON(cm.Author), "updateAuthor": s.userJSON(orString(cm.UpdateAuthor, cm.Author)),
+		"author": s.userJSON(cm.Author), "updateAuthor": s.userJSON(stringsx.FirstNonEmpty(cm.UpdateAuthor, cm.Author)),
 		"body": cm.Body, "created": jiraTime(cm.Created), "updated": jiraTime(cm.Updated), "jsdPublic": !cm.Internal,
 	}
 	if len(cm.Visibility) > 0 {
 		out["visibility"] = cm.Visibility
 	}
 	return out
-}
-
-func orString(v, fallback string) string {
-	if v == "" {
-		return fallback
-	}
-	return v
 }
 
 // commentPageJSON is a page of is's comments, oldest first unless

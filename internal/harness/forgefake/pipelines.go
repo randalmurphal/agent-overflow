@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // Pipelines on any ref: GitLab's pipelines list and single pipeline,
@@ -39,7 +41,7 @@ func (p *Pipeline) normalizeRun(forge string, pull *Pull, ids *idSource) error {
 	if pull != nil {
 		kind, sha = "merge_request", pull.HeadSHA
 	}
-	p.RefKind = defaultString(p.RefKind, kind)
+	p.RefKind = stringsx.FirstNonEmpty(p.RefKind, kind)
 	if !pipelineRefKinds[p.RefKind] {
 		return fmt.Errorf("refKind %q is not branch, tag or merge_request", p.RefKind)
 	}
@@ -51,19 +53,19 @@ func (p *Pipeline) normalizeRun(forge string, pull *Pull, ids *idSource) error {
 	case p.RefKind != "branch" && p.Ref == "":
 		return fmt.Errorf("a %s pipeline names its ref", p.RefKind)
 	}
-	p.Ref = defaultString(p.Ref, ref)
+	p.Ref = stringsx.FirstNonEmpty(p.Ref, ref)
 	if forge == "gitlab" && (p.RefKind == "merge_request") != gitlabMergeRequestPipelineRef.MatchString(p.Ref) {
 		return fmt.Errorf("ref %q: a GitLab pipeline is a merge_request pipeline exactly when its ref is refs/merge-requests/N/head, merge or train", p.Ref)
 	}
 	if sha == "" {
 		sha = ids.sha()
 	}
-	p.SHA = defaultString(p.SHA, sha)
+	p.SHA = stringsx.FirstNonEmpty(p.SHA, sha)
 	sources := githubRunSources
 	if forge == "gitlab" {
 		sources = gitlabSources
 	}
-	p.Source = defaultString(p.Source, sources[p.RefKind])
+	p.Source = stringsx.FirstNonEmpty(p.Source, sources[p.RefKind])
 	if err := p.normalizeForgeCI(forge); err != nil {
 		return err
 	}
@@ -74,12 +76,12 @@ func (p *Pipeline) normalizeRun(forge string, pull *Pull, ids *idSource) error {
 			}
 		}
 	}
-	p.Title = defaultString(p.Title, p.Name)
+	p.Title = stringsx.FirstNonEmpty(p.Title, p.Name)
 	// A run is created when it is seeded unless the fixture says
 	// otherwise: GitHub re-runs a run only within 30 days of its creation
 	// (ghRerunWindow).
-	p.CreatedAt = defaultString(p.CreatedAt, time.Now().UTC().Format(time.RFC3339))
-	p.UpdatedAt = defaultString(p.UpdatedAt, p.CreatedAt)
+	p.CreatedAt = stringsx.FirstNonEmpty(p.CreatedAt, time.Now().UTC().Format(time.RFC3339))
+	p.UpdatedAt = stringsx.FirstNonEmpty(p.UpdatedAt, p.CreatedAt)
 	for name, value := range map[string]string{"createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt} {
 		if _, err := time.Parse(time.RFC3339, value); err != nil {
 			return fmt.Errorf("%s %q is not RFC 3339", name, value)

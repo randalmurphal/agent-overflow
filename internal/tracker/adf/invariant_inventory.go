@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // rich is one node the invariant inventories: sig identifies it, with
@@ -239,13 +241,13 @@ func payloadRep(n *Node, outer string, inCell bool) (rep string, plain bool) {
 		for _, c := range n.Content {
 			b.WriteString(c.Text)
 		}
-		return cmpOr(firstLine(b.String()), outer), false
+		return stringsx.FirstNonEmpty(firstLine(b.String()), outer), false
 	case isInlineParent(n.Type):
 		ctx := ctxPara
 		if inCell {
 			ctx = ctxCell
 		}
-		return cmpOr(firstLine(renderInline(n.Content, ctx)), outer), false
+		return stringsx.FirstNonEmpty(firstLine(renderInline(n.Content, ctx)), outer), false
 	case n.Type == "mediaSingle" || n.Type == "mediaGroup":
 		for _, c := range n.Content {
 			if c.Type == "media" {
@@ -255,9 +257,9 @@ func payloadRep(n *Node, outer string, inCell bool) (rep string, plain bool) {
 	case n.Type == "media" || n.Type == "mediaInline":
 		return mediaRep(n), false
 	case allowed("doc", n.Type):
-		return cmpOr(firstLine(ToMarkdown(Doc(n))), outer), false
+		return stringsx.FirstNonEmpty(firstLine(ToMarkdown(Doc(n))), outer), false
 	case allowed("paragraph", n.Type):
-		return cmpOr(firstLine(ToMarkdown(Doc(&Node{Type: "paragraph",
+		return stringsx.FirstNonEmpty(firstLine(ToMarkdown(Doc(&Node{Type: "paragraph",
 			Content: []*Node{n}}))), outer), false
 	}
 	return outer, false
@@ -335,7 +337,7 @@ func richOf(n *Node, outer string, inCell bool) []rich {
 		add(attrsText(n), tableRep(n), "the table's settings (layout, width, numbering)")
 	case "tableHeader", "tableCell":
 		text := renderCell(n)
-		rep := cmpOr(strings.TrimSpace(text), outer)
+		rep := stringsx.FirstNonEmpty(strings.TrimSpace(text), outer)
 		// The sig is content-free; id adds the text: an edited cell's
 		// settings count as lost, explained when its old text is gone.
 		if n.Type == "tableHeader" {
@@ -371,13 +373,6 @@ func richOf(n *Node, outer string, inCell bool) []rich {
 		add(n.attrStr("url"), n.attrStr("url"), "the link card "+n.attrStr("url"))
 	}
 	return out
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // tableRep is the first table line with text in it: the header row, or

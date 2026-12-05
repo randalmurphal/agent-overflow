@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/trackerdash"
 )
@@ -345,7 +346,7 @@ func (f *fakeTracker) Lookup(_ context.Context, connection string, keys []string
 		if issue, ok := f.lookup[connection][k]; ok {
 			// The card as the tracker holds it now, as a detail read gives it.
 			card := f.details[connection+"/"+issue].Card
-			card.ID, card.Key = issue, cmpOr(card.Key, k)
+			card.ID, card.Key = issue, stringsx.FirstNonEmpty(card.Key, k)
 			out.Found = append(out.Found, trackerapp.KeyMatchView{Key: k, Card: card})
 		} else {
 			out.Unmatched = append(out.Unmatched, k)

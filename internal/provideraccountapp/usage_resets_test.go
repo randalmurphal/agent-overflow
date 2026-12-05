@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -157,7 +158,7 @@ func newResetRig(t *testing.T, restartOf *resetRig) resetRig {
 	rig := resetRig{dir: t.TempDir(), storeDir: storeDir, manager: manager, store: store, creds: creds, sink: &recordingAccountSink{}}
 	manager.deps.Accounts = rig.sink
 	binary := mockexec.Write(t, rig.file("mock-codex"), "#!/bin/bash\n"+
-		"dir="+shellQuoteForTest(rig.dir)+"\n"+
+		"dir="+stringsx.ShellQuote(rig.dir)+"\n"+
 		"while IFS= read -r line; do\n"+
 		`case "$line" in`+"\n"+
 		`*'"account/read"'*) [ -f "$dir/exit-at-account" ] && exit 0; cat "$dir/account.json" ;;`+"\n"+
@@ -167,7 +168,7 @@ func newResetRig(t *testing.T, restartOf *resetRig) resetRig {
 		`  [ -s "$dir/consume.json" ] || exit 0`+"\n"+
 		`  cat "$dir/consume.json" ;;`+"\n"+
 		`*'"account/rateLimits/read"'*)`+"\n"+
-		`  cp `+shellQuoteForTest(filepath.Join(storeDir, "provider-accounts.json"))+` "$dir/store-at-reading.json"`+"\n"+
+		`  cp `+stringsx.ShellQuote(filepath.Join(storeDir, "provider-accounts.json"))+` "$dir/store-at-reading.json"`+"\n"+
 		`  [ -f "$dir/rotate.json" ] && cp "$dir/rotate.json" "$CODEX_HOME/auth.json"`+"\n"+
 		`  [ -s "$dir/ratelimits.json" ] || exit 0`+"\n"+
 		`  cat "$dir/ratelimits.json" ;;`+"\n"+

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub GraphQL. A request is dispatched on its operationName to the one
@@ -992,7 +994,7 @@ func ghPRsByHead(e *Engine, c *call, v graphQLVars) response {
 	nodes := []map[string]any{}
 	for i := range r.Pulls {
 		p := &r.Pulls[i]
-		state := strings.ToUpper(defaultString(p.State, "open"))
+		state := strings.ToUpper(stringsx.FirstNonEmpty(p.State, "open"))
 		if !slices.Contains(states, state) || p.HeadRef != head {
 			continue
 		}
@@ -1188,7 +1190,7 @@ func githubTimelineNodes(p *Pull, teams bool) []map[string]any {
 			node["dismissalMessage"] = nullable(event.Text)
 			node["review"] = map[string]any{"author": map[string]any{"login": event.Ref}}
 		case "merged":
-			node["commit"] = map[string]any{"oid": defaultString(event.Ref, p.MergeCommitSHA)}
+			node["commit"] = map[string]any{"oid": stringsx.FirstNonEmpty(event.Ref, p.MergeCommitSHA)}
 		case "auto_merge_canceled":
 			node["reason"] = nullable(event.Text)
 		case "force_pushed":

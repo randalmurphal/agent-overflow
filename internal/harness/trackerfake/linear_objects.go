@@ -3,6 +3,8 @@ package trackerfake
 import (
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The objects the executor reads, one per Linear type the clients
@@ -20,7 +22,7 @@ func (o userObj) value(name string) (any, bool) { return userFields.get(o, name)
 var userFields = fieldTable[userObj]{
 	"id":          func(o userObj) any { return o.u.ID },
 	"name":        func(o userObj) any { return o.u.Name },
-	"displayName": func(o userObj) any { return orString(o.u.DisplayName, o.u.Name) },
+	"displayName": func(o userObj) any { return stringsx.FirstNonEmpty(o.u.DisplayName, o.u.Name) },
 	"email":       func(o userObj) any { return o.u.Email },
 	"avatarUrl":   func(o userObj) any { return "https://avatars.example.com/" + o.u.ID + ".png" },
 	"active":      func(o userObj) any { return !o.u.Disabled },
@@ -123,7 +125,7 @@ var teamFields = fieldTable[teamObj]{
 	"triageEnabled":                  func(o teamObj) any { return o.t.TriageEnabled },
 	"defaultIssueState":              func(o teamObj) any { return o.w.stateRef(o.t.DefaultState) },
 	"triageIssueState":               func(o teamObj) any { return o.w.stateRef(o.t.TriageState) },
-	"setIssueSortOrderOnStateChange": func(o teamObj) any { return orString(o.t.SortOnStateChange, "bottom") },
+	"setIssueSortOrderOnStateChange": func(o teamObj) any { return stringsx.FirstNonEmpty(o.t.SortOnStateChange, "bottom") },
 	"archivedAt":                     func(o teamObj) any { return o.t.ArchivedAt },
 	"updatedAt":                      func(o teamObj) any { return o.t.UpdatedAt },
 	"members": func(o teamObj) any {
@@ -171,7 +173,7 @@ func (o stateObj) value(name string) (any, bool) { return stateFields.get(o, nam
 var stateFields = fieldTable[stateObj]{
 	"id":          func(o stateObj) any { return o.s.ID },
 	"name":        func(o stateObj) any { return o.s.Name },
-	"color":       func(o stateObj) any { return orString(o.s.Color, "#bec2c8") },
+	"color":       func(o stateObj) any { return stringsx.FirstNonEmpty(o.s.Color, "#bec2c8") },
 	"description": func(o stateObj) any { return stringOrNil(o.s.Description) },
 	"type":        func(o stateObj) any { return o.s.Type },
 	"position":    func(o stateObj) any { return o.s.Position },
@@ -265,7 +267,7 @@ func (o labelObj) value(name string) (any, bool) { return labelFields.get(o, nam
 var labelFields = fieldTable[labelObj]{
 	"id":          func(o labelObj) any { return o.l.ID },
 	"name":        func(o labelObj) any { return o.l.Name },
-	"color":       func(o labelObj) any { return orString(o.l.Color, "#bec2c8") },
+	"color":       func(o labelObj) any { return stringsx.FirstNonEmpty(o.l.Color, "#bec2c8") },
 	"description": func(o labelObj) any { return stringOrNil(o.l.Description) },
 	"isGroup":     func(o labelObj) any { return o.l.IsGroup },
 	"parent":      func(o labelObj) any { return o.w.labelRef(o.l.Parent) },

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 // The bounds of an evaluation.
@@ -485,18 +486,11 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, esti
 				preps[m.Name] = pr
 			}
 		}
-		v.Widgets = append(v.Widgets, WidgetView{ID: w.ID, Title: cmpOr(w.Title, m.Title), Form: w.Form, Width: w.Width, Bucket: m.Bucket, Unit: m.numbersUnit(), Good: m.Good,
+		v.Widgets = append(v.Widgets, WidgetView{ID: w.ID, Title: stringsx.FirstNonEmpty(w.Title, m.Title), Form: w.Form, Width: w.Width, Bucket: m.Bucket, Unit: m.numbersUnit(), Good: m.Good,
 			Now: pr.err == nil && !pr.p.cols.periodBound(m), State: pr.err == nil && pr.p.cols.state(), Series: m.Series, Pace: m.Pace, Overlap: m.Overlap,
 			How: how(m, pr.p, pl, estimates)})
 	}
 	return v, preps
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // valueUnit is the unit m's numbers are in as the copy holds them, for a
@@ -780,7 +774,7 @@ func (ev *evaluation) narrowing(r Request) (narrowing, error) {
 		person = viewer
 	}
 	if person != "" {
-		n.person = &Name{ID: person, Label: cmpOr(ev.people[person], person)}
+		n.person = &Name{ID: person, Label: stringsx.FirstNonEmpty(ev.people[person], person)}
 	}
 	if r.Epic != "" {
 		e, ok := ev.epics[r.Epic]
@@ -1732,7 +1726,7 @@ func (ev *evaluation) label(b Bucket, key string) string {
 		if key == "" {
 			return "Unassigned"
 		}
-		return cmpOr(ev.people[key], key)
+		return stringsx.FirstNonEmpty(ev.people[key], key)
 	case BucketEpic:
 		if key == "" {
 			return "No epic"
@@ -1742,7 +1736,7 @@ func (ev *evaluation) label(b Bucket, key string) string {
 		}
 		return key
 	case BucketNone, BucketPeriod, BucketSprint, BucketDay, BucketText:
-		return cmpOr(key, "(none)")
+		return stringsx.FirstNonEmpty(key, "(none)")
 	}
 	panic(fmt.Sprintf("trackerdash: bucket %q reached a label without validation", b))
 }
@@ -1768,7 +1762,7 @@ func (ev *evaluation) ticket(c contribution, m Metric, cols columns, i int) Tick
 		r.Key = t.key
 	}
 	if person != "" {
-		r.Assignee = cmpOr(ev.people[person], person)
+		r.Assignee = stringsx.FirstNonEmpty(ev.people[person], person)
 	}
 	if c.counted && cols.has(ColumnValue) && m.Reduce != ReduceCount {
 		v := c.value
@@ -1939,7 +1933,7 @@ func (o *opened) drill(w Widget, m Metric, c counted, r DrillRequest) (DrillAnsw
 		return DrillAnswer{}, refuse("dashboard_request_invalid", c.note, nil)
 	}
 	ev, sp := o.ev, o.sp
-	out := DrillAnswer{Title: cmpOr(w.Title, m.Title), Reading: !ev.export.FirstReadDone, Unit: m.numbersUnit(), Estimates: ev.estimates, Page: r.Page, At: o.now.UnixMilli(), Rows: []TicketRow{}}
+	out := DrillAnswer{Title: stringsx.FirstNonEmpty(w.Title, m.Title), Reading: !ev.export.FirstReadDone, Unit: m.numbersUnit(), Estimates: ev.estimates, Page: r.Page, At: o.now.UnixMilli(), Rows: []TicketRow{}}
 	if m.Bucket == BucketDay && sp.daysNote != "" {
 		return DrillAnswer{}, refuse("dashboard_request_invalid", sp.daysNote, nil)
 	}

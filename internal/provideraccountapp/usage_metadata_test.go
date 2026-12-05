@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -35,18 +36,19 @@ func (s *accountPublishSink) PublishAccount(
 // can change what Codex reports between refreshes.
 func codexUsageProbe(t *testing.T) (binary, accountFrame string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "account's files")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	accountFrame = filepath.Join(dir, "account-read.json")
 	rateLimits := `{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"team",` +
 		`"primary":{"usedPercent":10,"windowDurationMins":300,"resetsAt":4102444800}}}}`
 	binary = mockexec.Write(t, filepath.Join(dir, "mock-codex"), "#!/bin/bash\n"+
 		"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
-		"cat "+shellQuoteForTest(accountFrame)+"\n"+
+		"cat "+stringsx.ShellQuote(accountFrame)+"\n"+
 		"printf '%s\\n' '"+rateLimits+"'\n")
 	return binary, accountFrame
 }
-
-func shellQuoteForTest(s string) string { return "'" + s + "'" }
 
 func writeAccountReadFrame(t *testing.T, path, frame string) {
 	t.Helper()
@@ -278,7 +280,7 @@ func TestRunAccountProbeCodexAccountReadErrorDoesNotPoisonCanonicalLogin(t *test
 				"while IFS= read -r line; do\n"+
 				"  case \"$line\" in\n"+
 				`    *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"v2"}}' ;;`+"\n"+
-				"    *'\"method\":\"account/read\"'*) [ -s "+shellQuoteForTest(accountFile)+" ] && cat "+shellQuoteForTest(accountFile)+" ;;\n"+
+				"    *'\"method\":\"account/read\"'*) [ -s "+stringsx.ShellQuote(accountFile)+" ] && cat "+stringsx.ShellQuote(accountFile)+" ;;\n"+
 				"    *'\"method\":\"account/rateLimits/read\"'*) printf '%s\\n' '"+rateLimits+"'; exit 0 ;;\n"+
 				"  esac\n"+
 				"done\n")
