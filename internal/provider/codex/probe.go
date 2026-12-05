@@ -348,7 +348,7 @@ type readResult struct {
 // startLineReader reads the probe's stdout on one goroutine for the whole
 // probe, so the consume wait and the rate-limit read share it. It stops after
 // the first read error or when ctx ends.
-func startLineReader(ctx context.Context, proc *provider.Process) <-chan readResult {
+func startLineReader(ctx context.Context, proc interface{ ReadLine() ([]byte, error) }) <-chan readResult {
 	ch := make(chan readResult, 1)
 	go readProbeLines(ctx, proc, ch)
 	return ch

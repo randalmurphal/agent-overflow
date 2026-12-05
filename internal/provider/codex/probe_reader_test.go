@@ -6,9 +6,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -44,8 +46,13 @@ func TestProbeLineReaderLifecycle(t *testing.T) {
 		want := errors.New("first read failed")
 		r.reads <- readResult{err: want}
 		waitProbeReader(t, done)
-		if got := <-out; !errors.Is(got.err, want) {
-			t.Fatalf("got %v, want first error %v", got.err, want)
+		select {
+		case got := <-out:
+			if !errors.Is(got.err, want) {
+				t.Fatalf("got %v, want first error %v", got.err, want)
+			}
+		default:
+			t.Fatal("reader exited without delivering first error")
 		}
 	})
 	t.Run("cancel blocked send", func(t *testing.T) {
@@ -80,6 +87,29 @@ func TestProbeLineReaderLifecycle(t *testing.T) {
 	})
 }
 
+// Exercise the launcher after an early response, with a trailing frame filling
+// its buffer and teardown producing EOF. The bubble fails if the worker leaks.
+func TestStartLineReaderStopsAfterEarlyResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r := &probeTestReader{make(chan readResult), make(chan struct{}, 1)}
+		out := startLineReader(ctx, r)
+		<-r.entered
+		r.reads <- readResult{line: []byte("response")}
+		if got := string((<-out).line); got != "response" {
+			t.Fatalf("got %q", got)
+		}
+		<-r.entered
+		r.reads <- readResult{line: []byte("trailing")}
+		<-r.entered
+		r.reads <- readResult{err: io.EOF}
+		synctest.Wait() // EOF is waiting to send behind the trailing frame.
+		cancel()
+		synctest.Wait()
+	})
+}
+
 // Probe readers must use the shared pump. The one-shot client has a distinct
 // single-read contract; connection and login readers own long-lived streams.
 func TestProbeReaderHasOneOwner(t *testing.T) {
@@ -88,8 +118,9 @@ func TestProbeReaderHasOneOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	owners := 0
+	oneshotReads := 0
 	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") || path == "oneshot_client.go" {
+		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -115,6 +146,14 @@ func TestProbeReaderHasOneOwner(t *testing.T) {
 					owners++
 					return true
 				}
+				if path == "oneshot_client.go" && fn.Name.Name == "readLine" && fn.Recv != nil && len(fn.Recv.List) == 1 {
+					if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); ok {
+						if name, ok := star.X.(*ast.Ident); ok && name.Name == "oneshotClient" {
+							oneshotReads++
+							return true
+						}
+					}
+				}
 				if (path == "conn.go" || path == "login.go") && fn.Name.Name == "readLoop" {
 					return true
 				}
@@ -122,6 +161,9 @@ func TestProbeReaderHasOneOwner(t *testing.T) {
 				return true
 			})
 		}
+	}
+	if oneshotReads != 1 {
+		t.Fatalf("want one one-shot read, found %d", oneshotReads)
 	}
 	if owners != 1 {
 		t.Fatalf("want one probe reader, found %d", owners)
