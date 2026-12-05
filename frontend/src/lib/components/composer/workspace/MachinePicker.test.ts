@@ -21,7 +21,7 @@ import {
 
 const HOME_UUID = '11111111-2222-4333-8444-555555555555';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({ workspacePath: '/repo', projectPath: '/repo', projectId: 'project-1', ...overrides });
 }
 
@@ -81,7 +81,7 @@ describe('<MachinePicker>', () => {
     stageBackend();
     noteProject('project-1', 'laptop');
     noteThread('thread-1', 'laptop');
-    const pane = await buildPane(makeThread());
+    const pane = await buildPane(makeFixtureThread());
     const { getByTestId } = render(MachinePicker, { props: { pane } });
     const trigger = getByTestId('machine-picker-trigger');
     expect(trigger.textContent ?? '').toMatch(/Laptop/);
@@ -94,12 +94,12 @@ describe('<MachinePicker>', () => {
     await seedProjects([makeProject()]);
     noteThread('draft-1', HOME_BACKEND);
     noteThread('next-1', HOME_BACKEND);
-    const draft = await buildPane(makeThread({ id: 'draft-1', isDraft: true }));
+    const draft = await buildPane(makeFixtureThread({ id: 'draft-1', isDraft: true }));
     const open = render(MachinePicker, { props: { pane: draft } });
     expect(open.getByTestId('machine-picker-trigger')).not.toHaveAttribute('data-locked');
     open.unmount();
 
-    const next = await buildPane(makeThread({ id: 'next-1', isDraft: true, nextOfAgentId: 'agent-1', projectId: '', projectPath: '', workspacePath: '/home/agents/agent-1' }));
+    const next = await buildPane(makeFixtureThread({ id: 'next-1', isDraft: true, nextOfAgentId: 'agent-1', projectId: '', projectPath: '', workspacePath: '/home/agents/agent-1' }));
     const { getByTestId } = render(MachinePicker, { props: { pane: next } });
     const trigger = getByTestId('machine-picker-trigger');
     expect(trigger).toHaveAttribute('data-locked', 'true');

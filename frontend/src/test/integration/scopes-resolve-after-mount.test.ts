@@ -7,7 +7,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -37,7 +37,7 @@ describe('App mounted before the bootstrap manifest resolves', () => {
   const trim = vi.fn(async () => 'requested');
 
   beforeEach(() => {
-    const thread = makeThread({ id: 'thread-1' });
+    const thread = makeIntegrationThread({ id: 'thread-1' });
     installAppDefaults();
     setBindingMock('ListThreads', async () => [thread]);
     seedSidebarProject([thread]);
@@ -80,8 +80,8 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
 
   beforeEach(() => {
     resetAppState();
-    const thread = makeThread({ id: 'thread-1' });
-    const other = makeThread({ id: 'thread-2' });
+    const thread = makeIntegrationThread({ id: 'thread-1' });
+    const other = makeIntegrationThread({ id: 'thread-2' });
     installAppDefaults();
     setBindingMock('ListThreads', async () => [thread, other]);
     seedSidebarProject([thread, other]);

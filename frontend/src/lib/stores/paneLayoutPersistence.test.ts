@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, Thread } from '../types/models';
 import type { PaneLayoutPersistedSettings } from '../types/settings';
@@ -49,20 +50,14 @@ import { HOME_BACKEND } from '../transport/backendKey';
 
 const LEGACY_KEY = 'agentOverflowPaneLayout';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Thread',
-    provider: 'claude',
     workspacePath: '/tmp',
     projectPath: '/tmp',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function seedPane(paneId: string, thread: Thread): void {
@@ -77,7 +72,7 @@ function seedPane(paneId: string, thread: Thread): void {
 // added — and then it throws synchronously outside the per-pane isolation and
 // takes the whole restore with it. `contextWindow` is read by `switchThread`.
 function makeThreadThatThrowsDuringSwitch(threadId: string): Thread {
-  const thread = makeThread({ id: threadId });
+  const thread = makeFixtureThread({ id: threadId });
   Object.defineProperty(thread, 'contextWindow', {
     configurable: true,
     get: () => {
@@ -142,7 +137,7 @@ async function installUIStateMock(initialPaneLayout: unknown = makeSavedLayout([
 describe('pane layout persistence', () => {
   it('keeps a pane opened while the initial computer was still loading', async () => {
     const revision = paneLayoutMutationRevision();
-    seedPane('chosen-now', makeThread());
+    seedPane('chosen-now', makeFixtureThread());
     addPaneLayoutItem({ id: 'chosen-now', paneId: 'chosen-now', kind: 'thread', widthPx: 500 });
     await loadPersistedPaneLayout([], revision);
     expect(getPaneLayoutItems().map((pane) => pane.id)).toContain('chosen-now');
@@ -162,8 +157,8 @@ describe('pane layout persistence', () => {
   });
 
   it('round-trips panes, review/plan companions, and the focused pane id through appStorage', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
-    const right = makeThread({ id: 'right-thread', title: 'Right' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
+    const right = makeFixtureThread({ id: 'right-thread', title: 'Right' });
     installPaneMocks();
     seedPane('left', left);
     seedPane('right', right);
@@ -210,7 +205,7 @@ describe('pane layout persistence', () => {
   });
 
   it('round-trips a focused companion pane id', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
     installPaneMocks();
     seedPane('left', left);
     setPaneLayoutItemsForTest([
@@ -237,8 +232,8 @@ describe('pane layout persistence', () => {
   });
 
   it('round-trips tool panes in their place among threads and companions, with tool focus', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
-    const right = makeThread({ id: 'right-thread', title: 'Right' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
+    const right = makeFixtureThread({ id: 'right-thread', title: 'Right' });
     installPaneMocks();
     seedPane('left', left);
     seedPane('right', right);
@@ -274,7 +269,7 @@ describe('pane layout persistence', () => {
   });
 
   it('round-trips a ticket pane of the home computer in its place, focused, with its ticket', async () => {
-    const thread = makeThread({ id: 'thread-a' });
+    const thread = makeFixtureThread({ id: 'thread-a' });
     installPaneMocks();
     seedPane('left', thread);
     // What names the ticket, and nothing a tracker wrote.
@@ -353,7 +348,7 @@ describe('pane layout persistence', () => {
   });
 
   it('drops a tool entry whose id is not its kind\'s one id, and a thread pane wearing a tool id', async () => {
-    const thread = makeThread({ id: 'thread-a' });
+    const thread = makeFixtureThread({ id: 'thread-a' });
     installPaneMocks();
     await installUIStateMock(makeSavedLayout([
       { paneId: 'tool-pulls', kind: 'workflows', widthPx: 700 },
@@ -369,12 +364,12 @@ describe('pane layout persistence', () => {
   });
 
   it('never snapshots ephemeral take-control, browser or side-chat companions', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
     installPaneMocks();
     seedPane('left', left);
     // A side chat carries a thread like any thread pane, so the snapshot has
     // to skip it on its KIND, not on the absence of a thread id.
-    seedPane('side-chat-left', makeThread({ id: 'scratch-thread', mode: 'scratch' }));
+    seedPane('side-chat-left', makeFixtureThread({ id: 'scratch-thread', mode: 'scratch' }));
     setPaneLayoutItemsForTest([
       { id: 'left', paneId: 'left', kind: 'thread', widthPx: 660 },
       { id: 'take-control-left', paneId: 'take-control-left', kind: 'take-control', widthPx: 660, sourcePaneId: 'left' },
@@ -398,7 +393,7 @@ describe('pane layout persistence', () => {
   // browser companion. Restore drops it on every client, so a page that
   // cannot host the native view never shows the pane's unavailable state.
   it('restores no browser companion a saved layout names, in a page that is not the host window', async () => {
-    const left = makeThread({ id: 'left-thread' });
+    const left = makeFixtureThread({ id: 'left-thread' });
     await installUIStateMock({
       version: 3,
       panes: [
@@ -427,8 +422,8 @@ describe('pane layout persistence', () => {
     ['agent', 'agent-main'],
     ['plan', 'plan-main'],
   ])('rejects a persisted THREAD pane whose id is shaped like a %s companion id', async (_kind, paneId) => {
-    const good = makeThread({ id: 'good-thread' });
-    const impostor = makeThread({ id: 'impostor-thread' });
+    const good = makeFixtureThread({ id: 'good-thread' });
+    const impostor = makeFixtureThread({ id: 'impostor-thread' });
     await installUIStateMock(makeSavedLayout([
       { paneId: 'main', threadId: good.id, widthPx: 1 },
       { paneId, kind: 'thread', threadId: impostor.id, widthPx: 1 },
@@ -442,7 +437,7 @@ describe('pane layout persistence', () => {
   });
 
   it('round-trips an agent companion with its scope and seeds the state on restore', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
     installPaneMocks();
     seedPane('left', left);
     setPaneLayoutItemsForTest([
@@ -499,7 +494,7 @@ describe('pane layout persistence', () => {
   });
 
   it('saves the layout when the agent scope changes with nothing else moving', async () => {
-    const left = makeThread({ id: 'left-thread' });
+    const left = makeFixtureThread({ id: 'left-thread' });
     installPaneMocks();
     seedPane('left', left);
     setPaneLayoutItemsForTest([
@@ -525,7 +520,7 @@ describe('pane layout persistence', () => {
   });
 
   it('restores an agent pane from the local bucket alone on a same-origin reload', async () => {
-    const left = makeThread({ id: 'left-thread' });
+    const left = makeFixtureThread({ id: 'left-thread' });
     installPaneMocks();
     seedPane('left', left);
     setPaneLayoutItemsForTest([
@@ -570,7 +565,7 @@ describe('pane layout persistence', () => {
   });
 
   it('drops a persisted agent pane whose scope is empty, missing, or malformed', async () => {
-    const thread = makeThread({ id: 'chat-thread' });
+    const thread = makeFixtureThread({ id: 'chat-thread' });
     await installUIStateMock({
       version: 3,
       focusedPaneId: 'main',
@@ -619,7 +614,7 @@ describe('pane layout persistence', () => {
   });
 
   it('hydrates restored panes through the normal switchThread path', async () => {
-    const thread = makeThread({ id: 'restored-thread' });
+    const thread = makeFixtureThread({ id: 'restored-thread' });
     const restoredItem = makeItem({ id: 'restored-item', threadId: thread.id, summary: 'Loaded history' });
     installPaneMocks([restoredItem]);
     await installUIStateMock(makeSavedLayout([
@@ -648,7 +643,7 @@ describe('pane layout persistence', () => {
       1120,
     ],
   ])('%s', async (_name, saved, widthPx) => {
-    const thread = makeThread({ id: 'migrated-thread' });
+    const thread = makeFixtureThread({ id: 'migrated-thread' });
     await installUIStateMock(saved);
     installPaneMocks();
 
@@ -662,7 +657,7 @@ describe('pane layout persistence', () => {
   });
 
   it('falls back to the default width for corrupt v3 widthPx values', async () => {
-    const thread = makeThread({ id: 'corrupt-width-thread' });
+    const thread = makeFixtureThread({ id: 'corrupt-width-thread' });
     await installUIStateMock({
       version: 3,
       focusedPaneId: 'main',
@@ -678,8 +673,8 @@ describe('pane layout persistence', () => {
   });
 
   it('clamps oversized legacy ratios and falls back for invalid ones', async () => {
-    const big = makeThread({ id: 'big-ratio-thread' });
-    const bad = makeThread({ id: 'bad-ratio-thread' });
+    const big = makeFixtureThread({ id: 'big-ratio-thread' });
+    const bad = makeFixtureThread({ id: 'bad-ratio-thread' });
     await installUIStateMock({
       version: 2,
       focusedPaneId: 'big',
@@ -701,8 +696,8 @@ describe('pane layout persistence', () => {
   });
 
   it('coalesces multiple resize persistence requests into one trailing write', async () => {
-    const left = makeThread({ id: 'left-thread' });
-    const right = makeThread({ id: 'right-thread' });
+    const left = makeFixtureThread({ id: 'left-thread' });
+    const right = makeFixtureThread({ id: 'right-thread' });
     seedPane('left', left);
     seedPane('right', right);
     setPaneLayoutItemsForTest([
@@ -735,8 +730,8 @@ describe('pane layout persistence', () => {
   });
 
   it('flushes a pending resize persistence write immediately', async () => {
-    const left = makeThread({ id: 'left-thread' });
-    const right = makeThread({ id: 'right-thread' });
+    const left = makeFixtureThread({ id: 'left-thread' });
+    const right = makeFixtureThread({ id: 'right-thread' });
     seedPane('left', left);
     seedPane('right', right);
     setPaneLayoutItemsForTest([
@@ -773,7 +768,7 @@ describe('pane layout persistence', () => {
     ], 'right'));
 
     installPaneMocks();
-    await loadPersistedPaneLayout([makeThread({ id: 'kept-thread' })]);
+    await loadPersistedPaneLayout([makeFixtureThread({ id: 'kept-thread' })]);
 
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left']);
     expect(getAllPanes().get('left')?.threadId).toBe('kept-thread');
@@ -781,7 +776,7 @@ describe('pane layout persistence', () => {
   });
 
   it('drops a companion whose source thread pane is missing from the snapshot', async () => {
-    const kept = makeThread({ id: 'kept-thread' });
+    const kept = makeFixtureThread({ id: 'kept-thread' });
     await installUIStateMock({
       version: 3,
       focusedPaneId: 'left',
@@ -801,7 +796,7 @@ describe('pane layout persistence', () => {
   });
 
   it('adopts a legacy localStorage layout when the bucket is still empty', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left' });
+    const left = makeFixtureThread({ id: 'left-thread', title: 'Left' });
     // The suite-wide beforeEach hydrates an empty layout into the
     // bucket; adoption only fires for a key with no bucket value at
     // all, so start this scenario from a truly empty bucket.
@@ -826,7 +821,7 @@ describe('pane layout persistence', () => {
   });
 
   it('continues restoring other panes when one pane hydration fails', async () => {
-    const good = makeThread({ id: 'good-thread' });
+    const good = makeFixtureThread({ id: 'good-thread' });
     const badThreadId = 'bad-thread';
     const bad = makeThreadThatThrowsDuringSwitch(badThreadId);
     await installUIStateMock(makeSavedLayout([
@@ -861,7 +856,7 @@ describe('pane layout persistence', () => {
     installPaneMocks();
 
     await loadPersistedPaneLayout(
-      panes.map((pane) => makeThread({ id: pane.threadId })),
+      panes.map((pane) => makeFixtureThread({ id: pane.threadId })),
     );
 
     expect(getPaneLayoutItems()).toHaveLength(24);
@@ -881,12 +876,12 @@ describe('pane layout persistence', () => {
       resetPanesForTest();
       resetPaneLayoutForTest();
       resetAppStorageForTest();
-      seedPane('left', makeThread({ id: 'left-thread' }));
+      seedPane('left', makeFixtureThread({ id: 'left-thread' }));
       setPaneLayoutItemsForTest([{ id: 'left', paneId: 'left', kind: 'thread', widthPx: 1 }]);
       await installUIStateMock(paneLayout);
       installPaneMocks();
 
-      await loadPersistedPaneLayout([makeThread({ id: 'left-thread' })]);
+      await loadPersistedPaneLayout([makeFixtureThread({ id: 'left-thread' })]);
 
       expect(getPaneLayoutItems()).toEqual([]);
       expect(getAllPanes().size).toBe(0);
@@ -911,12 +906,12 @@ describe('pane layout persistence', () => {
     // flight. The pane already shows the new thread, so the saved layout
     // must name it, or the reload reopens the thread the user left.
     installPaneMocks();
-    await mountThreadInPane(makeThread({ id: 'left-thread' }), createPane('main'));
+    await mountThreadInPane(makeFixtureThread({ id: 'left-thread' }), createPane('main'));
     expect(persistedPaneLayout()).toMatchObject({ panes: [{ paneId: 'main', threadId: 'left-thread' }] });
 
     let releaseTurns!: () => void;
     setBindingMock('ListRecentTurns', () => new Promise((resolve) => { releaseTurns = () => resolve([]); }));
-    const mounting = mountThreadInPane(makeThread({ id: 'right-thread' }), 'main');
+    const mounting = mountThreadInPane(makeFixtureThread({ id: 'right-thread' }), 'main');
     try {
       expect(getAllPanes().get('main')?.threadId).toBe('right-thread');
       expect(persistedPaneLayout()).toMatchObject({
@@ -934,7 +929,7 @@ describe('pane layout persistence', () => {
     const project: Project = { id: 'project-1', path: '/repo', name: 'Repo', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false };
     const pane = openEmptyPane();
     pane.startDraftPlaceholder(project, 'chat');
-    setBindingMock('CreateThread', async () => makeThread({
+    setBindingMock('CreateThread', async () => makeFixtureThread({
       id: 'created-thread', projectId: project.id, projectPath: project.path, workspacePath: project.path, isDraft: true,
     }));
 
@@ -947,7 +942,7 @@ describe('pane layout persistence', () => {
   });
 
   it('treats write failures as best-effort', async () => {
-    seedPane('left', makeThread({ id: 'left-thread' }));
+    seedPane('left', makeFixtureThread({ id: 'left-thread' }));
     setPaneLayoutItemsForTest([{ id: 'left', paneId: 'left', kind: 'thread', widthPx: 1 }]);
     const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage full'); });
     expect(() => persistPaneLayout()).not.toThrow();

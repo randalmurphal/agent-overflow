@@ -40,7 +40,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -48,7 +48,7 @@ import {
 beforeAll(installAnimateShim);
 
 async function mountWithActiveThread(
-  thread: Thread = makeThread({ title: 'Send-Queue Flow' }),
+  thread: Thread = makeIntegrationThread({ title: 'Send-Queue Flow' }),
 ) {
   installAppDefaults();
   setBindingMock('ListThreads', async () => [thread]);
@@ -79,7 +79,7 @@ function startActiveTurn(threadId: string, turnId = 'turn-active', turnIndex = 0
 describe('App integration — send-queue flow (Phases G1–G10)', () => {
   beforeEach(() => {
     resetAppState();
-    setBindingMock('SendMessageWithOptions', async () => makeThread({ id: 'thread-1' }));
+    setBindingMock('SendMessageWithOptions', async () => makeIntegrationThread({ id: 'thread-1' }));
     setBindingMock('InterruptTurn', async () => {});
   });
 
@@ -88,7 +88,7 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
   it('T1: submitting during an active turn calls RegisterQueueItem and clears the composer', async () => {
     const { getByLabelText, getByTestId } = await mountWithActiveThread();
     const sendMock = setBindingMock('SendMessageWithOptions', async () =>
-      makeThread({ id: 'thread-1' }),
+      makeIntegrationThread({ id: 'thread-1' }),
     );
     const registerMock = setBindingMock('RegisterQueueItem', async (
       threadId: string,
@@ -443,7 +443,7 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
 
   it('T4d: a flush row a scrolled-back window refuses keeps its Zone 2 entry until the window catches up', async () => {
     installAppDefaults();
-    const thread = makeThread({ title: 'Scrolled Back' });
+    const thread = makeIntegrationThread({ title: 'Scrolled Back' });
     setBindingMock('ListThreads', async () => [thread]);
     seedSidebarProject([thread]);
     installThreadViewDefaults();

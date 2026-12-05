@@ -3,6 +3,7 @@
 // point is that a single detach reaches all of them; a per-store test
 // would pass while the wiring between them was never installed.
 
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../test/helpers/providerAccounts';
 
@@ -87,20 +88,15 @@ function attachLaptop(): void {
   __attachBackendForTest(descriptor(), fakeClient() as never);
 }
 
-function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
-  return {
+function makeFixtureThread(id: string, overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     id,
     title: id,
-    provider: 'claude',
     workspacePath: '/tmp/ws',
     projectPath: '/tmp/ws',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 /** Everything `pane.switchThread` reaches for, so a pane can hold a thread
@@ -142,7 +138,7 @@ describe('a backend detaching', () => {
   it('keeps a deleted thread out of its former computer’s read in flight before forgetting its owner', async () => {
     attachLaptop();
     noteThread('deleted', LAPTOP, 0);
-    prependThread(makeThread('deleted'));
+    prependThread(makeFixtureThread('deleted'));
     const laptop = deferred<Thread[]>();
     setBindingMock('ListThreads', () => takePinnedBackend() === LAPTOP ? laptop.promise : Promise.resolve([]));
     const read = loadSidebarCatalogs();
@@ -151,7 +147,7 @@ describe('a backend detaching', () => {
       emitWailsEvent('thread:updated', { action: 'deleted', id: 'deleted' }, descriptor().backendId);
       expect(getThreads()).toEqual([]);
       expect(threadBackend('deleted')).toBeUndefined();
-      laptop.resolve([makeThread('deleted'), makeThread('kept')]);
+      laptop.resolve([makeFixtureThread('deleted'), makeFixtureThread('kept')]);
       await read;
       expect(getThreads().map((t) => t.id)).toEqual(['kept']);
     } finally { stop(); }
@@ -159,7 +155,7 @@ describe('a backend detaching', () => {
 
   it('rebinds a mounted moved thread and ignores a former owner’s delayed row', async () => {
     attachLaptop();
-    const original = makeThread('moving', { ownershipEpoch: 0 });
+    const original = makeFixtureThread('moving', { ownershipEpoch: 0 });
     noteThread(original.id, '', 0);
     prependThread(original);
     const pane = createPane('moving-pane');
@@ -173,10 +169,10 @@ describe('a backend detaching', () => {
     noteThread(original.id, LAPTOP, 1);
     expect(pane.switchGeneration).toBeGreaterThan(before);
     noteThread(original.id, '', 2);
-    const returned = makeThread(original.id, { ownershipEpoch: 2, workspacePath: '/home/returned' });
+    const returned = makeFixtureThread(original.id, { ownershipEpoch: 2, workspacePath: '/home/returned' });
     second.resolve(returned);
     await vi.waitFor(() => expect(pane.thread?.workspacePath).toBe('/home/returned'));
-    first.resolve(makeThread(original.id, { ownershipEpoch: 1, workspacePath: '/remote/old' }));
+    first.resolve(makeFixtureThread(original.id, { ownershipEpoch: 1, workspacePath: '/remote/old' }));
     await Promise.resolve();
     await Promise.resolve();
     expect(pane.thread?.ownershipEpoch).toBe(2);
@@ -186,8 +182,8 @@ describe('a backend detaching', () => {
 
   it('drops its threads, projects and groups from the row stores', () => {
     attachLaptop();
-    prependThread(makeThread('t-laptop'));
-    prependThread(makeThread('t-home'));
+    prependThread(makeFixtureThread('t-laptop'));
+    prependThread(makeFixtureThread('t-home'));
     addProjectLocal(makeProject('p-laptop', '/laptop'));
     addProjectLocal(makeProject('p-home', '/home'));
     upsertThreadGroup(makeGroup('g-laptop', 'p-laptop'));
@@ -213,8 +209,8 @@ describe('a backend detaching', () => {
   // backend.
   it('closes every pane showing one of its threads, and leaves the rest', async () => {
     attachLaptop();
-    const laptopThread = makeThread('t-laptop');
-    const homeThread = makeThread('t-home');
+    const laptopThread = makeFixtureThread('t-laptop');
+    const homeThread = makeFixtureThread('t-home');
     prependThread(laptopThread);
     prependThread(homeThread);
     noteThread('t-laptop', LAPTOP);
@@ -238,7 +234,7 @@ describe('a backend detaching', () => {
     setCompactLayoutForTest(true);
     try {
       attachLaptop();
-      const laptopThread = makeThread('t-laptop');
+      const laptopThread = makeFixtureThread('t-laptop');
       prependThread(laptopThread);
       noteThread('t-laptop', LAPTOP);
       const pane = createPane('only');
@@ -354,7 +350,7 @@ describe('a backend detaching', () => {
 
   it('leaves the stores untouched when it owned nothing', () => {
     attachLaptop();
-    prependThread(makeThread('t-home'));
+    prependThread(makeFixtureThread('t-home'));
     noteThread('t-home', '');
 
     detachBackend(LAPTOP);

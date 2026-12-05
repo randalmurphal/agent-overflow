@@ -12,7 +12,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -71,7 +71,7 @@ describe('App integration — keybindings + palette', () => {
   });
 
   it('Android Back navigates from a focused composer without executing its Escape shortcut', async () => {
-    const thread = makeThread({ title: 'Keep this turn running' });
+    const thread = makeIntegrationThread({ title: 'Keep this turn running' });
     const rendered = await mountBareApp([thread]);
     await fireEvent.click(rendered.getAllByText(thread.title)[0]);
     await flush(15);
@@ -116,7 +116,7 @@ describe('App integration — keybindings + palette', () => {
   it('filters commands as the user types', async () => {
     // Seed a thread so commands gated on `hasActiveThread` (archive,
     // rename, etc) are eligible for the filter to surface.
-    const thread = makeThread({ title: 'To Filter' });
+    const thread = makeIntegrationThread({ title: 'To Filter' });
     const rendered = await mountBareApp([thread]);
     const rows = rendered.getAllByText(thread.title);
     await fireEvent.click(rows[0]);
@@ -139,7 +139,7 @@ describe('App integration — keybindings + palette', () => {
   });
 
   it('Enter executes the highlighted command', async () => {
-    const thread = makeThread({ title: 'To Be Archived' });
+    const thread = makeIntegrationThread({ title: 'To Be Archived' });
     const archiveMock = setBindingMock('ArchiveThread', async () => ({}));
     setBindingMock('StopSession', async () => {});
     const rendered = await mountBareApp([thread]);
@@ -167,7 +167,7 @@ describe('App integration — keybindings + palette', () => {
   });
 
   it('palette thread delete requires confirmation before deleting', async () => {
-    const thread = makeThread({ title: 'To Be Deleted' });
+    const thread = makeIntegrationThread({ title: 'To Be Deleted' });
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     const deleteMock = setBindingMock('DeleteThreads', async () => ({}));
     setBindingMock('StopSession', async () => {});
@@ -210,13 +210,13 @@ describe('App integration — keybindings + palette', () => {
       createdAt: 0, updatedAt: 0, archived: false,
     }));
     const threads: Thread[] = [
-      makeThread({ id: 't-1', title: 'Thread One', pinnedAt: 1, updatedAt: 100 }),
-      makeThread({ id: 't-2', title: 'Thread Two', pinnedAt: 1, updatedAt: 90 }),
-      makeThread({ id: 't-3', title: 'Thread Three', pinnedAt: 1, updatedAt: 80 }),
-      makeThread({ id: 'back', title: 'Back Burner', pinnedAt: 1, pinGroup: 1 }),
-      makeThread({ id: 'unpinned', title: 'Unpinned' }),
-      makeThread({ id: 't-4', title: 'Thread Four', pinnedAt: 1, projectId: 'proj-next', updatedAt: 70 }),
-      makeThread({ id: 't-5', title: 'Thread Five', pinnedAt: 1, projectId: 'proj-next', updatedAt: 60 }),
+      makeIntegrationThread({ id: 't-1', title: 'Thread One', pinnedAt: 1, updatedAt: 100 }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two', pinnedAt: 1, updatedAt: 90 }),
+      makeIntegrationThread({ id: 't-3', title: 'Thread Three', pinnedAt: 1, updatedAt: 80 }),
+      makeIntegrationThread({ id: 'back', title: 'Back Burner', pinnedAt: 1, pinGroup: 1 }),
+      makeIntegrationThread({ id: 'unpinned', title: 'Unpinned' }),
+      makeIntegrationThread({ id: 't-4', title: 'Thread Four', pinnedAt: 1, projectId: 'proj-next', updatedAt: 70 }),
+      makeIntegrationThread({ id: 't-5', title: 'Thread Five', pinnedAt: 1, projectId: 'proj-next', updatedAt: 60 }),
     ];
     await mountBareApp(threads, projects);
     await waitForThreadStore(threads.length);
@@ -268,9 +268,9 @@ describe('App integration — keybindings + palette', () => {
 
   it('mod+1..9 jumps while the composer textarea is focused', async () => {
     const threads: Thread[] = [
-      makeThread({ id: 't-1', title: 'Thread One', pinnedAt: 1 }),
-      makeThread({ id: 't-2', title: 'Thread Two', pinnedAt: 1 }),
-      makeThread({ id: 't-3', title: 'Thread Three', pinnedAt: 1 }),
+      makeIntegrationThread({ id: 't-1', title: 'Thread One', pinnedAt: 1 }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two', pinnedAt: 1 }),
+      makeIntegrationThread({ id: 't-3', title: 'Thread Three', pinnedAt: 1 }),
     ];
     const rendered = await mountBareApp(threads);
     await waitForThreadStore(threads.length);
@@ -299,8 +299,8 @@ describe('App integration — keybindings + palette', () => {
   // Option+Arrow remains available for normal word-motion.
   it('default pane focus / move / close chords fire while the composer textarea is focused', async () => {
     const threads: Thread[] = [
-      makeThread({ id: 't-1', title: 'Thread One' }),
-      makeThread({ id: 't-2', title: 'Thread Two' }),
+      makeIntegrationThread({ id: 't-1', title: 'Thread One' }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two' }),
     ];
     const rendered = await mountBareApp(threads);
     await waitForThreadStore(threads.length);
@@ -365,8 +365,8 @@ describe('App integration — keybindings + palette', () => {
 
   it('pane focus can be rebound to alt+arrow without changing dispatcher code', async () => {
     const threads: Thread[] = [
-      makeThread({ id: 't-1', title: 'Thread One' }),
-      makeThread({ id: 't-2', title: 'Thread Two' }),
+      makeIntegrationThread({ id: 't-1', title: 'Thread One' }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two' }),
     ];
     const rendered = await mountBareApp(threads);
     await waitForThreadStore(threads.length);
@@ -406,8 +406,8 @@ describe('App integration — keybindings + palette', () => {
   // the previously focused pane and the chord feels like a no-op.
   it('alt+h moves DOM focus to the newly focused pane composer', async () => {
     const threads: Thread[] = [
-      makeThread({ id: 't-1', title: 'Thread One' }),
-      makeThread({ id: 't-2', title: 'Thread Two' }),
+      makeIntegrationThread({ id: 't-1', title: 'Thread One' }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two' }),
     ];
     const rendered = await mountBareApp(threads);
     await waitForThreadStore(threads.length);
@@ -459,7 +459,7 @@ describe('App integration — keybindings + palette', () => {
   // returns it to the element that held it when the chord arrived, in the
   // app; the page gets keyboard focus back only from a click.
   it('a chord claimed in the browser page focuses the surface it opens, and its close stays in the app', async () => {
-    const thread = makeThread({ id: 't-browser', title: 'Browsing' });
+    const thread = makeIntegrationThread({ id: 't-browser', title: 'Browsing' });
     const page = { id: 'page-1', url: 'https://example.test/', title: 'Example', canGoBack: false, canGoForward: false };
     const state = { kind: 'state', threadId: thread.id, activePageId: page.id, visible: true, pages: [page], findMode: 'bar' };
     setBindingMock('BrowserCompanionPaneAttach', async () => ({ id: 'mount-1', state }));

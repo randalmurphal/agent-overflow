@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../../test/helpers/chat';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
@@ -16,24 +17,18 @@ import {
 import type { ModelInfo } from '../../../types/settings';
 import { withEmptyDraftCleanup } from '../../../stores/emptyDraftCleanup';
 
-function makeThread(runtimeMode: RuntimeMode): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(runtimeMode: RuntimeMode): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test',
-    provider: 'claude',
     workspacePath: '/tmp',
     projectPath: '/tmp',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
     runtimeMode,
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
-  };
+  });
 }
 
 async function buildPane(mode: RuntimeMode) {
-  return buildRegisteredPane(makeThread(mode));
+  return buildRegisteredPane(makeFixtureThread(mode));
 }
 
 function makeProject(): Project {
@@ -80,7 +75,7 @@ describe('<AccessToggle>', () => {
     { name: 'persists the auto tier on a materialized thread', from: 'approval-required', to: 'auto', item: /^Auto A model reviews/ },
   ] as const)('$name', async ({ from, to, item }) => {
     const pane = await buildPane(from);
-    const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeThread(to));
+    const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeFixtureThread(to));
     const { getByRole, getByTestId } = render(AccessToggle, { props: { pane } });
 
     await fireEvent.click(getByTestId('composer-access-toggle'));
@@ -94,8 +89,8 @@ describe('<AccessToggle>', () => {
   });
 
   it('applies a mode picked during an empty-draft delete to the placeholder it leaves', async () => {
-    const pane = await buildRegisteredPane({ ...makeThread('approval-required'), id: 'emptied', isDraft: true, projectId: 'project-1' });
-    const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeThread('auto-accept-edits'));
+    const pane = await buildRegisteredPane({ ...makeFixtureThread('approval-required'), id: 'emptied', isDraft: true, projectId: 'project-1' });
+    const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeFixtureThread('auto-accept-edits'));
     const defaults = setBindingMock('UpdateNewThreadDefaults', async (input: Record<string, unknown>) => ({ ...input }));
     let answer!: () => void;
     const answered = new Promise<void>((resolve) => { answer = resolve; });
@@ -158,7 +153,7 @@ describe('<AccessToggle>', () => {
 
   it('does not persist a no-op current mode selection', async () => {
     const pane = await buildPane('approval-required');
-    setBindingMock('UpdateThreadRuntimeMode', async () => makeThread('approval-required'));
+    setBindingMock('UpdateThreadRuntimeMode', async () => makeFixtureThread('approval-required'));
     const { getByRole, getByTestId } = render(AccessToggle, { props: { pane } });
 
     await fireEvent.click(getByTestId('composer-access-toggle'));
@@ -240,7 +235,7 @@ describe('<AccessToggle>', () => {
       setBindingMock('GetModelsForProvider', async () => modelCatalog([catalogRow(false)]));
       await ensureProviderModels('claude');
       const pane = await buildPane('approval-required');
-      setBindingMock('UpdateThreadRuntimeMode', async () => makeThread('auto'));
+      setBindingMock('UpdateThreadRuntimeMode', async () => makeFixtureThread('auto'));
       const { getByRole, getByText, getByTestId } = render(AccessToggle, { props: { pane } });
 
       await fireEvent.click(getByTestId('composer-access-toggle'));
@@ -260,7 +255,7 @@ describe('<AccessToggle>', () => {
       setBindingMock('GetModelsForProvider', async () => modelCatalog([model]));
       await ensureProviderModels('claude');
       const pane = await buildPane('approval-required');
-      const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeThread('auto'));
+      const update = setBindingMock('UpdateThreadRuntimeMode', async () => makeFixtureThread('auto'));
       const { getByRole, getByTestId } = render(AccessToggle, { props: { pane } });
 
       await fireEvent.click(getByTestId('composer-access-toggle'));

@@ -19,7 +19,7 @@ import { setChatBarFavorite } from '../../../stores/chatBarFavorites.svelte';
 import { applyProviderStatusesSnapshot } from '../../../stores/providerStatus.svelte';
 import { settingsAsV0019 } from '../../../../test/helpers/olderComputer';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     workspacePath: '/tmp',
     projectPath: '/tmp',
@@ -47,7 +47,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('renders the active Claude model as a provider-free display label', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-haiku-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-haiku-4-6' }));
     const { getByTestId } = render(ModelProviderMenu, { props: { pane } });
     const trigger = getByTestId('composer-model-menu-trigger');
     expect(trigger.textContent ?? '').toMatch(/\bHaiku 4\.6\b/);
@@ -57,7 +57,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('labels an unrecorded model as the provider default', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: '' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: '' }));
     const { getByTestId } = render(ModelProviderMenu, { props: { pane } });
     const trigger = getByTestId('composer-model-menu-trigger');
     expect(trigger.textContent).toContain('Provider default');
@@ -65,7 +65,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('shows the effective fallback model and retries the requested model when reselected', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-fable-5' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-fable-5' }));
     pane.setEffectiveModel('claude-opus-4-8');
     setBindingMock('GetModelsForProvider', async (provider: unknown) => {
       if (provider !== 'claude') return modelCatalog([], 'shipped');
@@ -108,7 +108,7 @@ describe('<ModelProviderMenu>', () => {
     { name: 'renders the Claude brand mark when provider is Claude', thread: { provider: 'claude' }, mark: 'lucide-claude', other: 'lucide-openai', coral: true },
     { name: 'renders the OpenAI brand mark when provider is Codex', thread: { provider: 'codex', model: 'gpt-5' }, mark: 'lucide-openai', other: 'lucide-claude', coral: false },
   ])('$name', async ({ thread, mark, other, coral }) => {
-    const pane = await buildPane(makeThread(thread));
+    const pane = await buildPane(makeFixtureThread(thread));
     const { getByTestId } = render(ModelProviderMenu, { props: { pane } });
     const trigger = getByTestId('composer-model-menu-trigger');
     expect(trigger.getAttribute('data-provider')).toBe(thread.provider);
@@ -119,7 +119,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('warms the active provider cache on open', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude' }));
     const modelsMock = setBindingMock('GetModelsForProvider', async () => modelCatalog([
       { slug: 'claude-opus-4-5', name: 'Opus 4.5', provider: 'claude', capabilities: [] },
     ]));
@@ -132,7 +132,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('renders DB-backed favorites above provider sections with normalized provider icons', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-opus-4-7' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-opus-4-7' }));
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     setBindingMock('ListChatBarFavorites', async () => [
       {
@@ -153,7 +153,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('loads the favorites list once and updates EVERY mounted menu when it changes', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-opus-4-7' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-opus-4-7' }));
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     const opus = {
       kind: 'model' as const,
@@ -184,7 +184,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('shows a failed favorites load instead of an empty list', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-opus-4-7' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-opus-4-7' }));
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     setBindingMock('ListChatBarFavorites', async () => {
       throw new Error('favorites unavailable');
@@ -198,7 +198,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('filters favorites whose model is hidden in settings (star survives for re-show)', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     setBindingMock('GetSettings', async () =>
       makeSettings({ claudeHiddenModels: ['claude-opus-4-7'] }));
@@ -222,7 +222,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('claude-tui submenu shares the claude hide-list', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
     setBindingMock('GetSettings', async () =>
       makeSettings({ claudeTuiEnabled: true, claudeHiddenModels: ['claude-opus-4-7'] }));
     await loadSettings();
@@ -241,7 +241,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('drops hidden models from the provider submenu but keeps the active model row', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-opus-4-5' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-opus-4-5' }));
     setBindingMock('GetSettings', async () =>
       makeSettings({ claudeHiddenModels: ['claude-opus-4-5', 'claude-opus-4-7'] }));
     await loadSettings();
@@ -265,7 +265,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('renders provider model rows with the favorite star before the label', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
     setBindingMock('GetModelsForProvider', async () => modelCatalog([
       { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', provider: 'claude', capabilities: [] },
     ]));
@@ -310,7 +310,7 @@ describe('<ModelProviderMenu>', () => {
   // checks `hasOpenDescendantPopover` before handling and skips when
   // a deeper popover is live.
   it('Escape inside a submenu closes only the submenu (parent stays open)', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude' }));
     setBindingMock('GetModelsForProvider', async (provider: unknown) => {
       if (provider === 'codex') {
         return modelCatalog([{ slug: 'gpt-5.4', name: 'GPT 5.4', provider: 'codex', capabilities: [] }]);
@@ -353,7 +353,7 @@ describe('<ModelProviderMenu>', () => {
   // event shortcut fireEvent.click takes.
   it('selecting a submenu model works when mousedown precedes click (real browser sequence)', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
+      makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
     );
     setBindingMock('GetModelsForProvider', async (provider: unknown) => {
       if (provider === 'codex') {
@@ -363,7 +363,7 @@ describe('<ModelProviderMenu>', () => {
     });
     setBindingMock(
       'UpdateThreadModelSelection',
-      async () => makeThread({ provider: 'codex', model: 'gpt-5.4' }),
+      async () => makeFixtureThread({ provider: 'codex', model: 'gpt-5.4' }),
     );
 
     const { getByTestId, findByRole } = render(ModelProviderMenu, { props: { pane } });
@@ -399,7 +399,7 @@ describe('<ModelProviderMenu>', () => {
   // three.
   it('on a locked chat, shows only the active provider — no other provider', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
+      makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
       [makeItem()],
     );
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
@@ -418,7 +418,7 @@ describe('<ModelProviderMenu>', () => {
 
   it('on a fresh (empty) thread, shows every enabled provider', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
+      makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
     );
     setBindingMock('GetSettings', async () => makeSettings({ claudeTuiEnabled: true }));
     await loadSettings();
@@ -442,7 +442,7 @@ describe('<ModelProviderMenu>', () => {
   // turns it on in Settings → Claude Code → Setup.
   it('omits Claude TUI from a fresh thread while its toggle is off (the default)', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
+      makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }),
     );
     setBindingMock('GetSettings', async () => makeSettings());
     await loadSettings();
@@ -461,7 +461,7 @@ describe('<ModelProviderMenu>', () => {
 
   it('hides Claude TUI when Claude itself is off, whatever the TUI toggle says', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'codex', model: 'gpt-5.4' }),
+      makeFixtureThread({ provider: 'codex', model: 'gpt-5.4' }),
     );
     setBindingMock('GetSettings', async () =>
       makeSettings({ claudeEnabled: false, claudeTuiEnabled: true }));
@@ -484,7 +484,7 @@ describe('<ModelProviderMenu>', () => {
   // has always had for a claude thread.
   it('keeps a mounted claude-tui thread its own submenu while the toggle is off', async () => {
     const pane = await buildPane(
-      makeThread({ provider: 'claude-tui', model: 'claude-sonnet-4-6' }),
+      makeFixtureThread({ provider: 'claude-tui', model: 'claude-sonnet-4-6' }),
     );
     setBindingMock('GetSettings', async () => makeSettings());
     await loadSettings();
@@ -503,7 +503,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('filters a claude-tui favorite while the toggle is off, and restores it when enabled', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
     setBindingMock('GetSettings', async () => makeSettings());
     await loadSettings();
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
@@ -533,7 +533,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('hides providers whose CLI binary is reported not_found (including dependent claude-tui), keeping the active provider', async () => {
-    const pane = await buildPane(makeThread({ provider: 'codex', model: 'gpt-5.4' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'codex', model: 'gpt-5.4' }));
     setBindingMock('GetSettings', async () => makeSettings({ claudeTuiEnabled: true }));
     await loadSettings();
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
@@ -553,7 +553,7 @@ describe('<ModelProviderMenu>', () => {
   });
 
   it('hides Antigravity on an older v0.0.19 computer that lacks agyEnabled', async () => {
-    const pane = await buildPane(makeThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
     setBindingMock('GetSettings', async () => settingsAsV0019());
     await loadSettings();
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));

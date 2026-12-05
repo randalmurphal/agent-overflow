@@ -1,6 +1,7 @@
 // Focused tests for makeCommandContext — keeps palette / keybindings gates
 // honest about the live pane / terminal-focus state.
 
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { refreshWatchedThreads } from './watchedThreads';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -2168,27 +2169,21 @@ describe('thread-bound commands on placeholders', () => {
 // so the xterm grabs the keyboard (a terminal has no composer for the editable-
 // focus helper to target). Navigating into a chat pane must NOT latch it.
 describe('pane navigation into a terminal pane', () => {
-  function makeThread(over: Partial<Thread> = {}): Thread {
-    return {
+  function makeFixtureThread(over: Partial<Thread> = {}): Thread {
+    return makeBaseThread({
       id: 'thread-x',
       title: 'T',
-      provider: 'claude',
       workspacePath: '/w',
       projectPath: '/p',
       projectId: 'p1',
-      mode: 'chat',
-      model: 'claude-sonnet-4-6',
-      createdAt: 0,
-      updatedAt: 0,
-      archived: false,
       ...over,
-    };
+    });
   }
 
   // main (chat, focused) | right (caller-supplied). focusRight lands on `right`.
   function twoPaneLayout(rightThread: Thread) {
     const left = createThreadPane({ paneId: 'main' });
-    left.replaceThread(makeThread({ id: 'left', mode: 'chat' }));
+    left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
     const right = createThreadPane({ paneId: 'right' });
     right.replaceThread(rightThread);
     registerPaneForTest('main', left);
@@ -2208,7 +2203,7 @@ describe('pane navigation into a terminal pane', () => {
   });
 
   it('latches terminal focus when focusRight lands on a terminal pane', () => {
-    const { left, right } = twoPaneLayout(makeThread({ id: 'term', mode: 'terminal' }));
+    const { left, right } = twoPaneLayout(makeFixtureThread({ id: 'term', mode: 'terminal' }));
     const ran = runCommand('pane.focusRight', makeCommandContext(left, {}));
     expect(ran).toBe(true);
     // requestTerminalFocus was called → the read-and-clear intent is set.
@@ -2220,9 +2215,9 @@ describe('pane navigation into a terminal pane', () => {
   for (const kind of ['agent-thread', 'side-chat'] as const) {
     it(`carries the caret to the composer of the ${kind} pane focusRight lands on`, () => {
       const left = createThreadPane({ paneId: 'main' });
-      left.replaceThread(makeThread({ id: 'left', mode: 'chat' }));
+      left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
       const hosted = createThreadPane({ paneId: `${kind}-main` });
-      hosted.replaceThread(makeThread({ id: 'hosted', mode: 'chat' }));
+      hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: 'chat' }));
       registerPaneForTest('main', left);
       registerPaneForTest(`${kind}-main`, hosted);
       setPaneLayoutItemsForTest([
@@ -2249,10 +2244,10 @@ describe('pane navigation into a terminal pane', () => {
     // the pane logical focus left.
     it(`takes the caret out of the pane it left when the ${kind} pane's composer is disabled or absent`, () => {
       const left = createThreadPane({ paneId: 'main' });
-      left.replaceThread(makeThread({ id: 'left', mode: 'chat' }));
+      left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
       registerPaneForTest('main', left);
       const hosted = createThreadPane({ paneId: `${kind}-main` });
-      hosted.replaceThread(makeThread({ id: 'hosted', mode: 'chat' }));
+      hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: 'chat' }));
       registerPaneForTest(`${kind}-main`, hosted);
       setPaneLayoutItemsForTest([
         { id: 'i-main', paneId: 'main', kind: 'thread', widthPx: 1 },
@@ -2284,7 +2279,7 @@ describe('pane navigation into a terminal pane', () => {
 
     it(`takes the caret out of the pane it left when the ${kind} pane has no registered pane yet`, () => {
       const left = createThreadPane({ paneId: 'main' });
-      left.replaceThread(makeThread({ id: 'left', mode: 'chat' }));
+      left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
       registerPaneForTest('main', left);
       setPaneLayoutItemsForTest([
         { id: 'i-main', paneId: 'main', kind: 'thread', widthPx: 1 },
@@ -2313,13 +2308,13 @@ describe('pane navigation into a terminal pane', () => {
     it(`pane.close carries a caret typing in the closed ${kind} pane to the pane focus falls to`, () => {
       installCompanionPanes();
       const left = createThreadPane({ paneId: 'main' });
-      left.replaceThread(makeThread({ id: 'left', mode: 'chat' }));
+      left.replaceThread(makeFixtureThread({ id: 'left', mode: 'chat' }));
       registerPaneForTest('main', left);
       setPaneLayoutItemsForTest([{ id: 'i-main', paneId: 'main', kind: 'thread', widthPx: 1 }]);
       const companion = openCompanion('main', kind)!;
       expect(companion.kind).toBe(kind);
       const hosted = createThreadPane({ paneId: companion.paneId });
-      hosted.replaceThread(makeThread({ id: 'hosted', mode: 'chat' }));
+      hosted.replaceThread(makeFixtureThread({ id: 'hosted', mode: 'chat' }));
       registerPaneForTest(companion.paneId, hosted);
       // A side chat's close deletes its fork.
       setBindingMock('DeleteThread', async () => null);
@@ -2342,13 +2337,13 @@ describe('pane navigation into a terminal pane', () => {
   }
 
   it('does not latch terminal focus when focusRight lands on a chat pane', () => {
-    const { left, right } = twoPaneLayout(makeThread({ id: 'chat2', mode: 'chat' }));
+    const { left, right } = twoPaneLayout(makeFixtureThread({ id: 'chat2', mode: 'chat' }));
     runCommand('pane.focusRight', makeCommandContext(left, {}));
     expect(right.consumeTerminalFocusRequest()).toBeNull();
   });
 
   it('pane.togglePromoted promotes the focused pane, restores it on the second run, and is off under compact', () => {
-    const { left } = twoPaneLayout(makeThread({ id: 'chat2', mode: 'chat' }));
+    const { left } = twoPaneLayout(makeFixtureThread({ id: 'chat2', mode: 'chat' }));
     focusPane('right');
     expect(runCommand('pane.togglePromoted', makeCommandContext(left, {}))).toBe(true);
     expect(getPromotedPaneId()).toBe('right');

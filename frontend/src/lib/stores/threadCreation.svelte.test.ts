@@ -4,6 +4,7 @@
 // context. Critical because the original code path was "no thread →
 // toast and bail", which left Ctrl+N inert from a fresh app launch.
 
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   openDraftThreadForProject,
@@ -42,21 +43,13 @@ function makeProject(overrides: Partial<Project> = {}): Project {
   };
 }
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
     title: 'Test',
-    provider: 'claude',
     workspacePath: '/tmp/p1',
     projectPath: '/tmp/p1',
-    projectId: 'project-1',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function makeDefaults(
@@ -92,7 +85,7 @@ describe('resolveDraftTargetProject', () => {
     addProjectLocal(makeProject({ id: 'project-2', path: '/tmp/p2', name: 'Project Two' }));
     addProjectLocal(makeProject({ id: 'project-1', path: '/tmp/p1', name: 'Project One' }));
     const pane = createThreadPane({ paneId: 'main' });
-    pane.replaceThread(makeThread({ projectId: 'project-2' }));
+    pane.replaceThread(makeFixtureThread({ projectId: 'project-2' }));
 
     const resolved = resolveDraftTargetProject(pane);
 
@@ -114,7 +107,7 @@ describe('resolveDraftTargetProject', () => {
     addProjectLocal(makeProject({ id: 'older', path: '/tmp/old', name: 'Older' }));
     addProjectLocal(makeProject({ id: 'newer', path: '/tmp/new', name: 'Newer' }));
     const pane = createThreadPane({ paneId: 'main' });
-    pane.replaceThread(makeThread({ projectId: '', agentId: 'ops', workspacePath: '/config/agents/ops' }));
+    pane.replaceThread(makeFixtureThread({ projectId: '', agentId: 'ops', workspacePath: '/config/agents/ops' }));
 
     expect(resolveDraftTargetProject(pane)).toEqual({ projectId: 'newer' });
   });
@@ -233,7 +226,7 @@ describe('openDraftThreadForProject', () => {
     const project = makeProject();
     addProjectLocal(project);
     const pane = createThreadPane({ paneId: 'main' });
-    pane.replaceThread(makeThread());
+    pane.replaceThread(makeFixtureThread());
     const pendingDefaults = deferred<ThreadDefaults>();
     setBindingMock('GetThreadDefaults', () => pendingDefaults.promise);
 
@@ -324,7 +317,7 @@ describe('openDraftThreadForProject', () => {
       targetPane: pane,
     });
 
-    const selectedThread = makeThread({
+    const selectedThread = makeFixtureThread({
       id: 'selected-thread',
       title: 'Selected while loading',
     });

@@ -60,7 +60,7 @@ if (typeof Element !== 'undefined' && !('animate' in Element.prototype)) {
 // key the component reads through.
 const WORKSPACE = '/workspace';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     title: 'Example',
     workspacePath: '/workspace',
@@ -87,7 +87,7 @@ function status(overrides: Partial<GitStatus> = {}): GitStatus {
   };
 }
 
-async function buildPane(thread = makeThread()) {
+async function buildPane(thread = makeFixtureThread()) {
   return buildRegisteredPane(thread);
 }
 
@@ -548,7 +548,7 @@ describe('<GitActionsControl> palette dialog event', () => {
     setBindingMock('ListThreadAgentRows', async () => ({ rows: [], hidden: false }));
     setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
-    const pane = await buildPane(makeThread({
+    const pane = await buildPane(makeFixtureThread({
       workspacePath: '/workspace-wt/feat',
       worktreePath: '/workspace-wt/feat',
     }));
@@ -577,7 +577,7 @@ describe('<GitActionsControl> palette dialog event', () => {
     setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
     const status_ = setBindingMock('GitWorktreeStatus', async () => ({ path: '/workspace-wt/feat', terminals: 2 }));
-    const pane = await buildPane(makeThread({
+    const pane = await buildPane(makeFixtureThread({
       workspacePath: '/workspace-wt/feat',
       worktreePath: '/workspace-wt/feat',
     }));
@@ -608,7 +608,7 @@ describe('<GitActionsControl> palette dialog event', () => {
       asked.push(String(workspacePath));
       return busyWorkspaceActivity(1);
     });
-    const pane = await buildPane(makeThread({
+    const pane = await buildPane(makeFixtureThread({
       id: 'thread-a',
       workspacePath: WORKTREE,
       worktreePath: WORKTREE,
@@ -673,7 +673,7 @@ describe('<GitActionsControl> palette dialog event', () => {
   // rendered button that swallows its own click is the failure mode this
   // replaces.
   it('renders no control at all for a thread with no project', async () => {
-    const pane = await buildPane(makeThread({ projectId: undefined, worktreePath: undefined }));
+    const pane = await buildPane(makeFixtureThread({ projectId: undefined, worktreePath: undefined }));
     // Even with a healthy status observed for the directory, there is no ref
     // to build, so nothing renders and nothing throws.
     __seedGitStatusForTest(WORKSPACE, status({ isRepo: true, hasChanges: true }));
