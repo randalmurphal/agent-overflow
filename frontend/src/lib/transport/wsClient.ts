@@ -695,12 +695,9 @@ export function rpcWaitMs(methodId: number | undefined): number {
   return (budget ?? DEFAULT_METHOD_BUDGET_MS) + METHOD_ANSWER_MARGIN_MS;
 }
 
-// Pending tracks an outstanding RPC. The timer is cleared on settle so
-// the timeout doesn't fire after the response arrives.
-interface Pending {
-  resolve: (value: unknown) => void;
-  reject: (reason: unknown) => void;
-  timer: ReturnType<typeof setTimeout>;
+// PendingFlight is what a caller may read and adjust on an outstanding
+// RPC without claiming it.
+interface PendingFlight {
   // The frame to re-send if a TRANSIENT close kills this call, or null —
   // which is every call outside the two-entry production allowlist. Holding it
   // costs a reference to the params the caller already owns, so it is
@@ -717,6 +714,52 @@ interface Pending {
   // behind a backoff has been issued nowhere and says nothing about the
   // silence of a socket.
   sentAt: number;
+}
+
+interface Pending extends PendingFlight {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type ClaimedCall = Pick<Pending, 'resolve' | 'reject'>;
+
+// PendingRPCs holds the outstanding RPCs by id. `claim` is the only way an
+// entry leaves, so removal and timer disarm cannot be separated and a
+// call cannot be settled twice: the caller that claims it settles it.
+class PendingRPCs {
+  private readonly byId = new Map<string, Pending>();
+
+  get size(): number {
+    return this.byId.size;
+  }
+
+  has(id: string): boolean {
+    return this.byId.has(id);
+  }
+
+  add(id: string, call: Pending): void {
+    this.byId.set(id, call);
+  }
+
+  flight(id: string): PendingFlight | undefined {
+    return this.byId.get(id);
+  }
+
+  claim(id: string): ClaimedCall | undefined {
+    const call = this.byId.get(id);
+    if (call === undefined) return undefined;
+    this.byId.delete(id);
+    // A no-op when the timer is what claimed the call.
+    clearTimeout(call.timer);
+    return call;
+  }
+
+  // Claiming the entry being visited is safe: Map iteration tolerates
+  // deleting the current key.
+  flights(): MapIterator<[string, PendingFlight]> {
+    return this.byId.entries();
+  }
 }
 
 // `replayed` marks a frame delivered out of the reconnect replay window
@@ -1199,7 +1242,7 @@ export class WSClient {
   private lastSocketError: unknown = null;
 
   // RPC state.
-  private readonly pending = new Map<string, Pending>();
+  private readonly pending = new PendingRPCs();
   // Frames held across a transient close for their one allowed re-send
   // (see RetryOnTransientCloseEntry). Always empty under the empty
   // production allowlist. Their Pending entries stay in `pending` — the
@@ -1983,8 +2026,8 @@ export class WSClient {
   private hasRecentlyIssuedRPC(): boolean {
     if (this.pending.size === 0) return false;
     const cutoff = Date.now() - STALE_TRAFFIC_THRESHOLD_MS;
-    for (const pending of this.pending.values()) {
-      if (pending.sentAt > cutoff) return true;
+    for (const [, flight] of this.pending.flights()) {
+      if (flight.sentAt > cutoff) return true;
     }
     return false;
   }
@@ -2104,11 +2147,9 @@ export class WSClient {
     // rest rather than stranded in the retry queue.
     this.retryQueue.length = 0;
     const closedErr = new DisconnectedError('client closed', { terminal: true });
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(closedErr);
+    for (const [id] of this.pending.flights()) {
+      this.pending.claim(id)?.reject(closedErr);
     }
-    this.pending.clear();
     this.subscribers.clear();
   }
 
@@ -2229,9 +2270,7 @@ export class WSClient {
     const timeoutMs = rpcWaitMs(spec.methodId);
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.pending.delete(id)) {
-          reject(new TransportError('timeout', `RPC ${id} timed out after ${timeoutMs}ms`));
-        }
+        this.pending.claim(id)?.reject(new TransportError('timeout', `RPC ${id} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
       const frame: ClientRPCFrame = {
@@ -2249,7 +2288,7 @@ export class WSClient {
       // Allowlist resolved HERE, once, so a call that will never be
       // retried does not pin its params for the RPC's lifetime.
       const retry = matchesRetryAllowlist(this.retryAllowlist, spec) ? frame : null;
-      this.pending.set(id, { resolve, reject, timer, retry, sentAt: Date.now() });
+      this.pending.add(id, { resolve, reject, timer, retry, sentAt: Date.now() });
 
       // An RPC is live demand: if reconnection is sitting in a queued
       // backoff, run the attempt now instead of making the caller wait
@@ -2262,16 +2301,13 @@ export class WSClient {
       this.collapseBackoffForDemand();
       this.ensureConnected().then(
         () => {
-          // The connect may have been replaced by a reconnect that
-          // already rejected this id — guard against the double-resolve.
+          // The call may already be settled (a close, its timeout, or
+          // close()); its frame must not be written after its answer.
           if (!this.pending.has(id)) return;
           this.sendFrame(frame);
         },
         (err) => {
-          if (this.pending.delete(id)) {
-            clearTimeout(timer);
-            reject(err);
-          }
+          this.pending.claim(id)?.reject(err);
         },
       );
     });
@@ -2611,14 +2647,7 @@ export class WSClient {
         `frame ${text.length} bytes exceeds cap ${this.maxFrameBytes} (rpc=${id ?? 'unknown'})`,
       );
       console.error('wsClient:', err.message);
-      if (id !== null) {
-        const pending = this.pending.get(id);
-        if (pending) {
-          this.pending.delete(id);
-          clearTimeout(pending.timer);
-          pending.reject(err);
-        }
-      }
+      if (id !== null) this.pending.claim(id)?.reject(err);
       return;
     }
     let parsed: unknown;
@@ -3228,13 +3257,8 @@ export class WSClient {
       payload = JSON.stringify(frame);
     } catch (err) {
       console.warn('wsClient: serialize failed', err);
-      if (frame.type === 'rpc' && frame.id) {
-        const pending = this.pending.get(frame.id);
-        if (pending) {
-          this.pending.delete(frame.id);
-          clearTimeout(pending.timer);
-          pending.reject(new TransportError('bad_params', 'failed to serialize RPC frame'));
-        }
+      if (frame.type === 'rpc') {
+        this.pending.claim(frame.id)?.reject(new TransportError('bad_params', 'failed to serialize RPC frame'));
       }
       return;
     }
@@ -3245,18 +3269,11 @@ export class WSClient {
       ? payload.length
       : utf8.encode(payload).byteLength;
     if (byteLength > this.maxOutboundFrameBytes) {
-      if (frame.type === 'rpc' && frame.id) {
-        const pending = this.pending.get(frame.id);
-        if (pending) {
-          this.pending.delete(frame.id);
-          clearTimeout(pending.timer);
-          pending.reject(
-            new TransportError(
-              'frame_too_large',
-              `outbound frame ${byteLength} bytes exceeds cap ${this.maxOutboundFrameBytes} (rpc=${frame.id})`,
-            ),
-          );
-        }
+      if (frame.type === 'rpc') {
+        this.pending.claim(frame.id)?.reject(new TransportError(
+          'frame_too_large',
+          `outbound frame ${byteLength} bytes exceeds cap ${this.maxOutboundFrameBytes} (rpc=${frame.id})`,
+        ));
       } else {
         console.warn(`wsClient: dropping oversized outbound ${frame.type} frame (${byteLength} bytes > ${this.maxOutboundFrameBytes})`);
       }
@@ -3270,13 +3287,8 @@ export class WSClient {
       // underneath us. The close handler will fail-pending eventually,
       // but failing this RPC now lets the caller see the error before
       // the timeout expires.
-      if (frame.type === 'rpc' && frame.id) {
-        const pending = this.pending.get(frame.id);
-        if (pending) {
-          this.pending.delete(frame.id);
-          clearTimeout(pending.timer);
-          pending.reject(new DisconnectedError('send failed', { cause: err }));
-        }
+      if (frame.type === 'rpc') {
+        this.pending.claim(frame.id)?.reject(new DisconnectedError('send failed', { cause: err }));
       }
     }
   }
@@ -3333,15 +3345,13 @@ export class WSClient {
       return;
     }
     if (frame.type === 'rpc') {
-      const pending = this.pending.get(frame.id);
-      if (!pending) return;
-      this.pending.delete(frame.id);
-      clearTimeout(pending.timer);
+      const call = this.pending.claim(frame.id);
+      if (!call) return;
       if (frame.error) {
-        pending.reject(transportErrorFromFrame(frame.error, this.backend));
+        call.reject(transportErrorFromFrame(frame.error, this.backend));
         return;
       }
-      pending.resolve(frame.result);
+      call.resolve(frame.result);
       return;
     }
     if (frame.type === 'event') {
@@ -3803,20 +3813,17 @@ export class WSClient {
   private failPending(err: DisconnectedError): void {
     if (this.pending.size === 0) return;
     const holdForRetry = !err.terminal && !this.closed;
-    const drained: Pending[] = [];
-    for (const [id, p] of this.pending) {
-      if (p.retry !== null && holdForRetry) {
-        this.retryQueue.push(p.retry);
-        p.retry = null;
+    const drained: string[] = [];
+    for (const [id, flight] of this.pending.flights()) {
+      if (flight.retry !== null && holdForRetry) {
+        this.retryQueue.push(flight.retry);
+        flight.retry = null;
         continue;
       }
-      p.retry = null;
-      drained.push(p);
-      this.pending.delete(id);
+      drained.push(id);
     }
-    for (const p of drained) {
-      clearTimeout(p.timer);
-      p.reject(err);
+    for (const id of drained) {
+      this.pending.claim(id)?.reject(err);
     }
   }
 
@@ -3828,11 +3835,7 @@ export class WSClient {
     if (this.retryQueue.length === 0) return;
     const parked = this.retryQueue.splice(0, this.retryQueue.length);
     for (const frame of parked) {
-      const pending = this.pending.get(frame.id);
-      if (!pending) continue;
-      this.pending.delete(frame.id);
-      clearTimeout(pending.timer);
-      pending.reject(err);
+      this.pending.claim(frame.id)?.reject(err);
     }
   }
 
@@ -3844,12 +3847,12 @@ export class WSClient {
     if (this.retryQueue.length === 0) return;
     const parked = this.retryQueue.splice(0, this.retryQueue.length);
     for (const frame of parked) {
-      const pending = this.pending.get(frame.id);
-      if (!pending) continue;
+      const flight = this.pending.flight(frame.id);
+      if (!flight) continue;
       this.sendFrame(frame);
       // Re-issued on a new socket, so the watchdog's window starts again
       // from here rather than from the send that died with the old one.
-      pending.sentAt = Date.now();
+      flight.sentAt = Date.now();
     }
   }
 }
