@@ -124,6 +124,33 @@ The system-Chromium launch and page-operation test is also manual, through
 nothing. `make verify` is the hermetic release check, including compilation
 of the real-provider smoke tests.
 
+## Affected checks
+
+`make affected [BASE=origin/main]` runs, one Make goal at a time and
+stopping at the first failure, the checks the working tree's diff from the
+merge base of `BASE` and `HEAD` can affect, untracked files included.
+`make affected-plan` prints the same goals and runs nothing.
+`scripts/affected.mjs` holds the selection: `scripts/ci-suites.mjs` decides
+the frontend and Vitest goals, and the Go packages are the owners of the
+changed paths, their importers, the packages whose tests import those, the
+packages whose tests name a changed file's path in a string literal, and
+`internal/treecheck` for any Go change. A `go.mod` or `go.sum` change runs
+every package. A diff of documentation and guide files alone runs nothing.
+
+It does not reach:
+
+- a test that reads a directory, a glob or the whole tree outside
+  `internal/treecheck`, or a file whose path it builds from parts;
+- `docs/references/`, which `internal/treecheck` scans, when no Go file
+  changed;
+- build tag and platform variants other than `go-vet`'s `nogui` and
+  `noremote` passes (`go-build`, `go-test-noremote`, the macOS and Windows
+  files);
+- `go-lint`, `go-lint-whole-tree`, `bindings-check` and the Playwright
+  suite.
+
+CI's plan covers them on the pull request.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request, push to `main` and
@@ -244,13 +271,12 @@ TypeScript; `dependabot.yml` opens only security updates for Go, npm,
 Gradle and actions; `dependency-review-action` checks pull request
 dependency changes.
 
-The two lint jobs gate new issues only: `scripts/ci-change.sh` writes the
+The `go-lint` job gates new issues only: `scripts/ci-change.sh` writes the
 change (a pull request's merge against the base branch it merged into,
 checked by `scripts/test-ci-change.sh`) and `go-lint` runs with
-`--new-from-patch`, while
-`frontend-lint` runs `--deny-warnings` on the changed frontend files. Both
-widen to the whole tree once the existing backlog is cleared
-(`make go-lint` and `make frontend-lint` show it). The `exhaustive` and
+`--new-from-patch`, until the existing backlog is cleared (`make go-lint`
+shows it). `frontend-lint` runs `--deny-warnings` over the whole frontend.
+The `exhaustive` and
 `unused` linters have none, so the `go-lint` job also runs them over the
 whole tree (`make go-lint-whole-tree`), in one golangci-lint process for
 the untagged file set. `exhaustive` fails at every switch that does not
