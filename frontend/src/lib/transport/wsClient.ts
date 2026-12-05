@@ -311,9 +311,17 @@ const NOTIFICATION_ACTIVATION_SEQ_KEY = 'ao:notification-activation-seq';
 let notificationCheckpointLoadWarningLogged = false;
 let notificationCheckpointStoreWarningLogged = false;
 const MAX_TRACKED_REPLAY_CHANNELS = MAX_REPLAY_CHANNELS - 1;
-// Defensive cap on concurrent client RPCs. The server caps at 64 per
-// connection — at 10_000 client-side, something pathological is happening.
+// Defensive cap on outstanding client RPCs, written or queued. At 10_000,
+// something pathological is happening.
 export const MAX_PENDING_RPCS = 10_000;
+// How many RPC frames one socket may have written and unanswered. The
+// server refuses a call above DefaultMaxConcurrentRPCs
+// (internal/transport/conn.go) with client_overloaded, and it writes a
+// reply before it releases that call's slot, so a client that refills a
+// slot on reply at exactly the server's cap can still be refused. Calls
+// past this wait in PendingRPCs and are written as answers arrive. A
+// contract test keeps it below the server's value.
+export const MAX_WIRE_RPCS = 48;
 // Protects the main thread from oversized server frames.
 // Symmetric with the server's DefaultReadLimit
 // (internal/transport/conn.go) so a frame that fits the server cap
@@ -724,14 +732,23 @@ declare const wireSlot: unique symbol;
 type SlottedRPCFrame = ClientRPCFrame & { readonly [wireSlot]: true };
 type WireFrame = Exclude<ClientFrame, ClientRPCFrame> | SlottedRPCFrame;
 
-// PendingRPCs holds the outstanding RPCs by id. `claim` is the only way an
-// entry leaves, so removal, timer disarm and dequeue cannot be separated
-// and a call cannot be settled twice: the caller that claims it settles it.
+// PendingRPCs holds the outstanding RPCs by id and paces their frames onto
+// the socket. `claim` is the only way an entry leaves, so removal, timer
+// disarm, dequeue and wire-slot release cannot be separated and a call
+// cannot be settled twice: the caller that claims it settles it.
 class PendingRPCs {
   private readonly byId = new Map<string, Pending>();
   // Frames waiting to be written, oldest first (Map insertion order). A
   // frame leaves when nextForWire hands it out or its call is claimed.
   private readonly unsent = new Map<string, ClientRPCFrame>();
+  // Calls written on the current socket and not yet settled. Each holds
+  // one of MAX_WIRE_RPCS slots. The slots belong to one socket:
+  // releaseWire empties the set when that socket is retired or replaced.
+  private readonly onWire = new Set<string>();
+
+  // slotFreed runs synchronously inside claim when the claimed call held a
+  // slot, so the owner can write the next queued frame.
+  constructor(private readonly slotFreed: () => void) {}
 
   get size(): number {
     return this.byId.size;
@@ -748,6 +765,7 @@ class PendingRPCs {
     this.unsent.delete(id);
     // A no-op when the timer is what claimed the call.
     clearTimeout(call.timer);
+    if (this.onWire.delete(id)) this.slotFreed();
     return call;
   }
 
@@ -761,15 +779,31 @@ class PendingRPCs {
     return this.unsent.keys();
   }
 
-  // nextForWire hands out the oldest queued frame and stamps its call's
-  // sentAt. The caller must write it.
+  // Whether a call's frame has never been written: it waits in the queue
+  // or for a connection. Such a call never reached the server.
+  neverWritten(id: string): boolean {
+    return this.byId.get(id)?.sentAt === 0;
+  }
+
+  // nextForWire hands out the oldest queued frame while a wire slot is
+  // free, moves its call onto the wire and stamps its sentAt. The caller
+  // must write it.
   nextForWire(): SlottedRPCFrame | undefined {
+    if (this.onWire.size >= MAX_WIRE_RPCS) return undefined;
     const next = this.unsent.entries().next();
     if (next.done === true) return undefined;
     const [id, frame] = next.value;
     this.unsent.delete(id);
+    this.onWire.add(id);
     this.byId.get(id)!.sentAt = Date.now();
     return frame as SlottedRPCFrame;
+  }
+
+  // releaseWire frees every slot without settling a call. A call written
+  // on a retired socket either settles on its own exit or, if allowlisted,
+  // is queued again; either way it holds no slot on the next socket.
+  releaseWire(): void {
+    this.onWire.clear();
   }
 
   // Claiming the entry being visited is safe: Map iteration tolerates
@@ -1259,7 +1293,10 @@ export class WSClient {
   private lastSocketError: unknown = null;
 
   // RPC state.
-  private readonly pending = new PendingRPCs();
+  private readonly pending = new PendingRPCs(() => this.flushRPCs());
+  // Set while flushRPCs writes. A write failure settles its call inside
+  // the loop and frees its slot; the running loop takes that slot.
+  private flushingRPCs = false;
   // The installed proof seam (see StepUpProver) and the ceremony's own
   // bookkeeping. `ceremonyInFlight` is the recursion guard, read at
   // DISPATCH time; `ceremonyQueue` is what keeps two prompts off one
@@ -2278,7 +2315,10 @@ export class WSClient {
     const timeoutMs = rpcWaitMs(spec.methodId);
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.claim(id)?.reject(new TransportError('timeout', `RPC ${id} timed out after ${timeoutMs}ms`));
+        const unsent = this.pending.neverWritten(id);
+        this.pending.claim(id)?.reject(new TransportError('timeout', unsent
+          ? `RPC ${id} timed out after ${timeoutMs}ms before it was sent`
+          : `RPC ${id} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
       const frame: ClientRPCFrame = {
@@ -2531,6 +2571,9 @@ export class WSClient {
     // seq jump the replay answer may legitimately produce on this
     // channel isn't mistaken for a mid-connection drop (see ChannelCursor).
     this.connectionEpoch += 1;
+    // Slots held on a socket this client detached (redialAfterPairing)
+    // are not this socket's.
+    this.pending.releaseWire();
     this.publishReplay('start');
     // NOT a backoff reset: reaching OPEN only proves the handshake
     // succeeded, and an accept-then-close server would pin the ladder
@@ -3254,11 +3297,17 @@ export class WSClient {
   }
 
   // flushRPCs writes queued RPC frames, oldest first, while the socket is
-  // open. A frame that waits keeps its place for the next open.
+  // open and a wire slot is free. A frame that waits keeps its place; the
+  // next settle of a written call or the next open writes it.
   private flushRPCs(): void {
-    if (!this.ws || this.ws.readyState !== WS_OPEN) return;
-    for (let frame = this.pending.nextForWire(); frame !== undefined; frame = this.pending.nextForWire()) {
-      this.sendFrame(frame);
+    if (this.flushingRPCs || !this.ws || this.ws.readyState !== WS_OPEN) return;
+    this.flushingRPCs = true;
+    try {
+      for (let frame = this.pending.nextForWire(); frame !== undefined; frame = this.pending.nextForWire()) {
+        this.sendFrame(frame);
+      }
+    } finally {
+      this.flushingRPCs = false;
     }
   }
 
@@ -3834,7 +3883,8 @@ export class WSClient {
   // rejects them like everything else: there is no next open to wait
   // for. A call that already used its re-send is rejected too, so it gets
   // at most one. Nothing is written here: the socket may still read OPEN
-  // (forceReconnect), and the queue flushes on the next open.
+  // (forceReconnect), so the slots are released first and no claim below
+  // starts a flush. The queue flushes on the next open.
   //
   // One error instance is shared across the drained set on purpose: the
   // cause genuinely IS shared (one socket died), and minting N copies of
@@ -3847,6 +3897,7 @@ export class WSClient {
   // rather than rejected by the same failure.
   private failPending(err: DisconnectedError): void {
     if (this.pending.size === 0) return;
+    this.pending.releaseWire();
     const holdForRetry = !err.terminal && !this.closed;
     for (const [id, flight] of this.pending.flights()) {
       if (holdForRetry && flight.retry !== null) {

@@ -55,6 +55,11 @@
 //   - close() during pending reconnect cancels the timer
 //   - subscriber-throw isolation; unsubscribe-during-dispatch
 //   - send-throw fails the matching pending RPC
+//   - wire pacing: at most MAX_WIRE_RPCS written and unanswered per
+//     socket, FIFO drain on reply, and queued calls settled on timeout,
+//     transient and terminal close, close() and session-ended; the cap
+//     stays below the server's DefaultMaxConcurrentRPCs
+//   - a restart replay emits one transport:gap per channel
 //   - forward tolerance (the future-dialect fixture): unknown frame
 //     types, unknown event channels, unknown fields on known frames and
 //     unaddressable shapes all counted rather than thrown on, with the
@@ -79,6 +84,7 @@ import {
   DORMANT_PROBE_MS,
   MAX_PENDING_RPCS,
   MAX_REPLAY_CHANNELS,
+  MAX_WIRE_RPCS,
   MAX_WATCH_THREADS,
   RECONNECT_INITIAL_MS,
   RECONNECT_MAX_LOCAL_MS,
@@ -111,6 +117,7 @@ import { DamagedTrustError } from '../native/networkTrust';
 import { MAX_REPLAY_BUFFER_CHARS } from './replayBuffer';
 import { installDispatchRefusalWording, setDispatchRefusalDiagnosticsSink, UNREADABLE_SENTENCE } from './dispatchRefusal';
 import wsClientSource from './wsClient.ts?raw';
+import connSource from '../../../../internal/transport/conn.go?raw';
 
 const bootstrap = async () => ({ wsUrl: 'ws://example/ws', token: 'test-token' });
 
@@ -6737,10 +6744,207 @@ describe('pending RPC settlement', () => {
     const admitted = track(client.callByID(2, []));
     await vi.advanceTimersByTimeAsync(0);
     expect(admitted.settled).toBe(false);
-    expect(rpcFrames(ws).at(-1)).toMatchObject({ methodId: 2 });
+    // The freed wire slot goes to the oldest queued call, not the newcomer.
+    expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS + 1);
+    expect(rpcFrames(ws).at(-1)).toMatchObject({ methodId: 1 });
 
     client.close();
     await Promise.allSettled(calls);
+  });
+
+  describe('wire pacing', () => {
+    // Fills every wire slot of the socket `openLatest` opens next.
+    function fillWire(client: ReturnType<typeof createWSClient>, methodId = 1): Array<ReturnType<typeof track>> {
+      return Array.from({ length: MAX_WIRE_RPCS }, (_, i) => track(client.callByID(methodId, [`filler-${i}`])));
+    }
+
+    function answer(ws: MockWebSocket, frame: Record<string, unknown>): void {
+      ws.pushFrame({ type: 'rpc', id: frame.id, result: frame.params });
+    }
+
+    it('keeps at most MAX_WIRE_RPCS calls unanswered on the socket and drains the rest in order', async () => {
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      const total = 100;
+      const calls = Array.from({ length: total }, (_, i) => track(client.callByID(1, [i])));
+      const ws = await openLatest();
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+
+      for (let answered = 0; answered < total; answered++) {
+        answer(ws, rpcFrames(ws)[answered]!);
+        expect(rpcFrames(ws).length - (answered + 1)).toBe(Math.min(MAX_WIRE_RPCS, total - answered - 1));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      const order = Array.from({ length: total }, (_, i) => i);
+      expect(rpcFrames(ws).map((f) => (f.params as number[])[0])).toEqual(order);
+      expect(calls.map((c) => c.value)).toEqual(order.map((i) => [i]));
+      client.close();
+    });
+
+    it('times a queued call out as never sent and gives the freed slot to the call behind it', async () => {
+      // The fillers and the call behind outlive the queued call's budget.
+      expect(rpcWaitMs(TIMED_METHOD)).toBeGreaterThan(rpcWaitMs(1));
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      fillWire(client, TIMED_METHOD);
+      const queued = track(client.callByID(1, ['queued']));
+      const behind = track(client.callByID(TIMED_METHOD, ['behind']));
+      const ws = await openLatest();
+      // Completes replay, so its deadline does not retire the socket.
+      ws.pushFrame({ type: 'replay' });
+
+      await vi.advanceTimersByTimeAsync(rpcWaitMs(1));
+      expect(queued.error).toBeInstanceOf(TransportError);
+      expect((queued.error as TransportError).code).toBe('timeout');
+      expect((queued.error as Error).message).toMatch(/before it was sent$/);
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+
+      answer(ws, rpcFrames(ws)[0]!);
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS + 1);
+      expect(rpcFrames(ws).at(-1)).toMatchObject({ params: ['behind'] });
+      expect(rpcFrames(ws).some((f) => (f.params as unknown[])[0] === 'queued')).toBe(false);
+      expect(behind.settled).toBe(false);
+      client.close();
+    });
+
+    it('a transient close rejects a queued call and writes a queued allowlisted call once after replay', async () => {
+      const client = retryClient();
+      const fillers = fillWire(client);
+      const plain = track(client.callByID(1, ['plain']));
+      const retried = track(client.callByID(RETRY_METHOD, ['retried']));
+      const first = await openLatest();
+      expect(rpcFrames(first)).toHaveLength(MAX_WIRE_RPCS);
+
+      first.triggerClose(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      for (const call of [...fillers, plain]) {
+        expect(call.error).toBeInstanceOf(DisconnectedError);
+        expect((call.error as DisconnectedError).terminal).toBe(false);
+      }
+      expect(retried.settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(300);
+      const redial = await openLatest();
+      expect(redial.sent.findIndex((f) => f.type === 'replay'))
+        .toBeLessThan(redial.sent.findIndex((f) => f.type === 'rpc'));
+      expect(rpcFrames(redial)).toEqual([expect.objectContaining({ methodId: RETRY_METHOD, params: ['retried'] })]);
+      answer(redial, rpcFrames(redial)[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(retried.value).toEqual(['retried']);
+      client.close();
+    });
+
+    it('a terminal latch rejects a queued allowlisted call with the refusal', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const fetchSpy = vi
+        .fn<() => Promise<{ wsUrl: string; token: string; remote?: boolean }>>()
+        .mockResolvedValueOnce({ wsUrl: 'ws://example/ws', token: 't', remote: true })
+        .mockRejectedValue(new BootstrapRejectedError(404));
+      const client = retryClient({ bootstrap: fetchSpy, backend: 'remote-computer', loopbackOrigin: () => true });
+      fillWire(client);
+      const queued = track(client.callByID(RETRY_METHOD, ['queued']));
+      const first = await openLatest();
+      first.triggerClose(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queued.settled).toBe(false);
+
+      client.triggerReconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.getStatus().status).toBe('unauthorized');
+      expect(queued.error).toBeInstanceOf(DisconnectedError);
+      expect((queued.error as DisconnectedError).terminal).toBe(true);
+      expect((queued.error as Error).message).toMatch(/refused this session credential/);
+      client.close();
+    });
+
+    it('close() rejects written and queued calls and writes nothing more', async () => {
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      const fillers = fillWire(client);
+      const queued = track(client.callByID(1, ['queued']));
+      const ws = await openLatest();
+      ws.deferClose = true;
+
+      client.close();
+      await vi.advanceTimersByTimeAsync(0);
+      for (const call of [...fillers, queued]) {
+        expect((call.error as Error).message).toBe('client closed');
+      }
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+    });
+
+    // session-ended forces a reconnect while the socket still reads OPEN.
+    // Settling the written calls must not write queued ones to it.
+    it('writes no queued call to a socket a session-ended frame retires', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      fillWire(client);
+      const queued = Array.from({ length: 5 }, (_, i) => track(client.callByID(1, [`queued-${i}`])));
+      const ws = await openLatest();
+      ws.deferClose = true;
+
+      ws.pushFrame({ type: 'session-ended', error: { code: 'auth_failed', reason: 'revoked_session' } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+      for (const call of queued) expect(call.error).toBeInstanceOf(DisconnectedError);
+      client.close();
+    });
+
+    it('a run of unserializable queued calls fails each and writes the call behind them', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      fillWire(client);
+      const bad = Array.from({ length: MAX_PENDING_RPCS - MAX_WIRE_RPCS - 1 }, () => track(client.callByID(1, [1n])));
+      const good = track(client.callByID(1, ['good']));
+      const ws = await openLatest();
+
+      answer(ws, rpcFrames(ws)[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bad.every((call) => (call.error as TransportError | undefined)?.code === 'bad_params')).toBe(true);
+      expect(rpcFrames(ws).at(-1)).toMatchObject({ params: ['good'] });
+      expect(good.settled).toBe(false);
+      client.close();
+    });
+
+    it('a step-up retry waits for a wire slot and carries its token when written', async () => {
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      client.installStepUpProver({
+        wants: (err) => err instanceof TransportError && err.code === 'step_up_required',
+        prove: async () => 'proof-1',
+      });
+      const gated = track(client.callByID(7, ['gated']));
+      const fillers = Array.from({ length: MAX_WIRE_RPCS }, (_, i) => track(client.callByID(1, [`filler-${i}`])));
+      const ws = await openLatest();
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+
+      // The refusal frees the gated call's slot for the oldest queued
+      // filler, so the retry finds the wire full.
+      ws.pushFrame({ type: 'rpc', id: rpcFrames(ws)[0]!.id, error: { code: 'step_up_required', message: 'prove it' } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS + 1);
+      expect(rpcFrames(ws).some((f) => f.stepUpToken !== undefined)).toBe(false);
+
+      answer(ws, rpcFrames(ws)[1]!);
+      const retry = rpcFrames(ws).at(-1)!;
+      expect(retry).toMatchObject({ methodId: 7, params: ['gated'], stepUpToken: 'proof-1' });
+      ws.pushFrame({ type: 'rpc', id: retry.id, result: 'proved' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(gated.value).toBe('proved');
+      expect(fillers[0]!.value).toEqual(['filler-0']);
+      client.close();
+    });
+
+    it('gives the socket redialAfterPairing opens a full set of wire slots', async () => {
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      fillWire(client);
+      Array.from({ length: MAX_WIRE_RPCS + 2 }, (_, i) => track(client.callByID(1, [`queued-${i}`])));
+      const first = await openLatest();
+      expect(rpcFrames(first)).toHaveLength(MAX_WIRE_RPCS);
+
+      void client.redialAfterPairing();
+      const second = await openLatest();
+      expect(second).not.toBe(first);
+      expect(rpcFrames(second)).toHaveLength(MAX_WIRE_RPCS);
+      expect(rpcFrames(second)[0]).toMatchObject({ params: ['queued-0'] });
+      client.close();
+    });
   });
 
   it('a call issued from a rejection handler during a socket close is admitted, not rejected by that close', async () => {
@@ -6786,6 +6990,16 @@ describe('pending RPC settlement', () => {
 });
 
 describe('transport contracts', () => {
+  // The server refuses a call past its per-connection cap; the client's
+  // wire cap must stay strictly below it (see MAX_WIRE_RPCS).
+  it('keeps MAX_WIRE_RPCS below the server\'s DefaultMaxConcurrentRPCs', () => {
+    const match = /^const DefaultMaxConcurrentRPCs = (\d+)$/m.exec(connSource);
+    expect(match).not.toBeNull();
+    const serverCap = Number(match![1]);
+    expect(MAX_WIRE_RPCS).toBeGreaterThan(0);
+    expect(MAX_WIRE_RPCS).toBeLessThan(serverCap);
+  });
+
   // emitGap owns restart-recovery bookkeeping; a second producer would emit
   // gaps that restart recovery cannot see and dispatch them twice.
   it('dispatches transport:gap from emitGap only', () => {
