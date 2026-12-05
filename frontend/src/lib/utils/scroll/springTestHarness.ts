@@ -50,6 +50,8 @@ export interface Harness {
   /** The model's velocity after the last tick (px per 60Hz frame). */
   velocity(): number;
   setTarget(value: number): void;
+  /** Model live DOM growth not yet reflected in the cached target (seen on `targetScrollTop(true)`). */
+  setUnobservedLiveTarget(value: number | null): void;
   setAttached(attached: boolean): void;
   getTarget(): number;
   setLiveContentActive(active: boolean): void;
@@ -98,6 +100,7 @@ export function makeHarness(
   const quantum = () => opts.quantum ?? (opts.cssGrid || opts.floorGrid ? 1 : opts.quantize ? 1 / dpr() : 1e-8);
   let scrollTop = 0;
   let target = 0;
+  let unobservedLiveTarget: number | null = null;
   let attached = true;
   let liveContentActive = true;
   let selectionActive = false;
@@ -156,7 +159,13 @@ export function makeHarness(
     isEscaped: () => false,
     selectionActive: () => selectionActive,
     targetScrollTop: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
+      if (force) {
+        forcedGeometryReadCount += 1;
+        if (unobservedLiveTarget !== null) {
+          target = unobservedLiveTarget;
+          unobservedLiveTarget = null;
+        }
+      }
       return target;
     },
     currentScrollTop: (force?: boolean) => {
@@ -194,6 +203,9 @@ export function makeHarness(
     setAttached: (value) => { attached = value; },
     setTarget: (value) => {
       target = value;
+    },
+    setUnobservedLiveTarget: (value) => {
+      unobservedLiveTarget = value;
     },
     getTarget: () => target,
     setLiveContentActive: (active: boolean) => {

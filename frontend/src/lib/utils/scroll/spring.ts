@@ -570,8 +570,14 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         if (wantsStreamingSpringNow) {
           if (sentinelEntryTarget < 0) {
             // Verify once against the live DOM scroll range on sentinel entry so
-            // fractional content/viewport estimates never strand a 1px bottom gap.
+            // fractional content/viewport estimates never strand a 1px bottom gap,
+            // while never snapping across real un-observed growth (> ARRIVAL_DISTANCE_PX).
             const exactTarget = deps.targetScrollTop(true);
+            if (Math.abs(exactTarget - current) > ARRIVAL_DISTANCE_PX) {
+              lastTargetChangedAt = now;
+              springFrameHandle = requestFrame(tick);
+              return;
+            }
             if (deps.arrival.shouldWriteExact(exactTarget)) {
               deps.arrival.writeExact('spring.arrive', exactTarget);
             }
@@ -592,6 +598,11 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           return;
         }
         const exactTarget = deps.targetScrollTop(true);
+        if (Math.abs(exactTarget - current) > ARRIVAL_DISTANCE_PX) {
+          lastTargetChangedAt = now;
+          springFrameHandle = requestFrame(tick);
+          return;
+        }
         if (deps.arrival.shouldWriteExact(exactTarget)) {
           deps.arrival.writeExact('spring.arrive', exactTarget);
         }

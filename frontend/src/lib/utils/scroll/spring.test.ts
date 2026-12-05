@@ -344,6 +344,35 @@ describe('spring sentinel hold', () => {
     expect(h.spring.isActive()).toBe(true);
     expect(h.forcedGeometryReads()).toBe(readsBefore);
   });
+
+  it('closes a 1px fractional gap on arrival but glides smoothly instead of snapping when live DOM grew >1px before RO', () => {
+    // 1. Live DOM is +1px past the cached target at sentinel entry: closes the 1px rounding gap.
+    const rounding = makeHarness({ clientHeight: 600 });
+    rounding.setTarget(40);
+    rounding.spring.markTargetChanged();
+    rounding.spring.start();
+    // Set the unobserved live DOM target before arrival + retain-window expiry triggers sentinel entry.
+    rounding.setUnobservedLiveTarget(41);
+    for (let i = 0; i < 90; i++) frame();
+    expect(rounding.getScrollTop()).toBe(41);
+    expect(rounding.writes.at(-1)).toEqual({ caller: 'spring.arrive', value: 41 });
+
+    // 2. Live DOM grew +26px (new row mounted before RO fired) right at sentinel entry:
+    //    must NOT snap via `spring.arrive`; must glide across the 26px across multiple frames.
+    const growth = makeHarness({ clientHeight: 600 });
+    growth.setTarget(40);
+    growth.spring.markTargetChanged();
+    growth.spring.start();
+    // Advance until right as the spring reaches 40 (still before forced arrival read).
+    for (let i = 0; i < 90 && growth.getScrollTop() < 39.5; i++) frame();
+    expect(growth.forcedGeometryReads()).toBe(0);
+    growth.writes.length = 0;
+    growth.setUnobservedLiveTarget(66);
+    for (let i = 0; i < 90; i++) frame();
+    expect(growth.getScrollTop()).toBe(66);
+    expect(growth.writes.find((w) => w.caller === 'spring.arrive' && w.value === 66)).toBeUndefined();
+    expect(growth.writes.filter((w) => w.caller === 'spring.tick').length).toBeGreaterThan(3);
+  });
 });
 
 describe('spring display cadence seeding', () => {
