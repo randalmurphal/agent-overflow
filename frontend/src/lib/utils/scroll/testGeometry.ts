@@ -37,6 +37,13 @@ export function stubGeometry(
       geom.scrollTop = Math.max(0, Math.min(v, geom.scrollHeight - geom.clientHeight));
     },
   });
+  Object.defineProperty(scrollEl, 'scrollBy', {
+    configurable: true,
+    value: (arg: ScrollToOptions | number, y?: number) => {
+      const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      scrollEl.scrollTop = geom.scrollTop + top;
+    },
+  });
   Object.defineProperty(contentEl, 'scrollHeight', { configurable: true, get: () => geom.contentHeight });
 }
 

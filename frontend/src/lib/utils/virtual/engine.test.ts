@@ -733,4 +733,54 @@ describe('queries', () => {
     const engine = createEngine({ itemCount: 0, estimate: flatEstimate(100), bufferSize: 200 });
     expect(engine.findItemIndex(0)).toBe(-1);
   });
+
+  describe('head-splice anchor boundary', () => {
+    it('compensates prepended rows before the retained boundary even when a row straddles scrollOffset', () => {
+      const engine = createEngine({
+        itemCount: 10,
+        estimate: flatEstimate(50),
+        bufferSize: 200,
+      });
+      engine.applyViewportResize(300);
+      engine.applyScroll(0);
+
+      // Prepend 5 rows (250px estimated). Retained row-0 shifts from index 0 to index 5.
+      const splice = engine.applyLength(15, 5);
+      expect(splice?.compensation).toEqual({ kind: 'head-splice', delta: 250, target: 250 });
+      expect(engine.getAnchorBoundary()).toBe(5);
+
+      // Simulate a 60px header offset: engine scrollOffset sits at 190, so
+      // prepended row 4 (offset 200..250) is NOT <= 190 under normal math,
+      // yet it sits strictly before anchorBoundary (5).
+      engine.noteScrollOffset(190);
+      const measured = engine.applyMeasurements([[4, 80]]);
+      expect(measured?.compensation).toEqual({ kind: 'remeasure-above', delta: 30, target: 220 });
+
+      // Clearing the boundary restores normal scrollOffset classification.
+      engine.clearAnchorBoundary();
+      expect(engine.getAnchorBoundary()).toBeNull();
+      const afterClear = engine.applyMeasurements([[4, 100]]);
+      expect(afterClear?.compensation).toBeUndefined();
+    });
+
+    it('remaps the anchor boundary across keyed reorders and clears it when removed', () => {
+      const engine = createEngine({
+        itemCount: 5,
+        estimate: flatEstimate(50),
+        bufferSize: 200,
+      });
+      engine.applyViewportResize(300);
+      engine.applyScroll(0);
+      engine.applyLength(7, 2);
+      expect(engine.getAnchorBoundary()).toBe(2);
+
+      // Insert one row at index 0 via keyed reorder -> boundary shifts 2 -> 3.
+      engine.applyKeyedReorder([-1, 0, 1, 2, 3, 4, 5, 6]);
+      expect(engine.getAnchorBoundary()).toBe(3);
+
+      // Drop the boundary row -> clears to null.
+      engine.applyKeyedReorder([0, 1, 2, 4, 5, 6, 7]);
+      expect(engine.getAnchorBoundary()).toBeNull();
+    });
+  });
 });

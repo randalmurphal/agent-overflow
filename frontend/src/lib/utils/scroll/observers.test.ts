@@ -1,78 +1,124 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createContentObserver, type ContentObserverDeps } from './observers';
+import { setUiRenderTraceEnabled } from '../uiRenderTrace';
+import type { ContentGeometrySample } from '../virtual/types';
 
-function observer() {
-  const unused = () => { throw new Error('Unexpected geometry access in resize-clear lifecycle test'); };
-  return createContentObserver({
-    getScrollEl: unused, getContentEl: unused, hasExternalGeometrySource: () => true,
-    liveContentActive: unused, getQuietContextSignal: unused, warm: unused,
-    setWarm: () => {}, setWarmReason: () => {}, isAtBottom: unused,
-    setIsAtBottom: unused, escaped: unused, pauseDepth: unused, isNearBottom: unused,
-    targetScrollTop: unused, refreshIsNearBottom: unused, viewportGeometryChanged: unused,
-    contentGeometryForSample: unused,
-    cacheExternalBottomTarget: unused, writeScrollTop: unused, resolverStateSnapshot: unused,
-    prefersReducedMotion: unused, contentGeometryProcessed: unused,
-    spring: { structuralAppendPending: unused, snapOscillationToBottom: unused,
-      markTargetChanged: unused, start: unused },
-  } satisfies ContentObserverDeps);
+function makeObserver(overrides: Partial<ContentObserverDeps> = {}) {
+  const scrollEl = document.createElement('div');
+  let warm = false;
+  let warmReason: string | null = null;
+  const refreshIsNearBottom = vi.fn(() => 0);
+  const viewportGeometryChanged = vi.fn();
+  const contentGeometryProcessed = vi.fn();
+  const writeScrollTop = vi.fn();
+  const cacheExternalBottomTarget = vi.fn();
+
+  const subject = createContentObserver({
+    getScrollEl: () => scrollEl,
+    getContentEl: () => undefined,
+    hasExternalGeometrySource: () => true,
+    liveContentActive: () => false,
+    getQuietContextSignal: () => undefined,
+    warm: () => warm,
+    setWarm: (next) => { warm = next; },
+    setWarmReason: (reason) => { warmReason = reason; },
+    isAtBottom: () => true,
+    setIsAtBottom: () => {},
+    escaped: () => false,
+    pauseDepth: () => 0,
+    isNearBottom: () => true,
+    targetScrollTop: () => 0,
+    refreshIsNearBottom,
+    viewportGeometryChanged,
+    contentGeometryForSample: () => null,
+    cacheExternalBottomTarget,
+    writeScrollTop,
+    resolverStateSnapshot: () => ({
+      isAtBottom: true,
+      isNearBottom: true,
+      escaped: false,
+      paused: false,
+      warm,
+      springActive: false,
+      springStopRequested: false,
+      structuralAppendPending: false,
+      sentinelEntryTarget: -1,
+      sentinelClampWitnessed: false,
+    }),
+    prefersReducedMotion: () => false,
+    contentGeometryProcessed,
+    spring: {
+      structuralAppendPending: () => false,
+      snapOscillationToBottom: () => {},
+      markTargetChanged: () => {},
+      start: () => {},
+    },
+    ...overrides,
+  });
+
+  return {
+    subject,
+    getWarm: () => warm,
+    getWarmReason: () => warmReason,
+    refreshIsNearBottom,
+    viewportGeometryChanged,
+    contentGeometryProcessed,
+    writeScrollTop,
+    cacheExternalBottomTarget,
+  };
 }
 
-let frames: Map<number, FrameRequestCallback>;
 beforeEach(() => {
+  setUiRenderTraceEnabled(false);
   vi.useFakeTimers();
-  frames = new Map();
-  let next = 0;
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    frames.set(++next, callback);
-    return next;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
 });
-// The stubs replaced fake-timer globals, so they come off first.
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
-function flushFrames() {
-  const callbacks = [...frames.values()];
-  frames.clear();
-  for (const callback of callbacks) callback(performance.now());
-}
 
-describe('resize correlation clear ownership', () => {
-  it('clears after the timer and frame, not before either boundary', () => {
-    const subject = observer();
-    subject.stampSyntheticResizeCorrelation();
-    expect(subject.resizeDifferenceNow()).toBe(1);
-    vi.runOnlyPendingTimers();
-    expect(subject.resizeDifferenceNow()).toBe(1);
-    flushFrames();
-    expect(subject.resizeDifferenceNow()).toBe(0);
-    subject.detach();
-  });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-  it.each(['timer', 'frame'] as const)('detach cancels the pending %s and can be called twice', (stage) => {
-    const subject = observer();
-    subject.stampSyntheticResizeCorrelation();
-    if (stage === 'frame') vi.runOnlyPendingTimers();
-    subject.detach();
-    subject.detach();
+describe('content observer lifecycle and viewport-only delivery', () => {
+  it('detach cancels pending warm-up timers and can be called twice', () => {
+    const h = makeObserver();
+    h.subject.beginWarmup();
+    h.subject.deliverSample({
+      height: 1000,
+      width: 400,
+      viewportHeight: 600,
+      windowMeasured: false,
+      maxFirstMeasureCorrectionPx: 100,
+    } satisfies ContentGeometrySample);
+    expect(vi.getTimerCount()).toBe(2);
+
+    h.subject.detach();
+    h.subject.detach();
     expect(vi.getTimerCount()).toBe(0);
-    expect(frames.size).toBe(0);
-    expect(subject.resizeDifferenceNow()).toBe(0);
+    expect(h.getWarm()).toBe(false);
   });
 
-  it.each([false, true])('a superseded callback cannot clear a new stamp (reattach=%s)', (reattach) => {
-    const subject = observer();
-    subject.stampSyntheticResizeCorrelation();
-    vi.runOnlyPendingTimers();
-    const oldCallback = [...frames.values()][0];
-    if (reattach) { subject.detach(); subject.attach(); }
-    subject.stampSyntheticResizeCorrelation();
-    expect(frames.size).toBe(0);
-    // Even a callback already dispatched by the browser belongs to its old generation.
-    oldCallback(performance.now());
-    expect(subject.resizeDifferenceNow()).toBe(1);
-    vi.runOnlyPendingTimers();
-    flushFrames();
-    expect(subject.resizeDifferenceNow()).toBe(0);
-    subject.detach();
+  it('a viewport-only sample refreshes bottom geometry and notifies viewport change', () => {
+    const h = makeObserver();
+    h.subject.deliverSample({
+      height: 1000,
+      width: 400,
+      viewportHeight: 600,
+      windowMeasured: true,
+      maxFirstMeasureCorrectionPx: 0,
+    });
+    h.refreshIsNearBottom.mockClear();
+    h.viewportGeometryChanged.mockClear();
+
+    h.subject.deliverSample({
+      height: 1000,
+      width: 400,
+      viewportHeight: 632,
+      windowMeasured: true,
+      maxFirstMeasureCorrectionPx: 0,
+    });
+
+    expect(h.refreshIsNearBottom).toHaveBeenCalledTimes(1);
+    expect(h.viewportGeometryChanged).toHaveBeenCalledTimes(1);
+    expect(h.cacheExternalBottomTarget).toHaveBeenLastCalledWith(1000, 632);
+    h.subject.detach();
   });
 });

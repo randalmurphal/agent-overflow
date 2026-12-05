@@ -41,7 +41,7 @@
     liveContentActive: () => live,
     externalContentGeometry: true,
     onContentGeometryProcessed: scrollbarGeometry.notify,
-    onScrollTopWritten: (top) => listRef?.noteScrollTopWritten(top),
+    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
 
   let scrollEl = $state<HTMLElement | undefined>();
@@ -112,6 +112,10 @@
       onscroll={handleScroll}
       onCompensation={stick.applyEngineCompensation}
       applyScrollTarget={stick.applyScrollTarget}
+      knownScrollTop={stick.knownScrollTop}
+      liveScrollTopForMutation={stick.liveScrollTopForMutation}
+      captureShiftMark={stick.captureShiftMark}
+      readerInputRevision={() => stick.readerInputRevision}
       trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
     >
       {#snippet children(node)}
@@ -131,9 +135,6 @@
     contentGeometry={scrollbarGeometry}
     ariaLabel="Scroll agent activity"
     ownerDrivenPosition={() => stick.positionOwnerDriven}
-    onUserScrollStart={() => stick.markEscaped()}
-    onUserScrollEnd={(atBottom) => {
-      if (atBottom) stick.markAtBottom();
-    }}
+    control={stick.overlayScrollbarControl}
   />
 </div>

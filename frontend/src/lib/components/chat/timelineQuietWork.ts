@@ -124,6 +124,9 @@ export interface TimelineQuietWorkOptions {
    * modules carried before extraction. */
   isTest: boolean;
   autoScrollInFlight(): boolean;
+  /** True while the reader is actively scrolling/dragging/flinging so
+   * geometry-mutating quiet passes stand down until input settles. */
+  readerScrollActive?(): boolean;
   /** Ordered — earlier passes get the geometry-mutation slot first. */
   passes: readonly QuietPass[];
 }
@@ -263,7 +266,7 @@ export function createTimelineQuietWork(
     // The armed run is happening; nothing is armed until one of the
     // re-arm decisions below (or an external trigger) arms the next.
     armedRunAt = null;
-    const quiet = !options.autoScrollInFlight();
+    const quiet = !options.autoScrollInFlight() && !(options.readerScrollActive?.() ?? false);
     let mutatedBy: string | null = null;
     let deferredQuietPass = false;
     for (const pass of options.passes) {

@@ -18,23 +18,25 @@ Contracts C1 through C27 provide stable review references. See
   forceStick, or wheel-down while already clamped at bottom (zero scroll
   events). In the bug-report-20260520T010930Z lockout, 180 wheel events
   could not re-stick.
-- **C5.** Down-intent is fresh: expires (~300ms), cancelled by any up input
-  including in a deferred-processing window; judged by distance seen at
-  event time (Bug A: the bottom moves mid-window during streaming).
+- **C5.** Down-intent is fresh: expires (~250ms), cancelled by any up input,
+  and judged by distance seen at event time (Bug A: the bottom moves mid-window
+  during streaming). Inside the live 250ms window, downward motion landing at
+  the true bottom re-sticks (accommodating OS/browser scroll acceleration);
+  late landings past that window and `shownEnd` landings enforce gesture
+  travel bounds, and coordinate-frame shifts translate the aimed-at end rather
+  than spending gesture travel.
 - **C6.** Intent mutates only on explicit signals, never inferred from
   geometry or untagged scrollTop direction (R4; applies to engine
-  compensation observations and per-row resizes; virtua-era mechanism:
-  `$fixScrollJump`).
+  compensation observations, native clamps, elastic rubber-band overscroll,
+  and per-row resizes).
 - **C7.** Scrollend is inert; pinch-zoom (wheel+ctrl) is not intent; a
   wheel or touch gesture belongs to the scroller that consumes it.
   A registered nested scroller with room to move in that direction owns
-  the gesture and the outer machine ignores it, and at the nested
-  scroller's own edge the gesture chains outward and the outer machine
-  reacts normally. Amended 2026-07-25: this previously read
-  "nested-scroller wheel-up escapes the outer follow", which broke
-  bottom-follow whenever a user scrolled inside a command-output,
-  subagent, wait-group, or tool-result body. The outer pane never
-  moved, so nothing about the user's relationship to it had changed.
+  the gesture session (including elastic rubber-band past its own edge
+  while the outer scroller stays stationary) and the outer machine ignores
+  it; if the outer scroller actually moves in that direction, or a fresh
+  gesture starts at the nested scroller's edge, ownership transfers to
+  the outer machine.
   Attribution is a registry walk (`utils/scroll/wheelAttribution.ts`,
   opted into by the `nestedScroll` action), never a computed-style probe:
   wheel handling runs while layout is dirty mid-stream, so geometry reads
@@ -44,16 +46,15 @@ Contracts C1 through C27 provide stable review references. See
 
 ## Programmatic writes / virtualizer arbitration
 
-- **C9.** Controller writes are invisible to the intent model; each
-  write records one self-tag token whose suppression is bounded (TTL +
-  a small duplicate budget for browser-coalesced re-fires, so a genuine
-  user scroll landing at the same value later is never swallowed); and
-  a programmatic write must never trigger windowing buffer-drop remount
-  churn: the streaming settle flicker, `./settle-flicker-analysis.md`
-  2026-07-01 (under virtua this required announcing writes to the
-  virtualizer before landing; the bespoke engine has no scroll-direction
-  latch to mis-classify them, and `streamingOutcome.browser.test.ts` pins
-  the outcome).
+- **C9.** Controller writes flow through the single position ledger
+  (`utils/scroll/ledger.ts`) and are invisible to the intent model.
+  Coordinate-frame shifts and incremental spring follow steps use
+  relative `scrollBy({ top, behavior: 'instant' })` so simultaneous
+  compositor momentum is preserved; exact placements and snaps use
+  absolute `scrollTop = value`. A programmatic write must never trigger
+  windowing buffer-drop remount churn: the streaming settle flicker,
+  `./settle-flicker-analysis.md` 2026-07-01 (`streamingOutcome.browser.test.ts`
+  pins the outcome).
 - **C10.** During active animated follow the controller is the sole
   scrollTop writer; escaped / paused / mount-cascade / post-restore /
   dormant / instant / viewport-scale corrections pass through untouched;

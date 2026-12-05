@@ -5,6 +5,7 @@ import {
   type UseStickToBottomOptions,
 } from './index.svelte';
 import { resetScrollIntentModuleStateForTest } from './intent';
+import { registerNestedScroller } from './wheelAttribution';
 import { RETAIN_ANIMATION_DURATION_MS } from './spring';
 import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../liveContentActivity';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -945,29 +946,25 @@ describe('createUseStickToBottomController', () => {
       expect(reads).toBe(1);
     });
 
-    it('user scroll at a previously written value after token TTL expiry is processed, not swallowed', async () => {
-      // Regression guard for the deleted `ignoreScrollToTop` exact tag:
-      // it had no TTL, so a write whose scroll event never fired left a
-      // tag armed indefinitely, silently swallowing a later genuine
-      // user scroll (e.g. browser find-in-page / focus scroll, which
-      // bypasses the wheel/pointer handlers that clear scroll state)
-      // that happened to land at the same scrollTop value. Tokens
-      // expire after PROGRAMMATIC_SCROLL_EVENT_TOKEN_TTL_MS, so the
-      // late event must reach the untagged path. Fails on the legacy
-      // exact-tag code (tag stays armed, event bailed → zero records).
+    it('user scroll moving away from a previously written value is processed, not swallowed', async () => {
+      // Position-ledger contract (C9): a scroll event at the exact authored
+      // position is our own write (no matter how delayed), whereas any real
+      // movement away from that position is immediately observed.
       const ro = getRO();
-      ro.fire(contentEl, 800); // writes scrollTop=400, records a token for top=400
-      // No scroll event consumes the token; let it expire (TTL 500ms).
+      ro.fire(contentEl, 800); // writes scrollTop=400
       mockNow += 600;
       setUiRenderTraceEnabled(true);
       clearUiRenderTrace();
-      fireScroll(scrollEl); // genuine scroll landing at the same 400
-      await nextTimer();
+      // Same position: authored, zero trace noise.
+      fireScroll(scrollEl);
+      expect(getUiRenderTraceRecords().filter((r) => r.label.startsWith('scroll.scrollEvent'))).toHaveLength(0);
+      // Real movement away from 400: immediately observed even without input.
+      geom.scrollTop = 360;
+      fireScroll(scrollEl);
       const scrollEvents = getUiRenderTraceRecords().filter((record) =>
         record.label.startsWith('scroll.scrollEvent'),
       );
       expect(scrollEvents).toHaveLength(1);
-      // Position is still at bottom, so processing it changes no intent.
       expect(controller.escapedFromLock).toBe(false);
     });
 
@@ -1029,6 +1026,294 @@ describe('createUseStickToBottomController', () => {
       // escape.
       expect(controller.escapedFromLock).toBe(false);
     });
+
+    it('re-sticks when an above-viewport shift coalesces with a downward landing at the new bottom', () => {
+      const ro = getRO();
+      geom.scrollHeight = 1100;
+      geom.contentHeight = 900;
+      ro.fire(contentEl, 900); // maxScroll = 500
+      controller.markEscaped();
+      geom.scrollTop = 400;
+      fireScroll(scrollEl);
+
+      // Reader wheels +100 toward bottom (500), while +100 above-viewport growth
+      // shifts content so bottom becomes 600 and scrollTop shifts 400 -> 500.
+      fireWheel(scrollEl, 100, scrollEl);
+      geom.scrollHeight = 1200;
+      geom.contentHeight = 1000;
+      controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 100, target: 500 });
+      expect(geom.scrollTop).toBe(500);
+
+      // First scroll event lands at 600 (coalesced commit + reader's +100 down motion).
+      geom.scrollTop = 600;
+      fireScroll(scrollEl);
+
+      expect(controller.escapedFromLock).toBe(false);
+      expect(controller.isAtBottom).toBe(true);
+    });
+
+    it('applyRelativeShift with skipClampAdjustment does not double-subtract a post-clamp ActivityRun delta', () => {
+      const ro = getRO();
+      ro.fire(contentEl, 800); // scrollTop = 400, maxScroll = 400
+      // Simulate head-advance: -100 above + +60 below -> browser clamped 400 -> 360.
+      geom.scrollHeight = 960;
+      geom.contentHeight = 760;
+      geom.scrollTop = 360;
+
+      const outcome = controller.applyRelativeShift(-60, 'activityRun.prepend', {
+        skipClampAdjustment: true,
+      });
+      expect(outcome).toMatchObject({ status: 'applied', kind: 'shift', top: 300 });
+      expect(geom.scrollTop).toBe(300);
+    });
+
+    function withNestedScroller(
+      parent: HTMLElement,
+      initial: { scrollHeight: number; clientHeight: number; scrollTop: number },
+      fn: (nested: HTMLDivElement, state: { scrollTop: number }) => void,
+    ): void {
+      const nested = document.createElement('div');
+      const state = { scrollTop: initial.scrollTop };
+      Object.defineProperty(nested, 'scrollHeight', { configurable: true, get: () => initial.scrollHeight });
+      Object.defineProperty(nested, 'clientHeight', { configurable: true, get: () => initial.clientHeight });
+      Object.defineProperty(nested, 'scrollTop', {
+        configurable: true,
+        get: () => state.scrollTop,
+        set: (v: number) => {
+          state.scrollTop = v;
+        },
+      });
+      parent.appendChild(nested);
+      const unregister = registerNestedScroller(nested);
+      try {
+        fn(nested, state);
+      } finally {
+        unregister();
+        nested.remove();
+      }
+    }
+
+    function withActiveSelection(container: HTMLElement, fn: () => void): void {
+      document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, buttons: 1, pointerType: 'mouse' }));
+      const fakeRange = { commonAncestorContainer: container } as unknown as Range;
+      const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        rangeCount: 1,
+        getRangeAt: () => fakeRange,
+      } as unknown as Selection);
+      try {
+        fn();
+      } finally {
+        selSpy.mockRestore();
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, buttons: 0, pointerType: 'mouse' }));
+      }
+    }
+
+    it('partial multi-shift commits do not transfer a nested gesture (up or down) or infer selection input', () => {
+      const ro = getRO();
+      geom.scrollHeight = 1800;
+      geom.contentHeight = 1600;
+      ro.fire(contentEl, 1600); // maxScroll = 1200
+
+      // 1. Escaped at 1000 with a nested downward wheel session: +120 and +80 shifts land at 1200 (bottom),
+      //    then events arrive for exact (1120 -> 1200) and coalesced-motion (1118 -> 1198) partial commits.
+      //    Neither may transfer the wheel session to outer or re-stick at bottom.
+      for (const [firstTop, secondTop] of [[1120, 1200], [1118, 1198]] as const) {
+        controller.markEscaped();
+        geom.scrollTop = 1000;
+        fireScroll(scrollEl);
+        const revBeforeDown = controller.readerInputRevision;
+        withNestedScroller(contentEl, { scrollHeight: 600, clientHeight: 200, scrollTop: 50 }, (nested) => {
+          fireWheel(nested, 80, nested);
+          expect(controller.escapedFromLock).toBe(true);
+
+          controller.applyRelativeShift(120, 'preserveScrollAnchor', { skipClampAdjustment: true });
+          controller.applyRelativeShift(80, 'preserveScrollAnchor', { skipClampAdjustment: true });
+          expect(geom.scrollTop).toBe(1200);
+
+          geom.scrollTop = firstTop;
+          fireScroll(scrollEl);
+          geom.scrollTop = secondTop;
+          fireScroll(scrollEl);
+          expect(controller.escapedFromLock).toBe(true);
+          expect(controller.readerInputRevision).toBe(revBeforeDown);
+        });
+      }
+
+      // 2. Pinned with a nested upward wheel session: same-sign (+120, +80) and opposing-sign
+      //    (-120, +120, net 0) partial commits must not escape outer follow.
+      controller.forceStick({ reason: 'user' });
+      geom.scrollHeight = 3200;
+      geom.contentHeight = 3000;
+      ro.fire(contentEl, 3000); // pinned at 2600
+      geom.scrollHeight = 3400;
+      geom.contentHeight = 3200;
+      withNestedScroller(contentEl, { scrollHeight: 600, clientHeight: 200, scrollTop: 120 }, (nested) => {
+        fireWheel(nested, -40, nested);
+        controller.applyRelativeShift(120, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        controller.applyRelativeShift(80, 'preserveScrollAnchor', { skipClampAdjustment: true });
+
+        geom.scrollTop = 2720;
+        fireScroll(scrollEl);
+        geom.scrollTop = 2800;
+        fireScroll(scrollEl);
+        expect(controller.escapedFromLock).toBe(false);
+
+        // Opposing-sign zero-net shifts (-120 then +120) from 2800: 2680 then 2800 must stay pinned.
+        controller.applyRelativeShift(-120, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        controller.applyRelativeShift(120, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        geom.scrollTop = 2680;
+        fireScroll(scrollEl);
+        geom.scrollTop = 2800;
+        fireScroll(scrollEl);
+        expect(controller.escapedFromLock).toBe(false);
+      });
+
+      // 3. Pinned with a stationary held selection: intermediate partial commit (2920) and final
+      //    commit (3000) must neither escape nor advance readerInputRevision.
+      geom.scrollHeight = 3600;
+      geom.contentHeight = 3400;
+      const revBeforeSel = controller.readerInputRevision;
+      withActiveSelection(scrollEl, () => {
+        controller.applyRelativeShift(120, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        controller.applyRelativeShift(80, 'preserveScrollAnchor', { skipClampAdjustment: true });
+
+        geom.scrollTop = 2920;
+        fireScroll(scrollEl);
+        geom.scrollTop = 3000;
+        fireScroll(scrollEl);
+        expect(controller.escapedFromLock).toBe(false);
+        expect(controller.readerInputRevision).toBe(revBeforeSel);
+      });
+    });
+
+    it('applyEngineCompensation forwards captureShiftMark in both directions (ignores pre-mark clamp, deducts post-mark clamp)', () => {
+      const ro = getRO();
+      geom.scrollHeight = 1650;
+      geom.contentHeight = 1450;
+      ro.fire(contentEl, 1450); // maxScroll = 1050, scrollTop = 1050
+
+      // 1. Pre-mark tail shrink clamps 1050 -> 950; regrow to 1050, capture mark, move to 940,
+      //    then shrink to 950: stale pre-mark clamp must be ignored (940 - 100 = 840).
+      geom.scrollHeight = 1550;
+      geom.contentHeight = 1350;
+      geom.scrollTop = 950;
+      fireScroll(scrollEl);
+
+      geom.scrollHeight = 1650;
+      geom.contentHeight = 1450;
+      controller.markEscaped();
+      geom.scrollTop = 1050;
+      fireScroll(scrollEl);
+      const staleMark = controller.captureShiftMark();
+
+      geom.scrollTop = 940;
+      fireScroll(scrollEl);
+      geom.scrollHeight = 1550;
+      geom.contentHeight = 1350;
+      expect(
+        controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -100, target: 840 }, 1050, staleMark),
+      ).toBe(true);
+      expect(geom.scrollTop).toBe(840);
+      fireScroll(scrollEl);
+
+      // 2. Post-mark shrink clamp + upward coast: capture mark at 1000, range shrinks 1000 -> 950
+      //    (-50 clamp witnessed after mark), reader coasts 950 -> 940 before compensation delivers.
+      //    Forwarding the mark deducts the -50 clamp so only -50 remains (940 - 50 = 890);
+      //    dropping the mark would apply the full -100 and wrongly land at 840.
+      geom.scrollHeight = 1600;
+      geom.contentHeight = 1400;
+      geom.scrollTop = 1000;
+      fireScroll(scrollEl);
+      const liveMark = controller.captureShiftMark();
+
+      geom.scrollHeight = 1550;
+      geom.contentHeight = 1350;
+      geom.scrollTop = 950;
+      fireScroll(scrollEl);
+      geom.scrollTop = 940;
+      fireScroll(scrollEl);
+      expect(
+        controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -100, target: 890 }, 1000, liveMark),
+      ).toBe(true);
+      expect(geom.scrollTop).toBe(890);
+    });
+
+    it('a zero-travel pre-commit duplicate during a stationary selection does not escape outer follow', () => {
+      const ro = getRO();
+      geom.scrollHeight = 3000;
+      geom.contentHeight = 2800;
+      ro.fire(contentEl, 2800); // pinned at 2400
+
+      withActiveSelection(scrollEl, () => {
+        geom.scrollHeight = 4500;
+        geom.contentHeight = 4300;
+        controller.applyRelativeShift(1500, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        expect(geom.scrollTop).toBe(3900);
+
+        // Pre-commit duplicate at old coordinate 2400 must remain authored and never escape.
+        geom.scrollTop = 2400;
+        fireScroll(scrollEl);
+        expect(controller.escapedFromLock).toBe(false);
+      });
+    });
+
+    it('markStructuralContentPending is a no-op while escaped and autoScrollInFlight is false while escaped', () => {
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+
+      // Arming while pinned reports in-flight.
+      controller.markStructuralContentPending();
+      expect(controller.autoScrollInFlight()).toBe(true);
+
+      // Escaping immediately clears in-flight, and re-marking while escaped stays a no-op.
+      fireWheel(scrollEl, -50, scrollEl);
+      expect(controller.escapedFromLock).toBe(true);
+      expect(controller.autoScrollInFlight()).toBe(false);
+
+      controller.markStructuralContentPending();
+      expect(controller.autoScrollInFlight()).toBe(false);
+    });
+
+    it('short non-scrollable window keeps nested upward wheel continuity without emitting outer reader input', () => {
+      const inputs: Array<{ source: string; direction: number }> = [];
+      const shortCtrl = createUseStickToBottomController({
+        onAttributedReaderInput: (input) => inputs.push(input),
+      });
+      const shortScrollEl = document.createElement('div');
+      const shortContentEl = document.createElement('div');
+      shortScrollEl.appendChild(shortContentEl);
+      document.body.appendChild(shortScrollEl);
+      stubGeometry(shortScrollEl, shortContentEl, {
+        scrollHeight: 600,
+        clientHeight: 600,
+        scrollTop: 0,
+        contentHeight: 400,
+      });
+      shortCtrl.attach(shortScrollEl, shortContentEl);
+
+      try {
+        withNestedScroller(shortContentEl, { scrollHeight: 500, clientHeight: 200, scrollTop: 40 }, (nested, state) => {
+          // 1. Start wheeling up inside nested box while nested still has room.
+          fireWheel(nested, -30, nested);
+          expect(inputs).toHaveLength(0);
+
+          // 2. Nested hits 0 mid-gesture: continuity keeps ownership with nested box.
+          state.scrollTop = 0;
+          mockNow += 20;
+          fireWheel(nested, -30, nested);
+          expect(inputs).toHaveLength(0);
+
+          // 3. After session expiry (>160ms), a fresh upward wheel on the outer pane emits input without escaping.
+          mockNow += 300;
+          fireWheel(shortScrollEl, -30, shortScrollEl);
+          expect(inputs).toEqual([{ source: 'wheel', direction: -1 }]);
+          expect(shortCtrl.escapedFromLock).toBe(false);
+        });
+      } finally {
+        shortCtrl.detach();
+        shortScrollEl.remove();
+      }
+    });
   });
 
   describe('scroll handler', () => {
@@ -1050,24 +1335,30 @@ describe('createUseStickToBottomController', () => {
       expect(controller.isSticky).toBe(true);
     });
 
-    it('does not extend downward gesture consent through layout motion', async () => {
-      // The wheel's first scroll is its landing, short of the bottom; the
-      // layout motion after it renews nothing, so the end it later reaches
-      // is not the reader's.
+    it('does not extend downward gesture consent through coordinate-shift compensation', async () => {
+      // Coordinate-frame shifts (above-viewport remeasures) are authored writes,
+      // not reader motion: they must not renew the recent-down-intent window so
+      // an unattributed jump to the bottom after the window expires stays escaped.
       const ro = getRO();
       ro.fire(contentEl, 800);
       fireWheel(scrollEl, -50, scrollEl);
       geom.scrollTop = 100;
       fireScroll(scrollEl);
       await nextTimer();
-      fireWheel(scrollEl, 300, scrollEl);
-      for (const top of [160, 220, 280, 340]) {
+      fireWheel(scrollEl, 60, scrollEl);
+      geom.scrollTop = 160;
+      fireScroll(scrollEl);
+      await nextTimer();
+      for (let i = 0; i < 4; i++) {
         await waitRealMs(80);
         mockNow += 80;
-        geom.scrollTop = top;
-        geom.scrollHeight += 10;
-        geom.contentHeight += 10;
-        ro.fire(contentEl, geom.contentHeight);
+        geom.scrollHeight += 60;
+        geom.contentHeight += 60;
+        controller.applyEngineCompensation({
+          kind: 'remeasure-above',
+          delta: 60,
+          target: geom.scrollTop + 60,
+        });
         fireScroll(scrollEl);
         await nextTimer();
       }
@@ -2568,24 +2859,27 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(controller.isWarm).toBe(true);
       expect(geom.scrollTop).toBe(400); // pinned at bottom
 
-      // The append arms; merged with the off-screen collapse the net
-      // content delta is -40, and the browser clamps the pinned DOM to
-      // the new bottom before the engine's delivery arrives.
+      // The append arms; merged with the off-screen collapse (-66px above + 26px
+      // append = -40px net), the browser clamps the pinned DOM from 400 to 360
+      // before the engine's delivery arrives. Subtracting the -40px already
+      // absorbed by the browser clamp leaves -26px, placing the viewport at the
+      // exact pre-append position (334 = 400 - 66) instead of double-subtracting
+      // to 294.
       controller.markStructuralContentPending();
       geom.scrollHeight = 960;
       geom.contentHeight = 760;
       geom.scrollTop = 360; // native clamp onto the new (append-containing) bottom
-      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -66, target: 294 })).toBe(true);
+      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -66, target: 334 })).toBe(true);
       // Position-preserving compensation (the pre-append view), not a
-      // redirect back to 360.
-      expect(geom.scrollTop).toBe(294);
+      // redirect back to 360 and not a double-subtracted jump to 294.
+      expect(geom.scrollTop).toBe(334);
 
-      // The arm's follow-up nudge hands the remaining 66px to the spring:
+      // The arm's follow-up nudge hands the remaining 26px to the spring:
       // the appended row glides into view.
       controller.observe('live-content');
-      expect(geom.scrollTop).toBe(294); // no instant write
+      expect(geom.scrollTop).toBe(334); // no instant write
       await nextFrame();
-      expect(geom.scrollTop).toBeGreaterThan(294);
+      expect(geom.scrollTop).toBeGreaterThan(334);
       expect(geom.scrollTop).toBeLessThan(360);
       await advanceUntil(() => Math.abs(geom.scrollTop - 360) <= 1);
     });
@@ -4757,11 +5051,11 @@ describe('createUseStickToBottomController — spring chase', () => {
       // Pause lease (simulates disclosure toggle starting).
       const release = controller.pauseAutoScroll();
 
-      // Compensation passes — the resolver sees paused and steps aside
-      // even though the spring token is still live for one more tick.
+      // Compensation passes as a relative shift — the resolver sees paused and
+      // steps aside even though the spring token is still live for one more tick.
       geom.scrollHeight = 1500;
-      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 100, target: 700 })).toBe(true);
-      expect(geom.scrollTop).toBe(700);
+      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: 100, target: midChase + 100 })).toBe(true);
+      expect(geom.scrollTop).toBe(midChase + 100);
 
       release();
     });
@@ -4846,10 +5140,10 @@ describe('createUseStickToBottomController — spring chase', () => {
       expect(geom.scrollTop).toBe(afterEscape);
 
       // Escaped: the user is reading mid-thread, so a routed compensation
-      // passes (above-viewport visual stability wins).
+      // passes as a relative shift (above-viewport visual stability wins).
       geom.scrollHeight = 1500;
-      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -100, target: 300 })).toBe(true);
-      expect(geom.scrollTop).toBe(300);
+      expect(controller.applyEngineCompensation({ kind: 'remeasure-above', delta: -100, target: afterEscape - 100 })).toBe(true);
+      expect(geom.scrollTop).toBe(afterEscape - 100);
     });
 
     it('forceStick(restore) re-arms warmup and cancels spring — compensations pass while warm=false', async () => {

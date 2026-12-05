@@ -313,10 +313,20 @@
 
       // Manual prepend compensation. WebKit has no `overflow-anchor`, so
       // rows added ABOVE the viewport would otherwise push the reading
-      // position down by exactly their height. Two reads and a write, after
-      // the DOM has the new rows and before the user can see the frame.
+      // position down by exactly their height. Route through the controller's
+      // relative shift when live so ledger state and momentum stay coherent.
       const grew = clip.scrollHeight - beforeHeight;
-      if (grew > 0) clip.scrollTop = beforeTop + grew;
+      let landedTop = beforeTop + Math.max(grew, 0);
+      if (grew > 0) {
+        if (stick) {
+          const outcome = stick.applyRelativeShift(grew, 'activityRun.prepend', {
+            skipClampAdjustment: true,
+          });
+          if (outcome.status === 'applied') landedTop = outcome.top;
+        } else {
+          clip.scrollTop = landedTop;
+        }
+      }
       // Stated before the geometry owner sees the same growth: rows
       // arriving ABOVE the reader must not be mistaken for the run growing
       // under one who is resting on its last row. The follow state carries
@@ -328,7 +338,7 @@
         knownMetrics.scrollHeight = clip.scrollHeight;
         knownMetrics.clientHeight = clip.clientHeight;
       }
-      positionWritten(clip, followingBottom, beforeTop + Math.max(grew, 0));
+      positionWritten(clip, followingBottom, landedTop);
     } finally {
       mountingEarlier = false;
     }
@@ -746,10 +756,15 @@
         ? knownMetrics.scrollHeight - knownMetrics.clientHeight
         : clip.scrollHeight - clip.clientHeight;
       if (max > 0) {
-        clip.scrollTop = Math.min(target, max);
+        const restored = Math.min(target, max);
+        if (stick) {
+          stick.applyScrollTarget(restored);
+        } else {
+          clip.scrollTop = restored;
+        }
         readerScrolling = false;
         if (max >= target) pendingRestoreTop = null;
-        syncPositionFromWrittenTop(target);
+        syncPositionFromWrittenTop(restored);
       }
     }
     const finalMetrics = knownMetrics;
@@ -847,16 +862,15 @@
     if (!clip || !advance) return;
     const target = activityRunScrollTopHoldingRow(clip, advance.row, advance.viewportTop);
     if (target === null) return;
+    let landedTop = target;
     if (stick) {
-      // Routed, not written. An untagged `scrollTop` write on a run with a
-      // controller reads as a reader gesture and escapes bottom-follow; `head-splice` is
-      // the engine's own name for this change — content above the viewport
-      // spliced out, anchor holds — and the resolver applies it verbatim.
-      stick.applyEngineCompensation({
-        kind: 'head-splice',
-        delta: target - clip.scrollTop,
-        target,
+      // `activityRunScrollTopHoldingRow` already computed `target` against the
+      // post-layout row rect and post-clamp `clip.scrollTop`, so `target -
+      // clip.scrollTop` is the exact remaining shift (`skipClampAdjustment: true`).
+      const outcome = stick.applyRelativeShift(target - clip.scrollTop, 'activityRun.prepend', {
+        skipClampAdjustment: true,
       });
+      if (outcome.status === 'applied') landedTop = outcome.top;
       // The slide ate the runway the spring would have chased. After the
       // compensation the appended row sits below the clip's edge, but the
       // content's total height hardly moved, so the geometry observer has
@@ -871,10 +885,7 @@
     }
     // Ours, so it is not the reader arriving anywhere; the follow state carries
     // through untouched, because holding the anchor says nothing new about them.
-    // (The controller branch's compensation goes through the chokepoint, whose
-    // onScrollTopWritten already stated the fade; passing `target` here is the
-    // same statement for both branches.)
-    positionWritten(clip, followingBottom, target);
+    positionWritten(clip, followingBottom, landedTop);
   });
 
   // Jump resolution, inner half: a search hit, review jump, or tray row
@@ -908,7 +919,12 @@
     // An unmoved window means the reader is already looking at these rows;
     // leave a target they can see where it is (utils/activityRunClip.ts).
     if (request.relocated || !activityRunRowFullyVisible(clip, el)) {
-      clip.scrollTop = activityRunCenteredScrollTop(clip, el);
+      const target = activityRunCenteredScrollTop(clip, el);
+      if (stick) {
+        stick.applyScrollTarget(target);
+      } else {
+        clip.scrollTop = target;
+      }
     }
     // The jump owns the position now, so the geometry processor must not read the
     // run's next growth as licence to pull the reader off the target.
@@ -1150,13 +1166,8 @@
           ariaLabel="Scroll activity run"
           ownerDrivenPosition={() =>
             stick ? stick.positionOwnerDriven : followingBottom && !readerScrolling}
-          onUserScrollStart={() => {
-            armReaderScroll();
-            stick?.markEscaped();
-          }}
-          onUserScrollEnd={(atBottom) => {
-            if (atBottom) stick?.markAtBottom();
-          }}
+          control={stick?.overlayScrollbarControl}
+          onUserScrollStart={armReaderScroll}
         />
       </div>
     </div>

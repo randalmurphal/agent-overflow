@@ -69,13 +69,23 @@ scroll controller (`utils/scroll/`).
     subscribe to, geometry reads, wiring for the machines below, and
     the public API. `types.ts` holds the consumer contract; consumers
     import from `utils/scroll/index.svelte`.
-  - `chokepoint.ts` is the single `writeScrollTop` chokepoint every
-    programmatic write routes through, plus its satellites: the
-    provenance ledger, arrival-readback acceptance, and spring-tick
-    trace sampling. Each spring write carries its same-tick bottom target;
-    the post-write near-bottom update uses that target and the authoritative
-    write readback. RO-backed scrollers still refresh geometry each tick,
-    but no longer reread the same range and position after writing.
+  - `ledger.ts` is the single authoritative position ledger and the sole DOM
+    `.scrollTop =` / `.scrollBy(...)` write site in `utils/scroll/` (enforced
+    by `scrollContracts.static.test.ts`). It tracks `knownTop` (bounded
+    content coordinates separating elastic rubber-band overscroll from real
+    travel), pending FIFO `scrollBy` shifts (multi-epoch commit decoding
+    shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
+    and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
+    post-layout metrics. Coordinate-frame shifts and incremental spring
+    follow steps write via `scrollBy({ top, behavior: 'instant' })`;
+    placements and snaps write `scrollTop = value`.
+  - `chokepoint.ts` wraps `ledger.ts` with caller tagging, dev/test C3
+    enforcement (follow-only writers throw while escaped), arrival-readback
+    acceptance, and spring-tick trace sampling. Each spring write carries its
+    same-tick bottom target; the post-write near-bottom update uses that
+    target and the authoritative write readback. RO-backed scrollers still
+    refresh geometry each tick, but no longer reread the same range and
+    position after writing.
     It records the requested-to-readback quantization
     error but does not render a second position. Controller content must
     not carry authored `will-change`, `translate`, or `rotate` state.
@@ -90,16 +100,14 @@ scroll controller (`utils/scroll/`).
     turns equal CSS-space steps into alternating device-pixel displacement.
     The soak rig's `make soak-contract` check verifies quantization and
     compositor ownership in WebView2.
-  - `intent.ts` is the event-sourced intent machine: wheel/scroll/pointer/
-    key/touch listeners, escape and re-stick, restore-snap consent, and
-    programmatic-write tagging. Intent is never geometry-inferred. Its
-    target-capture scroll listener reads the event-time `scrollTop` once and
-    records that observation on the native event. The virtualizer's ordinary
-    listener reuses it instead of taking a second getter. Do not substitute a
-    chokepoint write readback for the event-time value. Native find, focus
-    scrolling, browser clamps, and authored writes can coalesce into one event,
-    so the write readback may no longer describe the surface when the event is
-    dispatched.
+  - `intent.ts` is the synchronous event-sourced intent machine: wheel/scroll/
+    pointer/key/touch listeners, nested-scroller gesture sessions, escape and
+    re-stick, restore-snap consent, `OverlayScrollbar` drag integration, and
+    `readerScrollActive` quiet-work gating. Intent is never geometry-inferred.
+    Its target-capture scroll listener reads the event-time `scrollTop` once,
+    records that observation on the native event, and classifies it through
+    `ledger.observe()`. The virtualizer's bubble-phase listener reuses the
+    authoritative ledger/event offset instead of taking a second getter.
   - `spring.ts` owns chase lifecycle. `motion.ts` owns continuous position,
     velocity, and acceleration; `position.ts` samples that trajectory onto the
     accepted scroll grid. All motion uses CSS pixels and elapsed
@@ -183,13 +191,12 @@ scroll controller (`utils/scroll/`).
     next frame, and cancellation remains per callback. Do not replace this
     with one native rAF loop per pane or reorder the phases without a traced
     active multi-pane A/B and the Chromium phase-order test.
-  - `observers.ts` is the content-geometry delivery pipeline, the warm-up
-    (quiescence) gate, and resize classification. Two sources feed the
-    one pipeline: engine-sourced samples in chat
-    (`externalContentGeometry`), a contentEl ResizeObserver everywhere
-    else (the activity run's nested controller). Each delivery is gathered here, decided by the
-    resolver, and applied through the controller's chokepoint, so "a
-    content delivery" reads in one place.
+  - `observers.ts` is the content-geometry delivery pipeline and the warm-up
+    (quiescence) gate. Two sources feed the one pipeline: engine-sourced
+    samples in chat (`externalContentGeometry`), a contentEl ResizeObserver
+    everywhere else (the activity run's nested controller). Each delivery is
+    gathered here, decided by the resolver, and applied through the
+    controller's chokepoint, so "a content delivery" reads in one place.
 - The MessageTimeline scroll-session modules (extracted siblings in
   `components/chat/`; MessageTimeline keeps the thin `$effect` bodies
   that call into them):
@@ -780,29 +787,31 @@ after escape. A down gesture made while escaped stays pending until its
 scroll lands, with no clock. A gesture with a known travel carries it,
 because a smooth scroll lands over several events: a wheel its `deltaY` in
 pixels (line and page modes converted by `wheelDeltaPx`; a second wheel
-adds to it), PageDown the scroller's `clientHeight`, End no limit. Each
-untagged scroll event spends what it moved (under a pixel left counts as
-spent: a fractional delta's rounding); one that lands at the bottom
-(within `AUTO_FOLLOW_BOTTOM_EPSILON_PX`) while travel remains re-sticks
-however late a loaded host delivers it, even inside a resize-correlated
-cascade. Spending the travel, an upward event, a native clamp, or an
-event that moves further than the travel left plus the epsilon ends the
-gesture, so a scroll with no input of its own (find-in-page, focus, an
-anchor) after it does not re-stick. An anchoring shift (a scroll the
-content resize accounts for whole) is layout, not the gesture: it spends
-nothing, ends nothing, and is never the landing. A controller write is
-tagged and spends nothing; it ends an End, whose travel never runs out.
-An arrow key or touch has no known travel: its first untagged scroll
-event is its landing, wherever it lands. An upward escape, a re-stick or
-a detach also ends the pending gesture. Motion that continues a gesture
-past its first scroll event re-sticks through the 250 ms recent
-down-intent window, which each further downward user scroll renews. Re-stick
-uses the distance from bottom captured at scroll-event time so streaming
-growth between the event and the deferred check cannot invalidate what
-the user actually saw. `attach` is untracked: consumers attach from an
-effect whose teardown detaches, and a subscription to the controller's
-near-bottom state would re-run that effect at the bottom and drop the
-pending gesture.
+adds to it), PageDown or Space the scroller's `clientHeight`, End no limit.
+Each unambiguous non-authored scroll event spends what it moved (under a pixel
+left counts as spent: a fractional delta's rounding); one that lands at the
+bottom (within `AUTO_FOLLOW_BOTTOM_EPSILON_PX`) while travel remains re-sticks
+synchronously however late a loaded host delivers it. Spending the travel, an
+upward event, a native clamp, or an event that moves further than the travel
+left plus the epsilon ends the late-landing gesture, so a later scroll with no
+input of its own (find-in-page, focus, an anchor) after the 250 ms recent
+down-intent window expires does not re-stick (inside the live 250 ms window,
+downward motion reaching the true bottom still re-sticks by design to
+accommodate OS/browser scroll acceleration; see
+[`scroll-contracts.md`](scroll-contracts.md) C5). Coordinate-frame
+shifts (`kind === 'shift'`) are authored by `ledger.ts`: they spend nothing,
+translate `downIntentShownEnd` by the shift delta, and never trigger a landing.
+Absolute placements (`kind === 'place'`) clear `downIntentShownEnd` and end an
+End. An arrow key or touch has no known travel: its first unambiguous scroll
+event is its landing, wherever it lands. An upward escape, a re-stick, or a
+detach also ends the pending gesture. Motion that continues a gesture past its
+first scroll event re-sticks through the 250 ms recent down-intent window,
+which each further downward user scroll renews. Scroll classification in
+`intent.ts` is strictly synchronous on the `scroll` event (no deferred timer
+and no resize-correlation window). `attach` is untracked: consumers attach from
+an effect whose teardown detaches, and a subscription to the controller's
+near-bottom state would re-run that effect at the bottom and drop the pending
+gesture.
 
 A down input also records the bottom target it aims at
 (`downIntentShownEnd`). The browser clamps a gesture to the end that stood
@@ -812,9 +821,9 @@ bottom first. Landing on it, within the epsilon and by the reader's own
 movement, re-sticks, and the view then follows to the moved bottom through
 the pinned-growth path (`notifyLiveContentMaybeGrew`). The aimed end lives
 as long as the recent window or a pending landing does, so a gesture's late
-landing on it re-sticks too. A scroll the content resize accounts for whole
-is an anchoring shift, not arrival; a later input re-aims; a position past
-the aimed end is not arrival.
+landing on it re-sticks too. Authored coordinate-frame shifts translate
+`downIntentShownEnd` rather than arriving on it; a later input re-aims; a
+position past the aimed end is not arrival.
 
 A selection drag pauses the spring in place and escapes on the scroll
 events it causes (`isSelectingInside`: the primary button is held AND the
@@ -895,30 +904,51 @@ and attributed like every other controller write, with no wrapper call at
 the call site. Engine compensation observations arrive through
 `applyEngineCompensation` (see **Engine Compensation Routing**).
 
-Because every programmatic write flows through the chokepoint and every
-user gesture is classified by the intent machine, the controller keeps a
-one-field **provenance ledger**: the last explained `scrollTop` (the
-chokepoint's browser-rounded readback, or the position of the last
-user-classified scroll event, with resize-correlated events deliberately
-excluded, since a clamp's own scroll event is one; an untagged event that
-lands at the scroll maximum from a ledger position beyond it is that clamp
-whether or not its geometry sample has arrived yet). During a spring
-sentinel the only mover the ledger cannot account for is the browser's
-max-scroll clamp, so "live scrollTop differs from the ledger" is
-witnessed clamp EVIDENCE. Both stranded-oscillation recoveries (the
-resolver's `isSentinelOscillationStranded` and the spring tick's guard)
-require that evidence in addition to the sentinel-entry baseline match.
-That match is latched per sentinel session, so an authored write
-ratifying the clamped position cannot launder a strand. An authored
-displacement with the same
-numeric shape (a head-splice compensation's anchor hold) updates the
-ledger and therefore glides its hidden growth in instead of snapping
-(bug-report-20260801T213259Z).
+Every programmatic scroll write flows through `chokepoint.ts` into the single
+position ledger (`utils/scroll/ledger.ts`), which owns:
 
-Never write `scrollTop` directly from feature code. The virtualizer's
-`scrollToIndex` is instant-only by design, because native smooth scrolling
-emits asynchronous scroll events that race the controller's tagging; do not add
-a smooth option, and never call `scrollIntoView()` on a virtualized row.
+- `knownTop`: bounded content-coordinate position (`[0, maxScroll]`), keeping
+  macOS elastic rubber-band overscroll (`< 0` or `> maxScroll`) out of content
+  coordinates so bounce return never triggers a false clamp or reader move.
+- Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
+  shifts (`writeShift`) and incremental spring steps (`writeRelativeStep`) use
+  `scrollBy({ top, behavior: 'instant' })` so macOS WKWebView preserves native
+  ScrollingTree momentum. A single non-mutating `resolvePendingEpoch` decoder
+  is shared by `observe()` and `liveTopForMutation()`, handling pre-commit
+  drain events, partial prefix commits (with or without coalesced motion), and
+  full commits consistently.
+- Monotonic `clampSeq` and cumulative `totalClampDelta`: incremented whenever
+  the live DOM range shrinks beneath `knownTop` (`knownTop > maxScroll + 1`
+  at the new `maxScroll`). `clampSeq` is never laundered by later writes or
+  reads, so sentinel oscillation recovery checks `clampSeq !== entrySeq`.
+  `captureShiftMark()` scopes negative `writeShift` browser-clamp deductions to
+  clamps witnessed strictly after that compensation was queued.
+- External bottom target rounding: `Math.round(height) - Math.round(viewportHeight)`
+  matches CSSOM integer `scrollHeight - clientHeight` during read-free
+  streaming frames, and `spring.ts` verifies once against live DOM
+  (`targetScrollTop(true)`) at sentinel entry and final arrival so fractional
+  layouts never strand a 1px bottom gap on floor-on-write engines (WebKit).
+
+Architectural guardrails:
+
+- Enforced statically by `scrollContracts.static.test.ts`: never write
+  `.scrollTop =` or `.scrollBy(...)` outside `ledger.ts` in `utils/scroll/`
+  (except `grid.ts`'s detached calibration probe) or inside
+  `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
+  transcript container under `components/chat/` with `use:nestedScroll`.
+- Enforced at runtime in dev/test by `chokepoint.ts`: never allow a
+  follow-only write caller while `escapedFromLock` is true (C3).
+- Architecture rules backed by owning code and behavior tests:
+  - Route custom scrollbars (`OverlayScrollbar`) through
+    `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
+  - Never reintroduce deferred scroll-classification timers (`setTimeout`),
+    resize-correlation budgets/windows, or geometry-inferred reader intent
+    (`scrollTop !== knownTop` never implies reader movement by itself).
+  - Never call `scrollIntoView()` on a virtualized row or add smooth
+    scrolling to `scrollToIndex`.
+  - Never read a live estimate callback in `SizeStore` after latching an
+    item's initial estimate: `offsets[]` and `getItemSize()` must agree until
+    a real measurement lands.
 
 `prefers-reduced-motion: reduce` forces sync-pin behavior regardless of
 requested animation mode. The app's `lowPowerMode` setting rides the same
@@ -1497,15 +1527,22 @@ and treating the latter as "the user left the bottom" broke follow while
 the outer pane had not moved at all.
 
 Every such box opts in with the `nestedScroll` action
-(`utils/scroll/wheelAttribution.ts`). On each gesture the intent machine
-walks `event.target` up to its own scroll element, and the first
-registered scroller that can still move in that direction owns the
-event; the machine then ignores it. A scrolling key uses the same walk
-from its target. Nothing registered can consume it → the gesture belongs
-to the boundary, and native scroll chaining takes it there. That chaining
-is deliberate, because browsing up out of a nested box has to reach the
-pane, which is why nested boxes keep the default `overscroll-behavior`
-rather than `contain`.
+(`utils/scroll/wheelAttribution.ts`), enforced statically for all scrollable
+transcript containers under `components/chat/` by
+`scrollContracts.static.test.ts`. On the start of a wheel or touch gesture,
+the intent machine walks `event.target` up to its own scroll element: if a
+registered nested scroller can move in that direction, it owns the gesture
+session (`owner: 'below'`), including elastic rubber-band past its own edge
+while the outer scroller stays stationary (on both scrollable and short
+non-scrollable outer windows). If the outer scroller actually moves in that
+direction (in either wheel-before-scroll or WebKit scroll-before-wheel order),
+or a fresh gesture starts at the nested scroller's edge (after the 160ms wheel
+session gap, or on a new touch sequence after `touchstart`/`touchend`/
+`touchcancel`), ownership transfers to the outer machine (`owner: 'self'`). A scrolling
+key (`PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `Space`,
+`Shift+Space`) uses the same registry walk from its target. Nested boxes keep
+the default `overscroll-behavior` rather than `contain` so deliberate chaining
+after hitting a nested edge can still reach the outer pane.
 
 A registry, not a computed-style measurement: wheel handling runs while layout
 is dirty mid-stream, so `getComputedStyle` over every ancestor of every

@@ -11,7 +11,7 @@
      * The height is that of the held rows. */
     subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
     /** A scroll controller wrote scrollTop (`TimelineVirtualizerHandle.noteScrollTopWritten`). */
-    noteScrollTopWritten(top: number): void;
+    noteScrollTopWritten(top: number, kind?: 'follow' | 'shift' | 'place' | 'reader'): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
     /** The scroller's content-box height. */
@@ -67,7 +67,15 @@
     /** The virtualizer's mounted-row plane: a scroll controller's content element. */
     renderPlane?: HTMLDivElement;
     applyScrollTarget: (top: number) => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
+    onCompensation?: (
+      compensation: EngineCompensation,
+      preTop?: number | null,
+      clampMark?: number | null,
+    ) => void;
+    knownScrollTop?: () => number | null;
+    liveScrollTopForMutation?: () => number | null;
+    captureShiftMark?: () => number;
+    readerInputRevision?: () => number;
     trackReadingAnchor?: (offset?: number) => boolean;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
@@ -85,6 +93,10 @@
     renderPlane = $bindable(),
     applyScrollTarget,
     onCompensation,
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
+    readerInputRevision,
     trackReadingAnchor,
     onscroll,
     onscrollend,
@@ -103,9 +115,11 @@
 
   // A request to hold the rows around a key: a scroll near an end, rows
   // grown past the limit, or a jump. Each request is a new object, and a
-  // plan consumes it once.
-  let request: { key: unknown } | null = $state(null);
-  let planned: { key: unknown } | null = null;
+  // plan consumes it once. Jump requests carry `jumpInputRevision` so a
+  // reader gesture arriving before flush cancels the range move itself
+  // instead of leaving the reader teleported onto the jump's slice.
+  let request: { key: unknown; jumpInputRevision?: number } | null = $state(null);
+  let planned: { key: unknown; jumpInputRevision?: number } | null = null;
   // The last scroll request, to skip asking again for the range already
   // held when a tall row keeps the reader near an end.
   let lastAsked: { key: unknown; total: number } | null = null;
@@ -131,8 +145,16 @@
     });
   });
 
-  function plan(keys: readonly unknown[], move: { key: unknown } | null): HeldRange {
-    const fresh = move !== null && move !== planned;
+  function plan(
+    keys: readonly unknown[],
+    move: { key: unknown; jumpInputRevision?: number } | null,
+  ): HeldRange {
+    const cancelledJump =
+      move !== null
+      && move.jumpInputRevision !== undefined
+      && readerInputRevision !== undefined
+      && readerInputRevision() !== move.jumpInputRevision;
+    const fresh = move !== null && move !== planned && !cancelledJump;
     planned = move;
     const count = keys.length;
     const sizeAt = sizesFor(keys);
@@ -220,9 +242,11 @@
       return;
     }
     const key = getKey(data[target], target);
-    request = { key };
+    const startInputRevision = readerInputRevision?.() ?? 0;
+    request = { key, jumpInputRevision: startInputRevision };
     void tick().then(() => {
       if (seq !== jumpSeq) return;
+      if (readerInputRevision && readerInputRevision() !== startInputRevision) return;
       const local = heldKeys.indexOf(key);
       if (local >= 0) list?.scrollToIndex(local, opts);
     });
@@ -240,8 +264,11 @@
     return inner.subscribeContentGeometry(onSample);
   }
 
-  export function noteScrollTopWritten(top: number): void {
-    list?.noteScrollTopWritten(top);
+  export function noteScrollTopWritten(
+    top: number,
+    kind?: 'follow' | 'shift' | 'place' | 'reader',
+  ): void {
+    list?.noteScrollTopWritten(top, kind);
   }
 
   export function getScrollOffset(): number {
@@ -283,6 +310,10 @@
   {renderAll}
   {applyScrollTarget}
   {onCompensation}
+  {knownScrollTop}
+  {liveScrollTopForMutation}
+  {captureShiftMark}
+  {readerInputRevision}
   {trackReadingAnchor}
   onscroll={handleScroll}
   {onscrollend}

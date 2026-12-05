@@ -1,0 +1,536 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createScrollLedger, readbackEpsilon } from './ledger';
+import { createWriteChokepoint } from './chokepoint';
+import type { ScrollGrid } from './grid';
+
+const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+
+function makeScroller(initial: { scrollHeight: number; clientHeight: number; scrollTop: number }) {
+  const el = document.createElement('div');
+  const state = { ...initial, heightReads: 0, clientReads: 0 };
+  Object.defineProperty(el, 'scrollHeight', {
+    configurable: true,
+    get: () => {
+      state.heightReads += 1;
+      return state.scrollHeight;
+    },
+  });
+  Object.defineProperty(el, 'clientHeight', {
+    configurable: true,
+    get: () => {
+      state.clientReads += 1;
+      return state.clientHeight;
+    },
+  });
+  Object.defineProperty(el, 'scrollTop', {
+    configurable: true,
+    get: () => state.scrollTop,
+    set: (v: number) => {
+      state.scrollTop = Math.max(0, Math.min(v, state.scrollHeight - state.clientHeight));
+    },
+  });
+  Object.defineProperty(el, 'scrollBy', {
+    configurable: true,
+    value: (arg: ScrollToOptions | number, y?: number) => {
+      const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      el.scrollTop = el.scrollTop + top;
+    },
+  });
+  return { el, state };
+}
+
+describe('createScrollLedger', () => {
+  it('decodes the real macOS WKWebView post-stall scrollBy(+1500) trace without false jumps', () => {
+    // Replays the exact empirical WKWebView ScrollingTree trace:
+    //   1. scrollBy(+1500) from 19435 -> sync readback 20935 (unackedShift = +1500)
+    //   2. Pre-commit ScrollingTree event arrives at 19350 (-85 px reader motion)
+    //   3. Pre-commit ScrollingTree event arrives at 19000 (-350 px reader motion)
+    //   4. Post-commit ScrollingTree event arrives at 20445 (19000 + 1500 - 55)
+    const { el, state } = makeScroller({ scrollHeight: 30000, clientHeight: 600, scrollTop: 19435 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(19435);
+
+    const write = ledger.writeShift(el, 1500);
+    expect(write.after).toBe(20935);
+    expect(ledger.knownTop()).toBe(20935);
+    expect(ledger.unackedShift()).toBe(1500);
+
+    // Pre-commit event 1: raw 19350 (before +1500 committed)
+    state.scrollTop = 19350;
+    const obs1 = ledger.observe(19350, el, UNIT_GRID);
+    expect(obs1.kind).toBe('moved');
+    if (obs1.kind === 'moved') {
+      expect(obs1.delta).toBe(-85);
+      expect(obs1.top).toBe(20850);
+      expect(obs1.ambiguousShift).toBe(true);
+    }
+
+    // Pre-commit event 2: raw 19000 (still before +1500 committed)
+    state.scrollTop = 19000;
+    const obs2 = ledger.observe(19000, el, UNIT_GRID);
+    expect(obs2.kind).toBe('moved');
+    if (obs2.kind === 'moved') {
+      expect(obs2.delta).toBe(-350);
+      expect(obs2.top).toBe(20500);
+      expect(obs2.ambiguousShift).toBe(true);
+    }
+
+    // Post-commit event: raw 20445 (+1500 committed + -55 px reader motion)
+    state.scrollTop = 20445;
+    const obs3 = ledger.observe(20445, el, UNIT_GRID);
+    expect(obs3.kind).toBe('moved');
+    if (obs3.kind === 'moved') {
+      expect(obs3.delta).toBe(-55);
+      expect(obs3.top).toBe(20445);
+      expect(obs3.ambiguousShift).toBe(true);
+    }
+    expect(ledger.unackedShift()).toBe(0);
+    expect(ledger.knownTop()).toBe(20445);
+    expect(ledger.clampSeq()).toBe(0);
+  });
+
+  it('acknowledges partial multi-shift commits without rewinding knownTop or clearing the pending tail', () => {
+    const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+
+    ledger.writeShift(el, 120);
+    ledger.writeShift(el, 80);
+    expect(ledger.knownTop()).toBe(1200);
+    expect(ledger.unackedShift()).toBe(200);
+
+    // First shift (+120) commits while +80 is still pending: liveTopForMutation and observe
+    // must both resolve 1120 to committed coordinate 1200, and keep +80 pending.
+    state.scrollTop = 1120;
+    expect(ledger.liveTopForMutation(el)).toBe(1200);
+    const first = ledger.observe(1120, el, UNIT_GRID);
+    expect(first.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(1200);
+    expect(ledger.unackedShift()).toBe(80);
+    expect(ledger.liveTopForMutation(el)).toBe(1200);
+
+    // Second shift (+80) commits at 1200: exact authored match, retires remaining +80.
+    state.scrollTop = 1200;
+    const second = ledger.observe(1200, el, UNIT_GRID);
+    expect(second.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(1200);
+    expect(ledger.unackedShift()).toBe(0);
+  });
+
+  it('retains the pending tail when a partial multi-shift commit coalesces with small compositor travel', () => {
+    const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+
+    ledger.writeShift(el, 120);
+    ledger.writeShift(el, 80);
+
+    // First shift (+120) commits coalesced with -2px upward travel -> 1118.
+    // Both liveTopForMutation and observe resolve to 1198 while retaining the +80 tail.
+    state.scrollTop = 1118;
+    expect(ledger.liveTopForMutation(el)).toBe(1198);
+    const first = ledger.observe(1118, el, UNIT_GRID);
+    expect(first.kind).toBe('moved');
+    if (first.kind === 'moved') {
+      expect(first.delta).toBe(-2);
+      expect(first.top).toBe(1198);
+      expect(first.ambiguousShift).toBe(true);
+    }
+    expect(ledger.unackedShift()).toBe(80);
+    expect(ledger.liveTopForMutation(el)).toBe(1198);
+
+    // Remaining +80 shift commits at 1198: exact authored match (never +80 reader travel).
+    state.scrollTop = 1198;
+    const second = ledger.observe(1198, el, UNIT_GRID);
+    expect(second.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(1198);
+    expect(ledger.unackedShift()).toBe(0);
+  });
+
+  it('decodes opposing-sign zero-net pending shifts (-120 then +120) including old-coordinate duplicates', () => {
+    const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+
+    ledger.writeShift(el, -120);
+    ledger.writeShift(el, 120);
+    expect(ledger.knownTop()).toBe(1000);
+    expect(ledger.unackedShift()).toBe(0);
+
+    // Pre-commit duplicate at 1000 must NOT clear the pending opposing pair.
+    state.scrollTop = 1000;
+    expect(ledger.observe(1000, el, UNIT_GRID).kind).toBe('authored');
+
+    // First shift (-120) commits at 880: both liveTopForMutation and observe resolve to 1000
+    // and retain the pending +120 tail.
+    state.scrollTop = 880;
+    expect(ledger.liveTopForMutation(el)).toBe(1000);
+    const first = ledger.observe(880, el, UNIT_GRID);
+    expect(first.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(1000);
+    expect(ledger.unackedShift()).toBe(120);
+    expect(ledger.liveTopForMutation(el)).toBe(1000);
+
+    // Second shift (+120) commits at 1000: retires remaining +120 as authored.
+    state.scrollTop = 1000;
+    const second = ledger.observe(1000, el, UNIT_GRID);
+    expect(second.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(1000);
+    expect(ledger.unackedShift()).toBe(0);
+  });
+
+  it('reconciles a real shrink clamp during an unacked relative step without losing clampSeq or mark total', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 980 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(980);
+
+    // Incremental +20 follow step moves 980 -> 1000 (unackedShift = +20).
+    ledger.writeRelativeStep(el, 20, 1000);
+    expect(ledger.knownTop()).toBe(1000);
+    expect(ledger.unackedShift()).toBe(20);
+
+    // Queue a -20 compensation (capture mark before shrink), then real maxScroll shrinks 1000 -> 990.
+    const mark = ledger.captureShiftMark();
+    state.scrollHeight = 1590;
+    state.scrollTop = 990;
+    const clampObs = ledger.observe(990, el, UNIT_GRID);
+    expect(clampObs.kind).toBe('clamp');
+    expect(ledger.clampSeq()).toBe(1);
+    expect(ledger.knownTop()).toBe(990);
+    expect(ledger.unackedShift()).toBe(0);
+
+    // Reader coasts upward 990 -> 980 before the -20 compensation runs: only -10 remains -> 970.
+    state.scrollTop = 980;
+    expect(ledger.observe(980, el, UNIT_GRID).kind).toBe('moved');
+    const result = ledger.writeShift(el, -20, 1000, { clampMark: mark });
+    expect(result.clampedByBrowser).toBe(-10);
+    expect(result.sentDelta).toBe(-10);
+    expect(result.after).toBe(970);
+  });
+
+  it('only sets initialized on the first observation from null, not on pre-commit duplicates', () => {
+    const { el, state } = makeScroller({ scrollHeight: 30000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    const first = ledger.observe(1000, el, UNIT_GRID);
+    expect(first.kind).toBe('authored');
+    if (first.kind === 'authored') expect(first.initialized).toBe(true);
+
+    ledger.writeShift(el, 1500);
+    state.scrollTop = 1000;
+    const dup = ledger.observe(1000, el, UNIT_GRID);
+    expect(dup.kind).toBe('authored');
+    if (dup.kind === 'authored') expect(dup.initialized).toBeUndefined();
+  });
+
+  it('deducts a witnessed shrink clamp after captureShiftMark even when upward motion lands before negative writeShift', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 1000);
+    const mark = ledger.captureShiftMark();
+
+    // Range shrinks maxScroll 1000 -> 950; browser clamps scrollTop to 950 and observe witnesses it.
+    state.scrollHeight = 1550;
+    state.scrollTop = 950;
+    const clampObs = ledger.observe(950, el, UNIT_GRID);
+    expect(clampObs.kind).toBe('clamp');
+    expect(ledger.clampSeq()).toBe(1);
+
+    // Reader coasts upward 950 -> 940 before the -100 compensation delivers.
+    state.scrollTop = 940;
+    const moveObs = ledger.observe(940, el, UNIT_GRID);
+    expect(moveObs.kind).toBe('moved');
+
+    // Only -50 of the -100 compensation remains after the witnessed -50 clamp -> 940 - 50 = 890.
+    const result = ledger.writeShift(el, -100, 1000, { clampMark: mark });
+    expect(result.clampedByBrowser).toBe(-50);
+    expect(result.sentDelta).toBe(-50);
+    expect(result.after).toBe(890);
+    expect(state.scrollTop).toBe(890);
+  });
+
+  it('keeps committed knownTop when a zero-travel pre-commit sample arrives before motion and commit', () => {
+    const { el, state } = makeScroller({ scrollHeight: 30000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+
+    ledger.writeShift(el, 1500);
+    expect(ledger.knownTop()).toBe(2500);
+    expect(ledger.unackedShift()).toBe(1500);
+
+    // Zero-travel pre-commit sample at old coordinate 1000 must NOT roll knownTop back to 1000.
+    state.scrollTop = 1000;
+    const dup = ledger.observe(1000, el, UNIT_GRID);
+    expect(dup.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(2500);
+    expect(ledger.unackedShift()).toBe(1500);
+
+    // Next pre-commit sample at 990 (-10 px reader motion)
+    state.scrollTop = 990;
+    const preMove = ledger.observe(990, el, UNIT_GRID);
+    expect(preMove.kind).toBe('moved');
+    if (preMove.kind === 'moved') {
+      expect(preMove.delta).toBe(-10);
+      expect(preMove.top).toBe(2490);
+      expect(preMove.ambiguousShift).toBe(true);
+    }
+
+    // Commit sample at 2490 matches committed knownTop exactly (0 travel, retires unackedShift).
+    state.scrollTop = 2490;
+    const commit = ledger.observe(2490, el, UNIT_GRID);
+    expect(commit.kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(2490);
+    expect(ledger.unackedShift()).toBe(0);
+  });
+
+  it('decodes coalesced post-commit shift + reader travel as unambiguous movement', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1100, clientHeight: 600, scrollTop: 400 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(400);
+
+    // Above-viewport +100 shift moves maxScroll 500 -> 600 and knownTop 400 -> 500.
+    state.scrollHeight = 1200;
+    ledger.writeShift(el, 100);
+    expect(ledger.knownTop()).toBe(500);
+    expect(ledger.unackedShift()).toBe(100);
+
+    // First scroll event coalesces commit + reader's +100 down scroll to 600.
+    state.scrollTop = 600;
+    const obs = ledger.observe(600, el, UNIT_GRID);
+    expect(obs.kind).toBe('moved');
+    if (obs.kind === 'moved') {
+      expect(obs.delta).toBe(100);
+      expect(obs.top).toBe(600);
+      expect(obs.distFromBottom).toBe(0);
+      expect(obs.ambiguousShift).toBe(false);
+    }
+    expect(ledger.unackedShift()).toBe(0);
+  });
+
+  it('does not deduct browser clamp when the reader is strictly above maxScroll during a range shrink', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 900 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(900);
+
+    // Range shrinks maxScroll 1000 -> 950, but reader is already at 900 (< 950),
+    // so the browser did NOT clamp scrollTop. Full -100 shift must apply -> 800.
+    state.scrollHeight = 1550;
+    const result = ledger.writeShift(el, -100, 1000);
+    expect(result.clampedByBrowser).toBe(0);
+    expect(result.sentDelta).toBe(-100);
+    expect(result.after).toBe(800);
+    expect(state.scrollTop).toBe(800);
+  });
+
+  it('resolves liveTopForMutation to live DOM scrollTop when no shift is unacked', () => {
+    const { el, state } = makeScroller({ scrollHeight: 3000, clientHeight: 600, scrollTop: 900 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(900);
+
+    // Pending native motion before its scroll event: live DOM moved to 1100.
+    state.scrollTop = 1100;
+    expect(ledger.liveTopForMutation(el)).toBe(1100);
+  });
+
+  it('classifies macOS elastic rubber-band overscroll as elastic without tripping clampSeq', () => {
+    const { el, state } = makeScroller({ scrollHeight: 30000, clientHeight: 600, scrollTop: 29400 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 29400);
+
+    // Bottom elastic bounce past maxScroll = 29400
+    for (const raw of [29415, 29408]) {
+      state.scrollTop = raw;
+      const obs = ledger.observe(raw, el, UNIT_GRID);
+      expect(obs.kind).toBe('elastic');
+      expect(ledger.knownTop()).toBe(29400);
+      expect(ledger.clampSeq()).toBe(0);
+    }
+    state.scrollTop = 29400;
+    expect(ledger.observe(29400, el, UNIT_GRID).kind).toBe('authored');
+    expect(ledger.clampSeq()).toBe(0);
+
+    // Top elastic bounce below 0
+    ledger.writeAbsolute(el, 0);
+    state.scrollTop = -18;
+    const topObs = ledger.observe(-18, el, UNIT_GRID);
+    expect(topObs.kind).toBe('elastic');
+    expect(ledger.knownTop()).toBe(0);
+    expect(ledger.clampSeq()).toBe(0);
+  });
+
+  it('subtracts browser shrink-clamp absorption from negative shifts without double-subtracting', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1000, clientHeight: 600, scrollTop: 400 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 400);
+
+    // -66 px collapse above + 26 px append at tail = -40 px net; browser clamps 400 -> 360.
+    state.scrollHeight = 960;
+    state.scrollTop = 360;
+    const result = ledger.writeShift(el, -66);
+    expect(result.clampedByBrowser).toBe(-40);
+    expect(result.sentDelta).toBe(-26);
+    expect(result.after).toBe(334);
+    expect(result.actualDelta).toBe(-66);
+    expect(state.scrollTop).toBe(334);
+  });
+
+  it('does not swallow 1 px movement at 8,000,000 px offsets', () => {
+    const { el, state } = makeScroller({
+      scrollHeight: 8_000_600,
+      clientHeight: 600,
+      scrollTop: 8_000_000,
+    });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 8_000_000);
+
+    expect(readbackEpsilon(UNIT_GRID)).toBeLessThan(0.76);
+    state.scrollTop = 7_999_999;
+    const obs = ledger.observe(7_999_999, el, UNIT_GRID);
+    expect(obs.kind).toBe('moved');
+    if (obs.kind === 'moved') {
+      expect(obs.delta).toBe(-1);
+    }
+  });
+
+  it('takes the zero-DOM-read fast path when rawTop matches knownTop', () => {
+    const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 500 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 500, 1400);
+    state.heightReads = 0;
+    state.clientReads = 0;
+
+    const obs = ledger.observe(500, el, UNIT_GRID);
+    expect(obs).toEqual({ kind: 'authored', top: 500, delta: 0 });
+    expect(state.heightReads).toBe(0);
+    expect(state.clientReads).toBe(0);
+  });
+
+  it('increments clampSeq monotonically on real range shrink and never decrements', () => {
+    const { el, state } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 1400);
+    expect(ledger.clampSeq()).toBe(0);
+
+    state.scrollHeight = 1600; // maxScroll = 1000
+    state.scrollTop = 1000;
+    const obs = ledger.observe(1000, el, UNIT_GRID);
+    expect(obs.kind).toBe('clamp');
+    expect(ledger.clampSeq()).toBe(1);
+    expect(ledger.knownTop()).toBe(1000);
+
+    // Subsequent write does not erase clampSeq.
+    ledger.writeAbsolute(el, 1000);
+    expect(ledger.clampSeq()).toBe(1);
+  });
+
+  it('retireUnacked resyncs knownTop and clears pending shift on quiescence', () => {
+    const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 1000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+    ledger.writeShift(el, 400);
+    expect(ledger.unackedShift()).toBe(400);
+
+    state.scrollTop = 1380;
+    ledger.retireUnacked(el);
+    expect(ledger.unackedShift()).toBe(0);
+    expect(ledger.knownTop()).toBe(1380);
+  });
+
+  it('uses scrollBy for writeShift and writeRelativeStep', () => {
+    const { el } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 1000 });
+    const spy = vi.spyOn(el, 'scrollBy');
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(1000);
+
+    ledger.writeShift(el, 120);
+    expect(spy).toHaveBeenCalledWith({ top: 120, behavior: 'instant' });
+
+    ledger.writeRelativeStep(el, 15, 3400);
+    expect(spy).toHaveBeenCalledWith({ top: 15, behavior: 'instant' });
+  });
+
+  it('ignores pre-mark shrink clamps even when preTop sits above the later maxScroll', () => {
+    const { el, state } = makeScroller({ scrollHeight: 1650, clientHeight: 600, scrollTop: 1050 });
+    const ledger = createScrollLedger();
+    ledger.writeAbsolute(el, 1050);
+
+    // Old tail shrink clamps 1050 -> 950 (-100 witnessed before the mark).
+    state.scrollHeight = 1550;
+    state.scrollTop = 950;
+    expect(ledger.observe(950, el, UNIT_GRID).kind).toBe('clamp');
+
+    // Content regrows to maxScroll=1050, reader returns to 1050, and virtualizer captures mark.
+    state.scrollHeight = 1650;
+    state.scrollTop = 1050;
+    expect(ledger.observe(1050, el, UNIT_GRID).kind).toBe('moved');
+    const mark = ledger.captureShiftMark();
+
+    // Reader moves up to 940 while maxScroll is still 1050, then an above-viewport -100 shrink
+    // lowers maxScroll to 950 (browser clamped 0 because 940 < 950).
+    state.scrollTop = 940;
+    expect(ledger.observe(940, el, UNIT_GRID).kind).toBe('moved');
+    state.scrollHeight = 1550;
+
+    // With mark scoping, witnessedClamp === 0 -> full -100 applies (940 -> 840).
+    // Ignoring the mark would falsely deduct the old -100 clamp (preTop=1050 > 950) and stay at 940.
+    const result = ledger.writeShift(el, -100, 1050, { clampMark: mark });
+    expect(result.clampedByBrowser).toBe(0);
+    expect(result.sentDelta).toBe(-100);
+    expect(result.after).toBe(840);
+    expect(state.scrollTop).toBe(840);
+  });
+
+  it('rounds external bottom targets using CSSOM integer height and viewport so fractional viewports match live maxScroll', () => {
+    const { el } = makeScroller({ scrollHeight: 4484, clientHeight: 825, scrollTop: 0 });
+    const ledger = createScrollLedger({ cacheBottomTarget: true });
+    ledger.seedIfUnset(0);
+
+    // Both height (4483.71875 -> 4484) and viewport (825.46875 -> 825) are fractional:
+    // Math.round(height - viewport) would yield 3658, whereas Math.round(height) - Math.round(viewport) yields 3659.
+    ledger.cacheExternalBottomTarget(4483.71875, 825.46875);
+    expect(ledger.targetScrollTop(el, false)).toBe(3659);
+    expect(ledger.contentGeometryForSample(el, 4483.71875, 825.46875)).toEqual({
+      target: 3659,
+      scrollTop: 0,
+    });
+  });
+});
+
+describe('createWriteChokepoint C3 enforcement', () => {
+  it('throws on follow-only callers when escapedFromLockState is true, while allowing non-follow writers', () => {
+    const { el } = makeScroller({ scrollHeight: 2000, clientHeight: 600, scrollTop: 400 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(400);
+    let escaped = true;
+    const chokepoint = createWriteChokepoint({
+      getScrollEl: () => el,
+      ledger,
+      scrollTopIsAtTarget: (target) => Math.abs(el.scrollTop - target) <= 1,
+      setIsNearBottomFromDistance: () => {},
+      noteProgrammaticWrite: () => {},
+      traceState: () => ({
+        isAtBottomState: false,
+        escapedFromLockState: escaped,
+        pauseDepth: 0,
+        isNearBottomState: false,
+      }),
+    });
+
+    // Follow-only callers must fail loudly under C3 while escaped.
+    expect(() => chokepoint.writeRelativeStep('spring.tick', 20, 1400)).toThrow(/scroll C3 violation/);
+    expect(() => chokepoint.writeScrollTop('contentRO.positiveDelta', 1400, 1400)).toThrow(
+      /scroll C3 violation/,
+    );
+    expect(() => chokepoint.writeScrollTop('notifyContentMaybeGrew', 1400, 1400)).toThrow(
+      /scroll C3 violation/,
+    );
+
+    // Non-follow callers (shifts, reader placements, scrollbar) are allowed while escaped.
+    expect(chokepoint.writeShift('engine.compensation', 50, 400)).toBeDefined();
+    expect(chokepoint.writeScrollTop('virtualizer.scrollTarget', 300)).toBe(300);
+    expect(chokepoint.writeScrollTop('overlayScrollbar', 250)).toBe(250);
+
+    // Once un-escaped, follow callers succeed normally.
+    escaped = false;
+    expect(chokepoint.writeRelativeStep('spring.tick', 20, 1400)).toBe(270);
+  });
+});

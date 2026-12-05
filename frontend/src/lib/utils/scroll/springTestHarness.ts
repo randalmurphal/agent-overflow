@@ -106,11 +106,7 @@ export function makeHarness(
   // nothing, and (mirroring the real chokepoint) each one still stamps
   // the ledger with the unmoved readback.
   let refuseWrites = opts.refuse ?? false;
-  // Faithful mini provenance ledger: writes explain their readback, so
-  // `scrollTopUnexplained` only reports true if a test mutates scrollTop
-  // outside the write path (a simulated browser clamp) — mirroring the
-  // controller's ledger contract.
-  let lastExplainedScrollTop: number | null = null;
+  let clampSeq = 0;
   const writes: { caller: string; value: number }[] = [];
   const refusalEvents: SpringWriteRefusalEvent[] = [];
   const store = (value: number): void => {
@@ -124,7 +120,6 @@ export function makeHarness(
       if (opts.float32) quantized = Math.fround(quantized);
       scrollTop = opts.clampMax === undefined ? quantized : Math.min(quantized, opts.clampMax);
     }
-    lastExplainedScrollTop = scrollTop;
   };
 
   const el = {
@@ -182,9 +177,7 @@ export function makeHarness(
     prefersReducedMotion: () => false,
     scrollGrid: () => ({ quantum: quantum(), writeOffset: opts.floorGrid ? quantum() / 2 : 0, readbackError: (opts.readbackPrecision ?? 0) / 2 }),
     forceNextSpringTickTrace: () => {},
-    scrollTopUnexplained: () =>
-      lastExplainedScrollTop !== null
-      && Math.abs(scrollTop - lastExplainedScrollTop) > ARRIVAL_DISTANCE_PX,
+    clampSeq: () => clampSeq,
     reportWriteRefusal: (event) => {
       refusalEvents.push({ ...event });
     },

@@ -335,7 +335,12 @@
     // ... and learns every controller write the moment it lands, so the
     // offset its compensations are computed from never trails a glide
     // by a frame (see VirtualEngine.noteScrollOffset).
-    onScrollTopWritten: (top) => listRef?.noteScrollTopWritten(top),
+    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
+    onAttributedReaderInput: (input) => {
+      paging.armGatesOnUserGesture();
+      restore.noteReaderGesture();
+      if (input.direction < 0) paging.probeOlderOnUpwardGesture();
+    },
   });
 
   $effect(() => {
@@ -535,6 +540,7 @@
   const quietWork = createTimelineQuietWork({
     isTest: IS_TEST,
     autoScrollInFlight: () => stick.autoScrollInFlight(),
+    readerScrollActive: () => stick.readerScrollActive(),
     passes: [
       // The settle-deferred recent-window prune. The store records the
       // debt (`hasDeferredRecentWindowPrune`); running it here — never
@@ -638,61 +644,15 @@
 
   // Bind the controller to the actual DOM elements. The content RO and
   // wheel/scroll/keydown/touch listeners all start here. Re-runs if
-  // either ref changes (thread switch / HMR).
+  // either ref changes (thread switch / HMR). Attributed reader gestures
+  // arrive through `onAttributedReaderInput` on `stick` above.
   $effect(() => {
     if (!scrollEl || !contentEl) return;
     const surface = scrollEl;
     stick.attach(surface, contentEl);
-
-    // Re-arm both auto-load gates on real user gestures so each user
-    // scroll loads exactly one section per direction, not a cascade.
-    // `handleLoadOlder` / `handleLoadNewerAuto` call `disarm()` after each
-    // load; the anchor-restore (older) or anchor-preserving prune (newer)
-    // that follows is a programmatic scroll which does NOT fire these
-    // listeners, so the gate stays disarmed until the user actually moves.
-    // The 350ms cooldown in the gate itself is a fallback for devices
-    // where gesture detection misses an event.
-    // An upward gesture also probes the older edge directly: at
-    // scrollTop 0 there is no scroll event to carry it, and a short
-    // window's geometry cannot express direction (timelinePaging.ts).
-    const onUserGesture = (): void => {
-      paging.armGatesOnUserGesture();
-      restore.noteReaderGesture();
-    };
-    const onWheel = (event: WheelEvent): void => {
-      onUserGesture();
-      if (event.deltaY < 0) paging.probeOlderOnUpwardGesture();
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      onUserGesture();
-      if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') {
-        paging.probeOlderOnUpwardGesture();
-      }
-    };
-    let lastTouchY: number | null = null;
-    const onTouchStart = (event: TouchEvent): void => {
-      lastTouchY = event.touches[0]?.clientY ?? null;
-    };
-    const onTouchMove = (event: TouchEvent): void => {
-      onUserGesture();
-      const y = event.touches[0]?.clientY ?? null;
-      // A finger moving down the screen scrolls the content up.
-      if (y !== null && lastTouchY !== null && y > lastTouchY) {
-        paging.probeOlderOnUpwardGesture();
-      }
-      lastTouchY = y;
-    };
     const unregisterAmbientGlowExclusion = registerAmbientGlowExcludedRoot(surface);
-    surface.addEventListener('wheel', onWheel, { passive: true });
-    surface.addEventListener('touchstart', onTouchStart, { passive: true });
-    surface.addEventListener('touchmove', onTouchMove, { passive: true });
-    surface.addEventListener('keydown', onKeyDown);
     return () => {
       unregisterAmbientGlowExclusion();
-      surface.removeEventListener('wheel', onWheel);
-      surface.removeEventListener('touchstart', onTouchStart);
-      surface.removeEventListener('touchmove', onTouchMove);
-      surface.removeEventListener('keydown', onKeyDown);
     };
   });
 
@@ -1093,6 +1053,10 @@
           onscrollend={handleTimelineScrollEnd}
           onCompensation={stick.applyEngineCompensation}
           applyScrollTarget={stick.applyScrollTarget}
+          knownScrollTop={stick.knownScrollTop}
+          liveScrollTopForMutation={stick.liveScrollTopForMutation}
+          captureShiftMark={stick.captureShiftMark}
+          readerInputRevision={() => stick.readerInputRevision}
           trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
         >
           {#snippet header()}
@@ -1262,10 +1226,7 @@
     ariaLabel="Scroll message history"
     placement="inset-y-0 right-0.5 w-1.5"
     ownerDrivenPosition={() => stick.positionOwnerDriven}
-    onUserScrollStart={() => stick.markEscaped()}
-    onUserScrollEnd={(atBottom) => {
-      if (atBottom) stick.forceStick();
-    }}
+    control={stick.overlayScrollbarControl}
   />
 
   <!-- Landing flash for explicit jumps (nav rail, jump-to-first): an

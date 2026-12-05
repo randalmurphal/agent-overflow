@@ -32,7 +32,9 @@ export type ScrollWriteCaller =
   | 'preserveScrollAnchor'
   | 'pauseAutoScroll.release'
   | 'requestBottom'
-  | 'reconnect.catchup';
+  | 'reconnect.catchup'
+  | 'overlayScrollbar'
+  | 'activityRun.prepend';
 
 /**
  * Physics class of every write caller:
@@ -81,7 +83,42 @@ export const SCROLL_WRITE_CALLER_PHYSICS: Record<
   'pauseAutoScroll.release': 'placement',
   requestBottom: 'placement',
   'reconnect.catchup': 'placement',
+  overlayScrollbar: 'placement',
+  'activityRun.prepend': 'placement',
 };
+
+/** Discriminated outcome returned by chokepoint / port writes so virtualizers
+ * and callers know what actually landed instead of inferring takeover from offsets. */
+export type ScrollWriteOutcome =
+  | {
+      readonly status: 'applied';
+      readonly kind: 'follow' | 'shift' | 'place' | 'reader';
+      readonly top: number;
+      readonly actualDelta: number;
+    }
+  | {
+      readonly status: 'redirected';
+      readonly top: number;
+      readonly actualDelta: number;
+      readonly bottom: number;
+    }
+  | {
+      readonly status: 'declined';
+      readonly reason: 'escaped' | 'detached' | 'stale-permit';
+    };
+
+/** Attributed outer-scroller reader gesture emitted by the intent pipeline. */
+export interface AttributedReaderInput {
+  readonly source: 'wheel' | 'key' | 'touch' | 'pointer' | 'scrollbar';
+  readonly direction: -1 | 0 | 1;
+}
+
+/** Control port passed to OverlayScrollbar so it never writes scrollTop directly. */
+export interface OverlayScrollbarControl {
+  begin(): void;
+  scrollTo(top: number): void;
+  end(atBottom: boolean): void;
+}
 
 /**
  * How a `requestBottom` call resolves against the bottom-follow program
@@ -385,6 +422,54 @@ export interface UseStickToBottomController {
    */
   skipWarmup(): void;
   /**
+   * True while the reader is actively scrolling, dragging, touching, or
+   * coasting through momentum on this surface. Geometry-mutating quiet work
+   * stands down while this is true so housekeeping never lands mid-fling.
+   */
+  readerScrollActive(): boolean;
+  /**
+   * Monotonic counter bumped on every attributed outer-scroller reader input
+   * (wheel, key, touch, pointer gutter/middle-click, overlay scrollbar).
+   */
+  readonly readerInputRevision: number;
+  /**
+   * Author a relative coordinate-frame shift via `scrollBy({ top: delta, behavior: 'instant' })`
+   * (e.g. ActivityRun prepend compensation) while keeping the ledger and
+   * `downIntentShownEnd` in sync.
+   */
+  applyRelativeShift(
+    delta: number,
+    caller: 'activityRun.prepend' | 'preserveScrollAnchor',
+    opts?: { skipClampAdjustment?: boolean },
+  ): ScrollWriteOutcome;
+  /**
+   * Port for `OverlayScrollbar` so scrollbar drags, track clicks, and wheel
+   * notches route through the single ledger and intent pipeline instead of
+   * writing `scrollTop` directly.
+   */
+  readonly overlayScrollbarControl: OverlayScrollbarControl;
+  /**
+   * Current bounded position in content coordinates from the position ledger,
+   * or null before the first write/observation.
+   */
+  knownScrollTop(): number | null;
+  /**
+   * Live scroll position resolved against any pending unacknowledged `scrollBy`
+   * shift, for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice).
+   */
+  liveScrollTopForMutation(): number | null;
+  /**
+   * Capture a monotonic shrink-clamp mark before a virtualizer queues a
+   * negative shift so `applyEngineCompensation` deducts only browser clamps
+   * witnessed after that mark (never stale clamps from unrelated shrinks).
+   */
+  captureShiftMark(): number;
+  /**
+   * Can this controller's scroller still consume `delta`? Read-free when
+   * cached metrics are valid; falls back to DOM geometry before first sample.
+   */
+  canConsumeWheelDelta(delta: number): boolean;
+  /**
    * Notify the controller that the consumer's `quietContextSignal`
    * changed — in either direction. On a truthy notify: no-op if already
    * warm or if no content delivery has been seen since the gate was
@@ -419,7 +504,11 @@ export interface UseStickToBottomController {
    * The consumer wires this directly:
    * `<TimelineVirtualizer onCompensation={stick.applyEngineCompensation}>`.
    */
-  applyEngineCompensation(compensation: EngineCompensation): boolean;
+  applyEngineCompensation(
+    compensation: EngineCompensation,
+    preTop?: number | null,
+    clampMark?: number | null,
+  ): boolean;
   /**
    * Perform a virtualizer-requested imperative scroll (the scrollToIndex
    * convergence passes) through the controller chokepoint, so the write
@@ -531,13 +620,16 @@ export interface UseStickToBottomOptions {
    */
   onContentGeometryProcessed?: (scrollable: boolean, metrics?: ScrollMetrics) => void;
   /**
-   * Every chokepoint write, reported with the browser-rounded readback
-   * the scroll event will carry. Chat's MessageTimeline forwards it to
-   * the virtualizer (`TimelineVirtualizerHandle.noteScrollTopWritten`)
-   * so the engine's scroll offset tracks authored writes synchronously
-   * instead of one scroll event late — the base every above-viewport
-   * compensation target is computed from. Surfaces without a
-   * virtualizer leave it unset.
+   * Every chokepoint write, reported with the browser-rounded readback and
+   * semantic kind so virtualizers keep offsets coherent without guessing
+   * takeover from raw offset differences.
    */
-  onScrollTopWritten?: (top: number) => void;
+  onScrollTopWritten?: (top: number, kind?: 'follow' | 'shift' | 'place' | 'reader') => void;
+  /**
+   * Fired on every attributed outer-scroller reader gesture (never pinch-zoom,
+   * plain typing, or nested-scroller gestures). Lets timeline paging/restore
+   * share the controller's single attributed input pipeline instead of binding
+   * duplicate listeners.
+   */
+  onAttributedReaderInput?: (input: AttributedReaderInput) => void;
 }
