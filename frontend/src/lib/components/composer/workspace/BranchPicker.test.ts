@@ -20,7 +20,7 @@ import { __seedGitStatusForTest } from '../../../stores/gitStatusStore.svelte';
 import { registerPaneForTest } from '../../../stores/panes.svelte';
 import { idleWorkspaceActivity } from '../../../../test/helpers/workspaceLock';
 
-function makeThread(branch: string, overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(branch: string, overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     workspacePath: '/repo',
     projectPath: '/repo',
@@ -58,7 +58,7 @@ async function buildPane(branch: string, overrides: Partial<Thread> = {}) {
   setBindingMock('ListThreadAgentRows', async () => ({ rows: [], hidden: false }));
   setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
   setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
-  return buildRegisteredPane(makeThread(branch, overrides));
+  return buildRegisteredPane(makeFixtureThread(branch, overrides));
 }
 
 function buildPlaceholderPane(branch = 'main', paneId?: string) {
@@ -151,7 +151,7 @@ describe('<BranchPicker>', () => {
       { name: 'feat/abc', isCurrent: false, isDefault: false },
     ]);
     setBindingMock('GitCheckout', async () => checkoutState('feat/abc'));
-    setBindingMock('GetThread', async () => makeThread('feat/abc', { projectId: 'project-1' }));
+    setBindingMock('GetThread', async () => makeFixtureThread('feat/abc', { projectId: 'project-1' }));
 
     const { getByTestId, findByRole } = render(BranchPicker, { props: { pane } });
     await fireEvent.click(getByTestId('branch-picker-trigger'));
@@ -235,7 +235,7 @@ describe('<BranchPicker>', () => {
       { name: 'feat/abc', isCurrent: false, isDefault: false },
     ]);
     setBindingMock('GitCheckout', async () => checkoutState('feat/abc'));
-    setBindingMock('GetThread', async () => makeThread('feat/abc'));
+    setBindingMock('GetThread', async () => makeFixtureThread('feat/abc'));
 
     const { getByTestId, findByRole } = render(BranchPicker, { props: { pane } });
     await fireEvent.click(getByTestId('branch-picker-trigger'));
@@ -272,8 +272,8 @@ describe('<BranchPicker>', () => {
     }));
     setBindingMock('GetThread', async (threadId: unknown) =>
       threadId === 'thread-1'
-        ? makeThread('feat/abc')
-        : makeThread('other-branch', {
+        ? makeFixtureThread('feat/abc')
+        : makeFixtureThread('other-branch', {
           id: 'thread-2',
           workspacePath: '/other',
           projectPath: '/other',
@@ -286,7 +286,7 @@ describe('<BranchPicker>', () => {
 
     // The user moves the pane onto another thread in another worktree while
     // the checkout is still running.
-    await pane.switchThread(makeThread('other-branch', {
+    await pane.switchThread(makeFixtureThread('other-branch', {
       id: 'thread-2',
       workspacePath: '/other',
       projectPath: '/other',
@@ -507,7 +507,7 @@ describe('<BranchPicker>', () => {
       { name: 'feature', isCurrent: true, isDefault: false },
     ]);
     setBindingMock('GitCheckout', async () => checkoutState('main', '/repo-worktrees/feature'));
-    setBindingMock('GetThread', async () => makeThread('main', {
+    setBindingMock('GetThread', async () => makeFixtureThread('main', {
       workspacePath: '/repo-worktrees/feature',
       worktreePath: '/repo-worktrees/feature',
       projectPath: '/repo',

@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/models';
 import {
@@ -11,30 +12,21 @@ import {
   seedContextWindow,
 } from './threadContextWindow';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
-    title: 'Test thread',
-    provider: 'claude',
-    workspacePath: '/tmp/workspace',
-    projectPath: '/tmp/workspace',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     ...overrides,
-  };
+  });
 }
 
 describe('threadContextWindow', () => {
   it('returns null when a thread has no usage and no declared context window', () => {
-    expect(seedContextWindow(makeThread())).toBeNull();
+    expect(seedContextWindow(makeFixtureThread())).toBeNull();
     expect(seedContextWindow(null)).toBeNull();
   });
 
   it('seeds an empty context snapshot from the thread context window', () => {
-    expect(seedContextWindow(makeThread({ contextWindow: 200000 }))).toEqual({
+    expect(seedContextWindow(makeFixtureThread({ contextWindow: 200000 }))).toEqual({
       usedTokens: 0,
       maxTokens: 200000,
       usedPercentage: 0,
@@ -47,7 +39,7 @@ describe('threadContextWindow', () => {
     // Go side computes UsedPercentage with a provider-aware formula
     // (Codex subtracts a 12000-token baseline; Claude uses the plain
     // ratio). Frontend must trust the wire value rather than recomputing.
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       contextWindow: 272000,
       autoCompactStandardPercent: 80,
       autoCompactExtendedPercent: 88,
@@ -70,7 +62,7 @@ describe('threadContextWindow', () => {
   it('falls back to plain ratio when wire percentage is absent', () => {
     // Legacy persisted blobs (or any future event missing the field) are
     // recomputed locally so the meter still renders something sensible.
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       contextWindow: 272000,
       lastTokenUsage: JSON.stringify({
         usedTokens: 136000,
@@ -83,15 +75,15 @@ describe('threadContextWindow', () => {
 
   it('drops malformed or incomplete persisted token usage', () => {
     for (const raw of ['{nope', 'null', '[]', '42', '"text"']) {
-      expect(seedContextWindow(makeThread({ lastTokenUsage: raw }))).toBeNull();
+      expect(seedContextWindow(makeFixtureThread({ lastTokenUsage: raw }))).toBeNull();
     }
-    expect(seedContextWindow(makeThread({
+    expect(seedContextWindow(makeFixtureThread({
       lastTokenUsage: JSON.stringify({ maxTokens: 200000 }),
     }))).toBeNull();
   });
 
   it('normalizes live snapshots and trusts the wire percentage', () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       contextWindow: 272000,
       autoCompactStandardPercent: 80,
       autoCompactExtendedPercent: 88,
@@ -117,7 +109,7 @@ describe('threadContextWindow', () => {
     // ContextWindowExceeded sentinel (set by `fill_to_context_window`);
     // the meter renders it distinctly. The persisted JSON arrives with
     // `exceeded: true` after Go-side classification.
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       provider: 'codex',
       contextWindow: 200000,
       lastTokenUsage: JSON.stringify({
@@ -140,7 +132,7 @@ describe('threadContextWindow', () => {
   });
 
   it('prefers thread-specific compact overrides by context tier', () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       autoCompactStandardPercent: 75,
       autoCompactExtendedPercent: 85,
     });
@@ -150,7 +142,7 @@ describe('threadContextWindow', () => {
   });
 
   it('disables auto-compact thresholds for providers without autoCompact support', () => {
-    const agyThread = makeThread({
+    const agyThread = makeFixtureThread({
       provider: 'agy',
       model: 'gemini-4-neon',
       contextWindow: 1048576,
@@ -168,7 +160,7 @@ describe('threadContextWindow', () => {
 
   it('tracks monotonic revisions across record/clear and releases entries on forget', () => {
     resetLiveUsageSnapshotsForTest();
-    const thread = makeThread({ id: 't-rev', contextWindow: 100 });
+    const thread = makeFixtureThread({ id: 't-rev', contextWindow: 100 });
     expect(liveUsageSnapshotRevision('t-rev')).toBe(0);
 
     recordLiveUsageSnapshot('t-rev', '{"usedTokens":10,"maxTokens":100,"contextPercent":10}');

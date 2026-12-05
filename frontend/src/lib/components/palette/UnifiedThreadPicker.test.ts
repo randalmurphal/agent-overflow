@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import UnifiedThreadPicker from './UnifiedThreadPicker.svelte';
@@ -19,20 +20,14 @@ import { makeSettings } from '../../../test/helpers/settings';
 
 beforeAll(installAnimateShim);
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test Thread',
-    provider: 'claude',
     workspacePath: '/home/me/work/alpha',
     projectPath: '/home/me/work/alpha',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 async function seedThreads(threads: Thread[]): Promise<void> {
@@ -62,10 +57,10 @@ function markThreadRunning(threadId: string): void {
 describe('<UnifiedThreadPicker> — assistants turned off', () => {
   it('offers no thread under an assistant while assistants are off', async () => {
     await seedThreads([
-      makeThread({ id: 'plain', title: 'Plain' }),
-      makeThread({ id: 'agent', title: 'Ops', agentId: 'ops' }),
-      makeThread({ id: 'past', title: 'Earlier Ops', pastAgentId: 'ops' }),
-      makeThread({ id: 'helper', title: 'Research', helperOfAgentId: 'ops' }),
+      makeFixtureThread({ id: 'plain', title: 'Plain' }),
+      makeFixtureThread({ id: 'agent', title: 'Ops', agentId: 'ops' }),
+      makeFixtureThread({ id: 'past', title: 'Earlier Ops', pastAgentId: 'ops' }),
+      makeFixtureThread({ id: 'helper', title: 'Research', helperOfAgentId: 'ops' }),
     ]);
     applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
     const view = render(UnifiedThreadPicker, { open: true, pane: makePane(), onClose: vi.fn() });
@@ -80,8 +75,8 @@ describe('<UnifiedThreadPicker> — assistants turned off', () => {
   // offered while the laptop has its off, and the other way round.
   it("offers each computer's assistants by that computer's setting", async () => {
     await seedThreads([
-      makeThread({ id: 'agent', title: 'Ops', agentId: 'ops' }),
-      makeThread({ id: 'remote-agent', title: 'Scout', agentId: 'scout' }),
+      makeFixtureThread({ id: 'agent', title: 'Ops', agentId: 'ops' }),
+      makeFixtureThread({ id: 'remote-agent', title: 'Scout', agentId: 'scout' }),
     ]);
     stageBackend();
     noteThread('remote-agent', 'laptop', 2);
@@ -107,7 +102,7 @@ describe('<UnifiedThreadPicker> — assistants turned off', () => {
 
 describe('<UnifiedThreadPicker> — visibility', () => {
   it('renders nothing when closed', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const pane = makePane();
     const { queryByTestId } = render(UnifiedThreadPicker, {
       open: false,
@@ -119,8 +114,8 @@ describe('<UnifiedThreadPicker> — visibility', () => {
 
   it('renders the dialog when open and shows every non-archived thread', async () => {
     await seedThreads([
-      makeThread({ id: 'a', title: 'Alpha' }),
-      makeThread({ id: 'b', title: 'Bravo' }),
+      makeFixtureThread({ id: 'a', title: 'Alpha' }),
+      makeFixtureThread({ id: 'b', title: 'Bravo' }),
     ]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
@@ -135,8 +130,8 @@ describe('<UnifiedThreadPicker> — visibility', () => {
 
   it('excludes archived threads from the list', async () => {
     await seedThreads([
-      makeThread({ id: 'live', title: 'Live' }),
-      makeThread({ id: 'gone', title: 'Archived One', archived: true }),
+      makeFixtureThread({ id: 'live', title: 'Live' }),
+      makeFixtureThread({ id: 'gone', title: 'Archived One', archived: true }),
     ]);
     const pane = makePane();
     const { getByTestId, queryByTestId } = render(UnifiedThreadPicker, {
@@ -150,10 +145,10 @@ describe('<UnifiedThreadPicker> — visibility', () => {
 
   it('excludes workflow-owned thread modes', async () => {
     await seedThreads([
-      makeThread({ id: 'visible', title: 'Visible' }),
-      makeThread({ id: 'phase', title: 'Phase', mode: 'workflow' }),
-      makeThread({ id: 'studio', title: 'Studio', mode: 'workflow-studio' }),
-      makeThread({ id: 'triage', title: 'Triage', mode: 'workflow-triage' }),
+      makeFixtureThread({ id: 'visible', title: 'Visible' }),
+      makeFixtureThread({ id: 'phase', title: 'Phase', mode: 'workflow' }),
+      makeFixtureThread({ id: 'studio', title: 'Studio', mode: 'workflow-studio' }),
+      makeFixtureThread({ id: 'triage', title: 'Triage', mode: 'workflow-triage' }),
     ]);
     const { getByTestId, queryByTestId } = render(UnifiedThreadPicker, {
       open: true,
@@ -178,7 +173,7 @@ describe('<UnifiedThreadPicker> — visibility', () => {
   });
 
   it('shows the "no match" empty state when a filter excludes every thread', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
       open: true,
@@ -197,7 +192,7 @@ describe('<UnifiedThreadPicker> — filtering', () => {
     { field: 'title substring (case-insensitive)', a: { title: 'Refactor storage layer' }, b: { title: 'Design system spike' }, query: 'DESIGN' },
     { field: 'project path', a: { title: 'Alpha', projectPath: '/home/me/work/alpha' }, b: { title: 'Bravo', projectPath: '/home/me/work/bravo' }, query: 'bravo' },
   ])('filters by $field', async ({ a, b, query }) => {
-    await seedThreads([makeThread({ id: 'a', ...a }), makeThread({ id: 'b', ...b })]);
+    await seedThreads([makeFixtureThread({ id: 'a', ...a }), makeFixtureThread({ id: 'b', ...b })]);
     const pane = makePane();
     const { getByTestId, queryByTestId } = render(UnifiedThreadPicker, {
       open: true,
@@ -211,8 +206,8 @@ describe('<UnifiedThreadPicker> — filtering', () => {
 
   it('ranks prefix matches above plain substring matches', async () => {
     await seedThreads([
-      makeThread({ id: 'sub', title: 'My api thing' }),
-      makeThread({ id: 'pre', title: 'api client' }),
+      makeFixtureThread({ id: 'sub', title: 'My api thing' }),
+      makeFixtureThread({ id: 'pre', title: 'api client' }),
     ]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
@@ -233,7 +228,7 @@ describe('<UnifiedThreadPicker> — filtering', () => {
     { rule: 'matching substrings with <mark>', title: 'Release pipeline', query: 'release', marked: 'Release' },
     { rule: 'by its own filter rule, at the match after a character whose lower case is longer', title: 'İzmir ÉCOLE notes', query: 'école', marked: 'ÉCOLE' },
   ])('highlights $rule', async ({ title, query, marked }) => {
-    await seedThreads([makeThread({ id: 'a', title })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title })]);
     const pane = makePane();
     const { getByTestId, findByTestId } = render(UnifiedThreadPicker, {
       open: true,
@@ -248,7 +243,7 @@ describe('<UnifiedThreadPicker> — filtering', () => {
   it('shows the "N more — refine your query" footer when results exceed the cap', async () => {
     const many: Thread[] = [];
     for (let i = 0; i < 55; i += 1) {
-      many.push(makeThread({ id: `t${i}`, title: `Thread ${i}` }));
+      many.push(makeFixtureThread({ id: `t${i}`, title: `Thread ${i}` }));
     }
     await seedThreads(many);
     const pane = makePane();
@@ -263,7 +258,7 @@ describe('<UnifiedThreadPicker> — filtering', () => {
   });
 
   it('does not render the overflow footer when results fit under the cap', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const pane = makePane();
     const { queryByTestId } = render(UnifiedThreadPicker, {
       open: true,
@@ -274,7 +269,7 @@ describe('<UnifiedThreadPicker> — filtering', () => {
   });
 
   it('resets the query on reopen', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const pane = makePane();
     const { getByTestId, rerender } = render(UnifiedThreadPicker, {
       open: true,
@@ -293,9 +288,9 @@ describe('<UnifiedThreadPicker> — filtering', () => {
 describe('<UnifiedThreadPicker> — keyboard', () => {
   it('ArrowDown / ArrowUp wrap the active index', async () => {
     await seedThreads([
-      makeThread({ id: 'a', title: 'Alpha' }),
-      makeThread({ id: 'b', title: 'Bravo' }),
-      makeThread({ id: 'c', title: 'Charlie' }),
+      makeFixtureThread({ id: 'a', title: 'Alpha' }),
+      makeFixtureThread({ id: 'b', title: 'Bravo' }),
+      makeFixtureThread({ id: 'c', title: 'Charlie' }),
     ]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
@@ -328,8 +323,8 @@ describe('<UnifiedThreadPicker> — keyboard', () => {
     // an already-open pane instead of loading into ours, and panes opened by
     // earlier tests in this file outlive them.
     await seedThreads([
-      makeThread({ id: 'ime-a', title: 'Alpha' }),
-      makeThread({ id: 'ime-b', title: 'Bravo' }),
+      makeFixtureThread({ id: 'ime-a', title: 'Alpha' }),
+      makeFixtureThread({ id: 'ime-b', title: 'Bravo' }),
     ]);
     const onClose = vi.fn();
     const pane = makePane();
@@ -349,7 +344,7 @@ describe('<UnifiedThreadPicker> — keyboard', () => {
   });
 
   it('Escape calls onClose', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const onClose = vi.fn();
     const pane = makePane();
     render(UnifiedThreadPicker, { open: true, pane, onClose });
@@ -363,7 +358,7 @@ describe('<UnifiedThreadPicker> — keyboard', () => {
 
 describe('<UnifiedThreadPicker> — interactions', () => {
   it('clicking a hit switches the pane and closes the dialog', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const onClose = vi.fn();
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, { open: true, pane, onClose });
@@ -373,7 +368,7 @@ describe('<UnifiedThreadPicker> — interactions', () => {
   });
 
   it('clicking the backdrop closes but clicking the dialog does not', async () => {
-    await seedThreads([makeThread({ id: 'a', title: 'Alpha' })]);
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
     const onClose = vi.fn();
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, { open: true, pane, onClose });
@@ -392,8 +387,8 @@ describe('<UnifiedThreadPicker> — interactions', () => {
 describe('<UnifiedThreadPicker> — status dots', () => {
   it('renders a status dot for non-idle threads and omits it when idle', async () => {
     await seedThreads([
-      makeThread({ id: 'idle', title: 'Quiet' }),
-      makeThread({ id: 'busy', title: 'Busy' }),
+      makeFixtureThread({ id: 'idle', title: 'Quiet' }),
+      makeFixtureThread({ id: 'busy', title: 'Busy' }),
     ]);
     markThreadRunning('busy');
     const pane = makePane();
@@ -414,7 +409,7 @@ describe('<UnifiedThreadPicker> — status dots', () => {
   });
 
   it("shows an unreachable computer's status still and labelled as its last report, once it has been down a while", async () => {
-    await seedThreads([makeThread({ id: 'remote', title: 'Remote' })]);
+    await seedThreads([makeFixtureThread({ id: 'remote', title: 'Remote' })]);
     vi.useFakeTimers();
     const laptop = stageBackend({ status: 'reconnecting' });
     // Newer than the claim the catalog read above made for home.
@@ -443,7 +438,7 @@ describe('<UnifiedThreadPicker> — status dots', () => {
 
   it('renders durable Interrupted from the thread row without a live event', async () => {
     await seedThreads([
-      makeThread({ id: 'interrupted', title: 'Stopped', hasIncompleteTurn: true }),
+      makeFixtureThread({ id: 'interrupted', title: 'Stopped', hasIncompleteTurn: true }),
     ]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
@@ -461,7 +456,7 @@ describe('<UnifiedThreadPicker> — status dots', () => {
 
   it('lets live status override durable Interrupted', async () => {
     await seedThreads([
-      makeThread({ id: 'interrupted', title: 'Stopped', hasIncompleteTurn: true }),
+      makeFixtureThread({ id: 'interrupted', title: 'Stopped', hasIncompleteTurn: true }),
     ]);
     markThreadRunning('interrupted');
     const pane = makePane();
@@ -482,7 +477,7 @@ describe('<UnifiedThreadPicker> — status dots', () => {
 describe('<UnifiedThreadPicker> — row metadata', () => {
   it('renders the project basename on the right of each row', async () => {
     await seedThreads([
-      makeThread({ id: 'a', title: 'Alpha', projectPath: '/home/me/work/alpha' }),
+      makeFixtureThread({ id: 'a', title: 'Alpha', projectPath: '/home/me/work/alpha' }),
     ]);
     const pane = makePane();
     const { getByTestId } = render(UnifiedThreadPicker, {
@@ -495,7 +490,7 @@ describe('<UnifiedThreadPicker> — row metadata', () => {
 
   it('renders a worktree badge when the thread was created in a worktree', async () => {
     await seedThreads([
-      makeThread({
+      makeFixtureThread({
         id: 'wt',
         title: 'Worktree thread',
         projectPath: '/home/me/work/alpha',

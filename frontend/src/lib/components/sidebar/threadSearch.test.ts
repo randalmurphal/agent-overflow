@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { threadGroupMatchesQuery, threadMatchesQuery } from './threadSearch';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
@@ -5,20 +6,15 @@ import { makeSettings } from '../../../test/helpers/settings';
 import type { Thread, ThreadGroup } from '../../types/models';
 import type { ThreadTicketLink } from '../../../../bindings/agent-overflow/internal/store/models';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     id: 't1',
     title: 'My Thread',
-    provider: 'claude',
     workspacePath: '/home/me/project',
     projectPath: '/home/me/project',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function ticketLink(): ThreadTicketLink {
@@ -36,8 +32,8 @@ describe('threadMatchesQuery', () => {
 
   it('does not match linked ticket key or title when issue trackers are off', () => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
-    expect(threadMatchesQuery(makeThread({ ticketLink: ticketLink() }), 'web-1')).toBe(false);
-    expect(threadMatchesQuery(makeThread({ ticketLink: ticketLink() }), 'retry cursor')).toBe(false);
+    expect(threadMatchesQuery(makeFixtureThread({ ticketLink: ticketLink() }), 'web-1')).toBe(false);
+    expect(threadMatchesQuery(makeFixtureThread({ ticketLink: ticketLink() }), 'retry cursor')).toBe(false);
   });
   it.each([
     ['matches everything when the query is empty (no filter)', {}, '', true],
@@ -53,19 +49,19 @@ describe('threadMatchesQuery', () => {
     ['matches on the linked ticket\'s title', { ticketLink: ticketLink() }, 'retry cursor', true],
     ['does not match a ticket the thread is not linked to', {}, 'web-1', false],
   ] as const)('%s', (_name, overrides, query, expected) => {
-    expect(threadMatchesQuery(makeThread(overrides), query)).toBe(expected);
+    expect(threadMatchesQuery(makeFixtureThread(overrides), query)).toBe(expected);
   });
 
   it('expects a pre-lowercased query — it lowercases the haystack, not the query', () => {
     // Callers normalize (ProjectsSection: query.trim().toLowerCase()). A raw
     // uppercase query is the caller's bug, and this pins that contract.
-    expect(threadMatchesQuery(makeThread({ title: 'Deploy' }), 'DEPLOY')).toBe(false);
-    expect(threadMatchesQuery(makeThread({ title: 'Deploy' }), 'deploy')).toBe(true);
+    expect(threadMatchesQuery(makeFixtureThread({ title: 'Deploy' }), 'DEPLOY')).toBe(false);
+    expect(threadMatchesQuery(makeFixtureThread({ title: 'Deploy' }), 'deploy')).toBe(true);
   });
 
   it.each(['workflow', 'workflow-studio', 'workflow-triage'] as const)('never matches %s threads', (mode) => {
-    expect(threadMatchesQuery(makeThread({ mode, title: 'Exact match' }), '')).toBe(false);
-    expect(threadMatchesQuery(makeThread({ mode, title: 'Exact match' }), 'exact')).toBe(false);
+    expect(threadMatchesQuery(makeFixtureThread({ mode, title: 'Exact match' }), '')).toBe(false);
+    expect(threadMatchesQuery(makeFixtureThread({ mode, title: 'Exact match' }), 'exact')).toBe(false);
   });
 });
 

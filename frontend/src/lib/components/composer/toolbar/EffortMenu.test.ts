@@ -23,7 +23,7 @@ import {
   applyFastModeState,
 } from '../../../stores/fastModeState.svelte';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     workspacePath: "/tmp",
     projectPath: "/tmp",
@@ -66,7 +66,7 @@ describe("<EffortMenu>", () => {
       ]));
       await ensureProviderModels("claude");
       return buildPane(
-        makeThread({
+        makeFixtureThread({
           provider: "claude",
           model: "claude-opus-4-6",
           contextWindow: 200000,
@@ -116,7 +116,7 @@ describe("<EffortMenu>", () => {
   });
 
   it("renders effort without context before model metadata is loaded", async () => {
-    const pane = await buildPane(makeThread({ provider: "claude" }));
+    const pane = await buildPane(makeFixtureThread({ provider: "claude" }));
     const { getByTestId } = render(EffortMenu, { props: { pane } });
     expect(triggerText(getByTestId)).toBe("High");
   });
@@ -140,7 +140,7 @@ describe("<EffortMenu>", () => {
     ]));
     await ensureProviderModels("codex");
     const pane = await buildPane(
-      makeThread({ provider: "codex", model: "gpt-5.4", contextWindow: 272000 }),
+      makeFixtureThread({ provider: "codex", model: "gpt-5.4", contextWindow: 272000 }),
     );
     const { getByTestId } = render(EffortMenu, { props: { pane } });
     expect(triggerText(getByTestId)).toBe("High · 272k");
@@ -168,7 +168,7 @@ describe("<EffortMenu>", () => {
       },
     ]));
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "claude-tui",
         model: "claude-opus-4-8",
         reasoningEffort: "xhigh",
@@ -187,7 +187,7 @@ describe("<EffortMenu>", () => {
     // fired on every Composer render and tripped unrelated "no console.error"
     // assertions. The trigger must still render the effort, just without the
     // context segment.
-    const pane = await buildPane(makeThread({ provider: "claude" }));
+    const pane = await buildPane(makeFixtureThread({ provider: "claude" }));
     // Clear any catalog warmed by the pane switch and make the fetch fail, so
     // the eager preload actually reaches its error path.
     resetProviderModelsForTest();
@@ -225,7 +225,7 @@ describe("<EffortMenu>", () => {
     ]));
     await ensureProviderModels("codex");
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.3-codex-spark",
         contextWindow: 128000,
@@ -255,7 +255,7 @@ describe("<EffortMenu>", () => {
     ]));
     await ensureProviderModels("claude");
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "claude",
         model: "claude-haiku-4-5",
         contextWindow: 200000,
@@ -286,7 +286,7 @@ describe("<EffortMenu>", () => {
     ]));
     await ensureProviderModels("claude");
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "claude",
         model: "claude-haiku-4-5",
         contextWindow: 200000,
@@ -300,7 +300,7 @@ describe("<EffortMenu>", () => {
   });
 
   it("renders Fast in the trigger when fast mode is enabled", async () => {
-    const pane = await buildPane(makeThread({ fastMode: true }));
+    const pane = await buildPane(makeFixtureThread({ fastMode: true }));
     const { getByTestId } = render(EffortMenu, { props: { pane } });
     expect(triggerText(getByTestId)).toBe("High · Fast");
   });
@@ -349,7 +349,7 @@ describe("<EffortMenu>", () => {
     }]));
     await ensureProviderModels(model.provider);
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: model.provider,
         model: model.slug,
         contextWindow: model.contextWindows![0].tokens,
@@ -367,13 +367,13 @@ describe("<EffortMenu>", () => {
   });
 
   it("renders xhigh as xHigh in the trigger", async () => {
-    const pane = await buildPane(makeThread({ reasoningEffort: "xhigh" }));
+    const pane = await buildPane(makeFixtureThread({ reasoningEffort: "xhigh" }));
     const { getByTestId } = render(EffortMenu, { props: { pane } });
     expect(triggerText(getByTestId)).toBe("xHigh");
   });
 
   it("closes immediately while an effort write is pending", async () => {
-    const pane = await buildPane(makeThread({ reasoningEffort: "medium" }));
+    const pane = await buildPane(makeFixtureThread({ reasoningEffort: "medium" }));
     let finish!: (thread: Thread) => void;
     const pending = new Promise<Thread>((resolve) => { finish = resolve; });
     const update = setBindingMock("UpdateThreadReasoningEffort", () => pending);
@@ -382,7 +382,7 @@ describe("<EffortMenu>", () => {
     await fireEvent.click(await findByRole("menuitem", { name: /Low/ }));
     expect(update.mock.calls).toEqual([["thread-1", "low"]]);
     expect(queryByRole("menu")).toBeNull();
-    finish(makeThread({ reasoningEffort: "low" }));
+    finish(makeFixtureThread({ reasoningEffort: "low" }));
     await pending;
   });
 
@@ -392,8 +392,8 @@ describe("<EffortMenu>", () => {
       reasoningEfforts: [], capabilities: [], contextWindows: [],
     }]));
     await ensureProviderModels("codex");
-    const pane = await buildPane(makeThread({ provider: "codex", model: "gpt-known", fastMode: true }));
-    setBindingMock("UpdateThreadFastMode", async () => makeThread({ provider: "codex", model: "gpt-known", fastMode: false }));
+    const pane = await buildPane(makeFixtureThread({ provider: "codex", model: "gpt-known", fastMode: true }));
+    setBindingMock("UpdateThreadFastMode", async () => makeFixtureThread({ provider: "codex", model: "gpt-known", fastMode: false }));
     const { getByTestId, findByRole } = render(EffortMenu, { props: { pane } });
     await fireEvent.click(getByTestId("composer-effort-trigger"));
     await fireEvent.click(await findByRole("menuitem", { name: /^Off$/ }));
@@ -402,7 +402,7 @@ describe("<EffortMenu>", () => {
 
   it("calls UpdateThreadFastMode when toggling Fast Mode", async () => {
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         model: "claude-opus-4-6",
         fastMode: false,
       }),
@@ -423,7 +423,7 @@ describe("<EffortMenu>", () => {
       },
     ]));
     setBindingMock("UpdateThreadFastMode", async () =>
-      makeThread({ fastMode: true }),
+      makeFixtureThread({ fastMode: true }),
     );
     const { getByTestId, findAllByRole } = render(EffortMenu, {
       props: { pane },
@@ -447,7 +447,7 @@ describe("<EffortMenu>", () => {
     // only job is to render what the catalog advertised — and to label the two
     // top tiers the way the Go catalog does (provider.effortLabel), since the
     // wire sends no label of its own for them.
-    const updated = makeThread({
+    const updated = makeFixtureThread({
       provider: "codex",
       model: "gpt-5.6-sol",
       reasoningEffort: "ultra",
@@ -470,7 +470,7 @@ describe("<EffortMenu>", () => {
       },
     ]));
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.6-sol",
         reasoningEffort: "high",
@@ -496,7 +496,7 @@ describe("<EffortMenu>", () => {
 
   it("uses model reasoning metadata so Codex does not show Max", async () => {
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         contextWindow: 272000,
@@ -549,7 +549,7 @@ describe("<EffortMenu>", () => {
     await ensureProviderModels("codex");
 
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         reasoningEffort: "medium",
@@ -573,7 +573,7 @@ describe("<EffortMenu>", () => {
       resolveModels = resolve;
     });
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         contextWindow: 272000,
@@ -604,7 +604,7 @@ describe("<EffortMenu>", () => {
 
   it("renders available context rows and updates the thread context window", async () => {
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         contextWindow: 272000,
@@ -623,7 +623,7 @@ describe("<EffortMenu>", () => {
       },
     ]));
     setBindingMock("UpdateThreadContextWindow", async () =>
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         contextWindow: 1000000,
@@ -645,7 +645,7 @@ describe("<EffortMenu>", () => {
 
   it("does not render a context selector for single-window models", async () => {
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.2",
         contextWindow: 272000,
@@ -675,7 +675,7 @@ describe("<EffortMenu>", () => {
 
   it("refreshes context rows after same-provider model catalog invalidation", async () => {
     const pane = await buildPane(
-      makeThread({
+      makeFixtureThread({
         provider: "codex",
         model: "gpt-5.5",
         contextWindow: 272000,

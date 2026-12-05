@@ -13,7 +13,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -41,7 +41,7 @@ describe('App integration — agent-mode toggle', () => {
   });
 
   it('toggles chat → plan via the composer button and calls UpdateThreadMode', async () => {
-    const thread = makeThread({ title: 'Default Thread', mode: 'chat' });
+    const thread = makeIntegrationThread({ title: 'Default Thread', mode: 'chat' });
     const update = setBindingMock('UpdateThreadMode', async (_id, mode) => ({
       ...thread,
       mode: mode as Thread['mode'],
@@ -58,7 +58,7 @@ describe('App integration — agent-mode toggle', () => {
   });
 
   it('surfaces an error toast when UpdateThreadMode rejects', async () => {
-    const thread = makeThread({ title: 'Reject Thread', mode: 'chat' });
+    const thread = makeIntegrationThread({ title: 'Reject Thread', mode: 'chat' });
     setBindingMock('UpdateThreadMode', async () => {
       throw new Error('backend down');
     });

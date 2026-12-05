@@ -14,7 +14,7 @@ import {
   installAnimateShim,
   installAppDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -28,7 +28,7 @@ describe('App integration — thread creation', () => {
   });
 
   it('opens an unpersisted draft placeholder from the per-project pencil with the normal composer controls', async () => {
-    const existing = makeThread({ id: 'existing', title: 'Existing Thread' });
+    const existing = makeIntegrationThread({ id: 'existing', title: 'Existing Thread' });
     setBindingMock('ListThreads', async () => [existing]);
     seedSidebarProject([existing]);
     // No CreateThread should be called until the user actually types.
@@ -92,7 +92,7 @@ describe('App integration — thread creation', () => {
   });
 
   it('surfaces backend error when draft materialization fails on first input', async () => {
-    const existing = makeThread({ id: 'existing', title: 'Existing Thread' });
+    const existing = makeIntegrationThread({ id: 'existing', title: 'Existing Thread' });
     setBindingMock('ListThreads', async () => [existing]);
     seedSidebarProject([existing]);
     setBindingMock('CreateThread', async () => {

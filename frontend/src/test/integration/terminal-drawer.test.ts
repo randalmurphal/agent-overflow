@@ -29,7 +29,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -90,7 +90,7 @@ async function waitForTerminalDrawer(rendered: { getByTestId: (id: string) => HT
   });
 }
 
-async function mountWithActiveThread(thread: Thread = makeThread({ title: 'Terminal Thread' })) {
+async function mountWithActiveThread(thread: Thread = makeIntegrationThread({ title: 'Terminal Thread' })) {
   installAppDefaults();
   setBindingMock('ListThreads', async () => [thread]);
   seedSidebarProject([thread]);

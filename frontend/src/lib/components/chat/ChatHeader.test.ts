@@ -58,7 +58,7 @@ beforeAll(() => {
   }
 });
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     title: 'My awesome thread',
     workspacePath: '/tmp/ws',
@@ -74,7 +74,7 @@ async function switchTo(pane: ReturnType<typeof createThreadPane>, thread: Threa
   await pane.switchThread(thread);
 }
 
-async function buildPane(thread: Thread = makeThread()) {
+async function buildPane(thread: Thread = makeFixtureThread()) {
   // GitActionsControl calls GetGitStatus on mount; keep it a no-repo
   // so that component renders nothing and doesn't distract the tests.
   setBindingMock('GetGitStatus', async () => ({
@@ -108,7 +108,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('keeps its bottom border above the timeline fade overdraw', async () => {
-    const pane = await buildPane(makeThread({ title: 'Layered header' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Layered header' }));
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     const header = getByTestId('chat-header');
     expect(header.classList).toContain('relative');
@@ -116,7 +116,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('shows the thread title as a button in view mode', async () => {
-    const pane = await buildPane(makeThread({ title: 'Shipping design' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Shipping design' }));
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
     const title = getByTestId('chat-header-title');
@@ -125,7 +125,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('switches to an input on title right-click and commits the rename on Enter', async () => {
-    const pane = await buildPane(makeThread({ title: 'Old name' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Old name' }));
     // RenameThread resolves to void; ChatHeader then re-reads via GetThread.
     const rename = setBindingMock('RenameThread', async () => undefined);
     setBindingMock('GetThread', async () => ({
@@ -151,7 +151,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('left-click on the title does not enter rename mode (drag handle only)', async () => {
-    const pane = await buildPane(makeThread({ title: 'Stays' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Stays' }));
     const { getByTestId, queryByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
     await fireEvent.click(getByTestId('chat-header-title'));
@@ -160,7 +160,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('cancels the rename when Escape is pressed without calling the binding', async () => {
-    const pane = await buildPane(makeThread({ title: 'Keep me' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Keep me' }));
     const rename = setBindingMock('RenameThread', async () => pane.thread as Thread);
     const { getByTestId, queryByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
@@ -178,7 +178,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('skips the RenameThread call when the draft is empty or unchanged', async () => {
-    const pane = await buildPane(makeThread({ title: 'Same' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Same' }));
     const rename = setBindingMock('RenameThread', async () => pane.thread as Thread);
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
@@ -202,7 +202,7 @@ describe('<ChatHeader>', () => {
   });
 
   it('surfaces the error on the pane when RenameThread rejects', async () => {
-    const pane = await buildPane(makeThread({ title: 'Old' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Old' }));
     setBindingMock('RenameThread', async () => {
       throw new Error('backend said no');
     });
@@ -247,7 +247,7 @@ describe('<ChatHeader>', () => {
       updatedAt: now,
       archived: false,
     });
-    const pane = await buildPane(makeThread({ isDraft: false }));
+    const pane = await buildPane(makeFixtureThread({ isDraft: false }));
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
     const crumb = getByTestId('chat-header-project') as HTMLButtonElement;
@@ -270,7 +270,7 @@ describe('<ChatHeader>', () => {
       updatedAt: now,
       archived: false,
     });
-    const pane = await buildPane(makeThread({ isDraft: true }));
+    const pane = await buildPane(makeFixtureThread({ isDraft: true }));
     const { getByTestId, findByRole } = render(ChatHeader, { props: { pane } });
     await tick();
     const crumb = getByTestId('chat-header-project') as HTMLButtonElement;
@@ -301,7 +301,7 @@ describe('<ChatHeader>', () => {
   it('renders a close button that destroys the pane', async () => {
     // Explicit paneId so destroyPane(pane.paneId) matches the registry key.
     const pane = createThreadPane({ paneId: 'to-close' });
-    await switchTo(pane, makeThread({ id: 'close-thread', title: 'Closes' }));
+    await switchTo(pane, makeFixtureThread({ id: 'close-thread', title: 'Closes' }));
     registerPaneForTest('to-close', pane);
     setPaneLayoutItemsForTest([
       { id: 'main-item', paneId: 'main', kind: 'thread', widthPx: 1 },
@@ -319,9 +319,9 @@ describe('<ChatHeader>', () => {
   // is more than one pane to tell apart and never in compact layout.
   async function renderTwoPaneHeader(): Promise<{ focused: ReturnType<typeof createThreadPane>; other: ReturnType<typeof createThreadPane> }> {
     const focused = createThreadPane({ paneId: 'main' });
-    await switchTo(focused, makeThread({ id: 'focused-thread', title: 'Focused' }));
+    await switchTo(focused, makeFixtureThread({ id: 'focused-thread', title: 'Focused' }));
     const other = createThreadPane({ paneId: 'other' });
-    other.replaceThread(makeThread({ id: 'other-thread', title: 'Other' }));
+    other.replaceThread(makeFixtureThread({ id: 'other-thread', title: 'Other' }));
     registerPaneForTest('main', focused);
     registerPaneForTest('other', other);
     setPaneLayoutItemsForTest([
@@ -364,7 +364,7 @@ describe('<ChatHeader>', () => {
 
   it('omits the line when the strip holds a single pane', async () => {
     const pane = createThreadPane({ paneId: 'main' });
-    await switchTo(pane, makeThread({ id: 'solo-thread', title: 'Solo' }));
+    await switchTo(pane, makeFixtureThread({ id: 'solo-thread', title: 'Solo' }));
     registerPaneForTest('main', pane);
     setPaneLayoutItemsForTest([
       { id: 'main-item', paneId: 'main', kind: 'thread', widthPx: 1 },
@@ -424,7 +424,7 @@ describe('<ChatHeader>', () => {
 
   it('shows no attention line on a lone pane', async () => {
     const pane = createThreadPane({ paneId: 'main' });
-    await switchTo(pane, makeThread({ id: 'lone-thread', title: 'Lone' }));
+    await switchTo(pane, makeFixtureThread({ id: 'lone-thread', title: 'Lone' }));
     registerPaneForTest('main', pane);
     setPaneLayoutItemsForTest([{ id: 'main-item', paneId: 'main', kind: 'thread', widthPx: 1 }]);
     setThreadStatus('lone-thread', 'pending-approval');
@@ -533,7 +533,7 @@ describe('<ChatHeader>', () => {
   }
 
   it('shows a spinner beside the title from the pick until the completion event', async () => {
-    const pane = await buildPane(makeThread({ title: 'New Thread' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'New Thread' }));
     const regenerate = setBindingMock('RegenerateThreadTitle', async () => undefined);
 
     const view = render(ChatHeader, { props: { pane } });
@@ -601,7 +601,7 @@ describe('<ChatHeader> under compact', () => {
 
   it('shows a back button that returns to the list, and no close button', async () => {
     const pane = createThreadPane({ paneId: 'main' });
-    await switchTo(pane, makeThread({ id: 'compact-thread', title: 'Compact' }));
+    await switchTo(pane, makeFixtureThread({ id: 'compact-thread', title: 'Compact' }));
     registerPaneForTest('main', pane);
     setPaneLayoutItemsForTest([{ id: 'main-item', paneId: 'main', kind: 'thread', widthPx: 1 }]);
     showCompactThread();
@@ -614,7 +614,7 @@ describe('<ChatHeader> under compact', () => {
   });
 
   it('regenerates the title from the actions menu and shows the spinner on the title row', async () => {
-    const pane = await buildPane(makeThread({ title: 'New Thread' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'New Thread' }));
     const regenerate = setBindingMock('RegenerateThreadTitle', async () => undefined);
     const { getByTestId, findByRole } = render(ChatHeader, { props: { pane } });
     await tick();
@@ -645,7 +645,7 @@ describe('<ChatHeader> under compact', () => {
       updatedAt: now,
       archived: false,
     });
-    const pane = await buildPane(makeThread({ branch: 'feature/a-very-long-branch-name', isDraft: false, workspacePath: '/tmp/proj' }));
+    const pane = await buildPane(makeFixtureThread({ branch: 'feature/a-very-long-branch-name', isDraft: false, workspacePath: '/tmp/proj' }));
     const { getByTestId, queryByTestId, findByRole } = render(ChatHeader, { props: { pane } });
     await tick();
     const facts = getByTestId('chat-header-facts');
@@ -677,7 +677,7 @@ describe('<ChatHeader> under compact', () => {
   });
 
   it('shows no branch or worktree for a thread outside every project, and no empty facts row', async () => {
-    const pane = await buildPane(makeThread({ projectId: '', projectPath: '', workspacePath: '/config/agents/ops', agentId: 'ops' }));
+    const pane = await buildPane(makeFixtureThread({ projectId: '', projectPath: '', workspacePath: '/config/agents/ops', agentId: 'ops' }));
     const { queryByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
     expect(queryByTestId('chat-header-facts')).toBeNull();
@@ -689,7 +689,7 @@ describe('<ChatHeader> under compact', () => {
   it('marks a linked worktree with the accent git folder', async () => {
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
     setBindingMock('GitListBranches', async () => []);
-    const pane = await buildPane(makeThread({ workspacePath: '/tmp/proj/.worktrees/wt-1', projectPath: '/tmp/proj' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/tmp/proj/.worktrees/wt-1', projectPath: '/tmp/proj' }));
     const { getByTestId } = render(ChatHeader, { props: { pane } });
     await tick();
     const worktree = getByTestId('chat-header-worktree');
@@ -710,7 +710,7 @@ describe('<ChatHeader> under compact', () => {
     stageBackend();
     noteThread('thread-1', '');
     try {
-      const pane = await buildPane(makeThread());
+      const pane = await buildPane(makeFixtureThread());
       const { getByTestId } = render(ChatHeader, { props: { pane } });
       await tick();
       const segments = Array.from(
@@ -731,7 +731,7 @@ describe('<ChatHeader> under compact', () => {
   it('full layout has no back button', async () => {
     setCompactLayoutForTest(false);
     const pane = createThreadPane({ paneId: 'main' });
-    await switchTo(pane, makeThread({ id: 'full-thread', title: 'Full' }));
+    await switchTo(pane, makeFixtureThread({ id: 'full-thread', title: 'Full' }));
     registerPaneForTest('main', pane);
     setPaneLayoutItemsForTest([{ id: 'main-item', paneId: 'main', kind: 'thread', widthPx: 1 }]);
     const { queryByTestId } = render(ChatHeader, { props: { pane } });

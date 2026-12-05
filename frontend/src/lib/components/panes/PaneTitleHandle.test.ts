@@ -19,7 +19,7 @@ import { __resetEntityIndexForTest, noteThread } from '../../transport/entityInd
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     title: 'Title',
     workspacePath: '/tmp/ws',
@@ -29,14 +29,14 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
   });
 }
 
-async function buildPane(thread: Thread = makeThread(), paneId = 'main') {
+async function buildPane(thread: Thread = makeFixtureThread(), paneId = 'main') {
   return buildRegisteredPane(thread, [], paneId);
 }
 
 describe('<PaneTitleHandle>', () => {
 
   it('defaults to the pane-title testid and renders the thread title as a button', async () => {
-    const pane = await buildPane(makeThread({ title: 'Defaulted' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'Defaulted' }));
     const { getByTestId } = render(PaneTitleHandle, { props: { pane } });
     await tick();
     const title = getByTestId('pane-title');
@@ -48,10 +48,10 @@ describe('<PaneTitleHandle>', () => {
     __resetEntityIndexForTest();
     stageBackend({ id: 'laptop', name: 'Laptop' });
     try {
-      const here = makeThread({ id: 'here', title: 'Ops', agentId: 'a1' });
+      const here = makeFixtureThread({ id: 'here', title: 'Ops', agentId: 'a1' });
       noteThread('here', HOME_BACKEND);
       noteThread('there', 'laptop');
-      replaceAllThreads([here, makeThread({ id: 'there', title: 'Ops', agentId: 'a2' })]);
+      replaceAllThreads([here, makeFixtureThread({ id: 'there', title: 'Ops', agentId: 'a2' })]);
       const pane = await buildPane(here);
       const { getByTestId } = render(PaneTitleHandle, { props: { pane } });
       await tick();
@@ -78,7 +78,7 @@ describe('<PaneTitleHandle>', () => {
     // line; the scroller fades the edge with more text behind it and
     // swipes sideways. jsdom does no layout, so the contract is the
     // structure and the fade custom properties a scroll drives.
-    const pane = await buildPane(makeThread({ title: 'A title long enough to run past a phone header' }));
+    const pane = await buildPane(makeFixtureThread({ title: 'A title long enough to run past a phone header' }));
     const { getByTestId } = render(PaneTitleHandle, { props: { pane, fade: true } });
     await tick();
     const title = getByTestId('pane-title');
@@ -120,7 +120,7 @@ describe('<PaneTitleHandle>', () => {
     // pane.thread.id subscribes the reset effect to that field, so without the
     // id-change guard those same-id reassignments would re-run it and drop the
     // user's in-flight draft. The reset must fire ONLY on a real id change.
-    const pane = await buildPane(makeThread({ id: 'thread-1', title: 'Original' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-1', title: 'Original' }));
     const { getByTestId, queryByTestId } = render(PaneTitleHandle, { props: { pane } });
     await tick();
 
@@ -137,7 +137,7 @@ describe('<PaneTitleHandle>', () => {
     expect(stillEditing.value).toBe('My Draft');
 
     // An actual thread swap (different id) cancels the rename.
-    pane.replaceThread(makeThread({ id: 'thread-2', title: 'Other' }));
+    pane.replaceThread(makeFixtureThread({ id: 'thread-2', title: 'Other' }));
     await tick();
     expect(queryByTestId('pane-title-input')).toBeNull();
     expect(getByTestId('pane-title')).toHaveTextContent('Other');
@@ -147,7 +147,7 @@ describe('<PaneTitleHandle>', () => {
     setBindingMock('RenameThread', async () => {
       throw new TransportError('assistant_name_taken', 'The assistant "Ops" already has that name; names are unique on this computer.');
     });
-    const pane = await buildPane(makeThread({ id: 'thread-1', title: 'Original' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-1', title: 'Original' }));
     const { getByTestId } = render(PaneTitleHandle, { props: { pane } });
     await tick();
 
@@ -166,7 +166,7 @@ describe('<PaneTitleHandle>', () => {
     setBindingMock('RenameThread', async () => {
       throw new Error('database is locked');
     });
-    const pane = await buildPane(makeThread({ id: 'thread-1', title: 'Original' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-1', title: 'Original' }));
     const { getByTestId } = render(PaneTitleHandle, { props: { pane } });
     await tick();
 

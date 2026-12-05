@@ -18,7 +18,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -31,7 +31,7 @@ beforeAll(installAnimateShim);
 // NOTE: callers should install SendMessageWithOptions / InterruptTurn mocks themselves
 // before calling this function. The helper intentionally does not overwrite
 // them so per-test mocks survive.
-async function mountWithActiveThread(thread: Thread = makeThread({ title: 'Messaging Spec Thread' })) {
+async function mountWithActiveThread(thread: Thread = makeIntegrationThread({ title: 'Messaging Spec Thread' })) {
   installAppDefaults();
   setBindingMock('ListThreads', async () => [thread]);
   seedSidebarProject([thread]);
@@ -52,14 +52,14 @@ describe('App integration — messaging flow', () => {
     resetAppState();
     // Default SendMessageWithOptions + InterruptTurn mocks — tests that need to spy
     // or reject reassign these with fresh `setBindingMock` calls.
-    setBindingMock('SendMessageWithOptions', async () => makeThread({ id: 'thread-1' }));
+    setBindingMock('SendMessageWithOptions', async () => makeIntegrationThread({ id: 'thread-1' }));
     setBindingMock('InterruptTurn', async () => {});
   });
 
   it('sends a message and clears the composer draft', async () => {
     const { getByLabelText, getByTestId } = await mountWithActiveThread();
     // Re-assign the mock AFTER mount so the call count starts at 0.
-    const sendMock = setBindingMock('SendMessageWithOptions', async () => makeThread({ id: 'thread-1' }));
+    const sendMock = setBindingMock('SendMessageWithOptions', async () => makeIntegrationThread({ id: 'thread-1' }));
 
     // Composer textarea is keyed with aria-label "Message input".
     const textarea = getByLabelText('Message Input') as HTMLTextAreaElement;
@@ -99,7 +99,7 @@ describe('App integration — messaging flow', () => {
     // (Claude Code's commandQueue + useQueueProcessor; Codex's
     // VecDeque<QueuedUserMessage> + maybe_send_next_queued_input).
     const { getByLabelText } = await mountWithActiveThread();
-    const sendMock = setBindingMock('SendMessageWithOptions', async () => makeThread({ id: 'thread-1' }));
+    const sendMock = setBindingMock('SendMessageWithOptions', async () => makeIntegrationThread({ id: 'thread-1' }));
     const textarea = getByLabelText('Message Input') as HTMLTextAreaElement;
 
     emitWailsEvent('provider:turn_started', {
@@ -146,16 +146,16 @@ describe('App integration — messaging flow', () => {
     // is keyed globally and survives".
     const paneMod = await import('../../lib/stores/panes.svelte');
     const pane = paneMod.getMainPane();
-    setBindingMock('SwitchThread', async () => makeThread({ id: 'thread-2', title: 'Other' }));
-    await pane.switchThread(makeThread({ id: 'thread-2', title: 'Other' }));
+    setBindingMock('SwitchThread', async () => makeIntegrationThread({ id: 'thread-2', title: 'Other' }));
+    await pane.switchThread(makeIntegrationThread({ id: 'thread-2', title: 'Other' }));
     await flush();
     // thread-1's queue is still intact even though we're now on thread-2.
     expect(getQueueForThread('thread-1').map((item) => item.message)).toEqual(['queue this']);
     expect(getQueueForThread('thread-2')).toEqual([]);
 
     // Switch back.
-    setBindingMock('SwitchThread', async () => makeThread({ id: 'thread-1' }));
-    await pane.switchThread(makeThread({ id: 'thread-1' }));
+    setBindingMock('SwitchThread', async () => makeIntegrationThread({ id: 'thread-1' }));
+    await pane.switchThread(makeIntegrationThread({ id: 'thread-1' }));
     await flush();
     expect(getQueueForThread('thread-1').map((item) => item.message)).toEqual(['queue this']);
   });

@@ -2,6 +2,7 @@
 // Rename, Fork (when fork-able), Mark Unread, pin controls, Copy Path,
 // Copy Thread ID, Delete (when not a child thread).
 
+import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -34,20 +35,15 @@ import { closeThreadTicketFinder, threadTicketFinding } from '../../stores/threa
 import { OBSERVE_SCOPES, pairViewOnly, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { entryRecordForTest, setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
-    title: 'Test thread',
-    provider: 'claude',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
+    mode: undefined,
     workspacePath: '/tmp/ws',
     projectPath: '/tmp/ws',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     sessionRef: 'session-1',
     ...overrides,
-  };
+  });
 }
 
 function renderMenu(thread: Thread) {
@@ -85,7 +81,7 @@ describe('<ThreadContextMenu> single-row menu', () => {
   });
 
   it('renders the full item set in order when fork-able and not a child', () => {
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     expect(visibleLabels(baseElement)).toEqual([
       'Open in New Pane',
       'Rename Thread',
@@ -100,7 +96,7 @@ describe('<ThreadContextMenu> single-row menu', () => {
   });
 
   it('hides Fork Thread when the source has no session reference yet', () => {
-    const { baseElement } = renderMenu(makeThread({ sessionRef: undefined }));
+    const { baseElement } = renderMenu(makeFixtureThread({ sessionRef: undefined }));
     const labels = visibleLabels(baseElement);
     expect(labels).not.toContain('Fork Thread');
     // Other items remain so the gating is targeted, not blanket-disabling.
@@ -112,7 +108,7 @@ describe('<ThreadContextMenu> single-row menu', () => {
     // sessionRef is present, so the only thing hiding Fork is the provider
     // capability gate: claude-tui forks inside the real TUI (via take-control),
     // not through AO's fork-thread path.
-    const { baseElement } = renderMenu(makeThread({ provider: 'claude-tui' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ provider: 'claude-tui' }));
     const labels = visibleLabels(baseElement);
     expect(labels).not.toContain('Fork Thread');
     expect(labels).toContain('Rename Thread');
@@ -120,14 +116,14 @@ describe('<ThreadContextMenu> single-row menu', () => {
   });
 
   it('omits Archive Thread but keeps Delete for a terminal thread', () => {
-    const { baseElement } = renderMenu(makeThread({ mode: 'terminal' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ mode: 'terminal' }));
     const labels = visibleLabels(baseElement);
     expect(labels).not.toContain('Archive Thread');
     expect(labels).toContain('Delete');
   });
 
   it('shows move-to-back and unpin controls for a front-burner thread', () => {
-    const { baseElement } = renderMenu(makeThread({ pinnedAt: 1, pinGroup: 0 }));
+    const { baseElement } = renderMenu(makeFixtureThread({ pinnedAt: 1, pinGroup: 0 }));
     expect(visibleLabels(baseElement)).toEqual([
       'Open in New Pane',
       'Rename Thread',
@@ -143,7 +139,7 @@ describe('<ThreadContextMenu> single-row menu', () => {
   });
 
   it('shows move-to-front and unpin controls for a back-burner thread', () => {
-    const { baseElement } = renderMenu(makeThread({ pinnedAt: 1, pinGroup: 1 }));
+    const { baseElement } = renderMenu(makeFixtureThread({ pinnedAt: 1, pinGroup: 1 }));
     const labels = visibleLabels(baseElement);
     expect(labels).toContain('Move to Front Burner');
     expect(labels).toContain('Unpin Thread');
@@ -152,7 +148,7 @@ describe('<ThreadContextMenu> single-row menu', () => {
 
   it('does not expose single-thread pin controls in a bulk menu', () => {
     setThreadSelection(['thread-1', 'thread-2']);
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     const labels = visibleLabels(baseElement);
     expect(labels).not.toContain('Pin Thread');
     expect(labels).not.toContain('Unpin Thread');
@@ -179,7 +175,7 @@ describe('<ThreadContextMenu> Archive Thread', () => {
     document.body.appendChild(anchor);
     const { getByRole, queryByRole } = render(ThreadContextMenu, {
       props: {
-        thread: makeThread({ id: 'arch-off' }),
+        thread: makeFixtureThread({ id: 'arch-off' }),
         pane: createThreadPane(),
         anchor,
         open: true,
@@ -199,7 +195,7 @@ describe('<ThreadContextMenu> Archive Thread', () => {
   it('confirms first when confirmArchive is on, archiving only after confirm', async () => {
     await primeSettings({ confirmArchive: true });
     const archive = setBindingMock('ArchiveThread', vi.fn(async () => ({})));
-    const { getByRole } = renderMenu(makeThread({ id: 'arch-on' }));
+    const { getByRole } = renderMenu(makeFixtureThread({ id: 'arch-on' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Archive Thread' }));
     await tick();
 
@@ -217,8 +213,8 @@ describe('<ThreadContextMenu> Archive Thread', () => {
   it('toasts a failed archive in a bulk archive that closed its own pane', async () => {
     await primeSettings({ confirmArchive: false });
     resetToastsForTest();
-    const first = makeThread({ id: 'thread-1' });
-    replaceAllThreads([first, makeThread({ id: 'thread-2' })]);
+    const first = makeFixtureThread({ id: 'thread-1' });
+    replaceAllThreads([first, makeFixtureThread({ id: 'thread-2' })]);
     setBindingMock('ArchiveThread', async (id: string) => {
       if (id === 'thread-2') throw new Error('archive refused');
     });
@@ -261,7 +257,7 @@ describe('<ThreadContextMenu> without threads:operate', () => {
   }
 
   it('disables every mutating single-thread row with the reason, leaving Copy live', () => {
-    const { baseElement } = renderMenu(makeThread({ projectId: 'project-1', pinnedAt: 1, pinGroup: 0 }));
+    const { baseElement } = renderMenu(makeFixtureThread({ projectId: 'project-1', pinnedAt: 1, pinGroup: 0 }));
     for (const label of [
       'Rename Thread',
       'Fork Thread',
@@ -287,7 +283,7 @@ describe('<ThreadContextMenu> without threads:operate', () => {
     const archive = setBindingMock('ArchiveThread', vi.fn(async () => ({})));
     const { baseElement } = render(ThreadContextMenu, {
       props: {
-        thread: makeThread(),
+        thread: makeFixtureThread(),
         pane: createThreadPane(),
         anchor: document.body,
         open: true,
@@ -302,9 +298,9 @@ describe('<ThreadContextMenu> without threads:operate', () => {
   });
 
   it('disables the bulk rows when any selected thread lacks the grant', () => {
-    replaceAllThreads([makeThread({ id: 'a' }), makeThread({ id: 'b' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'a' }), makeFixtureThread({ id: 'b' })]);
     setThreadSelection(['a', 'b']);
-    const { baseElement } = renderMenu(makeThread({ id: 'a' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'a' }));
     for (const label of ['Mark unread (2)', 'Archive (2)', 'Delete (2)']) {
       const row = item(baseElement, label);
       expect(row.getAttribute('aria-disabled'), label).toBe('true');
@@ -337,7 +333,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async (ids: string[]) => { deletedId = ids[0]; return {}; });
 
-    const { getByRole, queryByRole } = renderMenu(makeThread({ id: 'ctx-off' }));
+    const { getByRole, queryByRole } = renderMenu(makeFixtureThread({ id: 'ctx-off' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete' }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
 
@@ -353,7 +349,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async (ids: string[]) => { deletedId = ids[0]; return {}; });
 
-    const { getByRole } = renderMenu(makeThread({ id: 'ctx-on' }));
+    const { getByRole } = renderMenu(makeFixtureThread({ id: 'ctx-on' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete' }));
     await tick();
 
@@ -375,8 +371,8 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     resetToastsForTest();
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async () => { throw new Error('delete refused'); });
-    const first = makeThread({ id: 'thread-1' });
-    replaceAllThreads([first, makeThread({ id: 'thread-2' })]);
+    const first = makeFixtureThread({ id: 'thread-1' });
+    replaceAllThreads([first, makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
     const pane = await buildPane(first, [], 'pane-bulk-delete');
     const anchor = document.createElement('div');
@@ -405,7 +401,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     // multi-thread delete always confirms — so the dialog must appear and
     // nothing is deleted until the user confirms.
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await tick();
 
@@ -422,7 +418,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
       [1, 'Its worker is deleted with it.'],
     ] as const) {
       setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers }));
-      const view = renderMenu(makeThread({ id: `owner-${workers}` }));
+      const view = renderMenu(makeFixtureThread({ id: `owner-${workers}` }));
       await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
       const dialog = () => view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]');
       await waitFor(() => expect(dialog()?.textContent).toContain(
@@ -441,7 +437,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
       [{ workers: 2, remoteWorkers: true }, 'Its 2 workers are deleted with it. Workers it spawned on other computers are deleted there too.'],
     ] as const) {
       setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, ...dependents }));
-      const view = renderMenu(makeThread({ id: `remote-owner-${dependents.workers}` }));
+      const view = renderMenu(makeFixtureThread({ id: `remote-owner-${dependents.workers}` }));
       await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
       const dialog = () => view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]');
       await waitFor(() => expect(dialog()?.textContent).toContain(
@@ -450,7 +446,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
       view.unmount();
     }
     const counted = setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 1, remoteWorkers: false }));
-    const view = renderMenu(makeThread({ id: 'local-owner' }));
+    const view = renderMenu(makeFixtureThread({ id: 'local-owner' }));
     await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
     await waitFor(() => expect(view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain('Its worker is deleted with it.'));
     expect(counted).toHaveBeenCalledWith(['local-owner']);
@@ -461,9 +457,9 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
   it('says workers the selection spawned on other computers are deleted there too in the bulk delete confirm', async () => {
     await primeSettings({ confirmDelete: false });
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0, remoteWorkers: true }));
-    replaceAllThreads([makeThread({ id: 'thread-1' }), makeThread({ id: 'thread-2' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await waitFor(() => expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(
       'This will permanently delete 2 threads and all their messages. This action cannot be undone. Workers they spawned on other computers are deleted there too.',
@@ -479,7 +475,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     ]) {
       const counted = setBindingMock('GetDeleteDependents', read);
       const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-      const view = renderMenu(makeThread({ id: 'plain' }));
+      const view = renderMenu(makeFixtureThread({ id: 'plain' }));
       await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
       await waitFor(() => expect(counted).toHaveBeenCalledWith(['plain']));
       await waitFor(() => expect(confirmButton(view.baseElement)?.disabled).toBe(false));
@@ -499,7 +495,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     let answer: (counts: object) => void = () => {};
     setBindingMock('GetDeleteDependents', () => new Promise((resolve) => { answer = resolve; }));
     const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-    const view = renderMenu(makeThread({ id: 'early' }));
+    const view = renderMenu(makeFixtureThread({ id: 'early' }));
     await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
     await tick();
     const confirm = confirmButton(view.baseElement)!;
@@ -520,9 +516,9 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     let fail: (err: Error) => void = () => {};
     setBindingMock('GetDeleteDependents', () => new Promise((_resolve, reject) => { fail = reject; }));
     const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-    replaceAllThreads([makeThread({ id: 'thread-1' }), makeThread({ id: 'thread-2' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await tick();
     expect(confirmButton(baseElement)?.disabled).toBe(true);
@@ -542,7 +538,7 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     await primeSettings({ confirmDelete: true });
     setBindingMock('GetDeleteDependents', async () => { throw new Error('database is locked'); });
     const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-    const view = renderMenu(makeThread({ id: 'unchecked' }));
+    const view = renderMenu(makeFixtureThread({ id: 'unchecked' }));
     await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
     await waitFor(() => expect(view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(
       'This will permanently delete this thread and all its messages. This action cannot be undone. Its sub-threads could not be checked; any it has are deleted too, here and on other computers.',
@@ -558,9 +554,9 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
   it('deletes a selection on a computer on v0.0.19 one thread at a time', async () => {
     await primeSettings({ confirmDelete: false });
     answerAsV0019();
-    replaceAllThreads([makeThread({ id: 'thread-1' }), makeThread({ id: 'thread-2' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await waitFor(() => expect(confirmButton(baseElement)?.disabled).toBe(false));
     expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).not.toContain('could not be checked');
@@ -575,9 +571,9 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     const counted = setBindingMock('GetDeleteDependents', async (ids: string[]) => ({
       pastThreads: 0, helpers: 0, workers: ids.length === 2 ? 3 : 0,
     }));
-    replaceAllThreads([makeThread({ id: 'thread-1' }), makeThread({ id: 'thread-2' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await waitFor(() => expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(
       'Their 3 workers are deleted with them.',
@@ -589,9 +585,9 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     await primeSettings({ confirmDelete: false });
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-    replaceAllThreads([makeThread({ id: 'thread-1' }), makeThread({ id: 'thread-2' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
     setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeThread({ id: 'thread-1' }));
+    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
     await waitFor(() => expect(confirmButton(baseElement)?.disabled).toBe(false));
     await fireEvent.click(confirmButton(baseElement)!);
@@ -603,8 +599,8 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
   // of them or reads anything about them.
   it('says nothing of the worktrees of the threads it deletes', async () => {
     await primeSettings({ confirmDelete: true });
-    const first = makeThread({ id: 'thread-1', projectId: 'project-1', workspacePath: '/tmp/wt-a', worktreePath: '/tmp/wt-a' });
-    const second = makeThread({ id: 'thread-2', projectId: 'project-1', workspacePath: '/tmp/wt-b', worktreePath: '/tmp/wt-b' });
+    const first = makeFixtureThread({ id: 'thread-1', projectId: 'project-1', workspacePath: '/tmp/wt-a', worktreePath: '/tmp/wt-a' });
+    const second = makeFixtureThread({ id: 'thread-2', projectId: 'project-1', workspacePath: '/tmp/wt-b', worktreePath: '/tmp/wt-b' });
     replaceAllThreads([first, second]);
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     const status = setBindingMock('GitWorktreeStatus', vi.fn(async () => ({ terminals: 3 })));
@@ -642,17 +638,17 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
   });
 
   it('is absent on a thread Agent Overflow created itself', () => {
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     expect(visibleLabels(baseElement)).not.toContain('Check for Provider Updates');
   });
 
   it('is absent when the stamp is the empty string, not just missing', () => {
-    const { baseElement } = renderMenu(makeThread({ importSource: '' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ importSource: '' }));
     expect(visibleLabels(baseElement)).not.toContain('Check for Provider Updates');
   });
 
   it('is present on an imported thread', () => {
-    const { baseElement } = renderMenu(makeThread({ importSource: 'codex' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ importSource: 'codex' }));
     expect(visibleLabels(baseElement)).toContain('Check for Provider Updates');
   });
 
@@ -670,7 +666,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
       return { appliedItems: 12, appliedTurns: 2 };
     });
 
-    const { getByRole, queryByRole } = renderMenu(makeThread({ importSource: 'claude' }));
+    const { getByRole, queryByRole } = renderMenu(makeFixtureThread({ importSource: 'claude' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Check for Provider Updates' }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     await tick();
@@ -697,7 +693,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
       detail: '',
     }));
 
-    const { getByRole, queryByRole } = renderMenu(makeThread({ importSource: 'claude' }));
+    const { getByRole, queryByRole } = renderMenu(makeFixtureThread({ importSource: 'claude' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Check for Provider Updates' }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     await tick();
@@ -717,7 +713,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
       detail: 'The model settings recorded in the session file can be restored.',
     }));
 
-    const { getByRole, queryByRole } = renderMenu(makeThread({ importSource: 'codex' }));
+    const { getByRole, queryByRole } = renderMenu(makeFixtureThread({ importSource: 'codex' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Check for Provider Updates' }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     await tick();
@@ -738,7 +734,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
       newTurns: 1,
     }));
 
-    const { getByRole } = renderMenu(makeThread({ importSource: 'claude' }));
+    const { getByRole } = renderMenu(makeFixtureThread({ importSource: 'claude' }));
     const item = getByRole('menuitem', { name: 'Check for Provider Updates' });
 
     // Visible-but-disabled, not hidden: hiding it would read as "this thread
@@ -759,7 +755,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
       newTurns: 0,
     }));
 
-    const { getByRole, queryByRole } = renderMenu(makeThread({ importSource: 'claude' }));
+    const { getByRole, queryByRole } = renderMenu(makeFixtureThread({ importSource: 'claude' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Check for Provider Updates' }));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     await tick();
@@ -771,7 +767,7 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
     let release: (value: unknown) => void = () => {};
     setBindingMock('CheckThreadImportUpdates', () => new Promise((resolve) => (release = resolve)));
 
-    const { getByRole } = renderMenu(makeThread({ importSource: 'claude' }));
+    const { getByRole } = renderMenu(makeFixtureThread({ importSource: 'claude' }));
     await fireEvent.click(getByRole('menuitem', { name: 'Check for Provider Updates' }));
     await tick();
 
@@ -832,7 +828,7 @@ describe('<ThreadContextMenu> group items', () => {
   }
 
   it('offers Move to Group on a top-level row, and no Remove from Group', () => {
-    const { baseElement } = renderMenu(makeThread({ projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ projectId: 'project-1' }));
     const labels = groupMenuLabels(baseElement);
     expect(labels).toContain('Move to Group');
     expect(labels).not.toContain('Remove from Group');
@@ -842,12 +838,12 @@ describe('<ThreadContextMenu> group items', () => {
   });
 
   it('hides both group items on a thread with no project', () => {
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     expect(groupMenuLabels(baseElement)).not.toContain('Move to Group');
   });
 
   it('adds Remove from Group and keeps the pin items for a grouped row', () => {
-    const { baseElement } = renderMenu(makeThread({
+    const { baseElement } = renderMenu(makeFixtureThread({
       projectId: 'project-1',
       groupId: 'g-alpha',
     }));
@@ -857,7 +853,7 @@ describe('<ThreadContextMenu> group items', () => {
   });
 
   it('offers the burner move and unpin on a pinned grouped row', () => {
-    const { baseElement } = renderMenu(makeThread({
+    const { baseElement } = renderMenu(makeFixtureThread({
       projectId: 'project-1',
       groupId: 'g-alpha',
       pinnedAt: 1,
@@ -869,7 +865,7 @@ describe('<ThreadContextMenu> group items', () => {
   });
 
   it('lists the project groups by name, then New Group…', async () => {
-    const { baseElement } = renderMenu(makeThread({ projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ projectId: 'project-1' }));
     await openSubmenu(baseElement);
 
     const submenu = baseElement.querySelector('[role="menu"][aria-label="Move to Group"]') as HTMLElement;
@@ -878,7 +874,7 @@ describe('<ThreadContextMenu> group items', () => {
   });
 
   it('marks the row’s current group as the answer, not an action', async () => {
-    const { baseElement } = renderMenu(makeThread({
+    const { baseElement } = renderMenu(makeFixtureThread({
       projectId: 'project-1',
       groupId: 'g-alpha',
     }));
@@ -892,7 +888,7 @@ describe('<ThreadContextMenu> group items', () => {
 
   it('moves the row into the picked group', async () => {
     const setGroup = setBindingMock('SetThreadGroup', vi.fn(async () => []));
-    const { baseElement } = renderMenu(makeThread({ id: 'row', projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'row', projectId: 'project-1' }));
     await openSubmenu(baseElement);
 
     const submenu = baseElement.querySelector('[role="menu"][aria-label="Move to Group"]') as HTMLElement;
@@ -918,7 +914,7 @@ describe('<ThreadContextMenu> group items', () => {
       return [];
     }));
     setEntryExpanded('project-1', false);
-    const { baseElement } = renderMenu(makeThread({ id: 'row', projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'row', projectId: 'project-1' }));
     await openSubmenu(baseElement);
 
     const submenu = baseElement.querySelector('[role="menu"][aria-label="Move to Group"]') as HTMLElement;
@@ -938,11 +934,11 @@ describe('<ThreadContextMenu> group items', () => {
 
   it('offers the group items in bulk when every selection shares one project', () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
-      makeThread({ id: 'b', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1' }),
     ]);
     setThreadSelection(['a', 'b']);
-    const { baseElement } = renderMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     const labels = groupMenuLabels(baseElement);
     expect(labels).toContain('Move to Group');
     expect(labels).toContain('Remove from Group');
@@ -950,11 +946,11 @@ describe('<ThreadContextMenu> group items', () => {
 
   it('hides the group items in bulk when the selection spans projects', () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1' }),
-      makeThread({ id: 'b', projectId: 'project-2' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-2' }),
     ]);
     setThreadSelection(['a', 'b']);
-    const { baseElement } = renderMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     const labels = groupMenuLabels(baseElement);
     expect(labels).not.toContain('Move to Group');
     expect(labels).not.toContain('Remove from Group');
@@ -965,13 +961,13 @@ describe('<ThreadContextMenu> group items', () => {
     // name that row and not the whole selection — the rest would spend a
     // backend round trip to change nothing.
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
-      makeThread({ id: 'b', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1' }),
     ]);
     setThreadSelection(['a', 'b']);
     const setGroup = setBindingMock('SetThreadGroup', vi.fn(async () => []));
     const { baseElement } = renderMenu(
-      makeThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1', groupId: 'g-alpha' }),
     );
 
     await clickItem(baseElement, 'Remove from Group');
@@ -982,12 +978,12 @@ describe('<ThreadContextMenu> group items', () => {
 
   it('moves the whole bulk selection in one call', async () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1' }),
-      makeThread({ id: 'b', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1' }),
     ]);
     setThreadSelection(['a', 'b']);
     const setGroup = setBindingMock('SetThreadGroup', vi.fn(async () => []));
-    const { baseElement } = renderMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     await openSubmenu(baseElement);
 
     const submenu = baseElement.querySelector('[role="menu"][aria-label="Move to Group"]') as HTMLElement;
@@ -1038,7 +1034,7 @@ describe('<ThreadContextMenu> standing agent', () => {
 
   it('replaces the pin and group items on an agent row with the agent items, in order', () => {
     const { baseElement } = renderAgentMenu(
-      makeThread({ projectId: 'project-1', agentId: 'agent-1', pinnedAt: 1, pinGroup: 0 }),
+      makeFixtureThread({ projectId: 'project-1', agentId: 'agent-1', pinnedAt: 1, pinGroup: 0 }),
       { agentBound: true },
     );
     expect(labelsOf(baseElement)).toEqual([
@@ -1063,7 +1059,7 @@ describe('<ThreadContextMenu> standing agent', () => {
     ['standalone', { placement: 'standalone' as const }, ['Move to Group', 'Remove from Sidebar'], ['Remove from Group']],
     ['grouped', { placement: 'grouped' as const, groupId: 'g1' }, ['Move to Group', 'Remove from Group', 'Remove from Sidebar'], []],
   ])('offers a %s thread a local thread spawned Remove from Sidebar and keeps its pin items', (_, overrides, present, absent) => {
-    const { baseElement } = renderAgentMenu(makeThread({ projectId: 'project-1', spawnedByThreadId: 'spawner', ...overrides }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ projectId: 'project-1', spawnedByThreadId: 'spawner', ...overrides }));
     const labels = labelsOf(baseElement);
     expect(labels).toContain('Pin Thread');
     expect(labels).not.toContain('New Thread, Same Assistant');
@@ -1076,14 +1072,14 @@ describe('<ThreadContextMenu> standing agent', () => {
   // A thread a paired computer's thread spawned here is that thread's worker
   // too; Show in Sidebar gave it its row here.
   it('offers a thread a thread on another computer spawned Remove from Sidebar', () => {
-    const { baseElement } = renderAgentMenu(makeThread({ projectId: 'project-1', spawnedByComputerId: 'computer-laptop', placement: 'standalone' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ projectId: 'project-1', spawnedByComputerId: 'computer-laptop', placement: 'standalone' }));
     expect(labelsOf(baseElement)).toContain('Remove from Sidebar');
   });
 
   it.each([
-    ['a thread nobody spawned', makeThread({ projectId: 'project-1', placement: 'standalone' })],
-    ['a thread outside every project', makeThread({ projectId: '', spawnedByThreadId: 'spawner', placement: 'standalone' })],
-    ['an assistant', makeThread({ projectId: 'project-1', agentId: 'agent-1', spawnedByThreadId: 'creator' })],
+    ['a thread nobody spawned', makeFixtureThread({ projectId: 'project-1', placement: 'standalone' })],
+    ['a thread outside every project', makeFixtureThread({ projectId: '', spawnedByThreadId: 'spawner', placement: 'standalone' })],
+    ['an assistant', makeFixtureThread({ projectId: 'project-1', agentId: 'agent-1', spawnedByThreadId: 'creator' })],
   ])('offers %s no Remove from Sidebar', (_, thread) => {
     const view = renderAgentMenu(thread, { agentBound: Boolean(thread.agentId) });
     expect(labelsOf(view.baseElement)).not.toContain('Remove from Sidebar');
@@ -1091,20 +1087,20 @@ describe('<ThreadContextMenu> standing agent', () => {
 
   it('offers no Remove from Sidebar in a bulk menu', () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1', spawnedByThreadId: 'spawner' }),
-      makeThread({ id: 'b', projectId: 'project-1', spawnedByThreadId: 'spawner' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1', spawnedByThreadId: 'spawner' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1', spawnedByThreadId: 'spawner' }),
     ]);
     setThreadSelection(['a', 'b']);
-    const { baseElement } = renderAgentMenu(makeThread({ id: 'a', projectId: 'project-1', spawnedByThreadId: 'spawner' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ id: 'a', projectId: 'project-1', spawnedByThreadId: 'spawner' }));
     expect(labelsOf(baseElement)).not.toContain('Remove from Sidebar');
   });
 
   it('Remove from Sidebar makes the thread owned through the binding, and the row leaves the sidebar unpinned', async () => {
     replaceAllThreads([
-      makeThread({ id: 'child', projectId: 'project-1', spawnedByThreadId: 'spawner', placement: 'grouped', groupId: 'g-alpha', pinnedAt: 5 }),
+      makeFixtureThread({ id: 'child', projectId: 'project-1', spawnedByThreadId: 'spawner', placement: 'grouped', groupId: 'g-alpha', pinnedAt: 5 }),
     ]);
     const place = setBindingMock('SetThreadPlacement', vi.fn(async (ids: string[], placement: string) => [
-      makeThread({ id: ids[0], projectId: 'project-1', spawnedByThreadId: 'spawner', placement: placement as 'owned' }),
+      makeFixtureThread({ id: ids[0], projectId: 'project-1', spawnedByThreadId: 'spawner', placement: placement as 'owned' }),
     ]));
     const { baseElement } = renderAgentMenu(getThreadById('child')!);
     await fireEvent.click(item(baseElement, 'Remove from Sidebar'));
@@ -1118,7 +1114,7 @@ describe('<ThreadContextMenu> standing agent', () => {
   });
 
   it('shows a refused Remove from Sidebar to the user and leaves the row', async () => {
-    replaceAllThreads([makeThread({ id: 'child', projectId: 'project-1', spawnedByThreadId: 'spawner', placement: 'standalone' })]);
+    replaceAllThreads([makeFixtureThread({ id: 'child', projectId: 'project-1', spawnedByThreadId: 'spawner', placement: 'standalone' })]);
     setBindingMock('SetThreadPlacement', async () => {
       throw new Error('store: the thread was not spawned by a thread on this computer');
     });
@@ -1131,21 +1127,21 @@ describe('<ThreadContextMenu> standing agent', () => {
   it('Previous Threads… opens the assistant\'s dialog from its computer, held by the pane that asked', async () => {
     noteThread('thread-1', HOME_BACKEND);
     setBindingMock('ListAssistantPastThreads', async () => ({ threads: [] }));
-    const { baseElement, pane } = renderAgentMenu(makeThread({ projectId: '', agentId: 'agent-1' }), { agentBound: true });
+    const { baseElement, pane } = renderAgentMenu(makeFixtureThread({ projectId: '', agentId: 'agent-1' }), { agentBound: true });
     await fireEvent.click(item(baseElement, 'Previous Threads…'));
     expect(getPreviousThreads()?.opening).toMatchObject({ agentId: 'agent-1', backend: HOME_BACKEND, targetPane: pane });
   });
 
   it('New Thread, Same Assistant starts the next thread through the binding', async () => {
-    const next = setBindingMock('StartNextAssistantThread', async () => makeThread({ id: 'thread-2', agentId: 'agent-1' }));
-    const { baseElement } = renderAgentMenu(makeThread({ agentId: 'agent-1' }));
+    const next = setBindingMock('StartNextAssistantThread', async () => makeFixtureThread({ id: 'thread-2', agentId: 'agent-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ agentId: 'agent-1' }));
     await fireEvent.click(item(baseElement, 'New Thread, Same Assistant'));
     await waitFor(() => expect(next).toHaveBeenCalledWith('thread-1'));
   });
 
   it('Projects… opens the assistant\'s Projects dialog', async () => {
     closeAssistantProjectsDialog();
-    const thread = makeThread({ projectId: '', agentId: 'agent-1' });
+    const thread = makeFixtureThread({ projectId: '', agentId: 'agent-1' });
     const { baseElement } = renderAgentMenu(thread);
     await fireEvent.click(item(baseElement, 'Projects…'));
     expect(getAssistantProjectsAgentId()).toBe('agent-1');
@@ -1155,7 +1151,7 @@ describe('<ThreadContextMenu> standing agent', () => {
   it('disables New Thread, Same Assistant and Projects… on a device without threads:autonomy', async () => {
     await pairWithScopes([...OBSERVE_SCOPES, 'threads:operate']);
     try {
-      const { baseElement } = renderAgentMenu(makeThread({ agentId: 'agent-1' }));
+      const { baseElement } = renderAgentMenu(makeFixtureThread({ agentId: 'agent-1' }));
       for (const label of ['New Thread, Same Assistant', 'Projects…']) {
         expect(item(baseElement, label).getAttribute('aria-disabled')).toBe('true');
         expect(item(baseElement, label).getAttribute('title')).toBe('Not granted to this device');
@@ -1173,7 +1169,7 @@ describe('<ThreadContextMenu> standing agent', () => {
     setBindingMock('GetStandingAgent', async () => ({ id: 'agent-1', threadId: 'thread-1', home: '/config/agents/agent-1' }));
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 2, helpers: 1, workers: 0 }));
     const remove = setBindingMock('DeleteThreads', async () => ({}));
-    const { baseElement } = renderAgentMenu(makeThread({ title: 'Ops', agentId: 'agent-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ title: 'Ops', agentId: 'agent-1' }));
     await fireEvent.click(item(baseElement, 'Delete'));
     await tick();
     const dialog = () => baseElement.querySelector('[role="alertdialog"], [role="dialog"]');
@@ -1195,7 +1191,7 @@ describe('<ThreadContextMenu> standing agent', () => {
     setBindingMock('GetDeleteDependents', async () => {
       throw new Error('database is locked');
     });
-    const { baseElement } = renderAgentMenu(makeThread({ title: 'Ops', agentId: 'agent-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ title: 'Ops', agentId: 'agent-1' }));
     await fireEvent.click(item(baseElement, 'Delete'));
     await waitFor(() => expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(
       'The assistant "Ops" is deleted too, with every thread that lives under it, and its home folder /config/agents/agent-1 is removed with everything in it.',
@@ -1210,20 +1206,20 @@ describe('<ThreadContextMenu> standing agent', () => {
   ])('%s', async (_name, dependents, sentence) => {
     setBindingMock('GetStandingAgent', async () => ({ id: 'agent-1', threadId: 'thread-1', home: '/config/agents/agent-1' }));
     setBindingMock('GetDeleteDependents', async () => dependents);
-    const { baseElement } = renderAgentMenu(makeThread({ title: 'Ops', agentId: 'agent-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ title: 'Ops', agentId: 'agent-1' }));
     await fireEvent.click(item(baseElement, 'Delete'));
     await waitFor(() => expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(sentence));
   });
 
   it("names every selected assistant's home in the bulk delete confirm", async () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1', title: 'Ops', agentId: 'agent-a' }),
-      makeThread({ id: 'b', projectId: 'project-1', title: 'Plain' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1', title: 'Ops', agentId: 'agent-a' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1', title: 'Plain' }),
     ]);
     setThreadSelection(['a', 'b']);
     setBindingMock('GetStandingAgent', async () => ({ id: 'agent-a', threadId: 'a', home: '/config/agents/agent-a' }));
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
-    const { baseElement } = renderAgentMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     await fireEvent.click(item(baseElement, 'Delete (2)'));
     await waitFor(() => expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).toContain(
       'The assistant "Ops" is deleted too, and its home folder /config/agents/agent-a is removed with everything in it.',
@@ -1232,16 +1228,16 @@ describe('<ThreadContextMenu> standing agent', () => {
 
   it('hides the group items in bulk when the selection holds an agent, and keeps them for a spawned thread', () => {
     replaceAllThreads([
-      makeThread({ id: 'a', projectId: 'project-1' }),
-      makeThread({ id: 'b', projectId: 'project-1', spawnedByThreadId: 'agent-1' }),
-      makeThread({ id: 'c', projectId: 'project-1', agentId: 'agent-c' }),
+      makeFixtureThread({ id: 'a', projectId: 'project-1' }),
+      makeFixtureThread({ id: 'b', projectId: 'project-1', spawnedByThreadId: 'agent-1' }),
+      makeFixtureThread({ id: 'c', projectId: 'project-1', agentId: 'agent-c' }),
     ]);
     setThreadSelection(['a', 'b']);
-    const spawned = renderAgentMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const spawned = renderAgentMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     expect(labelsOf(spawned.baseElement)).toContain('Move to Group');
     spawned.unmount();
     setThreadSelection(['a', 'c']);
-    const { baseElement } = renderAgentMenu(makeThread({ id: 'a', projectId: 'project-1' }));
+    const { baseElement } = renderAgentMenu(makeFixtureThread({ id: 'a', projectId: 'project-1' }));
     const labels = labelsOf(baseElement);
     expect(labels).toContain('Archive (2)');
     expect(labels).not.toContain('Move to Group');
@@ -1249,9 +1245,9 @@ describe('<ThreadContextMenu> standing agent', () => {
   });
 
   it('Loops and Watches opens the thread with its background rail open', async () => {
-    setBindingMock('GetThread', async () => makeThread({ agentId: 'agent-1' }));
+    setBindingMock('GetThread', async () => makeFixtureThread({ agentId: 'agent-1' }));
     setBindingMock('GetThreadDisplayState', async () => null);
-    const { baseElement, pane } = renderAgentMenu(makeThread({ agentId: 'agent-1' }));
+    const { baseElement, pane } = renderAgentMenu(makeFixtureThread({ agentId: 'agent-1' }));
     await fireEvent.click(item(baseElement, 'Loops and Watches'));
     // The rail opens once the thread is mounted, after the pane's switch
     // has read the thread's own rail preferences.
@@ -1288,17 +1284,17 @@ describe('<ThreadContextMenu> the linked ticket', () => {
   });
 
   it('offers Open Ticket, Change Ticket… and Remove Ticket Link before Fork, and Link Ticket… for a thread with no link', () => {
-    const linked = renderMenu(makeThread({ ticketLink }));
+    const linked = renderMenu(makeFixtureThread({ ticketLink }));
     const labels = visibleLabels(linked.baseElement);
     expect(labels.slice(labels.indexOf('Open Ticket WEB-1'), labels.indexOf('Fork Thread') + 1))
       .toEqual(['Open Ticket WEB-1', 'Change Ticket…', 'Remove Ticket Link', 'Fork Thread']);
     linked.unmount();
-    const bare = renderMenu(makeThread());
+    const bare = renderMenu(makeFixtureThread());
     expect(visibleLabels(bare.baseElement).filter((label) => /Ticket/.test(label))).toEqual(['Link Ticket…']);
   });
 
   it('opens the ticket finder for the thread at its row', async () => {
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     await fireEvent.click(row(baseElement, 'thread-menu-ticket-find'));
     expect(threadTicketFinding()?.thread.id).toBe('thread-1');
     expect(threadTicketFinding()?.anchor).toBeInstanceOf(HTMLElement);
@@ -1306,7 +1302,7 @@ describe('<ThreadContextMenu> the linked ticket', () => {
 
   it('holds Link Ticket… inert without tracker:read, saying why', async () => {
     await pairWithScopes(['threads:read', 'threads:operate']);
-    const { baseElement } = renderMenu(makeThread());
+    const { baseElement } = renderMenu(makeFixtureThread());
     expect(row(baseElement, 'thread-menu-ticket-find').getAttribute('aria-disabled')).toBe('true');
     expect(row(baseElement, 'thread-menu-ticket-find').getAttribute('title')).toBe('Not granted to this device');
     await fireEvent.click(row(baseElement, 'thread-menu-ticket-find'));
@@ -1314,13 +1310,13 @@ describe('<ThreadContextMenu> the linked ticket', () => {
   });
 
   it('opens the ticket in the Issues pane', async () => {
-    const { baseElement } = renderMenu(makeThread({ ticketLink, projectId: 'project-1' }));
+    const { baseElement } = renderMenu(makeFixtureThread({ ticketLink, projectId: 'project-1' }));
     await fireEvent.click(row(baseElement, 'thread-menu-ticket-open'));
     await waitFor(() => expect(takePaneOpenRequest()).toMatchObject({ ref: { connection: 'conn-1', issue: '10001' } }));
   });
 
   it('removes the link and applies the row the computer answers', async () => {
-    const thread = makeThread({ ticketLink });
+    const thread = makeFixtureThread({ ticketLink });
     replaceAllThreads([thread]);
     const clear = setBindingMock('ClearThreadTicket', async () => ({ ...thread, ticketLink: null }));
     const { baseElement } = renderMenu(thread);
@@ -1331,7 +1327,7 @@ describe('<ThreadContextMenu> the linked ticket', () => {
 
   it('holds Remove Ticket Link inert without threads:operate, and Open Ticket live', async () => {
     await pairViewOnly();
-    const { baseElement } = renderMenu(makeThread({ ticketLink }));
+    const { baseElement } = renderMenu(makeFixtureThread({ ticketLink }));
     expect(row(baseElement, 'thread-menu-ticket-remove').getAttribute('aria-disabled')).toBe('true');
     expect(row(baseElement, 'thread-menu-ticket-remove').getAttribute('title')).toBe('Not granted to this device');
     expect(row(baseElement, 'thread-menu-ticket-open').getAttribute('aria-disabled')).not.toBe('true');
