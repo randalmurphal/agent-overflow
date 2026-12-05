@@ -1,3 +1,4 @@
+import { errString } from './errors';
 // Long-animation-frame (LoAF) capture for the ui-trace pipeline.
 //
 // Closes the two coverage gaps the existing frame telemetry has:
@@ -186,7 +187,7 @@ export function installLoafTrace(): () => void {
     // records is never misread as a clean session.
     recordUiTrace('frame.loaf.install', {
       supported: false,
-      observeError: error instanceof Error ? error.message : String(error),
+      observeError: errString(error),
     });
     return () => {};
   }

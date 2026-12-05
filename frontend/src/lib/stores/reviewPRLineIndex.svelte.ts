@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { buildPRLineIndex, resolvePRNewLine, prIndexHasAnchor, type PRLine, type PRLineIndex } from '../utils/prLineIndex';
 import type { ReviewFile } from '../utils/patchParser';
 import type { RowAnchor } from '../utils/patchRows';
@@ -59,7 +60,7 @@ export function createReviewPRLineIndex(): ReviewPRLineIndex {
       },
       (err: unknown) => {
         if (mine !== generation || key !== asked) return;
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errString(err);
         reportFrontendDiagnostic('review diff: the whole pull request diff could not be read for a commit run', message);
         error = message;
         state = 'failed';

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { withForkProgress } from '../../stores/forkPreparation.svelte';
   import { threadScopeGrant } from '../../transport/entityScopes';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -529,7 +530,7 @@
             <WorktreeSetupPanel {setupKey} />
           {:catch err}
             <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-2 text-xs text-error">
-              Failed to load worktree setup panel: {err instanceof Error ? err.message : String(err)}
+              Failed to load worktree setup panel: {errString(err)}
             </div>
           {/await}
         {/if}
@@ -578,7 +579,7 @@
     <TerminalView {pane} {onPaneDragStart} />
   {:catch err}
     <div class="flex h-full items-center justify-center text-xs text-error" data-testid="terminal-pane-load-error">
-      Failed to load terminal: {err instanceof Error ? err.message : String(err)}
+      Failed to load terminal: {errString(err)}
     </div>
   {/await}
 {:else if pane.thread}

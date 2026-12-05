@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { randomId } from '../utils/randomId';
 import { networkPlugin, type NetworkPlugin, type SocketEvent } from './networkPlugin';
 
@@ -35,7 +36,7 @@ export class PinnedSocket {
       // Closing during the asynchronous native open must close what it just
       // created, even if the earlier close arrived before it existed.
       if (sockets.get(this.id) !== this) await plugin.socketClose({ id: this.id });
-    } catch (error) { this.fail(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { this.fail(errString(error)); }
   }
 
   addEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void {

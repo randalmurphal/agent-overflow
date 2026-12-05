@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { registerPaneForTest, resetPanesForTest } from './panes.svelte';
@@ -751,7 +752,7 @@ describe('draft defaults seeding, revision fencing, and gap recovery', () => {
       const waitForGapWarn = async (needle: string) => {
         await vi.waitFor(() => {
           const matched = warn.mock.calls.some((args) =>
-            args.some((arg) => (arg instanceof Error ? arg.message : String(arg)).includes(needle)),
+            args.some((arg) => (errString(arg)).includes(needle)),
           );
           expect(matched).toBe(true);
         });

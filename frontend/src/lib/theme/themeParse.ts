@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // Theme-file parsing and STRUCTURAL validation. Pure, synchronous, and
 // deliberately incurious about color.
 //
@@ -277,7 +278,7 @@ export function parseTheme(id: string, raw: string): ParsedTheme {
           id,
           'invalid-json',
           '',
-          `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+          `Not valid JSON: ${errString(err)}`,
         ),
       ],
     };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // An agent card's header actions: the background button while a
   // foreground Claude agent runs (spec Q9) and open-in-pane.
   import Icon from '../primitives/Icon.svelte';
@@ -38,7 +39,7 @@
     } catch (err) {
       // The CLI's refusal ("no matching foreground task") is a real
       // answer the user needs to see; the row keeps streaming.
-      backgroundError = err instanceof Error ? err.message : String(err);
+      backgroundError = errString(err);
     } finally {
       backgrounding = false;
     }

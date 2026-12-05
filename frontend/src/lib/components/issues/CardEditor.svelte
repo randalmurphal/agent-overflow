@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { errString } from '../../utils/errors';
   // The field editors load on the first change from a card or a row, once
   // per page.
   let fieldEditor: Promise<typeof import('./CardFieldEditor.svelte')> | null = null;
@@ -35,5 +36,5 @@
 {#await loadFieldEditor() then mod}
   <mod.default {ctx} {row} {field} {unit} {scale} {board} {typed} {anchor} {onClose} />
 {:catch err}
-  <p class="text-xs text-error" role="alert" data-testid="issues-card-editor-error">The editor could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</p>
+  <p class="text-xs text-error" role="alert" data-testid="issues-card-editor-error">The editor could not load: {errString(err)}. Reload the window to try again.</p>
 {/await}

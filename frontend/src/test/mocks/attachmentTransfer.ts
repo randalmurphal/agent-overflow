@@ -1,3 +1,4 @@
+import { errString } from '../../lib/utils/errors';
 // Fake for the two-hop attachment transfer (wave 6b).
 //
 // Attachment bytes no longer cross on the RPC wire, so a single
@@ -218,7 +219,7 @@ function installTransferFetch(): void {
     try {
       return await answer();
     } catch (err) {
-      return new Response(err instanceof Error ? err.message : String(err), { status: 400 });
+      return new Response(errString(err), { status: 400 });
     }
   }) as typeof globalThis.fetch;
 }

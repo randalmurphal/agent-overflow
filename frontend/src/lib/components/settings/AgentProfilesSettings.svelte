@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // The agent roster: the profiles a thread spawns by name, the notes it
   // reads when choosing, and how deep sub-threads may go
   // (internal/settings/agentroster.go). Each list is edited in its own
@@ -100,7 +101,7 @@
     saved: () => getSettings(),
     check: profileChecks,
     checkFailure: (err) => {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = errString(err);
       return `Could not check the profiles against ${settingsComputerName(backend) || 'this computer'}: ${reason} A change to them is not saved until the check answers.`;
     },
     seeds: async () => (await call(() => AgentRosterSeeds())) as Roster | null,

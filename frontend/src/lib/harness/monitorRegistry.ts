@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import {
   MONITOR_SPEC_VERSION,
   MONITOR_CAPABILITIES,
@@ -166,13 +167,13 @@ export class MonitorRegistry {
         try {
           monitor.instance.stop?.(atMs);
         } catch (cleanupError) {
-          cleanupErrors.push(`${monitor.spec.id}: ${errorMessage(cleanupError)}`);
+          cleanupErrors.push(`${monitor.spec.id}: ${errString(cleanupError)}`);
         }
       }
       for (const { run: existing, length } of existingOverlapLengths) existing.overlaps.length = length;
       this.runs.delete(id);
       const suffix = cleanupErrors.length > 0 ? `; cleanup failed: ${cleanupErrors.join('; ')}` : '';
-      throw new MonitorRunError(`start monitor run ${JSON.stringify(id)}: ${errorMessage(error)}${suffix}`);
+      throw new MonitorRunError(`start monitor run ${JSON.stringify(id)}: ${errString(error)}${suffix}`);
     }
     return {
       v: MONITOR_SPEC_VERSION,
@@ -195,7 +196,7 @@ export class MonitorRegistry {
       try {
         monitor.instance.heartbeat?.(at);
       } catch (error) {
-        monitor.errors.push(`heartbeat: ${errorMessage(error)}`);
+        monitor.errors.push(`heartbeat: ${errString(error)}`);
       }
     }
     return {
@@ -216,7 +217,7 @@ export class MonitorRegistry {
         const value = monitor.instance.collect?.(at);
         if (value !== undefined) this.recordObservation(monitor, at, value, 'collect');
       } catch (error) {
-        monitor.errors.push(`collect: ${errorMessage(error)}`);
+        monitor.errors.push(`collect: ${errString(error)}`);
       }
     }
     const monitors = run.monitors.map((monitor) => this.currentResult(monitor, at));
@@ -247,7 +248,7 @@ export class MonitorRegistry {
       try {
         monitor.instance.overlap?.(withRunId, at);
       } catch (error) {
-        const message = `overlap: ${errorMessage(error)}`;
+        const message = `overlap: ${errString(error)}`;
         monitor.errors.push(message);
         callbackErrors.push(`${runId}/${monitor.spec.id}: ${message}`);
       }
@@ -256,7 +257,7 @@ export class MonitorRegistry {
       try {
         monitor.instance.overlap?.(runId, at);
       } catch (error) {
-        const message = `overlap: ${errorMessage(error)}`;
+        const message = `overlap: ${errString(error)}`;
         monitor.errors.push(message);
         callbackErrors.push(`${withRunId}/${monitor.spec.id}: ${message}`);
       }
@@ -338,7 +339,7 @@ export class MonitorRegistry {
       const value = monitor.instance.stop?.(atMs);
       if (value !== undefined) this.recordObservation(monitor, atMs, value, 'stop');
     } catch (error) {
-      monitor.errors.push(`stop: ${errorMessage(error)}`);
+      monitor.errors.push(`stop: ${errString(error)}`);
     }
     const errors = monitor.observationDrops > 0
       ? [...monitor.errors, `observation limit reached; dropped ${monitor.observationDrops} samples`]
@@ -380,7 +381,7 @@ export class MonitorRegistry {
       const bounded = boundObservation(value);
       monitor.observations.push({ atMs, value: bounded });
     } catch (error) {
-      monitor.errors.push(`${source} observation rejected: ${errorMessage(error)}`);
+      monitor.errors.push(`${source} observation rejected: ${errString(error)}`);
     }
   }
 
@@ -446,9 +447,6 @@ function positiveOrDefault(value: number | undefined, fallback: number): number 
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function freezeSpec(spec: MonitorSpec): MonitorSpec {
   return Object.freeze({ ...spec, requires: Object.freeze([...spec.requires]) });

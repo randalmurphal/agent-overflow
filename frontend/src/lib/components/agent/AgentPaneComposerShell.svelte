@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { subagentExecutionItem } from '../../utils/codexSubagentRuntime';
   // The pane shares composer controls but remains read-only. Execution
   // metadata owns Codex liveness; scoped turn/interrupt is its Stop action.
@@ -221,7 +222,7 @@
         : await StopClaudeTask(threadId, taskId);
       if (!stopped) addToast('info', 'That task had already ended.');
     } catch (err) {
-      stopError = err instanceof Error ? err.message : String(err);
+      stopError = errString(err);
     } finally {
       stopping = false;
     }

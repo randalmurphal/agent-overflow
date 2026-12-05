@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // Path-based project operations capture their computer before any await.
 // Two hosts may have exactly the same path; neither browse nor duplicate
 // detection may infer ownership from that path or the currently focused pane.
@@ -43,7 +44,7 @@ export async function checkoutRefusal(projectId: string, backend: BackendKey, pa
   try {
     folder = await withBackendTarget(backend, () => InspectProjectFolder(path));
   } catch (err) {
-    return `Git couldn't read that folder: ${err instanceof Error ? err.message : String(err)}`;
+    return `Git couldn't read that folder: ${errString(err)}`;
   }
   const expected = repositoryName(project);
   if (!folder.repository) return `That folder isn't a git repository, so it can't be ${expected}.`;

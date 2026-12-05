@@ -1,3 +1,4 @@
+import { errString } from './errors';
 /**
  * Emoji shortcodes on a forge surface (forgeEmojiExtension.ts), loaded on
  * demand: the grammar and its name table stay out of the entry chunk.
@@ -30,7 +31,7 @@ export function loadForgeEmoji(): Promise<void> {
       loaded = buildForgeEmojiExtensions(PENDING);
     },
     (err: unknown) => {
-      reportFrontendDiagnostic('Forge emoji table failed to load', err instanceof Error ? err.message : String(err));
+      reportFrontendDiagnostic('Forge emoji table failed to load', errString(err));
     },
   );
   return request;

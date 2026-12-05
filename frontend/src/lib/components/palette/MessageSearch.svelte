@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   // Debounce window for re-querying as the user types. The global search is a
   // full table scan; firing one per keystroke piled scans onto the store's
   // single write connection during a live stream. One scan per typing pause is
@@ -73,7 +74,7 @@
       activeIndex = hits.length > 0 ? 0 : -1;
     } catch (err) {
       if (seq !== searchSeq) return;
-      error = err instanceof Error ? err.message : String(err);
+      error = errString(err);
       hits = [];
     } finally {
       if (seq === searchSeq) loading = false;

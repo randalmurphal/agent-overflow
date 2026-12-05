@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   // The ticket's components load on its first open, once per page.
   let ticketScreen: Promise<typeof import('./TicketScreen.svelte')> | null = null;
   function loadTicketScreen(): Promise<typeof import('./TicketScreen.svelte')> {
@@ -238,7 +239,7 @@
         />
       {/key}
     {:catch err}
-      {@render state('ticket-load-error', `The ticket screen could not load: ${err instanceof Error ? err.message : String(err)}. Reload the window to try again.`, true)}
+      {@render state('ticket-load-error', `The ticket screen could not load: ${errString(err)}. Reload the window to try again.`, true)}
     {/await}
     </div>
     {#if review}
@@ -249,7 +250,7 @@
         {:then mod}
           <mod.default open={review} backend={shown.open.ref.backend} {hostPaneId} {compact} onShown={reviewShown} />
         {:catch err}
-          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="ticket-review-load-error">The review could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again, or open it on the forge.</p>
+          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="ticket-review-load-error">The review could not load: {errString(err)}. Reload the window to try again, or open it on the forge.</p>
         {/await}
       </div>
     {/if}

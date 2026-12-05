@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import { createCachedComponentLoader, type CachedComponentLoader } from '../../utils/lazyComponent';
   import type { CompanionPanelKind } from '../../stores/companionPanes.svelte';
 
@@ -72,7 +73,7 @@
           <PanelComponent ctx={panelContext} />
         {:catch err}
           <div class="flex h-full min-h-0 items-center justify-center px-4 text-sm text-error" data-testid="companion-pane-load-error">
-            Failed to load panel: {err instanceof Error ? err.message : String(err)}
+            Failed to load panel: {errString(err)}
           </div>
         {/await}
       {/if}

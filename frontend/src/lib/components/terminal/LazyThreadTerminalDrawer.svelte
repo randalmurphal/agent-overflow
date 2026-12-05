@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import type { Component } from 'svelte';
   import type { ThreadTerminalDrawerProps } from './terminalDrawerTypes';
 
@@ -51,7 +52,7 @@
       })
       .catch((err) => {
         if (!cancelled) {
-          loadError = err instanceof Error ? err.message : String(err);
+          loadError = errString(err);
         }
       });
 

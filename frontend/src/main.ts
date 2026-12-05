@@ -1,3 +1,4 @@
+import { errString } from './lib/utils/errors';
 import { mount, unmount } from 'svelte';
 import App from './App.svelte';
 import BrowserLockScreen from './lib/components/shared/BrowserLockScreen.svelte';
@@ -103,7 +104,7 @@ async function mountApp(): Promise<void> {
     try {
       payload = session.parsePairingFragment(location.hash);
     } catch (err) {
-      parseError = err instanceof Error ? err.message : String(err);
+      parseError = errString(err);
     }
     if (shell.shell && payload !== null) {
       const problem = adoptPairingEndpoint(payload);
@@ -172,7 +173,7 @@ async function mountPairing(
       backend = pairingBackendKey(payload);
     } catch (error) {
       payload = null;
-      parseError = error instanceof Error ? error.message : String(error);
+      parseError = errString(error);
     }
   }
   const { createPairingConnector } = await import(
