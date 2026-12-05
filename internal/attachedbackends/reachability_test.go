@@ -221,7 +221,7 @@ func TestCarrierCarryUpgradeOnlyMarksReachableOn101(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.Close(websocket.StatusNormalClosure, "")
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 			_, _, _ = conn.Read(r.Context())
 		default:
 			http.NotFound(w, r)

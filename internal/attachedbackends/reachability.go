@@ -258,7 +258,7 @@ func (c *carrier) runProbeLoop(ctx context.Context, gen uint64) {
 				}
 			case probeSignalPassiveNudge:
 				// Keep existing delay and window; probe once immediately.
-			default:
+			case probeSignalNone:
 				c.reachMu.Unlock()
 				continue
 			}
