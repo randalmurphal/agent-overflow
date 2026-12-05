@@ -680,10 +680,27 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const unwitnessedClamp = witnessedClamp < 0 ? 0 : clampedByBrowser;
     const expectedBefore =
       priorKnown !== null ? clampBounded(priorKnown + unwitnessedClamp, maxScroll) : before;
-    if (unackedShifts.length === 0 && priorKnown !== null) {
-      const preShiftTravel = before - expectedBefore;
-      if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {
-        pendingPreShiftTravel += preShiftTravel;
+    if (priorKnown !== null) {
+      if (unackedShifts.length === 0) {
+        const preShiftTravel = before - expectedBefore;
+        if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {
+          pendingPreShiftTravel += preShiftTravel;
+        }
+      } else {
+        // Resolve `before` against pending shifts: fold unambiguous movement
+        // from the latest epoch into `pendingPreShiftTravel`, or drop any
+        // earlier partial delta when the second write overlaps ambiguously.
+        const preEpoch = resolvePendingEpoch(before, expectedBefore);
+        const ambiguousOpposite =
+          preEpoch.travel * unackedShift < 0
+          && Math.abs(preEpoch.travel) <= Math.abs(unackedShift) + ELASTIC_EDGE_TOLERANCE_PX;
+        if (preEpoch.fullyCommitted && !ambiguousOpposite) {
+          if (Math.abs(preEpoch.travel) > ELASTIC_EDGE_TOLERANCE_PX) {
+            pendingPreShiftTravel += preEpoch.travel;
+          }
+        } else {
+          pendingPreShiftTravel = 0;
+        }
       }
     }
 

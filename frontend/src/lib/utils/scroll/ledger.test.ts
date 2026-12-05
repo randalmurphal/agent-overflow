@@ -561,6 +561,31 @@ describe('createScrollLedger', () => {
     expect(obsC.top).toBe(600);
     expect(ledgerC.knownTop()).toBe(600);
     expect(ledgerC.unackedShift()).toBe(0);
+
+    // Case D: two consecutive shifts with reversing unobserved reader travel between them:
+    // 500 -> 470 (-30), writeShift(+100) -> 570, 570 -> 620 (+50), writeShift(+100) -> 720.
+    // First observation at 720 must report net +20px downward travel (not stale -30px upward).
+    const d = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 500 });
+    const ledgerD = createScrollLedger();
+    ledgerD.seedIfUnset(500);
+
+    d.state.scrollTop = 470;
+    ledgerD.writeShift(d.el, 100);
+    expect(ledgerD.knownTop()).toBe(570);
+
+    d.state.scrollTop = 620;
+    ledgerD.writeShift(d.el, 100);
+    expect(ledgerD.knownTop()).toBe(720);
+
+    const obsD = ledgerD.observe(720, d.el, UNIT_GRID);
+    expect(obsD.kind).toBe('moved');
+    if (obsD.kind === 'moved') {
+      expect(obsD.delta).toBe(20);
+      expect(obsD.top).toBe(720);
+      expect(obsD.ambiguousShift).toBe(false);
+    }
+    expect(ledgerD.knownTop()).toBe(720);
+    expect(ledgerD.unackedShift()).toBe(0);
   });
 
   it('classify inspects movement without mutating knownTop, unackedShift, or clampSeq', () => {
