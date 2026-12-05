@@ -478,7 +478,6 @@ export const RETRY_ON_TRANSIENT_CLOSE: readonly RetryOnTransientCloseEntry[] = O
 
 // matchesRetryAllowlist answers whether a dispatch spec is on `list`.
 // Consulted once per RPC at DISPATCH time, never on the close path, so
-// the empty production list costs one length check — and, decisively, so
 // a non-retryable call never retains its frame (see PendingFlight.retry).
 function matchesRetryAllowlist(
   list: readonly RetryOnTransientCloseEntry[],
@@ -1012,9 +1011,9 @@ interface WSClientOptions {
   // client RPCs from closing the shared WebSocket.
   maxOutboundFrameBytes?: number;
   // For tests: override the retry-on-transient-close allowlist. The
-  // production list holds exactly two send methods
-  // (RETRY_ON_TRANSIENT_CLOSE), so a test of the retry path itself
-  // names a method of its own here rather than staging a real send.
+  // production list (RETRY_ON_TRANSIENT_CLOSE) holds real send methods,
+  // so a test of the retry path itself names a method of its own here
+  // rather than staging a real send.
   // Production code MUST NOT pass this.
   retryOnTransientClose?: readonly RetryOnTransientCloseEntry[];
 }
@@ -2915,7 +2914,7 @@ export class WSClient {
   // the one that just came off the wire.
   //
   // Leaves any queued attempt alone: whatever settles that attempt's
-  // promise is what awaiting RPCs are parked on, and the attempt itself
+  // promise is what connect-awaiting RPCs wait on, and the attempt itself
   // re-enters this path and stops there.
   private enterTerminal(latch: TerminalLatch, log: string): void {
     if (this.terminal?.status === latch.status) return;
@@ -3233,6 +3232,9 @@ export class WSClient {
   // open), and writes; a synchronous send failure immediately fails the
   // matching pending RPC so the caller doesn't block on the RPC timeout.
   private sendFrame(frame: ClientFrame): void {
+    // Without an open socket the frame is dropped silently. An RPC frame
+    // dropped here keeps its pending entry, so the close that took the
+    // socket parks or settles it, or its timeout does.
     if (!this.ws || this.ws.readyState !== WS_OPEN) {
       return;
     }
