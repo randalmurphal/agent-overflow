@@ -1,3 +1,5 @@
+import { writeCalibratedScrollTop } from './ledger';
+
 // The engine's actual scroll lattice is not necessarily a CSS or device
 // pixel: browser zoom introduces a third scale. Measure a private scroller,
 // never move the reader's viewport to discover a capability.
@@ -110,10 +112,7 @@ export function documentScrollGrid(doc: Document): ScrollGrid {
   scroller.appendChild(content);
   doc.documentElement.appendChild(scroller);
   try {
-    const grid = measureScrollGrid((requested) => {
-      scroller.scrollTop = requested;
-      return scroller.scrollTop;
-    });
+    const grid = measureScrollGrid((requested) => writeCalibratedScrollTop(scroller, requested));
     state.grid = grid;
     state.ratio = ratio;
     state.visualScale = visualScale;

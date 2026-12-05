@@ -77,9 +77,10 @@ scroll controller (`utils/scroll/`).
     shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
     and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
     post-layout metrics. Coordinate-frame shifts write via
-    `scrollBy({ top, behavior: 'instant' })`; spring ticks, placements, and
-    snaps write `scrollTop = value` so they match the `grid.ts` lattice
-    calibration and macOS WKWebView's synchronous `setScrollTop` path.
+    `scrollBy({ top, behavior: 'instant' })`; spring ticks, placements,
+    snaps, and `grid.ts` calibration probes share `writeCalibratedScrollTop`
+    (`scrollTop = value`) so calibration and runtime spring writes cannot
+    diverge onto different DOM scroll APIs.
   - `chokepoint.ts` wraps `ledger.ts` with caller tagging, dev/test C3
     enforcement (follow-only writers throw while escaped), arrival-readback
     acceptance, and spring-tick trace sampling. Each spring write carries its

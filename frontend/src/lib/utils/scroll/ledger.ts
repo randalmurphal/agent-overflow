@@ -185,6 +185,19 @@ function withInstantScrollBehavior<T>(scrollEl: HTMLElement, fn: () => T): T {
   }
 }
 
+/**
+ * Single calibrated absolute `scrollTop` write primitive shared by
+ * `ledger.writeAbsolute` (including every spring tick) and `grid.ts`
+ * calibration probes so lattice calibration and runtime writes cannot diverge
+ * onto different DOM scroll APIs.
+ */
+export function writeCalibratedScrollTop(scrollEl: HTMLElement, value: number): number {
+  return withInstantScrollBehavior(scrollEl, () => {
+    scrollEl.scrollTop = value;
+    return scrollEl.scrollTop;
+  });
+}
+
 function applyInstantScrollBy(scrollEl: HTMLElement, delta: number): void {
   if (typeof scrollEl.scrollBy === 'function') {
     scrollEl.scrollBy({ top: delta, behavior: 'instant' });
@@ -556,11 +569,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     bottomTarget?: number,
   ): LedgerWriteResult {
     const before = knownTop ?? scrollEl.scrollTop;
-    let after = before;
-    withInstantScrollBehavior(scrollEl, () => {
-      scrollEl.scrollTop = value;
-      after = scrollEl.scrollTop;
-    });
+    const after = writeCalibratedScrollTop(scrollEl, value);
     clearUnackedShifts();
     subpixelShiftResidual = 0;
     syncAfterWrite(scrollEl, after, bottomTarget);

@@ -49,8 +49,7 @@ function stripComments(source: string): string {
 describe('scroll architecture static contracts', () => {
   it('confines DOM scrollTop and scrollBy writes inside utils/scroll/ to ledger.ts', () => {
     const offenders: string[] = [];
-    // `grid.ts` writes only to its own detached offscreen calibration probe.
-    const allowed = new Set(['ledger.ts', 'grid.ts']);
+    const allowed = new Set(['ledger.ts']);
     const entries = productionEntries(scrollSources);
     expect(entries.length).toBeGreaterThan(0);
     for (const { name, source } of entries) {
@@ -61,6 +60,23 @@ describe('scroll architecture static contracts', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('keeps grid calibration and spring motion bound to writeCalibratedScrollTop and off scrollBy/writeShift', () => {
+    const byName = new Map(productionEntries(scrollSources).map((e) => [e.name, stripComments(e.source)]));
+    const gridCode = byName.get('grid.ts');
+    const ledgerCode = byName.get('ledger.ts');
+    const springCode = byName.get('spring.ts');
+    const chokepointCode = byName.get('chokepoint.ts');
+    expect(gridCode).toBeDefined();
+    expect(ledgerCode).toBeDefined();
+    expect(springCode).toBeDefined();
+    expect(chokepointCode).toBeDefined();
+
+    expect(gridCode).toContain('writeCalibratedScrollTop(');
+    expect(ledgerCode).toMatch(/function writeAbsolute[\s\S]*?writeCalibratedScrollTop\(/);
+    expect(springCode).not.toMatch(/\b(?:writeShift|writeRelativeStep|scrollBy)\b/);
+    expect(chokepointCode).not.toMatch(/\bwriteRelativeStep\b/);
   });
 
   it('forbids direct scrollTop and scrollBy writes in TimelineVirtualizer and LongListVirtualizer', () => {
