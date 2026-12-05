@@ -6,10 +6,10 @@ import (
 )
 
 // These are the shape rules for the inventory itself. The gate in
-// surfaces_gate_test.go checks the rows against the code; these check
-// that a row is worth reading — a row whose Credential is a typo, or
-// whose Why restates its fields, passes the gate and tells the next
-// reader nothing.
+// internal/treecheck/surfaces_gate_test.go checks the rows against the
+// code; these check that a row is worth reading — a row whose Credential
+// is a typo, or whose Why restates its fields, passes the gate and tells
+// the next reader nothing.
 
 var (
 	bindingClasses = map[BindingClass]bool{

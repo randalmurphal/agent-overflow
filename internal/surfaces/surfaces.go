@@ -2,9 +2,9 @@
 // this repository opens, plus the origins those surfaces serve bytes
 // from. It holds no behaviour: nothing dispatches on it, and importing
 // it costs one slice of structs. Its value is that the gate in
-// surfaces_gate_test.go reads the source tree and fails when a listener
-// or an HTTP route exists here without a row — so a new surface cannot
-// arrive unnoticed, only unremarked-upon.
+// internal/treecheck/surfaces_gate_test.go reads the source tree and fails
+// when a listener or an HTTP route exists here without a row — so a new
+// surface cannot arrive unnoticed, only unremarked-upon.
 //
 // Why an inventory rather than a review habit. The worked case is
 // /design/, which served agent-written files at the SPA origin with no
