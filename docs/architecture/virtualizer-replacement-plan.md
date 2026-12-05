@@ -142,7 +142,7 @@ frontend/src/lib/components/chat/
   VirtualRow.svelte            one absolutely-positioned row wrapper
 ```
 
-Each file <500 lines. Pure modules (`sizes`, `window`, `engine`,
+Pure modules (`sizes`, `window`, `engine`,
 `priors`) have no DOM imports and are exhaustively unit-tested like
 `scroll/resolver.ts`.
 

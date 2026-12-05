@@ -13,7 +13,7 @@
     "build": "vite build --mode production",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "deadcode": "cd .. && knip",
     "check:file": "node scripts/check-file.mjs",
     "check:stall-watchdog": "node scripts/check-stalled-page-watchdog.mjs",

@@ -1,7 +1,6 @@
 // Composer send flow.
 //
-// Extracted from Composer.svelte to shrink the shell below the 300-line
-// guideline. Owns nothing reactive — each call captures the current
+// Owns nothing reactive: each call captures the current
 // thread id / draft snapshot and delegates back to the pane + draft
 // store for state changes. Keeping this pure functional makes the send
 // path easy to trace from the click handler all the way to SendMessageWithOptions.

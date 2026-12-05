@@ -100,3 +100,26 @@ export function expectAllowlistExact(
     'Allowlist entries that no longer offend. The list is shrink-only: delete them.',
   ).toEqual([]);
 }
+
+/** Pin each exempt file's occurrence count, including reductions that require ledger updates. */
+export function expectSiteAllowlistExact(
+  offenders: Map<string, string[]>,
+  allowlist: Record<string, { count: number; reason: string }>,
+  headline: string,
+  fixHint: string,
+): void {
+  const invalid = Object.entries(allowlist)
+    .filter(([, entry]) => !Number.isInteger(entry.count) || entry.count < 1)
+    .map(([file]) => file);
+  expect(invalid, 'Allowlist counts must be positive integers; delete empty entries.').toEqual([]);
+
+  const unexpected = [...offenders.entries()]
+    .filter(([file, findings]) => findings.length > (allowlist[file]?.count ?? 0))
+    .map(([file, findings]) => `${file} (${findings.length} findings)\n    ${findings.join('\n    ')}`);
+  expect(unexpected, `${headline} ${fixHint}`).toEqual([]);
+
+  const stale = Object.entries(allowlist)
+    .filter(([file, entry]) => (offenders.get(file)?.length ?? 0) < entry.count)
+    .map(([file, entry]) => `${file}: expected ${entry.count}, found ${offenders.get(file)?.length ?? 0}`);
+  expect(stale, 'Allowlist counts that no longer offend. The list is shrink-only: reduce or delete them.').toEqual([]);
+}

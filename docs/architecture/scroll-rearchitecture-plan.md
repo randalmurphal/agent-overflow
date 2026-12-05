@@ -78,7 +78,7 @@ frontend/src/lib/utils/scroll/
   index.svelte.ts    wiring + public API + lifecycle (attach/detach)
 ```
 
-Each file <500 lines. `springAnimationLatch.ts` stays separate and outside
+`springAnimationLatch.ts` stays separate and outside
 (data-layer semantics; correct as-is). MessageTimeline keeps restore
 orchestration, paging, and window-anchor transactions, which are
 component-scoped choreography, not controller business.
@@ -343,7 +343,6 @@ Divergences from the §2 target, each deliberate:
 | Restore triple → one idempotent `restoreToBottom()` | Partial fold only: `armRestoreSnap()` absorbed the defensive escape both consumers always paired with it; arm and consume remain separate calls | The arm must run in `$effect.pre` before DOM flush and the snap after, and a user gesture between the two must be able to invalidate the consent (the seq-509 gesture-invalidation window). A single call cannot hold that window open. |
 | `observe(kind)` merging the four notifies | Shipped as specced (`content`, `live-content`, `composer-geometry`, `host-layout`; exhaustive switch) | MessageTimeline's pane adapter intercepts `host-layout` into its listRef retry ladder. |
 | `observers.ts` = "RO/scroll/pointer plumbing → observation events" | `observers.ts` owns the contentRO pipeline only (gather → resolve → apply, in one place); the scroll/pointer/wheel/key/touch handlers live in `intent.ts` | The plan drew the line at event kind; the shipped cut draws it at ownership. The DOM handlers ARE the intent machine's inputs, and a delivery's gather/decide/apply reads as one unit (mirroring the spring owning a chase). A thin observation-events-only layer would split single concerns across files. |
-| Each file <500 lines | `index.svelte.ts` 886, `intent.ts` 699, `observers.ts` 538, `spring.ts` 521, `resolver.ts` 517 | Overages are comment mass (~40% of the controller is load-bearing prose) plus irreducible wiring. The post-task review judged the remaining clean seams (arrival-readback cluster + dev-hook extraction, ~−150 lines from the controller; the token ring, ~−55 from intent) not worth taking now; they are the path back under target if the files grow. |
 
 Also under Stage 4, the shipped layout adds three files beyond the §2
 five: `types.ts` (the consumer contract, re-exported through the

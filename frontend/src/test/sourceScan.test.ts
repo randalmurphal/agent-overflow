@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SRC_ROOT, scannedSources } from './sourceScan';
+import { SRC_ROOT, expectSiteAllowlistExact, scannedSources } from './sourceScan';
 
 describe('scannedSources', () => {
   it('reads the files a glob loaded, by absolute path', () => {
@@ -18,5 +18,30 @@ describe('scannedSources', () => {
       .toEqual([join(SRC_ROOT, 'lib', 'a.manual.ts')]);
     expect(() => scannedSources({ '/src/lib/a.test.ts': '' }, { includeManual: true })).toThrow('must exclude tests');
     expect(() => scannedSources({ './a.ts': '' })).toThrow("./a.ts: a tripwire's glob names files from /src/");
+  });
+});
+
+describe('expectSiteAllowlistExact', () => {
+  const ledger = { 'lib/a.ts': { count: 1, reason: 'one exception' } };
+
+  it('rejects an additional finding in an exempt file and a new file', () => {
+    expect(() => expectSiteAllowlistExact(new Map([['lib/a.ts', ['first', 'second']]]), ledger, 'New violations.', 'Fix them.')).toThrow('New violations.');
+    expect(() => expectSiteAllowlistExact(new Map([['lib/b.ts', ['first']]]), ledger, 'New violations.', 'Fix them.')).toThrow('New violations.');
+  });
+
+  it('rejects a reduced count and a removed file as stale', () => {
+    const two = { 'lib/a.ts': { count: 2, reason: 'two exceptions' } };
+    expect(() => expectSiteAllowlistExact(new Map([['lib/a.ts', ['first']]]), two, 'New violations.', 'Fix them.')).toThrow('shrink-only');
+    expect(() => expectSiteAllowlistExact(new Map(), ledger, 'New violations.', 'Fix them.')).toThrow('shrink-only');
+  });
+
+  it('rejects empty and invalid ledger counts', () => {
+    for (const count of [0, -1, 1.5]) {
+      expect(() => expectSiteAllowlistExact(new Map(), { 'lib/a.ts': { count, reason: 'invalid' } }, 'New violations.', 'Fix them.')).toThrow('positive integers');
+    }
+  });
+
+  it('accepts exactly the recorded findings', () => {
+    expectSiteAllowlistExact(new Map([['lib/a.ts', ['first']]]), ledger, 'New violations.', 'Fix them.');
   });
 });

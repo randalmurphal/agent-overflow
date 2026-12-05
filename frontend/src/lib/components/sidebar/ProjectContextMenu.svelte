@@ -2,9 +2,8 @@
   import { projectScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   // Popover-anchored Rename / Archive / Delete menu for a project row.
-  // Extracted from ProjectItem.svelte so that file stays close to the
-  // <= 250-line target. The confirm dialogs for Archive / Delete live
-  // here too — Rename is the only action the parent still drives.
+  // The Archive and Delete confirmation dialogs live here. Rename is
+  // the only action the parent drives.
   //
   // Everything here acts on `target`, the project frozen at the gesture
   // that opened the menu (./sidebarEntries.ts). A row is keyed by its
