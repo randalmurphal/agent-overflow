@@ -188,7 +188,9 @@ func (p *Parser) observeRequestEffort(raw map[string]json.RawMessage, parentTool
 		return
 	}
 	var effort string
-	_ = json.Unmarshal(value, &effort)
+	if err := json.Unmarshal(value, &effort); err != nil {
+		effort = ""
+	}
 	effort = strings.TrimSpace(effort)
 	if !IsLiveEffortTier(effort) {
 		effort = ""
@@ -367,7 +369,9 @@ func (p *Parser) subagentModelReport(raw map[string]json.RawMessage, launchID, m
 	p.agentModelReported(launchID, model).apply(fields)
 	if value, ok := raw[RequestEffortKey]; ok {
 		var effort string
-		_ = json.Unmarshal(value, &effort)
+		if err := json.Unmarshal(value, &effort); err != nil {
+			effort = ""
+		}
 		// "" is a request that named no effort; a tier AO cannot name is
 		// left unrecorded.
 		if _, done := p.runEffortReported.get(launchID); !done {

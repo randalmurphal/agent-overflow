@@ -1409,11 +1409,15 @@ func (p *Parser) parseTaskBackgroundedPatch(
 ) ([]provider.ProviderEvent, error) {
 	var backgrounded bool
 	if rawFlag, ok := patch["is_backgrounded"]; ok {
-		_ = json.Unmarshal(rawFlag, &backgrounded)
+		if err := json.Unmarshal(rawFlag, &backgrounded); err != nil {
+			backgrounded = false
+		}
 	}
 	if !backgrounded {
 		if rawFlag, ok := patch["isBackgrounded"]; ok {
-			_ = json.Unmarshal(rawFlag, &backgrounded)
+			if err := json.Unmarshal(rawFlag, &backgrounded); err != nil {
+				backgrounded = false
+			}
 		}
 	}
 	if !backgrounded {

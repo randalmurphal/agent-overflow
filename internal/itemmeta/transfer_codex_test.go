@@ -25,3 +25,11 @@ func TestTransferCodexSessionsRewritesOnlyExecutionReferences(t *testing.T) {
 		t.Fatal("accepted colliding child ownership")
 	}
 }
+
+func TestTransferCodexSessionsIgnoresNonStringToolAndActivity(t *testing.T) {
+	raw := `{"input":{"tool":12,"activityKind":false,"receiverThreadIds":["old"]}}`
+	got, err := TransferCodexSessions(raw, map[string]string{"old": "new"})
+	if err != nil || strings.Contains(got, "new") {
+		t.Fatalf("rewrote unrelated input: %s %v", got, err)
+	}
+}

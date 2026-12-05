@@ -52,7 +52,9 @@ func (w written) ids() []string {
 // value fails to decode and leaves it empty.
 func (w written) text(name string) string {
 	var s string
-	_ = json.Unmarshal(w.top[name], &s)
+	if err := json.Unmarshal(w.top[name], &s); err != nil {
+		return ""
+	}
 	return s
 }
 

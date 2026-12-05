@@ -61,7 +61,9 @@ func ExtractClaudeFileChangeToolResult(rawMeta json.RawMessage, toolName, fallba
 func ExtractClaudeFileChangeToolResultObject(envelope map[string]json.RawMessage, toolName, fallbackFilePath, workspaceRoot string) (ToolResultMeta, []byte, bool) {
 	var isError bool
 	if raw, ok := envelope["is_error"]; ok {
-		_ = json.Unmarshal(raw, &isError)
+		if err := json.Unmarshal(raw, &isError); err != nil {
+			isError = false
+		}
 	}
 	// Failed edits surface no diff: the file wasn't written. Drop the
 	// row so the timeline shows the tool_call status (errored) without

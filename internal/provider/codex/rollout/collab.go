@@ -523,7 +523,9 @@ func collabStatusText(raw json.RawMessage) (label, text string) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		var body string
-		_ = json.Unmarshal(obj[key], &body)
+		if err := json.Unmarshal(obj[key], &body); err != nil {
+			body = ""
+		}
 		return key, body
 	}
 	return "", ""
