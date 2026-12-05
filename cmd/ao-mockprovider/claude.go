@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
+
 	"strings"
 	"sync"
 	"time"
@@ -1059,19 +1060,10 @@ func missingControlRequestKeys(request json.RawMessage, required []string) strin
 	}
 	for _, key := range required {
 		if _, ok := fields[key]; !ok {
-			return fmt.Sprintf("missing required key %q (request carried %s)", key, strings.Join(sortedKeys(fields), ", "))
+			return fmt.Sprintf("missing required key %q (request carried %s)", key, strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 		}
 	}
 	return ""
-}
-
-func sortedKeys(fields map[string]json.RawMessage) []string {
-	out := make([]string, 0, len(fields))
-	for k := range fields {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // claudeStopTaskID is the task a stop_task request names, or "" for a

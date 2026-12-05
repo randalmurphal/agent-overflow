@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -233,7 +234,7 @@ func ghBlob(e *Engine, c *call, m []string) response {
 	if accept := c.flag("accept"); accept != "application/vnd.github.raw+json" {
 		return unhandled("gh api blob answers the raw media type only, not %q", accept)
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -243,7 +244,7 @@ func ghBlob(e *Engine, c *call, m []string) response {
 			if !strings.EqualFold(stringsx.FirstNonEmpty(p.HeadRepo, r.Project), m[1]) {
 				continue
 			}
-			for _, path := range sortedKeys(p.Files) {
+			for _, path := range slices.Sorted(maps.Keys(p.Files)) {
 				if gitBlobID(p.Files[path]) == strings.ToLower(m[2]) {
 					return response{stdout: []byte(p.Files[path]), header: http.Header{"Content-Type": {"application/vnd.github.raw+json"}}}
 				}
@@ -261,7 +262,7 @@ func ghNotFound() response {
 // head is repo (the repository itself or its headRepo fork), on branch
 // when given and at sha when given.
 func (e *Engine) githubHeadPull(c *call, repo, branch, sha string) *Pull {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -388,7 +389,7 @@ func ghSuggestionCommit(e *Engine, c *call, v graphQLVars) response {
 
 // repoOfPull is the repository holding p.
 func (e *Engine) repoOfPull(p *Pull) *Repo {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		for i := range r.Pulls {
 			if &r.Pulls[i] == p {
@@ -410,7 +411,7 @@ func glabApplySuggestion(e *Engine, c *call, m []string) response {
 	}
 	id, _ := strconv.ParseInt(m[1], 10, 64)
 	noteID, index := id/1000, int(id%1000)
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "gitlab" || !strings.EqualFold(r.Host, c.http.host) {
 			continue

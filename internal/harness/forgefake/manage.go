@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,7 +134,7 @@ func parseGitLabRelease(s string) ([2]int, error) {
 // gitlabHostVersion is the release host answers: the first of its GitLab
 // repositories (by key) that names one, else gitlabDefaultVersion.
 func (e *Engine) gitlabHostVersion(host string) string {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		if r := e.repos[key]; r.Forge == "gitlab" && strings.EqualFold(r.Host, host) && r.ServerVersion != "" {
 			return r.ServerVersion
 		}
@@ -144,7 +145,7 @@ func (e *Engine) gitlabHostVersion(host string) string {
 // githubHostVersion is the GHES release host answers on GET meta: the first of
 // its GitHub repositories (by key) that names one, else githubDefaultVersion.
 func (e *Engine) githubHostVersion(host string) string {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		if r := e.repos[key]; r.Forge == "github" && strings.EqualFold(r.Host, host) && r.ServerVersion != "" {
 			return r.ServerVersion
 		}

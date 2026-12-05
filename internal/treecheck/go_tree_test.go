@@ -35,6 +35,7 @@ func TestEveryGoFile(t *testing.T) {
 		libraryExitCheck(),
 		containerListCheck(),
 		sharedStringHelpersCheck(),
+		sortedKeysCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
@@ -48,6 +49,28 @@ func TestEveryGoFile(t *testing.T) {
 	}
 	for _, check := range checks {
 		t.Run(check.name, check.report)
+	}
+}
+
+func sortedKeysCheck() goFileCheck {
+	var offenders []string
+	return goFileCheck{
+		name: "SortedKeys",
+		visit: func(fset *token.FileSet, path string, file *ast.File) {
+			if !strings.HasPrefix(path, "internal/") && !strings.HasPrefix(path, "cmd/") {
+				return
+			}
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "sortedKeys" {
+					offenders = append(offenders, fmt.Sprintf("%s:%d", path, fset.Position(fn.Pos()).Line))
+				}
+			}
+		},
+		report: func(t *testing.T) {
+			if len(offenders) != 0 {
+				t.Fatalf("use stdlib slices.Sorted(maps.Keys(m)) instead of a local sortedKeys helper:\n  %s", strings.Join(offenders, "\n  "))
+			}
+		},
 	}
 }
 

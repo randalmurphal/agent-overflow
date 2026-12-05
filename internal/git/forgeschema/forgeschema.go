@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,7 +234,7 @@ func (a *answerCheck) object(selections ast.SelectionSet, parent *ast.Definition
 	}
 	fields := map[string][]*ast.Field{}
 	a.collect(selections, concrete, fields)
-	for _, key := range sortedKeys(obj) {
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		selected := fields[key]
 		if len(selected) == 0 {
 			a.fail("%s.%s: not selected on %s", path, key, typeName(concrete, parent))
@@ -319,15 +320,6 @@ func typeName(concrete, parent *ast.Definition) string {
 		return concrete.Name
 	}
 	return parent.Name
-}
-
-func sortedKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // OperationName is the name of the one operation document defines, or a

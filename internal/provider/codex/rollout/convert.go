@@ -3,6 +3,8 @@ package rollout
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -314,24 +316,9 @@ func (c *converter) finish() {
 	if total := len(c.unknown); total > 0 {
 		c.warnings = append(c.warnings, importir.Warning{
 			Code:    WarnUnknownTypes,
-			Message: "Some Codex record types were not recognised and were skipped: " + strings.Join(sortedKeys(c.unknown), ", ") + ".",
+			Message: "Some Codex record types were not recognised and were skipped: " + strings.Join(slices.Sorted(maps.Keys(c.unknown)), ", ") + ".",
 		})
 	}
-}
-
-func sortedKeys(m map[string]int) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	// Small maps; insertion sort keeps the output deterministic without
-	// pulling in a comparator.
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
-	return keys
 }
 
 // emit appends one event, stamping the coordinates of the line being read and

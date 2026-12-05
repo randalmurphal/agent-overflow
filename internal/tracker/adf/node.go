@@ -204,7 +204,7 @@ func writeKey(b *strings.Builder, n *Node) {
 		writeKeyString(b, n.Text)
 	}
 	if len(n.Attrs) > 0 {
-		for _, k := range sortedKeys(n.Attrs) {
+		for _, k := range slices.Sorted(maps.Keys(n.Attrs)) {
 			if k != "localId" {
 				b.WriteString("|" + k + "=")
 				writeKeyValue(b, n.Attrs[k])
@@ -226,10 +226,6 @@ func writeKey(b *strings.Builder, n *Node) {
 		writeKey(b, c)
 	}
 	b.WriteString("}")
-}
-
-func sortedKeys(m map[string]any) []string {
-	return slices.Sorted(maps.Keys(m))
 }
 
 // writeKeyValue writes v so that two values write the same exactly when
@@ -275,7 +271,7 @@ func writeKeyValue(b *strings.Builder, v any) {
 			return
 		}
 		b.WriteString("{")
-		for i, k := range sortedKeys(x) {
+		for i, k := range slices.Sorted(maps.Keys(x)) {
 			if i > 0 {
 				b.WriteString(",")
 			}

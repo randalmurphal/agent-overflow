@@ -23,7 +23,8 @@ package providerschema
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 )
 
 // Draft07 is the only $schema declaration verified to pass both CLIs. Omitting
@@ -93,7 +94,7 @@ func validate(schema []byte, strictObjects bool) []Violation {
 
 func walk(node map[string]any, path string, strictObjects bool) []Violation {
 	var violations []Violation
-	for _, keyword := range sortedKeys(node) {
+	for _, keyword := range slices.Sorted(maps.Keys(node)) {
 		if path == "$" && keyword == "$schema" {
 			continue
 		}
@@ -111,7 +112,7 @@ func walk(node map[string]any, path string, strictObjects bool) []Violation {
 		violations = append(violations, walk(items, path+".items", strictObjects)...)
 	}
 	properties, _ := node["properties"].(map[string]any)
-	for _, name := range sortedKeys(properties) {
+	for _, name := range slices.Sorted(maps.Keys(properties)) {
 		if child, ok := properties[name].(map[string]any); ok {
 			violations = append(violations, walk(child, path+".properties."+name, strictObjects)...)
 		}
@@ -133,7 +134,7 @@ func walk(node map[string]any, path string, strictObjects bool) []Violation {
 			}
 		}
 	}
-	for _, name := range sortedKeys(properties) {
+	for _, name := range slices.Sorted(maps.Keys(properties)) {
 		if !required[name] {
 			violations = append(violations, Violation{
 				Path:    path,
@@ -158,13 +159,4 @@ func declaresObject(declared any) bool {
 		}
 	}
 	return false
-}
-
-func sortedKeys(node map[string]any) []string {
-	names := make([]string, 0, len(node))
-	for name := range node {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

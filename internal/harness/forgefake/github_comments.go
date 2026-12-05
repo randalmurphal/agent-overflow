@@ -3,6 +3,7 @@ package forgefake
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -42,7 +43,7 @@ func (e *Engine) githubCommentByNode(c *call, id string) (r *Repo, p *Pull, thre
 	if !found || err != nil || (prefix != "PRRC" && prefix != "IC") {
 		return nil, nil, 0, 0, false
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
