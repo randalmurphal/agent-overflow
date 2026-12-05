@@ -14,17 +14,21 @@
 //   (`scrollHeight - clientHeight`) shrinks beneath `knownTop`. Never
 //   laundered by later writes or reads.
 // - Cached post-layout scroll metrics so streaming frames stay read-free.
+//
+// Pending-epoch decoding and shift-clamp arithmetic are pure functions in
+// ledgerMath.ts; this module passes them a snapshot of its state.
 
 import type { ScrollGrid } from './grid';
+import {
+  clampBounded,
+  ELASTIC_EDGE_TOLERANCE_PX,
+  LEDGER_CLAMP_TOLERANCE_PX,
+  pendingEpochTravelBounds,
+  resolvePendingEpoch,
+  resolvePreShiftTravel,
+  resolveShiftClamp,
+} from './ledgerMath';
 import type { ScrollMetrics, ScrollShiftMark } from './types';
-
-// Ledger-owned geometric tolerances (decoupled from resolver UX bands):
-// - `LEDGER_CLAMP_TOLERANCE_PX`: proximity to the new `maxScroll` required to
-//   attribute a shrink-below-`knownTop` drop to a browser clamp.
-// - `ELASTIC_EDGE_TOLERANCE_PX`: slack past `[0, maxScroll]` before a raw DOM
-//   read is classified as macOS elastic rubber-band overscroll.
-const LEDGER_CLAMP_TOLERANCE_PX = 1;
-const ELASTIC_EDGE_TOLERANCE_PX = 0.5;
 
 /**
  * Classification of an observed raw DOM `scrollTop` sample against the ledger.
@@ -200,12 +204,6 @@ export function readbackEpsilon(grid: ScrollGrid): number {
   return Math.min(0.75, Math.max(0.5, quantum / 2 + 0.05));
 }
 
-function clampBounded(value: number, maxScroll: number): number {
-  if (value <= 0) return 0;
-  if (value >= maxScroll) return maxScroll;
-  return value;
-}
-
 function withInstantScrollBehavior<T>(scrollEl: HTMLElement, fn: () => T): T {
   const original = scrollEl.style.scrollBehavior;
   const suppress = original !== '' && original !== 'auto';
@@ -288,76 +286,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
   function clearUnackedShifts(): void {
     unackedShift = 0;
     unackedShifts.length = 0;
-  }
-
-  /**
-   * Decode a raw DOM `scrollTop` against the pending FIFO `scrollBy` shifts
-   * without mutating ledger state. Evaluates every commit boundary
-   * `c = 0..k` (first `c` shifts committed, remaining `k - c` still pending)
-   * and picks the epoch minimizing `|travel|` (breaking ties toward larger `c`).
-   */
-  function resolvePendingEpoch(raw: number, baseKnownTop: number): {
-    committedCount: number;
-    committedDelta: number;
-    travel: number;
-    fullyCommitted: boolean;
-  } {
-    const count = unackedShifts.length;
-    if (count === 0) {
-      return {
-        committedCount: 0,
-        committedDelta: 0,
-        travel: raw - baseKnownTop,
-        fullyCommitted: true,
-      };
-    }
-    let bestCount = 0;
-    let bestCommittedDelta = 0;
-    let remaining = unackedShift;
-    let bestTravel = raw - (baseKnownTop - remaining);
-    let bestAbs = Math.abs(bestTravel);
-    let committedSum = 0;
-    for (let i = 0; i < count; i++) {
-      committedSum += unackedShifts[i];
-      remaining -= unackedShifts[i];
-      const travel = raw - (baseKnownTop - remaining);
-      const abs = Math.abs(travel);
-      if (abs <= bestAbs) {
-        bestAbs = abs;
-        bestCount = i + 1;
-        bestCommittedDelta = committedSum;
-        bestTravel = travel;
-      }
-    }
-    return {
-      committedCount: bestCount,
-      committedDelta: bestCommittedDelta,
-      travel: bestTravel,
-      fullyCommitted: bestCount === count,
-    };
-  }
-
-  /**
-   * Min and max total travel across every possible commit boundary `c = 0..k`
-   * of `unackedShifts`. When both bounds share a strict sign (`max < -eps` or
-   * `min > eps`), the movement direction is proven even if the exact magnitude
-   * across epochs is ambiguous.
-   */
-  function pendingEpochTravelBounds(
-    v: number,
-    baseKnownTop: number,
-    preShiftTravel: number,
-  ): { min: number; max: number } {
-    let remaining = unackedShift;
-    let min = v - (baseKnownTop - remaining) + preShiftTravel;
-    let max = min;
-    for (let i = 0; i < unackedShifts.length; i++) {
-      remaining -= unackedShifts[i];
-      const candidate = v - (baseKnownTop - remaining) + preShiftTravel;
-      if (candidate < min) min = candidate;
-      if (candidate > max) max = candidate;
-    }
-    return { min, max };
   }
 
   function recordWitnessedClamp(clampDelta: number): void {
@@ -630,7 +558,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const hasUnacked = unackedShifts.length > 0;
     const prevUnackedSum = unackedShift;
     const epoch = hasUnacked
-      ? resolvePendingEpoch(v, knownTop)
+      ? resolvePendingEpoch(v, knownTop, unackedShifts, unackedShift)
       : { committedCount: 0, committedDelta: 0, travel: v - knownTop, fullyCommitted: true };
     const { travel, fullyCommitted } = epoch;
 
@@ -649,7 +577,13 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         && travel * prevUnackedSum < 0
         && Math.abs(travel) <= Math.abs(prevUnackedSum) + eps
       ) {
-        const bounds = pendingEpochTravelBounds(v, knownTop, preShiftTravel);
+        const bounds = pendingEpochTravelBounds(
+          v,
+          knownTop,
+          preShiftTravel,
+          unackedShifts,
+          unackedShift,
+        );
         const provenDirection =
           (totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps);
         if (!provenDirection) {
@@ -659,7 +593,13 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       if (commit) clearUnackedShifts();
     } else {
       if (hasUnacked && preShiftTravel !== 0) {
-        const bounds = pendingEpochTravelBounds(v, knownTop, preShiftTravel);
+        const bounds = pendingEpochTravelBounds(
+          v,
+          knownTop,
+          preShiftTravel,
+          unackedShifts,
+          unackedShift,
+        );
         if ((totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps)) {
           ambiguousShift = false;
         }
@@ -719,6 +659,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
           clampBounded(raw, maxScroll),
           knownTop,
           pendingPreShiftTravel,
+          unackedShifts,
+          unackedShift,
         );
         if (bounds.max < -eps) {
           return { liveTop: obs.top, travel: obs.delta };
@@ -780,70 +722,21 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const liveRaw = scrollEl.scrollTop;
     const before = clampBounded(liveRaw, maxScroll);
     const priorKnown = knownTop;
-    const mark = opts?.clampMark ?? null;
-
-    // For negative shifts (above-viewport shrink or head prune), subtract any
-    // browser maxScroll clamp already applied for THIS shift:
-    // - Marked callers (`clampMark` captured before the shrink) deduct
-    //   `totalClampDelta - mark.clampDelta` (strictly scoped, zero stale leakage).
-    // - `preTop` is the live pre-mutation read captured at queue time; prefer
-    //   `priorKnown` over `preTop` ONLY when `knownTop` advanced strictly after
-    //   the mark was captured, so stale pre-scroll `knownTop` never overwrites
-    //   a fresh `preTop` and erases unobserved upward travel.
-    // - If no clamp was witnessed yet, check whether the live position sits at
-    //   the clamped boundary (`before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX`).
-    let clampedByBrowser = 0;
-    let witnessedClamp = 0;
-    let staleWitnessedGap = 0;
-    let usedFreshPreTop = false;
-    if (delta < 0 && !opts?.skipClampAdjustment) {
-      witnessedClamp = mark !== null ? totalClampDelta - mark.clampDelta : 0;
-      const knownAdvancedSinceMark =
-        mark !== null && nonClampKnownTopSeq > mark.knownTopSeq;
-      if (witnessedClamp < 0) {
-        // When an intervening `reconcileClamp` measured from stale
-        // `mark.knownAtMark` (no non-clamp commit happened before the clamp,
-        // even if a reader move was observed afterwards), adjust the witnessed
-        // clamp by `mark.knownAtMark - preTop` rather than capping against
-        // post-regrowth `maxScroll - preTop`.
-        if (
-          mark !== null
-          && mark.knownAtMark !== null
-          && lastClampPreNonClampSeq === mark.knownTopSeq
-          && preTop !== undefined
-          && preTop !== null
-          && Math.abs(mark.knownAtMark - preTop) > ELASTIC_EDGE_TOLERANCE_PX
-        ) {
-          staleWitnessedGap = mark.knownAtMark - preTop;
-        }
-        const effectiveWitnessedClamp = Math.min(0, witnessedClamp + staleWitnessedGap);
-        clampedByBrowser = Math.max(delta, effectiveWitnessedClamp);
-      } else {
-        let clampBase: number;
-        if (preTop !== undefined && preTop !== null) {
-          if (knownAdvancedSinceMark && priorKnown !== null) {
-            clampBase = priorKnown;
-          } else {
-            clampBase = preTop;
-            usedFreshPreTop = mark !== null || (priorKnown !== null && preTop < priorKnown);
-          }
-        } else {
-          clampBase = priorKnown ?? before;
-        }
-        const maxPossibleClamp = Math.min(0, maxScroll - clampBase);
-        if (before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX) {
-          clampedByBrowser = Math.max(delta, maxPossibleClamp);
-        }
-      }
-    }
-    const remaining = delta - clampedByBrowser;
-    // When no shift is already pending, any gap between `before` and
-    // `expectedBefore` is real unobserved reader travel that happened before
-    // this shift. When fresh `preTop` owns the pre-shrink baseline while
-    // `priorKnown` was stale (with or without a browser clamp), compute
-    // `expectedBefore` from `preTop` and include `preTop - priorKnown` so
-    // intent and `writeFollow` still see the full upward movement.
-    const unwitnessedClamp = witnessedClamp < 0 ? 0 : clampedByBrowser;
+    const { clampedByBrowser, staleWitnessedGap, usedFreshPreTop, unwitnessedClamp, remaining } =
+      resolveShiftClamp({
+        delta,
+        preTop,
+        priorKnown,
+        before,
+        maxScroll,
+        mark: opts?.clampMark ?? null,
+        totalClampDelta,
+        nonClampKnownTopSeq,
+        lastClampPreNonClampSeq,
+        skipClampAdjustment: opts?.skipClampAdjustment === true,
+      });
+    // Where `before` sits if no reader travel happened since the baseline
+    // (`preTop` when it owns the pre-shrink baseline, else `priorKnown`).
     const preTopHandled =
       usedFreshPreTop && preTop !== undefined && preTop !== null;
     const expectedBefore = preTopHandled
@@ -851,47 +744,16 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       : priorKnown !== null
         ? clampBounded(priorKnown + unwitnessedClamp, maxScroll)
         : before;
-    if (priorKnown !== null) {
-      if (unackedShifts.length === 0) {
-        const preClampTravel = preTopHandled ? preTop - priorKnown : 0;
-        const preShiftTravel = (before - expectedBefore) + preClampTravel;
-        if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {
-          pendingPreShiftTravel += preShiftTravel;
-        }
-      } else {
-        // Resolve `before` against pending shifts: fold unambiguous movement
-        // from the latest epoch into `pendingPreShiftTravel`; when ambiguous,
-        // preserve the conservative guaranteed bound if every commit boundary
-        // proves the same strict travel sign.
-        const preClampTravel = preTopHandled ? preTop - priorKnown : 0;
-        const preClampAmbiguous =
-          preClampTravel * unackedShift < 0
-          && Math.abs(preClampTravel) <= Math.abs(unackedShift) + ELASTIC_EDGE_TOLERANCE_PX;
-        const preEpoch = resolvePendingEpoch(before, expectedBefore);
-        const ambiguousOpposite =
-          preEpoch.travel * unackedShift < 0
-          && Math.abs(preEpoch.travel) <= Math.abs(unackedShift) + ELASTIC_EDGE_TOLERANCE_PX;
-        if (preEpoch.fullyCommitted && !ambiguousOpposite && !preClampAmbiguous) {
-          const combined = preEpoch.travel + preClampTravel;
-          if (Math.abs(combined) > ELASTIC_EDGE_TOLERANCE_PX) {
-            pendingPreShiftTravel += combined;
-          }
-        } else {
-          const bounds = pendingEpochTravelBounds(
-            before,
-            expectedBefore,
-            pendingPreShiftTravel + preClampTravel,
-          );
-          if (bounds.max < -ELASTIC_EDGE_TOLERANCE_PX) {
-            pendingPreShiftTravel = bounds.max;
-          } else if (bounds.min > ELASTIC_EDGE_TOLERANCE_PX) {
-            pendingPreShiftTravel = bounds.min;
-          } else {
-            pendingPreShiftTravel = 0;
-          }
-        }
-      }
-    }
+    pendingPreShiftTravel = resolvePreShiftTravel({
+      priorKnown,
+      before,
+      expectedBefore,
+      preTop,
+      preTopHandled,
+      unackedShifts,
+      unackedShift,
+      pendingPreShiftTravel,
+    });
 
     if (Math.abs(remaining) <= 1e-6) {
       if (unwitnessedClamp < 0 && pendingPreShiftTravel > 0) {
@@ -969,7 +831,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     if (unackedShifts.length === 0) return raw;
     // Reuse the exact multi-epoch prefix resolver without mutating ledger state
     // so pre-mutation anchoring and `observe()` agree on intermediate samples.
-    const epoch = resolvePendingEpoch(raw, knownTop);
+    const epoch = resolvePendingEpoch(raw, knownTop, unackedShifts, unackedShift);
     return Math.max(0, knownTop + epoch.travel);
   }
 
