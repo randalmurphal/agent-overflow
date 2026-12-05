@@ -1274,6 +1274,25 @@ describe('createUseStickToBottomController', () => {
       expect(controller.autoScrollInFlight()).toBe(false);
     });
 
+    it('spring chase writes via direct scrollTop assignment and never invokes scrollBy', async () => {
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      controller.skipWarmup();
+
+      const scrollBySpy = vi.spyOn(scrollEl, 'scrollBy');
+
+      geom.scrollHeight = 1400;
+      geom.contentHeight = 1200;
+      ro.fire(contentEl, 1200);
+      expect(controller.autoScrollInFlight()).toBe(true);
+
+      for (let i = 0; i < 40; i++) {
+        await nextFrameAfter(16.67);
+      }
+      expect(geom.scrollTop).toBeGreaterThan(400);
+      expect(scrollBySpy).not.toHaveBeenCalled();
+    });
+
     it('short non-scrollable window keeps nested upward wheel continuity without emitting outer reader input', () => {
       const inputs: Array<{ source: string; direction: number }> = [];
       const shortCtrl = createUseStickToBottomController({

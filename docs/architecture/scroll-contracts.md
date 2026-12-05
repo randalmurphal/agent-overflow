@@ -48,10 +48,10 @@ Contracts C1 through C27 provide stable review references. See
 
 - **C9.** Controller writes flow through the single position ledger
   (`utils/scroll/ledger.ts`) and are invisible to the intent model.
-  Coordinate-frame shifts and incremental spring follow steps use
-  relative `scrollBy({ top, behavior: 'instant' })` so simultaneous
-  compositor momentum is preserved; exact placements and snaps use
-  absolute `scrollTop = value`. A programmatic write must never trigger
+  Coordinate-frame shifts use relative `scrollBy({ top, behavior: 'instant' })`
+  so simultaneous compositor momentum is preserved; spring ticks, placements,
+  and snaps use absolute `scrollTop = value` so they follow the `grid.ts`
+  calibration lattice and macOS WKWebView's synchronous `setScrollTop` path. A programmatic write must never trigger
   windowing buffer-drop remount churn: the streaming settle flicker,
   `./settle-flicker-analysis.md` 2026-07-01 (`streamingOutcome.browser.test.ts`
   pins the outcome).

@@ -149,16 +149,6 @@ export interface ScrollLedger {
     preTop?: number | null,
     opts?: { skipClampAdjustment?: boolean; clampMark?: number | null },
   ): LedgerWriteResult;
-  /**
-   * Author an incremental relative step via `scrollBy({ top: delta, behavior: 'instant' })`
-   * (used for incremental spring follow steps so a stalled frame preserves simultaneous
-   * trackpad momentum on WebKit).
-   */
-  writeRelativeStep(
-    scrollEl: HTMLElement,
-    delta: number,
-    bottomTarget?: number,
-  ): LedgerWriteResult;
 
   /** Live DOM scrollTop resolved against any pending unacked relative shift,
    * for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice). */
@@ -660,31 +650,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     };
   }
 
-  function writeRelativeStep(
-    scrollEl: HTMLElement,
-    delta: number,
-    bottomTarget?: number,
-  ): LedgerWriteResult {
-    const before = knownTop ?? scrollEl.scrollTop;
-    if (!Number.isFinite(delta) || delta === 0) {
-      return { before, after: before, actualDelta: 0, clampedByBrowser: 0, sentDelta: 0 };
-    }
-    applyInstantScrollBy(scrollEl, delta);
-    const after = scrollEl.scrollTop;
-    const appliedDom = after - before;
-    syncAfterWrite(scrollEl, after, bottomTarget);
-    if (Math.abs(appliedDom) > 1e-4) {
-      pushUnackedShift(appliedDom);
-    }
-    return {
-      before,
-      after,
-      actualDelta: appliedDom,
-      clampedByBrowser: 0,
-      sentDelta: delta,
-    };
-  }
-
   function retireUnacked(scrollEl: HTMLElement | undefined): void {
     if (Math.abs(unackedShift) <= 1e-6 && unackedShifts.length === 0) {
       clearUnackedShifts();
@@ -759,7 +724,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     retireUnacked,
     writeAbsolute,
     writeShift,
-    writeRelativeStep,
     liveTopForMutation,
     reset,
   };

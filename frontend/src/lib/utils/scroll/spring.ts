@@ -341,11 +341,9 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   function writeMotion(current: number, position: number, request: number, target: number, overshot: boolean): number {
     const now = nowMs();
     if (chaseTelemetry) chaseTelemetry.zeroStepTicks -= 1;
-    const caller: ScrollWriteCaller = overshot ? 'spring.overshoot' : 'spring.tick';
-    const postWriteTop =
-      !overshot && position !== target && deps.writeRelativeStep
-        ? (deps.writeRelativeStep(caller, request - current, target) ?? current)
-        : (deps.writeScrollTop(caller, request, target) ?? current);
+    const postWriteTop = deps.writeScrollTop(
+      overshot ? 'spring.overshoot' : 'spring.tick', request, target,
+    ) ?? current;
     if (chaseTelemetry) chaseTelemetry.writeTicks += 1;
     if (position === target) deps.arrival.record(target);
     if (postWriteTop !== current) {

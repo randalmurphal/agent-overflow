@@ -179,13 +179,13 @@ describe('createScrollLedger', () => {
     expect(ledger.unackedShift()).toBe(0);
   });
 
-  it('reconciles a real shrink clamp during an unacked relative step without losing clampSeq or mark total', () => {
+  it('reconciles a real shrink clamp during an unacked shift without losing clampSeq or mark total', () => {
     const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 980 });
     const ledger = createScrollLedger();
     ledger.seedIfUnset(980);
 
-    // Incremental +20 follow step moves 980 -> 1000 (unackedShift = +20).
-    ledger.writeRelativeStep(el, 20, 1000);
+    // Coordinate shift +20 moves 980 -> 1000 (unackedShift = +20).
+    ledger.writeShift(el, 20);
     expect(ledger.knownTop()).toBe(1000);
     expect(ledger.unackedShift()).toBe(20);
 
@@ -435,17 +435,20 @@ describe('createScrollLedger', () => {
     expect(ledger.knownTop()).toBe(1380);
   });
 
-  it('uses scrollBy for writeShift and writeRelativeStep', () => {
+  it('uses scrollBy for writeShift and direct scrollTop assignment for writeAbsolute', () => {
     const { el } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 1000 });
     const spy = vi.spyOn(el, 'scrollBy');
     const ledger = createScrollLedger();
     ledger.seedIfUnset(1000);
 
     ledger.writeShift(el, 120);
+    expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ top: 120, behavior: 'instant' });
 
-    ledger.writeRelativeStep(el, 15, 3400);
-    expect(spy).toHaveBeenCalledWith({ top: 15, behavior: 'instant' });
+    ledger.writeAbsolute(el, 1135, 3400);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(el.scrollTop).toBe(1135);
+    expect(ledger.unackedShift()).toBe(0);
   });
 
   it('ignores pre-mark shrink clamps even when preTop sits above the later maxScroll', () => {
@@ -516,7 +519,7 @@ describe('createWriteChokepoint C3 enforcement', () => {
     });
 
     // Follow-only callers must fail loudly under C3 while escaped.
-    expect(() => chokepoint.writeRelativeStep('spring.tick', 20, 1400)).toThrow(/scroll C3 violation/);
+    expect(() => chokepoint.writeScrollTop('spring.tick', 420, 1400)).toThrow(/scroll C3 violation/);
     expect(() => chokepoint.writeScrollTop('contentRO.positiveDelta', 1400, 1400)).toThrow(
       /scroll C3 violation/,
     );
@@ -531,6 +534,6 @@ describe('createWriteChokepoint C3 enforcement', () => {
 
     // Once un-escaped, follow callers succeed normally.
     escaped = false;
-    expect(chokepoint.writeRelativeStep('spring.tick', 20, 1400)).toBe(270);
+    expect(chokepoint.writeScrollTop('spring.tick', 270, 1400)).toBe(270);
   });
 });

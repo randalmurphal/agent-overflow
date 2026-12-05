@@ -76,9 +76,10 @@ scroll controller (`utils/scroll/`).
     travel), pending FIFO `scrollBy` shifts (multi-epoch commit decoding
     shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
     and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
-    post-layout metrics. Coordinate-frame shifts and incremental spring
-    follow steps write via `scrollBy({ top, behavior: 'instant' })`;
-    placements and snaps write `scrollTop = value`.
+    post-layout metrics. Coordinate-frame shifts write via
+    `scrollBy({ top, behavior: 'instant' })`; spring ticks, placements, and
+    snaps write `scrollTop = value` so they match the `grid.ts` lattice
+    calibration and macOS WKWebView's synchronous `setScrollTop` path.
   - `chokepoint.ts` wraps `ledger.ts` with caller tagging, dev/test C3
     enforcement (follow-only writers throw while escaped), arrival-readback
     acceptance, and spring-tick trace sampling. Each spring write carries its
@@ -911,12 +912,14 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
   macOS elastic rubber-band overscroll (`< 0` or `> maxScroll`) out of content
   coordinates so bounce return never triggers a false clamp or reader move.
 - Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
-  shifts (`writeShift`) and incremental spring steps (`writeRelativeStep`) use
-  `scrollBy({ top, behavior: 'instant' })` so macOS WKWebView preserves native
-  ScrollingTree momentum. A single non-mutating `resolvePendingEpoch` decoder
-  is shared by `observe()` and `liveTopForMutation()`, handling pre-commit
-  drain events, partial prefix commits (with or without coalesced motion), and
-  full commits consistently.
+  shifts (`writeShift`) use `scrollBy({ top, behavior: 'instant' })` so macOS
+  WKWebView preserves native ScrollingTree momentum during above-viewport
+  compensations. Spring ticks and placements (`writeScrollTop`) assign
+  `scrollTop = request` directly so they match the `grid.ts` lattice calibration
+  and macOS WKWebView's synchronous `setScrollTop` presentation path. A single
+  non-mutating `resolvePendingEpoch` decoder is shared by `observe()` and
+  `liveTopForMutation()`, handling pre-commit drain events, partial prefix
+  commits (with or without coalesced motion), and full commits consistently.
 - Monotonic `clampSeq` and cumulative `totalClampDelta`: incremented whenever
   the live DOM range shrinks beneath `knownTop` (`knownTop > maxScroll + 1`
   at the new `maxScroll`). `clampSeq` is never laundered by later writes or

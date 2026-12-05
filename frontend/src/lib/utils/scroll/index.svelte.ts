@@ -287,7 +287,6 @@ export function createUseStickToBottomController(
   const {
     writeScrollTop,
     writeShift,
-    writeRelativeStep,
     clampSeq,
     arrivalReadback,
     forceNextSpringTickTrace,
@@ -417,7 +416,6 @@ export function createUseStickToBottomController(
     sentinelRequiresGeometryRead: options.externalContentGeometry !== true,
     arrival: arrivalReadback,
     writeScrollTop,
-    writeRelativeStep,
     liveContentActive: liveContentActiveNow,
     prefersReducedMotion: motionReduced,
     scrollGrid: () => documentScrollGrid(scrollEl?.ownerDocument ?? document),

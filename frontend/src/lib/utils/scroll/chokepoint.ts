@@ -1,6 +1,6 @@
 // The programmatic-write chokepoint and its satellites, backed by the single
 // position ledger (`ledger.ts`): every scroll write (absolute placement,
-// relative coordinate shift, incremental spring step, overlay scrollbar move)
+// spring follow tick, relative coordinate shift, overlay scrollbar move)
 // flows through one site so `knownTop`, `unackedShift`, `clampSeq`, arrival
 // readback, and trace attribution stay consistent by construction.
 
@@ -70,12 +70,6 @@ export interface WriteChokepoint {
     preTop?: number | null,
     opts?: { skipClampAdjustment?: boolean; clampMark?: number | null },
   ): { top: number; actualDelta: number; clampedByBrowser: number } | undefined;
-  /** Relative incremental follow step via `scrollBy({ top: delta, behavior: 'instant' })`. */
-  writeRelativeStep(
-    caller: ScrollWriteCaller,
-    delta: number,
-    bottomTarget?: number,
-  ): number | undefined;
   /** Monotonic clamp counter from the position ledger. */
   clampSeq(): number;
   arrivalReadback: ArrivalReadback;
@@ -263,52 +257,9 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     };
   }
 
-  function writeRelativeStep(
-    caller: ScrollWriteCaller,
-    delta: number,
-    bottomTarget?: number,
-  ): number | undefined {
-    const scrollEl = deps.getScrollEl();
-    if (!scrollEl) return undefined;
-    assertContractC3(caller);
-
-    const shouldTrace = shouldTraceWrite(caller);
-    let beforeTop = 0;
-    let beforeHeight = 0;
-    let beforeClient = 0;
-    if (shouldTrace) {
-      beforeTop = scrollEl.scrollTop;
-      beforeHeight = scrollEl.scrollHeight;
-      beforeClient = scrollEl.clientHeight;
-    }
-
-    const result = ledger.writeRelativeStep(scrollEl, delta, bottomTarget);
-    const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
-    deps.setIsNearBottomFromDistance(target - result.after);
-    deps.noteProgrammaticWrite(result.after, 'follow', result.actualDelta);
-
-    if (shouldTrace) {
-      trace('scroll.write', () => ({
-        caller,
-        requested: Math.round(result.before + delta),
-        relativeStep: Math.round(delta * 100) / 100,
-        beforeTop: Math.round(beforeTop),
-        afterTop: Math.round(scrollEl.scrollTop),
-        scrollHeight: Math.round(beforeHeight),
-        clientHeight: Math.round(beforeClient),
-        maxTarget: Math.round(Math.max(0, beforeHeight - beforeClient)),
-        taggedTop: result.after,
-        quantizationError: Math.round((delta - result.actualDelta) * 100) / 100,
-        ...deps.traceState(),
-      }));
-    }
-    return result.after;
-  }
-
   return {
     writeScrollTop,
     writeShift,
-    writeRelativeStep,
     clampSeq: () => ledger.clampSeq(),
     arrivalReadback,
     forceNextSpringTickTrace,
