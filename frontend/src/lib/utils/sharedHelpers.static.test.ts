@@ -7,17 +7,20 @@ const sources = scannedSources(import.meta.glob<string>(
 ), { includeManual: true });
 
 const ESCAPE_HTML_DECLARATION = /\b(?:function\s+escapeHtml\s*\(|const\s+escapeHtml\s*(?:=|:))/;
-const THREE_ARGUMENT_CLAMP = /\b(?:function\s+clamp\s*\(|const\s+clamp\s*(?::\s*(?:\([^()]*\)\s*=>\s*[^=;\n]+|[^=;\n]+))?\s*=\s*(?:function\s*)?\()\s*[^(),]*,[^(),]*,[^(),]*[^\s(),][^(),]*,?\s*\)/s;
+const THREE_ARGUMENT_CLAMP = /\b(?:function\s+clamp\s*\(|const\s+clamp\s*(?::\s*(?:\([^()]*\)\s*=>\s*[^=;\n]+|[^=;\n]+))?\s*=\s*(?:function\s*)?\()\s*[^(),]*,[^(),]*,\s*[A-Za-z_$][^(),]*,?(?:\s|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*\)/s;
 
 describe('shared helper declarations', () => {
   it.each([
     'function clamp(a: number, b: number, c: number) {}',
     'function clamp(\n  a: number,\n  b: number,\n  c: number,\n) {}',
+    'function clamp(\n  a: number,\n  b: number,\n  c: number, // upper bound\n) {}',
+    'function clamp(a: number, b: number, c: number, /* upper bound */) {}',
     'const clamp = (a: number, b: number, c: number) => a;',
     'const clamp: (value: number, min: number, max: number) => number = (value, min, max) => value;',
     'const clamp: Clamp = (value, min, max) => value;',
     'const clamp: (\n value: number,\n min: number,\n max: number,\n) => number = (\n value,\n min,\n max,\n) => value;',
     'const clamp = (\n  a: number,\n  b: number,\n  c: number,\n) => a;',
+    'const clamp = (\n  a: number,\n  b: number,\n  c: number, // upper bound\n) => a;',
   ])('recognizes a three-argument declaration: %s', (source) => {
     expect(THREE_ARGUMENT_CLAMP.test(source)).toBe(true);
   });
@@ -26,8 +29,11 @@ describe('shared helper declarations', () => {
     'function clamp(px: number) {}',
     'function clamp(px: number, bounds: Bounds) {}',
     'function clamp(px: number, bounds: Bounds,) {}',
+    'function clamp(\n  px: number,\n  bounds: Bounds, // upper bound\n) {}',
+    'function clamp(px: number, bounds: Bounds, /* upper bound */) {}',
     'const clamp: (px: number, bounds: Bounds) => number = (px, bounds) => px;',
     'const clamp: Clamp = (px, bounds) => px;',
+    'const clamp = (\n  px: number,\n  bounds: Bounds, // upper bound\n) => px;',
   ])('permits domain wrappers: %s', (source) => {
     expect(THREE_ARGUMENT_CLAMP.test(source)).toBe(false);
   });
