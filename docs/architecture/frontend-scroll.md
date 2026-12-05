@@ -20,16 +20,20 @@ scroll controller (`utils/scroll/`).
     the per-row signature model and the storage-adapter seam),
     `priorsStorage.ts` (the localStorage-backed adapter that makes
     priors survive an app restart, not just a same-session thread
-    switch), `types.ts` (the shared shapes). Design doc:
+    switch), `types.ts` (the shared shapes and the `VirtualizerScrollHost`
+    handshake). The adapter's two timer-driven state machines also live
+    here, reading the scroller only through injected callbacks:
+    `scrollEndSynthesis.ts` (synthetic `scrollend` timing) and
+    `indexScrollConvergence.ts` (multi-pass `scrollToIndex`). Design doc:
     [`virtualizer-replacement-plan.md`](virtualizer-replacement-plan.md).
   - `TimelineVirtualizer.svelte` is the adapter binding the engine to the
     DOM: one lazy ResizeObserver for the scroller and every mounted row,
     scroll-event feed, spacer + absolute row positioning (`VirtualRow`),
-    scrollend synthesis, and the imperative handle
-    (`TimelineVirtualizerHandle` in `utils/virtual/types.ts`). It is also
+    and the imperative handle (`TimelineVirtualizerHandle` in
+    `utils/virtual/types.ts`). It is also
     the controller's **content-geometry source** in chat: the spacer
     height it writes IS the content height, so it delivers
-    `ContentGeometrySample`s (`onContentGeometry` →
+    `ContentGeometrySample`s (`subscribeContentGeometry` →
     `stick.deliverContentGeometry`) post-flush instead of the controller
     re-observing the same element with a second ResizeObserver. Same
     observation shape, one frame earlier, no duplicate layout read on
@@ -51,8 +55,19 @@ scroll controller (`utils/scroll/`).
     move content above the viewport surface as `EngineCompensation`
     observations; imperative scrolls (`scrollToIndex`) compute their
     target in the engine and perform the write through the controller
-    chokepoint (the `applyScrollTarget` prop). There is no second
+    chokepoint (`scrollHost.applyScrollTarget`). There is no second
     scrollTop writer to guard against by construction.
+  - **One typed scroll host.** Both virtualizers take a single required
+    `scrollHost: VirtualizerScrollHost`. The type checker requires every
+    member of a `ControlledVirtualizerScrollHost` (`stick.virtualizerHost`):
+    `applyScrollTarget`, `onCompensation`, `knownScrollTop`,
+    `liveScrollTopForMutation`, `captureShiftMark`, `readerInputRevision`
+    and `trackReadingAnchor`. A standalone host
+    (`standaloneScrollHost(write, overrides)`) requires only the writer;
+    absent members keep the adapter defaults. Both kinds satisfy the prop,
+    so `scrollContracts.static.test.ts` checks that a component creating a
+    scroll controller passes `virtualizerHost` and never builds a
+    standalone host.
   - **The engine's offset never trails a controller write.** Every
     chokepoint write is reported back (`onScrollTopWritten` →
     `noteScrollTopWritten`) before the scroll event carrying it fires,
@@ -68,7 +83,9 @@ scroll controller (`utils/scroll/`).
   - `index.svelte.ts` is the controller: the reactive flags templates
     subscribe to, geometry reads, wiring for the machines below, and
     the public API. `types.ts` holds the consumer contract; consumers
-    import from `utils/scroll/index.svelte`.
+    import from `utils/scroll/index.svelte`. `reconnect.ts` owns
+    reconnect catch-up recovery and `devHook.ts` the `window.__stickState`
+    debug dump; the controller supplies their state through closures.
   - `ledger.ts` is the single authoritative position ledger and the sole DOM
     `.scrollTop =` / `.scrollBy(...)` write site in `utils/scroll/` (enforced
     by `scrollContracts.static.test.ts`). It tracks `knownTop` (bounded
@@ -80,7 +97,9 @@ scroll controller (`utils/scroll/`).
     `scrollBy({ top, behavior: 'instant' })`; spring ticks, placements,
     snaps, and `grid.ts` calibration probes share `writeCalibratedScrollTop`
     (`scrollTop = value`) so calibration and runtime spring writes cannot
-    diverge onto different DOM scroll APIs.
+    diverge onto different DOM scroll APIs. Pending-epoch decoding and
+    shift-clamp deduction are pure functions in `ledgerMath.ts`, called
+    with an explicit snapshot of ledger state.
   - `chokepoint.ts` wraps `ledger.ts` with typed write classes
     (`writeFollow`, `writePlacement`, `writeShift`), C3 enforcement
     (follow-only writers throw in dev/test and decline in production while
@@ -182,9 +201,10 @@ scroll controller (`utils/scroll/`).
     replay completion plus any gap-triggered snapshot reads. The mounted
     timeline's `timelineReconnect.ts` holds existing bottom-follow through
     recovery, snaps received text out of the reveal queue, then releases
-    after the layout flush. `beginReconnectRecovery` compares accumulated
-    content growth with the content-box viewport: more than one viewport
-    places the bottom (`reconnect.catchup`), smaller growth starts a glide.
+    after the layout flush. `beginReconnectRecovery` (`reconnect.ts`)
+    compares accumulated content growth with the content-box viewport:
+    more than one viewport places the bottom (`reconnect.catchup`),
+    smaller growth starts a glide.
     Keyboard height changes are not content growth. Existing reader escape,
     any new outer-scroll input, width reflow, or a cancelled recovery prevents
     that placement.
@@ -904,7 +924,7 @@ Programmatic scrolls go through the controller:
 The virtualizer's own imperative scrolls route through the same
 chokepoint: `listRef.scrollToIndex(...)` computes the target in the
 engine and performs the write via the controller's `applyScrollTarget`
-(wired as a `<TimelineVirtualizer>` prop), so index scrolls are tagged
+(reached through `scrollHost={stick.virtualizerHost}`), so index scrolls are tagged
 and attributed like every other controller write, with no wrapper call at
 the call site. Engine compensation observations arrive through
 `applyEngineCompensation` (see **Engine Compensation Routing**).
@@ -1035,8 +1055,9 @@ the clip, sideways and textarea cases in the same describe, and
 `readRow` in `ao-tool-rows-more-helpers.ts`, which checks a row opens
 downward from where it was clicked.
 
-Tracking is gated on `trackReadingAnchor`, which chat wires to "the
-controller does *not* hold bottom-follow intent". While pinned, the
+Tracking is gated on `scrollHost.trackReadingAnchor`, which the
+controller's `virtualizerHost` answers as "the controller does *not* hold
+bottom-follow intent". While pinned, the
 per-beat pin write already absorbs growth anywhere in the content, so the
 correction is unnecessary and a hit-test per scroll event would be pure
 cost. The gate is re-read when the measurer is *called*, not only when the

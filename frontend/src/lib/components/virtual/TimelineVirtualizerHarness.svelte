@@ -21,11 +21,12 @@
 
 <script lang="ts">
   import TimelineVirtualizer from './TimelineVirtualizer.svelte';
-  import type {
-    ContentGeometrySample,
-    EngineCompensation,
-    RowEstimate,
-    TimelineVirtualizerHandle,
+  import {
+    standaloneScrollHost,
+    type ContentGeometrySample,
+    type EngineCompensation,
+    type RowEstimate,
+    type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
   import type { ScrollShiftMark } from '../../utils/scroll/types';
 
@@ -153,7 +154,7 @@
   }
 
   // The suites exercise the adapter without a scroll controller, so the
-  // harness is the "chokepoint" for the required applyScrollTarget prop
+  // harness is the "chokepoint" for the scroll host's applyScrollTarget
   // and writes directly, forwarding the readback the way the controller's
   // chokepoint does: the next compensation starts from the authored
   // offset, not from the last scroll event.
@@ -166,6 +167,19 @@
     scrollEl.scrollTop = top;
     if (forwardWriteReadback) listRef?.noteScrollTopWritten(scrollEl.scrollTop);
   }
+
+  // Flat props keep the suites declarative; the fixture assembles them
+  // into the standalone host the adapter takes.
+  const scrollHost = $derived(
+    standaloneScrollHost(applyScrollTarget, {
+      onCompensation,
+      knownScrollTop,
+      liveScrollTopForMutation,
+      captureShiftMark,
+      readerInputRevision,
+      trackReadingAnchor,
+    }),
+  );
 
   /** Renders as '' — exists so the row snippet carries a template
    * expression whose re-execution the reuse tripwire can count. */
@@ -206,13 +220,7 @@
     {renderAll}
     {onscroll}
     {onscrollend}
-    {onCompensation}
-    {knownScrollTop}
-    {liveScrollTopForMutation}
-    {captureShiftMark}
-    {readerInputRevision}
-    {trackReadingAnchor}
-    {applyScrollTarget}
+    {scrollHost}
     headerSize={currentHeaderSize}
     footerSize={currentFooterSize}
   >

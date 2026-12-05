@@ -343,6 +343,35 @@ describe('createUseStickToBottomController', () => {
     expect(controller.isAtBottom).toBe(false);
   });
 
+  describe('virtualizerHost', () => {
+    it('is one stable controlled host over the controller ports', () => {
+      const host = controller.virtualizerHost;
+      expect(controller.virtualizerHost).toBe(host);
+      expect(host.kind).toBe('controlled');
+      expect(host.applyScrollTarget).toBe(controller.applyScrollTarget);
+      expect(host.onCompensation).toBe(controller.applyEngineCompensation);
+      expect(host.knownScrollTop).toBe(controller.knownScrollTop);
+      expect(host.liveScrollTopForMutation).toBe(controller.liveScrollTopForMutation);
+      expect(host.captureShiftMark).toBe(controller.captureShiftMark);
+      expect(host.readerInputRevision()).toBe(controller.readerInputRevision);
+    });
+
+    it('tracks a reading anchor exactly while the controller is not sticky', async () => {
+      const host = controller.virtualizerHost;
+      expect(controller.isSticky).toBe(true);
+      expect(host.trackReadingAnchor()).toBe(false);
+      geom.scrollTop = 100;
+      controller.markEscaped();
+      fireScroll(scrollEl);
+      await nextTimer();
+      expect(controller.isSticky).toBe(false);
+      expect(host.trackReadingAnchor()).toBe(true);
+      controller.forceStick();
+      expect(controller.isSticky).toBe(true);
+      expect(host.trackReadingAnchor()).toBe(false);
+    });
+  });
+
   describe('initial state', () => {
     it('starts isSticky=true and isAtBottom=true', () => {
       // distance = 1000 - 400 - 600 = 0, ≤ 70 → near-bottom true.

@@ -1051,13 +1051,7 @@
           footerSize={pane.hasMoreNewer ? TIMELINE_LOAD_NEWER_FOOTER_PX : 0}
           onscroll={handleTimelineScroll}
           onscrollend={handleTimelineScrollEnd}
-          onCompensation={stick.applyEngineCompensation}
-          applyScrollTarget={stick.applyScrollTarget}
-          knownScrollTop={stick.knownScrollTop}
-          liveScrollTopForMutation={stick.liveScrollTopForMutation}
-          captureShiftMark={stick.captureShiftMark}
-          readerInputRevision={() => stick.readerInputRevision}
-          trackReadingAnchor={() => !stick.isSticky}
+          scrollHost={stick.virtualizerHost}
         >
           {#snippet header()}
             <!-- The timeline header has stable identity and exact geometry.

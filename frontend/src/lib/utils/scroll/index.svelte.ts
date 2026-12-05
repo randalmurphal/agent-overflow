@@ -63,18 +63,19 @@ import { createContentObserver } from './observers';
 import { createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
 import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
-import type { EngineCompensation } from '../virtual/types';
+import type { ControlledVirtualizerScrollHost, EngineCompensation } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
   AUTO_FOLLOW_BOTTOM_EPSILON_PX,
   SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX,
   resolveEngineCompensation,
-  resolveReconnectCatchup,
   withinArrivalBand,
   type EngineCompensationObservation,
   type ResolverState,
 } from './resolver';
 import { createWriteChokepoint } from './chokepoint';
+import { createStickStateDevHook } from './devHook';
+import { createReconnectRecovery } from './reconnect';
 import { createSpringChase } from './spring';
 import type { SpringWriteRefusalEvent } from './springTypes';
 import { nowMs } from './time';
@@ -84,7 +85,6 @@ import type {
   FollowWriteCaller,
   OverlayScrollbarControl,
   RequestBottomOptions,
-  ReconnectScrollRecovery,
   ScrollObservationKind,
   ScrollShiftMark,
   ScrollWriteOutcome,
@@ -178,7 +178,6 @@ export function createUseStickToBottomController(
   // machine created below.
   let scrollEl: HTMLElement | undefined;
   let contentEl: HTMLElement | undefined;
-  let stickStateDevHook: (() => Record<string, unknown>) | undefined;
 
   // ===== Warm-up (quiescence) state =====
   // `warm` flips true once the observer pipeline (scroll/observers.ts,
@@ -1123,72 +1122,22 @@ export function createUseStickToBottomController(
     };
   }
 
-  function readReconnectBounds(
-    surface: HTMLElement | undefined,
-    content: HTMLElement | undefined,
-  ): { height: number; width: number } | undefined {
-    if (!surface) return undefined;
-    if (options.externalContentGeometry === true) {
-      // Virtualized surfaces publish full document height + scroller width
-      // through `deliverContentGeometry`; measuring a mounted row-plane rect
-      // would cap growth at the overscan window height.
-      return observers.lastGeometry() ?? { height: surface.scrollHeight, width: surface.clientWidth };
-    }
-    if (content) {
-      const rect = content.getBoundingClientRect();
-      return { height: rect.height, width: rect.width };
-    }
-    return { height: surface.scrollHeight, width: surface.clientWidth };
-  }
-
-  function beginReconnectRecovery(): ReconnectScrollRecovery {
-    const surface = scrollEl;
-    const content = contentEl;
-    const followed = isAtBottomState && !escapedFromLockState && pauseDepth === 0;
-    const inputRevision = scrollInputRevision;
-    const initialEscapeRevision = escapeRevision;
-    const before = readReconnectBounds(surface, content);
-    const release = followed ? pauseAutoScroll(false) : () => {};
-    if (followed) spring.cancel();
-    let done = false;
-    return {
-      cancel() {
-        if (done) return;
-        done = true;
-        release();
-      },
-      finish() {
-        if (done) return;
-        done = true;
-        release();
-        if (!surface || surface !== scrollEl || content !== contentEl || !before) return;
-        const after = readReconnectBounds(surface, content);
-        if (!after) return;
-        const style = getComputedStyle(surface);
-        const viewport = surface.clientHeight
-          - (Number.parseFloat(style.paddingTop) || 0)
-          - (Number.parseFloat(style.paddingBottom) || 0);
-        const { target, scrollTop: currentTop } = readBottomGeometry();
-        const decision = resolveReconnectCatchup({
-          eligible: followed && isAtBottomState && !escapedFromLockState && pauseDepth === 0
-            && scrollInputRevision === inputRevision && escapeRevision === initialEscapeRevision
-            && Math.abs(after.width - before.width) <= 1,
-          growth: after.height - before.height,
-          distance: target - currentTop,
-          viewport,
-          reducedMotion: motionReduced(),
-        });
-        if (decision === 'none') return;
-        spring.clearStopRequest();
-        if (decision === 'snap') {
-          spring.cancel();
-          writeFollow('reconnect.catchup', target, target);
-        } else {
-          spring.start();
-        }
-      },
-    };
-  }
+  const beginReconnectRecovery = createReconnectRecovery({
+    scrollEl: () => scrollEl,
+    contentEl: () => contentEl,
+    externalGeometry: options.externalContentGeometry === true
+      ? () => observers.lastGeometry()
+      : undefined,
+    following,
+    inputRevision: () => scrollInputRevision,
+    escapeRevision: () => escapeRevision,
+    pauseFollow: () => pauseAutoScroll(false),
+    readBottomGeometry,
+    spring,
+    snapToBottom: (target) => {
+      writeFollow('reconnect.catchup', target, target);
+    },
+  });
 
   // ===== Lifecycle =====
   // Consumers attach from an effect whose teardown detaches. Attaching
@@ -1225,64 +1174,25 @@ export function createUseStickToBottomController(
     if (!isAtBottomState && !escapedFromLockState) {
       refreshIsNearBottom();
     }
-    installStickStateDevHook();
+    stickStateDevHook.install();
   }
 
-  // Dev-only window hook so a user reproducing a sticky-scroll bug can
-  // dump the controller's full internal state in one console call.
-  // Active only when uiRenderTrace is enabled (DEBUG=1 build flag) so
-  // production builds carry no surface. Each attach() reinstalls the
-  // hook against the current closure so multiple panes don't fight; the
-  // most recently attached controller wins, which matches the trace
-  // semantics. Returns a structured snapshot — copy/paste-friendly for
-  // pasting into bug reports.
-  function installStickStateDevHook(): void {
-    if (typeof window === 'undefined' || !isUiRenderTraceEnabled()) return;
-    const hook = () => {
-      const dist = scrollEl
-        ? scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight
-        : null;
-      return {
-        // Core decision flags — these are the gates that determine whether
-        // contentRO positive-delta will pin and whether the spring can start.
-        isAtBottomState,
-        escapedFromLockState,
-        isNearBottomState,
-        pauseDepth,
-        warm,
-        springStopRequested: spring.stopRequested(),
-        springToken: spring.token(),
-        springWriteRefusalLatched: spring.refusalLatched(),
-        // Intent windows + restore-snap consent (consumed by
-        // forceStick({reason:'restore'})).
-        ...intent.debugState(),
-        // Geometry snapshot for cross-referencing the trace.
-        scrollTop: scrollEl ? Math.round(scrollEl.scrollTop) : null,
-        scrollHeight: scrollEl ? Math.round(scrollEl.scrollHeight) : null,
-        clientHeight: scrollEl ? Math.round(scrollEl.clientHeight) : null,
-        distanceFromBottom: dist === null ? null : Math.round(dist),
-        target: scrollEl ? Math.round(targetScrollTop()) : null,
-        // Public getters as the consumer would see them — so the dump
-        // makes "isAtBottom returned the wrong value" diagnoses obvious.
-        publicIsSticky:
-          isAtBottomState && !escapedFromLockState && pauseDepth === 0,
-        publicIsAtBottom: !escapedFromLockState && (isAtBottomState || isNearBottomState),
-      };
-    };
-    stickStateDevHook = hook;
-    window.__stickState = hook;
-  }
-
-  function uninstallStickStateDevHook(): void {
-    if (typeof window === 'undefined' || !stickStateDevHook) return;
-    if (window.__stickState === stickStateDevHook) {
-      delete window.__stickState;
-    }
-    stickStateDevHook = undefined;
-  }
+  const stickStateDevHook = createStickStateDevHook({
+    flags: () => ({
+      isAtBottomState,
+      escapedFromLockState,
+      isNearBottomState,
+      pauseDepth,
+      warm,
+    }),
+    spring,
+    intent,
+    scrollEl: () => scrollEl,
+    targetScrollTop,
+  });
 
   function detach(): void {
-    uninstallStickStateDevHook();
+    stickStateDevHook.uninstall();
     // Disconnects the RO and resets classification + warm-up state
     // (warm → false).
     observers.detach();
@@ -1299,10 +1209,34 @@ export function createUseStickToBottomController(
     contentEl = undefined;
   }
 
+  // Following the bottom with no pause lease. `isSticky` also reads
+  // `escapeRevision`, the reactive signal for plain `escapedFromLockState`.
+  function following(): boolean {
+    return isAtBottomState && !escapedFromLockState && pauseDepth === 0;
+  }
+
+  function isSticky(): boolean {
+    void escapeRevision;
+    return following();
+  }
+
+  const knownScrollTop = () => ledger.knownTop();
+  const liveScrollTopForMutation = () => ledger.liveTopForMutation(scrollEl);
+  const captureShiftMark = () => ledger.captureShiftMark();
+  const virtualizerHost: ControlledVirtualizerScrollHost = {
+    kind: 'controlled',
+    applyScrollTarget,
+    onCompensation: applyEngineCompensation,
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
+    readerInputRevision: () => scrollInputRevision,
+    trackReadingAnchor: () => !isSticky(),
+  };
+
   return {
     get isSticky() {
-      void escapeRevision;
-      return isAtBottomState && !escapedFromLockState && pauseDepth === 0;
+      return isSticky();
     },
     get isAtBottom() {
       void escapeRevision;
@@ -1361,11 +1295,12 @@ export function createUseStickToBottomController(
     applyEngineCompensation,
     applyRelativeShift,
     overlayScrollbarControl,
-    knownScrollTop: () => ledger.knownTop(),
-    liveScrollTopForMutation: () => ledger.liveTopForMutation(scrollEl),
-    captureShiftMark: () => ledger.captureShiftMark(),
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
     canConsumeWheelDelta,
     applyScrollTarget,
+    virtualizerHost,
     deliverContentGeometry: observers.deliverSample,
   };
 }

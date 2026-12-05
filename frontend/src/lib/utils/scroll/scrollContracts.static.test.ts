@@ -12,6 +12,18 @@ const virtualComponentSources = import.meta.glob<string>('../../components/virtu
   eager: true,
 });
 
+const virtualUtilSources = import.meta.glob<string>('../virtual/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
+const componentSources = import.meta.glob<string>('../../components/**/*.svelte', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
 const chatComponentSources = import.meta.glob<string>('../../components/chat/*.svelte', {
   query: '?raw',
   import: 'default',
@@ -81,16 +93,39 @@ describe('scroll architecture static contracts', () => {
     expect(chokepointCode).not.toMatch(/\bwriteRelativeStep\b/);
   });
 
-  it('forbids direct scrollTop and scrollBy writes in TimelineVirtualizer and LongListVirtualizer', () => {
+  it('forbids direct scrollTop and scrollBy writes in the virtualizer components and utils/virtual/', () => {
     const offenders: string[] = [];
-    const entries = productionEntries(virtualComponentSources);
-    expect(entries.length).toBeGreaterThan(0);
-    for (const { name, source } of entries) {
+    const components = productionEntries(virtualComponentSources);
+    const utils = productionEntries(virtualUtilSources);
+    expect(components.length).toBeGreaterThan(0);
+    expect(utils.map((entry) => entry.name)).toEqual(
+      expect.arrayContaining(['indexScrollConvergence.ts', 'scrollEndSynthesis.ts']),
+    );
+    for (const { name, source } of [...components, ...utils]) {
       const code = stripComments(source);
       if (/\.scrollTop\s*[+-]?=/.test(code) || /\.scrollBy\s*\(/.test(code)) {
         offenders.push(name);
       }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  it('wires controller-backed virtualizers through virtualizerHost, never a standalone host', () => {
+    const offenders: string[] = [];
+    let controllerBacked = 0;
+    for (const [path, source] of Object.entries(componentSources)) {
+      const name = basename(path);
+      if (name.includes('.test.') || name.includes('Harness')) continue;
+      const code = stripComments(source);
+      if (!code.includes('createUseStickToBottomController(')) continue;
+      if (!/<(?:TimelineVirtualizer|LongListVirtualizer)\b/.test(code)) continue;
+      controllerBacked += 1;
+      if (!code.includes('virtualizerHost') || code.includes('standaloneScrollHost')) {
+        offenders.push(name);
+      }
+    }
+    // MessageTimeline, SubagentBodyClip and ReviewCILogView today.
+    expect(controllerBacked).toBeGreaterThanOrEqual(3);
     expect(offenders).toEqual([]);
   });
 

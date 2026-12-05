@@ -27,6 +27,7 @@
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import Icon from '../primitives/Icon.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
+  import { standaloneScrollHost } from '../../utils/virtual/types';
   import { SvelteMap } from 'svelte/reactivity';
   import BacklogCreate, { type CreateDraft } from './BacklogCreate.svelte';
   import BacklogRow from './BacklogRow.svelte';
@@ -182,6 +183,7 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+  const scrollHost = standaloneScrollHost(applyScrollTarget);
 
   // A section with more to read asks for its next page as the end of
   // its read rows nears the viewport, or lies above it (a jump into the
@@ -415,7 +417,7 @@
       scrollRef={scrollEl}
       {estimate}
       renderAll={IS_TEST}
-      {applyScrollTarget}
+      {scrollHost}
       onscroll={onScroll}
     >
       {#snippet children(item: BacklogItem)}

@@ -4,8 +4,10 @@ This directory adapts the surface-agnostic windowing engine in `utils/virtual/`
 to the DOM. Chat and review surfaces share it.
 
 `TimelineVirtualizer.svelte` owns scroller and row observation, spacer layout,
-absolute row positioning, scroll-event input, scroll-end synthesis, and the
-`TimelineVirtualizerHandle`. `VirtualRow.svelte` mounts and measures one row.
+absolute row positioning, scroll-event input, and the
+`TimelineVirtualizerHandle`. It delegates synthetic `scrollend` timing to
+`utils/virtual/scrollEndSynthesis.ts` and multi-pass `scrollToIndex` to
+`utils/virtual/indexScrollConvergence.ts`. `VirtualRow.svelte` mounts and measures one row.
 `LongListVirtualizer.svelte` wraps it for lists that can pass a browser's
 element height limit: it hands the virtualizer a contiguous range of rows
 that fits (`utils/virtual/heldRows.ts`) and moves the range as the reader
@@ -16,13 +18,16 @@ list; only held rows have scroll offsets.
   and scroll intent stay with the consumer. Imports flow from surfaces to this
   adapter, never back into chat or review.
 - The adapter never writes `scrollTop` or calls `scrollBy` directly (enforced
-  by `scrollContracts.static.test.ts`). Return targets through the required
-  `applyScrollTarget` callback so the surface's scroll owner performs every
-  write.
-- Controller-backed surfaces wire `knownScrollTop`, `liveScrollTopForMutation`,
-  `captureShiftMark`, and `readerInputRevision` alongside `onCompensation` and
-  `applyScrollTarget`, and forward authored write readbacks through
-  `noteScrollTopWritten(top, kind)`. `getScrollOffset()` answers from
+  by `scrollContracts.static.test.ts`). Both virtualizers take one required
+  `scrollHost: VirtualizerScrollHost` (`utils/virtual/types.ts`), whose
+  `applyScrollTarget` performs every write for the surface's scroll owner.
+- Controller-backed surfaces pass `stick.virtualizerHost`, a
+  `ControlledVirtualizerScrollHost` with every member required, and forward
+  authored write readbacks through `noteScrollTopWritten(top, kind)`. A
+  surface with its own reading-anchor policy spreads that host and replaces
+  `trackReadingAnchor`. Standalone lists build theirs with
+  `standaloneScrollHost(applyScrollTarget, overrides)`; absent members keep
+  the adapter defaults. `getScrollOffset()` answers from
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
   offset reads, while the internal mirror stays pre-clamp for shift accounting.
   Follow steps (`kind === 'follow'`) never discard a queued coordinate-frame

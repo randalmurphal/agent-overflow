@@ -15,7 +15,7 @@
 <script lang="ts">
   import LongListVirtualizer, { type LongListHandle } from './LongListVirtualizer.svelte';
   import type { HeldLimits } from '../../utils/virtual/heldRows';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
 
   interface Props {
     initialRows: LongListRow[];
@@ -48,6 +48,13 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+
+  const scrollHost = $derived(
+    standaloneScrollHost(applyScrollTarget, {
+      readerInputRevision,
+      onCompensation: (compensation) => applyScrollTarget(compensation.target),
+    }),
+  );
 </script>
 
 <div style="position: fixed; top: 0; left: 0; width: 800px; height: {viewportPx}px;">
@@ -63,9 +70,7 @@
       scrollRef={scrollEl}
       {estimate}
       {limits}
-      {applyScrollTarget}
-      {readerInputRevision}
-      onCompensation={(compensation) => applyScrollTarget(compensation.target)}
+      {scrollHost}
     >
       {#snippet children(row: LongListRow)}
         <div data-row-id={row.id} data-row-index={row.index} style="height: {row.heightPx}px;">{row.id}</div>
