@@ -38,12 +38,6 @@ export interface SpringChaseDeps {
   sentinelRequiresGeometryRead?: boolean;
   arrival: ArrivalReadback;
   writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget: number): number | undefined;
-  /** Optional relative-step primitive for incremental spring follow (`scrollBy`). */
-  writeRelativeStep?(
-    caller: ScrollWriteCaller,
-    delta: number,
-    bottomTarget: number,
-  ): number | undefined;
   liveContentActive(): boolean;
   prefersReducedMotion(): boolean;
   scrollGrid(): ScrollGrid;

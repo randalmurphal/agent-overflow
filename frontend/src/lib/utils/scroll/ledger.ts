@@ -149,16 +149,6 @@ export interface ScrollLedger {
     preTop?: number | null,
     opts?: { skipClampAdjustment?: boolean; clampMark?: number | null },
   ): LedgerWriteResult;
-  /**
-   * Author an incremental relative step via `scrollBy({ top: delta, behavior: 'instant' })`
-   * (used for incremental spring follow steps so a stalled frame preserves simultaneous
-   * trackpad momentum on WebKit).
-   */
-  writeRelativeStep(
-    scrollEl: HTMLElement,
-    delta: number,
-    bottomTarget?: number,
-  ): LedgerWriteResult;
 
   /** Live DOM scrollTop resolved against any pending unacked relative shift,
    * for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice). */
@@ -193,6 +183,19 @@ function withInstantScrollBehavior<T>(scrollEl: HTMLElement, fn: () => T): T {
   } finally {
     if (suppress) scrollEl.style.scrollBehavior = original;
   }
+}
+
+/**
+ * Single calibrated absolute `scrollTop` write primitive shared by
+ * `ledger.writeAbsolute` (including every spring tick) and `grid.ts`
+ * calibration probes so lattice calibration and runtime writes cannot diverge
+ * onto different DOM scroll APIs.
+ */
+export function writeCalibratedScrollTop(scrollEl: HTMLElement, value: number): number {
+  return withInstantScrollBehavior(scrollEl, () => {
+    scrollEl.scrollTop = value;
+    return scrollEl.scrollTop;
+  });
 }
 
 function applyInstantScrollBy(scrollEl: HTMLElement, delta: number): void {
@@ -566,11 +569,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     bottomTarget?: number,
   ): LedgerWriteResult {
     const before = knownTop ?? scrollEl.scrollTop;
-    let after = before;
-    withInstantScrollBehavior(scrollEl, () => {
-      scrollEl.scrollTop = value;
-      after = scrollEl.scrollTop;
-    });
+    const after = writeCalibratedScrollTop(scrollEl, value);
     clearUnackedShifts();
     subpixelShiftResidual = 0;
     syncAfterWrite(scrollEl, after, bottomTarget);
@@ -660,31 +659,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     };
   }
 
-  function writeRelativeStep(
-    scrollEl: HTMLElement,
-    delta: number,
-    bottomTarget?: number,
-  ): LedgerWriteResult {
-    const before = knownTop ?? scrollEl.scrollTop;
-    if (!Number.isFinite(delta) || delta === 0) {
-      return { before, after: before, actualDelta: 0, clampedByBrowser: 0, sentDelta: 0 };
-    }
-    applyInstantScrollBy(scrollEl, delta);
-    const after = scrollEl.scrollTop;
-    const appliedDom = after - before;
-    syncAfterWrite(scrollEl, after, bottomTarget);
-    if (Math.abs(appliedDom) > 1e-4) {
-      pushUnackedShift(appliedDom);
-    }
-    return {
-      before,
-      after,
-      actualDelta: appliedDom,
-      clampedByBrowser: 0,
-      sentDelta: delta,
-    };
-  }
-
   function retireUnacked(scrollEl: HTMLElement | undefined): void {
     if (Math.abs(unackedShift) <= 1e-6 && unackedShifts.length === 0) {
       clearUnackedShifts();
@@ -759,7 +733,6 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     retireUnacked,
     writeAbsolute,
     writeShift,
-    writeRelativeStep,
     liveTopForMutation,
     reset,
   };

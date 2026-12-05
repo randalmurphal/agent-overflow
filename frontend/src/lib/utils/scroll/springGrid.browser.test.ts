@@ -51,10 +51,6 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
       scroller.scrollTop = top;
       return scroller.scrollTop;
     },
-    writeRelativeStep: (_, delta) => {
-      scroller.scrollBy({ top: delta, behavior: 'instant' });
-      return scroller.scrollTop;
-    },
     liveContentActive: () => true, prefersReducedMotion: () => false,
     scrollGrid: () => grid, forceNextSpringTickTrace: () => {},
     clampSeq: () => 0,
