@@ -382,9 +382,10 @@ go-vet:
 	go vet -tags nogui $(GO_PACKAGE_ROOTS)
 	go vet -tags noremote $(GO_PACKAGE_ROOTS)
 
-# gofmt -l prints nothing when every tracked Go file is formatted.
+# gofmt -l prints nothing when every Go file is formatted: tracked files
+# and untracked ones git does not ignore.
 fmt-check:
-	@unformatted=$$(git ls-files -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
+	@unformatted=$$(git ls-files --cached --others --exclude-standard -- '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | xargs gofmt -l); \
 	if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 
 # go.mod and go.sum must already be tidy. Development builds run `go mod
