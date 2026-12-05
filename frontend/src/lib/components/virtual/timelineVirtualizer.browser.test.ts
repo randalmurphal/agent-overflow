@@ -2268,7 +2268,7 @@ describe('controller-backed virtualizer contracts', () => {
     inputRev += 1;
 
     // A row above row 30 grows by 300px while the settle window is still open.
-    // Without the readerInputRevision guard, convergeIndexScroll would re-write scrollTop
+    // Without the readerInputRevision guard, index-scroll convergence would re-write scrollTop
     // to chase row 30 down by 300px.
     harness.resizeRow('row-28', ROW_PX + 300);
     await waitForStableGeometry(scrollEl, 'post-input resize');

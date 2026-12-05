@@ -25,7 +25,8 @@ scroll controller (`utils/scroll/`).
   - `TimelineVirtualizer.svelte` is the adapter binding the engine to the
     DOM: one lazy ResizeObserver for the scroller and every mounted row,
     scroll-event feed, spacer + absolute row positioning (`VirtualRow`),
-    scrollend synthesis, and the imperative handle
+    scrollend synthesis (`scrollEndSynthesis.ts`), index-scroll
+    convergence (`indexScrollConvergence.ts`), and the imperative handle
     (`TimelineVirtualizerHandle` in `utils/virtual/types.ts`). It is also
     the controller's **content-geometry source** in chat: the spacer
     height it writes IS the content height, so it delivers

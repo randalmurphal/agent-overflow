@@ -4,8 +4,10 @@ This directory adapts the surface-agnostic windowing engine in `utils/virtual/`
 to the DOM. Chat and review surfaces share it.
 
 `TimelineVirtualizer.svelte` owns scroller and row observation, spacer layout,
-absolute row positioning, scroll-event input, scroll-end synthesis, and the
-`TimelineVirtualizerHandle`. `VirtualRow.svelte` mounts and measures one row.
+absolute row positioning, scroll-event input, and the
+`TimelineVirtualizerHandle`. It delegates synthetic `scrollend` timing to
+`utils/virtual/scrollEndSynthesis.ts` and multi-pass `scrollToIndex` to
+`utils/virtual/indexScrollConvergence.ts`. `VirtualRow.svelte` mounts and measures one row.
 `LongListVirtualizer.svelte` wraps it for lists that can pass a browser's
 element height limit: it hands the virtualizer a contiguous range of rows
 that fits (`utils/virtual/heldRows.ts`) and moves the range as the reader

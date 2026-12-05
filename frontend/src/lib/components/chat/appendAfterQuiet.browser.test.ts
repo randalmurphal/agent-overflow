@@ -548,7 +548,7 @@ describe('auto-collapse release vs streaming appends', () => {
     // as a tagged instant write: the resumed prose SNAPPED down for two
     // flushes before the spring got the viewport back — the reported
     // stutter-then-yank. The fix is growth exclusion in
-    // convergeIndexScroll (TimelineVirtualizer): once a pass has written
+    // indexScrollConvergence.ts: once a pass has written
     // against a MEASURED destination row, the destination's own growth
     // past that baseline is excluded from later align-end targets, so a
     // growth-only pass goes quiet while ΔOffset holds (a fold's RO
