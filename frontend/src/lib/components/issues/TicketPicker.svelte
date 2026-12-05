@@ -44,6 +44,7 @@
   // picks the first row the typed text leaves. Under compact the rows hold
   // it instead, so opening a list does not raise the on-screen keyboard.
   import { untrack } from 'svelte';
+  import { debounce } from '../../utils/debounce';
   import Menu from '../primitives/Menu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
   import StatusMark from './StatusMark.svelte';
@@ -91,7 +92,7 @@
   let failure = $state<string | null>(null);
   // Each opening bumps it: a read of an earlier one does not land.
   let opening = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  const debouncedSearch = debounce((words: string) => void search(words), PAUSE_MS);
 
   const query = $derived(text.trim());
   const remote = $derived(first?.more ?? false);
@@ -130,22 +131,17 @@
     untrack(() => void openRead());
     return () => {
       opening += 1;
-      if (timer) clearTimeout(timer);
-      timer = null;
+      debouncedSearch.cancel();
     };
   });
 
   function onInput(): void {
     // A failed search was for the text before.
     if (failure && first) failure = null;
-    if (timer) clearTimeout(timer);
-    timer = null;
+    debouncedSearch.cancel();
     if (!remote || !query) return;
     const words = query;
-    timer = setTimeout(() => {
-      timer = null;
-      void search(words);
-    }, PAUSE_MS);
+    debouncedSearch(words);
   }
 
   function narrowed(items: readonly PickItem[]): readonly PickItem[] {

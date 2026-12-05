@@ -13,6 +13,7 @@
 // Behaviour is unchanged vs. the inline version. The module returns the
 // reactive state via getters plus the mutation helpers the UI binds to.
 
+import { debounce } from '../../utils/debounce';
 import { browseComputerDirectory } from '../../stores/computerProjects';
 import { selectedBackend } from '../../stores/selectedBackend.svelte';
 import type { BackendKey } from '../../transport/backendKey';
@@ -75,7 +76,7 @@ export function createDirectoryBrowser(opts: DirectoryBrowserOptions): Directory
   let error: string | null = $state(null);
   let noMatches = $state(false);
 
-  let debounceHandle: ReturnType<typeof setTimeout> | null = null;
+  const debouncedBrowse = debounce(() => void browse(pathText, true), 120);
   let browseToken = 0;
 
   async function browse(path: string, fromTyping = false): Promise<void> {
@@ -200,7 +201,7 @@ export function createDirectoryBrowser(opts: DirectoryBrowserOptions): Directory
 
     destroy(): void {
       ++browseToken;
-      if (debounceHandle) clearTimeout(debounceHandle);
+      debouncedBrowse.cancel();
     },
 
     async browse(path: string): Promise<void> {
@@ -211,18 +212,12 @@ export function createDirectoryBrowser(opts: DirectoryBrowserOptions): Directory
       pathText = value;
       ++browseToken;
       opts.onSelect?.('');
-      if (debounceHandle) clearTimeout(debounceHandle);
-      debounceHandle = setTimeout(() => {
-        debounceHandle = null;
-        void browse(pathText, true);
-      }, 120);
+      debouncedBrowse.cancel();
+      debouncedBrowse();
     },
 
     handlePathEnter(): void {
-      if (debounceHandle) {
-        clearTimeout(debounceHandle);
-        debounceHandle = null;
-      }
+      debouncedBrowse.cancel();
       void browse(pathText);
     },
 

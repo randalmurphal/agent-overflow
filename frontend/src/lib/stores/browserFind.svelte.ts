@@ -1,3 +1,4 @@
+import { debounce } from '../utils/debounce';
 // Find in the browser pane (docs/architecture/browser-tools.md, "Find"). The
 // backend's engine searches the page the pane shows; the backend holds what
 // the engine holds (whether a search runs, and its owner) and decides when it
@@ -159,7 +160,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   let issued = 0;
   let stoppedThrough = 0;
   const bound = { pageId: '', mount: '' };
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  const debouncedQuery = debounce((query: string) => begin(query), BROWSER_FIND_DEBOUNCE_MS);
   const queue: Intent[] = [];
   let running = false;
   const retries: Array<{ intent: Intent; timer: ReturnType<typeof setTimeout> }> = [];
@@ -194,8 +195,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   }
 
   function cancelTimer(): void {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    debouncedQuery.cancel();
   }
 
   /** Drops queued intents of the given kinds; the one in flight runs on. */
@@ -397,10 +397,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
       }
       view.pending = true;
       view.error = null;
-      timer = setTimeout(() => {
-        timer = null;
-        begin(query);
-      }, BROWSER_FIND_DEBOUNCE_MS);
+      debouncedQuery(query);
     },
     next: () => step('next'),
     previous: () => step('previous'),

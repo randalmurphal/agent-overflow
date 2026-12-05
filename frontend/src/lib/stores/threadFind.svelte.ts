@@ -1,3 +1,4 @@
+import { debounce } from '../utils/debounce';
 // The find provider of every pane that renders a thread timeline: a thread
 // pane, a side chat, and an agent pane over a scoped transcript.
 //
@@ -130,7 +131,7 @@ export function createThreadFind(host: ThreadFindHost, noun: () => string = () =
   let decidedNeedle = '';
   // Moves on every query change, rescope and close; an answer must match it.
   let seq = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  const debouncedQuery = debounce(() => enqueue('query'), THREAD_FIND_DEBOUNCE_MS);
   // The read this find has asked the pane's slot for and not yet started.
   let queued: 'query' | 'refresh' | null = null;
   // True from a read's start until it settles.
@@ -161,8 +162,7 @@ export function createThreadFind(host: ThreadFindHost, noun: () => string = () =
   }
 
   function cancelTimer(): void {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    debouncedQuery.cancel();
   }
 
   function dropHits(): void {
@@ -317,10 +317,7 @@ export function createThreadFind(host: ThreadFindHost, noun: () => string = () =
       }
       pending = true;
       host.paint(query, null);
-      timer = setTimeout(() => {
-        timer = null;
-        enqueue('query');
-      }, THREAD_FIND_DEBOUNCE_MS);
+      debouncedQuery();
     },
     next: () => step(1),
     previous: () => step(-1),

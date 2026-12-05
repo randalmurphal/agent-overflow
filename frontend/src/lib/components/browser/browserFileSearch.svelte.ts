@@ -4,6 +4,7 @@
 // `results` are always the answer to the query on screen: while a changed
 // query is pending there are none, so nothing stale can be chosen.
 
+import { debounce } from '../../utils/debounce';
 import { SearchWorkspaceFiles } from '../../stores/bindings';
 import type { WorkspaceRef } from '../../types/git';
 import type { WorkspaceFileSearchResult } from '../../types/workspaceFile';
@@ -49,7 +50,7 @@ export function createBrowserFileSearch(workspace: () => WorkspaceRef | null): B
   let loading = $state(false);
   const current = $derived(answered.query === query.trim() ? answered : NO_ANSWER);
   let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  const debouncedSearch = debounce((text: string, token: number) => void run(text, token), BROWSER_FILE_SEARCH_DEBOUNCE_MS);
 
   async function run(text: string, token: number): Promise<void> {
     const ws = workspace();
@@ -82,23 +83,18 @@ export function createBrowserFileSearch(workspace: () => WorkspaceRef | null): B
     setQuery(next: string) {
       query = next;
       const token = ++generation;
-      if (timer) clearTimeout(timer);
-      timer = null;
+      debouncedSearch.cancel();
       const text = next.trim();
       if (!text) {
         loading = false;
         return;
       }
       loading = true;
-      timer = setTimeout(() => {
-        timer = null;
-        void run(text, token);
-      }, BROWSER_FILE_SEARCH_DEBOUNCE_MS);
+      debouncedSearch(text, token);
     },
     dispose() {
       generation++;
-      if (timer) clearTimeout(timer);
-      timer = null;
+      debouncedSearch.cancel();
     },
   };
 }
