@@ -2,6 +2,7 @@ package logging
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,27 +129,32 @@ func (l *Logger) rotate() error {
 			l.file = nil
 			return fmt.Errorf("rename current and reopen: %w (rename: %w)", openErr, err)
 		}
-		_ = chmodSensitiveFile(l.path)
 		l.file = f
+		if chmodErr := chmodSensitiveFile(l.path); chmodErr != nil {
+			return errors.Join(fmt.Errorf("rename current to .1: %w", err), fmt.Errorf("repair reopened log file permissions: %w", chmodErr))
+		}
 		return fmt.Errorf("rename current to .1: %w", err)
 	}
-	_ = chmodSensitiveFile(backup1)
-	_ = chmodSensitiveFile(backup2)
-	_ = chmodSensitiveFile(backup3)
+	var permissionErr error
+	for _, path := range []string{backup1, backup2, backup3} {
+		if err := chmodSensitiveFile(path); err != nil && (path == backup1 || !errors.Is(err, os.ErrNotExist)) {
+			permissionErr = errors.Join(permissionErr, fmt.Errorf("repair backup permissions %s: %w", path, err))
+		}
+	}
 
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, sensitiveFilePerm)
 	if err != nil {
 		l.file = nil
-		return fmt.Errorf("create new log file: %w", err)
+		return errors.Join(permissionErr, fmt.Errorf("create new log file: %w", err))
 	}
 	if err := chmodSensitiveFile(l.path); err != nil {
 		_ = f.Close()
 		l.file = nil
-		return fmt.Errorf("repair new log file permissions: %w", err)
+		return errors.Join(permissionErr, fmt.Errorf("repair new log file permissions: %w", err))
 	}
 	l.file = f
 	l.written = 0
-	return nil
+	return permissionErr
 }
 
 func ensurePrivateDir(path string) error {
