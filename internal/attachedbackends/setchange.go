@@ -59,6 +59,9 @@ const (
 	// SetMembership: own-device reconciliation added, pruned or errored a
 	// profile; the whole listing is worth re-reading.
 	SetMembership SetAction = "membership"
+	// SetReachable: a previously unreachable paired computer answered its
+	// health probe again and is ready for immediate reconnection.
+	SetReachable SetAction = "reachable"
 )
 
 // SetChanged registers the one observer of set mutations. Every emit of

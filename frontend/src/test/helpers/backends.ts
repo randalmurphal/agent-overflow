@@ -20,6 +20,7 @@ export const REMOTE_BACKEND_UUID = '99999999-8888-4777-8666-555555555555';
 
 export interface StagedBackend {
   readonly reconnect: () => void;
+  readonly notifyReachable: () => void;
   /** Publish a replay boundary; `resumed` defaults to a reconnect. */
   replay(phase: 'start' | 'complete' | 'cancel', resumed?: boolean): void;
   /** Flip the backend's reachability; the status box wakes synchronously. */
@@ -72,6 +73,7 @@ export function stageBackend(
     close: vi.fn(),
     isClosed: vi.fn(() => false),
     triggerReconnect: vi.fn(),
+    notifyBackendReachable: vi.fn(),
   };
   __attachBackendForTest(
     {
@@ -86,6 +88,7 @@ export function stageBackend(
   );
   return {
     reconnect: client.triggerReconnect,
+    notifyReachable: client.notifyBackendReachable,
     replay(phase, resumed = true) { for (const listener of replayListeners) listener(phase, resumed); },
     setStatus(next) {
       snapshot = { status: next, nextAttemptAt: null } as TransportStatusSnapshot;

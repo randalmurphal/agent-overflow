@@ -87,6 +87,8 @@ import {
   RETRY_ON_TRANSIENT_CLOSE,
   RPC_TIMEOUT_MS,
   SESSION_RENEWAL_CHECK_INTERVAL_MS,
+  SLEEP_GAP_THRESHOLD_MS,
+  SLEEP_WATCH_INTERVAL_MS,
   STALE_TRAFFIC_THRESHOLD_MS,
   STALE_CHECK_INTERVAL_MS,
   TransportError,
@@ -2875,8 +2877,8 @@ describe('WSClient', () => {
     expect(MockWebSocket.instances).toHaveLength(3);
 
     // Third backoff is now queued at base 250*2^2=1000 -> 500ms with
-    // random=0.5. A resume signal must not wait for it.
-    document.dispatchEvent(new Event('visibilitychange'));
+    // random=0.5. A true resume signal must not wait for it.
+    document.dispatchEvent(new Event('resume'));
     await vi.advanceTimersByTimeAsync(0);
     expect(MockWebSocket.instances).toHaveLength(4);
 
@@ -2886,6 +2888,43 @@ describe('WSClient', () => {
     MockWebSocket.instances[3]!.triggerClose();
     await vi.advanceTimersByTimeAsync(130);
     expect(MockWebSocket.instances).toHaveLength(5);
+
+    client.close();
+  });
+
+  it('ordinary visibilitychange without a sleep gap uses rate-limited passive demand without resetting ladder height', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const first = MockWebSocket.instances[0]!;
+    first.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Escalate to attempt 2 (base 1000ms -> 500ms delay).
+    first.triggerClose();
+    await vi.advanceTimersByTimeAsync(130);
+    MockWebSocket.instances[1]!.triggerClose();
+    await vi.advanceTimersByTimeAsync(260);
+    MockWebSocket.instances[2]!.triggerClose();
+    expect(MockWebSocket.instances).toHaveLength(3);
+
+    // Wait past RECONNECT_INITIAL_MS (250ms) so the first visibilitychange
+    // collapses the queued wait, without resetting reconnectAttempt.
+    await vi.advanceTimersByTimeAsync(260);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(4);
+
+    // Dropping that attempt keeps climbing (attempt 3: base 2000ms -> 1000ms),
+    // and a rapid second visibilitychange is rate-limited by the rung.
+    MockWebSocket.instances[3]!.triggerClose();
+    await vi.advanceTimersByTimeAsync(300);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(4);
 
     client.close();
   });
@@ -3515,6 +3554,158 @@ describe('WSClient', () => {
     // The lower bound proves escalation actually happened before the cap.
     expect(snap.nextAttemptAt! - Date.now()).toBeGreaterThan(delayAbove);
     expect(snap.nextAttemptAt! - Date.now()).toBeLessThanOrEqual(delayAtMost);
+
+    client.close();
+  });
+
+  it.each([
+    ['an attached backend over loopback', 'remote-computer', true],
+    ['a home backend over a non-loopback origin', undefined, false],
+  ] as const)('uses the remote backoff ceiling from boot for %s', async (_name, backend, loopback) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const failingBootstrap = vi.fn<() => Promise<{ wsUrl: string }>>().mockRejectedValue(new Error('backend unreachable'));
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: failingBootstrap,
+      ...(backend !== undefined ? { backend } : {}),
+      loopbackOrigin: () => loopback,
+    });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Six failed bootstrap attempts escalate past RECONNECT_MAX_LOCAL_MS (5s)
+    // into RECONNECT_MAX_REMOTE_MS (30s), even though bootstrap never succeeded.
+    for (let i = 0; i < 6; i++) {
+      const before = failingBootstrap.mock.calls.length;
+      const wait = Math.max(0, (client.getStatus().nextAttemptAt ?? Date.now()) - Date.now());
+      await vi.advanceTimersByTimeAsync(wait);
+      expect(failingBootstrap.mock.calls.length).toBe(before + 1);
+    }
+
+    const snap = client.getStatus();
+    expect(snap.status).toBe('reconnecting');
+    expect(snap.nextAttemptAt).not.toBeNull();
+    expect(snap.nextAttemptAt! - Date.now()).toBeGreaterThan(RECONNECT_MAX_LOCAL_MS);
+    expect(snap.nextAttemptAt! - Date.now()).toBeLessThanOrEqual(RECONNECT_MAX_REMOTE_MS);
+
+    client.close();
+  });
+
+  it('passes probe: true on wake paths and clears the forced flag when bootstrap is cached', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const bootstrapSpy = vi
+      .fn<(opts?: { probe?: boolean }) => Promise<{ wsUrl: string }>>()
+      .mockRejectedValue(new Error('backend unreachable'));
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: bootstrapSpy,
+      backend: 'remote-computer',
+      loopbackOrigin: () => true,
+    });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith(undefined);
+
+    // Explicit Retry, online, resume, persisted pageshow, and lease->active all force-probe.
+    client.triggerReconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    // Next automatic backoff retry goes back to passive (no probe flag).
+    const wait = Math.max(0, (client.getStatus().nextAttemptAt ?? Date.now()) - Date.now());
+    await vi.advanceTimersByTimeAsync(wait);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith(undefined);
+
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    document.dispatchEvent(new Event('resume'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    client.setLease('background');
+    client.setLease('active');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    // notifyBackendReachable wakes without sending probe: true because Go already marked reachable.
+    client.notifyBackendReachable();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bootstrapSpy).toHaveBeenLastCalledWith(undefined);
+
+    client.close();
+
+    // Explicit Retry on an attached backend drops the cached manifest and sends
+    // probe: true immediately so it bypasses Go's offline cache on the first click,
+    // while a subsequent passive refetch does not leak probe: true.
+    const cachedSpy = vi
+      .fn<(opts?: { probe?: boolean }) => Promise<{ wsUrl: string }>>()
+      .mockResolvedValue({ wsUrl: 'ws://example/ws' });
+    const cached = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: cachedSpy,
+      backend: 'remote-computer',
+      loopbackOrigin: () => true,
+    });
+    cached.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    MockWebSocket.instances.at(-1)!.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cachedSpy).toHaveBeenCalledTimes(1);
+
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    cached.triggerReconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cachedSpy).toHaveBeenCalledTimes(2);
+    expect(cachedSpy).toHaveBeenLastCalledWith({ probe: true });
+    MockWebSocket.instances.at(-1)!.triggerClose();
+
+    // A non-Retry wake (online) while bootstrap is cached consumes nextBootstrapForced
+    // so it does not leak onto a later passive refetch after 2 pre-open failures.
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cachedSpy).toHaveBeenCalledTimes(2);
+    MockWebSocket.instances.at(-1)!.triggerClose();
+
+    // 2nd pre-open failure drops the cached bootstrap; the next passive attempt
+    // refetches WITHOUT a leaked probe: true.
+    const w3 = Math.max(0, (cached.getStatus().nextAttemptAt ?? Date.now()) - Date.now());
+    await vi.advanceTimersByTimeAsync(w3);
+    expect(cachedSpy).toHaveBeenCalledTimes(3);
+    expect(cachedSpy).toHaveBeenLastCalledWith(undefined);
+
+    cached.close();
+  });
+
+  it('latches unauthorized on a first-boot 404 for an attached remote backend over loopback', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const refused = vi.fn<() => Promise<{ wsUrl: string }>>().mockRejectedValue(new BootstrapRejectedError(404));
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: refused,
+      backend: 'remote-computer',
+      loopbackOrigin: () => true,
+    });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(client.getStatus().status).toBe('unauthorized');
+    expect(client.getStatus().nextAttemptAt).toBeNull();
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_REMOTE_MS * 2);
+    expect(refused).toHaveBeenCalledTimes(1);
 
     client.close();
   });
@@ -5263,6 +5454,278 @@ describe('dormant reconnect ladder', () => {
     await vi.advanceTimersByTimeAsync(0);
     // And the ladder's accumulated pessimism goes with it: this is an
     // ordinary first failure again, not a dormant client that dialled once.
+    expect(client.getStatus().dormant).toBe(false);
+    expect(nextAttemptIn(client)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+
+    client.close();
+  });
+
+  it('still enters dormancy after DORMANT_AFTER_MS despite periodic visibilitychange wakes', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('thread:updated', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const first = MockWebSocket.instances[0]!;
+    first.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    first.triggerClose();
+
+    // Simulate switching windows every 2 minutes during a sustained outage:
+    // each visibilitychange probes immediately without resetting ladderStartedAt,
+    // so the client still becomes dormant once DORMANT_AFTER_MS has elapsed.
+    const started = Date.now();
+    let nextVisibilityAt = started + 2 * 60_000;
+    while (Date.now() - started <= DORMANT_AFTER_MS) {
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+      if (Date.now() >= nextVisibilityAt) {
+        nextVisibilityAt += 2 * 60_000;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushMicrotasks();
+      }
+      MockWebSocket.instances.at(-1)!.triggerClose();
+    }
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(client.getStatus().dormant).toBe(true);
+    expect(nextAttemptIn(client)!).toBeGreaterThanOrEqual(DORMANT_PROBE_MS);
+
+    client.close();
+  });
+
+  it('probes once on visibilitychange when already dormant (rate-limited), and stays dormant if still offline', async () => {
+    const client = await dormantClient();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const dialsBefore = MockWebSocket.instances.length;
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+    expect(client.getStatus().dormant).toBe(true);
+
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getStatus().dormant).toBe(true);
+    expect(nextAttemptIn(client)!).toBeGreaterThanOrEqual(DORMANT_PROBE_MS);
+
+    // A second visibilitychange moments later is rate-limited by the dormant rung.
+    await vi.advanceTimersByTimeAsync(5_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+
+    client.close();
+  });
+
+  it('resets dormancy when a wall-clock sleep gap is detected on visibilitychange or on the sleep-watch tick', async () => {
+    // 1. Sleep gap detected immediately on visibilitychange (lid-open wake).
+    const clientA = await dormantClient();
+    const dialsA = MockWebSocket.instances.length;
+    vi.setSystemTime(Date.now() + SLEEP_GAP_THRESHOLD_MS + 10_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(dialsA + 1);
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clientA.getStatus().dormant).toBe(false);
+    expect(nextAttemptIn(clientA)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+    clientA.close();
+
+    // 2. Sleep gap detected on the 10s sleep-watch tick even without visibilitychange
+    //    (e.g. AO was the frontmost window when the laptop lid closed).
+    const clientB = await dormantClient();
+    const dialsB = MockWebSocket.instances.length;
+    vi.setSystemTime(Date.now() + SLEEP_GAP_THRESHOLD_MS + 10_000);
+    await vi.advanceTimersByTimeAsync(SLEEP_WATCH_INTERVAL_MS);
+    expect(MockWebSocket.instances.length).toBe(dialsB + 1);
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clientB.getStatus().dormant).toBe(false);
+    expect(nextAttemptIn(clientB)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+    clientB.close();
+  });
+
+  it('does not treat sub-threshold background-tab timer throttling (< SLEEP_GAP_THRESHOLD_MS) as sleep', async () => {
+    const client = await dormantClient();
+    const dialsBefore = MockWebSocket.instances.length;
+    // Simulate a 60s hidden-tab timer throttle: below the 90s sleep threshold.
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(SLEEP_WATCH_INTERVAL_MS);
+    expect(MockWebSocket.instances.length).toBe(dialsBefore);
+    expect(client.getStatus().dormant).toBe(true);
+    client.close();
+  });
+
+  it('resets the ladder on wake even when the overdue attempt timer fires before sleep-watch or visibilitychange', async () => {
+    // Outage starts 1 minute before a 2-hour sleep. On wake, the queued attempt
+    // timer is overdue and fires first while Wi-Fi is still down; without checking
+    // the gap inside fire(), scheduleReconnect would see a 2-hour-old ladder and
+    // go straight into 5-minute dormancy.
+    const bootstrapSpy = vi
+      .fn<(opts?: { probe?: boolean }) => Promise<{ wsUrl: string }>>()
+      .mockRejectedValue(new Error('offline'));
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: bootstrapSpy,
+      backend: 'remote-computer',
+      loopbackOrigin: () => true,
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    client.subscribe('thread:updated', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    // Advance 60s into the outage so a short backoff attempt (< 10s) is queued.
+    await vi.advanceTimersByTimeAsync(60_000);
+    const delayToNext = nextAttemptIn(client)!;
+    expect(delayToNext).toBeLessThan(SLEEP_WATCH_INTERVAL_MS);
+
+    // Jump wall clock by 2 hours (simulating OS suspend) and advance timers just
+    // enough for the queued attempt timeout to fire before the 10s sleep watch.
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(delayToNext);
+
+    // The overdue attempt detected the sleep gap, forced a probe, and reset the
+    // ladder so the post-failure schedule starts fresh instead of going dormant.
+    expect(bootstrapSpy).toHaveBeenLastCalledWith({ probe: true });
+    expect(client.getStatus().dormant).toBe(false);
+    expect(nextAttemptIn(client)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+
+    client.close();
+  });
+
+  it('preserves pendingSleepWake across a hidden overdue attempt until the tab becomes visible', async () => {
+    const client = await dormantClient();
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      // Laptop sleeps for 2 hours while the tab is hidden; the 10s sleep watch and
+      // an overdue attempt both run while hidden.
+      vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(DORMANT_PROBE_MS + 30_000);
+      MockWebSocket.instances.at(-1)!.triggerClose();
+      await vi.advanceTimersByTimeAsync(0);
+      // Still dormant while hidden, with pendingSleepWake preserved.
+      expect(client.getStatus().dormant).toBe(true);
+
+      // User switches back to the tab: visibilitychange consumes pendingSleepWake
+      // and resets the ladder immediately.
+      visibilitySpy.mockReturnValue('visible');
+      const dialsBefore = MockWebSocket.instances.length;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushMicrotasks();
+      expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+      MockWebSocket.instances.at(-1)!.triggerClose();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.getStatus().dormant).toBe(false);
+      expect(nextAttemptIn(client)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('preserves a hidden resume or online signal across two short restore cycles even inside a demand floor', async () => {
+    // Mirrors Windows WebView2 Resume() (fires `resume` while hidden, then shows
+    // controller and fires `visibilitychange`) and Chrome frozen->hidden restore
+    // after 45s (< 90s SLEEP_GAP_THRESHOLD_MS).
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    for (const hiddenEvent of ['resume', 'online'] as const) {
+      const client = await dormantClient();
+      try {
+        // Trigger a passive demand collapse so demandFloorMs (5m) is active.
+        await vi.advanceTimersByTimeAsync(60_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushMicrotasks();
+        MockWebSocket.instances.at(-1)!.triggerClose();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Minimise / hide for 45s (below 90s sleep-gap threshold).
+        visibilitySpy.mockReturnValue('hidden');
+        await vi.advanceTimersByTimeAsync(45_000);
+
+        const dialsBefore = MockWebSocket.instances.length;
+        // Explicit wake arrives while still hidden: must not dial yet, but must be remembered.
+        if (hiddenEvent === 'resume') {
+          document.dispatchEvent(new Event('resume'));
+        } else {
+          window.dispatchEvent(new Event('online'));
+        }
+        await flushMicrotasks();
+        expect(MockWebSocket.instances.length).toBe(dialsBefore);
+
+        // Window becomes visible immediately after: wakes the ladder despite the demand floor.
+        visibilitySpy.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushMicrotasks();
+        expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+        MockWebSocket.instances.at(-1)!.triggerClose();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(client.getStatus().dormant).toBe(false);
+        expect(nextAttemptIn(client)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
+      } finally {
+        client.close();
+      }
+    }
+  });
+
+  it('notifyBackendReachable probes immediately without clearing terminal latches, resetting dormancy on failure, or dialing in background', async () => {
+    // 1. Probes a dormant client immediately and preserves dormancy if the socket fails
+    //    (prevents a /healthz-only flapping peer from resetting browser dormancy).
+    const dormant = await dormantClient();
+    const dialsBefore = MockWebSocket.instances.length;
+    dormant.notifyBackendReachable();
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dormant.getStatus().dormant).toBe(true);
+    // And when the socket actually opens on a reachable probe, it connects immediately.
+    dormant.notifyBackendReachable();
+    await flushMicrotasks();
+    MockWebSocket.instances.at(-1)!.acceptOpen();
+    await flushMicrotasks();
+    expect(dormant.getStatus().status).toBe('connected');
+    dormant.close();
+
+    // 2. Does not dial while native lease is background.
+    const backgrounded = await dormantClient();
+    backgrounded.setLease('background');
+    const bgDials = MockWebSocket.instances.length;
+    backgrounded.notifyBackendReachable();
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(bgDials);
+    backgrounded.close();
+
+    // 3. Does not clear a terminal unauthorized latch.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refused = vi.fn<() => Promise<{ wsUrl: string }>>().mockRejectedValue(new BootstrapRejectedError(404));
+    const locked = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: refused,
+      backend: 'remote-computer',
+      loopbackOrigin: () => true,
+    });
+    locked.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(locked.getStatus().status).toBe('unauthorized');
+    locked.notifyBackendReachable();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(locked.getStatus().status).toBe('unauthorized');
+    expect(refused).toHaveBeenCalledTimes(1);
+    locked.close();
+  });
+
+  it.each<readonly [string, () => void]>([
+    ['network connectivity returns (online)', () => { window.dispatchEvent(new Event('online')); }],
+    ['the page thaws (resume)', () => { document.dispatchEvent(new Event('resume')); }],
+    ['the page restores from BFCache (persisted pageshow)', () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); }],
+  ])('resets dormancy when %s', async (_name, dispatch) => {
+    const client = await dormantClient();
+    const dialsBefore = MockWebSocket.instances.length;
+
+    dispatch();
+    await flushMicrotasks();
+    expect(MockWebSocket.instances.length).toBe(dialsBefore + 1);
+
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
     expect(client.getStatus().dormant).toBe(false);
     expect(nextAttemptIn(client)!).toBeLessThanOrEqual(RECONNECT_INITIAL_MS);
 

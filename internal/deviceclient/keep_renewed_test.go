@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,6 +112,122 @@ func TestKeepRenewed_RetriesAnOutageAndKeepsThePairing(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("KeepRenewed after cancel = %v, want context.Canceled", err)
+	}
+}
+
+// TestKeepRenewed_BacksOffAfterWindowExpiryAndResetsOnRecovery verifies that
+// transient failures stay at renewRetryDelay while the current access window
+// is still open, double up to renewRetryMax once the window expires, and reset
+// after a successful rotation.
+func TestKeepRenewed_BacksOffAfterWindowExpiryAndResetsOnRecovery(t *testing.T) {
+	prevSleep := renewSleep
+	var mu sync.Mutex
+	var sleeps []time.Duration
+	var onSleep func(d time.Duration)
+	renewSleep = func(ctx context.Context, d time.Duration) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		mu.Lock()
+		sleeps = append(sleeps, d)
+		cb := onSleep
+		mu.Unlock()
+		if cb != nil {
+			cb(d)
+		}
+		return ctx.Err()
+	}
+	t.Cleanup(func() { renewSleep = prevSleep })
+
+	be := newBackend(t)
+	be.failureStatus.Store(http.StatusServiceUnavailable)
+	now := time.Now()
+	var clockMu sync.Mutex
+	client, _ := openAgainst(t, be, func(s *Session) {
+		// Inside renewMargin, but still unexpired for 45 seconds.
+		s.ExpiresAtMs = now.Add(45 * time.Second).UnixMilli()
+	})
+	client.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	phase := 0
+	mu.Lock()
+	onSleep = func(d time.Duration) {
+		mu.Lock()
+		count := len(sleeps)
+		curPhase := phase
+		mu.Unlock()
+		switch {
+		case curPhase == 0 && count == 2:
+			// Two unexpired failures stayed flat at 15s; now expire the window
+			// and let backoff climb to the 5m cap.
+			clockMu.Lock()
+			now = now.Add(time.Minute)
+			clockMu.Unlock()
+			mu.Lock()
+			phase = 1
+			mu.Unlock()
+		case curPhase == 1 && count == 9:
+			// Recover after hitting the 5m ceiling twice.
+			be.failureStatus.Store(0)
+			mu.Lock()
+			phase = 2
+			mu.Unlock()
+		case curPhase == 2 && be.rotations.Load() == 1:
+			// Advance past the newly issued window, fail again, and check that
+			// backoff restarts at renewRetryDelay (15s).
+			be.failureStatus.Store(http.StatusServiceUnavailable)
+			clockMu.Lock()
+			now = now.Add(2 * time.Hour)
+			clockMu.Unlock()
+			mu.Lock()
+			phase = 3
+			mu.Unlock()
+		case curPhase == 3:
+			cancel()
+		}
+	}
+	mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { done <- client.KeepRenewed(ctx, func(error) {}) }()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("KeepRenewed = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("KeepRenewed did not finish backoff cycle")
+	}
+
+	wantOutage := []time.Duration{
+		// Unexpired inside renewMargin: flat 15s retries.
+		15 * time.Second,
+		15 * time.Second,
+		// Expired: exponential backoff up to 5m.
+		15 * time.Second,
+		30 * time.Second,
+		time.Minute,
+		2 * time.Minute,
+		4 * time.Minute,
+		5 * time.Minute,
+		5 * time.Minute,
+	}
+	mu.Lock()
+	got := append([]time.Duration(nil), sleeps...)
+	mu.Unlock()
+	if len(got) < len(wantOutage)+1 || !slices.Equal(got[:len(wantOutage)], wantOutage) {
+		t.Fatalf("outage sleep sequence = %v, want prefix %v", got, wantOutage)
+	}
+	if got[len(got)-1] != renewRetryDelay {
+		t.Fatalf("post-recovery retry delay = %v, want reset to %v (all sleeps: %v)", got[len(got)-1], renewRetryDelay, got)
 	}
 }
 

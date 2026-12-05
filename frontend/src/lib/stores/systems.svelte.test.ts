@@ -299,6 +299,15 @@ describe('systems store', () => {
     expect(purged).toEqual(['laptop']);
   });
 
+  it('notifies the backend client when Go reports a computer reachable again', () => {
+    const { reconnect, notifyReachable } = stageBackend();
+
+    applyBackendSetChange({ action: 'reachable', id: 'laptop' });
+
+    expect(notifyReachable).toHaveBeenCalledTimes(1);
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
   // A rename lands in fields only the authoritative list holds — the folded
   // label, and on a device-name-sync change the error text — so both re-read
   // it rather than patching a mirror that no longer exists.
