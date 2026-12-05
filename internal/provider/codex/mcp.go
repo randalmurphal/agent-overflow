@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -150,7 +152,7 @@ type MCPServerInfo struct {
 
 // ToolNames returns the entry's tool names, sorted.
 func (m MCPServerStatus) ToolNames() []string {
-	return sortedToolNames(m.Tools)
+	return slices.Sorted(maps.Keys(m.Tools))
 }
 
 // MCPServerStatusList is the response shape: paginated list of statuses.

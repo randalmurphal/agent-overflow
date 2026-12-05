@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -921,7 +923,7 @@ func (a *codexAdapter) reportSessionConfig(params json.RawMessage, resumed bool)
 }
 
 func codexMCPServerNames(params json.RawMessage) []string {
-	return sortedMCPServerNames(codexMCPServerSpecs(params))
+	return slices.Sorted(maps.Keys(codexMCPServerSpecs(params)))
 }
 
 // codexMCPServerSpecs decodes `config.mcp_servers` out of thread/start or

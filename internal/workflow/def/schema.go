@@ -4,9 +4,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
-	"sort"
+	"slices"
 )
 
 // JSONSchema is the supported JSON-Schema fragment vocabulary for variables.
@@ -234,7 +235,7 @@ func ValidateInputs(workflow Workflow, inputs map[string]any) []string {
 	// one refusal's text between two identical requests, and the missing-required
 	// half is the one a first run is most likely to hit several of at once.
 	errors := make([]string, 0)
-	for _, name := range sortedNames(workflow.Inputs) {
+	for _, name := range slices.Sorted(maps.Keys(workflow.Inputs)) {
 		if variable := workflow.Inputs[name]; variable.Optional {
 			continue
 		}
@@ -242,21 +243,10 @@ func ValidateInputs(workflow Workflow, inputs map[string]any) []string {
 			errors = append(errors, fmt.Sprintf("$.seeds.%s is required", name))
 		}
 	}
-	for _, name := range sortedNames(inputs) {
+	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		errors = append(errors, ValidateInput(workflow, name, inputs[name])...)
 	}
 	return errors
-}
-
-// sortedNames is the deterministic iteration order both halves of ValidateInputs
-// take over their maps.
-func sortedNames[V any](values map[string]V) []string {
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // ValidateInput typechecks one supplied input value against the workflow's

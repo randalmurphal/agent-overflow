@@ -2,6 +2,7 @@ package provideraccounts
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,15 +27,6 @@ func reservedOnDisk(t *testing.T, dir, providerName string) map[string]ReservedS
 	return reserved
 }
 
-func reservedIDs(reserved map[string]ReservedSlot) []string {
-	ids := make([]string, 0, len(reserved))
-	for id := range reserved {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
 // A reservation is durable, naming this data root and the provider home,
 // before its id is handed out, and inserting the account's row, by either
 // insert, ends it in the same write.
@@ -56,7 +48,7 @@ func TestAReservationIsDurableUntilItsRowIsInserted(t *testing.T) {
 	reserved := reservedOnDisk(t, dir, "claude")
 	want := []string{added, selected}
 	slices.Sort(want)
-	if got := reservedIDs(reserved); !slices.Equal(got, want) {
+	if got := slices.Sorted(maps.Keys(reserved)); !slices.Equal(got, want) {
 		t.Fatalf("reserved on disk = %v, want %v", got, want)
 	}
 	if got := reserved[added]; got != (ReservedSlot{Root: dir, Home: home}) {
@@ -65,7 +57,7 @@ func TestAReservationIsDurableUntilItsRowIsInserted(t *testing.T) {
 	if _, err := store.Add(Account{ID: added, Provider: "claude", Email: "added@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := reservedIDs(reservedOnDisk(t, dir, "claude")); !slices.Equal(got, []string{selected}) {
+	if got := slices.Sorted(maps.Keys(reservedOnDisk(t, dir, "claude"))); !slices.Equal(got, []string{selected}) {
 		t.Fatalf("reserved after Add = %v, want only %s", got, selected)
 	}
 	if _, err := store.UpsertAndActivate(Account{ID: selected, Provider: "claude", Email: "selected@example.com"}); err != nil {
@@ -115,7 +107,7 @@ func writeMetadata(t *testing.T, dir, body string) {
 // account, "live", and the given reservations.
 func reservationsJSON(providerName string, reservations map[string]ReservedSlot) string {
 	var entries []string
-	for _, id := range reservedIDs(reservations) {
+	for _, id := range slices.Sorted(maps.Keys(reservations)) {
 		slot := reservations[id]
 		entries = append(entries, `"`+id+`":{"root":"`+slot.Root+`","home":"`+slot.Home+`"}`)
 	}
@@ -210,7 +202,7 @@ func TestAMalformedReservationDeletesNothingAndIsReported(t *testing.T) {
 	if !slices.Equal(settlements, want) {
 		t.Fatalf("settlements = %+v, want %+v", settlements, want)
 	}
-	if got := reservedIDs(reservedOnDisk(t, dir, "codex")); !slices.Equal(got, []string{"blank", "relative"}) {
+	if got := slices.Sorted(maps.Keys(reservedOnDisk(t, dir, "codex"))); !slices.Equal(got, []string{"blank", "relative"}) {
 		t.Fatalf("reservations = %v, want both kept", got)
 	}
 }
@@ -253,7 +245,7 @@ func TestAReservationWhoseSlotCannotBeRemovedStaysForTheNextSettle(t *testing.T)
 	if !slices.Equal(settlements, want) {
 		t.Fatalf("settlements = %+v, want %+v", settlements, want)
 	}
-	if got := reservedIDs(reservedOnDisk(t, dir, "codex")); !slices.Equal(got, []string{"stuck"}) {
+	if got := slices.Sorted(maps.Keys(reservedOnDisk(t, dir, "codex"))); !slices.Equal(got, []string{"stuck"}) {
 		t.Fatalf("reserved after a failed removal = %v, want stuck kept", got)
 	}
 	if _, err := store.SettleReservations("codex", home, func(string) error { return nil }); err != nil {
@@ -291,7 +283,7 @@ func TestASettleWhoseSaveFailsReportsTheReservationNotCleared(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := reservedIDs(reservedOnDisk(t, dir, "codex")); !slices.Equal(got, []string{"unsaved"}) {
+	if got := slices.Sorted(maps.Keys(reservedOnDisk(t, dir, "codex"))); !slices.Equal(got, []string{"unsaved"}) {
 		t.Fatalf("reserved on disk = %v, want unsaved kept", got)
 	}
 }
@@ -314,7 +306,7 @@ func TestSettlingOneReservationLeavesTheOthers(t *testing.T) {
 	if !slices.Equal(removed, []string{"failed"}) {
 		t.Fatalf("removed = %v, want only failed", removed)
 	}
-	if got := reservedIDs(reservedOnDisk(t, dir, "claude")); !slices.Equal(got, []string{"in-flight"}) {
+	if got := slices.Sorted(maps.Keys(reservedOnDisk(t, dir, "claude"))); !slices.Equal(got, []string{"in-flight"}) {
 		t.Fatalf("reserved = %v, want in-flight kept", got)
 	}
 }
