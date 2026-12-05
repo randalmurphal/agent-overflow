@@ -1146,6 +1146,7 @@ describe('createScrollLedger', () => {
       const fracRes = ledgerCFrac.writeShift(cFrac.el, -50.25, preTopCFrac, {
         clampMark: markCFrac,
       });
+      expect(fracRes.sentDelta).toBe(-0.25);
       expect(fracRes.after).toBe(900);
       for (const target of [950, 1000, 1050]) {
         cFrac.state.scrollHeight = target + 600;
@@ -1154,14 +1155,14 @@ describe('createScrollLedger', () => {
       }
 
       const cCarry = makeScroller({
-        scrollHeight: 1600,
+        scrollHeight: 1700,
         clientHeight: 600,
         scrollTop: 990,
         quantize: true,
       });
       const ledgerCCarry = createScrollLedger();
-      ledgerCCarry.writePlacement(cCarry.el, 990, 1000);
-      // Seed +0.25 carried subpixel residual via +10.25 shift -> quantized DOM lands at 1000.
+      ledgerCCarry.writePlacement(cCarry.el, 990, 1100);
+      // Seed +0.25 carried subpixel residual away from maxScroll via +10.25 shift -> quantized DOM lands at 1000.
       ledgerCCarry.writeShift(cCarry.el, 10.25);
       expect(ledgerCCarry.observe(1000, cCarry.el, UNIT_GRID).kind).toBe('authored');
       cCarry.state.scrollTop = 950;
@@ -1173,6 +1174,7 @@ describe('createScrollLedger', () => {
       const carryRes = ledgerCCarry.writeShift(cCarry.el, -50.25, preTopCCarry, {
         clampMark: markCCarry,
       });
+      expect(carryRes.sentDelta).toBe(0);
       expect(carryRes.after).toBe(900);
       for (const target of [950, 1000, 1050]) {
         cCarry.state.scrollHeight = target + 600;
