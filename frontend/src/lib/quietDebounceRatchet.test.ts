@@ -1,19 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { parse } from 'svelte/compiler';
+import { repoPath, scannedSources } from '../test/sourceScan';
 
-const sources = import.meta.glob<string>(
-  ['/src/lib/**/*.ts', '/src/lib/**/*.svelte'],
+const sources = scannedSources(import.meta.glob<string>(
+  ['/src/lib/**/*.{ts,svelte}', '!**/*.{test,spec}.{ts,js}', '!**/*.manual.ts'],
   { query: '?raw', import: 'default', eager: true },
-);
+));
 
 const forbidden = new Set(['debounce' + 'Timer', 'debounce' + 'Handle', 'clear' + 'Debounce']);
 
 describe('quiet-edge debounce ratchet', () => {
   it('does not declare hand-rolled debounce state', () => {
     const offenders: string[] = [];
-    expect(Object.keys(sources).length).toBeGreaterThan(0);
-    for (const [file, source] of Object.entries(sources)) {
+    for (const file of sources.files(/\.(?:ts|svelte)$/)) {
+      const source = sources.text(file);
       if (![...forbidden].some((name) => source.includes(name))) continue;
       const scripts = file.endsWith('.svelte')
         ? (() => {
@@ -26,7 +27,7 @@ describe('quiet-edge debounce ratchet', () => {
         function visit(node: ts.Node): void {
           if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node))
             && node.name && ts.isIdentifier(node.name) && forbidden.has(node.name.text)) {
-            offenders.push(`${file}: ${node.name.text}`);
+            offenders.push(`${repoPath(file)}: ${node.name.text}`);
           }
           ts.forEachChild(node, visit);
         }
