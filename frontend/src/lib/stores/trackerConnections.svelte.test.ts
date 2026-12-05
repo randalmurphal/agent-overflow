@@ -67,6 +67,35 @@ describe('a held connection list', () => {
     expect(mock).toHaveBeenCalledTimes(1);
   });
 
+  it('lands no read answered after the last release, neither on the old hold nor on the next', async () => {
+    const late = deferred<TrackerConnection[]>();
+    const answers = [late.promise, Promise.resolve([trackerConnection({ label: 'New' })])];
+    const read = setBindingMock('TrackerConnections', () => answers.shift()!);
+    const release = acquireTrackerConnections(HOME_BACKEND);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const old = trackerConnectionsOf(HOME_BACKEND);
+    release();
+    const again = acquireTrackerConnections(HOME_BACKEND);
+    await vi.waitFor(() => expect(trackerConnectionsOf(HOME_BACKEND).loaded).toBe(true));
+    late.resolve([trackerConnection({ label: 'Old' })]);
+    await flush();
+    expect(trackerConnectionsOf(HOME_BACKEND).list[0].label).toBe('New');
+    expect(old).toMatchObject({ loaded: false, list: [], answer: 'none' });
+    again();
+  });
+
+  it('starts no owed read once the last hold is released', async () => {
+    const first = deferred<TrackerConnection[]>();
+    const read = setBindingMock('TrackerConnections', () => first.promise);
+    const release = acquireTrackerConnections(HOME_BACKEND);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    applyTrackerConnectionsChanged(HOME_BACKEND);
+    release();
+    first.resolve([trackerConnection()]);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('answers a burst of nudges with one read that starts after the one in flight', async () => {
     const first = deferred<TrackerConnection[]>();
     const second = deferred<TrackerConnection[]>();
@@ -339,5 +368,58 @@ describe('two computers', () => {
     await vi.waitFor(() => expect(trackerConnectionsOf('laptop').loaded).toBe(true));
     __resetBackendsForTest();
     expect(trackerConnectionsOf('laptop').loaded).toBe(false);
+  });
+  it('keeps the home computer’s list when another is detached, and a hold taken after it is staged again reads afresh', async () => {
+    const { mock } = answerReads([trackerConnection()]);
+    const home = acquireTrackerConnections(HOME_BACKEND);
+    const old = acquireTrackerConnections('laptop');
+    await vi.waitFor(() => expect(trackerConnectionsOf('laptop').loaded).toBe(true));
+    await vi.waitFor(() => expect(trackerConnectionsOf(HOME_BACKEND).loaded).toBe(true));
+
+    __resetBackendsForTest();
+    expect(trackerConnectionsOf('laptop').loaded).toBe(false);
+    expect(trackerConnectionsOf(HOME_BACKEND).loaded).toBe(true);
+
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID });
+    setCarriedSessionScopes('laptop', ['tracker:read', 'tracker:operate']);
+    const again = acquireTrackerConnections('laptop');
+    await vi.waitFor(() => expect(trackerConnectionsOf('laptop').loaded).toBe(true));
+    expect(mock).toHaveBeenCalledTimes(3);
+    // The hold the detach dropped releases nothing of its successor.
+    old();
+    expect(trackerConnectionsOf('laptop').loaded).toBe(true);
+    again();
+    expect(trackerConnectionsOf('laptop').loaded).toBe(false);
+    home();
+  });
+
+  it('listens for the window’s return once while any computer’s list is held, and stops when the last goes by detach', async () => {
+    const focusAdds = vi.spyOn(window, 'addEventListener');
+    const focusRemoves = vi.spyOn(window, 'removeEventListener');
+    const visibilityAdds = vi.spyOn(document, 'addEventListener');
+    const visibilityRemoves = vi.spyOn(document, 'removeEventListener');
+    const calls = (spy: typeof focusAdds | typeof visibilityAdds, type: string) => spy.mock.calls.filter(([t]) => t === type).length;
+    try {
+      const { mock } = answerReads([]);
+      const home = acquireTrackerConnections(HOME_BACKEND);
+      const laptop = acquireTrackerConnections('laptop');
+      await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+      expect([calls(focusAdds, 'focus'), calls(visibilityAdds, 'visibilitychange')]).toEqual([1, 1]);
+
+      home();
+      expect([calls(focusRemoves, 'focus'), calls(visibilityRemoves, 'visibilitychange')]).toEqual([0, 0]);
+      __resetBackendsForTest();
+      expect([calls(focusRemoves, 'focus'), calls(visibilityRemoves, 'visibilitychange')]).toEqual([1, 1]);
+      window.dispatchEvent(new Event('focus'));
+      await flush();
+      expect(mock).toHaveBeenCalledTimes(2);
+      laptop();
+      expect([calls(focusAdds, 'focus'), calls(focusRemoves, 'focus')]).toEqual([1, 1]);
+    } finally {
+      focusAdds.mockRestore();
+      focusRemoves.mockRestore();
+      visibilityAdds.mockRestore();
+      visibilityRemoves.mockRestore();
+    }
   });
 });
