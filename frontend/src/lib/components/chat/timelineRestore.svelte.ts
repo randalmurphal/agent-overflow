@@ -311,16 +311,13 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     // runs AFTER DOM update — so without this $effect.pre reset, the
     // first paint of the new thread would inherit the outgoing thread's
     // settled `isWarm=true`, making hideContentForWarmup=false during
-    // the new thread's measurement cascade. attach() can't carry this
-    // load: scrollEl/contentEl don't change across switches
-    // (MessageTimeline isn't keyed on threadId), so the attach $effect
-    // early-returns. This was the flaky-fix bug: cache-miss switches off
-    // a long-settled prior thread reproduced the visible "lands wrong,
-    // jumps to correct" sequence; cache-miss switches off an unsettled
-    // prior thread (warm=false coincidentally) hid the cascade and
-    // looked fine. On a first mount the warm gate settles by
-    // markdown-absence for an empty pane, so arming it here cannot wedge
-    // one.
+    // the new thread's measurement cascade. `scrollEl` does not change
+    // across switches (MessageTimeline isn't keyed on threadId), so the
+    // attach $effect does not re-run; `armRestoreSnap()` below resets the
+    // ledger and geometry baseline for the incoming thread while keeping
+    // `scrollEl` listeners attached in stable order. On a first mount the
+    // warm gate settles by markdown-absence for an empty pane, so arming
+    // it here cannot wedge one.
     options.armWarmupWithReset();
     // Sets the defensive escape (freezing auto-follow against the
     // outgoing thread's geometry) and arms the one-shot restore-snap

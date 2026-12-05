@@ -55,6 +55,7 @@ function mountHarness(
     bufferSize: number;
     renderAll: boolean;
     headerSize: number;
+    footerSize: number;
     footerPx: number;
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
@@ -2273,5 +2274,33 @@ describe('controller-backed virtualizer contracts', () => {
     await waitForStableGeometry(scrollEl, 'post-input resize');
 
     expect(writes.length).toBe(writesBeforeInput);
+  });
+
+  it('includes footerSize in ContentGeometrySample height, getTotalSize, and scrollHeight and updates when toggled', async () => {
+    const samples: ContentGeometrySample[] = [];
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      footerSize: 72,
+      onContentGeometry: (sample) => samples.push(sample),
+    });
+    await waitForStableGeometry(scrollEl, 'mount with footer');
+    const handle = harness.handle()!;
+
+    const expectedWithFooter = 20 * ROW_PX + 72;
+    expect(handle.getTotalSize()).toBe(expectedWithFooter);
+    expect(scrollEl.scrollHeight).toBe(expectedWithFooter);
+    expect(samples.at(-1)?.height).toBe(expectedWithFooter);
+    expect(scrollEl.querySelector('[data-virtual-footer]')).not.toBeNull();
+
+    // Toggling footerSize to 0 removes the footer and delivers updated height immediately.
+    harness.setFooterSize(0);
+    await waitForStableGeometry(scrollEl, 'footer hidden');
+
+    const expectedWithoutFooter = 20 * ROW_PX;
+    expect(handle.getTotalSize()).toBe(expectedWithoutFooter);
+    expect(scrollEl.scrollHeight).toBe(expectedWithoutFooter);
+    expect(samples.at(-1)?.height).toBe(expectedWithoutFooter);
+    expect(scrollEl.querySelector('[data-virtual-footer]')).toBeNull();
   });
 });

@@ -244,6 +244,71 @@ describe('createUseStickToBottomController', () => {
       recovery.finish();
       expect(geom.scrollTop).toBe(1568);
     });
+
+    it('measures full virtual growth via externalContentGeometry even when attached without contentEl', () => {
+      controller.detach();
+      controller = createUseStickToBottomController({ externalContentGeometry: true });
+      controller.attach(scrollEl);
+      controller.deliverContentGeometry({
+        height: geom.contentHeight,
+        width: 400,
+        viewportHeight: geom.clientHeight - 200,
+        windowMeasured: true,
+        maxFirstMeasureCorrectionPx: 0,
+      });
+      controller.skipWarmup();
+
+      const recovery = controller.beginReconnectRecovery();
+      // Multi-viewport replay arrives while disconnected; no contentEl rect exists.
+      geom.contentHeight += 1500;
+      geom.scrollHeight += 1500;
+      controller.deliverContentGeometry({
+        height: geom.contentHeight,
+        width: 400,
+        viewportHeight: geom.clientHeight - 200,
+        windowMeasured: true,
+        maxFirstMeasureCorrectionPx: 0,
+      });
+      recovery.finish();
+      expect(geom.scrollTop).toBe(1900);
+    });
+  });
+
+  it('invokes onWarmupArmed on attach, armWarmup, and restore-reason forceStick', () => {
+    const onWarmupArmed = vi.fn();
+    const c = createUseStickToBottomController({
+      externalContentGeometry: true,
+      onWarmupArmed,
+    });
+    c.attach(scrollEl);
+    expect(onWarmupArmed).toHaveBeenCalledTimes(1);
+
+    c.skipWarmup();
+    c.armWarmup();
+    expect(onWarmupArmed).toHaveBeenCalledTimes(2);
+
+    c.skipWarmup();
+    c.armRestoreSnap();
+    c.forceStick({ reason: 'restore' });
+    expect(onWarmupArmed).toHaveBeenCalledTimes(3);
+    c.detach();
+  });
+
+  it('cacheObservedBottomTarget automatically observes scrollEl resizes without manual composer-geometry forwarding', () => {
+    controller.detach();
+    controller = createUseStickToBottomController({ cacheObservedBottomTarget: true });
+    controller.attach(scrollEl, contentEl);
+    const ro = getRO();
+    ro.fire(contentEl, 800);
+    controller.skipWarmup();
+    expect(geom.scrollTop).toBe(400);
+
+    // Viewport/cap shrinks (e.g. ActivityRun cap retracts) while content height is unchanged:
+    // the controller's own scrollEl observation updates cachedBottomTarget and pins without
+    // requiring a manual observe('composer-geometry') call.
+    geom.clientHeight = 500; // maxScroll grows 400 -> 500
+    ro.fire(scrollEl, 500);
+    expect(geom.scrollTop).toBe(500);
   });
 
   function getRO(): MockResizeObserver {
@@ -2046,6 +2111,30 @@ describe('createUseStickToBottomController', () => {
 
       resolveContentWork?.();
       await preserve;
+    });
+
+    it('claims an active spring chase immediately when a sticky user triggers a disclosure toggle', async () => {
+      const anchor = document.createElement('button');
+      contentEl.appendChild(anchor);
+      const ro = getRO();
+      ro.fire(contentEl, 800);
+      controller.skipWarmup();
+
+      // Start a spring chase toward target=800.
+      geom.scrollHeight = 1400;
+      geom.contentHeight = 1200;
+      ro.fire(contentEl, 1200);
+      await nextFrame();
+      expect(controller.autoScrollInFlight()).toBe(true);
+      expect(geom.scrollTop).toBeLessThan(800);
+
+      // Reader-asked disclosure click adds 200px: must claim and land at bottom immediately.
+      await controller.preserveScrollAnchor(anchor, () => {
+        geom.scrollHeight = 1600;
+        geom.contentHeight = 1400;
+      });
+      expect(geom.scrollTop).toBe(1000);
+      expect(controller.autoScrollInFlight()).toBe(false);
     });
   });
 

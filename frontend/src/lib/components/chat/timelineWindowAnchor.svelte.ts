@@ -18,7 +18,7 @@
 
 import { tick } from 'svelte';
 import type { PreserveViewportBottomOptions } from '../../stores/thread.svelte';
-import type { PaneSession } from '../../stores/threadPaneRoles';
+import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';
 import type {
   RequestBottomTakeover,
   UseStickToBottomController,
@@ -39,7 +39,7 @@ interface ViewportBottomIntent {
 }
 
 export interface TimelineWindowAnchorOptions {
-  getPane(): PaneSession;
+  getPane(): PaneSession & TimelineWindow;
   stick: UseStickToBottomController;
   getListRef(): TimelineVirtualizerHandle | undefined;
   getScrollEl(): HTMLDivElement | undefined;
@@ -54,16 +54,17 @@ export interface TimelineWindowAnchorOptions {
 export interface TimelineWindowAnchor {
   canPreserveTimelineWindow(keepsItem: (itemId: string) => boolean): boolean;
   visibleTimelineItemIds(): ReadonlySet<string> | null;
+  restoreBottomEdge(takeover: RequestBottomTakeover): void;
   preserveViewportBottom(change: () => void, opts?: PreserveViewportBottomOptions): void;
 }
 
 export function createTimelineWindowAnchor(
   options: TimelineWindowAnchorOptions,
 ): TimelineWindowAnchor {
-  // The reader is on the timeline's last row, so the bottom edge IS the anchor
-  // and no node has to be named to hold it.
+  // The reader is on the timeline's latest tail (no newer history unloaded),
+  // so the bottom edge IS the anchor and no node has to be named to hold it.
   function holdingBottom(): boolean {
-    return options.stick.isSticky || (!options.stick.escapedFromLock && options.stick.isAtBottom);
+    return !options.getPane().hasMoreNewer && options.stick.isSticky;
   }
 
   function canPreserveTimelineWindow(keepsItem: (itemId: string) => boolean): boolean {
@@ -243,6 +244,7 @@ export function createTimelineWindowAnchor(
   return {
     canPreserveTimelineWindow,
     visibleTimelineItemIds,
+    restoreBottomEdge,
     preserveViewportBottom,
   };
 }

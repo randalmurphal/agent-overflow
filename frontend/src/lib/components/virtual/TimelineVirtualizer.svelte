@@ -26,7 +26,8 @@
     RowEstimate,
     ScrollToIndexAlign,
   } from '../../utils/virtual/types';
-  import { observedScrollTopFromEvent, recordScrollEventObservation } from '../../utils/scroll/eventObservation';
+  import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import VirtualRow from './VirtualRow.svelte';
 
@@ -115,6 +116,12 @@
     header?: Snippet;
     /** Rendered header height in CSS px. Required when `header` is set. */
     headerSize?: number;
+    /** Exact-height content after the last data row (e.g. "Load newer" footer)
+     * so total content height, cached bottom target, scrollbar, and paging all
+     * share one authoritative geometry. */
+    footer?: Snippet;
+    /** Rendered footer height in CSS px. Required when `footer` is set. */
+    footerSize?: number;
     /** External scroll container. The engine never owns or styles it. */
     scrollRef?: HTMLElement;
     /**
@@ -175,6 +182,8 @@
     getKey,
     header,
     headerSize,
+    footer,
+    footerSize,
     scrollRef,
     intrinsicViewportMaxHeight,
     estimate,
@@ -213,21 +222,32 @@
     validateIntrinsicViewportMaxHeight(intrinsicViewportMaxHeight),
   );
 
-  function validatedHeaderSize(snippet: Snippet | undefined, size: number | undefined): number {
+  function validatedEdgeSize(
+    name: 'header' | 'footer',
+    snippet: Snippet | undefined,
+    size: number | undefined,
+  ): number {
     if (!snippet) {
       if (size !== undefined && size !== 0) {
-        throw new Error('TimelineVirtualizer headerSize requires a header snippet');
+        throw new Error(`TimelineVirtualizer ${name}Size requires a ${name} snippet`);
       }
       return 0;
     }
     if (size === undefined || !Number.isFinite(size) || size < 0) {
-      throw new Error('TimelineVirtualizer headerSize must be a finite non-negative number');
+      throw new Error(`TimelineVirtualizer ${name}Size must be a finite non-negative number`);
     }
     return size;
   }
 
-  const renderHeaderSize = $derived(validatedHeaderSize(header, headerSize));
+  const renderHeaderSize = $derived(validatedEdgeSize('header', header, headerSize));
+  const renderFooterSize = $derived(validatedEdgeSize('footer', footer, footerSize));
   let actualScrollOffset = 0;
+
+  function viewportTop(): number {
+    const scroller = observedScroller;
+    if (!scroller) return actualScrollOffset;
+    return liveScrollTopForMutation?.() ?? knownScrollTop?.() ?? Math.max(0, scroller.scrollTop);
+  }
 
   function engineOffsetFor(offset: number): number {
     return Math.max(0, offset - renderHeaderSize);
@@ -314,7 +334,7 @@
   function syncLiveScrollBeforeMutation(checkBottomClamp: boolean): void {
     const scroller = observedScroller;
     if (!scroller) return;
-    const liveTop = liveScrollTopForMutation?.() ?? scroller.scrollTop;
+    const liveTop = viewportTop();
     const travel = liveTop - actualScrollOffset;
     if (Math.abs(travel) <= 0.01) return;
     if (checkBottomClamp && liveTop < actualScrollOffset) {
@@ -340,7 +360,7 @@
   function rebaseCompensationToLiveScroll(compensation: EngineCompensation): EngineCompensation {
     const scroller = observedScroller;
     if (!scroller) return compensation;
-    const liveTop = liveScrollTopForMutation?.() ?? scroller.scrollTop;
+    const liveTop = viewportTop();
     const travel = liveTop - actualScrollOffset;
     if (Math.abs(travel) <= 0.01) return compensation;
     if (compensation.delta < 0) {
@@ -373,7 +393,8 @@
   // to tell the engine that data rows moved. Report the move directly when
   // the reader is below the old header. At the top, scrollTop stays zero so
   // the header itself remains the reading anchor.
-  let priorHeaderSize = untrack(() => validatedHeaderSize(header, headerSize));
+  let priorHeaderSize = untrack(() => validatedEdgeSize('header', header, headerSize));
+  let priorFooterSize = untrack(() => validatedEdgeSize('footer', footer, footerSize));
   $effect.pre(() => {
     const next = renderHeaderSize;
     const prior = priorHeaderSize;
@@ -389,6 +410,12 @@
         target: Math.max(0, actualScrollOffset + delta),
       });
     }
+  });
+  $effect.pre(() => {
+    const next = renderFooterSize;
+    if (next === priorFooterSize) return;
+    priorFooterSize = next;
+    geometryVersion++;
   });
 
   $effect(() => {
@@ -504,7 +531,7 @@
   function buildContentGeometrySample(): ContentGeometrySample | undefined {
     if (scrollerContentWidth === undefined) return undefined;
     return {
-      height: engine.getTotalSize() + renderHeaderSize,
+      height: engine.getTotalSize() + renderHeaderSize + renderFooterSize,
       width: scrollerContentWidth,
       windowMeasured: windowFullyMeasured(),
       maxFirstMeasureCorrectionPx,
@@ -1026,7 +1053,7 @@
   function applyIntrinsicViewportSize(): void {
     const limit = intrinsicViewportLimitPx;
     if (limit === undefined) return;
-    const viewport = Math.min(engine.getTotalSize() + renderHeaderSize, limit);
+    const viewport = Math.min(engine.getTotalSize() + renderHeaderSize + renderFooterSize, limit);
     if (viewport !== scrollerContentHeight) {
       scrollerContentHeight = viewport;
       contentGeometryTrigger++;
@@ -1130,10 +1157,11 @@
     onscrollend?.();
   }
 
-  // Capture-phase listener performs pure reads only (reading-anchor sample
-  // and scrollTop observation) so neither `intent.ts` (capture) nor this
-  // sample ever sees DOM writes flushed in the inter-listener microtask
-  // checkpoint by OverlayScrollbar or the virtualizer's bubble-phase update.
+  // Capture-phase listener handles descendant scroll anchor invalidation only.
+  // Scroller-self reading-anchor refresh runs at the top of bubble-phase
+  // `handleScroll` (strictly after `intent.ts`'s capture listener updates
+  // `knownTop`, `isAtBottom`, and `escapedFromLock`, and before `applyUpdate`
+  // mutates mounted rows), eliminating registration-order races with `intent.ts`.
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
     if (!scroller) return;
@@ -1142,28 +1170,17 @@
       if (anchor && event.target instanceof Node && anchor.anchorEl && event.target.contains(anchor.anchorEl)) {
         readingAnchor = null;
       }
-      return;
     }
-    let offset = observedScrollTopFromEvent(event);
-    if (offset === undefined) {
-      offset = scroller.scrollTop;
-      recordScrollEventObservation(event, offset);
-    }
-    // The viewport top now sits over different content. Re-sample unless
-    // the position is unchanged (the controller's own compensation write
-    // already re-sampled from the post-flush effect, and its scroll event
-    // arrives afterwards with nothing left to move).
-    if (offset !== anchorScrollTop) refreshReadingAnchor(offset, true);
   }
 
-  // Bubble-phase listener applies the virtualizer range update after both
-  // capture-phase readers (`intent.ts` and `handleScrollCapture`) have
-  // finished reading clean layout.
+  // Bubble-phase listener runs strictly after `intent.ts`'s capture listener
+  // has classified the event and updated `knownTop` + intent flags.
   function handleScroll(event: Event): void {
     const scroller = observedScroller;
     if (!scroller || event.target !== scroller) return;
     lastScrollTime = performance.now();
-    const offset = knownScrollTop?.() ?? observedScrollTopFromEvent(event) ?? scroller.scrollTop;
+    const offset = knownScrollTop?.() ?? observedScrollTopFromEvent(event) ?? Math.max(0, scroller.scrollTop);
+    if (offset !== anchorScrollTop) refreshReadingAnchor(offset, true);
     if (engine.getAnchorBoundary() !== null && Math.abs(offset - actualScrollOffset) > 0.01) {
       engine.clearAnchorBoundary();
     }
@@ -1443,11 +1460,9 @@
         pending.expectedPosition,
         scroller.scrollHeight - scroller.clientHeight,
       ));
-      // Live DOM reads, not engine.getScrollOffset(): the engine's offset
-      // lags its own write until the scroll event lands, and a stale
-      // offset here would read the navigation's own write as a takeover.
-      // Cold path — only runs while a navigation actually needs to write.
-      if (Math.abs(scroller.scrollTop - expected) > SCROLL_TAKEOVER_TOLERANCE_PX) {
+      // Bounded ledger-aware viewport position so an uncommitted `scrollBy`
+      // compensation or macOS elastic bounce does not self-cancel convergence.
+      if (Math.abs(viewportTop() - expected) > SCROLL_TAKEOVER_TOLERANCE_PX) {
         clearIndexScroll();
         return;
       }
@@ -1467,21 +1482,20 @@
     ) {
       pending.destinationSizeBaseline = engine.sizeAt(pending.index);
     }
-    // Where the write actually left the viewport. The browser clamps it to
-    // the layout it has, which can differ from the engine's: content after
-    // the rows, or rows the DOM does not hold yet. Setting scrollTop already
-    // laid out the scroller to clamp the write, so this read forces none.
     const landed = scroller
-      ? scroller.scrollTop
+      ? viewportTop()
       : Math.min(
           Math.max(0, target),
-          Math.max(0, engine.getTotalSize() + renderHeaderSize - engine.getViewportSize()),
+          Math.max(
+            0,
+            engine.getTotalSize() + renderHeaderSize + renderFooterSize - engine.getViewportSize(),
+          ),
         );
     pending.expectedPosition = landed;
     // A consumer that does not forward its readback leaves this write
     // invisible until its scroll event, and a hold correction in the same
     // flush would compute from the old offset and undo the navigation.
-    if (scroller) noteScrollTopWritten(landed);
+    if (scroller) noteScrollTopWritten(landed, 'place');
     pending.reached = Math.abs(landed - Math.max(0, target)) <= SCROLL_TAKEOVER_TOLERANCE_PX;
   }
 
@@ -1538,8 +1552,9 @@
     const paddingTop = Number.parseFloat(style.paddingTop) || 0;
     const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
     applyUpdate(engine.applyViewportResize(scroller.clientHeight - paddingTop - paddingBottom));
-    actualScrollOffset = scroller.scrollTop;
-    applyUpdate(engine.applyScroll(engineOffsetFor(scroller.scrollTop)));
+    const currentTop = liveScrollTopForMutation?.() ?? knownScrollTop?.() ?? Math.max(0, scroller.scrollTop);
+    actualScrollOffset = currentTop;
+    applyUpdate(engine.applyScroll(engineOffsetFor(currentTop)));
   }
 
   /**
@@ -1589,7 +1604,7 @@
   // otherwise add up under a tolerance.
   export function noteScrollTopWritten(
     top: number,
-    kind?: 'follow' | 'shift' | 'place' | 'reader',
+    kind?: ScrollWriteKind,
   ): void {
     const takeover =
       kind !== undefined
@@ -1614,11 +1629,14 @@
   }
   export function getScrollSize(): number {
     reconcile();
-    return Math.max(engine.getTotalSize() + renderHeaderSize, engine.getViewportSize());
+    return Math.max(
+      engine.getTotalSize() + renderHeaderSize + renderFooterSize,
+      engine.getViewportSize(),
+    );
   }
   export function getTotalSize(): number {
     reconcile();
-    return engine.getTotalSize() + renderHeaderSize;
+    return engine.getTotalSize() + renderHeaderSize + renderFooterSize;
   }
   export function findItemIndex(offset: number): number {
     reconcile();
@@ -1661,7 +1679,7 @@
      upstream behavior is deliberately dropped (plan §2 DOM contracts). -->
 <div
   style="contain: size style; overflow-anchor: none; flex: none; position: relative; width: 100%;"
-  style:height="{renderTotalSize + renderHeaderSize}px"
+  style:height="{renderTotalSize + renderHeaderSize + renderFooterSize}px"
 >
   {#if intrinsicViewportLimitCss !== undefined}
     <!-- Fixed and zero-width so the probe resolves viewport/rem units but can
@@ -1704,4 +1722,14 @@
       />
     {/each}
   </div>
+  {#if footer && renderFooterSize > 0}
+    <div
+      data-virtual-footer
+      style="position: absolute; left: 0px; width: 100%;"
+      style:top="{renderTotalSize + renderHeaderSize}px"
+      style:height="{renderFooterSize}px"
+    >
+      {@render footer()}
+    </div>
+  {/if}
 </div>

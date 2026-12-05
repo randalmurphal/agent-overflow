@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
+  import type { ScrollWriteKind } from '../../utils/scroll/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
@@ -11,7 +12,7 @@
      * The height is that of the held rows. */
     subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
     /** A scroll controller wrote scrollTop (`TimelineVirtualizerHandle.noteScrollTopWritten`). */
-    noteScrollTopWritten(top: number, kind?: 'follow' | 'shift' | 'place' | 'reader'): void;
+    noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
     /** The scroller's content-box height. */
@@ -212,7 +213,13 @@
 
   /** The virtualizer, after it and `held` have taken the current data. */
   function current(): TimelineVirtualizerHandle | undefined {
+    const prevStart = heldStart;
     untrack(() => held);
+    if (list && heldStart !== prevStart) {
+      // Reconcile the inner virtualizer synchronously when `heldStart` shifted
+      // so `localEstimate`/`localKey` never read new offsets against old rows.
+      void list.getTotalSize();
+    }
     return list;
   }
 
@@ -266,7 +273,7 @@
 
   export function noteScrollTopWritten(
     top: number,
-    kind?: 'follow' | 'shift' | 'place' | 'reader',
+    kind?: ScrollWriteKind,
   ): void {
     list?.noteScrollTopWritten(top, kind);
   }

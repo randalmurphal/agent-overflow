@@ -6,36 +6,20 @@
 
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import type { ScrollLedger } from './ledger';
-import { withinArrivalBand } from './resolver';
+import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback } from './springTypes';
 import { trace } from './trace';
-import type { ScrollWriteCaller } from './types';
+import {
+  SCROLL_WRITE_CALLER_META,
+  type ScrollWriteCaller,
+  type ScrollWriteKind,
+} from './types';
 
 // Spring-tick writes fire at display rate during a chase — sample 1 in 12
 // (~5Hz at 60Hz) plus the first tick of each chase via `forceNextSpringTickTrace`.
 const SPRING_TICK_TRACE_SAMPLE = 12;
 
-export type ChokepointWriteKind = 'follow' | 'shift' | 'place' | 'reader';
-
-// Callers that represent autonomous follow motion (C3: forbidden while escaped).
-const FOLLOW_ONLY_CALLERS: ReadonlySet<ScrollWriteCaller> = new Set([
-  'contentRO.firstFire',
-  'contentRO.overshoot',
-  'contentRO.positiveDelta',
-  'contentRO.negativeDelta',
-  'contentRO.negativeDeltaReflow',
-  'contentRO.oscillationSnap',
-  'engine.anchorRedirect',
-  'spring.tick',
-  'spring.overshoot',
-  'spring.arrive',
-  'spring.oscillationSnap',
-  'spring.catchupSnap',
-  'notifyContentMaybeGrew',
-  'notifyLiveContentMaybeGrew',
-  'notifyLiveContentMaybeGrew.arrive',
-  'pauseAutoScroll.release',
-]);
+export type ChokepointWriteKind = ScrollWriteKind;
 
 export interface WriteChokepointDeps {
   getScrollEl(): HTMLElement | undefined;
@@ -87,40 +71,58 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   // ===== Arrival-readback acceptance =====
   let arrivalReadbackAcceptedTarget: number | null = null;
 
+  function withinTolerance(a: number, b: number, tolerancePx = ARRIVAL_DISTANCE_PX): boolean {
+    return Math.abs(a - b) <= tolerancePx;
+  }
+
+  function isAtTarget(target: number, currentTop?: number, tolerancePx?: number): boolean {
+    if (currentTop !== undefined || tolerancePx !== undefined) {
+      const scrollEl = deps.getScrollEl();
+      if (!scrollEl) return true;
+      const pos = currentTop ?? readScrollTop(scrollEl);
+      return withinTolerance(pos, target, tolerancePx ?? ARRIVAL_DISTANCE_PX);
+    }
+    return deps.scrollTopIsAtTarget(target);
+  }
+
   const arrivalReadback: ArrivalReadback = {
-    matches(target: number): boolean {
+    matches(target: number, currentTop?: number, tolerancePx?: number): boolean {
       return (
         arrivalReadbackAcceptedTarget !== null
-        && withinArrivalBand(arrivalReadbackAcceptedTarget, target)
-        && deps.scrollTopIsAtTarget(target)
+        && withinTolerance(arrivalReadbackAcceptedTarget, target, tolerancePx)
+        && isAtTarget(target, currentTop, tolerancePx)
       );
     },
-    record(target: number): void {
+    record(target: number, currentTop?: number, tolerancePx?: number): void {
       const scrollEl = deps.getScrollEl();
-      if (scrollEl && readScrollTop(scrollEl) !== target && deps.scrollTopIsAtTarget(target)) {
-        arrivalReadbackAcceptedTarget = target;
-        return;
+      if (scrollEl) {
+        const pos = currentTop ?? readScrollTop(scrollEl);
+        if (pos !== target && isAtTarget(target, pos, tolerancePx)) {
+          arrivalReadbackAcceptedTarget = target;
+          return;
+        }
       }
       arrivalReadbackAcceptedTarget = null;
     },
-    shouldWriteExact(target: number): boolean {
+    shouldWriteExact(target: number, currentTop?: number, tolerancePx?: number): boolean {
       const scrollEl = deps.getScrollEl();
       if (!scrollEl) return false;
-      if (readScrollTop(scrollEl) === target) return false;
-      if (!deps.scrollTopIsAtTarget(target)) return true;
-      return !arrivalReadback.matches(target);
+      const pos = currentTop ?? readScrollTop(scrollEl);
+      if (pos === target) return false;
+      if (!isAtTarget(target, pos, tolerancePx)) return true;
+      return !arrivalReadback.matches(target, pos, tolerancePx);
     },
-    writeExact(caller: ScrollWriteCaller, target: number): void {
-      writeScrollTop(caller, target, target, 'follow');
-      arrivalReadback.record(target);
+    writeExact(caller: ScrollWriteCaller, target: number, tolerancePx?: number): void {
+      const landed = writeScrollTop(caller, target, target);
+      arrivalReadback.record(target, landed, tolerancePx);
     },
     clear(): void {
       arrivalReadbackAcceptedTarget = null;
     },
-    invalidateStale(target: number): void {
+    invalidateStale(target: number, tolerancePx?: number): void {
       if (
         arrivalReadbackAcceptedTarget !== null
-        && !withinArrivalBand(arrivalReadbackAcceptedTarget, target)
+        && !withinTolerance(arrivalReadbackAcceptedTarget, target, tolerancePx)
       ) {
         arrivalReadbackAcceptedTarget = null;
       }
@@ -148,7 +150,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
 
   function assertContractC3(caller: ScrollWriteCaller): void {
     if (!(import.meta.env.DEV || import.meta.env.MODE === 'test')) return;
-    if (!FOLLOW_ONLY_CALLERS.has(caller)) return;
+    if (!SCROLL_WRITE_CALLER_META[caller].followOnly) return;
     const state = deps.traceState();
     if (state.escapedFromLockState) {
       throw new Error(`scroll C3 violation: follow caller "${caller}" wrote while escaped`);
@@ -156,14 +158,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   }
 
   function defaultKindFor(caller: ScrollWriteCaller): ChokepointWriteKind {
-    if (caller === 'overlayScrollbar') return 'reader';
-    if (caller === 'engine.compensation' || caller === 'preserveScrollAnchor' || caller === 'activityRun.prepend') {
-      return 'shift';
-    }
-    if (caller === 'virtualizer.scrollTarget' || caller === 'forceStick' || caller === 'requestBottom') {
-      return 'place';
-    }
-    return 'follow';
+    return SCROLL_WRITE_CALLER_META[caller].kind;
   }
 
   function writeScrollTop(

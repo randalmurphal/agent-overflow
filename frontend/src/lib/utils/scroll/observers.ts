@@ -161,6 +161,9 @@ export interface ContentObserverDeps {
   /** True when the consumer delivers ContentGeometrySamples itself
    * (`externalContentGeometry` option) — attach() then creates no RO. */
   hasExternalGeometrySource(): boolean;
+  /** True when an RO-backed surface caches the observed bottom target, so
+   * `attach()` also observes `scrollEl` for viewport/cap resizes. */
+  cacheObservedBottomTarget?(): boolean;
   /** Normalized per-fire animation mode (anything but 'spring' is 'instant'). */
   /** Live content still arriving — liveness only, never physics. */
   liveContentActive(): boolean;
@@ -172,6 +175,8 @@ export interface ContentObserverDeps {
    * gate: absent always arms the conservative window, falsy arms nothing.
    */
   getQuietContextSignal(): (() => boolean) | undefined;
+  /** Invoked whenever `beginWarmup()` arms a fresh warm-up cycle. */
+  onWarmupArmed?: () => void;
   /** Reactive warm flag (controller-owned $state; consumers read isWarm). */
   warm(): boolean;
   setWarm(next: boolean): void;
@@ -190,7 +195,7 @@ export interface ContentObserverDeps {
    * scrollHeight/clientHeight/scrollTop reads on the non-cached path). */
   readBottomGeometry?(): { target: number; scrollTop: number };
   /** A viewport-only sample uses the controller's shared geometry policy. */
-  viewportGeometryChanged(): void;
+  viewportGeometryChanged(kind?: 'live-content' | 'composer-geometry'): void;
   /**
    * Read-free bottom geometry for an authoritative virtualizer sample.
    * Computes target = content height - content-box viewport height and
@@ -229,6 +234,10 @@ export interface ContentObserver {
   deliverSample(sample: ContentGeometrySample): void;
   /** Reset the warm-up gate: sync-pin mode until quiet/failsafe fires again. */
   beginWarmup(): void;
+  /** Clear content-geometry correlation baselines for a fresh thread/document swap without detaching listeners. */
+  resetBaseline(): void;
+  /** Most recent authoritative geometry delivered to this observer (height + width), if any. */
+  lastGeometry(): { height: number; width: number } | undefined;
   /** Force warm without waiting for quiescence (already-settled surfaces). */
   skipWarmup(): void;
   /** Re-evaluate the quiet window when the consumer's settle signal flips. */
@@ -301,6 +310,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     clearWarmupTimers();
     deps.setWarm(false);
     deps.setWarmReason(null);
+    deps.onWarmupArmed?.();
     hasFirstContentRO = false;
     lastContentHeightDelta = Number.POSITIVE_INFINITY;
     lastSettleEvidence = false;
@@ -735,12 +745,22 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     const contentEl = deps.getContentEl();
     if (!contentEl) return;
     if (typeof ResizeObserver === 'undefined') return;
+    const scrollEl = deps.cacheObservedBottomTarget?.() ? deps.getScrollEl() : undefined;
     const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry || !deps.getContentEl()) return;
-      processSample(entry.contentRect.height, entry.contentRect.width);
+      let viewportResized = false;
+      for (const entry of entries) {
+        if (scrollEl && entry.target === scrollEl) {
+          viewportResized = true;
+        } else if (entry.target === deps.getContentEl()) {
+          processSample(entry.contentRect.height, entry.contentRect.width);
+        }
+      }
+      if (viewportResized && deps.getScrollEl() === scrollEl) {
+        deps.viewportGeometryChanged('composer-geometry');
+      }
     });
     ro.observe(contentEl);
+    if (scrollEl && scrollEl !== contentEl) ro.observe(scrollEl);
     contentRO = ro;
   }
 
@@ -782,25 +802,31 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     processSample(sample.height, sample.width, sample);
   }
 
-  function detach(): void {
-    contentRO?.disconnect();
-    contentRO = undefined;
-    clearWarmupTimers();
-    deps.setWarm(false);
-    deps.setWarmReason(null);
+  function resetBaseline(): void {
     previousHeight = undefined;
     previousWidth = undefined;
     previousViewportHeight = undefined;
     contentReflowSettleUntil = 0;
     pinnedRemeasureSettleUntil = 0;
     contentReconciliations.clear();
-    coldLoadSettleUntil = 0;
-    lastSettleEvidence = false;
-    // Also drop the warm-up baseline: a stale hasFirstContentRO would let
-    // a post-detach notifyQuietContextSignalChanged arm a quiet timer and
-    // flip warm on a detached controller.
     hasFirstContentRO = false;
+    lastSettleEvidence = false;
     lastContentHeightDelta = Number.POSITIVE_INFINITY;
+  }
+
+  function lastGeometry(): { height: number; width: number } | undefined {
+    if (previousHeight === undefined || previousWidth === undefined) return undefined;
+    return { height: previousHeight, width: previousWidth };
+  }
+
+  function detach(): void {
+    contentRO?.disconnect();
+    contentRO = undefined;
+    clearWarmupTimers();
+    deps.setWarm(false);
+    deps.setWarmReason(null);
+    coldLoadSettleUntil = 0;
+    resetBaseline();
   }
 
   return {
@@ -813,6 +839,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     detach,
     deliverSample,
     beginWarmup,
+    resetBaseline,
+    lastGeometry,
     skipWarmup,
     notifyQuietContextSignalChanged,
     openPinnedRemeasureSettleWindow: () => {

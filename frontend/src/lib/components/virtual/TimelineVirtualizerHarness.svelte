@@ -36,6 +36,8 @@
     viewportPx?: number;
     intrinsicViewportMaxHeight?: string;
     headerSize?: number;
+    /** Height of the virtualizer's own trailing footer snippet. */
+    footerSize?: number;
     /** Height of content after the rows inside the scroller, outside the
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
@@ -76,6 +78,7 @@
     viewportPx = 600,
     intrinsicViewportMaxHeight,
     headerSize = 0,
+    footerSize = 0,
     footerPx = 0,
     onscroll,
     onscrollend,
@@ -98,6 +101,8 @@
   let listRef: TimelineVirtualizerHandle | undefined = $state();
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentHeaderSize = $state(headerSize);
+  // svelte-ignore state_referenced_locally -- fixture-owned after mount.
+  let currentFooterSize = $state(footerSize);
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentIntrinsicViewportMaxHeight = $state(intrinsicViewportMaxHeight);
 
@@ -136,6 +141,10 @@
 
   export function setHeaderSize(next: number): void {
     currentHeaderSize = next;
+  }
+
+  export function setFooterSize(next: number): void {
+    currentFooterSize = next;
   }
 
   export function setIntrinsicViewportMaxHeight(next: string | undefined): void {
@@ -204,9 +213,13 @@
     {trackReadingAnchor}
     {applyScrollTarget}
     headerSize={currentHeaderSize}
+    footerSize={currentFooterSize}
   >
     {#snippet header()}
       <div data-testid="virtual-header" style="height: 100%;">Header</div>
+    {/snippet}
+    {#snippet footer()}
+      <div data-testid="virtual-owned-footer" style="height: 100%;">Footer</div>
     {/snippet}
     {#snippet children(row: HarnessRow, index: number)}
       <div data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}

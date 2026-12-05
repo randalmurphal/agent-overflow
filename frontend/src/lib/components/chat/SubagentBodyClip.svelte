@@ -45,7 +45,6 @@
   });
 
   let scrollEl = $state<HTMLElement | undefined>();
-  let contentEl = $state<HTMLDivElement | undefined>();
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
   let fadedTop = $state(false);
 
@@ -60,9 +59,8 @@
 
   $effect(() => {
     const scroll = scrollEl;
-    const content = contentEl;
     const list = listRef;
-    if (!scroll || !content || !list) return;
+    if (!scroll || !list) return;
     // Geometry is a subscription taken AFTER attach — never a
     // fire-and-forget wire — so a sample the virtualizer published
     // before this effect ran replays into an attached controller
@@ -70,7 +68,7 @@
     // populated-first-mount class; deliverContentGeometry throws on a
     // detached delivery in dev).
     const unsubscribe = untrack(() => {
-      stick.attach(scroll, content);
+      stick.attach(scroll);
       // A newly expanded digest starts at its newest activity. Claiming the
       // bottom before rows finish measuring also makes later live growth use
       // the same spring as the main timeline.
@@ -101,7 +99,6 @@
   >
     <TimelineVirtualizer
       bind:this={listRef}
-      bind:renderPlane={contentEl}
       scrollRef={scrollEl}
       intrinsicViewportMaxHeight={maxHeight}
       data={nodes}

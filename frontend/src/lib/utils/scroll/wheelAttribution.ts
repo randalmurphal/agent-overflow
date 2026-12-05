@@ -20,6 +20,8 @@
 // rate. Geometry reads stay confined to explicitly marked elements —
 // usually zero or one per gesture.
 
+import type { ScrollMetrics } from './types';
+
 // Sub-pixel slack. A scroller resting at its exact top can report a
 // scrollTop of 0.4 after a fractional-DPI layout pass; treating that as
 // "can still scroll up" would trap the gesture in a box that looks pinned
@@ -47,6 +49,15 @@ const nestedScrollers = new WeakMap<Element, NestedScrollerRegistration>();
  * never find it, and both places must agree on where an edge is — that is
  * what decides whether a gesture chains out.
  */
+export function canConsumeMetricsDelta(metrics: ScrollMetrics, delta: number): boolean {
+  if (delta < 0) {
+    return metrics.scrollTop > CONSUME_EPSILON_PX || metrics.scrollTop < -CONSUME_EPSILON_PX;
+  }
+  const max = metrics.scrollHeight - metrics.clientHeight;
+  if (max <= CONSUME_EPSILON_PX) return false;
+  return max - metrics.scrollTop > CONSUME_EPSILON_PX || metrics.scrollTop > max + CONSUME_EPSILON_PX;
+}
+
 export function canConsumeDelta(el: Element, delta: number): boolean {
   if (delta < 0) {
     const top = el.scrollTop;

@@ -172,7 +172,6 @@
   const getKey = (row: LogRow) => row.key;
 
   let scrollEl: HTMLElement | undefined = $state();
-  let contentEl: HTMLDivElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
 
   const stick = createUseStickToBottomController({
@@ -184,9 +183,8 @@
   // comes and goes: each detaches the controller on its way out.
   $effect(() => {
     const scroll = scrollEl;
-    const content = contentEl;
-    if (!scroll || !content) return;
-    stick.attach(scroll, content);
+    if (!scroll) return;
+    stick.attach(scroll);
     return () => stick.detach();
   });
   // After the attach effect: the subscription replays the virtualizer's
@@ -457,7 +455,6 @@
     >
       <LongListVirtualizer
         bind:this={listRef}
-        bind:renderPlane={contentEl}
         data={rows}
         {getKey}
         scrollRef={scrollEl}
@@ -469,7 +466,7 @@
         liveScrollTopForMutation={stick.liveScrollTopForMutation}
         captureShiftMark={stick.captureShiftMark}
         readerInputRevision={() => stick.readerInputRevision}
-        trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
+        trackReadingAnchor={() => !stick.isSticky}
       >
         {#snippet children(row: LogRow)}
           {#if row.kind === 'section'}

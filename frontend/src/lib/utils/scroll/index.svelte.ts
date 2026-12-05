@@ -62,7 +62,7 @@ import { createScrollIntent, isSelectingInside } from './intent';
 import { createContentObserver } from './observers';
 import { createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
-import { canConsumeDelta } from './wheelAttribution';
+import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
 import type { EngineCompensation } from '../virtual/types';
 import {
   ARRIVAL_DISTANCE_PX,
@@ -215,7 +215,8 @@ export function createUseStickToBottomController(
 
   function distanceFromBottom(): number {
     if (!scrollEl) return 0;
-    return scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    const { distFromBottom } = ledger.readBottomGeometry(scrollEl);
+    return distFromBottom;
   }
 
   function setIsNearBottomFromDistance(dist: number): void {
@@ -249,12 +250,6 @@ export function createUseStickToBottomController(
     const { target, scrollTop, distFromBottom } = ledger.readBottomGeometry(scrollEl);
     setIsNearBottomFromDistance(distFromBottom);
     return { target, scrollTop };
-  }
-
-  function refreshIsNearBottomAfterWrite(scrollTop: number, bottomTarget?: number): number {
-    const dist = ledger.syncAfterWrite(scrollEl, scrollTop, bottomTarget);
-    setIsNearBottomFromDistance(dist);
-    return dist;
   }
 
   function contentGeometryForSample(
@@ -412,8 +407,10 @@ export function createUseStickToBottomController(
     selectionActive: () => (scrollEl ? isSelectingInside(scrollEl) : false),
     targetScrollTop: springTargetScrollTop,
     currentScrollTop: springCurrentScrollTop,
+    readBottomGeometry,
     currentClientHeight: springCurrentClientHeight,
-    sentinelRequiresGeometryRead: options.externalContentGeometry !== true,
+    sentinelRequiresGeometryRead:
+      options.externalContentGeometry !== true && options.cacheObservedBottomTarget !== true,
     arrival: arrivalReadback,
     writeScrollTop,
     liveContentActive: liveContentActiveNow,
@@ -435,8 +432,10 @@ export function createUseStickToBottomController(
     getScrollEl: () => scrollEl,
     getContentEl: () => contentEl,
     hasExternalGeometrySource: () => options.externalContentGeometry === true,
+    cacheObservedBottomTarget: () => options.cacheObservedBottomTarget === true,
     liveContentActive: liveContentActiveNow,
     getQuietContextSignal: () => options.quietContextSignal,
+    onWarmupArmed: options.onWarmupArmed,
     warm: () => warm,
     setWarm: (next) => {
       warm = next;
@@ -507,6 +506,11 @@ export function createUseStickToBottomController(
       }
       return obs;
     },
+    peekScrollTop: (rawTop) => {
+      if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
+      const grid = documentScrollGrid(scrollEl.ownerDocument ?? document);
+      return ledger.classify(rawTop, scrollEl, grid);
+    },
     seedKnownTopIfUnset: (top) => ledger.seedIfUnset(top),
     onAttributedReaderInput: (input: AttributedReaderInput) => {
       scrollInputRevision += 1;
@@ -557,7 +561,7 @@ export function createUseStickToBottomController(
     const observation: EngineCompensationObservation = {
       kind: compensation.kind,
       target: compensation.target,
-      scrollTop: scrollEl.scrollTop,
+      scrollTop: ledger.liveTopForMutation(scrollEl) ?? ledger.currentTop(scrollEl, false),
       bottomTarget: targetScrollTop(),
     };
     const decision = resolveEngineCompensation(resolverStateSnapshot(), observation);
@@ -587,7 +591,7 @@ export function createUseStickToBottomController(
       }
       return true;
     }
-    writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget, 'follow');
+    writeScrollTop(decision.write.caller, decision.write.value, observation.bottomTarget);
     if (
       decision.write.caller === 'engine.anchorRedirect'
       && observation.bottomTarget - observation.scrollTop > AUTO_FOLLOW_BOTTOM_EPSILON_PX
@@ -637,11 +641,7 @@ export function createUseStickToBottomController(
     if (!scrollEl) return false;
     const metrics = ledger.cachedMetrics();
     if (metrics && options.externalContentGeometry === true) {
-      const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
-      if (max <= 1) return false;
-      if (delta < 0) return metrics.scrollTop > 0.5;
-      if (delta > 0) return metrics.scrollTop < max - 0.5;
-      return false;
+      return canConsumeMetricsDelta(metrics, delta);
     }
     return canConsumeDelta(scrollEl, delta);
   }
@@ -667,7 +667,11 @@ export function createUseStickToBottomController(
 
     const targetScrollEl = scrollEl;
     const hadBottomFollowIntent = isAtBottomState && !escapedFromLockState;
-    const release = pauseAutoScroll();
+    const initialEscapeRevision = escapeRevision;
+    // When holding the bottom for a reader-asked disclosure toggle, claim the
+    // bottom explicitly on release rather than relying on pauseAutoScroll's
+    // 'yield' release (which would hand the clicked delta to a running spring).
+    const release = pauseAutoScroll(!hadBottomFollowIntent);
     let actionError: unknown;
     let actionPromise: Promise<void> | undefined;
     try {
@@ -692,6 +696,14 @@ export function createUseStickToBottomController(
       }
     } finally {
       release();
+    }
+    if (
+      hadBottomFollowIntent
+      && scrollEl === targetScrollEl
+      && escapeRevision === initialEscapeRevision
+      && !escapedFromLockState
+    ) {
+      requestBottom({ takeover: 'claim', caller: 'requestBottom' });
     }
     await actionPromise;
     if (actionError !== undefined) throw actionError;
@@ -856,7 +868,7 @@ export function createUseStickToBottomController(
     knownTarget?: number,
   ): void {
     const target = knownTarget ?? targetScrollTop();
-    writeScrollTop(caller, target, target, 'follow');
+    writeScrollTop(caller, target, target);
   }
 
   // Mid-flight, the bottom target belongs to the chase. Both notify
@@ -880,7 +892,7 @@ export function createUseStickToBottomController(
   function absorbedByActiveSpring(knownTarget?: number): boolean {
     if (!scrollEl || !spring.isActive()) return false;
     const target = knownTarget ?? targetScrollTop();
-    const overshoot = scrollEl.scrollTop - target;
+    const overshoot = ledger.currentTop(scrollEl, false) - target;
     if (overshoot > SPRING_OVERSHOOT_INSTANT_SNAP_THRESHOLD_PX) return false;
     spring.markTargetChanged();
     return true;
@@ -968,17 +980,14 @@ export function createUseStickToBottomController(
       }
     }
 
-    const target = targetScrollTop();
-    if (scrollEl && scrollTopIsAtTarget(target)) {
-      if (arrivalReadback.shouldWriteExact(target)) {
+    const { target, scrollTop: current } = readBottomGeometry();
+    if (scrollEl && withinArrivalBand(current, target)) {
+      if (arrivalReadback.shouldWriteExact(target, current)) {
         arrivalReadback.writeExact('notifyLiveContentMaybeGrew.arrive', target);
-      } else {
-        refreshIsNearBottomAfterWrite(scrollEl.scrollTop, target);
       }
       return;
     }
     if (willSpring && scrollEl) {
-      const current = scrollEl.scrollTop;
       if (target - current > ARRIVAL_DISTANCE_PX) {
         spring.markTargetChanged();
         spring.start();
@@ -1075,13 +1084,31 @@ export function createUseStickToBottomController(
     };
   }
 
+  function readReconnectBounds(
+    surface: HTMLElement | undefined,
+    content: HTMLElement | undefined,
+  ): { height: number; width: number } | undefined {
+    if (!surface) return undefined;
+    if (options.externalContentGeometry === true) {
+      // Virtualized surfaces publish full document height + scroller width
+      // through `deliverContentGeometry`; measuring a mounted row-plane rect
+      // would cap growth at the overscan window height.
+      return observers.lastGeometry() ?? { height: surface.scrollHeight, width: surface.clientWidth };
+    }
+    if (content) {
+      const rect = content.getBoundingClientRect();
+      return { height: rect.height, width: rect.width };
+    }
+    return { height: surface.scrollHeight, width: surface.clientWidth };
+  }
+
   function beginReconnectRecovery(): ReconnectScrollRecovery {
     const surface = scrollEl;
     const content = contentEl;
     const followed = isAtBottomState && !escapedFromLockState && pauseDepth === 0;
     const inputRevision = scrollInputRevision;
     const initialEscapeRevision = escapeRevision;
-    const before = content?.getBoundingClientRect();
+    const before = readReconnectBounds(surface, content);
     const release = followed ? pauseAutoScroll(false) : () => {};
     if (followed) spring.cancel();
     let done = false;
@@ -1095,19 +1122,20 @@ export function createUseStickToBottomController(
         if (done) return;
         done = true;
         release();
-        if (!surface || !content || surface !== scrollEl || content !== contentEl || !before) return;
-        const after = content.getBoundingClientRect();
+        if (!surface || surface !== scrollEl || content !== contentEl || !before) return;
+        const after = readReconnectBounds(surface, content);
+        if (!after) return;
         const style = getComputedStyle(surface);
         const viewport = surface.clientHeight
           - (Number.parseFloat(style.paddingTop) || 0)
           - (Number.parseFloat(style.paddingBottom) || 0);
-        const target = targetScrollTop();
+        const { target, scrollTop: currentTop } = readBottomGeometry();
         const decision = resolveReconnectCatchup({
           eligible: followed && isAtBottomState && !escapedFromLockState && pauseDepth === 0
             && scrollInputRevision === inputRevision && escapeRevision === initialEscapeRevision
             && Math.abs(after.width - before.width) <= 1,
           growth: after.height - before.height,
-          distance: target - surface.scrollTop,
+          distance: target - currentTop,
           viewport,
           reducedMotion: motionReduced(),
         });
@@ -1129,11 +1157,11 @@ export function createUseStickToBottomController(
   // would subscribe that effect: reaching the bottom would then re-run
   // it, and the detach would drop the reader's down intent before the
   // re-stick check it was waiting for.
-  function attach(nextScrollEl: HTMLElement, nextContentEl: HTMLElement): void {
+  function attach(nextScrollEl: HTMLElement, nextContentEl?: HTMLElement): void {
     untrack(() => attachElements(nextScrollEl, nextContentEl));
   }
 
-  function attachElements(nextScrollEl: HTMLElement, nextContentEl: HTMLElement): void {
+  function attachElements(nextScrollEl: HTMLElement, nextContentEl?: HTMLElement): void {
     if (scrollEl === nextScrollEl && contentEl === nextContentEl) return;
     detach();
     scrollEl = nextScrollEl;
@@ -1144,7 +1172,7 @@ export function createUseStickToBottomController(
       scrollTop: Math.round(nextScrollEl.scrollTop),
       scrollHeight: Math.round(nextScrollEl.scrollHeight),
       clientHeight: Math.round(nextScrollEl.clientHeight),
-      contentHeight: Math.round(nextContentEl.getBoundingClientRect().height),
+      contentHeight: nextContentEl ? Math.round(nextContentEl.getBoundingClientRect().height) : null,
       isAtBottomState,
       escapedFromLockState,
       pauseDepth,
@@ -1285,7 +1313,11 @@ export function createUseStickToBottomController(
     armWarmup: observers.beginWarmup,
     skipWarmup: observers.skipWarmup,
     notifyQuietContextSignalChanged: observers.notifyQuietContextSignalChanged,
-    armRestoreSnap: intent.armRestoreSnap,
+    armRestoreSnap: () => {
+      intent.armRestoreSnap();
+      ledger.reset();
+      observers.resetBaseline();
+    },
     clearRestoreConsent: intent.clearRestoreConsent,
     applyEngineCompensation,
     applyRelativeShift,

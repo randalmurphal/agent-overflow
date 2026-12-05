@@ -22,7 +22,7 @@ import {
 import { MockResizeObserver, stubGeometry, type Geometry } from '../../utils/scroll/testGeometry';
 import { createTimelineRestore, type TimelineRestore } from './timelineRestore.svelte';
 import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
-import type { PaneSession } from '../../stores/threadPaneRoles';
+import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';
 import {
   getThreadScrollSnapshot,
   setThreadScrollSnapshot,
@@ -464,7 +464,7 @@ describe('timeline restore switch edges', () => {
     } as unknown as TimelineVirtualizerHandle;
 
     const anchor = createTimelineWindowAnchor({
-      getPane: () => ({ ...h.pane, switchGeneration: 0 }) as unknown as PaneSession,
+      getPane: () => ({ ...h.pane, switchGeneration: 0, hasMoreNewer: false }) as unknown as PaneSession & TimelineWindow,
       stick: h.stick,
       getListRef: () => listRef,
       getScrollEl: () => h.scrollEl,

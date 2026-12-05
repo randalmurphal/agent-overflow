@@ -74,6 +74,7 @@
   const BOTTOM_PAD_PX = 16;
   const TIMELINE_TOP_SPACER_PX = 24;
   const TIMELINE_LOAD_OLDER_HEADER_PX = 60;
+  const TIMELINE_LOAD_NEWER_FOOTER_PX = 72;
   // Soft fade at the top of the scroll viewport: content dissolves under
   // the chat header instead of meeting a hard gap. Implemented as a
   // gradient OVERLAY (surface color -> transparent, painted over the
@@ -325,6 +326,9 @@
   const stick = createUseStickToBottomController({
     liveContentActive: liveContentActiveNow,
     quietContextSignal: () => anyMarkdownSettledSinceArm || mountedMarkdownCount === 0,
+    onWarmupArmed: () => {
+      anyMarkdownSettledSinceArm = false;
+    },
     // The virtualizer is the content-geometry source (its spacer height
     // IS the content height) — the controller creates no contentEl RO;
     // samples arrive through the geometry subscription below, which is
@@ -375,7 +379,6 @@
   setContext(CHAT_MARKDOWN_PRESENCE_CONTEXT, registerMarkdownPresence);
 
   function armWarmupWithReset(): void {
-    anyMarkdownSettledSinceArm = false;
     stick.armWarmup();
   }
 
@@ -390,7 +393,7 @@
   // intent.
   function notifyHostLayoutSettled(): void {
     const lastIndex = revealedNodes.length - 1;
-    const shouldStickToBottom = !stick.escapedFromLock;
+    const shouldStickToBottom = !pane.hasMoreNewer && !stick.escapedFromLock;
     if (lastIndex < 0) {
       if (shouldStickToBottom) {
         stick.markAtBottom();
@@ -403,13 +406,7 @@
     if (!list) return;
     list.revalidate();
     if (shouldStickToBottom) {
-      stick.requestBottom({
-        takeover: 'yield',
-        write: () => {
-          list.scrollToIndex(lastIndex, { align: 'end' });
-          stick.markAtBottom();
-        },
-      });
+      windowAnchor.restoreBottomEdge('yield');
     }
   }
 
@@ -642,17 +639,19 @@
     return () => currentPane.detachScrollController(paneScrollController);
   });
 
-  // Bind the controller to the actual DOM elements. The content RO and
-  // wheel/scroll/keydown/touch listeners all start here. Re-runs if
-  // either ref changes (thread switch / HMR). Attributed reader gestures
-  // arrive through `onAttributedReaderInput` on `stick` above.
+  // Bind the controller to the persistent scroll surface element only.
+  // Under `externalContentGeometry: true`, `contentEl` (`renderPlane`) is
+  // never observed and remounts on every `{#key pane.threadId}` switch;
+  // attaching on `scrollEl` alone keeps listeners stable across switches
+  // and avoids wiping `$effect.pre` setup (like placeholder `skipWarmup()`).
   $effect(() => {
-    if (!scrollEl || !contentEl) return;
+    if (!scrollEl) return;
     const surface = scrollEl;
-    stick.attach(surface, contentEl);
+    stick.attach(surface);
     const unregisterAmbientGlowExclusion = registerAmbientGlowExcludedRoot(surface);
     return () => {
       unregisterAmbientGlowExclusion();
+      stick.detach();
     };
   });
 
@@ -1049,6 +1048,7 @@
           getKey={(node) => timelineNodeKey(node)}
           renderAll={IS_TEST}
           headerSize={pane.hasMoreHistory ? TIMELINE_LOAD_OLDER_HEADER_PX : TIMELINE_TOP_SPACER_PX}
+          footerSize={pane.hasMoreNewer ? TIMELINE_LOAD_NEWER_FOOTER_PX : 0}
           onscroll={handleTimelineScroll}
           onscrollend={handleTimelineScrollEnd}
           onCompensation={stick.applyEngineCompensation}
@@ -1057,7 +1057,7 @@
           liveScrollTopForMutation={stick.liveScrollTopForMutation}
           captureShiftMark={stick.captureShiftMark}
           readerInputRevision={() => stick.readerInputRevision}
-          trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
+          trackReadingAnchor={() => !stick.isSticky}
         >
           {#snippet header()}
             <!-- The timeline header has stable identity and exact geometry.
@@ -1161,36 +1161,38 @@
             </div>
             </div>
           {/snippet}
+          {#snippet footer()}
+            {#if pane.hasMoreNewer}
+              <div
+                class={`h-full ${ROW_SHELL_CLASSES} flex items-center justify-center pb-6 pt-2`}
+                style={rowShellStyle}
+              >
+                <div class="flex items-center gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-0/80 px-2 py-1.5 shadow-sheet">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onclick={paging.handleLoadNewer}
+                    loading={pane.loadingNewer}
+                    testId="load-newer-messages"
+                  >
+                    {#snippet children()}
+                      {pane.loadingNewer ? 'Loading…' : 'Load newer messages'}
+                    {/snippet}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onclick={() => { void paging.jumpToLatest(); }}
+                    loading={pane.loadingNewer}
+                    testId="jump-to-latest-messages"
+                  >
+                    {#snippet children()}Jump to latest{/snippet}
+                  </Button>
+                </div>
+              </div>
+            {/if}
+          {/snippet}
         </TimelineVirtualizer>
-        {#if pane.hasMoreNewer}
-          <div
-            class={`${ROW_SHELL_CLASSES} flex justify-center pb-6 pt-2`}
-            style={rowShellStyle}
-          >
-            <div class="flex items-center gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-0/80 px-2 py-1.5 shadow-sheet">
-              <Button
-                variant="secondary"
-                size="xs"
-                onclick={paging.handleLoadNewer}
-                loading={pane.loadingNewer}
-                testId="load-newer-messages"
-              >
-                {#snippet children()}
-                  {pane.loadingNewer ? 'Loading…' : 'Load newer messages'}
-                {/snippet}
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                onclick={() => { void paging.jumpToLatest(); }}
-                loading={pane.loadingNewer}
-                testId="jump-to-latest-messages"
-              >
-                {#snippet children()}Jump to latest{/snippet}
-              </Button>
-            </div>
-          </div>
-        {/if}
         {/key}
       </div>
     {/if}
