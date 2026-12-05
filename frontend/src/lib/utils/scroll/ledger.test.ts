@@ -761,6 +761,47 @@ describe('createScrollLedger', () => {
         expect(obs.delta).toBe(-220);
         expect(obs.ambiguousShift).toBe(false);
       }
+
+      // Same proof when the raw sample sits closer to the pre-commit epoch (raw 310 from 500->300->+100):
+      // pending gives -190 and committed gives -290, so both prove upward travel.
+      const b = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 500 });
+      const ledgerB = createScrollLedger();
+      ledgerB.writePlacement(b.el, 500, 3400);
+      b.state.scrollTop = 300;
+      ledgerB.writeShift(b.el, 100);
+      b.state.scrollTop = 310;
+      expect(ledgerB.writeFollow(b.el, 600, 600, UNIT_GRID).written).toBe(false);
+      const obsB = ledgerB.observe(310, b.el, UNIT_GRID);
+      expect(obsB.kind).toBe('moved');
+      if (obsB.kind === 'moved') {
+        expect(obsB.delta).toBe(-190);
+        expect(obsB.ambiguousShift).toBe(false);
+      }
+    });
+
+    it('refuses follow writes at a newly clamped offset when prior upward travel is already recorded', () => {
+      const { el, state } = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 500 });
+      const ledger = createScrollLedger();
+      ledger.writePlacement(el, 500, 1000);
+
+      // 500 -> 480 -> +100 -> 580 (records -20 pending upward travel).
+      state.scrollTop = 480;
+      ledger.writeShift(el, 100);
+      const mark = ledger.captureShiftMark();
+
+      // Range shrinks to maxScroll=530 clamping DOM to 530 before observe/writeShift.
+      state.scrollHeight = 1130;
+      state.scrollTop = 530;
+      expect(ledger.writeFollow(el, 530, 530, UNIT_GRID)).toEqual({
+        written: false,
+        liveTop: 530,
+        travel: -20,
+      });
+      // Neither the clamp nor the -20 upward travel was laundered.
+      const second = ledger.writeShift(el, -100, 580, { clampMark: mark });
+      expect(second.clampedByBrowser).toBe(-50);
+      expect(second.after).toBe(480);
+      expect(ledger.writeFollow(el, 530, 530, UNIT_GRID).written).toBe(false);
     });
 
     it('preserves proven upward travel across a second relative shift on an ambiguous epoch', () => {
@@ -1028,6 +1069,40 @@ describe('createScrollLedger', () => {
       expect(resB.sentDelta).toBe(0);
       expect(resB.after).toBe(900);
       expect(b.state.scrollTop).toBe(900);
+
+      // Case C: stale known=1000, fresh preTop=950, shrink witnesses -100 clamp to 900,
+      // THEN reader coasts 900 -> 880 before delivery -> must still deduct only -50 and land at 830.
+      const c = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 1000 });
+      const ledgerC = createScrollLedger();
+      ledgerC.writePlacement(c.el, 1000, 1000);
+      c.state.scrollTop = 950;
+      const markC = ledgerC.captureShiftMark();
+      c.state.scrollHeight = 1500;
+      c.state.scrollTop = 900;
+      expect(ledgerC.observe(900, c.el, UNIT_GRID).kind).toBe('clamp');
+      c.state.scrollTop = 880;
+      expect(ledgerC.observe(880, c.el, UNIT_GRID).kind).toBe('moved');
+      const resC = ledgerC.writeShift(c.el, -100, 950, { clampMark: markC });
+      expect(resC.clampedByBrowser).toBe(-50);
+      expect(resC.sentDelta).toBe(-50);
+      expect(resC.after).toBe(830);
+      expect(c.state.scrollTop).toBe(830);
+
+      // Case D: stale known=950, fresh preTop=1000, shrink witnesses -50 clamp to 900
+      // (browser actually absorbed -100 from 1000 -> 900) -> must deduct -100 and stay at 900.
+      const d = makeScroller({ scrollHeight: 1600, clientHeight: 600, scrollTop: 950 });
+      const ledgerD = createScrollLedger();
+      ledgerD.writePlacement(d.el, 950, 1000);
+      d.state.scrollTop = 1000;
+      const markD = ledgerD.captureShiftMark();
+      d.state.scrollHeight = 1500;
+      d.state.scrollTop = 900;
+      expect(ledgerD.observe(900, d.el, UNIT_GRID).kind).toBe('clamp');
+      const resD = ledgerD.writeShift(d.el, -100, 1000, { clampMark: markD });
+      expect(resD.clampedByBrowser).toBe(-100);
+      expect(resD.sentDelta).toBe(0);
+      expect(resD.after).toBe(900);
+      expect(d.state.scrollTop).toBe(900);
     });
 
     it('uses priorKnown instead of stale preTop when knownTop advanced into the new range after captureShiftMark', () => {
