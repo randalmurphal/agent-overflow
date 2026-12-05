@@ -7045,6 +7045,6 @@ describe('transport contracts', () => {
   // emitGap owns restart-recovery bookkeeping; a second producer would emit
   // gaps that restart recovery cannot see and dispatch them twice.
   it('dispatches transport:gap from emitGap only', () => {
-    expect(wsClientSource.match(/dispatchToSubscribers\(\s*TRANSPORT_GAP_CHANNEL\b/g)).toHaveLength(1);
+    expect(wsClientSource.match(/dispatchToSubscribers\(\s*(?:TRANSPORT_GAP_CHANNEL\b|['"]transport:gap['"])/g)).toHaveLength(1);
   });
 });
