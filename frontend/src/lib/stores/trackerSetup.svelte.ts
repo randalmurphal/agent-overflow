@@ -61,7 +61,7 @@
 // connection, read on hold, on reconnect and on Try again: the page's
 // computer's tracker read, which a new ticket makes a new read of.
 
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteSet } from 'svelte/reactivity';
 import type { AgentRules, BoardPace, CreditRules, ForgeAccountInput, ForgeAccountsView, LookupView, PinField, ProjectStatuses, Setup, SetupView, SiteStatuses, StartPlace, SupportView, TimeTicket, UserListView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import { ProjectTrackerPace, ProjectTrackerSetup, ProjectTrackerSiteFields, ProjectTrackerStatuses, ProjectTrackerSupport, SetProjectTrackerSetup, SetTrackerForgeAccount, TrackerForgeAccounts, TrackerLookup, TrackerPeople } from './bindings';
 import { withBackendTarget } from '../transport/backends';
@@ -70,6 +70,7 @@ import { projectBackend } from '../transport/entityIndex';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { onTrackerSetupUpdated } from './trackerBoardEvents';
+import { createTrackerHolds, type TrackerHold } from './trackerHolds.svelte';
 import type { Regroups } from './statusMarkGroup';
 
 /** A held read: its answer, whether it is the stored one, its failure. */
@@ -79,7 +80,6 @@ abstract class HeldRead<T> {
   current = $state(false);
   /** The last read's failure, cleared by the next read that answers. */
   error = $state<unknown>(null);
-  holders = 0;
   /** Bumped by every read start and every save, so only the newest lands. */
   protected generation = 0;
   /** The newest read while it runs. */
@@ -290,31 +290,15 @@ class HeldForgeAccounts extends HeldRead<ForgeAccountsView> {
   }
 }
 
-const setups = new SvelteMap<string, HeldSetup>();
-const forgeAccounts = new SvelteMap<string, HeldForgeAccounts>();
-const statuses = new SvelteMap<string, HeldStatuses>();
-const paces = new SvelteMap<string, HeldPace>();
-const fields = new SvelteMap<string, HeldSiteFields>();
-const checks = new SvelteMap<string, HeldTicketCheck>();
-const supports = new SvelteMap<string, HeldSupport>();
-
-function acquire<E extends HeldRead<unknown>>(map: SvelteMap<string, E>, key: string, make: () => E): () => void {
-  let entry = map.get(key);
-  if (!entry) {
-    entry = make();
-    map.set(key, entry);
-  }
-  entry.holders++;
-  if (entry.holders === 1) void entry.read();
-  const mine = entry;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    mine.holders--;
-    if (mine.holders === 0 && map.get(key) === mine) map.delete(key);
-  };
-}
+// None leaves with its computer: an entry goes when its last holder
+// releases it.
+const setups = createTrackerHolds<string, HeldSetup>();
+const forgeAccounts = createTrackerHolds<string, HeldForgeAccounts>();
+const statuses = createTrackerHolds<string, HeldStatuses>();
+const paces = createTrackerHolds<string, HeldPace>();
+const fields = createTrackerHolds<string, HeldSiteFields>();
+const checks = createTrackerHolds<string, HeldTicketCheck>();
+const supports = createTrackerHolds<string, HeldSupport>();
 
 /** A project's setup as a surface shows it. */
 export interface TrackerSetupState {
@@ -332,7 +316,11 @@ const NO_SETUP: TrackerSetupState = { view: null, current: false, error: null, s
 /** Holds `project`'s setup while the caller shows it, reading it now; the
  * returned function releases the hold. */
 export function acquireTrackerSetup(project: string): () => void {
-  return acquire(setups, project, () => new HeldSetup(project));
+  return holdSetup(project).release;
+}
+
+function holdSetup(project: string): TrackerHold<HeldSetup> {
+  return setups.hold(project, () => new HeldSetup(project));
 }
 
 /** `project`'s setup as held; nothing while none is held. Reactive. */
@@ -380,9 +368,9 @@ export type SetupSaveOutcome =
  * error when the save failed, whatever the file holds after it, and while
  * an earlier save of the project runs. */
 export async function editTrackerSetup(project: string, edit: SetupEdit): Promise<SetupSaveOutcome> {
-  const release = acquireTrackerSetup(project);
+  const { entry, release } = holdSetup(project);
   try {
-    return await setups.get(project)!.save(edit);
+    return await entry.save(edit);
   } finally {
     release();
   }
@@ -418,7 +406,7 @@ const NO_STATUSES: TrackerStatusesState = { sites: null, places: null, error: nu
 /** Holds `project`'s statuses while the caller shows them, reading them
  * now; the returned function releases the hold. */
 export function acquireTrackerStatuses(project: string): () => void {
-  return acquire(statuses, project, () => new HeldStatuses(project));
+  return statuses.hold(project, () => new HeldStatuses(project)).release;
 }
 
 /** `project`'s statuses as held. Reactive. */
@@ -444,7 +432,7 @@ const NO_PACE: TrackerPaceState = { boards: null, error: null };
 /** Holds `project`'s pace while the caller shows it, reading it now; the
  * returned function releases the hold. */
 export function acquireTrackerPace(project: string): () => void {
-  return acquire(paces, project, () => new HeldPace(project));
+  return paces.hold(project, () => new HeldPace(project)).release;
 }
 
 /** `project`'s pace as held. Reactive. */
@@ -477,7 +465,7 @@ function siteFieldsKey(project: string, tracker: string, site: string, holds: st
  * reading them now; the returned function releases the hold. A new
  * `holds` is a new read. */
 export function acquireTrackerSiteFields(project: string, tracker: string, site: string, holds: string): () => void {
-  return acquire(fields, siteFieldsKey(project, tracker, site, holds), () => new HeldSiteFields(project, tracker, site));
+  return fields.hold(siteFieldsKey(project, tracker, site, holds), () => new HeldSiteFields(project, tracker, site)).release;
 }
 
 /** `site`'s fields to pin for `project` as held. Reactive. */
@@ -559,7 +547,7 @@ function supportKey(project: string, connection: string, board: string, issues: 
  * of `connection` while the caller shows them, reading them now; the
  * returned function releases the hold. Other issues are a new read. */
 export function acquireTrackerSupport(project: string, connection: string, board: string, issues: readonly string[]): () => void {
-  return acquire(supports, supportKey(project, connection, board, issues), () => new HeldSupport(project, connection, board, issues));
+  return supports.hold(supportKey(project, connection, board, issues), () => new HeldSupport(project, connection, board, issues)).release;
 }
 
 /** Which of a week's issues are support tickets as a surface shows it. */
@@ -681,7 +669,7 @@ function ticketCheckKey(project: string, backend: BackendKey, connection: string
  * caller shows it, reading it now; the returned function releases the
  * hold. Other keys are a new read. */
 export function acquireTrackerTicketCheck(project: string, backend: BackendKey, connection: string, keys: readonly string[]): () => void {
-  return acquire(checks, ticketCheckKey(project, backend, connection, keys), () => new HeldTicketCheck(project, backend, connection, keys));
+  return checks.hold(ticketCheckKey(project, backend, connection, keys), () => new HeldTicketCheck(project, backend, connection, keys)).release;
 }
 
 /** A check of tickets as the Time page shows it. */
@@ -716,7 +704,7 @@ function forgeAccountsKey(backend: BackendKey, connection: string): string {
  * the caller shows them for `project`, reading them now; the returned
  * function releases the hold. */
 export function acquireForgeAccounts(project: string, backend: BackendKey, connection: string): () => void {
-  return acquire(forgeAccounts, forgeAccountsKey(backend, connection), () => new HeldForgeAccounts(project, backend, connection));
+  return forgeAccounts.hold(forgeAccountsKey(backend, connection), () => new HeldForgeAccounts(project, backend, connection)).release;
 }
 
 /** A connection's forge accounts as the Points and credit page shows

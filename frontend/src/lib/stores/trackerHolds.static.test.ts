@@ -17,7 +17,6 @@ const HAND_ROLLED = [/\bholders\b\s*(\+\+|--|[+-]=)/, /\breleased\s*=\s*true\b/]
 // Shrink-only: delete an entry when its store holds through the helper.
 const HAND_ROLLED_ALLOWLIST: Record<string, string> = {
   'lib/stores/trackerBoardChoices.svelte.ts': 'one module-wide count that owns an effect root; no keyed entries',
-  'lib/stores/trackerSetup.svelte.ts': 'not yet moved to createTrackerHolds',
   'lib/stores/trackerTicket.svelte.ts': 'a set of surfaces, each with its own shown and poker flags, not a count',
   'lib/stores/trackerTime.svelte.ts': 'a week leaves when no holder shows it (settle), not at the last release',
   'lib/stores/trackerTimeDraft.svelte.ts': 'a held card with its state in a second map; a candidate for the helper',
@@ -25,7 +24,7 @@ const HAND_ROLLED_ALLOWLIST: Record<string, string> = {
 };
 
 // The stores that hold through the helper, each named once it moved.
-const ADOPTERS: string[] = ['trackerProjectBoards', 'trackerConnections'];
+const ADOPTERS: string[] = ['trackerProjectBoards', 'trackerConnections', 'trackerSetup'];
 
 const HELPER = 'lib/stores/trackerHolds.svelte.ts';
 
