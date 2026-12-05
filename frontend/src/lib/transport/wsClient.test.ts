@@ -6471,6 +6471,54 @@ describe('pending RPC settlement', () => {
     client.close();
   });
 
+  // A terminal close of a live socket rejects an allowlisted call rather
+  // than parking it: no open follows for its re-send. Revoking the paired
+  // session latches pairing-required and force-closes the socket while
+  // the client itself stays open.
+  it('a terminal socket close rejects an in-flight allowlisted call instead of parking it', async () => {
+    localStorage.clear();
+    try {
+      const grant = async () =>
+        new Response(
+          JSON.stringify({
+            sessionId: 'sess-1',
+            credential: 'cred-1',
+            // Inside the renewal margin one check interval after the dial.
+            expiresAtMs: Date.now() + 85_000,
+            refreshSecret: 'refresh-1',
+            refreshExpiresAtMs: Date.now() + 3600_000,
+          }),
+          { status: 200 },
+        );
+      await redeemPairing(
+        { v: 1, backendId: 'b', endpoint: 'http://example', token: 'link-token' },
+        'Test browser',
+        grant as unknown as typeof fetch,
+      );
+      vi.stubGlobal('fetch', vi.fn(async (path: string) =>
+        path === '/auth/token'
+          ? new Response(JSON.stringify({ reason: 'revoked_session' }), { status: 401 })
+          : new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 })));
+
+      const client = retryClient();
+      const call = track(client.callByID(RETRY_METHOD, ['arg']));
+      const ws = await openLatest();
+      expect(rpcFrames(ws)).toHaveLength(1);
+      ws.pushFrame({ type: 'replay' });
+
+      await vi.advanceTimersByTimeAsync(SESSION_RENEWAL_CHECK_INTERVAL_MS);
+      await vi.waitFor(() => expect(client.getStatus().status).toBe('pairing-required'));
+      expect(ws.readyState).toBe(3);
+      expect(call.settled).toBe(true);
+      expect(call.error).toBeInstanceOf(DisconnectedError);
+      expect((call.error as DisconnectedError).terminal).toBe(true);
+      client.close();
+    } finally {
+      clearPairedSession();
+      vi.unstubAllGlobals();
+    }
+  });
+
   // A parked call is settled by the next live close even when the redial
   // dies before it opens, so its one re-send is never made.
   it('a failed redial rejects a parked call with that close', async () => {
