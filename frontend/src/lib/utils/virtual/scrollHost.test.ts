@@ -47,6 +47,14 @@ describe('VirtualizerScrollHost', () => {
     expect(halfWired.kind).toBe('controlled');
   });
 
+  it('rejects a compensation handler narrower than the delivered type', () => {
+    const headSpliceOnly = (compensation: { kind: 'head-splice'; delta: number; target: number }) =>
+      compensation.delta;
+    // @ts-expect-error onCompensation receives every EngineCompensation kind
+    const host = standaloneScrollHost(() => {}, { onCompensation: headSpliceOnly });
+    expect(host.onCompensation).toBe(headSpliceOnly);
+  });
+
   it('builds a standalone host from a writer and optional overrides', () => {
     const writes: number[] = [];
     const bare = standaloneScrollHost((top) => writes.push(top));

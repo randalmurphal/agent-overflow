@@ -110,33 +110,36 @@ export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
  * keep the adapter's offset mirror, shift accounting, navigation
  * cancellation and reading anchor consistent with the position ledger.
  */
+// Function-valued properties, not method signatures: TypeScript checks
+// property parameters contravariantly, so a handler that accepts only part
+// of a parameter type (one compensation kind) is rejected.
 export interface VirtualizerScrollHostMethods {
   /** Performs an imperative scroll write (scrollToIndex convergence). */
-  applyScrollTarget(top: number): void;
+  readonly applyScrollTarget: (top: number) => void;
   /** Engine compensation observation, delivered post-flush and pre-paint.
    * `preTop` is the adapter's offset when the shift was queued;
    * `clampMark` is the shrink-clamp mark captured at that moment. */
-  onCompensation(
+  readonly onCompensation: (
     compensation: EngineCompensation,
     preTop?: number | null,
     clampMark?: ScrollShiftMark | null,
-  ): void;
+  ) => void;
   /** Authoritative bounded scroll position from the position ledger, so a
    * pre-commit scroll event never recenters the window to a stale offset. */
-  knownScrollTop(): number | null;
+  readonly knownScrollTop: () => number | null;
   /** Live position resolved against any pending unacked `scrollBy` shift,
    * for pre-mutation anchoring and measurement classification. */
-  liveScrollTopForMutation(): number | null;
+  readonly liveScrollTopForMutation: () => number | null;
   /** Monotonic shrink-clamp mark captured when compensation is queued, so
    * the controller deducts only clamps witnessed after it. */
-  captureShiftMark(): ScrollShiftMark;
+  readonly captureShiftMark: () => ScrollShiftMark;
   /** Monotonic reader-input revision; a change cancels an in-flight
    * `scrollToIndex` convergence. */
-  readerInputRevision(): number;
+  readonly readerInputRevision: () => number;
   /** Whether the viewport top is a reading position to hold stationary.
    * False while the owner holds bottom-follow intent, where its pin write
    * already absorbs growth. */
-  trackReadingAnchor(offset?: number): boolean;
+  readonly trackReadingAnchor: (offset?: number) => boolean;
 }
 
 /** A surface backed by the scroll controller (`virtualizerHost` on
@@ -157,7 +160,7 @@ export type StandaloneScrollHostOverrides = Partial<
  * lists, diff views, test harnesses). */
 export interface StandaloneVirtualizerScrollHost extends StandaloneScrollHostOverrides {
   readonly kind: 'standalone';
-  applyScrollTarget(top: number): void;
+  readonly applyScrollTarget: (top: number) => void;
 }
 
 export type VirtualizerScrollHost =

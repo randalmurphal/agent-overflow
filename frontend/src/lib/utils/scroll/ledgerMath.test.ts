@@ -34,9 +34,10 @@ function travelInput(overrides: Partial<PreShiftTravelInput>): PreShiftTravelInp
   return {
     priorKnown: 1000,
     before: 1000,
-    expectedBefore: 1000,
+    maxScroll: 2000,
     preTop: null,
-    preTopHandled: false,
+    usedFreshPreTop: false,
+    unwitnessedClamp: 0,
     unackedShifts: [],
     unackedShift: 0,
     pendingPreShiftTravel: 0,
@@ -186,7 +187,21 @@ describe('resolvePreShiftTravel', () => {
   it('includes preTop - priorKnown when preTop owns the baseline', () => {
     expect(
       resolvePreShiftTravel(
-        travelInput({ preTop: 980, preTopHandled: true, before: 980, expectedBefore: 980 }),
+        travelInput({ preTop: 980, usedFreshPreTop: true, before: 980 }),
+      ),
+    ).toBe(-20);
+    // A null preTop cannot own the baseline, whatever the clamp reported.
+    expect(
+      resolvePreShiftTravel(travelInput({ preTop: null, usedFreshPreTop: true, before: 980 })),
+    ).toBe(-20);
+  });
+
+  it('measures from the baseline moved by the unwitnessed clamp and bounded by maxScroll', () => {
+    expect(resolvePreShiftTravel(travelInput({ unwitnessedClamp: -40, before: 960 }))).toBe(0);
+    expect(resolvePreShiftTravel(travelInput({ maxScroll: 900, before: 900 }))).toBe(0);
+    expect(
+      resolvePreShiftTravel(
+        travelInput({ preTop: 980, usedFreshPreTop: true, unwitnessedClamp: -30, before: 950 }),
       ),
     ).toBe(-20);
   });

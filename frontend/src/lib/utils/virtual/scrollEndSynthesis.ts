@@ -23,8 +23,10 @@ export interface ScrollEndSynthesis {
    * touch without touchend, and a stuck touch would hold the timer open
    * forever. */
   noteTouchEnd(): void;
-  /** Clear the standing timer. Gesture state is kept; a later scroll
-   * re-arms. */
+  /** Clear the standing timer and the gesture flags. Called when the
+   * scroller's listeners detach: a touchend or wheel landing while they are
+   * off cannot be seen, so a flag kept across that gap could hold the next
+   * scroller's scrollend open. A later scroll re-arms. */
   cancel(): void;
 }
 
@@ -83,6 +85,8 @@ export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynt
     cancel() {
       clearTimeout(timer);
       timer = undefined;
+      wheeling = false;
+      touching = false;
     },
   };
 }

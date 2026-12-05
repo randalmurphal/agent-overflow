@@ -206,11 +206,13 @@ export function resolveShiftClamp(input: ShiftClampInput): ShiftClamp {
 export interface PreShiftTravelInput {
   readonly priorKnown: number | null;
   readonly before: number;
-  /** Where `before` should sit if no reader travel happened. */
-  readonly expectedBefore: number;
+  readonly maxScroll: number;
   readonly preTop: number | null | undefined;
-  /** Whether fresh `preTop` owns the pre-shrink baseline. */
-  readonly preTopHandled: boolean;
+  /** `ShiftClamp.usedFreshPreTop`: fresh `preTop` owns the pre-shrink
+   * baseline. */
+  readonly usedFreshPreTop: boolean;
+  /** `ShiftClamp.unwitnessedClamp`. */
+  readonly unwitnessedClamp: number;
   readonly unackedShifts: readonly number[];
   readonly unackedShift: number;
   readonly pendingPreShiftTravel: number;
@@ -228,11 +230,19 @@ export interface PreShiftTravelInput {
  * the same strict travel sign.
  */
 export function resolvePreShiftTravel(input: PreShiftTravelInput): number {
-  const { priorKnown, before, expectedBefore, preTop, unackedShifts, unackedShift } = input;
+  const { priorKnown, before, maxScroll, preTop, unwitnessedClamp, unackedShifts, unackedShift } =
+    input;
   let pendingPreShiftTravel = input.pendingPreShiftTravel;
   if (priorKnown === null) return pendingPreShiftTravel;
-  const preClampTravel =
-    input.preTopHandled && preTop !== undefined && preTop !== null ? preTop - priorKnown : 0;
+  // Where `before` sits if no reader travel happened since the baseline:
+  // `preTop` when it owns the pre-shrink baseline, else `priorKnown`.
+  const preTopBaseline =
+    input.usedFreshPreTop && preTop !== undefined && preTop !== null ? preTop : null;
+  const expectedBefore = clampBounded(
+    (preTopBaseline ?? priorKnown) + unwitnessedClamp,
+    maxScroll,
+  );
+  const preClampTravel = preTopBaseline !== null ? preTopBaseline - priorKnown : 0;
   if (unackedShifts.length === 0) {
     const preShiftTravel = (before - expectedBefore) + preClampTravel;
     if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {

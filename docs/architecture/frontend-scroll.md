@@ -58,13 +58,16 @@ scroll controller (`utils/scroll/`).
     chokepoint (`scrollHost.applyScrollTarget`). There is no second
     scrollTop writer to guard against by construction.
   - **One typed scroll host.** Both virtualizers take a single required
-    `scrollHost: VirtualizerScrollHost`. A `ControlledVirtualizerScrollHost`
-    (`stick.virtualizerHost`) requires every member: `applyScrollTarget`,
-    `onCompensation`, `knownScrollTop`, `liveScrollTopForMutation`,
-    `captureShiftMark`, `readerInputRevision` and `trackReadingAnchor`, so a
-    controller-backed surface cannot be half-wired. A standalone host
+    `scrollHost: VirtualizerScrollHost`. The type checker requires every
+    member of a `ControlledVirtualizerScrollHost` (`stick.virtualizerHost`):
+    `applyScrollTarget`, `onCompensation`, `knownScrollTop`,
+    `liveScrollTopForMutation`, `captureShiftMark`, `readerInputRevision`
+    and `trackReadingAnchor`. A standalone host
     (`standaloneScrollHost(write, overrides)`) requires only the writer;
-    absent members keep the adapter defaults.
+    absent members keep the adapter defaults. Both kinds satisfy the prop,
+    so `scrollContracts.static.test.ts` checks that a component creating a
+    scroll controller passes `virtualizerHost` and never builds a
+    standalone host.
   - **The engine's offset never trails a controller write.** Every
     chokepoint write is reported back (`onScrollTopWritten` →
     `noteScrollTopWritten`) before the scroll event carrying it fires,

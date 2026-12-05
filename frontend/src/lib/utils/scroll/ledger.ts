@@ -735,21 +735,13 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         lastClampPreNonClampSeq,
         skipClampAdjustment: opts?.skipClampAdjustment === true,
       });
-    // Where `before` sits if no reader travel happened since the baseline
-    // (`preTop` when it owns the pre-shrink baseline, else `priorKnown`).
-    const preTopHandled =
-      usedFreshPreTop && preTop !== undefined && preTop !== null;
-    const expectedBefore = preTopHandled
-      ? clampBounded(preTop + unwitnessedClamp, maxScroll)
-      : priorKnown !== null
-        ? clampBounded(priorKnown + unwitnessedClamp, maxScroll)
-        : before;
     pendingPreShiftTravel = resolvePreShiftTravel({
       priorKnown,
       before,
-      expectedBefore,
+      maxScroll,
       preTop,
-      preTopHandled,
+      usedFreshPreTop,
+      unwitnessedClamp,
       unackedShifts,
       unackedShift,
       pendingPreShiftTravel,

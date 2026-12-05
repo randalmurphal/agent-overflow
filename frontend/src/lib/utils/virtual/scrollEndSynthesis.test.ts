@@ -105,6 +105,18 @@ describe('createScrollEndSynthesis', () => {
     expect(ended).toBe(1);
   });
 
+  it('cancel mid-touch releases the hold for the next scroller', () => {
+    synthesis.noteTouchStart();
+    scroll();
+    vi.advanceTimersByTime(SCROLL_END_IDLE_MS * 2);
+    expect(ended).toBe(0);
+    // Listeners detach mid-touch; the touchend is never delivered.
+    synthesis.cancel();
+    scroll();
+    vi.advanceTimersByTime(SCROLL_END_IDLE_MS);
+    expect(ended).toBe(1);
+  });
+
   it('cancel clears the standing timer and a later scroll re-arms', () => {
     scroll();
     synthesis.cancel();
