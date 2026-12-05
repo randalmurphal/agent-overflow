@@ -64,6 +64,40 @@ describe('the tracker setup store', () => {
     expect(reads, 'nothing is read while no surface holds it').toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a second holder’s hold when the first releases twice', async () => {
+    const reads = setBindingMock('ProjectTrackerSetup', async () => view('r1'));
+    const first = acquireTrackerSetup('p1');
+    const second = acquireTrackerSetup('p1');
+    await flush();
+    first();
+    first();
+    expect(trackerSetupOf('p1').view?.revision).toBe('r1');
+    trackerSetupUpdated(HOME_BACKEND);
+    await flush();
+    expect(reads).toHaveBeenCalledTimes(2);
+    second();
+    expect(trackerSetupOf('p1').view).toBeNull();
+  });
+
+  it('lands no read answered after the last release on the hold taken next', async () => {
+    let answerLate!: () => void;
+    const answers: (() => Promise<SetupView>)[] = [
+      () => new Promise((resolve) => { answerLate = () => resolve(view('r1')); }),
+      async () => view('r2'),
+    ];
+    setBindingMock('ProjectTrackerSetup', () => answers.shift()!());
+    const release = acquireTrackerSetup('p1');
+    await flush();
+    release();
+    const again = acquireTrackerSetup('p1');
+    await flush();
+    expect(trackerSetupOf('p1').view?.revision).toBe('r2');
+    answerLate();
+    await flush();
+    expect(trackerSetupOf('p1')).toMatchObject({ view: { revision: 'r2' }, current: true });
+    again();
+  });
+
   it('keeps the view a failed read had, and says why', async () => {
     const reads = setBindingMock('ProjectTrackerSetup', async () => view('r1'));
     const release = acquireTrackerSetup('p1');
