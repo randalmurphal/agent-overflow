@@ -742,9 +742,9 @@ const SIDEBAR_FENCED_IMPORTS: ReadonlyMap<string, Readonly<Record<string, string
 // Shrink-only. Project-level surfaces that happen to live in this directory,
 // not readers of the sidebar tree.
 const SIDEBAR_PROJECT_READ_ALLOWLIST: Record<string, { count: number; reason: string }> = {
-  'lib/components/sidebar/AssistantProjectsPicker.svelte':
+  'lib/components/sidebar/AssistantProjectsPicker.svelte#lib/stores/projects#getProjects':
     { count: 1, reason: 'ticks the projects one assistant serves, which is a list of projects and not the sidebar tree' },
-  'lib/components/sidebar/AssistantsSection.svelte':
+  'lib/components/sidebar/AssistantsSection.svelte#lib/stores/projects#getProjectLabelText':
     { count: 1, reason: "labels the projects an assistant serves on its card, which is not a project row's label" },
 };
 
@@ -1113,38 +1113,46 @@ describe('architecture', () => {
   }
   const FENCED_STORES = new Set(SIDEBAR_FENCED_IMPORTS.keys());
 
+  function sidebarProjectFindings(source: typeof sources[number], ownerReads: Set<string>): Map<string, string[]> {
+    const findings = new Map<string, string[]>();
+    const add = (site: string, reason: string): void => {
+      const key = `${source.path}#${site}`;
+      findings.set(key, [...(findings.get(key) ?? []), reason]);
+    };
+    for (const parsed of source.imports) {
+      const module = resolveLocalModule(source.file, parsed.specifier);
+      if (module === null) continue;
+      if (parsed.wholeModule) {
+        for (const fenced of reachedBehind(module, FENCED_STORES)) {
+          if (source.path === SIDEBAR_ENTRY_OWNER) ownerReads.add(fenced);
+          else add(`${repoPath(fenced)}#*`, `imports the whole of ${parsed.specifier}, which reaches ${repoPath(fenced)}`);
+        }
+        continue;
+      }
+      for (const name of parsed.names) {
+        const origin = originOf(module, name);
+        const allowed = SIDEBAR_FENCED_IMPORTS.get(origin.module);
+        if (allowed === undefined) continue;
+        if (source.path === SIDEBAR_ENTRY_OWNER) {
+          ownerReads.add(origin.module);
+          continue;
+        }
+        const who = allowed[origin.name];
+        if (who === ANY_SIDEBAR_FILE || who === source.path) continue;
+        add(`${repoPath(origin.module)}#${origin.name}`, who === undefined
+          ? `${name} (${repoPath(origin.module)}#${origin.name}) is not one of the names this directory may import from there`
+          : `${name} (${repoPath(origin.module)}#${origin.name}) is ${who}'s to import`);
+      }
+    }
+    return findings;
+  }
+
   it('keeps every read of the projects and their entries in the sidebar entry projection', () => {
     const offenders = new Map<string, string[]>();
     const ownerReads = new Set<string>();
     for (const source of sources) {
       if (!source.file.startsWith(SIDEBAR_DIR + sep)) continue;
-      const reasons: string[] = [];
-      for (const parsed of source.imports) {
-        const module = resolveLocalModule(source.file, parsed.specifier);
-        if (module === null) continue;
-        if (parsed.wholeModule) {
-          for (const fenced of reachedBehind(module, FENCED_STORES)) {
-            if (source.path === SIDEBAR_ENTRY_OWNER) ownerReads.add(fenced);
-            else reasons.push(`imports the whole of ${parsed.specifier}, which reaches ${repoPath(fenced)}`);
-          }
-          continue;
-        }
-        for (const name of parsed.names) {
-          const origin = originOf(module, name);
-          const allowed = SIDEBAR_FENCED_IMPORTS.get(origin.module);
-          if (allowed === undefined) continue;
-          if (source.path === SIDEBAR_ENTRY_OWNER) {
-            ownerReads.add(origin.module);
-            continue;
-          }
-          const who = allowed[origin.name];
-          if (who === ANY_SIDEBAR_FILE || who === source.path) continue;
-          reasons.push(who === undefined
-            ? `${name} (${repoPath(origin.module)}#${origin.name}) is not one of the names this directory may import from there`
-            : `${name} (${repoPath(origin.module)}#${origin.name}) is ${who}'s to import`);
-        }
-      }
-      if (reasons.length > 0) offenders.set(source.path, reasons);
+      for (const [site, reasons] of sidebarProjectFindings(source, ownerReads)) offenders.set(site, reasons);
     }
     // The projection must still be what reads both stores: with its reads
     // gone the rule would hold over a directory that had found another way.
@@ -1156,6 +1164,22 @@ describe('architecture', () => {
       'New violations.',
       'Take the fact off the SidebarEntry the component is given (components/sidebar/sidebarEntries.ts); add it there if it is missing.',
     );
+  });
+
+  it('pins sidebar exceptions to resolved symbols and rejects whole-module imports', () => {
+    const source = sources.find((item) => item.path === 'lib/components/sidebar/AssistantProjectsPicker.svelte');
+    expect(source).toBeDefined();
+    const check = (imports: string): void => expectSiteAllowlistExact(
+      sidebarProjectFindings({ ...source!, imports: parseImports(imports) }, new Set()),
+      { 'lib/components/sidebar/AssistantProjectsPicker.svelte#lib/stores/projects#getProjects': SIDEBAR_PROJECT_READ_ALLOWLIST['lib/components/sidebar/AssistantProjectsPicker.svelte#lib/stores/projects#getProjects']! },
+      'New violations.', 'Use the sidebar entry.',
+    );
+    check("import { getProjects } from '../../stores/projects.svelte';");
+    check("import { getProjects as projectsForAssistant } from '../../stores/projects.svelte';");
+    expect(() => check("import * as projects from '../../stores/projects.svelte';")).toThrow('New violations.');
+    expect(() => check("import { entryIdFor } from '../../stores/projects.svelte';")).toThrow('New violations.');
+    expect(() => check("import { getProjects, entryIdFor } from '../../stores/projects.svelte';")).toThrow('New violations.');
+    expect(() => check('')).toThrow('shrink-only');
   });
 
   it("keeps a group's and the Assistants section's list sizes with the list that renders them", () => {

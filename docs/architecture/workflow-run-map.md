@@ -690,12 +690,7 @@ with no test behind it is a claim, not a contract.
 
 ## 8. Components
 
-All under `frontend/src/lib/components/workflows/`. The ≤300-line rule is
-the repo's `.svelte` rule (frontend/AGENTS.md, "Do NOT stretch a
-`.svelte` file past roughly 300 lines when a clear component split
-exists") and every component below holds to it; the two plain `.ts`
-modules are sized by their own cohesion, and the split between them is
-stated where it lives.
+All components are under `frontend/src/lib/components/workflows/`.
 
 | File | Role |
 |---|---|
