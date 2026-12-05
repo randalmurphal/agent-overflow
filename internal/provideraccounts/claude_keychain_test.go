@@ -2,9 +2,6 @@ package provideraccounts
 
 import (
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,7 +9,6 @@ import (
 	"testing"
 
 	"agent-overflow/internal/testutil/mockexec"
-	"agent-overflow/internal/testutil/reporoot"
 )
 
 // The active slot's Keychain service name is fixed regardless of which
@@ -380,57 +376,5 @@ func TestClaudeKeychainIdentityMirrorsClaudeCodeSanitization(t *testing.T) {
 	other, _ := claudeKeychainIdentity("/tmp/other", false)
 	if other == composed {
 		t.Fatal("distinct homes must hash to distinct services")
-	}
-}
-
-// Every security(1) invocation must live inside claude_keychain.go —
-// the seam that keeps test binaries and harness runs away from the
-// developer's real login keychain (incident 2026-08-01). A call added
-// anywhere else would bypass the testing.Testing() guard silently.
-func TestNoSecurityCallsOutsideTheKeychainSeam(t *testing.T) {
-	root := reporoot.Dir(t)
-	allowedFile := filepath.Join(root, "internal", "provideraccounts", "claude_keychain.go")
-
-	skipDirs := map[string]bool{".claude": true, "frontend": true, "docs": true, "build": true}
-	fset := token.NewFileSet()
-	walkErr := reporoot.Walk(t, ".", func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if skipDirs[entry.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || path == allowedFile {
-			return nil
-		}
-		file, parseErr := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if parseErr != nil {
-			return parseErr
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			literal, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING || literal.Value != `"security"` {
-				return true
-			}
-			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if ok && strings.HasPrefix(selector.Sel.Name, "Command") {
-				t.Errorf(
-					"%s: exec of security(1) outside the claudeKeychain seam — route it through claude_keychain.go",
-					fset.Position(call.Pos()),
-				)
-			}
-			return true
-		})
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatal(walkErr)
 	}
 }

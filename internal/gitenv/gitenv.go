@@ -1,6 +1,7 @@
 // Package gitenv holds the environment that keeps a git child from asking a
 // person for credentials. Every package that spawns git builds the child's
-// environment through NonInteractive (TestEveryGitSpawnIsNonInteractive).
+// environment through NonInteractive (internal/treecheck's
+// EveryGitSpawnIsNonInteractive).
 // internal/git alone leaves it off, for the network commands a user asked
 // for (commandSpec.allowCredentialPrompt).
 package gitenv

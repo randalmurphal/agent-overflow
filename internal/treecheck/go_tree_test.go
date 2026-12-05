@@ -37,6 +37,8 @@ func TestEveryGoFile(t *testing.T) {
 		sharedStringHelpersCheck(),
 		sortedKeysCheck(),
 		surfacesGateCheck(),
+		keychainSeamCheck(),
+		gitSpawnCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
