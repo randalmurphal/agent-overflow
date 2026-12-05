@@ -118,6 +118,7 @@ describe('shared helper declarations', () => {
 });
 
 function findErrorTernaries(file: string, source: string): number {
+  if (!source.includes('instanceof')) return 0;
   let count = 0;
   const scan = (text: string): void => {
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
