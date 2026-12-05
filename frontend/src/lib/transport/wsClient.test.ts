@@ -6805,6 +6805,24 @@ describe('pending RPC settlement', () => {
       client.close();
     });
 
+    it('writes no queued call whose deadline passed while calls ahead of it timed out', async () => {
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      const calls = Array.from({ length: 2 * MAX_WIRE_RPCS }, (_, i) => track(client.callByID(1, [i])));
+      const ws = await openLatest();
+      ws.pushFrame({ type: 'replay' });
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+
+      // Every call shares one deadline: each written call's timeout frees a
+      // slot just before the queued calls' own timers fire.
+      await vi.advanceTimersByTimeAsync(rpcWaitMs(1));
+      expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
+      for (const call of calls.slice(MAX_WIRE_RPCS)) {
+        expect((call.error as TransportError).code).toBe('timeout');
+        expect((call.error as Error).message).toMatch(/before it was sent$/);
+      }
+      client.close();
+    });
+
     it('a transient close rejects a queued call and writes a queued allowlisted call once after replay', async () => {
       const client = retryClient();
       const fillers = fillWire(client);
@@ -6829,6 +6847,30 @@ describe('pending RPC settlement', () => {
       answer(redial, rpcFrames(redial)[0]!);
       await vi.advanceTimersByTimeAsync(0);
       expect(retried.value).toEqual(['retried']);
+      client.close();
+    });
+
+    it('a queued allowlisted call keeps its re-send across a close before its first write', async () => {
+      const client = retryClient();
+      fillWire(client);
+      const call = track(client.callByID(RETRY_METHOD, ['retried']));
+      const first = await openLatest();
+      first.triggerClose(1006);
+      await vi.advanceTimersByTimeAsync(300);
+      const second = await openLatest();
+      expect(rpcFrames(second)).toEqual([expect.objectContaining({ params: ['retried'] })]);
+
+      // Its first write was on `second`; this close spends the one re-send.
+      second.triggerClose(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(call.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      const third = await openLatest();
+      expect(rpcFrames(third)).toEqual([expect.objectContaining({ params: ['retried'] })]);
+
+      third.triggerClose(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(call.error).toBeInstanceOf(DisconnectedError);
       client.close();
     });
 
@@ -7003,6 +7045,6 @@ describe('transport contracts', () => {
   // emitGap owns restart-recovery bookkeeping; a second producer would emit
   // gaps that restart recovery cannot see and dispatch them twice.
   it('dispatches transport:gap from emitGap only', () => {
-    expect(wsClientSource.split('dispatchToSubscribers(TRANSPORT_GAP_CHANNEL').length - 1).toBe(1);
+    expect(wsClientSource.match(/dispatchToSubscribers\(\s*TRANSPORT_GAP_CHANNEL\b/g)).toHaveLength(1);
   });
 });

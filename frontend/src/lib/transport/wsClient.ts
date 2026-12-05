@@ -722,6 +722,8 @@ interface Pending extends PendingFlight {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
+  // When `timer` fires (Date.now() at admission plus the call's wait).
+  deadline: number;
 }
 
 type ClaimedCall = Pick<Pending, 'resolve' | 'reject'>;
@@ -787,16 +789,23 @@ class PendingRPCs {
 
   // nextForWire hands out the oldest queued frame while a wire slot is
   // free, moves its call onto the wire and stamps its sentAt. The caller
-  // must write it.
+  // must write it. A call past its deadline leaves the queue unwritten:
+  // its timer is due and rejects it as never sent, so writing it would run
+  // a call whose caller is about to hear it timed out. That happens when
+  // calls sharing one deadline time out together and each settle refills
+  // a slot, or after a sleep that outlasted the deadline.
   nextForWire(): SlottedRPCFrame | undefined {
     if (this.onWire.size >= MAX_WIRE_RPCS) return undefined;
-    const next = this.unsent.entries().next();
-    if (next.done === true) return undefined;
-    const [id, frame] = next.value;
-    this.unsent.delete(id);
-    this.onWire.add(id);
-    this.byId.get(id)!.sentAt = Date.now();
-    return frame as SlottedRPCFrame;
+    const now = Date.now();
+    for (const [id, frame] of this.unsent) {
+      this.unsent.delete(id);
+      const call = this.byId.get(id)!;
+      if (call.deadline <= now) continue;
+      this.onWire.add(id);
+      call.sentAt = now;
+      return frame as SlottedRPCFrame;
+    }
+    return undefined;
   }
 
   // releaseWire frees every slot without settling a call. A call written
@@ -2336,7 +2345,7 @@ export class WSClient {
       // Allowlist resolved HERE, once, so a call that will never be
       // retried does not pin its params for the RPC's lifetime.
       const retry = matchesRetryAllowlist(this.retryAllowlist, spec) ? frame : null;
-      this.pending.add(id, { resolve, reject, timer, retry, sentAt: 0 });
+      this.pending.add(id, { resolve, reject, timer, deadline: Date.now() + timeoutMs, retry, sentAt: 0 });
 
       // An RPC is live demand: if reconnection is sitting in a queued
       // backoff, run the attempt now instead of making the caller wait
@@ -3882,7 +3891,7 @@ export class WSClient {
   // one re-send on the next open. A terminal failure, or a closed client,
   // rejects them like everything else: there is no next open to wait
   // for. A call that already used its re-send is rejected too, so it gets
-  // at most one. Nothing is written here: the socket may still read OPEN
+  // at most one; a call never written has not used it. Nothing is written here: the socket may still read OPEN
   // (forceReconnect), so the slots are released first and no claim below
   // starts a flush. The queue flushes on the next open.
   //
@@ -3902,7 +3911,8 @@ export class WSClient {
     for (const [id, flight] of this.pending.flights()) {
       if (holdForRetry && flight.retry !== null) {
         this.pending.queue(id, flight.retry);
-        flight.retry = null;
+        // A call still waiting for its first write keeps its re-send.
+        if (flight.sentAt !== 0) flight.retry = null;
         continue;
       }
       this.pending.claim(id)?.reject(err);
