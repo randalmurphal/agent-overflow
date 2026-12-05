@@ -1276,7 +1276,10 @@ export class WSClient {
   // backend ID. A restarted process can already have overtaken an old cursor,
   // so numeric above-head gap detection alone cannot establish continuity.
   private replayLaunchId = '';
-  private restartRecoveryChannels: string[] = [];
+  // Channels a launch change left without a trusted cursor. Each needs one
+  // unattributed gap before the replay completes; emitGap removes a channel
+  // once any producer has dispatched that gap, so it is not dispatched twice.
+  private readonly restartRecoveryChannels = new Set<string>();
   // The channel currently at lastSeqByChannel's insertion-order tail —
   // lets recordChannelSeq skip the LRU delete/re-insert for the common
   // consecutive-events-on-one-channel case. Only recordChannelSeq
@@ -2109,7 +2112,7 @@ export class WSClient {
   close(): void {
     this.publishReplay('cancel');
     this.replayBuffer = null;
-    this.restartRecoveryChannels = [];
+    this.restartRecoveryChannels.clear();
     this.closed = true;
     this.detachLifecycleListeners?.();
     this.stopStaleWatchdog();
@@ -3371,7 +3374,7 @@ export class WSClient {
             for (const channel of channels) {
               const seq = heads.get(channel) ?? this.lastSeqByChannel.get(channel)?.seq ?? 0;
               this.recordChannelSeq(channel, seq);
-              this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, { channel, seq });
+              this.emitGap({ channel, seq });
             }
           },
         );
@@ -3383,10 +3386,9 @@ export class WSClient {
       }
       // Start authoritative restart snapshots after the old buffered events
       // have been applied. Otherwise a fast snapshot can be overwritten by
-      // the replay it was meant to reconcile.
-      const restarted = this.restartRecoveryChannels;
-      this.restartRecoveryChannels = [];
-      for (const channel of restarted) this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, { channel, seq: 0 });
+      // the replay it was meant to reconcile. A channel the drain already
+      // gapped (explicit marker or overflow) has left the set.
+      for (const channel of this.restartRecoveryChannels) this.emitGap({ channel, seq: 0 });
       this.publishReplay('complete');
       return;
     }
@@ -3477,12 +3479,14 @@ export class WSClient {
     // cannot infer that collision from a replay request without an epoch.
     const launchId = typeof frame.launchId === 'string' ? frame.launchId : '';
     if (launchId !== '' && this.replayLaunchId !== '' && launchId !== this.replayLaunchId) {
-      const channels = [...this.lastSeqByChannel.keys()];
-      for (const channel of channels) this.lastSeqByChannel.get(channel)!.seq = 0;
       // Keep keys so this hello's baseline cannot skip the new process's
       // prefix. The request sent at open may carry old cursors, so snapshots
       // are required even when replay returns no numeric gap at all.
-      this.restartRecoveryChannels = channels;
+      this.restartRecoveryChannels.clear();
+      for (const [channel, cursor] of this.lastSeqByChannel) {
+        cursor.seq = 0;
+        this.restartRecoveryChannels.add(channel);
+      }
     }
     if (launchId !== '') this.replayLaunchId = launchId;
     // Seed quiet channels too: receiving turn_started does not imply this
@@ -3594,7 +3598,7 @@ export class WSClient {
         'transport: event gap marker received',
         `${clampString(evt.channel)} seq ${evt.seq}`,
       );
-      this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, this.gapEvent(evt));
+      this.emitGap(this.gapEvent(evt));
       // Standalone gap markers (replayGapMarker / flushGapMarkers) omit data
       // on backends advertising `gap-omits-data.v1`. Older backends emit
       // literal `data: null` with a positive seq on standalone markers, so
@@ -3648,13 +3652,19 @@ export class WSClient {
         'transport: dropped events detected by seq skip',
         `${clampString(evt.channel)} seq ${cursor.seq} -> ${evt.seq}`,
       );
-      this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, {
-        channel: evt.channel,
-        seq: evt.seq,
-      });
+      this.emitGap({ channel: evt.channel, seq: evt.seq });
     }
     this.recordChannelSeq(evt.channel, evt.seq);
     this.dispatchToSubscribers(evt.channel, evt.data, evt.seq);
+  }
+
+  // emitGap is the only producer of transport:gap. An unattributed gap
+  // resyncs the whole channel, so it also satisfies that channel's pending
+  // restart recovery. A thread-attributed gap recovers only the named
+  // threads and leaves the restart gap pending.
+  private emitGap(gap: TransportGap): void {
+    if (gap.threads === undefined) this.restartRecoveryChannels.delete(gap.channel);
+    this.dispatchToSubscribers(TRANSPORT_GAP_CHANNEL, gap);
   }
 
   // The gap event a server marker becomes. The marker's thread list is

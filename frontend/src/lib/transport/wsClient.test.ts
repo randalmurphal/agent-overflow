@@ -110,6 +110,7 @@ import { setHomeEndpoint } from './homeEndpoint';
 import { DamagedTrustError } from '../native/networkTrust';
 import { MAX_REPLAY_BUFFER_CHARS } from './replayBuffer';
 import { installDispatchRefusalWording, setDispatchRefusalDiagnosticsSink, UNREADABLE_SENTENCE } from './dispatchRefusal';
+import wsClientSource from './wsClient.ts?raw';
 
 const bootstrap = async () => ({ wsUrl: 'ws://example/ws', token: 'test-token' });
 
@@ -1481,6 +1482,79 @@ describe('WSClient', () => {
     third.pushFrame({ type: 'replay' });
     expect(items).toEqual(['old process', 'complete replay']);
     expect(gaps).toEqual([{ channel: 'provider:item_event', seq: 0 }]);
+    client.close();
+  });
+
+  // A client that saw three channels on launch-a and has just received the
+  // hello of a restarted launch-b on its second socket, before that
+  // socket's replay completes.
+  async function restartedReplay(): Promise<{ client: ReturnType<typeof createWSClient>; second: MockWebSocket; gaps: unknown[] }> {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let launchId = 'launch-a';
+    const client = createWSClient({
+      WebSocketCtor: FakeCtor,
+      bootstrap: async () => ({ ...(await bootstrap()), launchId }),
+    });
+    const gaps: unknown[] = [];
+    client.subscribe(transportGapChannel, (gap) => gaps.push(gap));
+    for (const channel of ['thread:updated', 'provider:item_event', 'provider:turn_completed']) {
+      client.subscribe(channel, () => {});
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    const first = MockWebSocket.instances[0]!;
+    first.acceptOpen();
+    first.pushFrame({ type: 'hello', launchId });
+    first.pushFrame({ type: 'event', channel: 'thread:updated', seq: 40, data: {} });
+    first.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 50, data: {} });
+    first.pushFrame({ type: 'event', channel: 'provider:turn_completed', seq: 60, data: {} });
+    first.pushFrame({ type: 'replay' });
+    launchId = 'launch-b';
+    first.triggerClose();
+    await vi.advanceTimersByTimeAsync(125);
+    const second = MockWebSocket.instances[1]!;
+    second.acceptOpen();
+    second.pushFrame({ type: 'hello', launchId });
+    return { client, second, gaps };
+  }
+
+  it('emits one gap per channel when a restart replay also carries explicit markers', async () => {
+    const { client, second, gaps } = await restartedReplay();
+    // An above-head marker answers a cursor past the new head; a
+    // ring-absent one a cursor the ring no longer covers. turn_completed
+    // gets no marker: the new process overtook its old cursor.
+    second.pushFrame({ type: 'event', channel: 'thread:updated', seq: 2, gap: true });
+    second.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 0, gap: true });
+    second.pushFrame({ type: 'replay' });
+    expect(gaps).toEqual([
+      { channel: 'thread:updated', seq: 2 },
+      { channel: 'provider:item_event', seq: 0 },
+      { channel: 'provider:turn_completed', seq: 0 },
+    ]);
+    client.close();
+  });
+
+  it('keeps the restart gap for a channel whose marker named only some threads', async () => {
+    const { client, second, gaps } = await restartedReplay();
+    second.pushFrame({ type: 'event', channel: 'thread:updated', seq: 2, gap: true, gapThreads: ['t1'] });
+    second.pushFrame({ type: 'replay' });
+    expect(gaps).toEqual([
+      { channel: 'thread:updated', seq: 2, threads: ['t1'] },
+      { channel: 'thread:updated', seq: 0 },
+      { channel: 'provider:item_event', seq: 0 },
+      { channel: 'provider:turn_completed', seq: 0 },
+    ]);
+    client.close();
+  });
+
+  it('emits one gap per channel when a restart replay overflows the buffer', async () => {
+    const { client, second, gaps } = await restartedReplay();
+    const text = 'x'.repeat(MAX_REPLAY_BUFFER_CHARS / 2);
+    for (const seq of [1, 2, 3]) second.pushFrame({ type: 'event', channel: 'provider:item_event', seq, data: text });
+    second.pushFrame({ type: 'replay' });
+    const channels = gaps.map((gap) => (gap as { channel: string }).channel);
+    expect(channels.sort()).toEqual(['provider:item_event', 'provider:turn_completed', 'thread:updated']);
     client.close();
   });
 
@@ -6708,5 +6782,13 @@ describe('pending RPC settlement', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(call.value).toBe('answered');
     client.close();
+  });
+});
+
+describe('transport contracts', () => {
+  // emitGap owns restart-recovery bookkeeping; a second producer would emit
+  // gaps that restart recovery cannot see and dispatch them twice.
+  it('dispatches transport:gap from emitGap only', () => {
+    expect(wsClientSource.split('dispatchToSubscribers(TRANSPORT_GAP_CHANNEL').length - 1).toBe(1);
   });
 });
