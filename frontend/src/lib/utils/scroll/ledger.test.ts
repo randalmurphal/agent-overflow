@@ -435,70 +435,97 @@ describe('createScrollLedger', () => {
     expect(ledger.knownTop()).toBe(1380);
   });
 
-  it('uses scrollBy for writeShift and direct scrollTop assignment for writeAbsolute, preserving pending shift epochs until commit', () => {
-    const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 1000 });
+  it('uses scrollBy for writeShift and direct scrollTop assignment for writeAbsolute, suppressing exact stale pre-commit samples without reversing post-placement reader travel', () => {
+    const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 500 });
     const spy = vi.spyOn(el, 'scrollBy');
     const ledger = createScrollLedger();
-    ledger.seedIfUnset(1000);
+    ledger.seedIfUnset(500);
 
     // Without a pending shift, writeAbsolute leaves unackedShift at 0.
-    ledger.writeAbsolute(el, 1020, 3400);
+    ledger.writeAbsolute(el, 500, 3400);
     expect(spy).toHaveBeenCalledTimes(0);
-    expect(el.scrollTop).toBe(1020);
     expect(ledger.unackedShift()).toBe(0);
 
-    // When a writeShift (+120) is followed by a writeAbsolute (+15) before WebKit
-    // commits the shift, the pending epoch chain (+120, +15) stays tracked so a
-    // stale pre-commit scroll event at 1020 is still classified as authored.
+    // Shift +120 (500 -> 620), then absolute placement at 640 before WebKit commits.
     ledger.writeShift(el, 120);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ top: 120, behavior: 'instant' });
 
-    ledger.writeAbsolute(el, 1155, 3400);
+    ledger.writeAbsolute(el, 640, 3400);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(el.scrollTop).toBe(1155);
-    expect(ledger.unackedShift()).toBe(135);
-
-    state.scrollTop = 1020;
-    const stale = ledger.observe(1020, el, UNIT_GRID);
-    expect(stale.kind).toBe('authored');
-    expect(ledger.knownTop()).toBe(1155);
-
-    state.scrollTop = 1155;
-    const committed = ledger.observe(1155, el, UNIT_GRID);
-    expect(committed.kind).toBe('authored');
-    expect(ledger.knownTop()).toBe(1155);
+    expect(el.scrollTop).toBe(640);
     expect(ledger.unackedShift()).toBe(0);
+
+    // Exact stale pre-shift (500) and pre-absolute (620) WebKit events stay authored.
+    state.scrollTop = 500;
+    expect(ledger.observe(500, el, UNIT_GRID).kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(640);
+
+    state.scrollTop = 620;
+    expect(ledger.observe(620, el, UNIT_GRID).kind).toBe('authored');
+    expect(ledger.knownTop()).toBe(640);
+
+    // Reader scrolls -12px to 628 before any commit event: must report -12px unambiguous
+    // upward movement from 640, NEVER inverted to +8px against the old 620 epoch.
+    state.scrollTop = 628;
+    const readerMove = ledger.observe(628, el, UNIT_GRID);
+    expect(readerMove.kind).toBe('moved');
+    if (readerMove.kind === 'moved') {
+      expect(readerMove.delta).toBe(-12);
+      expect(readerMove.top).toBe(628);
+      expect(readerMove.ambiguousShift).toBe(false);
+    }
+    expect(ledger.knownTop()).toBe(628);
   });
 
-  it('preserves concurrent unobserved reader travel across writeShift instead of laundering it into authored', () => {
+  it('preserves concurrent unobserved reader travel across writeShift without inverting sign when pre-shift event is coalesced', () => {
+    // Case A: pre-shift event (420) coalesced, first observation is post-write (520).
+    // Even though |travel| = 80 > delta/2 = 50, liveTopForMutation must report 520 (not 620)
+    // and observe(520) must report -80px unambiguous upward travel (not +20px downward).
     const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 500 });
     const ledger = createScrollLedger();
     ledger.seedIfUnset(500);
 
-    // Reader moved DOM scrollTop to 450 (-50px) with its scroll event still queued.
-    state.scrollTop = 450;
+    state.scrollTop = 420;
     const shift = ledger.writeShift(el, 100);
-    expect(shift.before).toBe(450);
-    expect(shift.after).toBe(550);
-    expect(ledger.knownTop()).toBe(600);
-    expect(ledger.unackedShift()).toBe(100);
+    expect(shift.before).toBe(420);
+    expect(shift.after).toBe(520);
+    expect(ledger.knownTop()).toBe(520);
+    expect(ledger.liveTopForMutation(el)).toBe(520);
 
-    // Queued pre-shift reader scroll event at 450 must still surface as -50px moved.
-    state.scrollTop = 450;
-    const preObs = ledger.observe(450, el, UNIT_GRID);
+    const postObs = ledger.observe(520, el, UNIT_GRID);
+    expect(postObs.kind).toBe('moved');
+    if (postObs.kind === 'moved') {
+      expect(postObs.delta).toBe(-80);
+      expect(postObs.top).toBe(520);
+      expect(postObs.ambiguousShift).toBe(false);
+    }
+    expect(ledger.knownTop()).toBe(520);
+    expect(ledger.unackedShift()).toBe(0);
+
+    // Case B: pre-shift event (450) arrives before post-write event (550).
+    const b = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 500 });
+    const ledgerB = createScrollLedger();
+    ledgerB.seedIfUnset(500);
+
+    b.state.scrollTop = 450;
+    ledgerB.writeShift(b.el, 100);
+    expect(ledgerB.knownTop()).toBe(550);
+
+    b.state.scrollTop = 450;
+    const preObs = ledgerB.observe(450, b.el, UNIT_GRID);
     expect(preObs.kind).toBe('moved');
     if (preObs.kind === 'moved') {
       expect(preObs.delta).toBe(-50);
       expect(preObs.top).toBe(550);
+      expect(preObs.ambiguousShift).toBe(false);
     }
 
-    // Post-shift event at 550 retires the remaining +100 shift cleanly as authored.
-    state.scrollTop = 550;
-    const postObs = ledger.observe(550, el, UNIT_GRID);
-    expect(postObs.kind).toBe('authored');
-    expect(ledger.knownTop()).toBe(550);
-    expect(ledger.unackedShift()).toBe(0);
+    b.state.scrollTop = 550;
+    const postObsB = ledgerB.observe(550, b.el, UNIT_GRID);
+    expect(postObsB.kind).toBe('authored');
+    expect(ledgerB.knownTop()).toBe(550);
+    expect(ledgerB.unackedShift()).toBe(0);
   });
 
   it('classify inspects movement without mutating knownTop, unackedShift, or clampSeq', () => {

@@ -667,11 +667,11 @@ export function createUseStickToBottomController(
 
     const targetScrollEl = scrollEl;
     const hadBottomFollowIntent = isAtBottomState && !escapedFromLockState;
-    const initialEscapeRevision = escapeRevision;
-    // When holding the bottom for a reader-asked disclosure toggle, claim the
-    // bottom explicitly on release rather than relying on pauseAutoScroll's
-    // 'yield' release (which would hand the clicked delta to a running spring).
-    const release = pauseAutoScroll(!hadBottomFollowIntent);
+    // Release uses `pauseAutoScroll`'s default `'yield'` repin: when idle it
+    // pins to the bottom immediately, and when a spring chase is already in
+    // flight it hands the trip to the chase instead of cancelling/teleporting
+    // the glide before a virtual row's ResizeObserver has measured the toggle.
+    const release = pauseAutoScroll();
     let actionError: unknown;
     let actionPromise: Promise<void> | undefined;
     try {
@@ -696,14 +696,6 @@ export function createUseStickToBottomController(
       }
     } finally {
       release();
-    }
-    if (
-      hadBottomFollowIntent
-      && scrollEl === targetScrollEl
-      && escapeRevision === initialEscapeRevision
-      && !escapedFromLockState
-    ) {
-      requestBottom({ takeover: 'claim', caller: 'requestBottom' });
     }
     await actionPromise;
     if (actionError !== undefined) throw actionError;

@@ -225,6 +225,15 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
   // clearing the still-pending tail. Reused in place and capped to O(1) size.
   const unackedShifts: number[] = [];
   const MAX_UNACKED_SHIFTS = 16;
+  // Unobserved reader travel detected on the main thread when `writeShift` runs
+  // with an empty shift queue (`before !== expectedBefore`). Kept separate from
+  // `knownTop` (which stays at the real landed DOM readback `after`) so neither
+  // `liveTopForMutation` nor nearest-epoch decoding can invert the travel sign.
+  let pendingPreShiftTravel = 0;
+  // Exact pre-absolute coordinates from any `unackedShifts` superseded by
+  // `writeAbsolute`, so a stale WebKit pre-commit scroll event still decodes as
+  // authored without synthesizing fake epochs that invert post-placement travel.
+  const stalePreAbsolutePositions: number[] = [];
   let subpixelShiftResidual = 0;
   let clampSeq = 0;
   // Monotonic cumulative negative displacement from browser shrink clamps.
@@ -377,6 +386,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
         recordWitnessedClamp(bounded - from);
         knownTop = bounded;
         clearUnackedShifts();
+        pendingPreShiftTravel = 0;
+        stalePreAbsolutePositions.length = 0;
       }
       return { bounded, clamped: true, from };
     }
@@ -471,11 +482,11 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const eps = readbackEpsilon(grid);
 
     // Hot path: exact match against `knownTop` classifies as authored with zero
-    // DOM layout reads (critical for 60–165Hz spring frames). When multiple
-    // shifts have opposing signs (e.g. -120 then +120), an earlier epoch can
-    // share `knownTop`, so retire only up to the earliest matching epoch.
-    if (knownTop !== null && rawTop >= 0 && rawTop === knownTop) {
+    // DOM layout reads (critical for 60–165Hz spring frames). Skip when
+    // `pendingPreShiftTravel` still owes a `moved` report to intent.
+    if (knownTop !== null && rawTop >= 0 && rawTop === knownTop && pendingPreShiftTravel === 0) {
       if (commit) {
+        stalePreAbsolutePositions.length = 0;
         if (unackedShifts.length <= 1) {
           clearUnackedShifts();
         } else {
@@ -539,6 +550,17 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       };
     }
 
+    // Exact stale WebKit pre-commit sample from a `writeShift` superseded by
+    // `writeAbsolute`: suppress as authored without rewinding `knownTop`.
+    if (stalePreAbsolutePositions.length > 0) {
+      for (let i = 0; i < stalePreAbsolutePositions.length; i++) {
+        if (Math.abs(v - stalePreAbsolutePositions[i]) <= eps) {
+          return { kind: 'authored', top: knownTop, delta: 0, distFromBottom: maxScroll - knownTop };
+        }
+      }
+      if (commit) stalePreAbsolutePositions.length = 0;
+    }
+
     // Multi-epoch commit resolver across all pending FIFO shifts:
     // enters whenever any pending write exists (even when opposing signs sum to 0)
     // and handles pre-commit, partial prefix (with or without coalesced motion),
@@ -565,7 +587,17 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       unackedShift -= epoch.committedDelta;
     }
 
-    if (Math.abs(travel) <= eps) {
+    const preShiftTravel = pendingPreShiftTravel;
+    if (commit) pendingPreShiftTravel = 0;
+
+    // Combine any post-shift epoch travel with main-thread pre-shift reader
+    // travel. When `epoch.travel` itself is within `eps`, the reported delta is
+    // strictly the already-landed main-thread `preShiftTravel` (unambiguous,
+    // and `knownTop` already reflects it).
+    const epochTravel = Math.abs(travel) <= eps ? 0 : travel;
+    const totalTravel = epochTravel + preShiftTravel;
+
+    if (Math.abs(totalTravel) <= eps) {
       // Only snap `knownTop = v` when all pending shifts are committed; a
       // zero-travel pre-commit or intermediate prefix sample sits in an earlier
       // coordinate frame and must keep the committed `knownTop`.
@@ -573,16 +605,16 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       return { kind: 'authored', top: knownTop, delta: 0, distFromBottom: maxScroll - knownTop };
     }
 
-    const from = knownTop;
-    const nextTop = clampBounded(knownTop + travel, maxScroll);
+    const nextTop = clampBounded(knownTop + epochTravel, maxScroll);
+    const from = clampBounded(nextTop - totalTravel, maxScroll);
     if (commit) knownTop = nextTop;
     return {
       kind: 'moved',
       from,
       top: nextTop,
-      delta: travel,
+      delta: totalTravel,
       distFromBottom: maxScroll - nextTop,
-      ambiguousShift,
+      ambiguousShift: epochTravel === 0 ? false : ambiguousShift,
     };
   }
 
@@ -602,17 +634,20 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const prevKnown = knownTop;
     const before = prevKnown ?? scrollEl.scrollTop;
     const after = writeCalibratedScrollTop(scrollEl, value);
-    // Preserve pending shift epochs when an absolute write (e.g. spring tick)
-    // lands before WebKit commits an earlier `writeShift`, so a stale
-    // pre-commit scroll event still decodes against its original epoch.
+    // End any pending relative-shift epoch so post-placement reader travel is
+    // always measured directly from `after`, while keeping exact pre-absolute
+    // coordinates to suppress stale WebKit pre-commit scroll events.
+    stalePreAbsolutePositions.length = 0;
     if (unackedShifts.length > 0 && prevKnown !== null) {
-      const delta = after - prevKnown;
-      if (Math.abs(delta) > 1e-4) {
-        pushUnackedShift(delta);
+      let pos = prevKnown - unackedShift;
+      stalePreAbsolutePositions.push(pos);
+      for (let i = 0; i < unackedShifts.length; i++) {
+        pos += unackedShifts[i];
+        stalePreAbsolutePositions.push(pos);
       }
-    } else {
-      clearUnackedShifts();
     }
+    clearUnackedShifts();
+    pendingPreShiftTravel = 0;
     subpixelShiftResidual = 0;
     syncAfterWrite(scrollEl, after, bottomTarget);
     return {
@@ -635,6 +670,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       return { before: pos, after: pos, actualDelta: 0, clampedByBrowser: 0, sentDelta: 0 };
     }
 
+    stalePreAbsolutePositions.length = 0;
     const { maxScroll } = readMaxScroll(scrollEl);
     const liveRaw = scrollEl.scrollTop;
     const before = clampBounded(liveRaw, maxScroll);
@@ -665,16 +701,23 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
       }
     }
     const remaining = delta - clampedByBrowser;
-    // Preserve prior `knownTop` across concurrent unobserved reader travel
-    // (`before !== expectedBefore`) so the pending reader scroll event is not
-    // laundered into `authored`. Only deduct an unwitnessed clamp here; a
-    // witnessed clamp was already applied to `priorKnown`.
+    // When no shift is already pending, any gap between `before` and
+    // `expectedBefore` is real unobserved reader travel that happened before
+    // this shift. Record it separately while keeping `knownTop` at the actual
+    // landed DOM position so neither `liveTopForMutation` nor nearest-epoch
+    // decoding can invert the travel sign.
     const unwitnessedClamp = witnessedClamp < 0 ? 0 : clampedByBrowser;
     const expectedBefore =
       priorKnown !== null ? clampBounded(priorKnown + unwitnessedClamp, maxScroll) : before;
+    if (unackedShifts.length === 0 && priorKnown !== null) {
+      const preShiftTravel = before - expectedBefore;
+      if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {
+        pendingPreShiftTravel += preShiftTravel;
+      }
+    }
 
     if (Math.abs(remaining) <= 1e-6) {
-      knownTop = expectedBefore;
+      knownTop = before;
       return {
         before,
         after: before,
@@ -697,7 +740,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     subpixelShiftResidual = hitEdge ? 0 : requested - appliedDom;
     if (Math.abs(subpixelShiftResidual) < 1e-4) subpixelShiftResidual = 0;
 
-    knownTop = clampBounded(expectedBefore + appliedDom, maxScroll);
+    knownTop = after;
     if (Math.abs(appliedDom) > 1e-4) {
       pushUnackedShift(appliedDom);
     }
@@ -712,6 +755,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
   }
 
   function retireUnacked(scrollEl: HTMLElement | undefined): void {
+    stalePreAbsolutePositions.length = 0;
+    pendingPreShiftTravel = 0;
     if (Math.abs(unackedShift) <= 1e-6 && unackedShifts.length === 0) {
       clearUnackedShifts();
       return;
@@ -745,6 +790,8 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
   function reset(): void {
     knownTop = null;
     clearUnackedShifts();
+    pendingPreShiftTravel = 0;
+    stalePreAbsolutePositions.length = 0;
     subpixelShiftResidual = 0;
     clampSeq = 0;
     totalClampDelta = 0;

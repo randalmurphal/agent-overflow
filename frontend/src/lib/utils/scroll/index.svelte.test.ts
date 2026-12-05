@@ -2113,7 +2113,7 @@ describe('createUseStickToBottomController', () => {
       await preserve;
     });
 
-    it('claims an active spring chase immediately when a sticky user triggers a disclosure toggle', async () => {
+    it('yields to an active spring chase instead of teleporting it when a disclosure toggles mid-glide', async () => {
       const anchor = document.createElement('button');
       contentEl.appendChild(anchor);
       const ro = getRO();
@@ -2126,15 +2126,14 @@ describe('createUseStickToBottomController', () => {
       ro.fire(contentEl, 1200);
       await nextFrame();
       expect(controller.autoScrollInFlight()).toBe(true);
-      expect(geom.scrollTop).toBeLessThan(800);
+      const midGlide = geom.scrollTop;
+      expect(midGlide).toBeLessThan(800);
 
-      // Reader-asked disclosure click adds 200px: must claim and land at bottom immediately.
-      await controller.preserveScrollAnchor(anchor, () => {
-        geom.scrollHeight = 1600;
-        geom.contentHeight = 1400;
-      });
-      expect(geom.scrollTop).toBe(1000);
-      expect(controller.autoScrollInFlight()).toBe(false);
+      // Disclosure toggles before a virtualizer's RO updates scrollHeight:
+      // must NOT cancel and teleport the active chase to the old bottom.
+      await controller.preserveScrollAnchor(anchor, () => {});
+      expect(geom.scrollTop).toBe(midGlide);
+      expect(controller.autoScrollInFlight()).toBe(true);
     });
   });
 
