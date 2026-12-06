@@ -3,6 +3,7 @@ package claudetui
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 
 	"agent-overflow/internal/logging"
 )
@@ -92,7 +93,9 @@ func (s *Session) logClassify(class requestClass, status int, body []byte) {
 	}
 	var req messagesRequest
 	// Best-effort: an unparseable body still logs its class and status.
-	_ = json.Unmarshal(body, &req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		slog.Warn("internal/provider/claudetui: decode debuglog JSON", "error", err)
+	}
 	sum := classifySummary{
 		Class:      class.String(),
 		Status:     status,

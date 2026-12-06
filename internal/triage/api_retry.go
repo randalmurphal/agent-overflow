@@ -14,6 +14,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -250,6 +251,8 @@ func decodeRetryEventMeta(raw json.RawMessage) retryEventMeta {
 	if len(raw) == 0 {
 		return meta
 	}
-	_ = json.Unmarshal(raw, &meta)
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		slog.Warn("internal/triage: decode api_retry JSON", "error", err)
+	}
 	return meta
 }

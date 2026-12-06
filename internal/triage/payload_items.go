@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -485,7 +486,9 @@ func BuildPayloadMeta(payloadKind string, evt provider.ProviderEvent) string {
 		return string(data)
 	case "command_output":
 		var obj map[string]json.RawMessage
-		_ = json.Unmarshal(evt.Meta, &obj)
+		if err := json.Unmarshal(evt.Meta, &obj); err != nil {
+			slog.Warn("internal/triage: decode payload_items JSON", "error", err)
+		}
 		return buildCommandOutputPayloadMeta(evt.Content, obj)
 	case itemKindThinking, itemKindCompactionReasoning:
 		// Compaction reasoning shares the thinking payload shape (preview +

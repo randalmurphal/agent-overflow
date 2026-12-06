@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -726,7 +727,9 @@ func codexDecisionAllows(result, errRaw json.RawMessage) bool {
 		Answers  json.RawMessage `json:"answers"`
 	}
 	if len(result) > 0 {
-		_ = json.Unmarshal(result, &body)
+		if err := json.Unmarshal(result, &body); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode codex JSON", "error", err)
+		}
 	}
 	switch {
 	case strings.HasPrefix(body.Decision, "accept"):

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -173,7 +174,9 @@ func classifyItemNotification(threadID, method string, params json.RawMessage, n
 			ItemID string `json:"itemId"`
 			Delta  string `json:"delta"`
 		}
-		_ = json.Unmarshal(params, &fields)
+		if err := json.Unmarshal(params, &fields); err != nil {
+			slog.Warn("internal/provider/codex: decode protocol_item JSON", "error", err)
+		}
 		return []provider.ProviderEvent{{
 			Kind:      provider.EventCommandOutput,
 			ThreadID:  threadID,

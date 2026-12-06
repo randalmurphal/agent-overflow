@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"agent-overflow/internal/provider"
@@ -249,7 +250,9 @@ func readRouteFields(params json.RawMessage) (string, string) {
 
 func buildApprovalRequest(threadID, turnID, method string, rpcID int64, params json.RawMessage) provider.ApprovalRequest {
 	var parsed map[string]json.RawMessage
-	_ = json.Unmarshal(params, &parsed)
+	if err := json.Unmarshal(params, &parsed); err != nil {
+		slog.Warn("internal/provider/codex: decode session_helpers JSON", "error", err)
+	}
 
 	toolName := method
 	description := method
@@ -397,7 +400,9 @@ func parseElicitationRequest(params json.RawMessage) *provider.ElicitationReques
 		URL             string          `json:"url"`
 		ElicitationID   string          `json:"elicitationId"`
 	}
-	_ = json.Unmarshal(params, &parsed)
+	if err := json.Unmarshal(params, &parsed); err != nil {
+		slog.Warn("internal/provider/codex: decode session_helpers JSON", "error", err)
+	}
 
 	mode := normalizeElicitationMode(parsed.Mode, parsed.URL, parsed.RequestedSchema)
 

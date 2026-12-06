@@ -3,6 +3,7 @@ package jira
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strconv"
 
@@ -114,7 +115,9 @@ func (c *Client) write(ctx context.Context, r trackerapi.Request, want writeAnsw
 	var w written
 	if json.Unmarshal(body, &w.top) != nil {
 		w.top = nil
-		_ = json.Unmarshal(body, &w.list)
+		if err := json.Unmarshal(body, &w.list); err != nil {
+			slog.Warn("internal/tracker/jira: decode writes JSON", "error", err)
+		}
 	}
 	if !want.names(w) {
 		return written{}, &AnswerError{Message: "the answer does not name what was written, so whether it was applied is unknown"}

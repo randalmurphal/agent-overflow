@@ -54,8 +54,7 @@ func NewLogger(path string, maxBytes int64) (*Logger, error) {
 		return nil, fmt.Errorf("logging: open file: %w", err)
 	}
 	if err := chmodSensitiveFile(path); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("logging: repair file permissions: %w", err)
+		return nil, errors.Join(fmt.Errorf("logging: repair file permissions: %w", err), f.Close())
 	}
 
 	info, err := f.Stat()
@@ -106,7 +105,7 @@ func (l *Logger) Close() error {
 //	new current is created
 //
 // Must be called with l.mu held.
-func (l *Logger) rotate() error {
+func (l *Logger) rotate(chmod func(string) error) error {
 	// Close current file before renaming.
 	if err := l.file.Close(); err != nil {
 		l.file = nil
@@ -130,14 +129,14 @@ func (l *Logger) rotate() error {
 			return fmt.Errorf("rename current and reopen: %w (rename: %w)", openErr, err)
 		}
 		l.file = f
-		if chmodErr := chmodSensitiveFile(l.path); chmodErr != nil {
+		if chmodErr := chmod(l.path); chmodErr != nil {
 			return errors.Join(fmt.Errorf("rename current to .1: %w", err), fmt.Errorf("repair reopened log file permissions: %w", chmodErr))
 		}
 		return fmt.Errorf("rename current to .1: %w", err)
 	}
 	var permissionErr error
 	for _, path := range []string{backup1, backup2, backup3} {
-		if err := chmodSensitiveFile(path); err != nil && (path == backup1 || !errors.Is(err, os.ErrNotExist)) {
+		if err := chmod(path); err != nil && (path == backup1 || !errors.Is(err, os.ErrNotExist)) {
 			permissionErr = errors.Join(permissionErr, fmt.Errorf("repair backup permissions %s: %w", path, err))
 		}
 	}
@@ -147,10 +146,9 @@ func (l *Logger) rotate() error {
 		l.file = nil
 		return errors.Join(permissionErr, fmt.Errorf("create new log file: %w", err))
 	}
-	if err := chmodSensitiveFile(l.path); err != nil {
-		_ = f.Close()
+	if err := chmod(l.path); err != nil {
 		l.file = nil
-		return errors.Join(permissionErr, fmt.Errorf("repair new log file permissions: %w", err))
+		return errors.Join(permissionErr, fmt.Errorf("repair new log file permissions: %w", err), f.Close())
 	}
 	l.file = f
 	l.written = 0
@@ -196,7 +194,7 @@ func (l *Logger) logValue(value any) error {
 	l.written += int64(n)
 
 	if l.written >= l.maxBytes {
-		if err := l.rotate(); err != nil {
+		if err := l.rotate(chmodSensitiveFile); err != nil {
 			return fmt.Errorf("logging: rotate: %w", err)
 		}
 	}

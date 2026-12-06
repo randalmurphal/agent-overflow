@@ -557,7 +557,11 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Remote        bool      `json:"remote"`
 		SessionScopes *[]string `json:"sessionScopes"`
 	}
-	_ = json.Unmarshal(body, &upstream)
+	if err := json.Unmarshal(body, &upstream); err != nil {
+		log.Printf("clientmode: decode upstream bootstrap manifest: %v", err)
+		http.Error(w, "bootstrap unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	remote := s.remote || upstream.Remote
 	var scopes *[]string
 	if carrierScopes := s.carrier.SessionScopes(); carrierScopes != nil {

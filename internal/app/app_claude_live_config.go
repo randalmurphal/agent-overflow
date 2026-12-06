@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -407,7 +408,9 @@ func (a *App) observeClaudeCommandResult(threadID, sessionToken string, evt prov
 	}
 	var meta provider.CommandResultMeta
 	if len(evt.Meta) > 0 {
-		_ = json.Unmarshal(evt.Meta, &meta)
+		if err := json.Unmarshal(evt.Meta, &meta); err != nil {
+			slog.Warn("internal/app: decode app_claude_live_config JSON", "error", err)
+		}
 	}
 	if meta.CommandUUID != "" {
 		if pending, ok := a.takeClaudeLiveConfigApply(meta.CommandUUID); ok {

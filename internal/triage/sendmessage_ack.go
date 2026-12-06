@@ -3,6 +3,7 @@ package triage
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"strings"
 
 	"agent-overflow/internal/provider/claude"
@@ -78,7 +79,9 @@ func SendMessageRecipientTaskID(patch map[string]json.RawMessage, launchMeta str
 		To string `json:"to"`
 	}
 	if in := DecodeToolStartMeta(json.RawMessage(launchMeta)).Input; len(in) > 0 {
-		_ = json.Unmarshal(in, &input)
+		if err := json.Unmarshal(in, &input); err != nil {
+			slog.Warn("internal/triage: decode sendmessage_ack JSON", "error", err)
+		}
 	}
 	return strings.TrimSpace(input.To)
 }

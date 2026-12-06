@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -287,7 +288,9 @@ func (p *Parser) agentLaunchStamps(toolName, toolUseID, parentToolUseID string, 
 	launcher := p.launcherOf(parentToolUseID)
 	var decoded agentEffortInput
 	if len(input) > 0 {
-		_ = json.Unmarshal(input, &decoded)
+		if err := json.Unmarshal(input, &decoded); err != nil {
+			slog.Warn("internal/provider/claude: decode subagent_effort JSON", "error", err)
+		}
 	}
 	launch := agentLaunchEffort{
 		inherited: launcher.effort, inheritedAlternatives: launcher.alternatives,

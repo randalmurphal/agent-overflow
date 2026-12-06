@@ -23,6 +23,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 
 	"agent-overflow/internal/provider"
@@ -77,7 +78,9 @@ type contentBlockStartMeta struct {
 func (r *Router) noteStreamBlockStart(threadID, scope string, meta json.RawMessage) {
 	var decoded contentBlockStartMeta
 	if len(meta) > 0 {
-		_ = json.Unmarshal(meta, &decoded)
+		if err := json.Unmarshal(meta, &decoded); err != nil {
+			slog.Warn("internal/triage: decode abandoned_blocks JSON", "error", err)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

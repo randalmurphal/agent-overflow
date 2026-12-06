@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -453,7 +454,9 @@ func (a *claudeAdapter) handleLine(line []byte) {
 				Response json.RawMessage `json:"response"`
 			} `json:"response"`
 		}
-		_ = json.Unmarshal(line, &raw)
+		if err := json.Unmarshal(line, &raw); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode claude JSON", "error", err)
+		}
 		a.deliverDecision(env.Response.RequestID, approvalAnswer{allow: allow, response: string(raw.Response.Response)})
 	case "control_cancel_request":
 		// The app never abandons its own responses this way; log and drop.

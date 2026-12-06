@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -497,7 +498,9 @@ func (u *SessionUpdate) decodeContentBlock() (ContentBlock, bool) {
 func (u *SessionUpdate) toToolCallUpdate() ToolCallUpdate {
 	var items []ToolContentItem
 	if len(u.Content) > 0 {
-		_ = json.Unmarshal(u.Content, &items)
+		if err := json.Unmarshal(u.Content, &items); err != nil {
+			slog.Warn("internal/provider/acp: decode protocol JSON", "error", err)
+		}
 	}
 	return ToolCallUpdate{
 		ToolCallID: u.ToolCallID,

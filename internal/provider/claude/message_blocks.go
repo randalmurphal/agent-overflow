@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -155,7 +156,9 @@ func echoUserBlocks(content json.RawMessage) ([]userContentBlock, bool) {
 				Data      string `json:"data"`
 			}
 			if len(block["source"]) > 0 {
-				_ = json.Unmarshal(block["source"], &source)
+				if err := json.Unmarshal(block["source"], &source); err != nil {
+					slog.Warn("internal/provider/claude: decode message_blocks JSON", "error", err)
+				}
 			}
 			out = append(out, userContentBlock{kind: kind, mediaType: source.MediaType, data: source.Data})
 		default:

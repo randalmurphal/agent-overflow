@@ -766,3 +766,17 @@ func TestClaudeMcpListReportsTheSessionsToolsWithoutAWireFrame(t *testing.T) {
 	assertNoMcpSecrets(t, p, append(seen, missing...), server.url())
 	validateClaudeFrames(t, p.all)
 }
+
+func TestMCPHandshakeRejectsMalformedResult(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"instructions":7}}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer server.Close()
+	_, _, _, err := mcpHandshake(context.Background(), mcpTarget{url: server.URL})
+	if err == nil || !strings.Contains(err.Error(), "initialize result") {
+		t.Fatalf("handshake error = %v", err)
+	}
+}

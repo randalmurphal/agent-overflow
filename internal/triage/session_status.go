@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -166,7 +167,9 @@ func decodeProcessExitInfo(raw json.RawMessage) provider.ProcessExitInfo {
 	if len(raw) == 0 {
 		return info
 	}
-	_ = json.Unmarshal(raw, &info)
+	if err := json.Unmarshal(raw, &info); err != nil {
+		slog.Warn("internal/triage: decode session_status JSON", "error", err)
+	}
 	return info
 }
 

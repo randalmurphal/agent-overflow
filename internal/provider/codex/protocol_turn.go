@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -38,7 +39,9 @@ func classifyTurnNotification(threadID, method string, params json.RawMessage, n
 			} `json:"turn"`
 		}
 		// A field of the wrong type stays empty; the others still decode.
-		_ = json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+		}
 		if strings.TrimSpace(p.Diff) == "" {
 			return nil, true
 		}
@@ -125,6 +128,8 @@ type turnCompletedParams struct {
 
 func decodeTurnCompletedParams(params json.RawMessage) turnCompletedParams {
 	var decoded turnCompletedParams
-	_ = json.Unmarshal(params, &decoded)
+	if err := json.Unmarshal(params, &decoded); err != nil {
+		slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+	}
 	return decoded
 }
