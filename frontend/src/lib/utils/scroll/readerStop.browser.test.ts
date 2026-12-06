@@ -2,24 +2,26 @@
 // streams and then stops: once the gesture ends, follow must not resume and
 // pull the viewport back toward the bottom.
 //
-// Wheel input is real (CDP `Input.dispatchMouseEvent`), so the compositor
-// scrolls and the events arrive in the browser's own order. `userEvent.wheel`
-// is not used: Playwright first scrolls its target into view, which moves the
-// scroller by itself.
+// Wheel input is real (`wheelAt`), so the compositor scrolls and the events
+// arrive in the browser's own order.
 import { afterEach, expect, it } from 'vitest';
-import { cdp } from 'vitest/browser';
 import { createUseStickToBottomController, type UseStickToBottomController } from './index.svelte';
+import { READER_SCROLL_IDLE_MS, RECENT_DOWN_INTENT_WINDOW_MS } from './intent';
 import { registerNestedScroller } from './wheelAttribution';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelAt } from '../../../test/helpers/browserFrames';
 
 const VIEWPORT_PX = 500;
-// Past READER_SCROLL_IDLE_MS and the 150ms scrollend debounce.
-const PAST_GESTURE_END_MS = 400;
+const CHUNK_PX = 12;
+/** Past the reader-idle tail and the down-intent window, with frames to spare. */
+const PAST_GESTURE_END_MS = 2 * Math.max(READER_SCROLL_IDLE_MS, RECENT_DOWN_INTENT_WINDOW_MS);
 
 interface Surface {
   scroller: HTMLDivElement;
   content: HTMLDivElement;
   controller: UseStickToBottomController;
+  /** Content height changes; the controller is told, as the timeline tells it. */
+  resize(px: number): void;
+  /** A streamed chunk: the content grows and the controller observes it. */
   grow(px: number): void;
 }
 
@@ -48,14 +50,18 @@ function mountSurface(initialHeight = 3000): Surface {
     controller.detach();
     scroller.remove();
   });
+  const resize = (px: number) => {
+    height += px;
+    content.style.height = `${height}px`;
+    deliver();
+  };
   return {
     scroller,
     content,
     controller,
+    resize,
     grow(px: number) {
-      height += px;
-      content.style.height = `${height}px`;
-      deliver();
+      resize(px);
       controller.observe('live-content');
     },
   };
@@ -65,34 +71,37 @@ function distanceToBottom(el: HTMLElement): number {
   return el.scrollHeight - el.clientHeight - el.scrollTop;
 }
 
-/** Page coordinates for a point in this frame (the test runs in an iframe). */
-function pagePoint(x: number, y: number): { x: number; y: number } {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  return { x: (frame?.left ?? 0) + x * scale, y: (frame?.top ?? 0) + y * scale };
-}
-
-async function wheelAt(x: number, y: number, deltaY: number): Promise<void> {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  const point = pagePoint(x, y);
-  await cdp().send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: deltaY * scale });
-}
-
 async function frames(count: number): Promise<void> {
   for (let i = 0; i < count; i++) await raf();
 }
 
-async function waitPastGestureEnd(surface: Surface): Promise<void> {
+/** Output keeps streaming, a chunk a frame, until the gesture has long ended. */
+async function streamPastGestureEnd(surface: Surface): Promise<void> {
   const until = performance.now() + PAST_GESTURE_END_MS;
   while (performance.now() < until) {
-    surface.grow(12);
+    surface.grow(CHUNK_PX);
     await raf();
   }
   await frames(4);
 }
 
-it('a gesture that leaves a nested box at its top and chains to the outer scroller escapes, and the view holds after it stops', async () => {
+/**
+ * Suppresses the scroller's next scroll event before any listener sees it, as
+ * when the browser coalesces it with the next scroll into one event.
+ */
+function coalesceNextScrollEvent(scroller: HTMLElement): () => boolean {
+  let suppressed = false;
+  const hold = (event: Event) => {
+    if (event.target !== scroller || suppressed) return;
+    suppressed = true;
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('scroll', hold, { capture: true });
+  cleanups.push(() => window.removeEventListener('scroll', hold, { capture: true }));
+  return () => suppressed;
+}
+
+it('a gesture that leaves a nested box at its top and chains to the outer scroller under a pending shift escapes, and the view holds after it stops', async () => {
   const surface = mountSurface();
   const { scroller, content, controller } = surface;
   const nested = document.createElement('div');
@@ -120,19 +129,32 @@ it('a gesture that leaves a nested box at its top and chains to the outer scroll
   expect(nested.scrollTop, 'nested box reaches its top').toBe(0);
   expect(controller.escapedFromLock, 'the nested box owns the gesture').toBe(false);
 
+  // A row above the reader grows and the engine shifts the scroller to hold
+  // it. That shift's scroll event lands in the same frame as the chained
+  // travel, so one event reports both while the shift is still unacknowledged.
+  const coalesced = coalesceNextScrollEvent(scroller);
+  surface.resize(20);
+  controller.applyRelativeShift(20, 'preserveScrollAnchor', { skipClampAdjustment: true });
   await wheelAt(100, 250, -60);
   await waitFor(() => controller.escapedFromLock, 'the chained gesture escapes follow');
+  expect(coalesced(), 'the shift shared its scroll event with the chained travel').toBe(true);
 
   const readerTop = scroller.scrollTop;
-  await waitPastGestureEnd(surface);
+  await streamPastGestureEnd(surface);
   expect(controller.escapedFromLock).toBe(true);
   expect(scroller.scrollTop).toBe(readerTop);
 });
 
-it('a slight upward scroll from the resting bottom with a one-pixel rebound stays escaped once the gesture stops', async () => {
+it('a slight upward scroll with a one-pixel rebound while follow runs stays escaped once the gesture stops', async () => {
   const surface = mountSurface();
   const { scroller, controller } = surface;
   await waitFor(() => distanceToBottom(scroller) <= 0.5 && !controller.autoScrollInFlight(), 'resting at the bottom');
+
+  // Output streams and follow carries it to the bottom; follow is still live
+  // there between chunks when the reader touches the trackpad.
+  surface.grow(CHUNK_PX * 4);
+  await waitFor(() => distanceToBottom(scroller) <= 0.5, 'follow reaches the new bottom');
+  expect(controller.autoScrollInFlight(), 'follow is still running between chunks').toBe(true);
 
   // A light trackpad touch: a few pixels up, then the finger lifts with a
   // one-pixel rebound before the next chunk arrives.
@@ -145,7 +167,7 @@ it('a slight upward scroll from the resting bottom with a one-pixel rebound stay
   expect(controller.escapedFromLock, 'a rebound that does not reach the bottom is not a return').toBe(true);
 
   const readerTop = scroller.scrollTop;
-  await waitPastGestureEnd(surface);
+  await streamPastGestureEnd(surface);
   expect(controller.escapedFromLock).toBe(true);
   expect(scroller.scrollTop).toBe(readerTop);
 });

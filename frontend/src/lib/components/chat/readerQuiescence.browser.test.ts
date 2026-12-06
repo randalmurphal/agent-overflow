@@ -4,15 +4,14 @@
 // stops; the deferred recent-window prune and the activity-run collapse gate
 // then run. Neither may move what the reader sees or end their escape.
 //
-// Wheel input is real (CDP `Input.dispatchMouseEvent`) so the compositor
-// scrolls and the events arrive in the browser's own order.
+// Wheel input is real (`wheelAt`) so the compositor scrolls and the events
+// arrive in the browser's own order.
 import { expect, it } from 'vitest';
-import { cdp } from 'vitest/browser';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelAt } from '../../../test/helpers/browserFrames';
 import {
   distanceToBottom,
   mountTimeline,
@@ -46,19 +45,6 @@ function row(id: string, turnIndex: number, itemIndex: number, kind: 'prose' | '
     ...(kind === 'tool'
       ? { kind: 'tool_call', toolName: 'Bash', summary: `Bash: inspect fixture ${id}` }
       : { kind: 'assistant_text', role: 'assistant', summary: `Reply ${id}, short so a cap-sized transcript mounts fast.` }),
-  });
-}
-
-/** Page coordinates for a point in this frame (the test runs in an iframe). */
-async function wheelAt(x: number, y: number, deltaY: number): Promise<void> {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  await cdp().send('Input.dispatchMouseEvent', {
-    type: 'mouseWheel',
-    x: (frame?.left ?? 0) + x * scale,
-    y: (frame?.top ?? 0) + y * scale,
-    deltaX: 0,
-    deltaY: deltaY * scale,
   });
 }
 

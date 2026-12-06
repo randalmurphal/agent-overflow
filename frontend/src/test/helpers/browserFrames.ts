@@ -3,6 +3,8 @@
 // a frame at a time — for ResizeObserver deliveries, scroll events, and
 // layout to settle.
 
+import { cdp } from 'vitest/browser';
+
 export function raf(): Promise<void> {
   return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
@@ -56,6 +58,24 @@ export async function withinFrames(
   }
   if (predicate()) return;
   throw new Error(`not within ${frames} frames: ${label}`);
+}
+
+/**
+ * A real wheel at a point in this frame (CDP `Input.dispatchMouseEvent`), so
+ * the compositor scrolls and events arrive in the browser's own order.
+ * `userEvent.wheel` first scrolls its target into view, moving the scroller
+ * by itself. The test runs in a scaled iframe: the point must lie inside it.
+ */
+export async function wheelAt(x: number, y: number, deltaY: number): Promise<void> {
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scale = frame ? frame.width / window.innerWidth : 1;
+  await cdp().send('Input.dispatchMouseEvent', {
+    type: 'mouseWheel',
+    x: (frame?.left ?? 0) + x * scale,
+    y: (frame?.top ?? 0) + y * scale,
+    deltaX: 0,
+    deltaY: deltaY * scale,
+  });
 }
 
 export function wait(ms: number): Promise<void> {
