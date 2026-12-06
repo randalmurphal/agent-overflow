@@ -41,8 +41,8 @@ func newWorkSearchFixtureOn(t *testing.T, setup trackerBoardSetup, fixture forge
 	t.Helper()
 	f := newTrackerBoardFixtureOn(t, setup)
 	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
-	f.subscribe(t, ctx)
-	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return slices.Contains(e.Changed, "10101") })
+	sub := f.subscribe(t, ctx)
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return e.Sync.ReadAt != 0 && e.Seq > sub.Seq })
 	engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
 	if _, err := engine.Seed(fixture); err != nil {
 		t.Fatal(err)
