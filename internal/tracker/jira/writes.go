@@ -3,7 +3,6 @@ package jira
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"slices"
 	"strconv"
 
@@ -115,8 +114,8 @@ func (c *Client) write(ctx context.Context, r trackerapi.Request, want writeAnsw
 	var w written
 	if json.Unmarshal(body, &w.top) != nil {
 		w.top = nil
-		if err := json.Unmarshal(body, &w.list); err != nil {
-			slog.Warn("internal/tracker/jira: decode writes JSON", "error", err)
+		if json.Unmarshal(body, &w.list) != nil {
+			w.list = nil
 		}
 	}
 	if !want.names(w) {

@@ -2048,8 +2048,10 @@ func (r *Router) rebuildCommandOutputMeta(threadID, payloadID string) error {
 	// on the last delta — they do not accumulate, so the last-seen
 	// value is already the correct terminal value.
 	var prior CommandOutputMeta
-	if err := json.Unmarshal([]byte(pm.Meta), &prior); err != nil {
-		slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+	if strings.TrimSpace(pm.Meta) != "" {
+		if err := json.Unmarshal([]byte(pm.Meta), &prior); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
 	}
 	cumulative := ExtractCommandOutputMetaWithError(string(data), prior.Command, prior.ExitCode, prior.ErrorMessage)
 	cumulative.OutputState = prior.OutputState

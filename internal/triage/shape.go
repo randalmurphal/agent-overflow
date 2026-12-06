@@ -185,7 +185,7 @@ func DecodeToolCompleteMetaObject(obj map[string]json.RawMessage) ToolCompleteMe
 func decodeRawField(obj map[string]json.RawMessage, key string, dst any) {
 	if raw, ok := obj[key]; ok {
 		if err := json.Unmarshal(raw, dst); err != nil {
-			slog.Warn("internal/triage: decode shape JSON", "error", err)
+			slog.Warn("internal/triage: decode shape JSON", "key", key, "error", err)
 		}
 	}
 }

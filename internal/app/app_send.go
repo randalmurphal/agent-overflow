@@ -1525,8 +1525,10 @@ func (a *App) resolveSourceProposedPlan(threadID string, source *SourceProposedP
 	var payloadMeta struct {
 		Title string `json:"title"`
 	}
-	if err := json.Unmarshal([]byte(item.PayloadMeta), &payloadMeta); err != nil {
-		slog.Warn("internal/app: decode app_send JSON", "error", err)
+	if strings.TrimSpace(item.PayloadMeta) != "" {
+		if err := json.Unmarshal([]byte(item.PayloadMeta), &payloadMeta); err != nil {
+			slog.Warn("internal/app: decode app_send JSON", "error", err)
+		}
 	}
 	resolved.Title = strings.TrimSpace(payloadMeta.Title)
 	return resolved, nil

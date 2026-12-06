@@ -304,8 +304,10 @@ type mockReport struct {
 
 func decodeMockReport(data json.RawMessage) mockReport {
 	var report mockReport
-	if err := json.Unmarshal(data, &report); err != nil {
-		slog.Warn("cmd/ao-harness: decode cmd_mock JSON", "error", err)
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &report); err != nil {
+			slog.Warn("cmd/ao-harness: decode cmd_mock JSON", "error", err)
+		}
 	}
 	return report
 }

@@ -174,8 +174,10 @@ func classifyItemNotification(threadID, method string, params json.RawMessage, n
 			ItemID string `json:"itemId"`
 			Delta  string `json:"delta"`
 		}
-		if err := json.Unmarshal(params, &fields); err != nil {
-			slog.Warn("internal/provider/codex: decode protocol_item JSON", "error", err)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &fields); err != nil {
+				slog.Warn("internal/provider/codex: decode protocol_item JSON", "error", err)
+			}
 		}
 		return []provider.ProviderEvent{{
 			Kind:      provider.EventCommandOutput,

@@ -486,8 +486,10 @@ func BuildPayloadMeta(payloadKind string, evt provider.ProviderEvent) string {
 		return string(data)
 	case "command_output":
 		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(evt.Meta, &obj); err != nil {
-			slog.Warn("internal/triage: decode payload_items JSON", "error", err)
+		if len(evt.Meta) > 0 {
+			if err := json.Unmarshal(evt.Meta, &obj); err != nil {
+				slog.Warn("internal/triage: decode payload_items JSON", "error", err)
+			}
 		}
 		return buildCommandOutputPayloadMeta(evt.Content, obj)
 	case itemKindThinking, itemKindCompactionReasoning:

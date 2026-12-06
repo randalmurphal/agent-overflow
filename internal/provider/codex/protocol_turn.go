@@ -39,8 +39,10 @@ func classifyTurnNotification(threadID, method string, params json.RawMessage, n
 			} `json:"turn"`
 		}
 		// A field of the wrong type stays empty; the others still decode.
-		if err := json.Unmarshal(params, &p); err != nil {
-			slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+			}
 		}
 		if strings.TrimSpace(p.Diff) == "" {
 			return nil, true
@@ -128,8 +130,10 @@ type turnCompletedParams struct {
 
 func decodeTurnCompletedParams(params json.RawMessage) turnCompletedParams {
 	var decoded turnCompletedParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &decoded); err != nil {
+			slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+		}
 	}
 	return decoded
 }
