@@ -69,7 +69,7 @@ export type LedgerObservation =
       readonly top: number;
       readonly delta: number;
       readonly distFromBottom: number;
-      /** True when an unacknowledged `scrollBy` epoch overlapped this observation. */
+      /** True when pending `scrollBy` epochs leave the direction of this travel unproven. */
       readonly ambiguousShift: boolean;
     };
 
@@ -570,41 +570,25 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     const epochTravel = Math.abs(travel) <= eps ? 0 : travel;
     const totalTravel = epochTravel + preShiftTravel;
 
-    let ambiguousShift = !fullyCommitted;
-    if (fullyCommitted) {
-      if (
-        hasUnacked
-        && travel * prevUnackedSum < 0
-        && Math.abs(travel) <= Math.abs(prevUnackedSum) + eps
-      ) {
-        const bounds = pendingEpochTravelBounds(
-          v,
-          knownTop,
-          preShiftTravel,
-          unackedShifts,
-          unackedShift,
-        );
-        const provenDirection =
-          (totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps);
-        if (!provenDirection) {
-          ambiguousShift = true;
-        }
-      }
-      if (commit) clearUnackedShifts();
-    } else {
-      if (hasUnacked && preShiftTravel !== 0) {
-        const bounds = pendingEpochTravelBounds(
-          v,
-          knownTop,
-          preShiftTravel,
-          unackedShifts,
-          unackedShift,
-        );
-        if ((totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps)) {
-          ambiguousShift = false;
-        }
-      }
-      if (commit && epoch.committedCount > 0) {
+    // An observation is ambiguous only when its direction is unproven: some
+    // commit boundary of the pending shifts explains it as zero travel or the
+    // opposite way. When every boundary agrees on the sign (the bounds share
+    // it), the travel is real in that direction even if its exact magnitude
+    // depends on which shifts the browser has applied. `writeFollow`'s yield
+    // and intent read this one classification, so a move the spring refuses
+    // to overwrite is a move intent can attribute.
+    let ambiguousShift = false;
+    if (
+      hasUnacked
+      && (!fullyCommitted || (travel * prevUnackedSum < 0 && Math.abs(travel) <= Math.abs(prevUnackedSum) + eps))
+    ) {
+      const bounds = pendingEpochTravelBounds(v, knownTop, preShiftTravel, unackedShifts, unackedShift);
+      ambiguousShift = !((totalTravel < -eps && bounds.max < -eps) || (totalTravel > eps && bounds.min > eps));
+    }
+    if (commit) {
+      if (fullyCommitted) {
+        clearUnackedShifts();
+      } else if (epoch.committedCount > 0) {
         unackedShifts.splice(0, epoch.committedCount);
         unackedShift -= epoch.committedDelta;
       }
@@ -645,27 +629,9 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     grid: ScrollGrid,
   ): { liveTop: number; travel: number } | null {
     if (knownTop === null) return null;
-    const raw = scrollEl.scrollTop;
-    if (raw === knownTop && pendingPreShiftTravel === 0) return null;
-    const obs = evaluateObservation(raw, scrollEl, grid, false);
-    if (obs.kind === 'moved' && obs.delta < 0) {
-      if (!obs.ambiguousShift) {
-        return { liveTop: obs.top, travel: obs.delta };
-      }
-      if (unackedShifts.length > 0) {
-        const eps = readbackEpsilon(grid);
-        const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-        const bounds = pendingEpochTravelBounds(
-          clampBounded(raw, maxScroll),
-          knownTop,
-          pendingPreShiftTravel,
-          unackedShifts,
-          unackedShift,
-        );
-        if (bounds.max < -eps) {
-          return { liveTop: obs.top, travel: obs.delta };
-        }
-      }
+    const obs = evaluateObservation(scrollEl.scrollTop, scrollEl, grid, false);
+    if (obs.kind === 'moved' && obs.delta < 0 && !obs.ambiguousShift) {
+      return { liveTop: obs.top, travel: obs.delta };
     }
     return null;
   }
