@@ -58,6 +58,26 @@ function stripComments(source: string): string {
     .replace(/^\s*\/\/.*$/gm, '');
 }
 
+/** Body of the first `function name(...) { ... }` in `code`, brace-matched. */
+function functionBody(code: string, name: string): string {
+  const start = code.search(new RegExp(`function ${name}\\s*\\(`));
+  if (start < 0) throw new Error(`function ${name} not found`);
+  const open = code.indexOf('{', code.indexOf(')', start));
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === '{') depth += 1;
+    else if (code[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return code.slice(open, i + 1);
+    }
+  }
+  throw new Error(`function ${name} is unterminated`);
+}
+
+function count(code: string, pattern: RegExp): number {
+  return code.match(new RegExp(pattern.source, 'g'))?.length ?? 0;
+}
+
 describe('scroll architecture static contracts', () => {
   it('confines DOM scrollTop and scrollBy writes inside utils/scroll/ to ledger.ts', () => {
     const offenders: string[] = [];
@@ -72,6 +92,46 @@ describe('scroll architecture static contracts', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  // A reader's escape ends only on proven arrival (intent's restick, which
+  // takes an ArrivalProof) or on an explicit return to the bottom (the
+  // controller's markAtBottom, behind forceStick, requestBottom 'claim' and the
+  // chip). Any other clear is a path that can pull a reader back.
+  it('clears reader escape only on proven arrival or an explicit return to the bottom', () => {
+    const byName = new Map(productionEntries(scrollSources).map((e) => [e.name, stripComments(e.source)]));
+    const intentCode = byName.get('intent.ts')!;
+    const controllerCode = byName.get('index.svelte.ts')!;
+
+    expect(count(intentCode, /\bsetEscaped\(false\)/)).toBe(1);
+    expect(functionBody(intentCode, 'restickFromUserInput')).toMatch(/\bsetEscaped\(false\)/);
+    expect(count(intentCode, /\bdeps\.setEscaped\(/)).toBe(2);
+    expect(functionBody(intentCode, 'setEscapedFromLock')).toMatch(/\bdeps\.setEscaped\(next\)/);
+    const internalCalls = intentCode.match(/\bsetEscapedFromLock\(([^)]*)\)/g) ?? [];
+    expect(internalCalls.filter((call) => !/^setEscapedFromLock\((true|next: boolean)\)$/.test(call))).toEqual([]);
+
+    const clearSites: string[] = [];
+    for (const [name, code] of byName) {
+      if (/\bsetEscapedFromLock\(\s*false\s*\)/.test(code)) clearSites.push(name);
+    }
+    expect(clearSites).toEqual(['index.svelte.ts']);
+    expect(count(controllerCode, /\bsetEscapedFromLock\(\s*false\s*\)/)).toBe(1);
+    expect(functionBody(controllerCode, 'markAtBottom')).toMatch(/\bsetEscapedFromLock\(\s*false\s*\)/);
+    // The controller's flag is written only by its declaration and intent's setter.
+    expect(controllerCode.match(/\bescapedFromLockState\s*=(?!=)[^;]*;/g)).toEqual([
+      'escapedFromLockState = false;',
+      'escapedFromLockState = next;',
+    ]);
+  });
+
+  it('keeps proximity out of the immediate re-stick and timers out of scroll classification', () => {
+    const intentCode = stripComments(scrollSources['./intent.ts']);
+    // A down input re-sticks at once only while clamped at the bottom; the
+    // landing band is a per-gesture tolerance chosen outside it.
+    expect(functionBody(intentCode, 'recordRecentDownIntent')).not.toMatch(/\bAUTO_FOLLOW_BOTTOM_EPSILON_PX\b/);
+    expect(functionBody(intentCode, 'recordRecentDownIntent')).toMatch(/bottomClampTolerancePx\(\)/);
+    // Scroll events classify synchronously: no deferred check.
+    expect(functionBody(intentCode, 'handleScroll')).not.toMatch(/\bsetTimeout\b|\bqueueMicrotask\b|\brequestAnimationFrame\b/);
   });
 
   it('keeps grid calibration and spring motion bound to writeCalibratedScrollTop and off scrollBy/writeShift', () => {

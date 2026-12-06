@@ -978,7 +978,11 @@ Architectural guardrails:
   `.scrollTop =` or `.scrollBy(...)` outside `ledger.ts` in `utils/scroll/`
   (except `grid.ts`'s detached calibration probe) or inside
   `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
-  transcript container under `components/chat/` with `use:nestedScroll`.
+  transcript container under `components/chat/` with `use:nestedScroll`;
+  clear a reader's escape only in intent's `restickFromUserInput` (which
+  takes an `ArrivalProof`) and the controller's `markAtBottom`; keep the
+  landing band out of the immediate re-stick; classify `scroll` events
+  without a deferred timer.
 - Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
   only through `writeFollow`, which throws in dev/test and declines in
   production while `escapedFromLock` is true (C3) and refuses to overwrite
@@ -986,9 +990,9 @@ Architectural guardrails:
 - Architecture rules backed by owning code and behavior tests:
   - Route custom scrollbars (`OverlayScrollbar`) through
     `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
-  - Never reintroduce deferred scroll-classification timers (`setTimeout`),
-    resize-correlation budgets/windows, or geometry-inferred reader intent
-    (`scrollTop !== knownTop` never implies reader movement by itself).
+  - Never reintroduce resize-correlation budgets/windows or
+    geometry-inferred reader intent (`scrollTop !== knownTop` never implies
+    reader movement by itself).
   - Never call `scrollIntoView()` on a virtualized row or add smooth
     scrolling to `scrollToIndex`.
   - Never read a live estimate callback in `SizeStore` after latching an
