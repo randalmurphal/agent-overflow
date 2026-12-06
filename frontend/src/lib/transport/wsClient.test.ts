@@ -6552,6 +6552,61 @@ describe('pending RPC settlement', () => {
     client.close();
   });
 
+  it('stops flushRPCs immediately when send synchronously closes the socket, keeping remaining unsent calls queued for reconnect', async () => {
+    const client = retryClient();
+    const first = track(client.callByID(1, ['first']));
+    const second = track(client.callByID(RETRY_METHOD, ['second']));
+    const third = track(client.callByID(RETRY_METHOD, ['third']));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const ws1 = MockWebSocket.instances.at(-1)!;
+    const origSend = ws1.send.bind(ws1);
+    let rpcSendCount = 0;
+    ws1.send = (data: string) => {
+      origSend(data);
+      const parsed = JSON.parse(data) as { type?: string };
+      if (parsed.type === 'rpc' && ++rpcSendCount === 1) {
+        // Synchronously close the socket during send of frame 1. Without a
+        // per-iteration readyState check, flushRPCs pops frames 2 and 3 into
+        // onWire after failPending parks/leaves them unsent and silently drops
+        // them in sendFrame().
+        ws1.triggerClose(1006);
+      }
+    };
+
+    ws1.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Frame 1 was on the wire when ws1 dropped (non-allowlisted -> rejected).
+    expect(first.settled).toBe(true);
+    expect(first.error).toBeInstanceOf(DisconnectedError);
+    // Frames 2 and 3 were never sent on ws1 and must remain unsent (not stranded).
+    expect(rpcFrames(ws1)).toHaveLength(1);
+    expect(second.settled).toBe(false);
+    expect(third.settled).toBe(false);
+
+    // Reconnect: frames 2 and 3 flush cleanly in order on the new socket.
+    await vi.advanceTimersByTimeAsync(300);
+    const ws2 = MockWebSocket.instances.at(-1)!;
+    ws2.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const resent = rpcFrames(ws2);
+    expect(resent).toHaveLength(2);
+    expect(resent.map((f) => f.params)).toEqual([['second'], ['third']]);
+    for (const frame of resent) {
+      const params = frame.params as unknown[];
+      ws2.pushFrame({ type: 'rpc', id: frame.id, result: params[0] });
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(second.settled).toBe(true);
+    expect(second.value).toBe('second');
+    expect(third.settled).toBe(true);
+    expect(third.value).toBe('third');
+    client.close();
+  });
+
   // A terminal close of a live socket rejects an allowlisted call rather
   // than parking it: no open follows for its re-send. Revoking the paired
   // session latches pairing-required and force-closes the socket while
