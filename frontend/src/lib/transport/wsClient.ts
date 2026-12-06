@@ -3313,7 +3313,9 @@ export class WSClient {
     if (this.flushingRPCs || !this.ws || this.ws.readyState !== WS_OPEN) return;
     this.flushingRPCs = true;
     try {
-      for (let frame = this.pending.nextForWire(); frame !== undefined; frame = this.pending.nextForWire()) {
+      while (this.ws && this.ws.readyState === WS_OPEN) {
+        const frame = this.pending.nextForWire();
+        if (frame === undefined) break;
         this.sendFrame(frame);
       }
     } finally {

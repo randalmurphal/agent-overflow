@@ -1526,13 +1526,15 @@ func TestThreadReplyAnswersOnceAndRefusesASecondAnswer(t *testing.T) {
 func TestThreadLateReplyIsRefusedOnceTheHoldHasRunOut(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.mockClaude(t, "looking into it")
+	release := f.mockClaudeAfterTheAck(t, "looking into it")
+	f.holdCallerTurn(t)
 	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{
 		Prompt: "what did the profiler say?", WaitSeconds: 0, Notify: true,
 	})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
+	release(t, ack)
 	f.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
 	waitUntil(t, 10*time.Second, func() bool { return f.request(t, ack.Token).DeliveredAt != 0 })
 

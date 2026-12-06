@@ -1481,15 +1481,9 @@ func (s *Subscriber) clearGappedLocked(channel string) {
 }
 
 func (s *Subscriber) buildGapMarkerLocked(channel string, threads map[string]struct{}) (Event, bool) {
-	seq := s.gappedSeq[channel]
-	if seq == 0 && s.bus != nil {
-		if r, ok := s.bus.rings[channel]; ok {
-			seq = r.seq
-		}
-	}
 	marker := Event{
 		Channel:    channel,
-		Seq:        seq,
+		Seq:        s.gappedSeq[channel],
 		Gap:        true,
 		GapThreads: slices.Sorted(maps.Keys(threads)),
 		emitOrder:  s.gappedOrder[channel],

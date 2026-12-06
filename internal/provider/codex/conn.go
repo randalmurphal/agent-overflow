@@ -59,6 +59,10 @@ type connTransport interface {
 	provider.ExitWaiter
 }
 
+// errConnClosed is returned by in-flight or new JSON-RPC requests once the
+// shared connection's readLoop has exited and drained pending waiters.
+var errConnClosed = errors.New("session stopped before request completed")
+
 // Conn owns one live `codex app-server` subprocess, its JSON-RPC framing,
 // request correlation, initialize handshake, and multi-session frame routing.
 type Conn struct {
@@ -68,6 +72,7 @@ type Conn struct {
 	done   chan struct{}
 
 	closing           atomic.Bool
+	readExited        atomic.Bool
 	closeOnce         sync.Once
 	closeErr          error
 	appServerVersion  atomic.Pointer[string]
@@ -204,6 +209,20 @@ func (c *Conn) Done() <-chan struct{} {
 		return nil
 	}
 	return c.done
+}
+
+// isClosed reports whether the connection's read loop has exited (even while
+// process-exit metadata is still being collected before Done closes).
+func (c *Conn) isClosed() bool {
+	if c == nil || c.readExited.Load() {
+		return true
+	}
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Binary returns the Codex binary path this connection was spawned from.
@@ -603,7 +622,7 @@ func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, param
 	c.pendingMu.Lock()
 	if c.pending == nil {
 		c.pendingMu.Unlock()
-		return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
+		return nil, fmt.Errorf("codex: %s: %w", method, errConnClosed)
 	}
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
@@ -650,7 +669,7 @@ func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, param
 		delete(c.pending, id)
 		c.pendingMu.Unlock()
 		if !ok {
-			return nil, fmt.Errorf("codex: %s: session stopped before request completed", method)
+			return nil, fmt.Errorf("codex: %s: %w", method, errConnClosed)
 		}
 		var rpcResp struct {
 			Error *struct {
@@ -996,6 +1015,10 @@ func (c *Conn) snapshotSessions() []*Session {
 
 func (c *Conn) readLoop() {
 	defer func() {
+		// Mark closed BEFORE unblocking pending RPCs so closeShared never
+		// sees a closed-channel error as live while WaitProcessExitErr runs.
+		c.readExited.Store(true)
+
 		// Unblock every pending JSON-RPC request.
 		c.pendingMu.Lock()
 		for id, ch := range c.pending {

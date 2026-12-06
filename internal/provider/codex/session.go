@@ -1212,12 +1212,7 @@ func (s *Session) closeShared() error {
 
 	var closeErrs []error
 	connClosed := func() bool {
-		select {
-		case <-s.conn.Done():
-			return true
-		default:
-			return false
-		}
+		return s.conn.isClosed()
 	}
 
 	if !connClosed() && rootThreadID != "" {
@@ -1245,7 +1240,7 @@ func (s *Session) closeShared() error {
 		// 2. Best-effort background terminal cleanup for this thread only.
 		if !connClosed() {
 			cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
-			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connClosed() && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
+			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connClosed() && !errors.Is(err, errConnClosed) && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 				log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 			}
 			cancelClean()
@@ -1264,13 +1259,13 @@ func (s *Session) closeShared() error {
 				break
 			}
 			if s.conn.isThreadLoaded(childID) {
-				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil && !connClosed() {
+				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
 					closeErrs = append(closeErrs, err)
 				}
 			}
 		}
 		if !connClosed() {
-			if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil && !connClosed() {
+			if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
 				closeErrs = append(closeErrs, err)
 			}
 		}

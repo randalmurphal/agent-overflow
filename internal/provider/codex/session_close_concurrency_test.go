@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -620,5 +621,135 @@ func TestCodexDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	case <-closeDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Codex Session.Close() hung draining pending approval on full stdin pipe")
+	}
+}
+
+// delayedExitTransport gates StderrTail after stdout EOF so tests deterministically
+// hold readLoop after c.pending closes and before c.done closes (no 100ms timeout race).
+type delayedExitTransport struct {
+	*linePipe
+	eofOnce         sync.Once
+	eofCh           chan struct{}
+	exitCh          chan struct{}
+	teardownRelease chan struct{}
+}
+
+func (d *delayedExitTransport) ReadLine() ([]byte, error) {
+	select {
+	case <-d.eofCh:
+		return nil, io.EOF
+	default:
+	}
+	done := make(chan struct{})
+	var line []byte
+	var err error
+	go func() {
+		line, err = d.linePipe.ReadLine()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return line, err
+	case <-d.eofCh:
+		return nil, io.EOF
+	}
+}
+
+func (d *delayedExitTransport) Done() <-chan struct{} { return d.exitCh }
+func (d *delayedExitTransport) StderrTail() string {
+	<-d.teardownRelease
+	return ""
+}
+func (d *delayedExitTransport) closeStdout() { d.eofOnce.Do(func() { close(d.eofCh) }) }
+func (d *delayedExitTransport) Close() error {
+	d.closeStdout()
+	return d.linePipe.Close()
+}
+
+// TestCloseSharedSuppressesUnsubscribeErrorDuringExitWait reproduces the crash
+// window where Conn.readLoop closes pending RPC channels before teardown
+// finishes and closes Conn.Done(). Session.Close() must treat the connection as
+// closed instead of returning a spurious unsubscribe error.
+func TestCloseSharedSuppressesUnsubscribeErrorDuringExitWait(t *testing.T) {
+	t.Parallel()
+	const providerThreadID = "codex-thread-close-exit-wait"
+
+	unsubSent := make(chan struct{}, 1)
+	var pipe *linePipe
+	pipe = newLinePipe(func(data []byte) {
+		var req struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(data, &req) != nil || req.ID == 0 {
+			return
+		}
+		switch req.Method {
+		case "thread/backgroundTerminals/clean":
+			resp, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+			pipe.enqueue(resp)
+		case "thread/unsubscribe":
+			select {
+			case unsubSent <- struct{}{}:
+			default:
+			}
+		}
+	})
+	exitCh := make(chan struct{})
+	close(exitCh) // WaitProcessExitErr returns immediately and blocks inside StderrTail().
+	teardownRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseTeardown := func() { releaseOnce.Do(func() { close(teardownRelease) }) }
+	transport := &delayedExitTransport{
+		linePipe:        pipe,
+		eofCh:           make(chan struct{}),
+		exitCh:          exitCh,
+		teardownRelease: teardownRelease,
+	}
+	conn := newConnWithProcess(transport, nil, "codex")
+	go conn.readLoop()
+	t.Cleanup(func() {
+		releaseTeardown()
+		_ = conn.Close()
+	})
+
+	s := conn.newSession(context.Background(), testThread, Config{ResumeThreadID: providerThreadID}, func(provider.ProviderEvent) {}, false, nil, nil)
+	fresh := conn.registerSession(s, providerThreadID)
+	conn.bindSessionRoot(s, fresh)
+
+	closeErrCh := make(chan error, 1)
+	go func() {
+		closeErrCh <- s.Close()
+	}()
+
+	select {
+	case <-unsubSent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for thread/unsubscribe")
+	}
+
+	// End stdout while teardownRelease holds readLoop inside StderrTail(),
+	// guaranteeing c.pending closes while conn.Done() stays open.
+	transport.closeStdout()
+
+	select {
+	case err := <-closeErrCh:
+		if err != nil {
+			t.Fatalf("Session.Close() error = %v, want nil when shared conn dies during unsubscribe", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Session.Close() timed out after shared conn stdout closed")
+	}
+	// Prove we deterministically exercised the window before conn.Done() closed.
+	select {
+	case <-conn.Done():
+		t.Fatal("conn.Done() closed before teardown gate was released")
+	default:
+	}
+	releaseTeardown()
+	select {
+	case <-conn.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("conn.Done() did not close after releasing teardown gate")
 	}
 }
