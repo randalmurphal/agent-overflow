@@ -1499,11 +1499,12 @@ drain of several messages yields one `queued_command` attachment per
 message, each with its own `source_uuid`.
 
 **Boundary drain of N ≥ 2 (verified in `src/cli/print.ts` ~:1934-2007,
-2.1.257)**: when the CLI drains its command queue at a turn boundary and
+2.1.257; trailing newline on merged-away blocks verified 2.1.336)**: when the CLI drains its command queue at a turn boundary and
 finds N consecutive commands in prompt mode, it **merges them into ONE**
 `type:"user"` JSONL entry. Its `message.content` is the flat
 concatenation of every command's content blocks (string contents are
-newline-joined), and the entry carries only the **LAST** command's uuid.
+newline-joined; from 2.1.336, merged-away members' text blocks carry a
+trailing `"\n"`), and the entry carries only the **LAST** command's uuid.
 The other N-1 uuids are echoed on stdout as `user{isReplay:true}`
 envelopes and are **never written to the session file**. `command_lifecycle`
 `started`/`completed` still fire for every uuid, so acks are no guide to
@@ -3162,7 +3163,9 @@ branch `worktree-<name>` (nested names flatten with `+`), then
 row. The `path` variant enters an existing worktree of the same
 repository (it must appear in `git worktree list`). `ExitWorktree`
 chdirs back to the launch directory, writes `worktreeSession: null`,
-and with `action: "remove"` deletes the directory and the branch. The
+and with `action: "remove"` deletes the directory and the branch (from
+2.1.336, `action: "remove"` returns `is_error: true` when another live
+Claude Code process is running in the same worktree). The
 worktree is LOCKED while entered (`git worktree list --porcelain` shows a
 bare `locked` line), so a plain `git worktree remove --force` refuses it;
 AO's removal lifts the lock first (`gitops.Core.RemoveWorktreeForce`).

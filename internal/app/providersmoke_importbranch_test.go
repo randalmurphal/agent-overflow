@@ -48,6 +48,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/sessionfork"
@@ -254,6 +255,8 @@ func (d *providerSmokeClaudeDriver) runTurn(t *testing.T, turn providerSmokeClau
 		RuntimeMode: provider.RuntimeReadOnly,
 	})
 	cfg.Binary = d.binaryPath
+	cfg.Retention = claude.UserHomeRetention(0)
+	cfg.Reaper = procutiltest.Reaper()
 
 	var (
 		mu        sync.Mutex

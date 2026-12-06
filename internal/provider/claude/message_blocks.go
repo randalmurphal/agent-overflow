@@ -58,7 +58,11 @@ type userContentBlock struct {
 func (b userContentBlock) digest() string {
 	switch b.kind {
 	case "text":
-		return "t:" + hashString(b.text)
+		// Claude Code 2.1.336+ appends a trailing newline to merged-away
+		// prompt commands' text blocks when combining queued messages at a
+		// turn boundary. Trimming trailing newlines keeps outbound and
+		// merged-echo digests identical across CLI versions.
+		return "t:" + hashString(strings.TrimRight(b.text, "\n"))
 	case "image":
 		return "i:" + b.mediaType + ":" + hashString(b.data)
 	default:
