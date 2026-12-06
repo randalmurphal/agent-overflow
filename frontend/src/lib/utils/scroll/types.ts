@@ -447,6 +447,14 @@ export interface UseStickToBottomController {
    */
   markAtBottom(): void;
   /**
+   * Drop cached ledger scroll metrics and the observer's previous-height
+   * baseline without touching reader intent or warm-up state. Used when a
+   * virtualized surface unmounts or transitions to an empty placeholder so
+   * stale pre-unmount scrollability cannot outlive the outgoing content and
+   * the next content mount takes the initial-fire snap path.
+   */
+  resetContentGeometry(): void;
+  /**
    * The reader left the bottom. Flag-only counterpart to `markAtBottom`.
    *
    * Escape is a reader fact, never derived from a placement: only reader

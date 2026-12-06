@@ -25,6 +25,7 @@
 // and every surface asking keeps whatever it did before.
 
 import { createSubscriber } from 'svelte/reactivity';
+import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { networkFetch } from './networkFetch';
 
@@ -156,8 +157,13 @@ export function passkeysUsable(backend: BackendKey = HOME_BACKEND): boolean {
   return offers.get(backend)?.available === true && passkeysSupported();
 }
 
-/** Whether this page has the API at all. Secure contexts only. */
+/**
+ * Whether this page has a usable browser WebAuthn API. Secure browser contexts
+ * only: the native Capacitor shell uses its hardware biometric step-up plugin
+ * rather than WebAuthn against the local `shell.agent-overflow.invalid` origin.
+ */
 export function passkeysSupported(): boolean {
+  if (isNativeShell()) return false;
   return (
     typeof window !== 'undefined' &&
     typeof window.PublicKeyCredential === 'function' &&

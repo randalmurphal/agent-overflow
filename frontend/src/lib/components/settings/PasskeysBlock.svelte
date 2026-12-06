@@ -75,7 +75,8 @@
   const nativeShell = isNativeShell();
   const biometricSnap = $derived(biometricStepUpSnapshot(backend));
   const showBiometricBlock = $derived(
-    nativeShell && (biometricSnap.hardwareAvailable || biometricSnap.enrolledOnBackend),
+    nativeShell &&
+      (biometricSnap.enrolledOnBackend || (biometricSnap.synced && biometricSnap.hardwareAvailable)),
   );
   const biometricActive = $derived(
     biometricSnap.hardwareAvailable &&

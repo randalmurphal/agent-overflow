@@ -494,4 +494,51 @@ describe('timeline restore switch edges', () => {
     expect(h.stick.escapedFromLock).toBe(true);
   });
 
+  it('thread -> placeholder resets cached scroll metrics and observer baseline', () => {
+    const nodes = [leaf('a'), leaf('b'), leaf('c')];
+    const h = (harness = makeHarness(nodes));
+    mountThread(h, 'thread-populated');
+    h.restore.handleSwitchEdgePre('thread-populated', 0);
+    h.restore.maybeRestoreAfterFlush();
+    // Simulate a populated thread whose cached metrics report scrollable overflow (1000 > 600)
+    // and whose scrollTop was moved to 0 before clicking New thread.
+    h.deliverGeometry(1000);
+    h.geom.scrollTop = 0;
+
+    // Click New thread (thread -> placeholder): handleSwitchEdgePre runs while
+    // scrollEl still carries the outgoing thread's 1000px geometry.
+    h.pane.threadId = null;
+    h.pane.scrollStateKey = null;
+    h.pane.items = [];
+    h.restore.handleSwitchEdgePre(null, 1);
+
+    // Virtualizer unmounts on placeholder, shrinking the DOM to non-scrollable.
+    h.setListRefPresent(false);
+    h.geom.scrollHeight = 600;
+    h.geom.contentHeight = 600;
+    h.geom.scrollTop = 0;
+
+    // Wheel-up / PageUp on the empty new-thread screen must NOT read stale
+    // cached scrollHeight > clientHeight and escape stick-to-bottom.
+    h.scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    h.scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    expect(h.stick.escapedFromLock).toBe(false);
+    expect(h.stick.isAtBottom).toBe(true);
+
+    // Sending the first message materializes a new thread; its first geometry
+    // delivery must take the firstFire snap path (not diff against the old
+    // thread's 1000px baseline).
+    h.pane.threadId = 'thread-new';
+    h.pane.scrollStateKey = 'thread-new';
+    h.pane.items = [leaf('first')];
+    h.restore.handleSwitchEdgePre('thread-new', 2);
+    h.setListRefPresent(true);
+    h.geom.scrollHeight = 800;
+    h.geom.contentHeight = 800;
+    h.geom.scrollTop = 0;
+    h.deliverGeometry(800);
+    expect(h.geom.scrollTop).toBe(200);
+    expect(h.stick.isAtBottom).toBe(true);
+  });
+
 });

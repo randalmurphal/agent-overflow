@@ -82,13 +82,28 @@ describe('watchReaderScrollInput', () => {
     expect(inputs()).toBe(1);
   });
 
-  it('counts a touch drag, and not a still finger', () => {
+  it('counts a touch drag, accumulates slow drags, and ignores a still finger', () => {
     const { row, inputs } = setup();
     touch(row, 'touchstart', 10, 10);
     touch(row, 'touchmove', 10, 11);
     expect(inputs()).toBe(0);
-    touch(row, 'touchmove', 10, 40);
+    // Another 1px move accumulates to 2px total travel from the baseline.
+    touch(row, 'touchmove', 10, 12);
     expect(inputs()).toBe(1);
+    touch(row, 'touchmove', 10, 40);
+    expect(inputs()).toBe(2);
+  });
+
+  it('ignores Space on interactive controls and defaultPrevented scroll keys', () => {
+    const { scroller, row, inputs } = setup();
+    const btn = document.createElement('button');
+    scroller.append(btn);
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true }));
+    const prevented = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    row.dispatchEvent(prevented);
+    expect(inputs()).toBe(0);
   });
 
   it('counts a middle-button press, and not a primary press on the content', () => {

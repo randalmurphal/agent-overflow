@@ -673,7 +673,10 @@
   $effect(() => {
     const list = listRef;
     windowMeasured = false;
-    if (!list) return;
+    if (!list) {
+      stick.resetContentGeometry();
+      return;
+    }
     return list.subscribeContentGeometry((sample) => {
       stick.deliverContentGeometry(sample);
       windowMeasured = sample.windowMeasured;

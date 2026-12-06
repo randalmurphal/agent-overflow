@@ -40,8 +40,8 @@ export function watchReaderScrollInput(host: HTMLElement, scroller: () => HTMLEl
   const key = (e: KeyboardEvent) => {
     const el = inside(e);
     if (!el) return;
-    if (SIDE_KEYS.has(e.key) || e.key === ' ') {
-      if (navigationKeyScrolls(e)) onInput();
+    if (SIDE_KEYS.has(e.key)) {
+      if (!e.defaultPrevented && navigationKeyScrolls(e)) onInput();
     } else if (navigationKeyScrollDelta(e, el) !== 0) {
       onInput();
     }
@@ -56,8 +56,8 @@ export function watchReaderScrollInput(host: HTMLElement, scroller: () => HTMLEl
     if (!el || !touch || !at) return;
     const dx = at.clientX - touch.x;
     const dy = at.clientY - touch.y;
-    touch = { x: at.clientX, y: at.clientY };
     if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) return;
+    touch = { x: at.clientX, y: at.clientY };
     if (Math.abs(dy) >= Math.abs(dx) && touchDragConsumedBelow(e.target, el, dy)) return;
     onInput();
   };

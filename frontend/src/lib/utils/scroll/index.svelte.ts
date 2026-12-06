@@ -1272,6 +1272,10 @@ export function createUseStickToBottomController(
     beginReconnectRecovery,
     beginContentReconciliation: observers.beginContentReconciliation,
     markAtBottom,
+    resetContentGeometry: () => {
+      ledger.reset();
+      observers.resetBaseline();
+    },
     markEscaped: () => intent.setEscapedFromLock(true),
     armWarmup: observers.beginWarmup,
     skipWarmup: observers.skipWarmup,

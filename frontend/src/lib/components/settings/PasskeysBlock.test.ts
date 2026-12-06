@@ -500,4 +500,45 @@ describe('<PasskeysBlock>', () => {
       __resetBiometricStepUpStateForTest();
     }
   });
+
+  it('disables Add and hides biometric re-pair prompt on native shell against a v0.0.20 backend', async () => {
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    biometricBridge.current = {
+      isAvailable: vi.fn(async () => ({
+        available: true,
+        strongBoxSupported: true,
+        reason: 'ok',
+      })),
+      hasKey: vi.fn(async () => ({ exists: false })),
+      enrollKey: vi.fn(),
+      commitEnrollment: vi.fn(),
+      discardEnrollment: vi.fn(),
+      signChallenge: vi.fn(),
+      deleteKey: vi.fn(),
+    } as unknown as BiometricKeyPlugin;
+    // v0.0.20 backend with a canonical domain returns passkeysAvailable: true
+    // in /bootstrap.json, while lacking ListPasskeyHosts and DeviceStepUpStatus.
+    setPasskeysAvailableFromBootstrap(true);
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => {
+      throw new Error('method_not_found');
+    });
+    setBindingMock('DeviceStepUpStatus', async () => {
+      throw new Error('method_not_found');
+    });
+
+    try {
+      const { findByRole, queryByTestId } = render(PasskeysBlock);
+      const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(add.disabled).toBe(true));
+      expect(queryByTestId('biometric-step-up-block')).toBeNull();
+    } finally {
+      biometricBridge.current = null;
+      Reflect.deleteProperty(window, 'Capacitor');
+      __resetBiometricStepUpStateForTest();
+    }
+  });
 });

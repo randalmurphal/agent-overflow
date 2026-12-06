@@ -1456,6 +1456,20 @@ describe('WSClient', () => {
       { channel: 'provider:item_event', seq: 0 },
     ] : []);
     expect(recovery.at(-1)).toBe('complete');
+    if (restarted) {
+      // A quiet channel whose post-restart replay emitted zero events must
+      // advance its cursor to the new process's hello replayBaseline (12), so
+      // a subsequent reconnect does not re-request from seq 0.
+      second.triggerClose();
+      await vi.advanceTimersByTimeAsync(125);
+      const third = MockWebSocket.instances[2]!;
+      third.acceptOpen();
+      const thirdReplay = third.sent.find((frame) => frame.type === 'replay')!;
+      expect(thirdReplay.lastSeqByChannel).toMatchObject({
+        'provider:item_event': 2,
+        'provider:turn_completed': 12,
+      });
+    }
     client.close();
   });
 
