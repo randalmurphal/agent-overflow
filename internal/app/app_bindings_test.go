@@ -1155,7 +1155,6 @@ func newTestAppAtStorePath(t *testing.T, dbPath string) *App {
 	app.configDir = t.TempDir()
 	app.setSettingsService(settings.NewService(app.configDir))
 	app.ensureLifeCtx()
-	app.ensureTriageRouter()
 	// The same structural spawn/home isolation setupE2EApp gets. This
 	// fixture is the majority one (~600 call sites); before this call was
 	// here, its defaults left `claude`/`codex` resolvable from PATH and

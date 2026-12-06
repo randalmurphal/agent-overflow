@@ -35,9 +35,6 @@ import (
 // subscription would have to follow spawns.
 func (a *App) installThreadRequestObserver() {
 	a.threadRequests.observerOnce.Do(func() {
-		if a.store != nil {
-			a.ensureTriageRouter()
-		}
 		// Every write to a request reaches the Agents rows of its caller.
 		a.store.OnThreadRequestChanged(a.noteThreadRequestChanged)
 		a.subscribeGlobalTurnObserver(func(threadID string, evt provider.ProviderEvent) {

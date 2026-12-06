@@ -1463,10 +1463,12 @@ func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) 
 	// Simulate the interrupt sequence — pre-ack sample + mark, then the
 	// post-ack bookkeeping persists "Stopped by user" after the flush
 	// messages. We need an open turn in triage for this to work.
-	app.triageRouter().Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID,
 		TurnIndex: 3, Timestamp: time.Now(),
-	})
+	}); err != nil {
+		t.Fatalf("Handle(turn_start): %v", err)
+	}
 	interruptedTurn := app.triageRouter().OpenTurnIndex(thread.ID)
 	stampToken := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, interruptedTurn)
 	stoppedID, err := app.triageRouter().MarkInterrupt(thread.ID, triage.InterruptSample{Turn: interruptedTurn}, stampToken, triage.StoppedByUser)
