@@ -5,10 +5,13 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // runCheckpointLoop starts checkpointLoop in the calling synctest bubble with
@@ -183,15 +186,12 @@ func TestStoreCheckpointsCommitsInTheBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 	var after int64
-	for deadline := time.Now().Add(10 * time.Second); after-before < want && time.Now().Before(deadline); {
-		time.Sleep(5 * time.Millisecond)
+	waitfor.Until(t, "checkpoint to copy the commit", func() bool {
 		if after, err = fileSize(s.path); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if after-before < want {
-		t.Fatalf("database file grew %d bytes with %d free pages to reuse, want the 4 MiB commit copied into it", after-before, freelist)
-	}
+		return after-before >= want
+	})
 }
 
 // The writer does not checkpoint at SQLite's default of 1,000 frames: the
@@ -282,6 +282,17 @@ func TestCheckpointWaitsForAHistoryReadSlot(t *testing.T) {
 	}
 }
 
+type checkpointWaitContext struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (c *checkpointWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
 // A checkpoint checks for quiesced reads after it waits for its slot, so
 // one that was waiting when quiesceReads drained the pool skips instead of
 // running on it.
@@ -296,12 +307,17 @@ func TestCheckpointWaitingForASlotSkipsWhileReadsAreQuiesced(t *testing.T) {
 		err error
 	}
 	done := make(chan result, 1)
+	ctx := &checkpointWaitContext{Context: context.Background(), waiting: make(chan struct{})}
 	go func() {
-		res, err := s.checkpointWAL(context.Background())
+		res, err := s.checkpointWAL(ctx)
 		done <- result{res, err}
 	}()
-	// Let the checkpoint reach its wait for a slot.
-	time.Sleep(100 * time.Millisecond)
+	// Wait until the checkpoint reaches the slot acquisition select.
+	select {
+	case <-ctx.waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("checkpoint did not reach the slot wait")
+	}
 	err := s.quiesceReads(func() error {
 		releases[0]()
 		select {

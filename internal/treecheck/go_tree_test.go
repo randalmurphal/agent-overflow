@@ -26,6 +26,7 @@ type goFileCheck struct {
 func TestEveryGoFile(t *testing.T) {
 	t.Parallel()
 	checks := []goFileCheck{
+		testSleepBudgetCheck(),
 		providerQueueCheck(),
 		wirePayloadCheck(),
 		emitSiteCheck(),
