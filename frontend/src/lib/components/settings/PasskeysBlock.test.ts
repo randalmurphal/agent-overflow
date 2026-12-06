@@ -411,6 +411,20 @@ describe('<PasskeysBlock>', () => {
     __resetPasskeyOfferForTest();
   });
 
+  it('disables Add and points to the remote HTTPS URL when viewing an attached computer whose proxied WS reports current: true', async () => {
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'remote-b.ts.net', url: 'https://remote-b.ts.net/', current: true }),
+    ]);
+    setBindingMock('ListPasskeys', async () => [
+      passkey({ relyingPartyId: 'remote-b.ts.net', usable: true, usableHere: true }),
+    ]);
+
+    const view = render(PasskeysBlockOnComputer, { props: { backend: 'remote-b' } });
+    await view.findByText(/Open https:\/\/remote-b\.ts\.net\/ to use or add passkeys\./);
+    const add = view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+  });
+
   it('renders native hardware biometric confirmation controls with enable and two-step remove', async () => {
     Object.defineProperty(window, 'Capacitor', {
       configurable: true,

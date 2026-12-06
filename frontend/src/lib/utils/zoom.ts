@@ -35,7 +35,7 @@ function adjustFontSize(delta: number): void {
 }
 
 function handleZoomKeydown(e: KeyboardEvent): void {
-  const mod = e.metaKey || e.ctrlKey;
+  const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
   if (!mod) return;
 
   if (e.key === '+' || e.key === '=') {

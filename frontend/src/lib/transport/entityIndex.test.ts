@@ -1,6 +1,6 @@
 import generatedAPI from '../../../bindings/agent-overflow/app.ts?raw';
 import { beforeEach, expect, it } from 'vitest';
-import { __resetEntityIndexForTest, captureThreadMetadataRead, currentThreadRow, forgetBackendEntities, forgetTerminal, noteRowsFromCall, noteTerminal, noteThread, onThreadOwnershipChanged, resolveThreadBackend, projectBackend, terminalBackend, threadBackend } from './entityIndex';
+import { __resetEntityIndexForTest, captureThreadMetadataRead, currentThreadRow, forgetBackendEntities, forgetProject, forgetProjectWorkflowItems, forgetTerminal, noteProject, noteRowsFromCall, noteTerminal, noteThread, noteWorkflowItem, onThreadOwnershipChanged, resolveThreadBackend, projectBackend, terminalBackend, threadBackend, workflowItemBackend } from './entityIndex';
 
 beforeEach(__resetEntityIndexForTest);
 
@@ -150,6 +150,56 @@ it('indexes every generated Thread and Project result without waiting for events
   }
   noteRowsFromCall(0, { id: 'unrelated', ownershipEpoch: 0 }, 'remote');
   expect(threadBackend('unrelated')).toBeUndefined();
+});
+
+it('fences pending workflow, run-map, and project list reads against mid-flight project deletion without keeping tombstones', () => {
+  noteProject('p-deleted', 'mac');
+  noteWorkflowItem('run-map-root', 'mac', 'p-deleted');
+  const detailRead = captureThreadMetadataRead(70120675, 'mac')!;
+  const runMapRead = captureThreadMetadataRead(4156752389, 'mac')!;
+  const listRead = captureThreadMetadataRead(3037887964, 'mac')!;
+  const projectsRead = captureThreadMetadataRead(2721360259, 'mac')!; // ListProjects
+  try {
+    forgetProjectWorkflowItems('p-deleted');
+    forgetProject('p-deleted');
+    noteRowsFromCall(70120675, {
+      item: { id: 'run-deleted', projectId: 'p-deleted', triageThreadId: 't-triage' },
+      phases: [{ threadId: 't-phase' }],
+      units: [{ threadId: 't-unit' }],
+    }, 'mac', detailRead.deletedProjects, detailRead.deletedWorkflowItems);
+    noteRowsFromCall(4156752389, {
+      rootItemId: 'run-map-root',
+      runs: [
+        { itemId: 'run-map-root', phases: [{ threadId: 't-map-root' }] },
+        { itemId: 'run-map-child', units: [{ threadId: 't-map-child' }] },
+      ],
+    }, 'mac', runMapRead.deletedProjects, runMapRead.deletedWorkflowItems);
+    noteRowsFromCall(3037887964, [
+      { id: 'run-deleted-2', projectId: 'p-deleted' },
+      { id: 'run-live', projectId: 'p-live' },
+    ], 'mac', listRead.deletedProjects, listRead.deletedWorkflowItems);
+    noteRowsFromCall(2721360259, [
+      { id: 'p-deleted' },
+      { id: 'p-live' },
+    ], 'mac', projectsRead.deletedProjects, projectsRead.deletedWorkflowItems);
+    expect(projectBackend('p-deleted')).toBeUndefined();
+    expect(projectBackend('p-live')).toBe('mac');
+    expect(workflowItemBackend('run-deleted')).toBeUndefined();
+    expect(workflowItemBackend('run-map-root')).toBeUndefined();
+    expect(workflowItemBackend('run-map-child')).toBeUndefined();
+    expect(workflowItemBackend('run-deleted-2')).toBeUndefined();
+    expect(threadBackend('t-triage')).toBeUndefined();
+    expect(threadBackend('t-phase')).toBeUndefined();
+    expect(threadBackend('t-unit')).toBeUndefined();
+    expect(threadBackend('t-map-root')).toBeUndefined();
+    expect(threadBackend('t-map-child')).toBeUndefined();
+    expect(workflowItemBackend('run-live')).toBe('mac');
+  } finally {
+    detailRead.release();
+    runMapRead.release();
+    listRead.release();
+    projectsRead.release();
+  }
 });
 
 it('does not let a late mutation response reclaim a transferred conversation', () => {

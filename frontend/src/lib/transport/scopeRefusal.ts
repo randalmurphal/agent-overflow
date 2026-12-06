@@ -136,6 +136,15 @@ export const STEP_UP_BIOMETRIC_REFUSAL: ScopeRefusalPresentation = {
 };
 
 /**
+ * Whether this device can satisfy a `step_up_required` refusal on `backend`
+ * with an interactive proof (a WebAuthn passkey or a hardware-backed biometric
+ * device key).
+ */
+export function stepUpProofUsable(backend: BackendKey = HOME_BACKEND): boolean {
+  return passkeysUsable(backend) || biometricStepUpUsable(backend);
+}
+
+/**
  * Which step-up sentence this backend can honestly show, asked per
  * refusal rather than resolved once: the canonical domain and hardware
  * biometric enrollment are live states, so a surface open across a change
@@ -182,12 +191,12 @@ export function isStepUpRefusal(err: unknown): err is TransportError {
  */
 export function presentScope(
   scope: string | undefined | null,
-  backend: BackendKey = HOME_BACKEND,
 ): ScopeRefusalPresentation {
   if (!isScope(scope)) return UNKNOWN_SCOPE_REFUSAL;
   if (scope === 'host') {
-    // Not a grant, so the grant hint would be a false instruction.
-    return stepUpRefusal(backend);
+    // ScopeHost strictly requires host presence (never satisfiable by passkey
+    // or biometric step-up) and cannot be granted to a device.
+    return STEP_UP_REFUSAL;
   }
   if (scope === 'session') return SESSION_REFUSAL;
   return {
@@ -207,7 +216,7 @@ export function scopeRefusalPresentation(
 ): ScopeRefusalPresentation | null {
   const targetBackend = backend ?? (err instanceof TransportError ? err.backend : HOME_BACKEND);
   if (isStepUpRefusal(err)) return stepUpRefusal(targetBackend);
-  if (isScopeRefusal(err)) return presentScope(err.scope, targetBackend);
+  if (isScopeRefusal(err)) return presentScope(err.scope);
   return null;
 }
 

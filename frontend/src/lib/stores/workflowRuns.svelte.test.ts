@@ -40,7 +40,8 @@ import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { trimColdCaches } from '../utils/idleCacheTrim';
 import { addProjectLocal, deleteProjectLocal, resetProjectsForTest } from './projects.svelte';
-import { noteFamilyRowsFromCall, noteProject, workflowItemBackend } from '../transport/entityIndex';
+import { captureThreadMetadataRead, noteFamilyRowsFromCall, noteProject, noteRowsFromCall, projectBackend, workflowItemBackend } from '../transport/entityIndex';
+import { COMPUTER_READ_DEADLINE_MS } from './computerRows';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { takePinnedBackend } from '../transport/backends';
 import { stageBackend } from '../../test/helpers/backends';
@@ -499,5 +500,125 @@ describe('workflowRuns store', () => {
     expect(isWorkflowRecentOpen('p2')).toBe(true);
     resetWorkflowsOverlayForTest();
     resetWorkflowsHomeForTest();
+  });
+
+  it('drops an in-flight unindexed workflow detail and keeps routing cleared when its project is deleted mid-flight', async () => {
+    resetProjectsForTest();
+    noteProject('p1', HOME_BACKEND);
+    noteProject('p2', HOME_BACKEND);
+    const projectRow = (id: string): Project => ({
+      id,
+      name: id,
+      path: `/${id}`,
+      sortPosition: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      archived: false,
+    });
+    addProjectLocal(projectRow('p1'));
+    addProjectLocal(projectRow('p2'));
+
+    let resolveP1!: (value: WorkflowItemDetail) => void;
+    let resolveP2!: (value: WorkflowItemDetail) => void;
+    setBindingMock('WorkflowGetItem', (itemId: string) => new Promise<WorkflowItemDetail>((resolve) => {
+      if (itemId === 'run-unindexed-p1') resolveP1 = resolve;
+      else resolveP2 = resolve;
+    }));
+
+    const p1Read = captureThreadMetadataRead(70120675, HOME_BACKEND)!;
+    const p2Read = captureThreadMetadataRead(70120675, HOME_BACKEND)!;
+    const p1Load = loadWorkflowDetail('run-unindexed-p1');
+    const p2Load = loadWorkflowDetail('run-unindexed-p2');
+
+    deleteProjectLocal('p1');
+
+    const p1Detail = { ...detail('run-unindexed-p1'), item: { id: 'run-unindexed-p1', projectId: 'p1' } } as unknown as WorkflowItemDetail;
+    const p2Detail = { ...detail('run-unindexed-p2'), item: { id: 'run-unindexed-p2', projectId: 'p2' } } as unknown as WorkflowItemDetail;
+    // Simulate real runtime.ts indexing with the active read fence before resolving.
+    try {
+      noteRowsFromCall(70120675, p1Detail, HOME_BACKEND, p1Read.deletedProjects);
+      noteRowsFromCall(70120675, p2Detail, HOME_BACKEND, p2Read.deletedProjects);
+    } finally {
+      p1Read.release();
+      p2Read.release();
+    }
+    resolveP1(p1Detail);
+    resolveP2(p2Detail);
+
+    expect(await p1Load).toBeNull();
+    expect(getWorkflowDetail('run-unindexed-p1')).toBeUndefined();
+    expect(projectBackend('p1')).toBeUndefined();
+    expect(workflowItemBackend('run-unindexed-p1')).toBeUndefined();
+    expect(await p2Load).toEqual(p2Detail);
+    expect(getWorkflowDetail('run-unindexed-p2')).toEqual(p2Detail);
+  });
+
+  it('reconciles surviving runs without reviving deleted project runs when a post-deadline unresolved list reply arrives after runsReadsInFlight returns to 0', async () => {
+    vi.useFakeTimers();
+    resetProjectsForTest();
+    const remoteId = 'remote-late';
+    stageBackend({ id: remoteId });
+    noteProject('p-remote', remoteId);
+    noteProject('p-remote-live', remoteId);
+    addProjectLocal({
+      id: 'p-remote',
+      name: 'p-remote',
+      path: '/p-remote',
+      sortPosition: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      archived: false,
+    });
+    addProjectLocal({
+      id: 'p-remote-live',
+      name: 'p-remote-live',
+      path: '/p-remote-live',
+      sortPosition: 1,
+      createdAt: 0,
+      updatedAt: 0,
+      archived: false,
+    });
+
+    let resolveFirstRemote!: (rows: WorkItem[]) => void;
+    let remoteCalls = 0;
+    setBindingMock('WorkflowListUnresolvedItems', () => {
+      if (takePinnedBackend() === remoteId) {
+        remoteCalls += 1;
+        if (remoteCalls === 1) {
+          return new Promise<WorkItem[]>((resolve) => { resolveFirstRemote = resolve; });
+        }
+        return Promise.resolve([item('run-remote-live', { projectId: 'p-remote-live' })]);
+      }
+      return Promise.resolve([]);
+    });
+
+    try {
+      const hydration = hydrateWorkflowAttention();
+      await vi.advanceTimersByTimeAsync(COMPUTER_READ_DEADLINE_MS + 10);
+      await hydration;
+
+      // Project is deleted AFTER the read deadline (runsReadsInFlight === 0),
+      // while the slow remote share is still pending.
+      deleteProjectLocal('p-remote');
+
+      resolveFirstRemote([
+        item('run-remote-late', { projectId: 'p-remote' }),
+        item('run-remote-live', { projectId: 'p-remote-live' }),
+      ]);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // The superseded late share never revives the deleted project's row.
+      expect(projectBackend('p-remote')).toBeUndefined();
+      expect(workflowItemBackend('run-remote-late')).toBeUndefined();
+
+      // Reconcile refresh restores the surviving project's row and attention badge.
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getWorkflowRuns().map((r) => r.id)).toEqual(['run-remote-live']);
+      expect(getWorkflowAttentionCount()).toBe(1);
+      expect(projectBackend('p-remote')).toBeUndefined();
+      expect(workflowItemBackend('run-remote-late')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

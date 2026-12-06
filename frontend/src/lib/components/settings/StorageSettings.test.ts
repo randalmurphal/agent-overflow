@@ -5,6 +5,11 @@ import { loadSettingsFixture as loadSettings } from '../../../test/helpers/setti
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import type { Settings } from '../../types/settings';
 import { makeSettings } from '../../../test/helpers/settings';
+import { HOME_BACKEND } from '../../transport/backendKey';
+import {
+  __resetBiometricStepUpStateForTest,
+  setBiometricStepUpState,
+} from '../../transport/biometricStepUpState';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { HOST_TIER_REASON } from './settingsComputer';
 
@@ -60,17 +65,36 @@ describe('<StorageSettings> — Retention', () => {
     expect(onText).toContain('Providers delete their own session files under their own settings; Claude sessions Agent Overflow starts keep theirs at least this long.');
   });
 
-  it('renders the retention input inert, saying why, off the host without a passkey', async () => {
+  it('renders the retention input inert, saying why, off the host without a passkey or biometric confirmation', async () => {
     // `retention` is host tier (internal/settings/tier.go): the backend takes
     // the write only under a step-up proof, which a networked page with no
-    // host presence and no passkey cannot give.
+    // host presence and no passkey or biometric key cannot give.
     setPageGrantsFromBootstrap(true);
+    __resetBiometricStepUpStateForTest();
     try {
       const { getByTestId } = render(StorageSettings);
       const input = getByTestId('settings-retention-days') as HTMLInputElement;
       expect(input.disabled).toBe(true);
       expect(input.title).toBe(HOST_TIER_REASON);
+
+      // Enrolling hardware biometric step-up on the HOME backend reactively
+      // enables host-tier controls on upgraded Android phones.
+      setBiometricStepUpState(HOME_BACKEND, {
+        hardwareAvailable: true,
+        enrolledOnBackend: true,
+        localKeyPresent: true,
+        invalidated: false,
+        synced: true,
+      });
+      await waitFor(() => expect(input.disabled).toBe(false));
+      expect(input.title).toBe('');
+
+      // Invalidating the local key disables the host-tier control again.
+      setBiometricStepUpState(HOME_BACKEND, { invalidated: true });
+      await waitFor(() => expect(input.disabled).toBe(true));
+      expect(input.title).toBe(HOST_TIER_REASON);
     } finally {
+      __resetBiometricStepUpStateForTest();
       setPageGrantsFromBootstrap(false);
     }
   });

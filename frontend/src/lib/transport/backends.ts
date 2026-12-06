@@ -827,7 +827,12 @@ function mergeBackendResults(shares: readonly unknown[], homeShare: unknown): un
 export async function callEveryBackend(
   methodId: number,
   args: unknown[],
-  observe?: (result: unknown, backendId: string) => void,
+  observe?: (
+    result: unknown,
+    backendId: string,
+    deletedProjects?: ReadonlySet<string>,
+    deletedWorkflowItems?: ReadonlySet<string>,
+  ) => void,
 ): Promise<unknown> {
   if (computers.length === 1) return callOneBackend(computers[0], methodId, args, observe);
   const targets = computers.slice();
@@ -854,7 +859,7 @@ export async function callEveryBackend(
         anyFulfilled = true;
         entry.lastFanoutError = null;
         shares.push(outcome.value);
-        observe?.(outcome.value, entry.id);
+        observe?.(outcome.value, entry.id, verify[i]?.deletedProjects, verify[i]?.deletedWorkflowItems);
         if (entry.home) homeShare = outcome.value;
         continue;
       }
@@ -872,7 +877,12 @@ async function callOneBackend(
   entry: Entry,
   methodId: number,
   args: unknown[],
-  observe?: (result: unknown, backendId: string) => void,
+  observe?: (
+    result: unknown,
+    backendId: string,
+    deletedProjects?: ReadonlySet<string>,
+    deletedWorkflowItems?: ReadonlySet<string>,
+  ) => void,
 ): Promise<unknown> {
   const verify = captureThreadMetadataRead(methodId, entry.id);
   try {
@@ -883,7 +893,7 @@ async function callOneBackend(
     if (byId.get(entry.id) !== entry) throw removedDuringCall();
     verify?.verify(result);
     entry.lastFanoutError = null;
-    observe?.(result, entry.id);
+    observe?.(result, entry.id, verify?.deletedProjects, verify?.deletedWorkflowItems);
     return result;
   } catch (reason) {
     entry.lastFanoutError = reason;
