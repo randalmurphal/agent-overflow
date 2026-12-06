@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { registerIdleCacheTrimmer, trimColdCaches } from './idleCacheTrim';
 import {
   acquireCachedHtmlFragment,
@@ -25,12 +25,10 @@ import {
   requestItemProjectionSource,
   retainItemProjectionSource,
 } from './itemProjectionSource.svelte';
-import { reportFrontendDiagnostic } from './frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from './frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
-vi.mock('./frontendErrorCapture', () => ({
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 describe('idleCacheTrim', () => {
   afterEach(() => {
@@ -181,4 +179,9 @@ describe('idleCacheTrim', () => {
       unregOk();
     }
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

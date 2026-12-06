@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 const seam = vi.hoisted(() => ({
   native: true,
@@ -25,9 +25,6 @@ const seam = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock('./platform', () => ({
-  isNativeShell: () => seam.native,
-}));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
@@ -79,4 +76,17 @@ describe('registered Capacitor plugin caching', () => {
     expect(await pushPlugin()).toBeNull();
     expect(await speechPlugin()).toBeNull();
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => seam.native,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

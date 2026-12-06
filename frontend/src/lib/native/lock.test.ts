@@ -5,7 +5,7 @@
 // and the resume handler running. So the cover goes up on PAUSE, and what
 // resume decides is whether to PROMPT.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { plugins } = vi.hoisted(() => ({
   plugins: {
@@ -15,9 +15,6 @@ const { plugins } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('./platform', () => ({
-  isNativeShell: () => plugins.nativeShell,
-}));
 
 vi.mock('./plugins', () => ({
   biometricPlugin: async () => ({ authenticate: plugins.authenticate }),
@@ -258,4 +255,17 @@ describe('installAppLock', () => {
     expect(lock.locked()).toBe(false);
     expect(plugins.listeners.size).toBe(0);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => plugins.nativeShell,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

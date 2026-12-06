@@ -28,10 +28,6 @@ const seam = vi.hoisted(() => ({
   cancels: 0,
 }));
 
-vi.mock('../native/platform', () => ({
-  isNativeShell: () => seam.native,
-  nativePlatform: () => (seam.native ? 'android' : 'web'),
-}));
 
 vi.mock('../native/plugins', () => ({
   pushPlugin: async () => seam.bridge,
@@ -199,4 +195,17 @@ describe('notificationTag', () => {
   it('keeps the bare id only when the origin is unknown', () => {
     expect(notificationTag('thread:t-1', '')).toBe('thread:t-1');
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => seam.native,
+    getPlatform: () => (seam.native ? 'android' : 'web'),
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

@@ -1,4 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
+});
+
 import { deferred } from '../../test/helpers/providerAccounts';
 import type { BundleState } from './plugins';
 import type { TransportHello } from '../transport/wsClient';
@@ -10,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(), stage: vi.fn(), discard: vi.fn(), ready: vi.fn(), clear: vi.fn(),
   downloading: vi.fn(), stopped: vi.fn(), stateFails: false,
 }));
-vi.mock('./platform', () => ({ isNativeShell: () => true }));
+
 vi.mock('./plugins', () => ({ bundlePlugin: async () => ({
   state: async () => {
     if (mocks.stateFails) throw new Error('the native store did not answer');

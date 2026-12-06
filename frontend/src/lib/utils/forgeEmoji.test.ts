@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { lex, type Extension } from '../markdown';
-import { reportFrontendDiagnostic } from './frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from './frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { GITHUB_IMAGES, SHORTCODES } from './forgeEmojiTable';
 import * as extensionModule from './forgeEmojiExtension';
 import { decodeForgeEmojiTables, forgeEmojiExtension, type EmojiForge } from './forgeEmojiExtension';
@@ -13,10 +14,6 @@ import {
   resolveForgeEmoji,
 } from './forgeEmoji.svelte';
 
-vi.mock('./frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 type GenericToken = { type: string; raw: string; text?: string; tokens?: GenericToken[] } & Record<string, unknown>;
 
@@ -158,4 +155,9 @@ describe('forge emoji loading', () => {
     expect(resolveForgeEmoji(slot)).toBe(slot);
     expect(forgeEmojiGeneration()).toBe(0);
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

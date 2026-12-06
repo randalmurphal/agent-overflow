@@ -1,3 +1,4 @@
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 // The REMOTE screen's presenter: which frames it puts on screen, which it
 // refuses, and which of them make a sound.
 //
@@ -33,10 +34,7 @@ vi.mock('./notificationSound', async (importOriginal) => ({
 }));
 
 const reportFrontendDiagnostic = vi.fn();
-vi.mock('../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: (message: string, detail?: string) => reportFrontendDiagnostic(message, detail),
-}));
+
 
 const applyNotificationActivated = vi.fn();
 vi.mock('./eventsNotification', async (importOriginal) => ({
@@ -50,10 +48,7 @@ vi.mock('../transport/bootstrap', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/bootstrap')>()),
   pageServedOverLoopback: () => page.loopback,
 }));
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/platform')>()),
-  isNativeShell: () => page.shell,
-}));
+
 
 // This screen's own focus and panes, the facts the attended-screen half of
 // the gate reads. Mocked at the presence module rather than by driving a pane
@@ -378,4 +373,22 @@ describe('the remote browser notification presenter', () => {
     expect(browserNotificationPermission()).toBe('unavailable');
     stop();
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => page.shell,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

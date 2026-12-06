@@ -1,14 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { destinationsOf, embeddedHtmlFor, Lexer, markedImageAttributes, type Extension, type Token } from '../markdown';
 import { buildForgeAttachmentExtension } from './forgeAttachmentExtension';
 import { parseForgeAttachmentHref } from './forgeAttachments';
 import { buildPathLinkExtension } from './pathLinkExtension';
 import type { PRRef } from './prReference';
 
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/platform')>()),
-  isNativeShell: () => false,
-}));
 
 const HEX = '0123456789abcdef0123456789abcdef';
 const GITHUB_PR: PRRef = { forge: 'github', host: 'github.com', namespace: 'acme', repo: 'widget', number: 7 };
@@ -434,4 +430,17 @@ describe('inside link text', () => {
     const [link] = linked(lex(source, fullStack(GITLAB_MR)));
     expect(link.claims.map((each) => each.href)).toEqual([`/uploads/${HEX}/a.png`]);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => false,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

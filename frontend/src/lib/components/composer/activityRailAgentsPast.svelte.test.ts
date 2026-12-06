@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
 import { PAST_FIRST_PAGE, PAST_MORE_PAGE } from './activityRailAgentsPast.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -7,12 +7,9 @@ import { __setBackendStatusForTest } from '../../stores/transportStatus.svelte';
 import { noteThread } from '../../transport/entityIndex';
 import { setupEventListeners } from '../../stores/events';
 import type { ThreadAgentRow } from '../../stores/bindings';
-import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 
-vi.mock('../../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 interface Cursor { settledAt: number; token: string }
 
@@ -773,4 +770,9 @@ describe('the Agents segment\'s Past', () => {
       expect(controller.past.rows[3].placement).toBe('standalone');
     });
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

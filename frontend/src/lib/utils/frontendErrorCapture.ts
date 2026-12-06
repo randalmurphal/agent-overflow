@@ -73,6 +73,11 @@ let consecutiveFlushFailures = 0;
 // Set when the page is off the host or the backend refuses the method
 // (ReportFrontendErrorBatch is host-scoped). See standDown.
 let reporterUnavailable = false;
+let diagnosticObserverForTest: ((message: string, detail?: string) => void) | null = null;
+
+export function setFrontendDiagnosticObserverForTest(observer: (message: string, detail?: string) => void): void {
+  diagnosticObserverForTest = observer;
+}
 
 export function installFrontendErrorCapture(): void {
   if (listenerAbort !== null || typeof window === 'undefined') return;
@@ -176,6 +181,7 @@ export function installFrontendErrorCapture(): void {
  * `stores/threadActivityRuns.svelte.ts`.
  */
 export function reportFrontendDiagnostic(message: string, detail = ''): void {
+  diagnosticObserverForTest?.(message, detail);
   try {
     capture({
       kind: 'diagnostic',
@@ -365,6 +371,7 @@ function takeBatch(): string[] {
 
 /** Test hook: detach listeners and reset module state between cases. */
 export function resetFrontendErrorCaptureForTest(): void {
+  diagnosticObserverForTest = null;
   installDiagnosticsSinkEverywhere(null);
   setClipboardDiagnosticsSink(null);
   setDispatchRefusalDiagnosticsSink(null);

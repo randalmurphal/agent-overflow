@@ -7,10 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 
 const shell = vi.hoisted(() => ({ native: false }));
-vi.mock('../native/platform', () => ({
-  isNativeShell: () => shell.native,
-  nativePlatform: () => 'web',
-}));
+
 
 import { installCompactHistoryBack, isCompactBackSentinel } from './compactHistoryBack.svelte';
 import {
@@ -166,4 +163,17 @@ describe('installCompactHistoryBack', () => {
     await tick();
     expect(isCompactBackSentinel(window.history.state)).toBe(false);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => shell.native,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

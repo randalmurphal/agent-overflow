@@ -1,3 +1,4 @@
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 // The screen's half of the activity recorder: which input reports, how
 // often, on which thread and layout, and what a failed report does. The
 // computer's half (spans, windows, writes) is internal/activity.
@@ -25,9 +26,7 @@ vi.mock('./panes.svelte', () => ({
   paneCommandTarget: () => panes.target,
   getThreadPaneOf: (id: string | null) => (id ? { threadId: panes.threads[id] ?? id } : null),
 }));
-vi.mock('../utils/frontendErrorCapture', () => ({
-  reportFrontendDiagnostic: (message: string, detail = '') => { diagnostics.push([message, detail]); },
-}));
+
 
 let record: ReturnType<typeof setBindingMock>;
 let dispose: () => void;
@@ -251,4 +250,8 @@ describe('activity recorder', () => {
     await vi.advanceTimersByTimeAsync(REPORT_EVERY_MS);
     expect(record).toHaveBeenCalledTimes(1);
   });
+});
+
+beforeEach(() => {
+  setFrontendDiagnosticObserverForTest((message, detail = '') => { diagnostics.push([message, detail]); });
 });

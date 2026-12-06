@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupEventListeners } from './events';
 import { applyTransportGap } from './eventsTransportGap';
-import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import type { RecoveryPhase } from './transportRecovery';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
 import { createThreadPane } from './thread.svelte';
@@ -24,10 +25,7 @@ vi.mock('./transportRecovery', async (importOriginal) => ({
     return () => recovery.delete(fn);
   },
 }));
-vi.mock('../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
+
 
 // worktree:removed is the one signal every worktree removal sends, whoever
 // made it. Thread rows ride thread:updated; the draft composers parked in the
@@ -190,4 +188,9 @@ describe('draft worktree revalidation', () => {
     expect(drafts.unlisted.thread?.workspacePath).toBe('/repo-wt/gone');
     expect(drafts.missing.thread?.workspacePath).toBe('/repo-wt/deleted');
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });
