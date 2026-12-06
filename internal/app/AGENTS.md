@@ -239,7 +239,7 @@ inside a fixed real-time window such as a triage flush timer.
 
 Application tests run in the package directory, where go test starts them,
 since the test cache records each file a test opens by that directory; a
-test reads a file elsewhere in the checkout, such as a committed fixture or
-a whole-tree contract's sources, through `internal/testutil/reporoot`.
+test reads a file elsewhere in the checkout, such as a committed fixture,
+through `internal/testutil/reporoot`.
 Prefer `t.TempDir()` and explicit paths in new tests. Test responsibility-owned behavior in its narrower
 package; keep tests here for binding, lifecycle, and multi-service composition.

@@ -46,6 +46,7 @@ func TestEveryGoFile(t *testing.T) {
 		pageCookieOriginCheck(),
 		cookieNamedByHandCheck(),
 		trackerStringTagCheck(),
+		wholeTreeReadersCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
