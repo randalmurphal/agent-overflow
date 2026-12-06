@@ -158,7 +158,7 @@ it('fences pending workflow, run-map, and project list reads against mid-flight 
   const detailRead = captureThreadMetadataRead(70120675, 'mac')!;
   const runMapRead = captureThreadMetadataRead(4156752389, 'mac')!;
   const listRead = captureThreadMetadataRead(3037887964, 'mac')!;
-  const projectsRead = captureThreadMetadataRead(1826444637, 'mac')!; // ListProjects
+  const projectsRead = captureThreadMetadataRead(2721360259, 'mac')!; // ListProjects
   try {
     forgetProjectWorkflowItems('p-deleted');
     forgetProject('p-deleted');
@@ -178,7 +178,7 @@ it('fences pending workflow, run-map, and project list reads against mid-flight 
       { id: 'run-deleted-2', projectId: 'p-deleted' },
       { id: 'run-live', projectId: 'p-live' },
     ], 'mac', listRead.deletedProjects, listRead.deletedWorkflowItems);
-    noteRowsFromCall(1826444637, [
+    noteRowsFromCall(2721360259, [
       { id: 'p-deleted' },
       { id: 'p-live' },
     ], 'mac', projectsRead.deletedProjects, projectsRead.deletedWorkflowItems);
