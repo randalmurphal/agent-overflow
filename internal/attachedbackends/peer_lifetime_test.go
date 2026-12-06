@@ -9,7 +9,6 @@ import (
 
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -56,10 +55,17 @@ func TestEveryConnectionCheckedOutOfAPairingEndsWithIt(t *testing.T) {
 			m, p := newThreadPeerManager(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			// A call that never gets its answer holds one connection.
+			// A call that never gets its answer holds one connection. Wait until
+			// the peer has read the call frame off the wire so the pairing end
+			// below interrupts an in-flight RPC rather than racing connection
+			// setup or dispatch.
 			hung := make(chan error, 1)
 			go func() { hung <- m.CallThreadPeer(ctx, p.id, "ThreadToolCall", nil) }()
-			waitfor.Until(t, "the hung call's connection", func() bool { return p.opened.Load() == 1 })
+			select {
+			case <-p.called:
+			case <-ctx.Done():
+				t.Fatalf("the hung call never reached the peer: %v", ctx.Err())
+			}
 			err := m.HoldThreadPeer(ctx, p.id, func(call PeerCall) error {
 				var held int32
 				if err := call(ctx, "ThreadToolQuery", &held); err != nil {

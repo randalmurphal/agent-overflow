@@ -11,6 +11,7 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/orphanreaper"
 
@@ -58,9 +59,28 @@ func Require(t testing.TB, pid, parent int) {
 	if int(ppid) != parent {
 		t.Fatalf("sidecar %d parent = %d, want %d", pid, ppid, parent)
 	}
-	args, err := proc.CmdlineSlice()
-	if err != nil {
-		t.Fatalf("read sidecar %d command line: %v", pid, err)
+	// Immediately after fork+Start, Linux's /proc/<pid>/cmdline can briefly
+	// read empty until execve populates argv. Retry only while empty so a
+	// non-empty mismatched command line still fails immediately.
+	var args []string
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		args, err = proc.CmdlineSlice()
+		if err != nil {
+			t.Fatalf("read sidecar %d command line: %v", pid, err)
+		}
+		if len(args) > 0 {
+			break
+		}
+		select {
+		case <-deadline.C:
+			status, _ := proc.Status()
+			t.Fatalf("sidecar %d command line %q lacks %q (status=%v)", pid, args, orphanreaper.SidecarName, status)
+		case <-ticker.C:
+		}
 	}
 	if !slices.Contains(args, orphanreaper.SidecarName) {
 		status, _ := proc.Status()
