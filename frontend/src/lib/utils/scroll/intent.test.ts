@@ -486,6 +486,33 @@ describe('nested-scroller attribution', () => {
       release();
     }
   });
+
+  it('a finger reversal that replaces a nested-owned upward drag keeps the outer travel that drag chained', () => {
+    const h = build();
+    h.state.distanceFromBottom = 0;
+    h.state.knownTop = 1500;
+    h.scrollEl.scrollTop = 1500;
+    const { box, leaf, release } = nestedBox(h, { scrollTop: 30 });
+    try {
+      // The box owns the downward finger drag (content up) while it has room.
+      touch(leaf, 'touchstart', 100);
+      touch(leaf, 'touchmove', 130);
+      expect(h.state.escaped).toBe(false);
+
+      // It reaches its top and the drag chains to the outer scroller, whose
+      // scroll event has not arrived when the finger reverses as it lifts.
+      box.scrollTop = 0;
+      h.scrollEl.scrollTop = 1497;
+      touch(leaf, 'touchmove', 128);
+      expect(h.state.escaped, 'the chained upward travel is the reader\'s').toBe(true);
+
+      h.state.distanceFromBottom = 3;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.state.escaped).toBe(true);
+    } finally {
+      release();
+    }
+  });
 });
 
 describe('keyboard', () => {

@@ -205,9 +205,9 @@ export function readbackEpsilon(grid: ScrollGrid): number {
 }
 
 /**
- * How far from the bottom a scroller may read and still sit at its clamp: the
- * ledger's clamp band plus this engine's readback jitter. Only a scroller this
- * close has nowhere left to go down.
+ * How far from the bottom a scroller may read and still count as clamped: the
+ * ledger's clamp band (a floor-on-write engine can leave a clamped scroller a
+ * pixel short) plus this engine's readback jitter.
  */
 export function bottomClampTolerancePx(grid: ScrollGrid): number {
   return LEDGER_CLAMP_TOLERANCE_PX + readbackEpsilon(grid);
