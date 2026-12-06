@@ -269,13 +269,20 @@ export async function readRow(page: Page, tool: string, shot: (name: string) => 
   const timelineTop = () => timelineOf(row).evaluate((el) => Math.round(el.scrollTop));
   let placedBefore = 0;
   let timelineBefore = 0;
+  let scrollableBefore = false;
   await expandRow(row, async () => {
     placedBefore = await placed();
     timelineBefore = await timelineTop();
+    scrollableBefore = await timelineOf(row).evaluate((el) => el.scrollHeight > el.clientHeight);
   });
   const body = row.getByTestId('tool-call-card-body');
   await expect(body).toBeVisible();
-  expect(Math.abs((await placed()) - placedBefore), `${tool} row moved when it opened; timeline scrollTop ${timelineBefore} -> ${await timelineTop()}`).toBeLessThanOrEqual(1);
+  // Non-scrollable short threads deliberately stay in bottom-follow on upward
+  // keys, so only check row stability when the timeline was already scrollable
+  // and expandRow actually escaped follow.
+  if (scrollableBefore) {
+    expect(Math.abs((await placed()) - placedBefore), `${tool} row moved when it opened; timeline scrollTop ${timelineBefore} -> ${await timelineTop()}`).toBeLessThanOrEqual(1);
+  }
   await expect(body.getByText('Loading…')).toHaveCount(0);
   await expect(row.getByTestId('tool-call-card-ao-undecoded')).toHaveCount(0);
   await expect(body).not.toHaveText(/"[A-Za-z_]+":/);

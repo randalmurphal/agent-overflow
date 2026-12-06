@@ -465,7 +465,7 @@ export function createScrollLedger(options: ScrollLedgerOptions = {}): ScrollLed
     cachedBottomTargetValid = true;
     if (cachedMetricsValid && Number.isFinite(height) && Number.isFinite(viewportHeight)) {
       const padding = Math.max(0, cachedClientHeight - viewportHeight);
-      cachedScrollHeight = Math.max(cachedClientHeight, height + padding);
+      cachedScrollHeight = Math.max(cachedClientHeight, Math.round(height + padding));
     }
   }
 

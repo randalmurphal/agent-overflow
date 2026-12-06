@@ -8645,4 +8645,127 @@ describe('createUseStickToBottomController — write-refusal diagnostics wiring'
       expect(records.filter((r) => r.message.includes(HEALED_MARK))).toHaveLength(2);
     });
   });
+
+  describe('audit regressions — zero-layout escaped input, short-thread touch/key, sub-pixel overflow', () => {
+    it('already-escaped upward wheel and touchmove perform zero synchronous DOM layout reads', () => {
+      const el = document.createElement('div');
+      const content = document.createElement('div');
+      el.appendChild(content);
+      document.body.appendChild(el);
+
+      let topVal = 400;
+      let scrollH = 1000;
+      let clientH = 600;
+      let reads = { scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => { reads.scrollTop += 1; return topVal; },
+        set: (v: number) => { topVal = v; },
+      });
+      Object.defineProperty(el, 'scrollHeight', {
+        configurable: true,
+        get: () => { reads.scrollHeight += 1; return scrollH; },
+      });
+      Object.defineProperty(el, 'clientHeight', {
+        configurable: true,
+        get: () => { reads.clientHeight += 1; return clientH; },
+      });
+
+      const ctrl = createUseStickToBottomController({ externalContentGeometry: true });
+      ctrl.attach(el, content);
+      ctrl.forceStick();
+      ctrl.deliverContentGeometry({
+        height: 1000,
+        width: 400,
+        viewportHeight: 600,
+        windowMeasured: true,
+        maxFirstMeasureCorrectionPx: 0,
+      });
+
+      // Escape upward and commit a scroll away from bottom so the scroller is
+      // escaped and far from the bottom clamp.
+      fireWheel(el, -40, content);
+      topVal = 150;
+      fireScroll(el);
+      expect(ctrl.escapedFromLock).toBe(true);
+
+      // Reset read counters: subsequent upward wheel and touchmove events
+      // while already escaped away from bottom must trigger 0 layout reads.
+      reads = { scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
+      for (let i = 0; i < 10; i++) {
+        fireWheel(el, -20, content);
+      }
+      const fireTouch = (type: string, clientY: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+        Object.defineProperty(ev, 'touches', { value: [{ clientX: 50, clientY }] });
+        content.dispatchEvent(ev);
+      };
+      fireTouch('touchstart', 100);
+      for (let i = 1; i <= 10; i++) {
+        fireTouch('touchmove', 100 + i * 10);
+      }
+      fireTouch('touchend', 200);
+
+      expect(reads).toEqual({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
+      ctrl.detach();
+      el.remove();
+    });
+
+    it('sub-pixel fractional external geometry (<= 1px overflow) does not escape follow on wheel, touch, or key', () => {
+      const el = document.createElement('div');
+      const content = document.createElement('div');
+      el.appendChild(content);
+      document.body.appendChild(el);
+      const g: Geometry = { scrollTop: 0, scrollHeight: 500, clientHeight: 500, contentHeight: 500 };
+      stubGeometry(el, content, g);
+
+      const ctrl = createUseStickToBottomController({ externalContentGeometry: true });
+      ctrl.attach(el, content);
+      ctrl.forceStick();
+      // Sub-pixel DPR measurement: 500.4px content in a 500px viewport rounds
+      // to CSSOM maxScroll === 0 and must not be treated as scrollable.
+      ctrl.deliverContentGeometry({
+        height: 500.4,
+        width: 400,
+        viewportHeight: 500,
+        windowMeasured: true,
+        maxFirstMeasureCorrectionPx: 0,
+      });
+
+      fireWheel(el, -30, content);
+      expect(ctrl.escapedFromLock, 'wheel up on sub-pixel non-scrollable viewport').toBe(false);
+
+      const fireTouch = (type: string, clientY: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+        Object.defineProperty(ev, 'touches', { value: [{ clientX: 50, clientY }] });
+        content.dispatchEvent(ev);
+      };
+      fireTouch('touchstart', 100);
+      fireTouch('touchmove', 130);
+      fireTouch('touchend', 130);
+      expect(ctrl.escapedFromLock, 'touch drag on sub-pixel non-scrollable viewport').toBe(false);
+
+      fireKey(el, 'ArrowUp');
+      fireKey(el, 'PageUp');
+      fireKey(el, 'Home');
+      expect(ctrl.escapedFromLock, 'keyboard up on sub-pixel non-scrollable viewport').toBe(false);
+      expect(ctrl.isSticky).toBe(true);
+
+      // Once real streaming overflow arrives, follow remains active and scrolls to bottom.
+      g.scrollHeight = 900;
+      g.contentHeight = 900;
+      ctrl.deliverContentGeometry({
+        height: 900,
+        width: 400,
+        viewportHeight: 500,
+        windowMeasured: true,
+        maxFirstMeasureCorrectionPx: 0,
+      });
+      expect(ctrl.escapedFromLock).toBe(false);
+      expect(ctrl.isSticky).toBe(true);
+
+      ctrl.detach();
+      el.remove();
+    });
+  });
 });
