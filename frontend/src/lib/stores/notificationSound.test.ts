@@ -6,7 +6,8 @@ import {
   playNotificationCue,
   __unlockNotificationSoundForTest,
 } from './notificationSound';
-import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import {
@@ -14,10 +15,6 @@ import {
   ensureCustomSounds,
 } from './sounds.svelte';
 
-vi.mock('../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 const reported = vi.mocked(reportFrontendDiagnostic);
 
@@ -336,4 +333,9 @@ describe('custom cues', () => {
     expect(builtin.plays).toBe(2);
     teardown();
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

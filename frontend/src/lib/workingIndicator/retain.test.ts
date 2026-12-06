@@ -1,8 +1,9 @@
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_SPRITES, type WorkingSpriteSpec } from './catalog';
 
 const reportFrontendDiagnostic = vi.fn();
-vi.mock('../utils/frontendErrorCapture', () => ({ reportFrontendDiagnostic }));
+
 
 const { retainSpriteImages, __retainedSpriteSrcsForTest } = await import('./retain');
 
@@ -73,4 +74,9 @@ describe('retainSpriteImages', () => {
     retainSpriteImages([]);
     expect(released.onerror).toBeNull();
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

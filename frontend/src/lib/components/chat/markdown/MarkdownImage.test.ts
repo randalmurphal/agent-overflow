@@ -15,12 +15,9 @@ import {
 } from '../../../utils/imageTiers';
 import type { MarkdownImageSource, MarkdownImageVariant } from '../../../utils/markdownImageSource';
 import type { MediaHandle } from '../../../utils/mediaBlobCache';
-import { reportFrontendDiagnostic } from '../../../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../../../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 
-vi.mock('../../../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 const KEY = '["local","gpu","/w","/w/shot.png"]';
 const ORIGINAL = { originalWidth: 3000, originalHeight: 1500, originalBytes: 900_000 };
@@ -504,4 +501,9 @@ describe('<MarkdownImage>', () => {
     hosted.container.querySelector('img')!.dispatchEvent(new Event('error'));
     expect(handed).toHaveBeenCalledTimes(1);
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

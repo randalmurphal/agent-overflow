@@ -3,13 +3,6 @@
 // reports via reportFrontendDiagnostic, and lets sibling consumers finish.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../utils/frontendErrorCapture', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../utils/frontendErrorCapture')>();
-  return {
-    ...actual,
-    reportFrontendDiagnostic: vi.fn(),
-  };
-});
 
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
@@ -20,7 +13,8 @@ import {
   resetItemEventQueue,
 } from './eventsItemStream';
 import { registerTimelineSurface, type TimelineMutation } from './timelineSurfaces';
-import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import type { Item } from '../types/models';
 
 const reported = vi.mocked(reportFrontendDiagnostic);
@@ -151,4 +145,9 @@ describe('eventsItemStream error isolation', () => {
       unsubB();
     }
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

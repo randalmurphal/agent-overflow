@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
 import { backendById, detachBackend, takePinnedBackend } from '../transport/backends';
@@ -13,10 +13,6 @@ import { prependThread, removeThread } from '../stores/threads.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { contentKey } from './fnv1a';
 
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../native/platform')>(),
-  isNativeShell: () => true,
-}));
 
 const versions = new Map<string, string>();
 let schemaReads: string[];
@@ -152,4 +148,17 @@ describe('highlight rendering service', () => {
     mac.setStatus('connected');
     expect(await requestBlockSpans('sh', 'x')).toEqual([{ r: [1, 1] }]);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

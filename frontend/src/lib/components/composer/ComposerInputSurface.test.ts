@@ -23,10 +23,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import type { ControlAccess } from '../../transport/scopes';
 
 const platform = vi.hoisted(() => ({ native: false }));
-vi.mock('../../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native/platform')>()),
-  isNativeShell: () => platform.native,
-}));
+
 
 function makeAttachment(id: string): Attachment {
   return {
@@ -791,4 +788,17 @@ describe('<ComposerInputSurface>', () => {
     expect(save).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => platform.native,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });
