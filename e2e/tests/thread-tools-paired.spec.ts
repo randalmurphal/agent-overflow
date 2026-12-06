@@ -55,7 +55,7 @@ import { launchFrontendClient } from './frontend-client-helpers.js';
 import { startTogether } from './launch-helpers.js';
 import { primeTransferRecipient } from './conversation-transfer-helpers.js';
 import { centerInTimeline } from './standing-agent-home-contents-helpers.js';
-import { capture, captureAgentMessage } from './wake-rows-helpers.js';
+import { awaitSidebarSettled, capture, captureAgentMessage } from './wake-rows-helpers.js';
 import { laterMessage } from './standing-agent-wake-helpers.js';
 import type { ProviderOptionRow } from './thread-tools-helpers.js';
 import { backgroundShellSteps, heldSendIds, openPast, pastRow, pastTotal } from './agents-tray-helpers.js';
@@ -3131,12 +3131,22 @@ test('two assistants with one name on the two computers show and resolve as <nam
 
   // The sidebar and the pane header show the suffix; the titles are unchanged.
   await home.open(page);
+  await awaitSidebarSettled(page);
   const hereRow = page.locator(`[data-sidebar-thread-id="${here.threadIds[0]}"]`);
   const thereRow = page.locator(`[data-sidebar-thread-id="${there.threadIds[0]}"]`);
   await expect(hereRow.getByTestId('thread-row-title')).toHaveText('Night ops-Desk computer');
   await expect(thereRow.getByTestId('thread-row-title')).toHaveText('Night ops-GPU computer');
+  await page.getByTestId('sidebar-sections').evaluate((el) =>
+    Promise.allSettled(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ),
+  );
   await hereRow.click();
   await expect(page.getByTestId('chat-header-title').filter({ visible: true })).toHaveText('Night ops-Desk computer');
+  await thereRow.scrollIntoViewIfNeeded();
   await captureAgentMessage(page, 'assistant-name-clash-sidebar.png', hereRow, thereRow);
   expect((await threadRows(home)).find((row) => row.id === here.threadIds[0])?.title).toBe('Night ops');
   expect((await threadRows(remote)).find((row) => row.id === there.threadIds[0])?.title).toBe('Night ops');

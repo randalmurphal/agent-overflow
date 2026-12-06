@@ -22,10 +22,9 @@ func TestOrphanReaperSidecarExitsOnClose(t *testing.T) {
 	if a.orphanReaper == nil {
 		t.Fatal("startOrphanReaper left no sidecar")
 	}
-	sidecars := orphanreapertest.Sidecars(t, os.Getpid())
-	if len(sidecars) == 0 {
-		t.Fatal("found no reaper sidecar among this process's children")
-	}
+	t.Cleanup(func() { _ = a.orphanReaper.Close() })
+	pid := a.orphanReaper.PID()
+	orphanreapertest.Require(t, pid, os.Getpid())
 	closed := make(chan error, 1)
 	go func() { closed <- a.orphanReaper.Close() }()
 	select {
@@ -35,10 +34,8 @@ func TestOrphanReaperSidecarExitsOnClose(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		// Its group is its own (Setpgid), so ending it ends what it started.
-		for _, pid := range sidecars {
-			if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
-				t.Errorf("kill sidecar group %d: %v", pid, err)
-			}
+		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
+			t.Errorf("kill sidecar group %d: %v", pid, err)
 		}
 		t.Fatal("the sidecar did not exit on EOF")
 	}
