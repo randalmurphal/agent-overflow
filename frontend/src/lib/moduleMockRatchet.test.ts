@@ -17,10 +17,12 @@ it('does not mock the runtime platform or frontend diagnostic capture', () => {
         const argument = node.arguments[0];
         const target = argument && ts.isCallExpression(argument)
           && argument.expression.kind === ts.SyntaxKind.ImportKeyword ? argument.arguments[0] : argument;
-        if (target && ts.isStringLiteralLike(target)
-          && (target.text.endsWith('/native/platform') || (target.text === './platform' && file.includes('/native/'))
-            || target.text.endsWith('/frontendErrorCapture'))) {
-          findings.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1}`);
+        if (target && ts.isStringLiteralLike(target)) {
+          const specifier = target.text.endsWith('.ts') ? target.text.slice(0, -3) : target.text;
+          if (specifier.endsWith('/native/platform') || (specifier === './platform' && file.includes('/native/'))
+            || specifier.endsWith('/frontendErrorCapture')) {
+            findings.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1}`);
+          }
         }
       }
       ts.forEachChild(node, visit);
