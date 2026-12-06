@@ -7,7 +7,7 @@ function pureExpression(node: ts.Node): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node)
     || ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     || ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return false;
-  return ts.forEachChild(node, (child) => pureExpression(child) ? undefined : false) !== false;
+  return ts.forEachChild(node, (child) => pureExpression(child) ? undefined : true) !== true;
 }
 
 export function findPureEffectMirrors(source: string): string[] {
@@ -20,18 +20,27 @@ export function findPureEffectMirrors(source: string): string[] {
   const writes = new Map<string, number>();
   const candidates: string[] = [];
   const write = (name: string): void => { writes.set(name, (writes.get(name) ?? 0) + 1); };
+  function writeTarget(node: ts.Expression): void {
+    while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+    if (ts.isIdentifier(node)) write(node.text);
+  }
   function visit(node: ts.Node): void {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer)
       && (node.initializer.expression.getText(file) === '$state' || node.initializer.expression.getText(file) === '$state.raw')) states.add(node.name.text);
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(node.left)) write(node.left.text);
-    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && ts.isIdentifier(node.operand)) write(node.operand.text);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) writeTarget(node.left);
+    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) writeTarget(node.operand);
     if (ts.isCallExpression(node) && node.expression.getText(file) === '$effect' && node.arguments.length === 1) {
       const fn = node.arguments[0];
-      if (ts.isArrowFunction(fn) && ts.isBlock(fn.body) && fn.body.statements.length === 1) {
-        const stmt = fn.body.statements[0];
+      if (ts.isArrowFunction(fn) && ts.isBlock(fn.body) && fn.body.statements.length > 0) {
+        const statements = fn.body.statements;
+        const locals = statements.slice(0, -1);
+        const stmt = statements[statements.length - 1];
         if (ts.isExpressionStatement(stmt) && ts.isBinaryExpression(stmt.expression)
           && stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(stmt.expression.left)
-          && pureExpression(stmt.expression.right)) candidates.push(stmt.expression.left.text);
+          && pureExpression(stmt.expression.right)
+          && locals.every((local) => ts.isVariableStatement(local) && (local.declarationList.flags & ts.NodeFlags.Const) !== 0
+            && local.declarationList.declarations.every((decl) => ts.isIdentifier(decl.name) && decl.name.text !== (stmt.expression as ts.BinaryExpression).left.getText(file)
+              && !!decl.initializer && pureExpression(decl.initializer)))) candidates.push(stmt.expression.left.text);
       }
     }
     ts.forEachChild(node, visit);
@@ -45,7 +54,8 @@ export function findPureEffectMirrors(source: string): string[] {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { for (const child of node) template(child); return; }
     const n = node as Record<string, unknown>;
-    const target = (n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : n.type === 'BindDirective' ? n.expression : null) as { type?: string; name?: string } | null;
+    let target = (n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : n.type === 'BindDirective' ? n.expression : null) as { type?: string; name?: string; object?: unknown } | null;
+    while (target?.type === 'MemberExpression') target = target.object as typeof target;
     if (target?.type === 'Identifier' && target.name) write(target.name);
     for (const value of Object.values(n)) template(value);
   }
