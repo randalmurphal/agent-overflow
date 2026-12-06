@@ -13,6 +13,7 @@
 
 import { dirname, join, resolve, sep } from 'node:path';
 import ts from 'typescript';
+import { findPureEffectMirrors } from '../test/pureMirrorScan';
 import { describe, expect, it } from 'vitest';
 import {
   SRC_ROOT,
@@ -2020,5 +2021,29 @@ describe('architecture', () => {
       'Wire a trim/clear function into utils/idleCacheTrim.ts (eager modules) or call registerIdleCacheTrimmer()'
       + ' (lazy modules like Mermaid/Math).',
     );
+  });
+});
+
+describe('pure effect mirrors', () => {
+  it('derives private state directly instead of synchronizing it in an effect', () => {
+    const findings = SCANNED.files(/\.svelte$/, join(SRC_ROOT, 'lib', 'components')).flatMap((file) =>
+      findPureEffectMirrors(SCANNED.text(file)).map((name) => `${repoPath(file)}: ${name}`),
+    );
+    expect(findings).toEqual([]);
+  });
+
+  it('distinguishes pure mirrors from editable state and side effects', () => {
+    expect(findPureEffectMirrors(`<script>let mirror = $state(0); let input = $state(1); $effect(() => { mirror = input + 1; });</script>{mirror}`)).toEqual(['mirror']);
+    expect(findPureEffectMirrors(`<script>let mirror = $state(0); let input = $state(1); $effect(() => { const next = input + 1; mirror = next; });</script>{mirror}`)).toEqual(['mirror']);
+    expect(findPureEffectMirrors(`<script>let value = $state(''); let input = ''; $effect(() => { value = input || value; });</script>{value}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let value = $state(''); let input = ''; $effect(() => { const previous = value; value = input || previous; });</script>{value}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; });</script><input bind:value={draft.label} />`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; });</script><input oninput={() => draft.label = 'edit'} />`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; }); function edit() { draft.label = 'edit'; }</script>{draft.label}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let mirror = $state(0); $effect(() => { const next = acquire(); mirror = next; });</script>{mirror}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let mirror = $state(null); let input = true; $effect(() => { const next = input; mirror = next ? acquire() : null; });</script>{mirror}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let value = $state(0); let input = $state(1); $effect(() => { value = input; });</script><input bind:value />`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let value = $state(0); let input = $state(1); $effect(() => { value = input; });</script><button onclick={() => value++}>Edit</button>`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let value = $state(null); $effect(() => { value = acquire(); });</script>{value}`)).toEqual([]);
   });
 });
