@@ -36,6 +36,7 @@ func TestEveryGoFile(t *testing.T) {
 		containerListCheck(),
 		sharedStringHelpersCheck(),
 		sortedKeysCheck(),
+		localWaitForCheck(),
 		surfacesGateCheck(),
 		keychainSeamCheck(),
 		gitSpawnCheck(),
