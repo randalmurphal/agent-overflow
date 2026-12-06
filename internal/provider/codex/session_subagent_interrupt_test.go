@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,5 +197,253 @@ func TestInterruptSubagentDrainsOnlyTargetChildApprovals(t *testing.T) {
 	}
 	if !s.approvals.Claim("sibling-approval", provider.EventApprovalResolved) {
 		t.Fatal("target child stop drained the sibling approval")
+	}
+}
+
+func TestInterruptSubagentDoesNotPanicWhenSessionClosesMidInterrupt(t *testing.T) {
+	t.Parallel()
+	var events []provider.ProviderEvent
+	var s *Session
+	s = &Session{
+		threadID: "ao-thread",
+		collab: sessionCollabState{
+			childParentByThread: map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{
+				// Pending child has empty turnID and generation 0, which used to
+				// bypass finishChildInterrupt's generation check and write to a
+				// nil childRuntimeByThread map after Close() zeroed s.collab.
+				"child": {phase: childRuntimePending},
+			},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			events = append(events, ev)
+		},
+		interruptChildTurnFn: func(context.Context, string, string) error {
+			if err := s.Close(); err != nil {
+				t.Errorf("Close() during interrupt: %v", err)
+			}
+			return nil
+		},
+	}
+
+	stopped, err := s.InterruptSubagent(context.Background(), "spawn")
+	if err != nil {
+		t.Fatalf("InterruptSubagent err = %v, want nil", err)
+	}
+	if !stopped {
+		t.Fatal("expected interrupt RPC completion to report stopped=true")
+	}
+	if len(events) != 0 {
+		t.Fatalf("expected no post-close status events, got %+v", events)
+	}
+	s.mu.Lock()
+	runtimeMap := s.collab.childRuntimeByThread
+	s.mu.Unlock()
+	if runtimeMap != nil {
+		t.Fatalf("expected closed session childRuntimeByThread to remain nil, got %+v", runtimeMap)
+	}
+}
+
+func TestClosedSessionGuardsChildRuntimeAndRouteRegistration(t *testing.T) {
+	t.Parallel()
+	conn := &Conn{
+		byThread:    make(map[string]*Session),
+		bySessionID: make(map[string]*Session),
+		loaded:      make(map[string]struct{}),
+		allSessions: make(map[*Session]struct{}),
+	}
+	s := &Session{
+		threadID: "ao-thread",
+		conn:     conn,
+		collab: sessionCollabState{
+			childParentByThread:  map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{"child": {phase: childRuntimePending}},
+		},
+	}
+	conn.allSessions[s] = struct{}{}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+	conn.detachSession(s, "", "", []string{"child"})
+
+	if s.recordChildTurnStarted("child", "turn-1") {
+		t.Fatal("recordChildTurnStarted succeeded on closed session")
+	}
+	if s.recordChildTurnCompleted("child", "turn-1") {
+		t.Fatal("recordChildTurnCompleted succeeded on closed session")
+	}
+	if conn.registerChildRoute("child", s) {
+		t.Fatal("registerChildRoute claimed frames on closed/detached session")
+	}
+	conn.routesMu.Lock()
+	_, routed := conn.byThread["child"]
+	conn.routesMu.Unlock()
+	if routed {
+		t.Fatal("registerChildRoute re-inserted closed session into byThread")
+	}
+	s.mu.Lock()
+	runtimeMap := s.collab.childRuntimeByThread
+	s.mu.Unlock()
+	if runtimeMap != nil {
+		t.Fatalf("closed session reallocated childRuntimeByThread: %+v", runtimeMap)
+	}
+}
+
+func TestInterruptSubagentDoesNotEmitOrMutateWhenCloseFinishesDuringApprovalDrain(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	pipe := newLinePipe(func(line []byte) {
+		var frame map[string]json.RawMessage
+		if json.Unmarshal(line, &frame) == nil && string(frame["id"]) == "42" {
+			enterOnce.Do(func() { close(entered) })
+			<-release
+		}
+	})
+	conn := &Conn{
+		proc:        pipe,
+		byThread:    make(map[string]*Session),
+		bySessionID: make(map[string]*Session),
+		loaded:      make(map[string]struct{}),
+		allSessions: make(map[*Session]struct{}),
+		pending:     make(map[int64]chan json.RawMessage),
+		done:        make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		pipe.exit()
+	})
+
+	var eventsMu sync.Mutex
+	var events []provider.ProviderEvent
+	s := &Session{
+		threadID: "ao-thread",
+		conn:     conn,
+		ownsConn: false,
+		collab: sessionCollabState{
+			childParentByThread: map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{
+				"child": {phase: childRuntimeRunning, turnID: "turn-1", generation: 1},
+			},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+		interruptChildTurnFn: func(context.Context, string, string) error { return nil },
+	}
+	conn.allSessions[s] = struct{}{}
+	s.approvals.TrackScoped("42", provider.EventApprovalResolved, nil, "child")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.InterruptSubagent(context.Background(), "spawn")
+		done <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for scoped approval drain write")
+	}
+
+	// Close finishes while the scoped approval drain is blocked writing to the
+	// pipe. Because the approval was already removed from s.approvals, Close
+	// completes teardown and zeroes childLifecycleRevision before release.
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() during approval drain: %v", err)
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("InterruptSubagent err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for InterruptSubagent to return")
+	}
+
+	eventsMu.Lock()
+	gotEvents := append([]provider.ProviderEvent(nil), events...)
+	eventsMu.Unlock()
+	teardownIdx := -1
+	for i, ev := range gotEvents {
+		if ev.Kind == provider.EventSessionStatus && ev.Content == "disconnected" {
+			teardownIdx = i
+			break
+		}
+	}
+	if teardownIdx < 0 {
+		t.Fatalf("expected teardown disconnected status event, got %+v", gotEvents)
+	}
+	if len(gotEvents) != teardownIdx+1 {
+		t.Fatalf("unexpected events emitted after disconnect: %+v", gotEvents[teardownIdx+1:])
+	}
+
+	s.childLifecycleMu.Lock()
+	rev := s.childLifecycleRevision
+	s.childLifecycleMu.Unlock()
+	if rev != nil {
+		t.Fatalf("closed session recreated childLifecycleRevision: %+v", rev)
+	}
+}
+
+func TestEmitRecoveredChildStatusSkipsAfterDisconnect(t *testing.T) {
+	t.Parallel()
+	var eventsMu sync.Mutex
+	var events []provider.ProviderEvent
+	s := &Session{
+		threadID: "ao-thread",
+		collab: sessionCollabState{
+			childParentByThread:  map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+	}
+
+	// Simulate an unexpected EOF disconnect: onConnClosed emits teardown
+	// (setting teardownEmitted=true) while s.closing remains false.
+	s.onConnClosed(nil, false)
+	if s.closing.Load() {
+		t.Fatal("expected unexpected disconnect to leave closing=false")
+	}
+
+	eventsMu.Lock()
+	beforeCount := len(events)
+	eventsMu.Unlock()
+
+	recovered := provider.ProviderEvent{
+		Kind:            provider.EventSubagentStatus,
+		ThreadID:        "ao-thread",
+		ParentToolUseID: "spawn",
+		TurnID:          "turn-recovered",
+		Meta:            json.RawMessage(`{"status":"running"}`),
+	}
+	if s.emitRecoveredChildStatus("child", 0, recovered) {
+		t.Fatal("emitRecoveredChildStatus succeeded after teardown disconnect")
+	}
+
+	eventsMu.Lock()
+	afterCount := len(events)
+	eventsMu.Unlock()
+	if afterCount != beforeCount {
+		t.Fatalf("emitRecoveredChildStatus emitted %d event(s) after disconnect", afterCount-beforeCount)
+	}
+	s.mu.Lock()
+	_, mutated := s.collab.childRuntimeByThread["child"]
+	s.mu.Unlock()
+	if mutated {
+		t.Fatal("emitRecoveredChildStatus mutated childRuntimeByThread after disconnect")
 	}
 }

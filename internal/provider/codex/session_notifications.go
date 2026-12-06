@@ -196,6 +196,13 @@ func (s *Session) interceptChildNotification(
 		event := s.childStatusEvent(providerThreadID, parentToolUseID, status)
 		if event != nil {
 			s.mu.Lock()
+			if s.closing.Load() {
+				s.mu.Unlock()
+				return true
+			}
+			if s.collab.childRuntimeByThread == nil {
+				s.collab.childRuntimeByThread = make(map[string]childRuntimeState)
+			}
 			runtime := s.collab.childRuntimeByThread[providerThreadID]
 			event.TurnID = runtime.turnID
 			if status == "running" {
@@ -303,7 +310,7 @@ func (s *Session) classifyAndEmitNotification(
 		// routes it to the right prompt and ignores echoes of our own response.
 		for _, event := range events {
 			if released, pending := s.approvals.Cancel(event.ItemID); pending {
-				s.resolveDrainedApproval(context.Background(), released, "lost", false)
+				s.resolveDrainedApproval(context.Background(), released, "lost", false, true)
 			}
 		}
 		return

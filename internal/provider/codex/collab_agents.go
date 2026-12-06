@@ -208,6 +208,10 @@ func (s *Session) observeAndEmitChildLifecycle(providerThreadID string, events [
 	}
 	s.armChildMailboxRead(providerThreadID)
 	s.childLifecycleMu.Lock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		s.childLifecycleMu.Unlock()
+		return
+	}
 	if s.childLifecycleRevision == nil {
 		s.childLifecycleRevision = make(map[string]uint64)
 	}
@@ -215,6 +219,9 @@ func (s *Session) observeAndEmitChildLifecycle(providerThreadID string, events [
 	s.eventMu.Lock()
 	s.childLifecycleMu.Unlock()
 	defer s.eventMu.Unlock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		return
+	}
 	for _, event := range events {
 		s.emitEventLocked(event)
 	}
@@ -435,7 +442,7 @@ func (s *Session) emitChildErrorStatusEvent(providerThreadID, parentToolUseID st
 func (s *Session) emitRecoveredChildStatus(providerThreadID string, expectedRevision uint64, event provider.ProviderEvent) bool {
 	s.mu.Lock()
 	s.childLifecycleMu.Lock()
-	if s.childLifecycleRevision[providerThreadID] != expectedRevision {
+	if s.closing.Load() || s.teardownEmitted.Load() || s.childLifecycleRevision[providerThreadID] != expectedRevision {
 		s.childLifecycleMu.Unlock()
 		s.mu.Unlock()
 		return false
@@ -467,6 +474,9 @@ func (s *Session) emitRecoveredChildStatus(providerThreadID string, expectedRevi
 	s.childLifecycleMu.Unlock()
 	s.mu.Unlock()
 	defer s.eventMu.Unlock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		return false
+	}
 	s.emitEventLocked(event)
 	return true
 }

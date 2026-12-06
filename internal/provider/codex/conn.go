@@ -889,6 +889,11 @@ func (c *Conn) registerChildRoute(childThreadID string, s *Session) bool {
 	var claimed *childHold
 	var refused int
 	c.routesMu.Lock()
+	_, attached := c.allSessions[s]
+	if s.closing.Load() || (len(c.allSessions) > 0 && !attached) {
+		c.routesMu.Unlock()
+		return false
+	}
 	c.byThread[childThreadID] = s
 	c.loaded[childThreadID] = struct{}{}
 	if hold := c.takeHoldLocked(childThreadID); hold != nil {

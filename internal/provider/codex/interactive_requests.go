@@ -54,17 +54,17 @@ func (s *Session) drainPendingApprovals(decisionWord string, closeSession bool, 
 
 func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decisionWord string, closeSession bool, writeResponse bool) {
 	for _, released := range s.approvals.Drain(closeSession) {
-		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse)
+		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse, false)
 	}
 }
 
 func (s *Session) drainPendingApprovalsForScopeCtx(ctx context.Context, scope, decisionWord string, writeResponse bool) {
 	for _, released := range s.approvals.DrainScope(scope) {
-		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse)
+		s.resolveDrainedApproval(ctx, released, decisionWord, writeResponse, true)
 	}
 }
 
-func (s *Session) resolveDrainedApproval(ctx context.Context, released provider.ResolvedApproval, decisionWord string, writeResponse bool) {
+func (s *Session) resolveDrainedApproval(ctx context.Context, released provider.ResolvedApproval, decisionWord string, writeResponse bool, onlyIfOpen bool) {
 	if writeResponse {
 		s.writeDrainResponse(ctx, released, decisionWord)
 	}
@@ -77,6 +77,10 @@ func (s *Session) resolveDrainedApproval(ctx context.Context, released provider.
 	}
 	if released.Scope != "" && released.Scope != s.rootThreadID() {
 		event.ParentToolUseID = s.parentToolUseForProviderThread(released.Scope)
+	}
+	if onlyIfOpen {
+		s.emitEventIfOpen(event)
+		return
 	}
 	s.emitEvent(event)
 }

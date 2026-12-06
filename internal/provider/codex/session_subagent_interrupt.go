@@ -45,6 +45,10 @@ func (s *Session) interruptSubagentIfCurrent(
 	}
 
 	s.mu.Lock()
+	if s.closing.Load() {
+		s.mu.Unlock()
+		return false, nil
+	}
 	owned := false
 	targets := make([]childInterruptTarget, 0, 1)
 	for childThreadID, parentToolUseID := range s.collab.childParentByThread {
@@ -108,6 +112,9 @@ func (s *Session) interruptChildTurn(ctx context.Context, childThreadID, turnID 
 func (s *Session) restoreChildAfterFailedInterrupt(target childInterruptTarget) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing.Load() || s.collab.childRuntimeByThread == nil {
+		return
+	}
 	runtime := s.collab.childRuntimeByThread[target.threadID]
 	if runtime.phase != childRuntimeStopping || runtime.generation != target.generation {
 		return
@@ -121,11 +128,15 @@ func (s *Session) restoreChildAfterFailedInterrupt(target childInterruptTarget) 
 }
 
 // finishChildInterrupt returns false when a newer child turn won the race
-// while the RPC was in flight. The old turn stopped, but the launch remains
-// live and must not receive a synthetic terminal status.
+// while the RPC was in flight or the session closed during teardown. The old
+// turn stopped, but the launch remains live (or the session is gone) and must
+// not receive a synthetic terminal status.
 func (s *Session) finishChildInterrupt(target childInterruptTarget) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing.Load() || s.collab.childRuntimeByThread == nil {
+		return false
+	}
 	runtime := s.collab.childRuntimeByThread[target.threadID]
 	if target.turnID != "" && runtime.generation != target.generation {
 		return false
@@ -143,6 +154,9 @@ func (s *Session) recordChildTurnStarted(providerThreadID, turnID string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing.Load() {
+		return false
+	}
 	if s.collab.childRuntimeByThread == nil {
 		s.collab.childRuntimeByThread = make(map[string]childRuntimeState)
 	}
@@ -164,6 +178,12 @@ func (s *Session) recordChildTurnCompleted(providerThreadID, turnID string) bool
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing.Load() {
+		return false
+	}
+	if s.collab.childRuntimeByThread == nil {
+		s.collab.childRuntimeByThread = make(map[string]childRuntimeState)
+	}
 	runtime := s.collab.childRuntimeByThread[providerThreadID]
 	turnID = strings.TrimSpace(turnID)
 	if runtime.turnID != "" && turnID != "" && runtime.turnID != turnID {

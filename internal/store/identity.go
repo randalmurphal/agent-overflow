@@ -621,7 +621,7 @@ func (s *Store) SetDeviceStepUpKeyForLiveSession(deviceID, sessionID, publicKeyJ
 		           AND s.device_id = devices.id
 		           AND s.activated_at != 0
 		           AND s.revoked_at IS NULL
-		           AND ((s.binding_class = 'loopback-only' AND s.expires_at = 0) OR s.expires_at > ?)
+		           AND ((s.binding_class = 'loopback-only' AND s.expires_at IS NULL) OR s.expires_at > ?)
 		    )`,
 		publicKeyJWK, thumbprint, level, now, deviceID, thumbprint, sessionID, now,
 	)
