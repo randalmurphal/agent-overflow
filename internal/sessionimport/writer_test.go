@@ -1089,3 +1089,17 @@ func TestBuildReadsTheSendMessageAckAndStampsTheRecipient(t *testing.T) {
 		t.Errorf("refused send meta.is_error = %v, want true", refusedMeta["is_error"])
 	}
 }
+
+func TestBuildRejectsMalformedCommandResultMeta(t *testing.T) {
+	st := newTestStore(t)
+	thread := seedThread(t, st, testThreadID, "codex", t.TempDir())
+	_, _, err := NewWriter(st, thread).Build([]importir.Event{{
+		ProviderEvent: provider.ProviderEvent{
+			Kind: provider.EventCommandResult, ThreadID: testThreadID,
+			ItemID: "result", Content: "output", Meta: json.RawMessage(`{"agentResult":42}`), Timestamp: at(1),
+		}, SourceUUID: "line:1",
+	}})
+	if err == nil || !strings.Contains(err.Error(), "command result meta") {
+		t.Fatalf("error = %v, want command result meta decode failure", err)
+	}
+}

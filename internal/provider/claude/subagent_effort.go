@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -188,7 +189,9 @@ func (p *Parser) observeRequestEffort(raw map[string]json.RawMessage, parentTool
 		return
 	}
 	var effort string
-	_ = json.Unmarshal(value, &effort)
+	if err := json.Unmarshal(value, &effort); err != nil {
+		effort = ""
+	}
 	effort = strings.TrimSpace(effort)
 	if !IsLiveEffortTier(effort) {
 		effort = ""
@@ -285,7 +288,9 @@ func (p *Parser) agentLaunchStamps(toolName, toolUseID, parentToolUseID string, 
 	launcher := p.launcherOf(parentToolUseID)
 	var decoded agentEffortInput
 	if len(input) > 0 {
-		_ = json.Unmarshal(input, &decoded)
+		if err := json.Unmarshal(input, &decoded); err != nil {
+			slog.Warn("internal/provider/claude: decode subagent_effort JSON", "error", err)
+		}
 	}
 	launch := agentLaunchEffort{
 		inherited: launcher.effort, inheritedAlternatives: launcher.alternatives,
@@ -367,7 +372,9 @@ func (p *Parser) subagentModelReport(raw map[string]json.RawMessage, launchID, m
 	p.agentModelReported(launchID, model).apply(fields)
 	if value, ok := raw[RequestEffortKey]; ok {
 		var effort string
-		_ = json.Unmarshal(value, &effort)
+		if err := json.Unmarshal(value, &effort); err != nil {
+			effort = ""
+		}
 		// "" is a request that named no effort; a tier AO cannot name is
 		// left unrecorded.
 		if _, done := p.runEffortReported.get(launchID); !done {

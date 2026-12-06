@@ -355,7 +355,9 @@ func (b *builder) commandResult(evt importir.Event) error {
 
 	var resultMeta provider.CommandResultMeta
 	if len(evt.Meta) > 0 {
-		_ = json.Unmarshal(evt.Meta, &resultMeta)
+		if err := json.Unmarshal(evt.Meta, &resultMeta); err != nil {
+			return fmt.Errorf("command result meta %s: %w", itemID, err)
+		}
 	}
 	shaped, err := triage.BuildCommandResultRowWithAgentResult(text, resultMeta.AgentResult)
 	if err != nil {

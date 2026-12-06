@@ -94,7 +94,9 @@ func (p *Parser) parseAssistant(threadID string, raw map[string]json.RawMessage,
 	// string when it is.
 	var parentToolUseID string
 	if v, ok := raw["parent_tool_use_id"]; ok {
-		_ = json.Unmarshal(v, &parentToolUseID)
+		if err := json.Unmarshal(v, &parentToolUseID); err != nil {
+			parentToolUseID = ""
+		}
 	}
 	// Silence the unused-line warning. `line` is kept on the signature to
 	// match the other parse* helpers so the top-level switch in ParseLine

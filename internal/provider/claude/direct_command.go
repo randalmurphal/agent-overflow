@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -294,7 +295,9 @@ func (p *Parser) finishMirroredCommand(threadID, commandUUID string, terminal pr
 		}
 		if content.Len() > 0 {
 			var resultMeta provider.CommandResultMeta
-			_ = json.Unmarshal(output.Meta, &resultMeta)
+			if err := json.Unmarshal(output.Meta, &resultMeta); err != nil {
+				slog.Warn("internal/provider/claude: decode direct_command JSON", "error", err)
+			}
 			resultMeta.CommandUUID = commandUUID
 			resultMeta.Suppressed = false
 			resultMeta.AgentResult = &provider.CommandAgentResultMeta{
@@ -316,7 +319,9 @@ func (p *Parser) finishMirroredCommand(threadID, commandUUID string, terminal pr
 	} else {
 		for _, output := range command.pendingOutput {
 			var resultMeta provider.CommandResultMeta
-			_ = json.Unmarshal(output.Meta, &resultMeta)
+			if err := json.Unmarshal(output.Meta, &resultMeta); err != nil {
+				slog.Warn("internal/provider/claude: decode direct_command JSON", "error", err)
+			}
 			resultMeta.CommandUUID = commandUUID
 			if content.Len() > 0 && output.Content != "" {
 				content.WriteString("\n\n")

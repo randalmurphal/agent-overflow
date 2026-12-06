@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -193,7 +194,9 @@ func (s *Session) readLoop() {
 			}
 			if evt.Kind == provider.EventUserInputRequest && evt.ItemID != "" {
 				var request provider.UserInputRequest
-				_ = json.Unmarshal(evt.Meta, &request)
+				if err := json.Unmarshal(evt.Meta, &request); err != nil {
+					slog.Warn("internal/provider/claude: decode session_readloop JSON", "error", err)
+				}
 				s.trackPendingApprovalWithQuestions(evt.ItemID, provider.EventUserInputResolved, request.Questions)
 			}
 			s.onEvent(evt)

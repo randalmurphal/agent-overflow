@@ -3,6 +3,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -326,7 +327,9 @@ func decodeCodexExecResultMeta(raw json.RawMessage) codexExecResultMeta {
 	if len(raw) == 0 {
 		return decoded
 	}
-	_ = json.Unmarshal(raw, &decoded)
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		slog.Warn("internal/triage: decode codex_background_exec JSON", "error", err)
+	}
 	decoded.ProcessID = strings.TrimSpace(decoded.ProcessID)
 	decoded.Result = strings.TrimSpace(decoded.Result)
 	decoded.Command = strings.TrimSpace(decoded.Command)

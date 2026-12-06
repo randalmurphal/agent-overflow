@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -1072,7 +1073,9 @@ func mutateEventMetaInput(evt *provider.ProviderEvent, createInput bool, mutate 
 	}
 	var input map[string]json.RawMessage
 	if raw, ok := meta["input"]; ok {
-		_ = json.Unmarshal(raw, &input)
+		if err := json.Unmarshal(raw, &input); err != nil {
+			slog.Warn("internal/provider/codex: decode collab_agents JSON", "error", err)
+		}
 	}
 	if input == nil {
 		if !createInput {

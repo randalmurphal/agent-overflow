@@ -443,7 +443,9 @@ func (c *Conn) ReplayLoad(ctx context.Context, params SessionLoadParams, maxUpda
 	}
 	loadSucceeded = true
 	var openRes SessionOpenResult
-	_ = json.Unmarshal(raw, &openRes)
+	if err := json.Unmarshal(raw, &openRes); err != nil {
+		return ReplayResult{}, fmt.Errorf("acp: decode session/load result: %w", err)
+	}
 	if openRes.SessionID == "" {
 		openRes.SessionID = params.SessionID
 	}

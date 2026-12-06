@@ -3915,3 +3915,24 @@ func TestFailedOrCancelledToolCompleteDropsDiffAndPlan(t *testing.T) {
 		t.Fatalf("live handleUpdate missing completions: got %+v", liveCompleted)
 	}
 }
+
+func TestReplayLoadRejectsMalformedOpenResult(t *testing.T) {
+	t.Parallel()
+	script := strings.Replace(standardFakeACPServer,
+		`send({"jsonrpc": "2.0", "id": rpc_id, "result": {"sessionId": sid}})`,
+		`send({"jsonrpc": "2.0", "id": rpc_id, "result": {"sessionId": 7}})`, 1)
+	bin := writeFakeACPServer(t, script)
+	conn, err := Dial(context.Background(), ConnConfig{Binary: bin, WorkDir: t.TempDir(), Reaper: procutiltest.Reaper(), ProviderName: "acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close connection: %v", err)
+		}
+	}()
+	_, err = conn.ReplayLoad(context.Background(), SessionLoadParams{SessionID: "s1", CWD: t.TempDir()}, 100)
+	if err == nil || !strings.Contains(err.Error(), "decode session/load result") {
+		t.Fatalf("ReplayLoad error = %v", err)
+	}
+}

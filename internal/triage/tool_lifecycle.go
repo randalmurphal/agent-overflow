@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -889,7 +890,9 @@ func preserveCodexWaitLaunchReceiverTargets(launchMeta string, completeMeta json
 	}
 	var input map[string]json.RawMessage
 	if raw, ok := decoded["input"]; ok {
-		_ = json.Unmarshal(raw, &input)
+		if err := json.Unmarshal(raw, &input); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
 	}
 	if input == nil {
 		input = map[string]json.RawMessage{}
@@ -1855,7 +1858,9 @@ type launchIdentity struct {
 func launchInputIdentity(metaJSON string) launchIdentity {
 	var identity launchIdentity
 	if input := DecodeToolStartMeta(json.RawMessage(metaJSON)).Input; len(input) > 0 {
-		_ = json.Unmarshal(input, &identity)
+		if err := json.Unmarshal(input, &identity); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
 	}
 	return identity
 }
@@ -2043,7 +2048,11 @@ func (r *Router) rebuildCommandOutputMeta(threadID, payloadID string) error {
 	// on the last delta — they do not accumulate, so the last-seen
 	// value is already the correct terminal value.
 	var prior CommandOutputMeta
-	_ = json.Unmarshal([]byte(pm.Meta), &prior)
+	if strings.TrimSpace(pm.Meta) != "" {
+		if err := json.Unmarshal([]byte(pm.Meta), &prior); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
+	}
 	cumulative := ExtractCommandOutputMetaWithError(string(data), prior.Command, prior.ExitCode, prior.ErrorMessage)
 	cumulative.OutputState = prior.OutputState
 	cumulativeJSON, err := json.Marshal(cumulative)

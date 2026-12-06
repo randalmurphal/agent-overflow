@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -303,7 +304,11 @@ type mockReport struct {
 
 func decodeMockReport(data json.RawMessage) mockReport {
 	var report mockReport
-	_ = json.Unmarshal(data, &report)
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &report); err != nil {
+			slog.Warn("cmd/ao-harness: decode cmd_mock JSON", "error", err)
+		}
+	}
 	return report
 }
 

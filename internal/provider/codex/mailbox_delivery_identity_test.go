@@ -1,13 +1,39 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/provider"
 )
 
 const encryptedFinalAnswerHeader = "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/review_perf\nPayload:\nFound one allocation issue."
+
+func TestMalformedTriggerTurnKeepsDecodedFallback(t *testing.T) {
+	var diagnostics bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&diagnostics)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	header, err := json.Marshal(encryptedFinalAnswerHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	communication := map[string]json.RawMessage{
+		"author":       json.RawMessage(`"/root/review_perf"`),
+		"recipient":    json.RawMessage(`"/root"`),
+		"content":      header,
+		"trigger_turn": json.RawMessage(`"not a boolean"`),
+	}
+	if _, ok := extractSubagentCompletionFromInterAgentCommunication(communication); !ok {
+		t.Fatal("a type error should retain the partially decoded false value")
+	}
+	if !strings.Contains(diagnostics.String(), "decode inter-agent trigger_turn") {
+		t.Fatalf("missing decode diagnostic: %q", diagnostics.String())
+	}
+}
 
 // One encrypted delivery, both carriers. The raw `agent_message` response item
 // carries the plaintext header plus an `encrypted_content` block; the durable

@@ -98,7 +98,9 @@ func (p *Parser) appendWorkspaceChangeEvent(
 	}
 	var isError bool
 	if v, ok := block["is_error"]; ok {
-		_ = json.Unmarshal(v, &isError)
+		if err := json.Unmarshal(v, &isError); err != nil {
+			isError = false
+		}
 	}
 	if isError {
 		return events

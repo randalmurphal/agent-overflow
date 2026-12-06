@@ -1453,3 +1453,25 @@ func TestPairedLoopbackUpstreamReportsRemoteAndSessionScopes(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleBootstrapRejectsMalformedUpstreamManifest(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte(`{"remote":"invalid"}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	srv := serveWithUpstream(t, upstream)
+	resp, err := http.Get(stubBootstrapURL(t, srv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close response: %v", err)
+		}
+	}()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+}

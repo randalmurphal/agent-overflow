@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -268,7 +269,9 @@ func parseProposedPlanUserMessageMeta(metaJSON string) (proposedPlanUserMessageM
 func mergePlanItemMeta(itemMeta string, state ProposedPlanState, counts proposedPlanCommentCounts) string {
 	merged := map[string]any{}
 	if strings.TrimSpace(itemMeta) != "" && itemMeta != "{}" {
-		_ = json.Unmarshal([]byte(itemMeta), &merged)
+		if err := json.Unmarshal([]byte(itemMeta), &merged); err != nil {
+			slog.Warn("internal/store: decode proposed_plans JSON", "error", err)
+		}
 	}
 	merged["planVersion"] = state.Version
 	if state.RevisionParentItemID != "" {

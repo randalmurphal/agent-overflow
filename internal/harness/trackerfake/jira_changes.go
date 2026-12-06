@@ -2,6 +2,7 @@ package trackerfake
 
 import (
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -182,14 +183,18 @@ func (s *jiraSite) customChange(f *fieldDef, is *JiraIssue) changeValue {
 		return changeValue{}
 	case kindUser:
 		var u struct{ AccountID string }
-		_ = json.Unmarshal(raw, &u)
+		if err := json.Unmarshal(raw, &u); err != nil {
+			slog.Warn("internal/harness/trackerfake: decode jira_changes JSON", "error", err)
+		}
 		return s.userChange(u.AccountID)
 	case kindOption, kindCascade:
 		var o struct {
 			ID, Value string
 			Child     *struct{ ID, Value string }
 		}
-		_ = json.Unmarshal(raw, &o)
+		if err := json.Unmarshal(raw, &o); err != nil {
+			slog.Warn("internal/harness/trackerfake: decode jira_changes JSON", "error", err)
+		}
 		text := o.Value
 		if o.Child != nil {
 			text += " / " + o.Child.Value
@@ -197,7 +202,9 @@ func (s *jiraSite) customChange(f *fieldDef, is *JiraIssue) changeValue {
 		return changeValue{raw: strPtr(o.ID), text: strPtr(text)}
 	case kindUsers, kindOptions:
 		var list []struct{ AccountID, ID, Value, DisplayName string }
-		_ = json.Unmarshal(raw, &list)
+		if err := json.Unmarshal(raw, &list); err != nil {
+			slog.Warn("internal/harness/trackerfake: decode jira_changes JSON", "error", err)
+		}
 		var ids, texts []string
 		for _, v := range list {
 			ids = append(ids, v.ID+v.AccountID)
@@ -206,7 +213,9 @@ func (s *jiraSite) customChange(f *fieldDef, is *JiraIssue) changeValue {
 		return changeValue{raw: strPtr(strings.Join(ids, ", ")), text: strPtr(strings.Join(texts, ", "))}
 	case kindLabels:
 		var list []string
-		_ = json.Unmarshal(raw, &list)
+		if err := json.Unmarshal(raw, &list); err != nil {
+			slog.Warn("internal/harness/trackerfake: decode jira_changes JSON", "error", err)
+		}
 		return changeValue{text: strPtr(strings.Join(list, " "))}
 	case kindDoc:
 		return changeValue{text: strPtr(strings.TrimSpace(docText(raw)))}
@@ -215,7 +224,9 @@ func (s *jiraSite) customChange(f *fieldDef, is *JiraIssue) changeValue {
 		// Text only, read from the stored string or number below.
 	}
 	var v any
-	_ = json.Unmarshal(raw, &v)
+	if err := json.Unmarshal(raw, &v); err != nil {
+		slog.Warn("internal/harness/trackerfake: decode jira_changes JSON", "error", err)
+	}
 	switch v := v.(type) {
 	case string:
 		return changeValue{text: strPtr(v)}

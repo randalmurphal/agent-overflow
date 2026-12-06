@@ -635,7 +635,9 @@ func appendToolResultCompletion(
 ) []provider.ProviderEvent {
 	var isError bool
 	if v, ok := block["is_error"]; ok {
-		_ = json.Unmarshal(v, &isError)
+		if err := json.Unmarshal(v, &isError); err != nil {
+			isError = false
+		}
 	}
 
 	metaFields := map[string]any{
@@ -1345,11 +1347,15 @@ func indexToolUseResults(value json.RawMessage) map[string]json.RawMessage {
 		}
 		var id string
 		if raw, ok := obj["tool_use_id"]; ok {
-			_ = json.Unmarshal(raw, &id)
+			if err := json.Unmarshal(raw, &id); err != nil {
+				id = ""
+			}
 		}
 		if id == "" {
 			if raw, ok := obj["toolUseId"]; ok {
-				_ = json.Unmarshal(raw, &id)
+				if err := json.Unmarshal(raw, &id); err != nil {
+					id = ""
+				}
 			}
 		}
 		if id == "" {

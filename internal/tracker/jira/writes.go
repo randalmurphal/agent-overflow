@@ -52,7 +52,9 @@ func (w written) ids() []string {
 // value fails to decode and leaves it empty.
 func (w written) text(name string) string {
 	var s string
-	_ = json.Unmarshal(w.top[name], &s)
+	if err := json.Unmarshal(w.top[name], &s); err != nil {
+		return ""
+	}
 	return s
 }
 
@@ -112,7 +114,9 @@ func (c *Client) write(ctx context.Context, r trackerapi.Request, want writeAnsw
 	var w written
 	if json.Unmarshal(body, &w.top) != nil {
 		w.top = nil
-		_ = json.Unmarshal(body, &w.list)
+		if json.Unmarshal(body, &w.list) != nil {
+			w.list = nil
+		}
 	}
 	if !want.names(w) {
 		return written{}, &AnswerError{Message: "the answer does not name what was written, so whether it was applied is unknown"}
