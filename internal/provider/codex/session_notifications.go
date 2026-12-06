@@ -46,9 +46,6 @@ func (s *Session) dispatchNotification(method string, params json.RawMessage) {
 }
 
 func (s *Session) dispatchNotificationWithThreadID(method string, params json.RawMessage, providerThreadID string) {
-	if s.closing.Load() {
-		return
-	}
 	if s.enqueueFrameIfPending(deferredChildWireEvent{
 		Method: method,
 		Params: params,
@@ -63,9 +60,6 @@ func (s *Session) dispatchNotificationDirect(method string, params json.RawMessa
 }
 
 func (s *Session) dispatchNotificationDirectWithThreadID(method string, params json.RawMessage, providerThreadID string) {
-	if s.closing.Load() {
-		return
-	}
 	if handler, ok := sessionSideChannelNotifications[method]; ok {
 		handler(s, params)
 		return
@@ -316,7 +310,7 @@ func (s *Session) classifyAndEmitNotification(
 		// routes it to the right prompt and ignores echoes of our own response.
 		for _, event := range events {
 			if released, pending := s.approvals.Cancel(event.ItemID); pending {
-				s.resolveDrainedApproval(context.Background(), released, "lost", false)
+				s.resolveDrainedApproval(context.Background(), released, "lost", false, true)
 			}
 		}
 		return

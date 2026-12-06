@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -285,5 +286,111 @@ func TestClosedSessionGuardsChildRuntimeAndRouteRegistration(t *testing.T) {
 	s.mu.Unlock()
 	if runtimeMap != nil {
 		t.Fatalf("closed session reallocated childRuntimeByThread: %+v", runtimeMap)
+	}
+}
+
+func TestInterruptSubagentDoesNotEmitOrMutateWhenCloseFinishesDuringApprovalDrain(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	pipe := newLinePipe(func(line []byte) {
+		var frame map[string]json.RawMessage
+		if json.Unmarshal(line, &frame) == nil && string(frame["id"]) == "42" {
+			enterOnce.Do(func() { close(entered) })
+			<-release
+		}
+	})
+	conn := &Conn{
+		proc:        pipe,
+		byThread:    make(map[string]*Session),
+		bySessionID: make(map[string]*Session),
+		loaded:      make(map[string]struct{}),
+		allSessions: make(map[*Session]struct{}),
+		pending:     make(map[int64]chan json.RawMessage),
+		done:        make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		pipe.exit()
+	})
+
+	var eventsMu sync.Mutex
+	var events []provider.ProviderEvent
+	s := &Session{
+		threadID: "ao-thread",
+		conn:     conn,
+		ownsConn: false,
+		collab: sessionCollabState{
+			childParentByThread: map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{
+				"child": {phase: childRuntimeRunning, turnID: "turn-1", generation: 1},
+			},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+		interruptChildTurnFn: func(context.Context, string, string) error { return nil },
+	}
+	conn.allSessions[s] = struct{}{}
+	s.approvals.TrackScoped("42", provider.EventApprovalResolved, nil, "child")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.InterruptSubagent(context.Background(), "spawn")
+		done <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for scoped approval drain write")
+	}
+
+	// Close finishes while the scoped approval drain is blocked writing to the
+	// pipe. Because the approval was already removed from s.approvals, Close
+	// completes teardown and zeroes childLifecycleRevision before release.
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() during approval drain: %v", err)
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("InterruptSubagent err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for InterruptSubagent to return")
+	}
+
+	eventsMu.Lock()
+	gotEvents := append([]provider.ProviderEvent(nil), events...)
+	eventsMu.Unlock()
+	teardownIdx := -1
+	for i, ev := range gotEvents {
+		if ev.Kind == provider.EventSessionStatus && ev.Content == "disconnected" {
+			teardownIdx = i
+			break
+		}
+	}
+	if teardownIdx < 0 {
+		t.Fatalf("expected teardown disconnected status event, got %+v", gotEvents)
+	}
+	if len(gotEvents) != teardownIdx+1 {
+		t.Fatalf("unexpected events emitted after disconnect: %+v", gotEvents[teardownIdx+1:])
+	}
+
+	s.childLifecycleMu.Lock()
+	rev := s.childLifecycleRevision
+	s.childLifecycleMu.Unlock()
+	if rev != nil {
+		t.Fatalf("closed session recreated childLifecycleRevision: %+v", rev)
 	}
 }
