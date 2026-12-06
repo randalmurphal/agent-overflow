@@ -49,7 +49,7 @@ func TestThreadStateWhileTurnSettles(t *testing.T) {
 		}
 	}
 	t.Cleanup(releaseSettle)
-	q.f.app.triage.SetTurnSettleGate(func(threadID string) {
+	q.f.app.triageRouter().SetTurnSettleGate(func(threadID string) {
 		if threadID == q.target.ID {
 			close(holding)
 			<-release
@@ -61,7 +61,7 @@ func TestThreadStateWhileTurnSettles(t *testing.T) {
 			Kind: provider.EventTurnComplete, ThreadID: q.target.ID, SessionToken: q.session, Timestamp: time.Now(),
 			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"},
 		}
-		completed <- q.f.app.triage.Handle(evt)
+		completed <- q.f.app.triageRouter().Handle(evt)
 	}()
 	<-holding
 
@@ -231,7 +231,7 @@ func TestThreadStateOfCrashLeftTurn(t *testing.T) {
 		t.Fatalf("InsertTurn: %v", err)
 	}
 	wantThreadState(ctx, t, tools, thread.ID, threadtools.StateRunning, false)
-	if _, err := f.app.triage.RecoverCrashedTurns(); err != nil {
+	if _, err := f.app.triageRouter().RecoverCrashedTurns(); err != nil {
 		t.Fatalf("RecoverCrashedTurns: %v", err)
 	}
 	wantThreadState(ctx, t, tools, thread.ID, threadtools.StateInterrupted, true)
@@ -253,12 +253,12 @@ func TestThreadStateWhenSettleWriteFails(t *testing.T) {
 	q.handle(t, "turn 0 complete", provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"},
 	})
-	if q.f.app.triage.LiveStateSnapshotForThread(q.target.ID).ActiveTurn != nil {
+	if q.f.app.triageRouter().LiveStateSnapshotForThread(q.target.ID).ActiveTurn != nil {
 		t.Fatal("the completion left its round open")
 	}
 	wantThreadState(ctx, t, tools, q.target.ID, threadtools.StateRunning, false)
 	execOnStore(t, q.f.dbPath, `DROP TRIGGER refuse_turn_settle`)
-	if _, err := q.f.app.triage.RecoverCrashedTurns(); err != nil {
+	if _, err := q.f.app.triageRouter().RecoverCrashedTurns(); err != nil {
 		t.Fatalf("RecoverCrashedTurns: %v", err)
 	}
 	wantThreadState(ctx, t, tools, q.target.ID, threadtools.StateInterrupted, true)

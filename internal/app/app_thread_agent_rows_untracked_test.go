@@ -87,7 +87,7 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.watchAgentRows()
-	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
+	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.bus.mu.Lock()
 	f.bus.tap = func(evt eventchan.Event) {
 		f.app.tapThreadAgentRows(evt)
@@ -122,13 +122,13 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 		t.Fatalf("SendMessage: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return len(f.app.triage.PendingInteractiveRequests(worker.ID).Approvals) == 1
+		return len(f.app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals) == 1
 	})
 	if err := f.app.drainWorkerPrompts(context.Background(), 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	f.app.waitAgentNoticeWork()
-	if route := f.app.triage.PendingInteractiveRequests(worker.ID).Approvals[0].RoutedTo; route != nil {
+	if route := f.app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals[0].RoutedTo; route != nil {
 		t.Fatalf("the approval is routed to %+v; want the person's", route)
 	}
 	if tokens := workerPromptTokens(t, f.app, f.caller.ID); len(tokens) != 0 {
@@ -204,7 +204,7 @@ func TestARemoteSpawnFromBeforeRunsStaysClosed(t *testing.T) {
 		t.Fatalf("SendMessage there: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	if route := pair.dest.routeWorkerPrompt(child); route != nil {
 		t.Fatalf("a prompt of the person's run there routes to %+v; want the person's", route)

@@ -73,10 +73,10 @@ func TestWakeAfterDirectSendPersistTakesItsTurn(t *testing.T) {
 			return
 		}
 		app.sendStageFn = nil
-		if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: threadID, Timestamp: time.Now()}); err != nil {
+		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: threadID, Timestamp: time.Now()}); err != nil {
 			t.Errorf("wake init: %v", err)
 		}
-		if got := app.triage.OpenTurnIndex(threadID); got != 1 {
+		if got := app.triageRouter().OpenTurnIndex(threadID); got != 1 {
 			t.Errorf("wake opened turn %d, want the send's turn 1", got)
 		}
 	}
@@ -112,8 +112,8 @@ func TestSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
 			t.Error("no session to replace")
 			return
 		}
-		app.triage.CleanupThread(threadID)
-		app.triage.MarkThreadActive(threadID, sess.Token)
+		app.triageRouter().CleanupThread(threadID)
+		app.triageRouter().MarkThreadActive(threadID, sess.Token)
 	}
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "second", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage 2: %v", err)
@@ -175,20 +175,20 @@ func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	sess := installSteerTestSession(t, app, thread, "ok")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "alloc-token", Codex: sess})
 
-	unlock := app.triage.LockTurnAllocation(thread.ID)
+	unlock := app.triageRouter().LockTurnAllocation(thread.ID)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
 	}()
 	time.Sleep(100 * time.Millisecond)
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		unlock()
 		t.Fatal("dispatch registered its send while the turn allocation lock was held")
 	}
 	unlock()
 	<-done
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("dispatch did not register its send")
 	}
 }

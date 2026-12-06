@@ -246,9 +246,9 @@ func TestCodexResendAfterInterruptRebuildsTheWireText(t *testing.T) {
 		{ID: "user:1:flush:2", Summary: "/workflow go", Meta: personMeta},
 	} {
 		row.ThreadID, row.TurnIndex, row.Kind, row.Role, row.Status = thread.ID, 1, "user_text", "user", "completed"
-		app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, fmt.Sprintf("queue:q%d", i), row, int64(10+i), triage.PendingSendExpectation{})
+		app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, fmt.Sprintf("queue:q%d", i), row, int64(10+i), triage.PendingSendExpectation{})
 	}
-	tok := app.triage.MarkFlushSendsInterrupted(thread.ID, -1)
+	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
 
 	var texts []string

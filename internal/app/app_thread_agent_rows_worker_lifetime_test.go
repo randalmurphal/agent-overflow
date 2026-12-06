@@ -105,7 +105,7 @@ func (f *requestFixture) awaitWorker(t *testing.T, threadID, token, want string)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("row %s reads worker %q, want %q: %+v; target live state %+v", token, row.Worker, want, row,
-				threadToolsLiveState(f.app.triage.LiveStateSnapshotForThread(row.ThreadID)))
+				threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(row.ThreadID)))
 		}
 	}
 }
@@ -118,7 +118,7 @@ func resolveApprovalOn(t *testing.T, a *App, threadID, requestID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.triage.Handle(provider.ProviderEvent{
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalResolved, ThreadID: threadID, ItemID: requestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.holdCallerTurn(t)
-	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
+	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	f.mockClaudeStoppable(t, mockTurn{"rerunning the deploy", true})
 	ack := f.runningRequest(t, "rerun the deploy, tell me when it starts, then watch it")
@@ -225,7 +225,7 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 	}
 	f.awaitCallerFrame(t, f.caller.ID, frames)
 	// Handed back to the user, it waits on them.
-	if !f.app.triage.RejectPrompt(f.caller.ID, openPromptRef(t, f.app.triage, ack.ThreadID, "after-reply-approval")) {
+	if !f.app.triageRouter().RejectPrompt(f.caller.ID, openPromptRef(t, f.app.triageRouter(), ack.ThreadID, "after-reply-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
 	waitUntil(t, 10*time.Second, func() bool {
@@ -241,7 +241,7 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 		t.Fatalf("Stop = %+v, %v; want the worker stopped mid-turn", stop, err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(f.app.triage.LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn
+		return !threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn
 	})
 	f.awaitWorker(t, f.caller.ID, ack.Token, "")
 	if got := f.workerSummary(t, f.caller.ID); got.Open != 0 || got.NeedYou != 0 {
@@ -265,7 +265,7 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 func TestAWorkerContinuedFromItsPaneStaysInItsSpawnersPast(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
+	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	// The person's follow-up turn holds open.
 	f.mockClaudeStoppable(t, mockTurn{"The first pass is done.", false}, mockTurn{"Working on the follow-up.", true})
@@ -283,7 +283,7 @@ func TestAWorkerContinuedFromItsPaneStaysInItsSpawnersPast(t *testing.T) {
 		t.Fatalf("SendMessage: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(f.app.triage.LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn
+		return threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn
 	})
 	f.app.threadRequestsWG.Wait()
 	if open := f.openRows(t, f.caller.ID); len(open) != 0 {
@@ -304,7 +304,7 @@ func TestAWorkerContinuedFromItsPaneStaysInItsSpawnersPast(t *testing.T) {
 	if stops, err := f.app.StopThreadAgentRows(t.Context(), f.caller.ID); err != nil || len(stops) != 0 {
 		t.Fatalf("Stop All = %+v, %v; want nothing of the spawner's to stop", stops, err)
 	}
-	if !threadToolsLiveState(f.app.triage.LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn {
+	if !threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(ack.ThreadID)).ActiveTurn {
 		t.Fatal("Stop All interrupted the person's turn")
 	}
 }
@@ -339,7 +339,7 @@ func TestRequestsToOneWorkerCountOnce(t *testing.T) {
 func TestAWorkerBlockedWithNoRequestRunning(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
+	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	child := f.settledSpawn(t, "lead-child", f.caller.ID)
 	grand := f.settledSpawn(t, "child-grand", child.ID)
@@ -366,7 +366,7 @@ func TestAWorkerBlockedWithNoRequestRunning(t *testing.T) {
 	if past := f.pastTokens(t, f.caller.ID); len(past) != 0 {
 		t.Fatalf("lead's past %v; want its waiting worker kept out", past)
 	}
-	if !f.app.triage.RejectPrompt(child.ID, openPromptRef(t, f.app.triage, grand.ID, "grand-approval")) {
+	if !f.app.triageRouter().RejectPrompt(child.ID, openPromptRef(t, f.app.triageRouter(), grand.ID, "grand-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
 	waitUntil(t, 10*time.Second, func() bool { return f.workerSummary(t, child.ID).NeedYou == 1 })
@@ -506,14 +506,14 @@ func TestAWorkerMovesBetweenRestAndWork(t *testing.T) {
 		}
 	}
 	// A turn its session ends without finishing.
-	if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: worker.ID, Timestamp: time.Now()}); err != nil {
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: worker.ID, Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	f.awaitWorker(t, f.caller.ID, "moving-spawn", workerRunning)
-	if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: worker.ID, Content: "error", Timestamp: time.Now()}); err != nil {
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: worker.ID, Content: "error", Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: worker.ID, Content: "disconnected", Timestamp: time.Now()}); err != nil {
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: worker.ID, Content: "disconnected", Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	f.awaitWorker(t, f.caller.ID, "moving-spawn", "")
@@ -526,7 +526,7 @@ func TestAWorkerMovesBetweenRestAndWork(t *testing.T) {
 	f.app.noteRestWaitsMayChange()
 	f.awaitRunEnded(t, "moving-spawn")
 	approvalOn(t, f.app, worker.ID, "after-the-run")
-	waitUntil(t, 10*time.Second, func() bool { return len(f.app.triage.PendingInteractiveRequests(worker.ID).Approvals) == 1 })
+	waitUntil(t, 10*time.Second, func() bool { return len(f.app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals) == 1 })
 	f.app.threadRequestsWG.Wait()
 	if open := f.openRows(t, f.caller.ID); len(open) != 0 {
 		t.Fatalf("after the run ended, open rows %+v; want none", open)
@@ -592,7 +592,7 @@ func TestLiveWorkersAcrossArchiveDeleteAndPlacement(t *testing.T) {
 		t.Fatalf("DeleteThread: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool { return !slices.Contains(f.app.liveWorkerThreads(), orphan.ID) })
-	if !threadToolsLiveState(f.app.triage.LiveStateSnapshotForThread(orphan.ID)).Blocked() {
+	if !threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(orphan.ID)).Blocked() {
 		t.Fatal("the orphaned worker's prompt is gone; this test needs it still waiting")
 	}
 	if got := f.workerSummary(t, f.caller.ID); got.Open != 1 {

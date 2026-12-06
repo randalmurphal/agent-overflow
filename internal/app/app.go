@@ -163,7 +163,8 @@ type App struct {
 	projectAppOnce sync.Once
 	projectApp     *projectapp.Service
 	settings       *settings.Service
-	triage         *triage.Router
+	triageMu       sync.Mutex
+	triagePtr      atomic.Pointer[triage.Router]
 	// workflowApp owns persisted agent-facing workflow reads, wake/event
 	// coordination, and the engine/autoresume application runtime.
 	workflowAppOnce sync.Once
@@ -579,6 +580,7 @@ type App struct {
 	// and drainTriage so in-flight goroutines unblock their I/O and exit
 	// before the drain barrier instead of after. Initialised in
 	// ServiceStartup; tests build it directly via newTestApp.
+	appCtxMu  sync.RWMutex
 	appCtx    context.Context
 	appCancel context.CancelFunc
 	// sessionRuntime is the single owner of all process-local provider session

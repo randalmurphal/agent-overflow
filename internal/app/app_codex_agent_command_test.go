@@ -47,7 +47,7 @@ func seedCodexAgentCommand(t *testing.T, app *App, threadID, spawnID, agentThrea
 	}
 	for _, evt := range events {
 		evt.ThreadID, evt.Timestamp = threadID, time.Now()
-		if err := app.triage.Handle(evt); err != nil {
+		if err := app.triageRouter().Handle(evt); err != nil {
 			t.Errorf("%s for %s: %v", evt.Kind, itemID, err)
 			return
 		}
@@ -123,7 +123,7 @@ func codexThreadWithAgentCommands(t *testing.T) (*App, store.Thread) {
 		t.Fatalf("create Codex thread: %v", err)
 	}
 	seedCodexUnifiedExecTracker(t, app, thread.ID, "cmd-root", "1000", "pnpm run dev")
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTerminalInteraction, ThreadID: thread.ID, ItemID: "cmd-root",
 		Meta: json.RawMessage(`{"process_id":"1000","stdin":""}`), Timestamp: time.Now(),
 	}); err != nil {
@@ -177,7 +177,7 @@ func TestReapIdleSessionsSkipsACodexAgentCommandUntilItsThreadUnloads(t *testing
 		t.Fatal("session with a running agent command was reaped")
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventSubagentStatus, ThreadID: thread.ID, ItemID: "spawn-1",
 		Meta: json.RawMessage(`{"agent_path":"child-1","status":"notLoaded"}`), Timestamp: time.Now(),
 	}); err != nil {

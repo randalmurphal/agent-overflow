@@ -34,12 +34,12 @@ func TestLiveQueueSnapshotCoversDispatchHandoff(t *testing.T) {
 			t.Fatalf("%s: live queue = %+v, want %s", stage, live.QueueItems, queued.ID)
 		}
 	}
-	app.triage.SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
 		check("claimed by triage")
 		app.beginFlushDispatchVisibility(id, items)
 	})
 	defer app.endFlushDispatchVisibility(thread.ID)
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("queue did not drain")
 	}
 	check("held by worker")
@@ -55,7 +55,7 @@ func TestLiveQueueSnapshotHasOneHomeAcrossPendingRegistration(t *testing.T) {
 	group := []triage.QueuedFlushItem{{ID: "q1", Message: "first"}, {ID: "q2", Message: "second"}}
 	app.beginFlushDispatchVisibility(thread.ID, group)
 	defer app.endFlushDispatchVisibility(thread.ID)
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "q1", store.Item{
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "q1", store.Item{
 		ID: "user:flush:joined", ThreadID: thread.ID, Kind: "user_text", Summary: "first and second",
 	}, 1, triage.PendingSendExpectation{})
 	before, err := app.GetThreadLiveState(thread.ID)
@@ -114,19 +114,19 @@ func TestDispatchReleasesTriageClaimBeforeWorkerCanSettle(t *testing.T) {
 	app.ensureFlushDispatchMapsLocked()
 	app.flushDispatch.running[threadID] = true
 	app.flushDispatch.mu.Unlock()
-	app.triage.SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(id string, items []triage.QueuedFlushItem) {
 		app.enqueueFlushDispatch(id, items)
 		// The callback has not returned yet, so tryFlushQueue's deferred release
 		// has not run. App now owns the entire batch and may settle immediately.
-		if claimed := app.triage.QueuedFlushItems(id); len(claimed) != 0 {
+		if claimed := app.triageRouter().QueuedFlushItems(id); len(claimed) != 0 {
 			t.Fatalf("claim survived transfer to worker: %+v", claimed)
 		}
 		if queued := app.queueSnapshotForThread(id); len(queued) != 1 || queued[0].ID != "q" {
 			t.Fatalf("worker lost the transferred message: %+v", queued)
 		}
 	})
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q", Message: "pending"})
-	if !app.triage.FlushQueuedItems(threadID) {
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q", Message: "pending"})
+	if !app.triageRouter().FlushQueuedItems(threadID) {
 		t.Fatal("queue did not dispatch")
 	}
 }

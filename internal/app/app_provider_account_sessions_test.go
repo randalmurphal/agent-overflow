@@ -204,7 +204,7 @@ func TestCodexAccountSwitchWaitsForATurnTriageStillHasOpen(t *testing.T) {
 		CredentialGeneration: 1,
 		Liveness:             newSessionLiveness(time.Now()),
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: thread.ID + ":turn", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)

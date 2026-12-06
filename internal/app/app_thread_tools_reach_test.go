@@ -2177,7 +2177,7 @@ func TestAStopFromAnotherComputerNamesItByThisComputersPairing(t *testing.T) {
 	spawn := pair.spawnThere(t, "work to be stopped", map[string]any{"notify": true})
 	waitUntilE2E(t, 30*time.Second, "the turn opens on the destination", func() bool {
 		receipt := pair.receipt(t, spawn.Token)
-		return receipt.State == store.ThreadReceiptRunning && pair.dest.triage.OpenTurnIndex(receipt.TargetThreadID) >= 0
+		return receipt.State == store.ThreadReceiptRunning && pair.dest.triageRouter().OpenTurnIndex(receipt.TargetThreadID) >= 0
 	})
 	threadID := pair.receipt(t, spawn.Token).TargetThreadID
 

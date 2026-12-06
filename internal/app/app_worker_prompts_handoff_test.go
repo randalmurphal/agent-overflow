@@ -124,10 +124,10 @@ func newWorkerPromptFixture(t *testing.T, id string, standing bool) workerPrompt
 func newPlacedWorkerPromptFixture(t *testing.T, id string, standing bool, placement string, settled bool) workerPromptFixture {
 	t.Helper()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.triage = triage.NewRouter(a.store, a.emit)
+	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
 	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	assistant := noticeTestThread(t, a, id+"-assistant")
 	if standing {
 		testAssistant(t, a, assistant.ID)
@@ -154,12 +154,12 @@ func newPlacedWorkerPromptFixture(t *testing.T, id string, standing bool, placem
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.triage.Handle(provider.ProviderEvent{
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: worker.ID, ItemID: request.RequestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("approval request: %v", err)
 	}
-	pending := a.triage.PendingInteractiveRequests(worker.ID).Approvals
+	pending := a.triageRouter().PendingInteractiveRequests(worker.ID).Approvals
 	if len(pending) != 1 || pending[0].RoutedTo == nil || pending[0].RoutedTo.ThreadID != assistant.ID {
 		t.Fatalf("the worker's prompt = %+v, want it open and routed to its spawner", pending)
 	}
@@ -228,7 +228,7 @@ func TestAHandedOnWorkerPromptGoesBackWhenItsWakeIsWithdrawn(t *testing.T) {
 			if durable, _ := queuedSendIDs(t, f.app, next.ID); slices.Contains(durable, carried) {
 				t.Fatalf("the withdrawn wake is still queued: %q", durable)
 			}
-			if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo != nil {
+			if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo != nil {
 				t.Fatalf("the worker's prompt = %+v after its wake was withdrawn, want it open and back with the user", pending)
 			}
 		})
@@ -291,7 +291,7 @@ func TestAWorkerPromptStampedBeforeAHandoffBelongsToTheSuccessor(t *testing.T) {
 	if !promptRouted(&f.app.workerPrompts, token) {
 		t.Fatal("the prompt is no longer routed after a reply that did not reach the worker")
 	}
-	f.app.settleWorkerPrompt(f.worker.ID, f.request.RequestID, openPromptRef(t, f.app.triage, f.worker.ID, f.request.RequestID).Occurrence)
+	f.app.settleWorkerPrompt(f.worker.ID, f.request.RequestID, openPromptRef(t, f.app.triageRouter(), f.worker.ID, f.request.RequestID).Occurrence)
 	if durable, _ := queuedSendIDs(t, f.app, next.ID); slices.Contains(durable, sendID) {
 		t.Fatalf("the successor still holds the wake of a prompt the user answered: %q", durable)
 	}
@@ -312,7 +312,7 @@ func (f workerPromptFixture) takeIn(t *testing.T, threadID string) string {
 // id; "" is the user.
 func (f workerPromptFixture) routedTo(t *testing.T) map[string]string {
 	t.Helper()
-	pending := f.app.triage.PendingInteractiveRequests(f.worker.ID)
+	pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID)
 	out := map[string]string{}
 	for _, request := range pending.Approvals {
 		out[request.RequestID] = ""
@@ -339,7 +339,7 @@ func (f workerPromptFixture) ask(t *testing.T, requestID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserInputRequest, ThreadID: f.worker.ID, ItemID: requestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)

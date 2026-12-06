@@ -100,7 +100,7 @@ func TestAWakeLostToShutdownTellsTheTray(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a.appCtx = ctx
+	a.setLifeCtx(ctx, cancel)
 	// The fire's run, registered as its claim registers it (fireAgentWake).
 	run := &agentWakeRun{threadID: thread.ID, cancel: func() {}, done: make(chan struct{})}
 	a.agentWakes.mu.Lock()

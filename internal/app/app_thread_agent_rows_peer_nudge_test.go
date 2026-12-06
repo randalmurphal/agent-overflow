@@ -48,7 +48,7 @@ func remoteNudgedWorker(t *testing.T, pair *reachPair, gates ...string) (*agentP
 	child := pair.receipt(t, ack.Token).TargetThreadID
 	waitUntil(t, 10*time.Second, func() bool { return pair.receipt(t, ack.Token).SettledAt != 0 })
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	pair.poll(t)
 	waitUntil(t, 10*time.Second, func() bool {
@@ -60,7 +60,7 @@ func remoteNudgedWorker(t *testing.T, pair *reachPair, gates ...string) (*agentP
 	agentPair.askAgainUntil(t, func(row store.ThreadRequest) bool { return row.RunEnded() })
 	// The spawner's wake for the spawn's answer is over.
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.source.triage.LiveStateSnapshotForThread(pair.caller.ID)).ActiveTurn
+		return !threadToolsLiveState(pair.source.triageRouter().LiveStateSnapshotForThread(pair.caller.ID)).ActiveTurn
 	})
 	agentPair.spawn = pair.request(t, ack.Token)
 	return agentPair, child
@@ -97,7 +97,7 @@ func nudgeThere(t *testing.T, pair *reachPair, by, child string) {
 		t.Fatalf("no nudge by %q", by)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 }
 
@@ -211,7 +211,7 @@ func TestARemoteNudgeDuringItsSpawnersRunJoinsIt(t *testing.T) {
 	agentPair, child := remoteNudgedWorker(t, pair, gate)
 	send := pair.sendThere(t, child, "now also update the changelog")
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	receipt := pair.receipt(t, agentPair.spawn.Token)
 	if run, err := pair.dest.store.ReceiptRunOf(receipt.OwnerDeviceID, pair.caller.ID, child); err != nil || len(run.Nudges) != 0 {
@@ -251,7 +251,7 @@ func TestARemoteNudgeEndsWhenItsWorkerGetsASidebarRowThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentPair.nudgeEnded(t, row.Token)
-	if !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn {
+	if !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn {
 		t.Fatal("the worker's turn there ended; the test needs it running past the sidebar row")
 	}
 	if summary, err := pair.source.GetThreadWorkerSummary(t.Context(), pair.caller.ID); err != nil || summary.Open != 0 {
@@ -275,7 +275,7 @@ func TestARemoteNudgeOutlivesARestartOfItsWorkersComputer(t *testing.T) {
 	pair.dest.barRestAtBoot()
 	release(t, gate)
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	pair.dest.endRestedRuns()
 	receipt := pair.receipt(t, agentPair.spawn.Token)

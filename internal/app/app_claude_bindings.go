@@ -200,8 +200,8 @@ func (a *App) StopClaudeTask(threadID, taskID string) (bool, error) {
 		return false, fmt.Errorf("stop claude task %s: %w", taskID, err)
 	}
 	if ended {
-		if a.triage != nil {
-			a.triage.AnnounceBackgroundTray(threadID, launches...)
+		if a.triageRouter() != nil {
+			a.triageRouter().AnnounceBackgroundTray(threadID, launches...)
 		}
 		return false, nil
 	}

@@ -211,8 +211,8 @@ func (a *App) initWorkflowEngine(dataRoot string) error {
 	// durable registry; the runner's bounded process-local map is sufficient.
 	// Bare internal test apps may intentionally omit triage; production startup
 	// always installs it before the workflow engine.
-	if a.triage != nil {
-		a.triage.SetUsageWorkItemResolver(runner.WorkItemForThread)
+	if a.triageRouter() != nil {
+		a.triageRouter().SetUsageWorkItemResolver(runner.WorkItemForThread)
 	}
 	// Transfer prior-process usage-attention claims before Engine.Start can emit
 	// recovery transitions and create claims owned by this process's in-memory
@@ -229,8 +229,8 @@ func (a *App) initWorkflowEngine(dataRoot string) error {
 		Spend: workflowSpendSource{store: a.store}, Paused: settingsSnapshot.WorkflowPaused || a.workflowStartsHeldForBoot,
 		Log: newWorkflowEngineLog(a.engineLogger), Emit: a.emitWithReplay(),
 	}); err != nil {
-		if a.triage != nil {
-			a.triage.SetUsageWorkItemResolver(nil)
+		if a.triageRouter() != nil {
+			a.triageRouter().SetUsageWorkItemResolver(nil)
 		}
 		return fmt.Errorf("start workflow engine: %w", err)
 	}

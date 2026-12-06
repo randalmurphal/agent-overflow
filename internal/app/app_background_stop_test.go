@@ -63,7 +63,7 @@ func newClaudeStopFixture(t *testing.T, refused string) (*agentKillFixture, stri
 func newClaudeStopFixtureEmitting(t *testing.T, refused string, emit func(eventchan.Event)) (*agentKillFixture, string) {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, emit)
+	app.setTriageRouter(triage.NewRouter(app.store, emit))
 	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-sonnet-4-6", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)
@@ -212,7 +212,7 @@ func TestStopBackgroundTasksClassifiesCodexLaunches(t *testing.T) {
 	now := time.Now().UnixMilli()
 	seedCodexSubagentLaunchRow(t, app, thread.ID, "spawn-1", now)
 	seedCodexUnifiedExecTracker(t, app, thread.ID, "terminal-1", "1000", "pnpm run dev")
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTerminalInteraction, ThreadID: thread.ID,
 		Meta: json.RawMessage(`{"process_id":"1000","stdin":""}`), Timestamp: time.Now(),
 	}); err != nil {

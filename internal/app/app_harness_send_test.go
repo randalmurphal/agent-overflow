@@ -53,7 +53,7 @@ func TestHarnessSendsThePageDefaultSend(t *testing.T) {
 func TestHarnessSendAtRestOnly(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	bus := transport.NewEventBus(16)
 	app.SetEventBus(bus)
 	t.Cleanup(bus.Close)
@@ -91,13 +91,13 @@ func TestHarnessSendAtRestOnly(t *testing.T) {
 			}
 		},
 		"message waiting for its turn": func(threadID string) {
-			app.triage.RegisterPendingSendWithExpectation(threadID, "user:0", 0, triage.PendingSendExpectation{})
+			app.triageRouter().RegisterPendingSendWithExpectation(threadID, "user:0", 0, triage.PendingSendExpectation{})
 		},
 	}
 	for name, makeWorking := range working {
 		thread := newThread("harness-send-working-" + strings.ReplaceAll(name, " ", "-"))
 		makeWorking(thread.ID)
-		indexBefore, pendingBefore := app.triage.MaxPendingSendTurnIndex(thread.ID)
+		indexBefore, pendingBefore := app.triageRouter().MaxPendingSendTurnIndex(thread.ID)
 		if _, err := host.Send(context.Background(), thread.ID, "refused", true); !errors.Is(err, errThreadWorking) {
 			t.Fatalf("%s: Send at rest only = %v, want the working thread refused", name, err)
 		}
@@ -107,7 +107,7 @@ func TestHarnessSendAtRestOnly(t *testing.T) {
 		if queued, err := app.GetQueueState(thread.ID); err != nil || len(queued) != 0 {
 			t.Fatalf("%s: queue after a refusal = %+v, %v", name, queued, err)
 		}
-		if index, pending := app.triage.MaxPendingSendTurnIndex(thread.ID); pending != pendingBefore || index != indexBefore {
+		if index, pending := app.triageRouter().MaxPendingSendTurnIndex(thread.ID); pending != pendingBefore || index != indexBefore {
 			t.Fatalf("%s: messages waiting for a turn = %d (%v) after a refusal, %d (%v) before", name, index, pending, indexBefore, pendingBefore)
 		}
 	}

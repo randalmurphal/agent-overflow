@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -165,10 +166,30 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 		doneMu.Unlock()
 	})
 
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(progress.release) }) }
+	var shutdownOnce sync.Once
+	shutdown := func() error {
+		var err error
+		shutdownOnce.Do(func() {
+			if run := a.asyncStart.Load(); run != nil {
+				run.cancel()
+			}
+			release()
+			a.stopAsyncStart()
+			err = a.Shutdown(context.Background())
+		})
+		return err
+	}
 	a.startAsync(context.Background())
+	t.Cleanup(func() {
+		if err := shutdown(); err != nil {
+			t.Errorf("Shutdown after a canceled Start: %v", err)
+		}
+	})
 	select {
 	case <-progress.reached:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testutil.WaitBudget(t)):
 		t.Fatal("Start never reached the migration chain")
 	}
 	// The database and its WAL are watched before the first migration
@@ -187,14 +208,19 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 		close(stopped)
 	}()
 	select {
+	case <-a.asyncStart.Load().ctx.Done():
+	case <-time.After(testutil.WaitBudget(t)):
+		t.Fatal("stopAsyncStart did not cancel Start's context")
+	}
+	select {
 	case <-stopped:
 		t.Fatal("stopAsyncStart returned while Start was still inside a migration")
 	case <-time.After(50 * time.Millisecond):
 	}
-	close(progress.release)
+	release()
 	select {
 	case <-stopped:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testutil.WaitBudget(t)):
 		t.Fatal("stopAsyncStart did not return after Start was canceled")
 	}
 
@@ -235,7 +261,7 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 		t.Fatalf("first migration on reopen = %+v, want the one the canceled Start began (%q)", first, details[0])
 	}
 
-	if err := a.Shutdown(context.Background()); err != nil {
+	if err := shutdown(); err != nil {
 		t.Fatalf("Shutdown after a canceled Start: %v", err)
 	}
 	a.stopAsyncStart()
@@ -248,16 +274,32 @@ func TestBootNamesTheRunningPartOfARebuild(t *testing.T) {
 	a := newBootTestApp(t)
 	progress := newRecordingBootProgress("app.init_identity")
 	SetBootProgress(a, progress)
+	var stopOnce sync.Once
+	stopBoot := func() error {
+		var err error
+		stopOnce.Do(func() {
+			if run := a.asyncStart.Load(); run != nil {
+				run.cancel()
+			}
+			close(progress.release)
+			a.stopAsyncStart()
+			err = a.Shutdown(context.Background())
+		})
+		return err
+	}
 	a.startAsync(context.Background())
+	t.Cleanup(func() {
+		if err := stopBoot(); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
 	select {
 	case <-progress.reached:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testutil.WaitBudget(t)):
 		t.Fatal("Start never finished opening the database")
 	}
 	begun, _, details := progress.snapshot()
-	close(progress.release)
-	a.stopAsyncStart()
-	if err := a.Shutdown(context.Background()); err != nil {
+	if err := stopBoot(); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
 

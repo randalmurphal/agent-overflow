@@ -42,7 +42,7 @@ func claudeTUINotices(t *testing.T, st *store.Store, threadID string) int {
 // openTurnIndex is the turn an interrupt would stop now.
 func openTurnIndex(t *testing.T, app *App, threadID string) int {
 	t.Helper()
-	turn := app.triage.SampleInterrupt(threadID).Turn
+	turn := app.triageRouter().SampleInterrupt(threadID).Turn
 	if turn < 0 {
 		t.Fatal("no open turn")
 	}
@@ -175,10 +175,10 @@ func TestClaudeTUIStopDiscardsMessageReadsTheTurnRows(t *testing.T) {
 func newClaudeTUIInterruptThread(t *testing.T, closed bool) (*App, store.Thread) {
 	t.Helper()
 	app := newTestApp(t)
-	app.triage = triage.NewRouter(app.store, app.emit)
+	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
 	dir := t.TempDir()
 	thread := createAppTestThread(t, app, "tui-interrupt", string(provider.ClaudeTUI), dir)
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
 	turn := openTurnIndex(t, app, thread.ID)
@@ -273,14 +273,14 @@ func TestInterruptTurnClaudeTUIWithNoOpenTurnNoticesOnlyAPendingSend(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newClaudeAgentKillFixture(t)
-			f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+			f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 			sess, _ := f.app.sessionManager().get(f.thread.ID)
 			sess.Provider = string(provider.ClaudeTUI)
 			f.app.sessionManager().put(f.thread.ID, sess)
 			insertUserItem(t, f.app.store, f.thread.ID, "u:0", 0, "answered long ago")
 			if tc.pending {
 				insertUserItem(t, f.app.store, f.thread.ID, "u:1", 1, "just sent")
-				f.app.triage.RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
+				f.app.triageRouter().RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
 			}
 
 			if err := f.app.InterruptTurn(f.thread.ID, nil); err != nil {
@@ -300,9 +300,9 @@ func TestInterruptTurnClaudeTUIWithNoOpenTurnNoticesOnlyAPendingSend(t *testing.
 func TestInterruptTurnStopsTheTurnOfASendWaitingForIt(t *testing.T) {
 	t.Parallel()
 	f := newClaudeAgentKillFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 	insertUserItem(t, f.app.store, f.thread.ID, "u:1", 1, "just sent")
-	f.app.triage.RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
+	f.app.triageRouter().RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
 	f.app.noteReceiptRunning(f.thread.ID, "tok", testSessionToken(f.app, f.thread.ID))
 	t.Cleanup(func() { f.app.forgetReceiptRunning(f.thread.ID, "tok") })
 
@@ -350,9 +350,9 @@ func requireOneStopRowOnTurn(t *testing.T, st *store.Store, threadID string, tur
 func TestInterruptTurnAtIndexFencesOnTheTurnOfASendWaitingForIt(t *testing.T) {
 	t.Parallel()
 	f := newClaudeAgentKillFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 	insertUserItem(t, f.app.store, f.thread.ID, "u:2", 2, "someone else's send")
-	f.app.triage.RegisterPendingSendWithExpectation(f.thread.ID, "u:2", 2, triage.PendingSendExpectation{})
+	f.app.triageRouter().RegisterPendingSendWithExpectation(f.thread.ID, "u:2", 2, triage.PendingSendExpectation{})
 
 	stop := stopByThread("caller", "caller-id", "")
 	interrupted, err := f.app.interruptTurnAtIndex(context.Background(), f.thread.ID, 1, stop)
@@ -380,9 +380,9 @@ func TestInterruptTurnAtIndexFencesOnTheTurnOfASendWaitingForIt(t *testing.T) {
 func TestThreadCancelStopsTheTurnOfASendWaitingForIt(t *testing.T) {
 	t.Parallel()
 	f := newClaudeAgentKillFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 	insertUserItem(t, f.app.store, f.thread.ID, "u:1", 1, "just sent")
-	f.app.triage.RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
+	f.app.triageRouter().RegisterPendingSendWithExpectation(f.thread.ID, "u:1", 1, triage.PendingSendExpectation{})
 	f.app.noteReceiptRunning(f.thread.ID, "tok", testSessionToken(f.app, f.thread.ID))
 	t.Cleanup(func() { f.app.forgetReceiptRunning(f.thread.ID, "tok") })
 
@@ -407,7 +407,7 @@ func TestThreadCancelStopsTheTurnOfASendWaitingForIt(t *testing.T) {
 func TestThreadCancelOnAnIdleThreadStopsNothing(t *testing.T) {
 	t.Parallel()
 	f := newClaudeAgentKillFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 
 	effect, err := f.app.threadTools().interruptRunningThread(context.Background(), f.thread.ID, stopByThread("caller", "caller-id", ""))
 	if err != nil {

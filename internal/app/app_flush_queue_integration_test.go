@@ -63,7 +63,7 @@ func TestDispatchFlush_EndToEnd_TriggerThroughWireEcho_Codex(t *testing.T) {
 	})
 
 	now := time.Now()
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -138,7 +138,7 @@ func TestDispatchFlush_EndToEnd_TriggerThroughWireEcho_Codex(t *testing.T) {
 	// Pending-send markers should be live for both rows pending wire
 	// echo. HasPendingSendForThread is a cheap "any markers" check;
 	// the order-preserving consume happens in step 5 below.
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Errorf("pending-send markers should be registered after dispatch")
 	}
 
@@ -153,7 +153,7 @@ func TestDispatchFlush_EndToEnd_TriggerThroughWireEcho_Codex(t *testing.T) {
 			"provider_item_id": "wire-echo-" + row,
 			"client_id":        row,
 		})
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind:      provider.EventUserText,
 			ThreadID:  thread.ID,
 			TurnIndex: 0,
@@ -192,7 +192,7 @@ func TestDispatchFlush_EndToEnd_TriggerThroughWireEcho_Codex(t *testing.T) {
 	// After both echoes consume their pending entries the marker
 	// list should be empty — no leaked entries that could mis-route
 	// a later wire user_text.
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Errorf("pending-send markers should be drained after both wire echoes")
 	}
 }
@@ -231,7 +231,7 @@ func TestParserToTriageSeam_QueuedCommandReplay_StampsRow(t *testing.T) {
 	// this test we want to focus on the parser → triage seam, not the
 	// dispatcher.
 	now := time.Now().UnixMilli()
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:test", store.Item{
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:test", store.Item{
 		ID:        aoItemID,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -262,7 +262,7 @@ func TestParserToTriageSeam_QueuedCommandReplay_StampsRow(t *testing.T) {
 		t.Fatalf("expected 1 EventUserText, got %d events: %+v", len(events), events)
 	}
 
-	if err := app.triage.Handle(events[0]); err != nil {
+	if err := app.triageRouter().Handle(events[0]); err != nil {
 		t.Fatalf("triage.Handle: %v", err)
 	}
 
@@ -369,7 +369,7 @@ func TestDispatchFlush_MarksProposedPlanImplementedAfterDispatch(t *testing.T) {
 
 	// Active turn at 0 so dispatchFlushItem attaches at turn 0 and the
 	// flush row uses the user:0:flush:1 id format.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -424,7 +424,7 @@ func TestDispatchFlush_ClaimsDiffReviewDraftsAndReturnsThemOnFailure(t *testing.
 		app.sessionManager().put(thread.ID, session{
 			Provider: string(provider.Codex), Token: "flush-diff-review-token", Codex: installSteerTestSession(t, app, thread, outcome),
 		})
-		if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
+		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
 			t.Fatalf("EventTurnStart: %v", err)
 		}
 		if _, err := app.RegisterQueueItem(context.Background(), thread.ID, "", SendMessageOptions{
@@ -474,7 +474,7 @@ func TestDispatchFlush_DiffReviewClaimFollowsTheFallbackRow(t *testing.T) {
 	app.sessionManager().put(thread.ID, session{
 		Provider: string(provider.Codex), Token: "flush-diff-review-fallback-token", Codex: installSteerTestSession(t, app, thread, "no-active-turn"),
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
 		t.Fatalf("EventTurnStart: %v", err)
 	}
 	if _, err := app.RegisterQueueItem(context.Background(), thread.ID, "", SendMessageOptions{
@@ -504,7 +504,7 @@ func TestDispatchFlush_DiffReviewClaimFollowsTheFallbackRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: 1, ItemID: row.ID, Meta: echoMeta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("EventUserText: %v", err)

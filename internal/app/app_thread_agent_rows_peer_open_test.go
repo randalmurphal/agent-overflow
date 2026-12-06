@@ -73,7 +73,7 @@ func TestARemoteWorkersOpenWorkPastItsListingsLimitKeepsItOpen(t *testing.T) {
 	ack := pair.spawnThere(t, "do the first pass", nil)
 	child := pair.receipt(t, ack.Token).TargetThreadID
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	late := remoteWorkerStartsOneOfItsOwn(t, pair, child)
 	release(t, gate)
@@ -184,7 +184,7 @@ func TestARemoteChainPastTheDepthBoundStaysOpenAndIsNotListedPastIt(t *testing.T
 	c.atRest(t, 0, n-2)
 	leaf := c.threads[n-2]
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(c.apps[n-1].triage.LiveStateSnapshotForThread(leaf)).ActiveTurn
+		return threadToolsLiveState(c.apps[n-1].triageRouter().LiveStateSnapshotForThread(leaf)).ActiveTurn
 	})
 	for _, peer := range c.peers[1:] {
 		peer.calls.Store(0)

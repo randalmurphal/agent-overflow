@@ -323,8 +323,8 @@ func (a *App) startSessionNow(threadID string) error {
 	// queued when the worker stalled are refused rather than applied to
 	// this one. This is the ONLY place the marker is cleared; see
 	// triage.MarkThreadActive.
-	if a.triage != nil {
-		a.triage.MarkThreadActive(threadID, sessionToken)
+	if a.triageRouter() != nil {
+		a.triageRouter().MarkThreadActive(threadID, sessionToken)
 	}
 
 	registeredTools := false
@@ -462,8 +462,8 @@ func (a *App) startSessionNow(threadID string) error {
 			// (round-12, D12-2). The dispatch worker serializes behind this
 			// function's thread action lock, so the flush lands after startup
 			// completes.
-			if a.triage != nil && a.triage.HasQueuedFlushItems(threadID) {
-				a.triage.FlushQueuedItems(threadID)
+			if a.triageRouter() != nil && a.triageRouter().HasQueuedFlushItems(threadID) {
+				a.triageRouter().FlushQueuedItems(threadID)
 			}
 			doneStore()
 
@@ -565,11 +565,11 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 	// Step 4a2 / Step 9 closed SQLite, beginActiveStoreRestore rejects it
 	// cleanly instead of racing or reading a closed database.
 	if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
-		if a.triage != nil {
-			if _, settleErr := a.triage.SettleBackgroundLaunchesForSessionEnd(threadID); settleErr != nil {
+		if a.triageRouter() != nil {
+			if _, settleErr := a.triageRouter().SettleBackgroundLaunchesForSessionEnd(threadID); settleErr != nil {
 				log.Printf("app: settle background launches on replaced session for %s: %v", threadID, settleErr)
 			}
-			a.triage.EndReplacedSessionTurn(threadID)
+			a.triageRouter().EndReplacedSessionTurn(threadID)
 		}
 		doneStore()
 		// The close processed the old CLI's final frames, including the sends
@@ -590,9 +590,9 @@ func (a *App) stopExistingSessionLocked(threadID string) error {
 	// the read loop and its events, but a buffer armed by its final deltas would
 	// otherwise fire its 250ms flush AFTER the purge and re-register
 	// the state it just removed.
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		if doneStore, ok := a.beginActiveStoreRestore(a.lifeCtx(), true); ok {
-			if flushErr := a.triage.FlushThread(threadID); flushErr != nil {
+			if flushErr := a.triageRouter().FlushThread(threadID); flushErr != nil {
 				log.Printf("app: flush stream buffers before seeder purge for %s: %v", threadID, flushErr)
 			}
 			doneStore()
@@ -1247,8 +1247,8 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	// stamp.
 	pendingTUISendTurn := a.claudeTUIPendingSendTurn(threadID, sess)
 	sample := triage.InterruptSample{Turn: anyOpenTurn}
-	if a.triage != nil {
-		sample = a.triage.SampleInterrupt(threadID)
+	if a.triageRouter() != nil {
+		sample = a.triageRouter().SampleInterrupt(threadID)
 	}
 	// interruptedTurn is the open turn. cutTurn is the turn this stop
 	// cuts: the open one, or the turn of a send the provider holds whose
@@ -1261,8 +1261,8 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 		return false, nil
 	}
 	var stampToken triage.FlushStampToken
-	if a.triage != nil {
-		stampToken = a.triage.MarkFlushSendsInterrupted(threadID, interruptedTurn)
+	if a.triageRouter() != nil {
+		stampToken = a.triageRouter().MarkFlushSendsInterrupted(threadID, interruptedTurn)
 	}
 	discardsMessage := a.claudeTUIStopDiscardsMessage(threadID, sess, interruptedTurn, pendingTUISendTurn)
 	a.recordTurnStop(threadID, a.stoppedTurnOf(threadID, sess.Token, cutTurn, interruptedTurn), stop)
@@ -1280,8 +1280,8 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	endOp()
 	if interruptErr != nil {
 		a.dropTurnStop(threadID, cutTurn)
-		if a.triage != nil {
-			a.triage.RestoreFlushSendsInterrupted(threadID, stampToken)
+		if a.triageRouter() != nil {
+			a.triageRouter().RestoreFlushSendsInterrupted(threadID, stampToken)
 		}
 		return false, interruptErr
 	}
@@ -1290,17 +1290,17 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 		// The intent entered before a same-session revert and therefore names
 		// the history that operation already discarded. Do not synthesize a
 		// second user interrupt in triage for the reloaded thread.
-		if a.triage != nil {
-			a.triage.RestoreFlushSendsInterrupted(threadID, stampToken)
+		if a.triageRouter() != nil {
+			a.triageRouter().RestoreFlushSendsInterrupted(threadID, stampToken)
 		}
 		return false, nil
 	}
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		// The pre-ack sample, not a fresh resolution: a queued echo
 		// consumed during the ack wait may have opened its own turn, and
 		// the stopped bookkeeping belongs on the turn the user cut
 		// (round-11, C11-1).
-		if _, err := a.triage.MarkInterrupt(threadID, sample, stampToken, stop.label); err != nil {
+		if _, err := a.triageRouter().MarkInterrupt(threadID, sample, stampToken, stop.label); err != nil {
 			// The provider stopped; the thread's record of the stop did
 			// not land, so its rows can still read as running.
 			log.Printf("app: interrupt turn: mark interrupt: %v", err)
@@ -1313,7 +1313,7 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 			if drainErr := a.providerEvents.drain(threadID); drainErr != nil {
 				log.Printf("app: interrupt turn: drain provider events for %s: %v", threadID, drainErr)
 			}
-			a.triage.ClearCancelledACPDirectSends(threadID, stampToken)
+			a.triageRouter().ClearCancelledACPDirectSends(threadID, stampToken)
 		}
 		a.eagerPersistFlushSendsOnInterrupt(threadID, sess, interruptedTurn, stampToken)
 	}
@@ -1353,15 +1353,15 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 	// baseline must commit before the mutex releases or an echo in the
 	// gap stamps ids onto an anchor that doesn't exist yet (round-4
 	// review, CT4-1).
-	a.triage.PromoteQuietFlushSends(threadID, stampToken)
+	a.triageRouter().PromoteQuietFlushSends(threadID, stampToken)
 
 	if sess.Codex == nil && sess.ACP == nil {
-		a.triage.EagerPersistDeferredFlushSends(threadID, interruptedTurn, stampToken)
+		a.triageRouter().EagerPersistDeferredFlushSends(threadID, interruptedTurn, stampToken)
 		return
 	}
 	var persisted []triage.EagerPersistedFlush
 	var clearTurnInputIDs []string
-	for _, flush := range a.triage.EagerPersistDeferredFlushSends(threadID, interruptedTurn, stampToken) {
+	for _, flush := range a.triageRouter().EagerPersistDeferredFlushSends(threadID, interruptedTurn, stampToken) {
 		if !flush.TurnInput {
 			persisted = append(persisted, flush)
 		} else if sess.ACP != nil {
@@ -1372,7 +1372,7 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 		}
 	}
 	if len(clearTurnInputIDs) > 0 {
-		a.triage.ClearPendingSendsByItemIDs(threadID, clearTurnInputIDs)
+		a.triageRouter().ClearPendingSendsByItemIDs(threadID, clearTurnInputIDs)
 	}
 	if len(persisted) == 0 {
 		return
@@ -1390,7 +1390,7 @@ func (a *App) eagerPersistFlushSendsOnInterrupt(threadID string, sess session, i
 		for i, p := range persisted {
 			ids[i] = p.UserItemID
 		}
-		a.triage.ClearPendingSendsByItemIDs(threadID, ids)
+		a.triageRouter().ClearPendingSendsByItemIDs(threadID, ids)
 		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
 		return
 	}
@@ -1421,7 +1421,7 @@ func (a *App) codexResendAfterInterrupt(
 	for i, p := range persisted {
 		ids[i] = p.UserItemID
 	}
-	a.triage.ClearPendingSendsByItemIDs(threadID, ids)
+	a.triageRouter().ClearPendingSendsByItemIDs(threadID, ids)
 
 	// Each row goes back on the wire as its dispatch first sent it: marked
 	// with its sender and with its composer command expanded, neither of
@@ -1491,9 +1491,9 @@ func (a *App) codexResendAfterInterrupt(
 	// item's provider correlation. The row was already persisted at its
 	// interrupt position by EagerPersistDeferredFlushSends — anchor the
 	// fresh entry so the echo's :flush: bump doesn't move it again.
-	a.triage.RegisterPendingFlushResendWithExpectation(
+	a.triageRouter().RegisterPendingFlushResendWithExpectation(
 		threadID, persisted[0].UserItemID, turnIndex, resendExpect)
-	a.triage.MarkPendingSendAnchoredAtInterrupt(threadID, persisted[0].UserItemID)
+	a.triageRouter().MarkPendingSendAnchoredAtInterrupt(threadID, persisted[0].UserItemID)
 	sess.Liveness.BumpActivity(time.Now())
 
 	sendCtx, endSend := a.beginThreadSend(threadID)
@@ -1515,7 +1515,7 @@ func (a *App) codexResendAfterInterrupt(
 			return
 		}
 		log.Printf("app: interrupt re-send for thread %s: %v", threadID, sendErr)
-		a.triage.ClearPendingSendForFailure(threadID, persisted[0].UserItemID)
+		a.triageRouter().ClearPendingSendForFailure(threadID, persisted[0].UserItemID)
 		// The provider discarded the queued input on interrupt and this
 		// resend was its only delivery — the rows would sit in the
 		// timeline looking sent. Delete them and hand the content back
@@ -1570,23 +1570,23 @@ func (a *App) teardownDeadPreInitSession(threadID, sessionToken string) error {
 // caller that holds the thread action lock.
 func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) error {
 	var epoch uint64
-	if a.triage != nil {
-		epoch = a.triage.ThreadEpoch(threadID)
+	if a.triageRouter() != nil {
+		epoch = a.triageRouter().ThreadEpoch(threadID)
 	}
 	sess, ok := a.sessionManager().unregister(threadID, sessionToken)
 	if !ok {
 		return nil
 	}
 	a.emitProviderSessionDisconnected(threadID, sess.Provider)
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		// Restore before cleanup: the sweep drops the thread's triage
 		// state, queued items included, and they only exist in router memory —
 		// without the restore the user's queued text would vanish.
 		var requeued, untransferred []triage.UnconfirmedFlushItem
-		if a.triage.ThreadEpoch(threadID) == epoch {
+		if a.triageRouter().ThreadEpoch(threadID) == epoch {
 			requeued, untransferred = a.restoreUnconfirmedQueueLocked(threadID)
 		}
-		if !a.triage.CleanupThreadIfEpoch(threadID, epoch) {
+		if !a.triageRouter().CleanupThreadIfEpoch(threadID, epoch) {
 			log.Printf("app: skipped triage cleanup for thread %s — a replacement session reactivated it mid-teardown", threadID)
 		} else {
 			// Successful draft restores already settled injected workflow wakes;
@@ -1596,7 +1596,7 @@ func (a *App) teardownDeadPreInitSessionLocked(threadID, sessionToken string) er
 			if len(untransferred) > 0 {
 				// Cleanup wiped undeliveredSends; re-add doubly-failed direct
 				// sends so they stay owned solely by undeliveredSends.
-				a.triage.ReaddUndeliveredSends(threadID, untransferred)
+				a.triageRouter().ReaddUndeliveredSends(threadID, untransferred)
 			}
 			if len(requeued) > 0 {
 				// The restore REQUEUED these (failed stale-row cleanup or
@@ -1703,7 +1703,7 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 	var restore flushRestore
 	var settleAborted bool
 	var doneOblig func()
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		var doneStore func()
 		held, requests, restore, settleAborted, doneStore = a.settleQueueForTeardownCtx(ctx, threadID, mutationsHeld, queue)
 		hasRequeueFailed := restore.requeueFailed.persist != nil ||
@@ -1812,7 +1812,7 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 			err = fmt.Errorf("%w: %w", errBackgroundNotRetired, retireErr)
 		}
 	}
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		// The provider process is gone, so its backgrounded shells are
 		// too — including subagent-owned NESTED launches, which the
 		// top-level lifecycle gates never settle (invariant 24). Write
@@ -1821,7 +1821,7 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 		// query only matches Claude-provider threads, and callers hold
 		// the thread action lock, so a replacement session cannot have
 		// started new launches yet.
-		if _, err := a.triage.SettleBackgroundLaunchesForSessionEnd(threadID); err != nil {
+		if _, err := a.triageRouter().SettleBackgroundLaunchesForSessionEnd(threadID); err != nil {
 			log.Printf("app: settle background launches on session close for thread %s: %v", threadID, err)
 			a.emitErrorToThread(threadID, triage.BackgroundSettleFailureSummary(err))
 		}
@@ -1913,11 +1913,11 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		held = append(held, a.unconfirmedOwnedMessages(threadID, held)...)
 		a.dropUnconfirmedSends(threadID, dispatched, requests)
 	}
-	a.triage.CleanupThread(threadID)
+	a.triageRouter().CleanupThread(threadID)
 	if len(restore.requeueFailed.untransferred) > 0 {
 		// Cleanup wiped undeliveredSends; re-add doubly-failed direct sends so
 		// they remain owned solely by undeliveredSends for retry or shutdown.
-		a.triage.ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
+		a.triageRouter().ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
 	}
 	if len(restore.requeued) > 0 {
 		// The cleanup wiped the queue these re-entered: they are queued
@@ -1926,7 +1926,7 @@ func (a *App) settleQueueForTeardownCtx(ctx context.Context, threadID string, mu
 		var failures requeueOutcome
 		restore.requeued, failures = a.requeueUnconfirmedFlushItemsLocked(threadID, restore.requeued, queueRestoredReasonSessionDied)
 		if len(failures.untransferred) > 0 {
-			a.triage.ReaddUndeliveredSends(threadID, failures.untransferred)
+			a.triageRouter().ReaddUndeliveredSends(threadID, failures.untransferred)
 		}
 		restore.requeueFailed = restore.requeueFailed.join(failures)
 	}
@@ -1960,7 +1960,7 @@ func (a *App) unconfirmedOwnedMessages(threadID string, held []ownedMessage) []o
 		return slices.ContainsFunc(held, func(m ownedMessage) bool { return m.sendID == id }) ||
 			slices.ContainsFunc(owned, func(m ownedMessage) bool { return m.sendID == id })
 	}
-	for _, item := range a.triage.UnconfirmedFlushSends(threadID) {
+	for _, item := range a.triageRouter().UnconfirmedFlushSends(threadID) {
 		for _, id := range unconfirmedMembersOf(item).ids {
 			if ownedSendID(id) && !named(id) {
 				owned = append(owned, ownedMessage{sendID: id, unconfirmed: true})
@@ -2007,7 +2007,7 @@ func applyClaudeSessionAxes(cfg *claude.Config, axes settings.ClaudeSessionAxes)
 // (claude.Config.AgentLaunchByTask).
 func (a *App) claudeAgentLaunchLookup(threadID string) func(taskID string) (claude.AgentLaunchRecord, bool, error) {
 	return func(taskID string) (claude.AgentLaunchRecord, bool, error) {
-		launch, found, err := a.triage.AgentLaunchByTask(threadID, taskID)
+		launch, found, err := a.triageRouter().AgentLaunchByTask(threadID, taskID)
 		if err != nil || !found {
 			return claude.AgentLaunchRecord{}, found, err
 		}

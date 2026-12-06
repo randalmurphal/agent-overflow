@@ -62,7 +62,7 @@ func (a *App) observeUsageLimitRefusal(threadID string, evt provider.ProviderEve
 // accountSwitchBeforeSend gives the coordinator its send-path decision. The
 // caller holds the thread's action lock and no selection lease.
 func (a *App) accountSwitchBeforeSend(threadID, providerName, model string) {
-	ownTurnInFlight := a.triage != nil && a.triage.HasInFlightTurnOrRound(threadID)
+	ownTurnInFlight := a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(threadID)
 	a.accountSwitch().BeforeSend(provider.UsageProviderFamily(providerName), threadID, model, ownTurnInFlight)
 }
 

@@ -2,7 +2,10 @@
 // on a goroutine that exists only while work is pending.
 package serialqueue
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // Queue runs jobs one at a time, in submission order, on a goroutine that
 // exists only while work is pending.
@@ -17,31 +20,43 @@ import "sync"
 // receipt or a delivery before SQLite closes.
 type Queue struct {
 	mu   sync.Mutex
-	wg   sync.WaitGroup
+	done chan struct{}
 	jobs []func()
-	busy bool
 }
 
 // Go appends a job and starts the worker if it is not already running.
 func (q *Queue) Go(job func()) {
 	q.mu.Lock()
 	q.jobs = append(q.jobs, job)
-	if q.busy {
+	if q.done != nil {
 		q.mu.Unlock()
 		return
 	}
-	q.busy = true
-	q.wg.Add(1)
+	done := make(chan struct{})
+	q.done = done
 	q.mu.Unlock()
-	go q.run()
+	go q.run(done)
 }
 
-func (q *Queue) run() {
-	defer q.wg.Done()
+func (q *Queue) run(done chan struct{}) {
+	closed := false
+	defer func() {
+		if closed {
+			return
+		}
+		q.mu.Lock()
+		if q.done == done {
+			q.done = nil
+		}
+		close(done)
+		q.mu.Unlock()
+	}()
 	for {
 		q.mu.Lock()
 		if len(q.jobs) == 0 {
-			q.busy = false
+			q.done = nil
+			close(done)
+			closed = true
 			q.mu.Unlock()
 			return
 		}
@@ -56,4 +71,31 @@ func (q *Queue) run() {
 // Wait blocks until the worker has drained everything submitted before the
 // call. Jobs submitted while Wait is blocked are covered too, since the worker
 // only reports done with an empty queue.
-func (q *Queue) Wait() { q.wg.Wait() }
+func (q *Queue) Wait() {
+	for {
+		q.mu.Lock()
+		done := q.done
+		q.mu.Unlock()
+		if done == nil {
+			return
+		}
+		<-done
+	}
+}
+
+// WaitContext blocks until the queue drains or ctx is canceled.
+func (q *Queue) WaitContext(ctx context.Context) error {
+	for {
+		q.mu.Lock()
+		done := q.done
+		q.mu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

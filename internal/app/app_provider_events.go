@@ -40,12 +40,12 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// reconnect or finish its workflow phase, its death would restore or
 		// reconnect for the replacement, and its disconnect would clear what
 		// the replacement armed.
-		current := a.triage == nil || a.triage.SessionCurrent(threadID, sessionToken)
+		current := a.triageRouter() == nil || a.triageRouter().SessionCurrent(threadID, sessionToken)
 		if current {
 			a.observeFrameBeforeTriage(threadID, sessionToken, providerType, evt)
 		}
-		if a.triage != nil {
-			stillCurrent, err := a.triage.HandleSessionFrame(evt)
+		if a.triageRouter() != nil {
+			stillCurrent, err := a.triageRouter().HandleSessionFrame(evt)
 			if err != nil {
 				log.Printf("triage: thread %s: %s event: %v", threadID, evt.Kind, err)
 			}
@@ -187,7 +187,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 				if current, ok := a.sessionManager().get(threadID); ok {
 					return current.Token == sessionToken
 				}
-				return a.triage != nil && a.triage.ThreadEpoch(threadID) == deathEpoch
+				return a.triageRouter() != nil && a.triageRouter().ThreadEpoch(threadID) == deathEpoch
 			}
 			a.flushDispatch.wg.Go(func() {
 				a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, deathRestoreGuard)
@@ -226,8 +226,8 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		evt = a.providerLifecycleService().PrepareEvent(threadID, sessionToken, evt)
 		prev := cachedQueue.Load()
 		var next *providerEventQueue
-		if evt.Kind == provider.EventSessionStatus && evt.Content == "error" && a.triage != nil {
-			epoch := a.triage.ThreadEpoch(threadID)
+		if evt.Kind == provider.EventSessionStatus && evt.Content == "error" && a.triageRouter() != nil {
+			epoch := a.triageRouter().ThreadEpoch(threadID)
 			next = a.providerEvents.enqueueCached(prev, threadID, evt, func(evt provider.ProviderEvent) { handle(evt, epoch) })
 		} else {
 			next = a.providerEvents.enqueueCached(prev, threadID, evt, handleEvent)
@@ -453,8 +453,8 @@ func (a *App) unregisterSession(threadID, sessionToken string) {
 	// event before it returns). So every process end passes through here,
 	// including a session a stop already took out of the registry; only a
 	// registered replacement, returned above, keeps its own record.
-	if a.triage != nil {
-		a.triage.ClearProcessSchedule(threadID)
+	if a.triageRouter() != nil {
+		a.triageRouter().ClearProcessSchedule(threadID)
 		// A worker its timers held may rest now (workerTimerUnrest).
 		a.noteWorkerLiveness(threadID)
 	}
@@ -475,8 +475,8 @@ func (a *App) unregisterSession(threadID, sessionToken string) {
 			log.Printf("app: retire Codex runtime after provider exit on %s: %v", threadID, err)
 		}
 	}
-	if a.triage != nil {
-		a.triage.ClearEffectiveModel(threadID)
+	if a.triageRouter() != nil {
+		a.triageRouter().ClearEffectiveModel(threadID)
 	}
 
 	// The provider read loop is gone, so no flush tick can re-register

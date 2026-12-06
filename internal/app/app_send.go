@@ -814,7 +814,7 @@ func (a *App) sendMessageLocked(
 	// provider starts on its own can take the one placement chose, so it
 	// is chosen again and the row persisted under the turn allocation
 	// lock. Nothing here waits for the provider event worker.
-	unlockAllocation := a.triage.LockTurnAllocation(threadID)
+	unlockAllocation := a.triageRouter().LockTurnAllocation(threadID)
 	allocationHeld := true
 	releaseAllocation := func() {
 		if allocationHeld {
@@ -876,9 +876,9 @@ func (a *App) sendMessageLocked(
 	// emit order, and ItemsPersisted metric stay consistent with
 	// provider-sourced items.
 	if opts.onUserMessageReady != nil {
-		userItem, err = a.triage.PersistItemForPublication(userItem, nil)
+		userItem, err = a.triageRouter().PersistItemForPublication(userItem, nil)
 	} else {
-		err = a.triage.PersistItem(userItem, nil)
+		err = a.triageRouter().PersistItem(userItem, nil)
 	}
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: persist user message: %w", err)
@@ -891,7 +891,7 @@ func (a *App) sendMessageLocked(
 	if !isCodexReview {
 		if live, ok := a.sessionManager().get(threadID); ok {
 			_, earlyExpect := providerSendIdentity(live, userItem.ID, userItem.Meta, sendUUID)
-			a.triage.RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, earlyExpect)
+			a.triageRouter().RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, earlyExpect)
 		}
 	}
 	releaseAllocation()
@@ -963,7 +963,7 @@ func (a *App) sendMessageLocked(
 	sess, unlockAccount, accountErr := a.lockProviderAccountForSendLocked(thread)
 	if accountErr != nil {
 		err = accountErr
-		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+		a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 		a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
 		return store.Item{}, fmt.Errorf("send message: %w", err)
 	}
@@ -1014,8 +1014,8 @@ func (a *App) sendMessageLocked(
 	// it was registered against was torn down since (an account switch
 	// reconnects Codex here), since teardown clears the registry.
 	clientUserMessageID, sendExpect := providerSendIdentity(sess, userItem.ID, userItem.Meta, sendUUID)
-	if !a.triage.HasPendingSend(threadID, userItem.ID) {
-		a.triage.RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, sendExpect)
+	if !a.triageRouter().HasPendingSend(threadID, userItem.ID) {
+		a.triageRouter().RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, sendExpect)
 	}
 
 	sendInteractionMode := provider.NormalizeInteractionMode(thread.Mode)
@@ -1044,7 +1044,7 @@ func (a *App) sendMessageLocked(
 		// Without this, the marker would still be live when the next AO
 		// send registers a new entry, and a stale wire init for an orphaned
 		// subprocess could hijack the new send's turn-start path.
-		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+		a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 		a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
 		return store.Item{}, err
 	}
@@ -1190,7 +1190,7 @@ func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, s
 		// is still running.
 	} else {
 		turnID = fmt.Sprintf("send-failure:%s:%d", threadID, turnIndex)
-		if startErr := a.triage.HandleSynthetic(provider.ProviderEvent{
+		if startErr := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 			Kind:      provider.EventTurnStart,
 			ThreadID:  threadID,
 			TurnID:    turnID,
@@ -1202,7 +1202,7 @@ func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, s
 			canCompleteTurn = true
 		}
 	}
-	if persistErr := a.triage.PersistTurnError(threadID, turnIndex, fmt.Sprintf("Failed to send: %v", sendErr)); persistErr != nil {
+	if persistErr := a.triageRouter().PersistTurnError(threadID, turnIndex, fmt.Sprintf("Failed to send: %v", sendErr)); persistErr != nil {
 		log.Printf("send message: persist send-failure error: %v", persistErr)
 	}
 	// HandleSynthetic, not Handle: a send can fail precisely because the
@@ -1212,7 +1212,7 @@ func (a *App) recordSendFailureAndCompleteTurn(threadID string, turnIndex int, s
 	if !canCompleteTurn {
 		return
 	}
-	if completeErr := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if completeErr := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
 		ThreadID:     threadID,
 		TurnID:       turnID,

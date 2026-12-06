@@ -161,7 +161,7 @@ func TestAnArchiveDuringTheFirstReconcileClosesWhatItOpened(t *testing.T) {
 func (f asyncQuestionFixture) echoAnswerWithItsRowFailing(t *testing.T) {
 	t.Helper()
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1)
 	if len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want the answer", len(envelopes))
@@ -178,7 +178,7 @@ func (f asyncQuestionFixture) echoAnswerWithItsRowFailing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.worker.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	}); err == nil {
 		t.Fatal("the echo's row write was not refused")

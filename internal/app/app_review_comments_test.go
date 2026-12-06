@@ -678,7 +678,7 @@ func TestBootReturnsTheReviewDraftsOfAMessageThatNeverLanded(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.ensureTriageRouter()
-	if err := app.triage.PersistItem(store.Item{ID: "user:1", ThreadID: thread.ID, TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed", Summary: "Landed.", CreatedAt: 1, UpdatedAt: 1}, nil); err != nil {
+	if err := app.triageRouter().PersistItem(store.Item{ID: "user:1", ThreadID: thread.ID, TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed", Summary: "Landed.", CreatedAt: 1, UpdatedAt: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.claimDiffReviewDelivery(thread.ID, 2, "user:2", diffReviewSendEnvelope(t, app, thread.ID, source, []string{lost.ID}), false); err != nil {
@@ -690,7 +690,7 @@ func TestBootReturnsTheReviewDraftsOfAMessageThatNeverLanded(t *testing.T) {
 	}
 
 	rebooted := newTestAppAtStorePath(t, dbPath)
-	rebooted.triage = triage.NewRouter(rebooted.store, func(eventchan.Event) {})
+	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
 	rebooted.settlePriorInstance()
 	owner := store.PRReviewOwner(diffReviewSendPR.Key())
 	if got, err := rebooted.store.GetDiffReviewComment(owner, landed.ID); err != nil || got.Status != "sent" || got.SentTurnID != thread.ID+":1" {
@@ -769,7 +769,7 @@ func TestBootKeepsACommentPublishedAfterTheMessageThatClaimedIt(t *testing.T) {
 	}
 
 	rebooted := newTestAppAtStorePath(t, dbPath)
-	rebooted.triage = triage.NewRouter(rebooted.store, func(eventchan.Event) {})
+	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
 	rebooted.settlePriorInstance()
 	for _, owner := range []store.DiffReviewOwner{store.ThreadReviewOwner(thread.ID), store.PRReviewOwner(diffReviewSendPR.Key())} {
 		comments, err := rebooted.store.ListDiffReviewComments(owner, string(store.DiffReviewScopePR), diffReviewPRInput("").SourceKey)

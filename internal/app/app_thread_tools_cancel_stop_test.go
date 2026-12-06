@@ -154,7 +154,7 @@ func TestFencedInterruptOfAnotherTurnLeavesParkedCalls(t *testing.T) {
 	}
 	waitUntil(t, 10*time.Second, func() bool {
 		live, err := f.adapter().LiveState(t.Context(), receipt.TargetThreadID)
-		return err == nil && live.ActiveTurn && f.app.triage.OpenTurnIndex(receipt.TargetThreadID) == index
+		return err == nil && live.ActiveTurn && f.app.triageRouter().OpenTurnIndex(receipt.TargetThreadID) == index
 	})
 	parked, end := f.app.beginRemoteWait(t.Context(), receipt.TargetThreadID, "computer", "request")
 	defer end()

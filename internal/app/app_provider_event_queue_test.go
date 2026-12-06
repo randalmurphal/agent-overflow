@@ -34,8 +34,8 @@ func waitProviderEvents(t testing.TB, app *App, threadID string) {
 // startSessionNow does before it spawns, so triage admits the session's
 // frames. Build a retired session's handler with sessionEventHandler.
 func startedSessionEventHandler(app *App, threadID, token, providerType string) func(provider.ProviderEvent) {
-	if app.triage != nil {
-		app.triage.MarkThreadActive(threadID, token)
+	if app.triageRouter() != nil {
+		app.triageRouter().MarkThreadActive(threadID, token)
 	}
 	return app.sessionEventHandler(threadID, token, providerType)
 }

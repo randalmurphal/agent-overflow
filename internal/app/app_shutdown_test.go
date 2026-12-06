@@ -103,7 +103,7 @@ func newFullyWiredTestApp(t *testing.T) (*App, *shutdownRecorder) {
 	app.telemetry = tel
 	// The triage router does not expose in-flight work today; Shutdown
 	// still dispatches drainTriage under a timeout and records the step.
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	// gitwatch.Manager has no real watchers in this test (no Subscribe
 	// calls), but Close() still records the "close gitwatch" step, so
 	// we wire it for parity with production.
@@ -773,12 +773,12 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 
 	// Seed a real queued item in triage so FlushQueuedItems during Step 4a
 	// holds a real non-zero flush claim that enqueueFlushDispatch must release.
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:                 "late-turn-boundary",
 		Message:            "late",
 		DispatchGeneration: app.currentFlushDispatchGeneration(thread.ID),
 	})
-	if count := app.triage.QueuedFlushItemCount(thread.ID); count != 1 {
+	if count := app.triageRouter().QueuedFlushItemCount(thread.ID); count != 1 {
 		t.Fatalf("pre-shutdown triage queue count = %d, want 1", count)
 	}
 
@@ -825,9 +825,9 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 			prevHook(step, err)
 		}
 		if step == "drain provider events" {
-			preHandoffCount = app.triage.QueuedFlushItemCount(thread.ID)
-			app.triage.FlushQueuedItems(thread.ID)
-			postRefusalCount = app.triage.QueuedFlushItemCount(thread.ID)
+			preHandoffCount = app.triageRouter().QueuedFlushItemCount(thread.ID)
+			app.triageRouter().FlushQueuedItems(thread.ID)
+			postRefusalCount = app.triageRouter().QueuedFlushItemCount(thread.ID)
 		}
 		if step == "close store" {
 			workerDoneBeforeStoreClose.Store(workerFinished.Load())
@@ -942,7 +942,7 @@ func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T)
 func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -972,7 +972,7 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 		t.Fatalf("InsertItem: %v", err)
 	}
 	// Register as a direct pending send (no durable flush-queue row, no pendingFlush mark).
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -991,7 +991,7 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
 			lifeCtxWasCancelled.Store(app.lifeCtx().Err() != nil)
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
@@ -1033,7 +1033,7 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 // leaving the durable queue row intact and causing zero post-close store writes.
 func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1129,7 +1129,7 @@ func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing
 func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1158,7 +1158,7 @@ func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 	if err := app.store.InsertItem(userItem); err != nil {
 		t.Fatalf("InsertItem: %v", err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -1179,7 +1179,7 @@ func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
@@ -1222,7 +1222,7 @@ func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1251,7 +1251,7 @@ func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 	if err := app.store.InsertItem(userItem); err != nil {
 		t.Fatalf("InsertItem: %v", err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -1264,7 +1264,7 @@ func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
@@ -1302,7 +1302,7 @@ func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 // Shutdown so they exit before store.Close() instead of touching SQLite late.
 func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
 	app, _ := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1360,7 +1360,7 @@ func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
 func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1397,7 +1397,7 @@ func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.
 		t.Fatalf("InsertItem turn 2: %v", err)
 	}
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -1418,7 +1418,7 @@ func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.
 	}
 	app.shutdownStepFn = func(step string, _ error) {
 		if step == "drain provider events" {
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:     provider.EventCommandLifecycle,
 				ThreadID: thread.ID,
 				ItemID:   cmdUUID,
@@ -1461,7 +1461,7 @@ func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.
 // when the thread's mutation lock is held across Shutdown.
 func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) {
 	app, _ := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1537,13 +1537,13 @@ func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
 		triageErrMu   sync.Mutex
 		triageErrMsgs []string
 	)
-	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 		if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
 			triageErrMu.Lock()
 			triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
 			triageErrMu.Unlock()
 		}
-	})
+	}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1565,7 +1565,7 @@ func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
 	if err := app.store.InsertItem(userItem); err != nil {
 		t.Fatalf("InsertItem: %v", err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, userItem.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -1590,7 +1590,7 @@ func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:     provider.EventCommandLifecycle,
 		ThreadID: thread.ID,
 		ItemID:   cmdUUID,
@@ -1714,7 +1714,7 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 			name: "session_death",
 			start: func(t *testing.T, app *App, threadID, queueID, text string) {
 				t.Helper()
-				app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{
+				app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
 					ID:                 queueID,
 					Message:            text,
 					EnqueuedAt:         10,
@@ -1759,13 +1759,13 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 				triageErrMu   sync.Mutex
 				triageErrMsgs []string
 			)
-			app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+			app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 				if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
 					triageErrMu.Lock()
 					triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
 					triageErrMu.Unlock()
 				}
-			})
+			}))
 			app.configureTriageQueueCallbacks()
 
 			thread := store.Thread{
@@ -1885,7 +1885,7 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 func TestCancelledDirectSendSurvivesRefusedDraftWriteBeforeLaterTurnOnReopen(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -1922,7 +1922,7 @@ func TestCancelledDirectSendSurvivesRefusedDraftWriteBeforeLaterTurnOnReopen(t *
 		t.Fatalf("InsertItem turn 2: %v", err)
 	}
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -1937,7 +1937,7 @@ func TestCancelledDirectSendSurvivesRefusedDraftWriteBeforeLaterTurnOnReopen(t *
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:     provider.EventCommandLifecycle,
 		ThreadID: thread.ID,
 		ItemID:   cmdUUID,
@@ -1948,7 +1948,7 @@ func TestCancelledDirectSendSurvivesRefusedDraftWriteBeforeLaterTurnOnReopen(t *
 
 	// Wait for the restore worker to finish its failed draft write + requeue.
 	waitUntil(t, 3*time.Second, func() bool {
-		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 	if err := app.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
@@ -2012,7 +2012,7 @@ func (s *shutdownStubProviderSession) Close() error {
 func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	// Do NOT auto-spawn restore goroutine on Handle so both items enter
 	// undeliveredSends together in one batch for restoreUndeliveredSends.
 
@@ -2044,15 +2044,15 @@ func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 	}
 	cmdA := uuid.NewString()
 	cmdB := uuid.NewString()
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, itemA.ID, 1, triage.PendingSendExpectation{ProviderItemID: cmdA})
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, itemB.ID, 1, triage.PendingSendExpectation{ProviderItemID: cmdB})
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, itemA.ID, 1, triage.PendingSendExpectation{ProviderItemID: cmdA})
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, itemB.ID, 1, triage.PendingSendExpectation{ProviderItemID: cmdB})
 
 	for _, cmd := range []string{cmdA, cmdB} {
 		meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: cmd, State: provider.CommandCancelled})
 		if err != nil {
 			t.Fatalf("marshal lifecycle meta: %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmd, Meta: meta,
 		}); err != nil {
 			t.Fatalf("Handle(%s): %v", cmd, err)
@@ -2069,11 +2069,11 @@ func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 	app.restoreUndeliveredSends(thread.ID)
 
 	// itemA transferred to the flush queue (1 queued item); itemB did NOT.
-	if got := app.triage.QueuedFlushItemCount(thread.ID); got != 1 {
+	if got := app.triageRouter().QueuedFlushItemCount(thread.ID); got != 1 {
 		t.Fatalf("QueuedFlushItemCount = %d after partial double failure, want 1 (only itemA)", got)
 	}
 	// undeliveredSends must retain ONLY itemB (not itemA).
-	remaining := app.triage.PeekUndeliveredSends(thread.ID)
+	remaining := app.triageRouter().PeekUndeliveredSends(thread.ID)
 	if len(remaining) != 1 || remaining[0].QuietItem == nil || remaining[0].QuietItem.ID != itemB.ID {
 		t.Fatalf("PeekUndeliveredSends = %+v, want only %s", remaining, itemB.ID)
 	}
@@ -2085,7 +2085,7 @@ func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 
 	app.restoreUndeliveredSends(thread.ID)
 
-	if again := app.triage.PeekUndeliveredSends(thread.ID); len(again) != 0 {
+	if again := app.triageRouter().PeekUndeliveredSends(thread.ID); len(again) != 0 {
 		t.Fatalf("PeekUndeliveredSends after retry = %+v, want empty", again)
 	}
 	draft, found, err := app.store.GetThreadDraft(thread.ID)
@@ -2124,7 +2124,7 @@ func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -2160,7 +2160,7 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 		t.Fatalf("InsertItem turn 2: %v", err)
 	}
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -2173,13 +2173,13 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
 	}); err != nil {
 		t.Fatalf("Handle(cancelled): %v", err)
 	}
 	waitUntil(t, 3*time.Second, func() bool {
-		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 
 	// Install a live provider session whose Send blocks until ctx cancels, then
@@ -2196,7 +2196,7 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 			},
 		},
 	})
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("FlushQueuedItems did not dispatch the requeued direct send")
 	}
 
@@ -2240,7 +2240,7 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -2396,7 +2396,7 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			app, dbPath := newTestAppWithStorePath(t)
 			app.appCtx, app.appCancel = context.WithCancel(context.Background())
-			app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 			thread := store.Thread{
 				ID: "double-fail-" + tc.name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2417,14 +2417,14 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 			}); err != nil {
 				t.Fatalf("InsertItem: %v", err)
 			}
-			app.triage.RegisterPendingSendWithExpectation(thread.ID, itemID, 1, triage.PendingSendExpectation{
+			app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, itemID, 1, triage.PendingSendExpectation{
 				ProviderItemID: cmdUUID,
 			})
 			meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: cmdUUID, State: provider.CommandCancelled})
 			if err != nil {
 				t.Fatalf("marshal lifecycle meta: %v", err)
 			}
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: meta,
 			}); err != nil {
 				t.Fatalf("Handle(cancelled): %v", err)
@@ -2449,10 +2449,10 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 			tc.teardown(t, app, thread.ID, token)
 
 			// Must NOT be in flush queue (single owner), MUST survive in undeliveredSends.
-			if got := app.triage.QueuedFlushItemCount(thread.ID); got != 0 {
+			if got := app.triageRouter().QueuedFlushItemCount(thread.ID); got != 0 {
 				t.Fatalf("%s: QueuedFlushItemCount = %d, want 0", tc.name, got)
 			}
-			remaining := app.triage.PeekUndeliveredSends(thread.ID)
+			remaining := app.triageRouter().PeekUndeliveredSends(thread.ID)
 			if len(remaining) != 1 || remaining[0].QuietItem == nil || remaining[0].QuietItem.ID != itemID {
 				t.Fatalf("%s: PeekUndeliveredSends after teardown = %+v, want [%s]", tc.name, remaining, itemID)
 			}
@@ -2463,7 +2463,7 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 
 			app.restoreUndeliveredSends(thread.ID)
 
-			if after := app.triage.PeekUndeliveredSends(thread.ID); len(after) != 0 {
+			if after := app.triageRouter().PeekUndeliveredSends(thread.ID); len(after) != 0 {
 				t.Fatalf("%s: PeekUndeliveredSends after restore = %+v, want empty", tc.name, after)
 			}
 			draft, found, err := app.store.GetThreadDraft(thread.ID)
@@ -2486,7 +2486,7 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -2528,7 +2528,7 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 		t.Fatalf("InsertItem turn 2: %v", err)
 	}
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -2542,13 +2542,13 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
 	}); err != nil {
 		t.Fatalf("Handle(cancelled): %v", err)
 	}
 	waitUntil(t, 3*time.Second, func() bool {
-		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 
 	// Step 2: install a live Claude session and refuse ONLY the fresh quiet
@@ -2573,7 +2573,7 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 	// promoteStaleFlushRowToQueue atomically replaces turn1Item with a durable
 	// flush_queue_items row, then the fresh quiet-row insert fails before Send,
 	// and requeue re-registers the item in memory.
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("FlushQueuedItems did not start dispatch")
 	}
 	// Wait for the dispatch worker to finish and requeue the item.
@@ -2581,7 +2581,7 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 		app.flushDispatch.mu.Lock()
 		running := app.flushDispatch.running[thread.ID]
 		app.flushDispatch.mu.Unlock()
-		return !running && app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return !running && app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 
 	if got := sendCalls.Load(); got != 0 {
@@ -2625,7 +2625,7 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -2655,7 +2655,7 @@ func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *test
 	if _, found, err := app.store.GetActiveTurn(thread.ID); err != nil || !found {
 		t.Fatalf("GetActiveTurn: found=%v err=%v, want active turn", found, err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -2667,13 +2667,13 @@ func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *test
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
 	}); err != nil {
 		t.Fatalf("Handle(cancelled): %v", err)
 	}
 	waitUntil(t, 3*time.Second, func() bool {
-		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 	restoreDraftWrites()
 
@@ -2691,7 +2691,7 @@ func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *test
 			},
 		},
 	})
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("FlushQueuedItems did not start dispatch")
 	}
 	waitUntil(t, 3*time.Second, func() bool {
@@ -2736,7 +2736,7 @@ func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *test
 func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := store.Thread{
@@ -2780,7 +2780,7 @@ func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleResto
 	if err := app.store.InsertItem(turn2Item); err != nil {
 		t.Fatalf("InsertItem turn 2: %v", err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, turn1Item.ID, 1, triage.PendingSendExpectation{
 		ProviderItemID: cmdUUID,
 	})
 
@@ -2792,13 +2792,13 @@ func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleResto
 	if err != nil {
 		t.Fatalf("marshal lifecycle meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: cmdUUID, Meta: lifecycleMeta,
 	}); err != nil {
 		t.Fatalf("Handle(cancelled): %v", err)
 	}
 	waitUntil(t, 3*time.Second, func() bool {
-		return app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 
 	// Attempt 1: fail quiet-row insert after promotion.
@@ -2815,21 +2815,21 @@ func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleResto
 		},
 	})
 	execOnStore(t, dbPath, `CREATE TRIGGER refuse_quiet_insert_once BEFORE INSERT ON items WHEN NEW.kind = 'user_text' BEGIN SELECT RAISE(ABORT, 'injected first quiet-row failure'); END`)
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("attempt 1 FlushQueuedItems did not start")
 	}
 	waitUntil(t, 3*time.Second, func() bool {
 		app.flushDispatch.mu.Lock()
 		running := app.flushDispatch.running[thread.ID]
 		app.flushDispatch.mu.Unlock()
-		return !running && app.triage.QueuedFlushItemCount(thread.ID) == 1
+		return !running && app.triageRouter().QueuedFlushItemCount(thread.ID) == 1
 	})
 	execOnStore(t, dbPath, `DROP TRIGGER refuse_quiet_insert_once`)
 
 	// Attempt 2: quiet-row insert succeeds, then provider Send blocks until
 	// Shutdown cancels it before settleFlushGroup — leaving BOTH the durable
 	// flush_queue_items row and the fresh quiet user_text row in SQLite.
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("attempt 2 FlushQueuedItems did not start")
 	}
 	select {
@@ -3173,7 +3173,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			t.Fatalf("CreateThread: %v", err)
 		}
 		app.sessionManager().put(threadID, session{Provider: string(provider.ClaudeTUI), Token: "tok-1"})
-		app.triage.ReaddUndeliveredSends(threadID, []triage.UnconfirmedFlushItem{
+		app.triageRouter().ReaddUndeliveredSends(threadID, []triage.UnconfirmedFlushItem{
 			{
 				QueueItemID: "q-unsent",
 				Message:     "unsent message",
@@ -3215,7 +3215,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if app.configReconnectLoops.Idle() {
 			t.Fatal("pendingConfigReconnectWatcher exited before blocking on thread mutation lock")
 		}
-		if got := len(app.triage.PeekUndeliveredSends(threadID)); got != 1 {
+		if got := len(app.triageRouter().PeekUndeliveredSends(threadID)); got != 1 {
 			t.Fatalf("undelivered sends before Shutdown = %d, want 1 (restore must still be waiting on mutation lock)", got)
 		}
 
@@ -3837,7 +3837,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
 
 		app, dbPath := newTestAppWithStorePath(t)
-		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 
 		const threadID = "thread-restore-oblig-shutdown"
@@ -4035,7 +4035,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
 
 		app, dbPath := newTestAppWithStorePath(t)
-		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.startSessionFn = func(string) error { return nil }
 		holdFlushQueue(app)
@@ -4184,13 +4184,13 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 	t.Run("restore_teardown_handoff_flushes_retargeted_request_to_idle_successor", func(t *testing.T) {
 		app, _ := newTestAppWithStorePath(t)
-		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		t.Cleanup(app.appCancel)
 		app.startSessionFn = func(string) error { return nil }
 
 		dispatched := make(chan []triage.QueuedFlushItem, 4)
-		app.triage.SetFlushDispatcher(func(threadID string, batch []triage.QueuedFlushItem) {
+		app.triageRouter().SetFlushDispatcher(func(threadID string, batch []triage.QueuedFlushItem) {
 			if threadID == "thread-handoff-idle-next" {
 				dispatched <- batch
 			}

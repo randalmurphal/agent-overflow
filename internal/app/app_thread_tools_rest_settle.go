@@ -281,7 +281,7 @@ func (a *App) heldTurnsSettlement(thread string, gate receiptGate, end heldEnd) 
 	for _, turn := range turns {
 		cut := false
 		switch {
-		case turn.CompletedAt == nil || (a.triage != nil && a.triage.OpenTurnIndex(thread) == turn.TurnIndex):
+		case turn.CompletedAt == nil || (a.triageRouter() != nil && a.triageRouter().OpenTurnIndex(thread) == turn.TurnIndex):
 			if !end.sessionEnded || a.turnOfLiveSession(thread, turn, end.session) {
 				return settlement, false, through, true, nil
 			}
@@ -312,20 +312,20 @@ func (a *App) heldTurnsSettlement(thread string, gate receiptGate, end heldEnd) 
 // session, a later one than the session that ended: that session's end
 // did not cut it.
 func (a *App) turnOfLiveSession(threadID string, turn store.Turn, ended string) bool {
-	if ended == "" || a.triage == nil {
+	if ended == "" || a.triageRouter() == nil {
 		return false
 	}
 	sess, live := a.sessionManager().get(threadID)
-	return live && sess.Token != ended && a.triage.OpenTurnIndex(threadID) == turn.TurnIndex
+	return live && sess.Token != ended && a.triageRouter().OpenTurnIndex(threadID) == turn.TurnIndex
 }
 
 // heldSessionEndSettlement is a held request's answer when its thread's
 // session ended mid-turn: interrupted, with the thread's last message from
 // the request's turn on.
 func (a *App) heldSessionEndSettlement(threadID string, turn int) (store.ThreadRequestSettlement, error) {
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		// What the cut turn wrote last may still be in the stream buffers.
-		if err := a.triage.FlushThread(threadID); err != nil {
+		if err := a.triageRouter().FlushThread(threadID); err != nil {
 			return store.ThreadRequestSettlement{}, err
 		}
 	}

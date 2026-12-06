@@ -698,7 +698,7 @@ func TestRevertAndResendLeavesALaunchWhoseCompletionWasCutSettled(t *testing.T) 
 	}
 	assertLaunchSettledWithoutSibling(t, app, thread.ID, "bg:0")
 
-	settled, err := app.triage.SettleBackgroundLaunchesForSessionEnd(thread.ID)
+	settled, err := app.triageRouter().SettleBackgroundLaunchesForSessionEnd(thread.ID)
 	if err != nil || settled != 0 {
 		t.Fatalf("session-end settle after the revert = %d, %v; want nothing to settle", settled, err)
 	}

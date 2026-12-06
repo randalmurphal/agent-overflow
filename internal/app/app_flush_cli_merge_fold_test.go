@@ -152,10 +152,10 @@ func TestDispatchFlush_Claude_FoldsCLIMergeAcrossDrains(t *testing.T) {
 	// stdout with its OWN blocks and never written to the session file, then
 	// the batch is acknowledged under the LAST uuid with both members'
 	// blocks concatenated.
-	if err := app.triage.Handle(claudeMergeEchoEvent(t, thread.ID, uuids[0], messages[:1], false)); err != nil {
+	if err := app.triageRouter().Handle(claudeMergeEchoEvent(t, thread.ID, uuids[0], messages[:1], false)); err != nil {
 		t.Fatalf("merged-away echo: %v", err)
 	}
-	if err := app.triage.Handle(claudeMergeEchoEvent(t, thread.ID, uuids[1], messages, true)); err != nil {
+	if err := app.triageRouter().Handle(claudeMergeEchoEvent(t, thread.ID, uuids[1], messages, true)); err != nil {
 		t.Fatalf("survivor echo: %v", err)
 	}
 
@@ -185,7 +185,7 @@ func TestDispatchFlush_Claude_FoldsCLIMergeAcrossDrains(t *testing.T) {
 	// A retry of either message must resolve to the folded row rather than
 	// send a second copy.
 	for _, sendID := range sendIDs {
-		accepted, _, found, err := app.triage.FindAcceptedUserMessageBySendID(thread.ID, sendID)
+		accepted, _, found, err := app.triageRouter().FindAcceptedUserMessageBySendID(thread.ID, sendID)
 		if err != nil {
 			t.Fatalf("FindAcceptedUserMessageBySendID(%s): %v", sendID, err)
 		}
@@ -219,7 +219,7 @@ func TestDispatchFlush_Claude_FoldsCLIMergeAcrossDrains(t *testing.T) {
 	// Both reservations are released, so the next send is placed at the
 	// plain next index rather than skipping past a reservation the merge
 	// consumed.
-	if index, pending := app.triage.MaxPendingSendTurnIndex(thread.ID); pending {
+	if index, pending := app.triageRouter().MaxPendingSendTurnIndex(thread.ID); pending {
 		t.Errorf("pending send reservation survives the fold at turn %d", index)
 	}
 	next, err := app.nextSendTurnIndex(thread.ID)

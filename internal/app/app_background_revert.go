@@ -24,8 +24,8 @@ func (a *App) countRunningBackgroundTasks(threadID string) (int, error) {
 		return 0, err
 	}
 
-	if a.triage != nil {
-		total += a.triage.CountLiveCodexBackgroundTasks(threadID)
+	if a.triageRouter() != nil {
+		total += a.triageRouter().CountLiveCodexBackgroundTasks(threadID)
 	}
 	return total, nil
 }
@@ -73,8 +73,8 @@ func (a *App) cleanRunningBackgroundTasksBeforeProviderRevert(thread store.Threa
 // changed the live counts, and a partial flip changed persisted state),
 // and the errors surface joined.
 func (a *App) markConfirmedBackgroundTasksInactiveAfterProviderCleanup(threadID string, errorPrefix string) error {
-	if a.triage != nil {
-		a.triage.ClearLiveCodexBackgroundTasks(threadID)
+	if a.triageRouter() != nil {
+		a.triageRouter().ClearLiveCodexBackgroundTasks(threadID)
 	}
 	now := time.Now().UnixMilli()
 	_, toolCallErr := a.store.MarkLiveBackgroundToolCallsInactive(threadID, now)

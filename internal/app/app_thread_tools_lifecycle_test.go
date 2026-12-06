@@ -148,7 +148,7 @@ func TestABlockedWaitArmsEveryTokenItWaitedOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: blocked.ID, ItemID: "approval-1",
 		Meta: approval, Timestamp: time.Now(),
 	}); err != nil {
@@ -241,7 +241,7 @@ func TestAnInterruptIsFencedOnTheTurnItNames(t *testing.T) {
 	// fence against.
 	waitUntil(t, 10*time.Second, func() bool {
 		live, err := f.adapter().LiveState(t.Context(), receipt.TargetThreadID)
-		return err == nil && live.ActiveTurn && f.app.triage.OpenTurnIndex(receipt.TargetThreadID) == index
+		return err == nil && live.ActiveTurn && f.app.triageRouter().OpenTurnIndex(receipt.TargetThreadID) == index
 	})
 	interrupted, err := f.app.interruptTurnAtIndex(t.Context(), receipt.TargetThreadID, index+1, stopByWorkflow())
 	if err != nil {

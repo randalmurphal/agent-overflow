@@ -137,7 +137,7 @@ func TestACrashedWorkersPastRuntimeEndsAtItsLastActivity(t *testing.T) {
 	}
 
 	after := f.restart(t)
-	if _, err := after.app.triage.RecoverCrashedTurns(); err != nil {
+	if _, err := after.app.triageRouter().RecoverCrashedTurns(); err != nil {
 		t.Fatal(err)
 	}
 	past := func() ThreadAgentRow {

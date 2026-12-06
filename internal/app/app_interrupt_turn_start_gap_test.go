@@ -21,7 +21,7 @@ import (
 func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App, threadID string) error) []string {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 	thread := testThread(name)
 	thread.Provider = string(provider.Codex)
@@ -39,7 +39,7 @@ func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App,
 	var gateOnce, releaseOnce sync.Once
 	releaseStart := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseStart)
-	app.triage.SetTurnRowWrittenGate(func(string) {
+	app.triageRouter().SetTurnRowWrittenGate(func(string) {
 		gateOnce.Do(func() {
 			close(inGap)
 			<-release
@@ -47,7 +47,7 @@ func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App,
 	})
 	started := make(chan error, 1)
 	go func() {
-		started <- app.triage.Handle(provider.ProviderEvent{
+		started <- app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now(),
 		})
 	}()
@@ -64,7 +64,7 @@ func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App,
 	// SampleInterrupt; an interrupt that finishes first sampled the gap.
 	waiting := make(chan struct{})
 	var waitOnce sync.Once
-	app.triage.SetInterruptWaitHook(func(_ string, woke bool) {
+	app.triageRouter().SetInterruptWaitHook(func(_ string, woke bool) {
 		if !woke {
 			waitOnce.Do(func() { close(waiting) })
 		}
@@ -98,7 +98,7 @@ func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App,
 	}
 	// A marker written before the open turn was set would share its id
 	// with the turn's next error and be overwritten by it.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventError, ThreadID: thread.ID, Content: "later error", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("later error: %v", err)

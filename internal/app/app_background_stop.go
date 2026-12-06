@@ -65,7 +65,7 @@ func (a *App) StopBackgroundTasks(threadID string, launchIDs []string) ([]Backgr
 	if len(named) == 0 {
 		return []BackgroundTaskStop{}, nil
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil, fmt.Errorf("stop background tasks: thread %s has no event router", threadID)
 	}
 	kind, _, err := a.store.GetThreadProviderWorkspace(threadID)
@@ -126,13 +126,13 @@ func (a *App) StopBackgroundTasks(threadID string, launchIDs []string) ([]Backgr
 			ended = append(ended, result.LaunchItemID)
 		}
 	}
-	a.triage.AnnounceBackgroundTray(threadID, ended...)
+	a.triageRouter().AnnounceBackgroundTray(threadID, ended...)
 	return results, nil
 }
 
 func (a *App) stopClaudeBackgroundTasks(threadID string, rows []store.Item, named []string) ([]BackgroundTaskStop, error) {
 	plan, err := planClaudeBackgroundStop(rows, named, func(launch store.Item) (string, error) {
-		return a.triage.TranscriptRootID(threadID, launch)
+		return a.triageRouter().TranscriptRootID(threadID, launch)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("stop background tasks: %w", err)
@@ -268,7 +268,7 @@ func (a *App) stopCodexBackgroundTasks(threadID string, named []string) []Backgr
 			stopped bool
 			err     error
 		)
-		if a.triage.CodexAgentIsLive(threadID, named[i]) {
+		if a.triageRouter().CodexAgentIsLive(threadID, named[i]) {
 			stopped, err = a.codexAppService().StopSubagent(threadID, named[i])
 		} else {
 			stopped, err = a.terminateCodexBackgroundCommand(threadID, named[i])
@@ -289,7 +289,7 @@ func (a *App) stopCodexBackgroundTasks(threadID string, named []string) []Backgr
 // its agent's (triage.CodexCommandStopTarget). False with no error means the
 // command had already ended.
 func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, error) {
-	target, live := a.triage.LiveCodexCommandStopTarget(threadID, launchID)
+	target, live := a.triageRouter().LiveCodexCommandStopTarget(threadID, launchID)
 	if !live {
 		return false, nil
 	}
@@ -301,7 +301,7 @@ func (a *App) terminateCodexBackgroundCommand(threadID, launchID string) (bool, 
 	case errors.Is(err, codex.ErrAgentThreadClosed):
 		// The thread's shutdown ended every command it ran when the Stop
 		// was sent, with no signal here.
-		a.triage.EndCodexCommands(threadID, target.AgentThreadLaunchIDs...)
+		a.triageRouter().EndCodexCommands(threadID, target.AgentThreadLaunchIDs...)
 		return false, nil
 	case err == nil && !terminated:
 		// Codex found no such process or could not confirm the kill. Its

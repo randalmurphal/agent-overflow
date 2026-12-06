@@ -167,7 +167,7 @@ func (a *App) idleCloseSession(threadID string, cutoffNano int64) error {
 	if a.shuttingDown.Load() {
 		return nil
 	}
-	if a.triage != nil && (a.triage.HasInFlightTurnOrRound(threadID) || a.triage.HasPendingWork(threadID)) {
+	if a.triageRouter() != nil && (a.triageRouter().HasInFlightTurnOrRound(threadID) || a.triageRouter().HasPendingWork(threadID)) {
 		return nil
 	}
 	// Includes messages already handed off to a dispatch worker that is
@@ -176,7 +176,7 @@ func (a *App) idleCloseSession(threadID string, cutoffNano int64) error {
 		return nil
 	}
 	now := time.Unix(0, cutoffNano).Add(a.idleReapThreshold())
-	if wakeAt, ok := a.triage.PendingWakeupAt(threadID); ok && now.Before(wakeAt.Add(a.wakeupReapGrace())) {
+	if wakeAt, ok := a.triageRouter().PendingWakeupAt(threadID); ok && now.Before(wakeAt.Add(a.wakeupReapGrace())) {
 		return nil
 	}
 	running, err := a.hasRunningBackgroundTasks(threadID)

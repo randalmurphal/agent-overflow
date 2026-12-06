@@ -176,15 +176,15 @@ func (a *App) probeThreadWork(kind workKind, threadID string) (int, error) {
 		if entry, ok := a.sessionManager().get(threadID); ok && entry.Liveness != nil && entry.Liveness.ActiveTurns.Load() > 0 {
 			return 1, nil
 		}
-		return boolCount(a.triage != nil && a.triage.HasInFlightTurnOrRound(threadID)), nil
+		return boolCount(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(threadID)), nil
 	case workAwaitingAnswer:
-		if a.triage == nil {
+		if a.triageRouter() == nil {
 			return 0, nil
 		}
-		pending := a.triage.PendingInteractiveRequests(threadID)
+		pending := a.triageRouter().PendingInteractiveRequests(threadID)
 		return boolCount(len(pending.Approvals)+len(pending.UserInputs) > 0), nil
 	case workQueuedMessages:
-		return boolCount((a.triage != nil && a.triage.HasPendingWork(threadID)) || a.pendingFlushWorkCount(threadID) > 0), nil
+		return boolCount((a.triageRouter() != nil && a.triageRouter().HasPendingWork(threadID)) || a.pendingFlushWorkCount(threadID) > 0), nil
 	case workBackgroundTasks:
 		return a.countRunningBackgroundTasks(threadID)
 	case workShellCommand:
@@ -229,7 +229,7 @@ func (a *App) probeComputerWork(kind workKind) (int, error) {
 	case workTurn:
 		// Queues, echoes, open rounds and pending answers are read together
 		// so a handoff cannot look idle between two separate reads.
-		if a.triage.AnyUnfinishedWork(a.wakeupReapGrace()) {
+		if a.triageRouter().AnyUnfinishedWork(a.wakeupReapGrace()) {
 			return 1, nil
 		}
 		for _, sess := range a.sessionManager().snapshot() {

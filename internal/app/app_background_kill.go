@@ -69,7 +69,7 @@ func (a *App) RunningBackgroundAgents(threadID string) ([]BackgroundKillAgent, e
 // list with the run states it serves, never a transcript.
 func (a *App) runningBackgroundAgents(threadID string) ([]BackgroundKillAgent, error) {
 	agents := []BackgroundKillAgent{}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return agents, nil
 	}
 	thread, err := a.store.GetThread(threadID)
@@ -92,7 +92,7 @@ func (a *App) runningBackgroundAgents(threadID string) ([]BackgroundKillAgent, e
 		if !interruptKillsAgent(state) {
 			continue
 		}
-		rootID, err := a.triage.TranscriptRootID(threadID, item)
+		rootID, err := a.triageRouter().TranscriptRootID(threadID, item)
 		if err != nil {
 			return nil, fmt.Errorf("running background agents: transcript root of %s: %w", item.ID, err)
 		}

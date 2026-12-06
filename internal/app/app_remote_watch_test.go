@@ -104,7 +104,7 @@ func TestRemoteCompletionQueueHandoffAndRestartRecovery(t *testing.T) {
 	// Replace process-memory state and run the actual boot recovery: a
 	// queued completion is not the person's to send, so it goes back to its
 	// watch rather than into the composer, and the watcher delivers it again.
-	a.triage = triage.NewRouter(a.store, rec.captureChannel)
+	a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
 	a.configureTriageQueueCallbacks()
 	a.restoreDurableFlushQueueAtBoot()
 	draft, _, err = a.store.GetThreadDraft(thread.ID)
@@ -145,7 +145,7 @@ func TestRemoteCompletionUsesBusyProviderQueueForBothProviders(t *testing.T) {
 				sess := installSteerTestSession(t, a, thread, "ok")
 				a.sessionManager().put(thread.ID, session{Provider: name, Token: "remote-completion-test", Codex: sess})
 			}
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			w := completedRemoteWatch(t, a, thread)
@@ -180,7 +180,7 @@ func TestRemoteCompletionUsesBusyProviderQueueForBothProviders(t *testing.T) {
 				echoID, _ = waitForRecordedUserEnvelopes(t, capture, 1)[0]["uuid"].(string)
 			}
 			meta, _ := json.Marshal(map[string]any{"provider_item_id": echoID, "client_id": item.UserItemID})
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: 0, ItemID: item.UserItemID, Meta: meta, Content: item.Message, Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: 0, ItemID: item.UserItemID, Meta: meta, Content: item.Message, Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			row, found, err := a.store.GetThreadItem(thread.ID, item.UserItemID)

@@ -245,7 +245,7 @@ func approvalOn(t *testing.T, a *App, threadID, requestID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.triage.Handle(provider.ProviderEvent{
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: threadID, ItemID: requestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -260,7 +260,7 @@ func approvalOn(t *testing.T, a *App, threadID, requestID string) {
 func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	lead := noticeTestThread(t, a, "sum-lead")
 	worker := noticeTestThread(t, a, "sum-worker")
 	grand := noticeTestThread(t, a, "sum-grand")
@@ -295,13 +295,13 @@ func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	want(worker.ID, 1, 0)
 
 	approvalOn(t, a, grand.ID, "grand-approval")
-	if pending := a.triage.PendingInteractiveRequests(grand.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo == nil {
+	if pending := a.triageRouter().PendingInteractiveRequests(grand.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo == nil {
 		t.Fatalf("the grand worker's prompt = %+v, want it routed", pending)
 	}
 	want(lead.ID, 2, 0)
 	want(worker.ID, 1, 0)
 
-	if !a.triage.RejectPrompt(worker.ID, openPromptRef(t, a.triage, grand.ID, "grand-approval")) {
+	if !a.triageRouter().RejectPrompt(worker.ID, openPromptRef(t, a.triageRouter(), grand.ID, "grand-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
 	want(lead.ID, 2, 1)
@@ -316,7 +316,7 @@ func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.triage.Handle(provider.ProviderEvent{
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalResolved, ThreadID: grand.ID, ItemID: "grand-approval", Meta: resolve, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func allWorkerSummaries(t *testing.T, a *App) []ThreadWorkerSummary {
 func TestWorkerSummariesPageEveryCaller(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	callers := 2*threadWorkerSummaryPage + 10
 	spawn := func(token, caller, target string) {
 		t.Helper()
@@ -391,7 +391,7 @@ func TestWorkerSummariesPageEveryCaller(t *testing.T) {
 	noticeTestThread(t, a, last+"-grand")
 	spawn(last+"-worker-spawn", last+"-worker", last+"-grand")
 	approvalOn(t, a, last+"-grand", "grand-approval")
-	if !a.triage.RejectPrompt(last+"-worker", openPromptRef(t, a.triage, last+"-grand", "grand-approval")) {
+	if !a.triageRouter().RejectPrompt(last+"-worker", openPromptRef(t, a.triageRouter(), last+"-grand", "grand-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
 	want[len(want)-1] = ThreadWorkerSummary{ThreadID: last, Open: 2, NeedYou: 1}

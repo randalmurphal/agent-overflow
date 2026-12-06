@@ -5,6 +5,7 @@ import "context"
 // asyncStart is a Start running on its own goroutine: the desktop boot,
 // whose window opens while the App starts behind it.
 type asyncStart struct {
+	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -16,7 +17,7 @@ type asyncStart struct {
 // stopAsyncStart, as the headless boot's does until process exit.
 func (a *App) startAsync(ctx context.Context) {
 	startCtx, cancel := context.WithCancel(ctx)
-	run := &asyncStart{cancel: cancel, done: make(chan struct{})}
+	run := &asyncStart{ctx: startCtx, cancel: cancel, done: make(chan struct{})}
 	a.asyncStart.Store(run)
 	go func() {
 		defer close(run.done)

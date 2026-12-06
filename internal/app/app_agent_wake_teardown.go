@@ -182,7 +182,7 @@ func (a *App) returnRequestsAtTeardown(threadID string) teardownRequests {
 			owed.wakes = append(owed.wakes, returnedWake{sendID: row.SendID, message: queuedAgentMessage(row)})
 		}
 	}
-	for _, item := range a.triage.UnconfirmedFlushSends(threadID) {
+	for _, item := range a.triageRouter().UnconfirmedFlushSends(threadID) {
 		members := unconfirmedMembersOf(item)
 		ids := members.ids
 		if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return threadRequestSendIDToken(id) == "" && !movedWake(id) }) {
@@ -271,10 +271,10 @@ func (a *App) giveBackTeardownRequests(threadID string, owed teardownRequests) {
 	// waited on, its start flushed the queue before these were back on it.
 	// Idle, it has no turn boundary coming to send them. A turn in flight
 	// sends them at its end.
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		for targetID := range requeuedTargets {
 			if _, live := a.sessionManager().get(targetID); live && !a.threadTurnInFlight(targetID) {
-				a.triage.FlushQueuedItems(targetID)
+				a.triageRouter().FlushQueuedItems(targetID)
 			}
 		}
 	}

@@ -677,7 +677,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	workspace := t.TempDir()
 	thread := testThread("thread-send-first-anchor")
@@ -1180,10 +1180,10 @@ func TestInterruptCreatesStoppedSystemError(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	// Start a turn and seed a running tool_call in it.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 1,
@@ -1195,7 +1195,7 @@ func TestInterruptCreatesStoppedSystemError(t *testing.T) {
 		"toolName": "Bash",
 		"input":    map[string]any{"command": "sleep 60"},
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventToolStart,
 		ThreadID:  thread.ID,
 		ItemID:    "tool-stopped",
@@ -1314,10 +1314,10 @@ func TestInterrupt_LeavesBackgroundTasksRunning(t *testing.T) {
 				t.Fatalf("CreateThread: %v", err)
 			}
 
-			app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 			// Open a turn.
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:      provider.EventTurnStart,
 				ThreadID:  thread.ID,
 				TurnIndex: 1,
@@ -1616,7 +1616,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 
 	var mu sync.Mutex
 	var upsertedIDs []string
-	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 		name, data := evt.Name(), evt.Data()
 		if name != "provider:item_event" {
 			return
@@ -1626,7 +1626,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 			upsertedIDs = append(upsertedIDs, event.Item.ID)
 			mu.Unlock()
 		}
-	})
+	}))
 
 	// Create a real claude session, then close it so the next Send's
 	// WriteLine fails with "process already exited".
@@ -1697,7 +1697,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 		t.Errorf("first send-failure error upsert = %q, want error:0:0 (ids=%v)", sendFailureID, ids)
 	}
 
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Errorf("ClearPendingSendForFailure was not called by the send-failure path — marker leaked into idle state")
 	}
 }
@@ -1723,12 +1723,12 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 
 	var mu sync.Mutex
 	var emissions []string
-	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 		name, _ := evt.Name(), evt.Data()
 		mu.Lock()
 		emissions = append(emissions, name.String())
 		mu.Unlock()
-	})
+	}))
 
 	sess, err := claude.NewSession(
 		context.Background(),
@@ -1751,7 +1751,7 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 		Claude:   sess,
 	})
 
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("setup: thread should have no pending sends before SendMessage")
 	}
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "hello world", pageSendOptions(uuid.NewString())); err != nil {
@@ -1774,7 +1774,7 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 	if userItem.Summary != "hello world" {
 		t.Fatalf("summary = %q, want hello world", userItem.Summary)
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatalf("RegisterPendingSend was not called by the send path — the wire-driven turn-start can't run without the marker")
 	}
 	mu.Lock()

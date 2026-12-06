@@ -50,7 +50,7 @@ func newWatchFixture(t *testing.T) watchFixture {
 		rows.hook(name, data)
 		events.capture(name, data)
 	}
-	app.triage = triage.NewRouter(app.store, app.emit)
+	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
 	return watchFixture{app: app, repo: repo, project: project, rows: rows, events: events}
 }
 
@@ -310,10 +310,10 @@ func TestReconcileProjectWorktreesStopsSessionMidTurn(t *testing.T) {
 	f := newWatchFixture(t)
 	worktree := f.worktree(t, "feature-busy")
 	attached := f.thread(t, "thread-mid-turn", worktree, "feature-busy")
-	if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: attached.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: attached.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
-	f.app.triage.RegisterQueueItem(attached.ID, triage.QueuedFlushItem{ID: "queued-behind-turn", Message: "run the tests next", EnqueuedAt: time.Now().UnixMilli(), NoRow: true})
+	f.app.triageRouter().RegisterQueueItem(attached.ID, triage.QueuedFlushItem{ID: "queued-behind-turn", Message: "run the tests next", EnqueuedAt: time.Now().UnixMilli(), NoRow: true})
 	liveness := sessionruntime.NewLiveness(time.Now())
 	liveness.ActiveTurns.Store(1)
 	f.app.sessionManager().put(attached.ID, session{Provider: string(provider.Claude), Token: "token-busy", Liveness: liveness})

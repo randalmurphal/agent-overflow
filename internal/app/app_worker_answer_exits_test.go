@@ -41,7 +41,7 @@ func (f asyncQuestionFixture) requireNotAskedAgain(t *testing.T, sendID string) 
 func (f asyncQuestionFixture) dispatchAnswer(t *testing.T) {
 	t.Helper()
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	if envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1); len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want the answer", len(envelopes))
 	}
@@ -56,7 +56,7 @@ func TestAnEchoedSpawnerAnswerStaysAnswered(t *testing.T) {
 	f := newAsyncQuestionFixture(t, "async-answer-echoed", store.PlacementOwned)
 	sendID := f.answered(t)
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1)
 	if len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want the answer", len(envelopes))
@@ -64,7 +64,7 @@ func TestAnEchoedSpawnerAnswerStaysAnswered(t *testing.T) {
 	f.app.flushDispatch.wg.Wait()
 	wireID, _ := envelopes[0]["uuid"].(string)
 	text, _ := envelopeText(t, envelopes[0])
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.worker.ID, Content: text,
 		Meta: []byte(`{"provider_item_id":"` + wireID + `"}`), Timestamp: time.Now(),
 	}); err != nil {
@@ -167,7 +167,7 @@ func TestAFailedResendReturnsASpawnerAnswer(t *testing.T) {
 	f := newAsyncQuestionFixture(t, "async-answer-resend", store.PlacementOwned)
 	sendID := f.answered(t)
 	rows := durableQueueRows(t, f.app, f.worker.ID)
-	f.app.triage.CleanupThread(f.worker.ID)
+	f.app.triageRouter().CleanupThread(f.worker.ID)
 	var persisted []triage.EagerPersistedFlush
 	for _, row := range rows {
 		// The dispatch took it: the provider write keeps an answer's row

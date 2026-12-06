@@ -50,7 +50,7 @@ func newRemotePromptPair(t *testing.T, lines ...string) *remotePromptPair {
 func newRemotePromptPairOn(t *testing.T, pair *reachPair, lines ...string) *remotePromptPair {
 	t.Helper()
 	routeWorkerPromptsOn(pair.dest, pair.destBus)
-	pair.source.triage.SetPromptRouter(pair.source.routeWorkerPrompt)
+	pair.source.triageRouter().SetPromptRouter(pair.source.routeWorkerPrompt)
 	p := &remotePromptPair{reachPair: pair}
 	// A start for a wake here starts no provider: the wake stays queued for
 	// the spawner, as one a session has not taken in yet.
@@ -71,7 +71,7 @@ func newRemotePromptPairOn(t *testing.T, pair *reachPair, lines ...string) *remo
 // routeWorkerPromptsOn sends the fixture's router events through the same
 // prompt and Agents observers as a running destination.
 func routeWorkerPromptsOn(app *App, bus *capturedEventBus) {
-	app.triage.SetPromptRouter(app.routeWorkerPrompt)
+	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.emit
 	bus.mu.Unlock()
@@ -114,7 +114,7 @@ func (p *remotePromptPair) openThere(t *testing.T, n int) map[string]provider.Pr
 		if len(p.dest.workerPrompts.heldFor(p.spawn.Token, p.worker)) != n {
 			return false
 		}
-		pending := p.dest.triage.PendingInteractiveRequests(p.worker)
+		pending := p.dest.triageRouter().PendingInteractiveRequests(p.worker)
 		clear(routes)
 		for _, request := range pending.Approvals {
 			if request.RoutedTo != nil {
@@ -134,7 +134,7 @@ func (p *remotePromptPair) openThere(t *testing.T, n int) map[string]provider.Pr
 // routeThere is where the worker's prompt under requestID is routed there,
 // nil when it is the person's; open is false once it is answered.
 func (p *remotePromptPair) routeThere(requestID string) (route *provider.PromptRoute, open bool) {
-	pending := p.dest.triage.PendingInteractiveRequests(p.worker)
+	pending := p.dest.triageRouter().PendingInteractiveRequests(p.worker)
 	for _, request := range pending.Approvals {
 		if request.RequestID == requestID {
 			return request.RoutedTo, true
@@ -248,7 +248,7 @@ func TestARemoteWorkersPromptsWakeItsSpawnerAndItsRepliesAnswerThem(t *testing.T
 		}
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	for left := p.dest.triage.PendingInteractiveRequests(p.worker); len(left.Approvals)+len(left.UserInputs) > 0; left = p.dest.triage.PendingInteractiveRequests(p.worker) {
+	for left := p.dest.triageRouter().PendingInteractiveRequests(p.worker); len(left.Approvals)+len(left.UserInputs) > 0; left = p.dest.triageRouter().PendingInteractiveRequests(p.worker) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the worker still waits on %+v after the replies", left)
 		}
@@ -756,7 +756,7 @@ func TestASendThatBlocksARestedRemoteWorkerWakesItsSpawner(t *testing.T) {
 		t.Fatalf("the send: %v", err)
 	}
 	waitUntil(t, 15*time.Second, func() bool {
-		pending := pair.dest.triage.PendingInteractiveRequests(worker).Approvals
+		pending := pair.dest.triageRouter().PendingInteractiveRequests(worker).Approvals
 		return len(pending) == 1 && pending[0].RoutedTo != nil
 	})
 	waitUntil(t, 15*time.Second, func() bool {

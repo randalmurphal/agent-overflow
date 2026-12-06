@@ -471,11 +471,16 @@ svelte-check frontend-build: $(FRONTEND_DEPS)
 # idle WSL host (2026-08-25); before it, root alone hit 1800s. The
 # timeout stays 1800s for deadlock protection on loaded hosts —
 # tighten only if you've measured headroom.
-RACE_PKGS := ./internal/transport/... ./internal/triage/... ./internal/provider/... ./internal/wsllauncher/... ./internal/clientmode/... ./internal/editor/... ./internal/browser/... ./internal/boundedcache ./internal/coalescer ./internal/codexmodels ./internal/codexskills ./internal/codexusage ./internal/logging ./internal/mcpstatus ./internal/providerlifecycleapp ./internal/app/... .
+RACE_PKGS ?= ./internal/transport/... ./internal/triage/... ./internal/provider/... ./internal/wsllauncher/... ./internal/clientmode/... ./internal/editor/... ./internal/browser/... ./internal/boundedcache ./internal/coalescer ./internal/codexmodels ./internal/codexskills ./internal/codexusage ./internal/logging ./internal/mcpstatus ./internal/providerlifecycleapp ./internal/serialqueue ./internal/app/... .
+RACE_EXCLUDE ?=
+RACE_FLAGS ?=
 test-race: netns-tool gocache-trim-tool
 	@set -e; $(gocache-trim-around); \
+	packages=$$(go list $(RACE_PKGS)); \
+	if [ -n "$(RACE_EXCLUDE)" ]; then packages=$$(printf '%s\n' $$packages | grep -vE '$(RACE_EXCLUDE)' || true); fi; \
+	if [ -z "$$packages" ]; then echo "ERROR: no Go packages found"; exit 1; fi; \
 	$(call go-prefetch,$(GO_PACKAGE_ROOTS)); \
-	"$(NETNS)" go test -race -timeout 1800s $(RACE_PKGS)
+	"$(NETNS)" go test -race -timeout 1800s $(RACE_FLAGS) $$packages
 
 # provider-smoke is the real-provider gate: it drives one trivial workflow
 # through the REAL `claude` and `codex` binaries (default PATH resolution — no

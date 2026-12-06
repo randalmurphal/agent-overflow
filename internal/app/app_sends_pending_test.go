@@ -72,16 +72,16 @@ func TestSendsPendingPublishesChangesOnly(t *testing.T) {
 	const threadID = "sends-pending-changes"
 	sessionStarting(t, app, threadID)
 
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "first"})
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q2", Message: "second"})
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "first"})
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q2", Message: "second"})
 	assertSendsPendingFrames(t, app, rec, threadID, "queued", true)
 
-	if _, ok := app.triage.RemoveQueuedFlushItem(threadID, "q1"); !ok {
+	if _, ok := app.triageRouter().RemoveQueuedFlushItem(threadID, "q1"); !ok {
 		t.Fatal("q1 not removed")
 	}
 	assertSendsPendingFrames(t, app, rec, threadID, "one still queued", true)
 
-	if _, ok := app.triage.RemoveQueuedFlushItem(threadID, "q2"); !ok {
+	if _, ok := app.triageRouter().RemoveQueuedFlushItem(threadID, "q2"); !ok {
 		t.Fatal("q2 not removed")
 	}
 	assertSendsPendingFrames(t, app, rec, threadID, "queue emptied", true, false)
@@ -97,7 +97,7 @@ func TestSendsPendingCountsAQueueOnlyWithASessionLiveOrStarting(t *testing.T) {
 	t.Parallel()
 	app, rec := newAppForFlushQueueRPC(t)
 	const threadID = "sends-pending-sessionless"
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "owed"})
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "owed"})
 	assertSendsPendingFrames(t, app, rec, threadID, "queued with no session")
 	if _, listed := app.sendsPendingThreads()[threadID]; listed {
 		t.Fatal("snapshot set names a thread with no session")
@@ -148,17 +148,17 @@ func TestSendsPendingSpansTheFlushToItsEcho(t *testing.T) {
 		Codex:    installSteerTestSession(t, app, thread, "ok"),
 	})
 
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:abc", Message: "drained", Payload: json.RawMessage(`{}`), NoRow: true})
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:abc", Message: "drained", Payload: json.RawMessage(`{}`), NoRow: true})
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("queue did not drain")
 	}
 	waitfor.Until(t, "the steer to register its pending send", func() bool {
-		return app.triage.HasPendingSendForThread(thread.ID) && rec.hasEvent(string(eventchan.ProviderQueueFlushed))
+		return app.triageRouter().HasPendingSendForThread(thread.ID) && rec.hasEvent(string(eventchan.ProviderQueueFlushed))
 	})
 	assertSendsPendingFrames(t, app, rec, thread.ID, "flushed, awaiting the echo", true)
 
 	echoMeta, _ := json.Marshal(map[string]any{"provider_item_id": "wire-user-1", "client_id": "user:3:flush:1"})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: 3, ItemID: "user:3:flush:1",
 		Content: "drained", Meta: echoMeta, Timestamp: time.Now(),
 	}); err != nil {
@@ -177,11 +177,11 @@ func TestListThreadLiveActivityReportsSendsPending(t *testing.T) {
 	idle := seedLiveStateTodoThread(t, app, "pending-idle")
 	sessionStarting(t, app, running.ID, queuedOnly.ID)
 
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: running.ID, TurnID: "turn-1", Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: running.ID, TurnID: "turn-1", Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	app.triage.RegisterQueueItem(running.ID, triage.QueuedFlushItem{ID: "q1", Message: "next"})
-	app.triage.RegisterQueueItem(queuedOnly.ID, triage.QueuedFlushItem{ID: "q2", Message: "waiting"})
+	app.triageRouter().RegisterQueueItem(running.ID, triage.QueuedFlushItem{ID: "q1", Message: "next"})
+	app.triageRouter().RegisterQueueItem(queuedOnly.ID, triage.QueuedFlushItem{ID: "q2", Message: "waiting"})
 	assertSendsPendingFrames(t, app, rec, queuedOnly.ID, "queued", true)
 	assertSendsPendingFrames(t, app, rec, running.ID, "queued behind the turn", true)
 
@@ -214,14 +214,14 @@ func TestSendsPendingStopsPublishing(t *testing.T) {
 	app, rec := newAppForFlushQueueRPC(t)
 	const threadID = "sends-pending-stop"
 
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "queued"})
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q1", Message: "queued"})
 	app.stopSendsPending()
 	before := sendsPendingFrames(t, app, rec, threadID)
-	app.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q2", Message: "late"})
-	if _, ok := app.triage.RemoveQueuedFlushItem(threadID, "q1"); !ok {
+	app.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{ID: "q2", Message: "late"})
+	if _, ok := app.triageRouter().RemoveQueuedFlushItem(threadID, "q1"); !ok {
 		t.Fatal("q1 not removed")
 	}
-	if _, ok := app.triage.RemoveQueuedFlushItem(threadID, "q2"); !ok {
+	if _, ok := app.triageRouter().RemoveQueuedFlushItem(threadID, "q2"); !ok {
 		t.Fatal("q2 not removed")
 	}
 	if got := sendsPendingFrames(t, app, rec, threadID); !slices.Equal(got, before) {
@@ -277,7 +277,7 @@ func TestSendsPendingClearsOnDispatcherExits(t *testing.T) {
 		// The publisher may read only after the drop and publish nothing;
 		// either way the last answer published is idle.
 		frames := sendsPendingFrames(t, app, rec, thread.ID)
-		if (len(frames) > 0 && frames[len(frames)-1]) || app.triage.SendsPending(thread.ID) {
+		if (len(frames) > 0 && frames[len(frames)-1]) || app.triageRouter().SendsPending(thread.ID) {
 			t.Fatalf("frames = %v, want none or the last one idle", frames)
 		}
 		if _, listed := app.sendsPendingThreads()[thread.ID]; listed {
@@ -347,7 +347,7 @@ func TestRegisterQueueItemAnswersSendsPendingAtItsFrameSequence(t *testing.T) {
 	holdFlushQueue(app)
 
 	// Another thread's frame comes first: the sequence is the channel's.
-	app.triage.RegisterQueueItem("sends-pending-other", triage.QueuedFlushItem{ID: "other", Message: "other"})
+	app.triageRouter().RegisterQueueItem("sends-pending-other", triage.QueuedFlushItem{ID: "other", Message: "other"})
 	app.publishSendsPending("sends-pending-other")
 	collect(1)
 
@@ -362,8 +362,8 @@ func TestRegisterQueueItemAnswersSendsPendingAtItsFrameSequence(t *testing.T) {
 		t.Fatalf("second answer = %+v, want %+v", second, first)
 	}
 
-	for _, item := range app.triage.QueuedFlushItems(thread.ID) {
-		if _, ok := app.triage.RemoveQueuedFlushItem(thread.ID, item.ID); !ok {
+	for _, item := range app.triageRouter().QueuedFlushItems(thread.ID) {
+		if _, ok := app.triageRouter().RemoveQueuedFlushItem(thread.ID, item.ID); !ok {
 			t.Fatalf("%s not removed", item.ID)
 		}
 	}
@@ -473,7 +473,7 @@ func TestSendsPendingFrameCoversTheFlushesItSaw(t *testing.T) {
 
 	// A flush whose echo is still out reads pending; the frame that clears
 	// it names every flush up to its own read.
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "waiting", Message: "waiting"})
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "waiting", Message: "waiting"})
 	second := flush(thread.ID, "second")
 	app.publishSendsPending(thread.ID)
 	if _, evt := next(); evt == nil || !evt.Pending || evt.FlushedThrough != second {
@@ -483,7 +483,7 @@ func TestSendsPendingFrameCoversTheFlushesItSaw(t *testing.T) {
 	// Both threads hold a flush no frame has covered: this one still reads
 	// pending, the other has not been published.
 	unsettled("pending and unpublished", third, "sends-pending-covers", "sends-pending-covers-other")
-	if _, ok := app.triage.RemoveQueuedFlushItem(thread.ID, "waiting"); !ok {
+	if _, ok := app.triageRouter().RemoveQueuedFlushItem(thread.ID, "waiting"); !ok {
 		t.Fatal("waiting not removed")
 	}
 	app.publishSendsPending(thread.ID)

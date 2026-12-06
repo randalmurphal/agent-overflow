@@ -292,8 +292,8 @@ func setupE2EAppOn(t *testing.T, dbPath, settingsDir string) (*App, *capturedEve
 		settings:  settings.NewService(settingsDir),
 		configDir: settingsDir,
 	}
-	app.triage = triage.NewRouter(st, bus.emitChannel)
-	app.triage.SetEventHook(bus.observeRouterEvent)
+	app.setTriageRouter(triage.NewRouter(st, bus.emitChannel))
+	app.triageRouter().SetEventHook(bus.observeRouterEvent)
 	ensureDefaultTestProject(t, app)
 	// No test may reach a real provider binary or the developer's provider
 	// homes; a session-starting test installs a mock over the poisoned
@@ -412,7 +412,7 @@ func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
 	)
 	t.Run("test", func(t *testing.T) {
 		app := newTestAppWithStore(t)
-		app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+		app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 			upsert, ok := evt.Data().(triage.ItemStreamEvent)
 			if !ok || upsert.Item == nil {
 				return
@@ -420,7 +420,7 @@ func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
 			mu.Lock()
 			summaries = append(summaries, upsert.Item.Summary)
 			mu.Unlock()
-		})
+		}))
 		if err := app.store.CreateThread(store.Thread{
 			ID: threadID, ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
 			Title: "wire refresh drain", Provider: string(provider.Claude), Model: "sonnet",
@@ -428,12 +428,12 @@ func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("CreateThread: %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventTurnStart, ThreadID: threadID, TurnIndex: 0, Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatalf("Handle(EventTurnStart): %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventError, ThreadID: threadID, ItemID: itemID,
 			Content: "initial", Timestamp: time.Now(),
 		}); err != nil {
@@ -518,14 +518,10 @@ func TestWaitForSessionStartsNamesTheThreadsStillStartingAtItsBound(t *testing.T
 // and remove its directories are registered, so it runs before them.
 func tearDownTestAppAtCleanup(t *testing.T, app *App) {
 	t.Helper()
-	if app.appCtx == nil {
-		app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	}
+	app.ensureLifeCtx()
 	t.Cleanup(func() {
 		app.shuttingDown.Store(true)
-		if app.appCancel != nil {
-			app.appCancel()
-		}
+		app.cancelLifeCtx()
 		app.threadRequestsWG.Close()
 		app.stopAgentNoticeWork()
 		// Shutdown does not wait here (sessionruntime StartsInFlight).
@@ -541,9 +537,9 @@ func tearDownTestAppAtCleanup(t *testing.T, app *App) {
 		if err := app.drainFlushDispatch(context.Background(), 30*time.Second); err != nil {
 			t.Errorf("join flush dispatch workers: %v", err)
 		}
-		if app.triage != nil {
+		if app.triageRouter() != nil {
 			drainCtx, cancelDrain := context.WithTimeout(context.Background(), sessionStartsBound)
-			err := app.triage.Wait(drainCtx)
+			err := app.triageRouter().Wait(drainCtx)
 			cancelDrain()
 			if err != nil && !strings.Contains(err.Error(), "database is closed") {
 				t.Errorf("drain triage router: %v", err)
@@ -1355,7 +1351,7 @@ func TestE2E_DiffItemPersistsWithPayload(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	if err := app.triage.Handle(evt); err != nil {
+	if err := app.triageRouter().Handle(evt); err != nil {
 		t.Fatalf("Handle diff: %v", err)
 	}
 
@@ -1731,7 +1727,7 @@ func TestE2E_CommandOutputPersistsToPayload(t *testing.T) {
 		{ItemID: "cmd-run", Content: "\x1b[31merror: boom\x1b[0m", Meta: json.RawMessage(`{"command":"run","exitCode":1}`)},
 	} {
 		evt.Kind, evt.ThreadID, evt.Replace, evt.Timestamp = provider.EventCommandOutput, thread.ID, true, time.Now()
-		if err := app.triage.Handle(evt); err != nil {
+		if err := app.triageRouter().Handle(evt); err != nil {
 			t.Fatalf("triage.Handle(%s): %v", evt.ItemID, err)
 		}
 		cmd, found, err := app.store.GetThreadItem(thread.ID, evt.ItemID)

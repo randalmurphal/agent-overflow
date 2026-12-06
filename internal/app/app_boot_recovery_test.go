@@ -24,7 +24,7 @@ var priorInstancePhases = []string{
 func newPriorInstanceTestApp(t *testing.T) (*App, string, *recordingBootProgress) {
 	t.Helper()
 	a, dbPath := newTestAppWithStorePath(t)
-	a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+	a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 	progress := newRecordingBootProgress("")
 	SetBootProgress(a, progress)
 	return a, dbPath, progress

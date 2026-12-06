@@ -155,7 +155,7 @@ func restThere(t *testing.T, pair *reachPair, child, gate string) {
 	t.Helper()
 	release(t, gate)
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	waitUntil(t, 10*time.Second, func() bool {
 		pair.dest.endRestedRuns()

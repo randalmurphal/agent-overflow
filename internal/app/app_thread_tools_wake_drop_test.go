@@ -89,7 +89,7 @@ func TestAStopThatDropsAQueuedWakeLeavesItsRequestsUndelivered(t *testing.T) {
 	}
 	// The other thread's dispatch is held, so its wake stays on its queue.
 	app := f.app
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		if threadID != other.ID {
 			app.enqueueFlushDispatch(threadID, items)
 		}

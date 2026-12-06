@@ -153,10 +153,10 @@ func (a *App) readyThreadHistory(threadID string) error {
 	if err := a.store.CheckForkReady(threadID); err != nil {
 		return err
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil
 	}
-	if err := a.triage.FlushThread(threadID); err != nil {
+	if err := a.triageRouter().FlushThread(threadID); err != nil {
 		return fmt.Errorf("flush live stream buffers for thread %s: %w", threadID, err)
 	}
 	return nil

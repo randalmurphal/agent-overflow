@@ -26,7 +26,7 @@ func TestHarnessThreadWorkReadsWhatTheThreadWaitsOn(t *testing.T) {
 	}
 	waitUntil(t, 10*time.Second, func() bool {
 		live, err := f.adapter().LiveState(t.Context(), target)
-		return err == nil && live.ActiveTurn && f.app.triage.OpenTurnIndex(target) == index
+		return err == nil && live.ActiveTurn && f.app.triageRouter().OpenTurnIndex(target) == index
 	})
 
 	working, err := harness.HarnessThreadsWorking([]string{idle.ID, target})

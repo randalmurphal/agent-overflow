@@ -291,7 +291,7 @@ func (a *App) resolveRevertAndResendTarget(
 	// it is the authoritative "send in flight" signal for that window —
 	// without this check a revert clicked in the echo gap would kill the
 	// in-flight send and truncate its just-persisted message.
-	if a.triage != nil && a.triage.HasPendingSendForThread(threadID) {
+	if a.triageRouter() != nil && a.triageRouter().HasPendingSendForThread(threadID) {
 		return store.Thread{}, store.Item{}, errors.New("revert and resend: cannot revert while a send is awaiting provider confirmation; wait for the turn to start")
 	}
 

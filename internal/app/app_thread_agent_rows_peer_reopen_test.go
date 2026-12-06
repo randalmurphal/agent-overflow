@@ -60,7 +60,7 @@ func TestARemoteWorkerContinuedThereIsANudgeRowOfItsSpawner(t *testing.T) {
 		t.Fatalf("SendMessage there: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	agentPair.askAgainUntil(t, func(row store.ThreadRequest) bool { return row.NestedOpen })
 	view := newThreadAgentView(pair.source)
@@ -79,7 +79,7 @@ func TestARemoteWorkerContinuedThereIsANudgeRowOfItsSpawner(t *testing.T) {
 		t.Fatalf("Stop All = %+v, %v; want the nudge's row stopped", stops, err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 }
 
@@ -94,7 +94,7 @@ func TestARemoteSendToARestedWorkerIsOneRow(t *testing.T) {
 		t.Fatalf("the spawner's send there %+v opens no run", row)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	agentPair.askAgainUntil(t, func(row store.ThreadRequest) bool { return row.NestedOpen })
 	listing := agentPair.listRowsUntil(t, func(rows ThreadAgentRows) bool {

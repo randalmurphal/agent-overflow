@@ -35,10 +35,10 @@ var claudeTUIPreReplyKinds = map[provider.ItemKind]bool{
 // lock, and in the other order a turn opening between the two reads would
 // show neither.
 func (a *App) claudeTUIPendingSendTurn(threadID string, sess session) int {
-	if sess.Provider != string(provider.ClaudeTUI) || a.triage == nil {
+	if sess.Provider != string(provider.ClaudeTUI) || a.triageRouter() == nil {
 		return -1
 	}
-	turn, ok := a.triage.MaxPendingSendTurnIndex(threadID)
+	turn, ok := a.triageRouter().MaxPendingSendTurnIndex(threadID)
 	if !ok {
 		return -1
 	}

@@ -161,12 +161,12 @@ func TestAHeldSpawnsWorkerIsNotAtRestWhileATurnStarts(t *testing.T) {
 	inStart, proceed := make(chan struct{}), make(chan struct{})
 	var once, released sync.Once
 	letGo := func() { released.Do(func() { close(proceed) }) }
-	f.app.triage.SetTurnRowWrittenGate(func(id string) {
+	f.app.triageRouter().SetTurnRowWrittenGate(func(id string) {
 		if id == ack.ThreadID {
 			once.Do(func() { close(inStart); <-proceed })
 		}
 	})
-	t.Cleanup(func() { letGo(); f.app.triage.SetTurnRowWrittenGate(nil) })
+	t.Cleanup(func() { letGo(); f.app.triageRouter().SetTurnRowWrittenGate(nil) })
 	if _, err := f.app.SendMessageWithOptions(t.Context(), ack.ThreadID, "how is it going?", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestAHeldSpawnWhoseShellTheRestartEndedSettlesAtBoot(t *testing.T) {
 	after := f.restart(t)
 	after.watchAgentRows()
 	after.app.sweepThreadRequestsAtBoot()
-	if _, err := after.app.triage.RecoverOrphanedBackgroundTasks(); err != nil {
+	if _, err := after.app.triageRouter().RecoverOrphanedBackgroundTasks(); err != nil {
 		t.Fatal(err)
 	}
 	after.app.recoverRestAtBoot()

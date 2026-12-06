@@ -121,7 +121,7 @@ const webviewTrimRecentWireWindow = 5 * time.Second
 //     events are asymmetric, so the gate no longer depends on per-
 //     provider event symmetry to fail safe.
 func (a *App) hasActiveProviderTurn() bool {
-	if a.triage.AnyInFlightTurnOrRound() {
+	if a.triageRouter().AnyInFlightTurnOrRound() {
 		return true
 	}
 	cutoff := time.Now().Add(-webviewTrimRecentWireWindow).UnixNano()

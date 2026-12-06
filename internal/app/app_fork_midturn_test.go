@@ -975,7 +975,7 @@ func TestForkThreadClaudeMidTurnKeepsTriageWrittenSettledBackgroundWork(t *testi
 	if err != nil {
 		t.Fatalf("marshal start meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: source.ID, ItemID: "bg-done-launch",
 		ItemType: "Bash", Meta: startMeta, Timestamp: time.Now(),
 	}); err != nil {
@@ -991,7 +991,7 @@ func TestForkThreadClaudeMidTurnKeepsTriageWrittenSettledBackgroundWork(t *testi
 	if err != nil {
 		t.Fatalf("marshal terminal meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventBackgroundTaskTerminal, ThreadID: source.ID, ItemID: "bg-done-launch",
 		Meta: terminalMeta, Content: "all packages ok", Timestamp: time.Now(),
 	}); err != nil {

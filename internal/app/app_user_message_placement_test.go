@@ -19,7 +19,7 @@ func TestUserMessagePlacement(t *testing.T) {
 		for _, state := range []string{"empty", "rowless-completed", "active", "starting", "completed-late-echo"} {
 			t.Run(string(p)+"/"+state, func(t *testing.T) {
 				a := newTestAppWithStore(t)
-				a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+				a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 				thread := testThread("placement")
 				thread.Provider = string(p)
 				if err := a.store.CreateThread(thread); err != nil {
@@ -40,7 +40,7 @@ func TestUserMessagePlacement(t *testing.T) {
 						}
 					}
 					if state == "starting" || state == "completed-late-echo" {
-						a.triage.RegisterPendingSendWithExpectation(thread.ID, "user:7", 7, triage.PendingSendExpectation{})
+						a.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:7", 7, triage.PendingSendExpectation{})
 					}
 				}
 				for _, intent := range []userMessageIntent{messageDirect, messageComposer, messageAtRest, messageFlush, messageFlushFallback} {

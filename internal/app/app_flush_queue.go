@@ -96,20 +96,24 @@ type QueueRestoredEvent struct {
 }
 
 func (a *App) configureTriageQueueCallbacks() {
-	if a.triage == nil {
+	a.configureTriageQueueCallbacksOn(a.triageRouter())
+}
+
+func (a *App) configureTriageQueueCallbacksOn(r *triage.Router) {
+	if r == nil {
 		return
 	}
-	a.triage.SetFlushDispatcher(a.enqueueFlushDispatch)
-	a.triage.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
+	r.SetFlushDispatcher(a.enqueueFlushDispatch)
+	r.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
 		a.recordMessageAnchor(item)
 	})
-	a.triage.SetFlushSendConsumedHook(a.confirmOwnedDeliveries)
-	a.triage.SetSendDeliveredHook(a.onSendDelivered)
-	a.triage.SetSendsPendingObserver(a.markSendsPendingDirty)
+	r.SetFlushSendConsumedHook(a.confirmOwnedDeliveries)
+	r.SetSendDeliveredHook(a.onSendDelivered)
+	r.SetSendsPendingObserver(a.markSendsPendingDirty)
 	// A turn opening is memory until its row commits: a decision on rest
 	// under way learns of it at the mark.
-	a.triage.SetTurnOpeningObserver(a.noteThreadRestChange)
-	a.triage.SetSendUndeliveredHook(func(threadID string) {
+	r.SetTurnOpeningObserver(a.noteThreadRestChange)
+	r.SetSendUndeliveredHook(func(threadID string) {
 		// Off the provider event worker: the restore takes the thread
 		// action lock, which an interrupt holds while it waits on this
 		// worker for its ack. Tracked on flushDispatch.wg so shutdown
@@ -135,14 +139,30 @@ func (a *App) newTriageRouter(st *store.Store) *triage.Router {
 	return r
 }
 
+// triageRouter returns the installed triage router, or nil before wiring.
+func (a *App) triageRouter() *triage.Router {
+	return a.triagePtr.Load()
+}
+
+// setTriageRouter publishes r as the App's triage router.
+func (a *App) setTriageRouter(r *triage.Router) {
+	a.triagePtr.Store(r)
+}
+
 // ensureTriageRouter lazily constructs the router for the defensive
 // pre-Startup entry paths (production wires it in initSubsystems).
 func (a *App) ensureTriageRouter() {
-	if a.triage != nil {
+	if a.triagePtr.Load() != nil {
 		return
 	}
-	a.triage = a.newTriageRouter(a.store)
-	a.configureTriageQueueCallbacks()
+	a.triageMu.Lock()
+	defer a.triageMu.Unlock()
+	if a.triagePtr.Load() != nil {
+		return
+	}
+	r := a.newTriageRouter(a.store)
+	a.configureTriageQueueCallbacksOn(r)
+	a.triagePtr.Store(r)
 }
 
 func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushItem) {
@@ -154,8 +174,8 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	}
 	a.flushDispatch.mu.Lock()
 	if a.flushDispatch.stopped || a.shuttingDown.Load() {
-		if a.triage != nil {
-			a.triage.ReleaseFlushClaim(threadID, items)
+		if a.triageRouter() != nil {
+			a.triageRouter().ReleaseFlushClaim(threadID, items)
 		}
 		a.flushDispatch.mu.Unlock()
 		return
@@ -176,8 +196,8 @@ func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushIt
 	// The worker may finish before this callback returns. Retire triage's
 	// overlapping claim before starting it, so a later snapshot cannot
 	// resurrect a message whose dispatch has already settled.
-	if a.triage != nil {
-		a.triage.ReleaseFlushClaim(threadID, items)
+	if a.triageRouter() != nil {
+		a.triageRouter().ReleaseFlushClaim(threadID, items)
 	}
 	if stale {
 		restore := slices.Clone(items)
@@ -261,7 +281,7 @@ func (a *App) restoreStaleFlushHandoff(threadID string, items []triage.QueuedFlu
 		return
 	}
 	defer doneStore()
-	if a.triage.FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
+	if a.triageRouter().FlushGenerationDropped(threadID, items[0].DispatchGeneration) {
 		unlockMutations()
 		return
 	}
@@ -371,9 +391,9 @@ func (a *App) pendingFlushWorkCount(threadID string) int {
 	a.flushDispatch.handoffMu.Lock()
 	defer a.flushDispatch.handoffMu.Unlock()
 	total := 0
-	if a.triage != nil {
-		total += a.triage.QueuedFlushItemCount(threadID)
-		total += a.triage.DeferredPendingFlushItemCount(threadID)
+	if a.triageRouter() != nil {
+		total += a.triageRouter().QueuedFlushItemCount(threadID)
+		total += a.triageRouter().DeferredPendingFlushItemCount(threadID)
 	}
 	total += a.flushDispatchItemCount(threadID)
 	return total
@@ -412,8 +432,8 @@ func (a *App) dropFlushQueue(threadID string) {
 	// queue alone, so a message still there is delivered after it, or
 	// dropped and returned by the stop a cold cut makes next. What the
 	// drop took is gone now and goes back to its owner.
-	if a.triage != nil {
-		for _, item := range a.triage.QueuedFlushItems(threadID) {
+	if a.triageRouter() != nil {
+		for _, item := range a.triageRouter().QueuedFlushItems(threadID) {
 			held = slices.DeleteFunc(held, func(m ownedMessage) bool { return m.rowID == item.ID })
 		}
 	}
@@ -513,7 +533,7 @@ func (a *App) requeueWantedFlushItems(threadID string, items []triage.QueuedFlus
 	var withdrawn []triage.QueuedFlushItem
 	for _, item := range items {
 		if wanted(item) {
-			a.triage.RegisterQueueItem(threadID, item)
+			a.triageRouter().RegisterQueueItem(threadID, item)
 		} else {
 			withdrawn = append(withdrawn, item)
 		}
@@ -644,10 +664,10 @@ func (a *App) flushItemWritten(threadID string, row store.FlushQueueItem) bool {
 	if writing {
 		return true
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return false
 	}
-	for _, sent := range a.triage.UnconfirmedFlushSends(threadID) {
+	for _, sent := range a.triageRouter().UnconfirmedFlushSends(threadID) {
 		if sent.QueueItemID == row.ID || (row.SendID != "" && slices.Contains(unconfirmedMembersOf(sent).ids, row.SendID)) {
 			return true
 		}
@@ -666,8 +686,8 @@ func (a *App) forgetUnsentCopies(threadID, id string) []triage.QueuedFlushItem {
 	defer a.flushDispatch.mu.Unlock()
 	a.ensureFlushDispatchMapsLocked()
 	var copies []triage.QueuedFlushItem
-	if a.triage != nil {
-		if item, ok := a.triage.RemoveQueuedFlushItem(threadID, id); ok {
+	if a.triageRouter() != nil {
+		if item, ok := a.triageRouter().RemoveQueuedFlushItem(threadID, id); ok {
 			copies = append(copies, item)
 		}
 	}
@@ -711,10 +731,10 @@ func (a *App) forgetUnsentCopies(threadID, id string) []triage.QueuedFlushItem {
 // where the queue stamps each handoff with it
 // (triage.FlushDispatchGeneration).
 func (a *App) currentFlushDispatchGeneration(threadID string) uint64 {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return 0
 	}
-	return a.triage.FlushDispatchGeneration(threadID)
+	return a.triageRouter().FlushDispatchGeneration(threadID)
 }
 
 // advanceFlushDispatchGenerationLocked starts the thread's next dispatch
@@ -723,8 +743,8 @@ func (a *App) currentFlushDispatchGeneration(threadID string) uint64 {
 // flushDispatch.mu, so a worker reading the generation under it sees the
 // bump with the bookkeeping it went with.
 func (a *App) advanceFlushDispatchGenerationLocked(threadID string, dropped bool) {
-	if a.triage != nil {
-		a.triage.AdvanceFlushDispatchGeneration(threadID, dropped)
+	if a.triageRouter() != nil {
+		a.triageRouter().AdvanceFlushDispatchGeneration(threadID, dropped)
 	}
 }
 
@@ -888,10 +908,10 @@ func (a *App) markUserRowConfirmedUnrun(threadID, itemID string) error {
 // deletes the unrun rows and restores their text into the composer draft even
 // if a later turn already exists.
 func (a *App) markUndeliveredDirectSendsForBootRestore() error {
-	if a == nil || a.triage == nil || a.store == nil {
+	if a == nil || a.triageRouter() == nil || a.store == nil {
 		return nil
 	}
-	remaining := a.triage.DrainAllUndeliveredSends()
+	remaining := a.triageRouter().DrainAllUndeliveredSends()
 	if len(remaining) == 0 {
 		return nil
 	}
@@ -1025,7 +1045,7 @@ func (a *App) flushQueueHolds(threadID string) bool {
 	if len(a.pendingFlushDispatchItemsLocked(threadID)) > 0 {
 		return true
 	}
-	return a.triage != nil && len(a.triage.QueuedFlushItems(threadID)) > 0
+	return a.triageRouter() != nil && len(a.triageRouter().QueuedFlushItems(threadID)) > 0
 }
 
 // Lock order is dispatch bookkeeping before triage. The triage dispatcher
@@ -1034,8 +1054,8 @@ func (a *App) flushQueueHolds(threadID string) bool {
 func (a *App) queueSnapshotForThreadLocked(threadID string) []QueuedItem {
 	pending := a.pendingFlushDispatchItemsLocked(threadID)
 	var queued []triage.QueuedFlushItem
-	if a.triage != nil {
-		queued = a.triage.QueuedFlushItems(threadID)
+	if a.triageRouter() != nil {
+		queued = a.triageRouter().QueuedFlushItems(threadID)
 	}
 	if len(pending)+len(queued) == 0 {
 		return nil
@@ -1134,7 +1154,7 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			log.Printf("flush dispatch: thread=%s items=[%s]: %v", threadID, flushGroupIDs(group), err)
 			for _, unattempted := range groups[i:] {
 				for _, item := range unattempted {
-					a.triage.RegisterQueueItem(threadID, item)
+					a.triageRouter().RegisterQueueItem(threadID, item)
 				}
 				a.noteFlushDispatchGroupSettled(threadID, unattempted)
 				a.finishFlushGroup(threadID, generation, unattempted)
@@ -1501,7 +1521,7 @@ func (a *App) settleFlushGroup(threadID string, group []triage.QueuedFlushItem, 
 	}
 	for _, item := range group {
 		if session != "" && retired[item.ID] {
-			a.triage.NoteFlushRowRetired(threadID, item.ID)
+			a.triageRouter().NoteFlushRowRetired(threadID, item.ID)
 		}
 		item.Settlement.Settle(session)
 	}
@@ -1628,7 +1648,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	// Placement through registration runs under the turn allocation lock,
 	// so a turn the provider starts on its own can neither take the index
 	// chosen here nor miss the registered send (LockTurnAllocation).
-	unlockAllocation := a.triage.LockTurnAllocation(threadID)
+	unlockAllocation := a.triageRouter().LockTurnAllocation(threadID)
 	allocationHeld := true
 	releaseAllocation := func() {
 		if allocationHeld {
@@ -1843,7 +1863,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		// no provider:item_event — so the item reserves its timeline
 		// position in SQLite but stays as a queued marker in the UI
 		// until the provider echo confirms it entered context.
-		if persistErr := a.triage.PersistAndRegisterPendingQuietFlushSendWithExpectation(
+		if persistErr := a.triageRouter().PersistAndRegisterPendingQuietFlushSendWithExpectation(
 			threadID, leadQueueItemID, userItem, responseTurnIndex, leadEnqueuedAt, sendExpect); persistErr != nil {
 			return nil, false, requeue, "", unclaim(fmt.Errorf("eager persist flush: %w", persistErr))
 		}
@@ -1853,7 +1873,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 
 	} else {
 		// Deferred: row persists at echo time via persistDeferredUserText.
-		a.triage.RegisterPendingFlushSendWithExpectation(threadID, leadQueueItemID, userItem, leadEnqueuedAt, sendExpect)
+		a.triageRouter().RegisterPendingFlushSendWithExpectation(threadID, leadQueueItemID, userItem, leadEnqueuedAt, sendExpect)
 	}
 	releaseAllocation()
 
@@ -1878,7 +1898,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if doneSettle != nil {
 		release, ok := a.beginPostSendSettlement()
 		if !ok {
-			a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			return nil, eagerPersist, requeue, "", unclaim(ErrShuttingDown)
 		}
 		*doneSettle = release
@@ -1905,7 +1925,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		// the review to finish" is the queue working, not a failure to show
 		// the user an error row for.
 		if sess.Codex != nil && codex.IsTurnNotSteerable(dispatchErr) {
-			a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			log.Printf("flush dispatch: thread=%s items=[%s]: the active codex turn cannot take input (%v); leaving the message queued for the next turn boundary",
 				threadID, flushGroupIDs(group), dispatchErr)
 			return nil, eagerPersist, requeue, "", unclaim(dispatchErr)
@@ -1913,7 +1933,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		isNoActiveTurn := (sess.Codex != nil && codex.IsNoActiveTurnRace(dispatchErr)) ||
 			(sess.ACP != nil && errors.Is(dispatchErr, acp.ErrNoActiveTurn))
 		if isNoActiveTurn {
-			a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			fallback, allocErr := a.resolveUserMessagePlacement(thread, messageFlushFallback)
 			if allocErr != nil {
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
@@ -1952,7 +1972,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			refreshExpect.QueueMembers = sendExpect.QueueMembers
 			// The message is now the fresh turn's input, which a Stop does
 			// not discard, so the Stop does not send it again.
-			a.triage.RegisterPendingFlushTurnStartWithExpectation(
+			a.triageRouter().RegisterPendingFlushTurnStartWithExpectation(
 				threadID, leadQueueItemID, userItem, leadEnqueuedAt, refreshExpect)
 			sess.Liveness.BumpActivity(time.Now())
 			sendCtx, endSend := a.beginThreadSend(threadID)
@@ -1973,7 +1993,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 					a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 					return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 				}
-				a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+				a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 				if !errors.Is(sendErr, ErrShuttingDown) && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
 					a.persistFlushDispatchError(threadID, responseTurnIndex, sendErr)
 				}
@@ -1985,7 +2005,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
 		}
-		a.triage.ClearPendingSendForFailure(threadID, userItem.ID)
+		a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 		if !errors.Is(dispatchErr, ErrShuttingDown) && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
 			a.persistFlushDispatchError(threadID, persistTurnIndex, dispatchErr)
 		}
@@ -2094,7 +2114,7 @@ func (a *App) dispatchFlushToProvider(threadID string, sess session, content str
 // the failed user_text.
 func (a *App) persistFlushDispatchError(threadID string, turnIndex int, dispatchErr error) {
 	summary := fmt.Sprintf("Failed to deliver queued message: %v", dispatchErr)
-	if err := a.triage.PersistTurnError(threadID, turnIndex, summary); err != nil {
+	if err := a.triageRouter().PersistTurnError(threadID, turnIndex, summary); err != nil {
 		log.Printf("flush dispatch: persist error row: %v", err)
 	}
 }
@@ -2384,7 +2404,7 @@ func (a *App) registerQueueItem(
 	// Every message between its admission and the boundary that resolves
 	// it counts, whether queued, in flight, or handed to the provider and
 	// not yet echoed: triage keeps merge evidence for each of those.
-	totalQueued := a.triage.QueuedFlushItemCount(threadID) + a.triage.OutstandingFlushSendCount(threadID) + a.flushDispatchItemCount(threadID)
+	totalQueued := a.triageRouter().QueuedFlushItemCount(threadID) + a.triageRouter().OutstandingFlushSendCount(threadID) + a.flushDispatchItemCount(threadID)
 	if totalQueued >= maxQueueLength() {
 		return QueuedItem{}, fmt.Errorf("register queue item: queue full (max %d items per thread)", maxQueueLength())
 	}
@@ -2431,7 +2451,7 @@ func (a *App) registerQueueItem(
 		return QueuedItem{}, fmt.Errorf("register queue item: %w", err)
 	}
 
-	a.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{
+	a.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
 		ID:         id,
 		Message:    message,
 		Payload:    payloadBytes,
@@ -2470,7 +2490,7 @@ func (a *App) registerQueueItem(
 	// (ensureSessionForFlushLocked), as a direct send does, so the message
 	// never waits for a later send.
 	if _, live := a.sessionManager().get(threadID); !injected.held && (live || !injected.noticeStarts) {
-		a.triage.FlushQueuedItems(threadID)
+		a.triageRouter().FlushQueuedItems(threadID)
 	}
 	return wireItem, nil
 }
@@ -2581,7 +2601,7 @@ func (a *App) GetQueueState(threadID string) ([]QueuedItem, error) {
 	if _, err := a.store.GetThread(threadID); err != nil {
 		return nil, fmt.Errorf("get queue state: %w", err)
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil, nil
 	}
 	return a.queueSnapshotForThread(threadID), nil
@@ -2638,7 +2658,7 @@ func maxQueueMessageBytes() int { return queueMaxMessageBytes }
 // `user:<turnIndex>` row or with `:steer:<n>` rows. Its callers hold the
 // router already: they take its turn allocation lock first.
 func (a *App) nextFlushUserItemID(threadID string, turnIndex int) (string, error) {
-	seq, err := a.triage.NextFlushSequence(threadID, turnIndex)
+	seq, err := a.triageRouter().NextFlushSequence(threadID, turnIndex)
 	if err != nil {
 		return "", err
 	}

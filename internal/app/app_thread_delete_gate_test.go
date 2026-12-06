@@ -147,7 +147,7 @@ func TestABatchTheDispatcherHoldsKeepsItsThreadFromRest(t *testing.T) {
 			}
 			notAtRest := func(when string) {
 				t.Helper()
-				if n := len(f.app.triage.LiveStateSnapshotForThread(id).QueueItems); n != 0 {
+				if n := len(f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems); n != 0 {
 					t.Fatalf("%s: triage still queues %d messages; want the batch the dispatcher's", when, n)
 				}
 				if rest, err := f.app.threadRest(id); err != nil || rest.unrest != workerQueued {

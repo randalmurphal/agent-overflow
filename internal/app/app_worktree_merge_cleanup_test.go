@@ -117,7 +117,7 @@ func TestMergedPRWorktreeBusyWaitsForPendingWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal approval: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: asking.ID, ItemID: "approval-merge", Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("approval request: %v", err)

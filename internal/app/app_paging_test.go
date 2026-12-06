@@ -131,7 +131,7 @@ func TestListLiveBackgroundTasks_RetentionCutoffUsesWallClock(t *testing.T) {
 func TestListLiveBackgroundTasks_ProjectsActiveCodexSubagentAsRunning(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread, err := createTestThread(t, app, "codex", "/tmp/w-codex-subagent", "gpt-5.3-codex", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)
@@ -162,7 +162,7 @@ func TestListLiveBackgroundTasks_ProjectsActiveCodexSubagentAsRunning(t *testing
 		t.Fatalf("seed spawn: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventSubagentStatus, ThreadID: thread.ID, ItemID: "spawn-active", TurnID: "child-turn", Meta: json.RawMessage(`{"agent_path":"child-1","status":"running"}`), Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventSubagentStatus, ThreadID: thread.ID, ItemID: "spawn-active", TurnID: "child-turn", Meta: json.RawMessage(`{"agent_path":"child-1","status":"running"}`), Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 

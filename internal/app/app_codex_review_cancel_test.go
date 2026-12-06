@@ -45,7 +45,7 @@ func TestCodexTurnStartersRunWhenTheirCallerIsGone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestAppWithStore(t)
-			app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 			thread := newCodexThreadForReviewTest(t, app, "thread-codex-gone-"+name)
 			capturePath := filepath.Join(t.TempDir(), "rpc.ndjson")
 			installCodexReviewSession(t, app, thread, "", capturePath)

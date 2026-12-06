@@ -117,7 +117,7 @@ func TestComposerAdmissionConsumesOnlyCapturedDraft(t *testing.T) {
 					t.Fatalf("draft after %s: %+v found=%v err=%v", path, draft, found, err)
 				}
 				if path != "direct" {
-					queued := app.triage.QueuedFlushItems(thread.ID)
+					queued := app.triageRouter().QueuedFlushItems(thread.ID)
 					if len(queued) != 1 {
 						t.Fatalf("queue = %+v", queued)
 					}
@@ -156,8 +156,8 @@ func TestQueueDispatchPreservesDraftWrittenAfterAdmission(t *testing.T) {
 	}
 	sess := installSteerTestSession(t, app, thread, "ok")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "test", Codex: sess})
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(app, threadID, items) })
-	app.triage.FlushQueuedItems(thread.ID)
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(app, threadID, items) })
+	app.triageRouter().FlushQueuedItems(thread.ID)
 	state, err := app.GetThreadLiveState(thread.ID)
 	if err != nil || len(state.FlushedItems) != 1 {
 		t.Fatalf("queue did not dispatch: %+v %v", state, err)

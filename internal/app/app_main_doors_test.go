@@ -63,12 +63,12 @@ func TestTheDispatcherStartsNoFencedThread(t *testing.T) {
 			// Queued while the dispatcher waits, then fenced, then dispatched.
 			holdFlushQueue(f.app)
 			_, err := f.app.RegisterQueueItem(t.Context(), id, "door message "+tc.name, SendMessageOptions{SendID: "door-send-" + id})
-			f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
+			f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
 			if err != nil {
 				t.Fatalf("RegisterQueueItem: %v", err)
 			}
 			tc.fence(t, id)
-			f.app.triage.FlushQueuedItems(id)
+			f.app.triageRouter().FlushQueuedItems(id)
 			if tc.starts {
 				waitUntil(t, 10*time.Second, func() bool { return startsOf(id) > 0 })
 				return
@@ -77,7 +77,7 @@ func TestTheDispatcherStartsNoFencedThread(t *testing.T) {
 				f.app.flushDispatch.mu.Lock()
 				_, busy := f.app.flushDispatch.running[id]
 				f.app.flushDispatch.mu.Unlock()
-				return !busy && len(f.app.triage.LiveStateSnapshotForThread(id).QueueItems) == 1
+				return !busy && len(f.app.triageRouter().LiveStateSnapshotForThread(id).QueueItems) == 1
 			})
 			if n := startsOf(id); n != 0 {
 				t.Errorf("the dispatcher started the %s thread %d times", tc.name, n)
@@ -124,7 +124,7 @@ func TestTheDispatcherStartWaitsForADeleteDecision(t *testing.T) {
 				if _, err := f.app.RegisterQueueItem(t.Context(), id, marker, SendMessageOptions{SendID: "door-send-" + entityid.New()}); err != nil {
 					t.Fatalf("RegisterQueueItem: %v", err)
 				}
-				f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
+				f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
 				waiting := func() {
 					waitAtGates(t, f.app, 1)
 					if _, live := f.app.sessionManager().get(id); live {
@@ -140,7 +140,7 @@ func TestTheDispatcherStartWaitsForADeleteDecision(t *testing.T) {
 				var done <-chan error
 				if when == "before the dispatch" {
 					done = deleteOf(t, f.app, id, refuse, func() {
-						f.app.triage.FlushQueuedItems(id)
+						f.app.triageRouter().FlushQueuedItems(id)
 						waiting()
 					})
 				} else {
@@ -153,7 +153,7 @@ func TestTheDispatcherStartWaitsForADeleteDecision(t *testing.T) {
 						})
 						return f.app.startSessionNow(threadID)
 					}
-					f.app.triage.FlushQueuedItems(id)
+					f.app.triageRouter().FlushQueuedItems(id)
 					within(t, "the dispatcher's start", atStart)
 					done = deleteOf(t, f.app, id, refuse, waiting)
 					close(claimed)

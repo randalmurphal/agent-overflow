@@ -42,7 +42,7 @@ func TestThreadTurnInFlightTransitions(t *testing.T) {
 		event.ThreadID = thread.ID
 		event.TurnID = "turn-1"
 		event.Timestamp = time.Now()
-		if err := app.triage.Handle(event); err != nil {
+		if err := app.triageRouter().Handle(event); err != nil {
 			t.Fatalf("triage handle %v: %v", event.Kind, err)
 		}
 	}

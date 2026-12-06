@@ -307,8 +307,8 @@ func (a *App) cancelUndeliveredRequest(ctx context.Context, token, threadID stri
 	// A message written with no turn running reserved its own turn, as the
 	// send that binds it records (requestMessage): once open, that turn is
 	// the request's. Before it opens, its delivery stops it.
-	if a.triage != nil {
-		if turnIndex, opens := a.triage.PendingSendOpensTurn(threadID, record.item.ID); opens && a.triage.OpenTurnIndex(threadID) == turnIndex {
+	if a.triageRouter() != nil {
+		if turnIndex, opens := a.triageRouter().PendingSendOpensTurn(threadID, record.item.ID); opens && a.triageRouter().OpenTurnIndex(threadID) == turnIndex {
 			a.disarmRequestCancel(token)
 			return a.interruptRequestTurn(ctx, threadID, turnIndex, stop)
 		}

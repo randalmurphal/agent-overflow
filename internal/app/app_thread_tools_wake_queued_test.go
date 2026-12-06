@@ -21,7 +21,7 @@ func echoWake(t *testing.T, f *requestFixture, envelope map[string]any) {
 	text, _ := envelopeText(t, envelope)
 	meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
 	// A refused write is the case under test; the echo reports it.
-	_ = f.app.triage.Handle(provider.ProviderEvent{
+	_ = f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	})
 }

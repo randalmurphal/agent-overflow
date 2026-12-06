@@ -70,7 +70,7 @@ func TestThreadAgentRowsChangesAreEmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := frames()
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: ack.ThreadID, ItemID: "approval-1", Meta: approval, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("approval request: %v", err)

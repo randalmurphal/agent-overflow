@@ -366,7 +366,7 @@ func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 			// worker has actually dispatched it, just as the real provider does.
 			app.flushDispatch.wg.Wait()
 		}
-		head, ok := app.triage.PeekPendingSendHeadForTest(thread.ID)
+		head, ok := app.triageRouter().PeekPendingSendHeadForTest(thread.ID)
 		if !ok {
 			t.Fatalf("no pending send for %q", content)
 		}
@@ -380,7 +380,7 @@ func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 			{Kind: provider.EventTurnComplete, ThreadID: thread.ID, TurnIndex: head.TurnIndex, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
 		} {
 			event.Timestamp = time.Now()
-			if err := app.triage.Handle(event); err != nil {
+			if err := app.triageRouter().Handle(event); err != nil {
 				t.Fatalf("provider event %s for %q: %v", event.Kind, content, err)
 			}
 		}
@@ -555,7 +555,7 @@ func TestRevertAndResendProceedsOncePendingSendResolves(t *testing.T) {
 	app, _ := newResendTestApp(t)
 	thread, _ := seedResendThread(t, app, "t-resend-pending-release")
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, "user:1", 1, triage.PendingSendExpectation{ProviderItemID: ""})
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:1", 1, triage.PendingSendExpectation{ProviderItemID: ""})
 	err := revertAndResendForTest(app, context.Background(), thread.ID, "user:1", RevertAndResendOptions{Content: "rewritten prompt"})
 	if err == nil || !strings.Contains(err.Error(), "awaiting provider confirmation") {
 		t.Fatalf("error = %v, want the pending-send refusal", err)
@@ -563,8 +563,8 @@ func TestRevertAndResendProceedsOncePendingSendResolves(t *testing.T) {
 
 	// The send resolved (here: it failed and released its marker, the
 	// same clear app_send.go performs). The revert is now admissible.
-	app.triage.ClearPendingSendForFailure(thread.ID, "user:1")
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	app.triageRouter().ClearPendingSendForFailure(thread.ID, "user:1")
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("precondition: the pending-send marker survived the clear")
 	}
 

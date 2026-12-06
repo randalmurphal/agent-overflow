@@ -47,7 +47,7 @@ func TestEmptySendRefusedBeforeDraftHistoryQueueOrRuntimeEffects(t *testing.T) {
 					t.Fatalf("draft changed: %+v, found=%v, %v", draft, found, err)
 				}
 				items, err := app.store.ListItems(thread.ID)
-				if err != nil || len(items) != 0 || len(durableQueueRows(t, app, thread.ID)) != 0 || app.triage.QueuedFlushItemCount(thread.ID) != 0 {
+				if err != nil || len(items) != 0 || len(durableQueueRows(t, app, thread.ID)) != 0 || app.triageRouter().QueuedFlushItemCount(thread.ID) != 0 {
 					t.Fatalf("empty send created history or queue: %+v, %v", items, err)
 				}
 				after, err := app.store.GetThread(thread.ID)
@@ -146,7 +146,7 @@ func TestLegacyEmptyQueueSettlesWithoutBlockingMeaningfulInput(t *testing.T) {
 			// rows, which settle without dispatch and without starting a
 			// session for nothing to send.
 			holdFlushQueue(app)
-			app.triage.RegisterQueueItem(thread.ID, batch[2])
+			app.triageRouter().RegisterQueueItem(thread.ID, batch[2])
 			dispatchThroughWorker(app, thread.ID, batch[:2])
 			if _, started := app.sessionManager().get(thread.ID); started {
 				t.Fatal("settling empty rows started a session")

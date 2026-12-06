@@ -29,7 +29,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 		for _, activeTurn := range []bool{false, true} {
 			t.Run(providerName+"/active="+strconv.FormatBool(activeTurn), func(t *testing.T) {
 				app := newTestAppWithStore(t)
-				app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+				app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 				thread := testThread("model-background")
 				thread.Provider = providerName
 				thread.WorkspacePath = t.TempDir()
@@ -128,7 +128,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 					func() error { _, err := app.UpdateThreadModelSelection(thread.ID, providerName, nextModel); return err },
 				} {
 					meta, _ := json.Marshal(map[string]string{"fallbackModel": thread.Model})
-					if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventModelFallback, ThreadID: thread.ID, ItemID: string(rune('a' + i)), Meta: meta}); err != nil {
+					if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventModelFallback, ThreadID: thread.ID, ItemID: string(rune('a' + i)), Meta: meta}); err != nil {
 						t.Fatal(err)
 					}
 					if err := selectModel(); err != nil {

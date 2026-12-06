@@ -426,7 +426,7 @@ func TestThreadAgentRowsNameTheWakeThatDeliveredTheAnswer(t *testing.T) {
 	wireID, _ := envelope["uuid"].(string)
 	text, _ := envelopeText(t, envelope)
 	meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("echo: %v", err)
@@ -466,7 +466,7 @@ func TestThreadRequestStatesNameTheConfirmedWake(t *testing.T) {
 	wireID, _ := envelope["uuid"].(string)
 	text, _ := envelopeText(t, envelope)
 	meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("echo: %v", err)
@@ -543,7 +543,7 @@ func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
 	wireID, _ := envelope["uuid"].(string)
 	text, _ := envelopeText(t, envelope)
 	meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("echo: %v", err)
@@ -594,7 +594,7 @@ func TestALateReplyByAWakeAfterAnInlineAnswerNamesItsWake(t *testing.T) {
 	wireID, _ := envelope["uuid"].(string)
 	text, _ := envelopeText(t, envelope)
 	meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("echo: %v", err)

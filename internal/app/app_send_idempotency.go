@@ -65,8 +65,8 @@ func (a *App) findRecordedSend(threadID, sendID string) (recordedSend, bool, err
 	var row store.FlushQueueItem
 	var found bool
 	var err error
-	if a.triage != nil {
-		item, row, found, err = a.triage.FindAcceptedUserMessageBySendID(threadID, sendID)
+	if a.triageRouter() != nil {
+		item, row, found, err = a.triageRouter().FindAcceptedUserMessageBySendID(threadID, sendID)
 	} else {
 		item, found, err = a.store.FindUserTextItemBySendID(threadID, sendID)
 		if err == nil && !found {

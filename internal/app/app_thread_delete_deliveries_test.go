@@ -58,9 +58,9 @@ func committedDelete(t *testing.T, a *App, threadID string, during func()) {
 // runSweeps runs the app's unattended sweep for the rest of the test.
 func runSweeps(t *testing.T, a *App) {
 	t.Helper()
-	a.appCtx, a.appCancel = context.WithCancel(context.Background())
+	a.ensureLifeCtx()
 	t.Cleanup(func() {
-		a.appCancel()
+		a.cancelLifeCtx()
 		a.threadRequestsWG.Wait()
 	})
 	a.startThreadRequestSweeps()
@@ -118,7 +118,7 @@ func newClaimFixture(t *testing.T) *claimFixture {
 	t.Helper()
 	f := newRequestFixture(t)
 	f.app.configureTriageQueueCallbacks()
-	f.app.triage.SetPromptRouter(f.app.routeWorkerPrompt)
+	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.bus.mu.Lock()
 	f.bus.tap = f.app.tapWorkerPrompt
 	f.bus.mu.Unlock()
@@ -410,14 +410,14 @@ func claimedDeliveries() map[string]func(t *testing.T, f *claimFixture) claimedD
 				},
 				returned: func(t *testing.T, a *App) {
 					t.Helper()
-					if len(a.triage.PendingInteractiveRequests(worker.ID).Approvals) == 0 {
+					if len(a.triageRouter().PendingInteractiveRequests(worker.ID).Approvals) == 0 {
 						// A restart ended the session that asked it, and the
 						// boot dropped its wake with it.
 						return
 					}
 					waitUntil(t, 10*time.Second, func() bool {
 						_ = a.drainWorkerPrompts(t.Context(), 10*time.Second)
-						pending := a.triage.PendingInteractiveRequests(worker.ID).Approvals
+						pending := a.triageRouter().PendingInteractiveRequests(worker.ID).Approvals
 						return len(pending) == 1 && pending[0].RoutedTo == nil
 					})
 				},
@@ -584,7 +584,7 @@ func askApproval(t *testing.T, a *App, workerID, requestID, description string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.triage.Handle(provider.ProviderEvent{
+	if err := a.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: workerID, ItemID: requestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("approval request: %v", err)
@@ -708,7 +708,7 @@ func TestAWorkerAnswerForAClaimedWorkerIsQueuedAndWaitsForTheDecision(t *testing
 				starts.Lock()
 				stdinLog = log
 				starts.Unlock()
-				f.app.triage.FlushQueuedItems(threadID)
+				f.app.triageRouter().FlushQueuedItems(threadID)
 				return nil
 			}
 			startedLog := func() string {

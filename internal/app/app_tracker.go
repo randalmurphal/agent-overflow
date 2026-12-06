@@ -130,7 +130,7 @@ func (a *App) initTrackers() error {
 		Origin:             a.trackerOrigin(),
 		Version:            a.version,
 		Now:                time.Now,
-		Life:               a.appCtx,
+		Life:               a.lifeCtx(),
 		EmitBoard:          func(e trackerapp.BoardEvent) { a.emit(trackerBoardUpdatedChannel.With(e)) },
 		EmitIssue:          func(e trackerapp.IssueEvent) { a.emit(trackerIssueUpdatedChannel.With(e)) },
 		TimeEntriesChanged: a.emitTimeEntries,

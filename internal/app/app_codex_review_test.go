@@ -188,7 +188,7 @@ func TestCodexReviewCommandTargetUsesTheComposerGrammar(t *testing.T) {
 func TestCodexReviewCannotBeQueuedIntoAnActiveTurn(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-review-active")
 
 	if _, err := app.RegisterQueueItem(context.Background(), thread.ID, "/review", SendMessageOptions{}); err == nil ||
@@ -210,7 +210,7 @@ func TestCodexReviewCannotBeQueuedIntoAnActiveTurn(t *testing.T) {
 func TestComposerReviewSendsTheTargetInline(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-review")
 	capturePath := filepath.Join(t.TempDir(), "rpc.ndjson")
@@ -232,7 +232,7 @@ func TestComposerReviewSendsTheTargetInline(t *testing.T) {
 func TestComposerReviewUsesOneTurnWithAgentActivityAndSourcedResult(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = app.newTriageRouter(app.store)
+	app.setTriageRouter(app.newTriageRouter(app.store))
 
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-projected-review")
 	capturePath := filepath.Join(t.TempDir(), "rpc.ndjson")
@@ -247,7 +247,7 @@ func TestComposerReviewUsesOneTurnWithAgentActivityAndSourcedResult(t *testing.T
 			Model:   "gpt-parent",
 		},
 		func(event provider.ProviderEvent) {
-			if handleErr := app.triage.Handle(event); handleErr != nil {
+			if handleErr := app.triageRouter().Handle(event); handleErr != nil {
 				select {
 				case callbackErrors <- handleErr:
 				default:
@@ -350,7 +350,7 @@ func TestComposerReviewUsesOneTurnWithAgentActivityAndSourcedResult(t *testing.T
 func TestComposerReviewRefusesAnotherThreadAnswer(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-review-other-thread")
 	capturePath := filepath.Join(t.TempDir(), "rpc.ndjson")
@@ -374,7 +374,7 @@ func TestComposerReviewRefusesAnotherThreadAnswer(t *testing.T) {
 func TestCompactCodexThreadDrivesTheRPC(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-compact")
 	capturePath := filepath.Join(t.TempDir(), "rpc.ndjson")
@@ -395,7 +395,7 @@ func TestCompactCodexThreadDrivesTheRPC(t *testing.T) {
 func TestCodexReviewLazyStartsAColdThread(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := newCodexThreadForReviewTest(t, app, "thread-codex-no-session")
 	binary := testutil.WriteMockCodexSession(t, t.TempDir(), map[string]string{
 		`"method":"initialize"`:           `{"jsonrpc":"2.0","id":%s,"result":{}}`,
@@ -429,7 +429,7 @@ func TestCodexReviewLazyStartsAColdThread(t *testing.T) {
 func TestCompactCodexThreadRefusesANonCodexThread(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := testThread("thread-claude-not-codex")
 	thread.Provider = string(provider.Claude)

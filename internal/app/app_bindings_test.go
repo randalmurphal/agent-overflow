@@ -1154,7 +1154,7 @@ func newTestAppAtStorePath(t *testing.T, dbPath string) *App {
 	// setupE2EApp, so session prompt files land in it.
 	app.configDir = t.TempDir()
 	app.setSettingsService(settings.NewService(app.configDir))
-	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	app.ensureLifeCtx()
 	// The same structural spawn/home isolation setupE2EApp gets. This
 	// fixture is the majority one (~600 call sites); before this call was
 	// here, its defaults left `claude`/`codex` resolvable from PATH and

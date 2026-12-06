@@ -205,7 +205,7 @@ func TestBinaryOutputReachesEveryReaderAsValidText(t *testing.T) {
 func TestRunThreadShellCommandQueuesWhileATurnIsActive(t *testing.T) {
 	app, rec := newShellCommandApp(t)
 	thread, capturePath := newMixedTurnThread(t, app, "thread-shell-queue")
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("EventTurnStart: %v", err)

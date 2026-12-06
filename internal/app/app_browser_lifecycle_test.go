@@ -544,7 +544,7 @@ func TestShutdownStopsTheReapersBrowserSuspension(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	app.appCtx = ctx
+	app.setLifeCtx(ctx, cancel)
 	cancel()
 	if err := app.suspendThreadBrowserPages(thread.ID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("suspension after the shutdown began = %v", err)

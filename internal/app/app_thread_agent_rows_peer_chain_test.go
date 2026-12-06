@@ -319,7 +319,7 @@ func TestAForwardedListingKeepsTheLastAnswerOfAComputerFurtherOn(t *testing.T) {
 			// for an approval: these computers route no prompt to a
 			// spawner.
 			waitUntil(t, 10*time.Second, func() bool {
-				return threadToolsLiveState(c.apps[2].triage.LiveStateSnapshotForThread(c.threads[1])).ActiveTurn
+				return threadToolsLiveState(c.apps[2].triageRouter().LiveStateSnapshotForThread(c.threads[1])).ActiveTurn
 			})
 			approvalOn(t, c.apps[2], c.threads[1], "release-approval")
 

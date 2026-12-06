@@ -131,7 +131,7 @@ func (a *App) readSendsPendingLocked(threadID string) bool {
 	if len(a.pendingFlushDispatchItemsLocked(threadID)) > 0 {
 		return true
 	}
-	return a.triage != nil && a.triage.SendsPending(threadID)
+	return a.triageRouter() != nil && a.triageRouter().SendsPending(threadID)
 }
 
 // publishSendsPending reads threadID's answer, publishes it when it

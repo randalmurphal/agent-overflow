@@ -1291,7 +1291,7 @@ func TestWorkflowDeathFoldsWhenItsDisconnectArrivesRetired(t *testing.T) {
 			// What a replacement start does before it spawns: take the
 			// dead session out of the registry and commit the thread.
 			app.sessionManager().take(threadID)
-			app.triage.MarkThreadActive(threadID, "another-start")
+			app.triageRouter().MarkThreadActive(threadID, "another-start")
 		}
 	})
 	t.Cleanup(unsubscribe)

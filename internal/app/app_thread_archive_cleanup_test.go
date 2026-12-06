@@ -421,7 +421,7 @@ func TestAnOwedRemoteCancelThatHangsHoldsUpNoCompletion(t *testing.T) {
 		}
 	}
 	life, stop := context.WithCancel(context.Background())
-	source.appCtx = life
+	source.setLifeCtx(life, stop)
 	source.startRemoteWatches()
 	t.Cleanup(func() {
 		close(hold)

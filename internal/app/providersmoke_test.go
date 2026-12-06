@@ -179,7 +179,7 @@ func runProviderSmoke(t *testing.T, smoke providerSmokeCase) {
 	// The router hook is the one seam that sees every wire event with its Meta
 	// intact. setupE2EApp installs a capture hook of its own; this gate does not
 	// use that bus, and its collector keeps a bounded, filtered log instead.
-	app.triage.SetEventHook(collector.observeProviderEvent)
+	app.triageRouter().SetEventHook(collector.observeProviderEvent)
 
 	binaryPath := preflightProviderBinary(t, app, smoke)
 	preflightProviderAuth(t, app, smoke, binaryPath)

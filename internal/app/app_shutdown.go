@@ -164,9 +164,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// for aggregation-test purposes. appCancel is nil-safe for tests that
 	// construct *App without ServiceStartup.
 	record("cancel app context", func() error {
-		if a.appCancel != nil {
-			a.appCancel()
-		}
+		a.cancelLifeCtx()
 		a.cancelFlushDispatch()
 		return nil
 	}())
@@ -567,12 +565,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// 5-second cap matches the busy_timeout PRAGMA: if a settle is
 	// genuinely stuck behind a SQL lock, no amount of extra waiting will
 	// help and shutdown should proceed.
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		settleCtx, settleCancel := contextWithTimeout(ctx, 5*time.Second)
 		drained := make(chan struct{})
 		go func() {
-			a.triage.WaitForPendingSettles()
-			a.triage.DrainWireItemRefresh()
+			a.triageRouter().WaitForPendingSettles()
+			a.triageRouter().DrainWireItemRefresh()
 			close(drained)
 		}()
 		select {
@@ -623,12 +621,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 // caller (Shutdown) records it in the step sequence; the rest of
 // teardown continues regardless.
 func (a *App) drainTriage(ctx context.Context, timeout time.Duration) error {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil
 	}
 	drainCtx, cancel := contextWithTimeout(ctx, timeout)
 	defer cancel()
-	if err := a.triage.Wait(drainCtx); err != nil {
+	if err := a.triageRouter().Wait(drainCtx); err != nil {
 		return fmt.Errorf("drain triage (timeout %s): %w", timeout, err)
 	}
 	return nil
@@ -698,14 +696,44 @@ func (a *App) ServiceShutdown() error {
 	return a.Shutdown(context.Background())
 }
 
+// setLifeCtx installs the App-lifetime context and its cancel function.
+func (a *App) setLifeCtx(ctx context.Context, cancel context.CancelFunc) {
+	a.appCtxMu.Lock()
+	a.appCtx = ctx
+	a.appCancel = cancel
+	a.appCtxMu.Unlock()
+}
+
+// ensureLifeCtx installs a cancellable App-lifetime context if none is set.
+func (a *App) ensureLifeCtx() {
+	a.appCtxMu.Lock()
+	if a.appCtx == nil {
+		a.appCtx, a.appCancel = context.WithCancel(context.Background())
+	}
+	a.appCtxMu.Unlock()
+}
+
+// cancelLifeCtx cancels the current App-lifetime context, if one was installed.
+func (a *App) cancelLifeCtx() {
+	a.appCtxMu.RLock()
+	cancel := a.appCancel
+	a.appCtxMu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // lifeCtx returns the App-lifetime ctx fire-and-forget goroutines should
 // derive from. Returns context.Background when appCtx is unset, which
 // happens for tests that build *App as a struct literal without calling
 // ServiceStartup — they get a never-cancelled ctx (matching the
 // pre-appCtx behaviour) instead of a nil-parent panic.
 func (a *App) lifeCtx() context.Context {
-	if a.appCtx != nil {
-		return a.appCtx
+	a.appCtxMu.RLock()
+	ctx := a.appCtx
+	a.appCtxMu.RUnlock()
+	if ctx != nil {
+		return ctx
 	}
 	return context.Background()
 }

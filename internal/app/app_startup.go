@@ -60,7 +60,8 @@ func (a *App) Start(ctx context.Context) (startErr error) {
 	// probe loops, OAuth poller, MCP reconcile callbacks, and any future
 	// fire-and-forget worker can derive from a single cancellable parent
 	// instead of context.Background.
-	a.appCtx, a.appCancel = context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	a.setLifeCtx(lifeCtx, lifeCancel)
 	a.activation.beginBoot()
 
 	endPhase := a.bootPhase("app.init_stores", "Opening the database")
@@ -774,8 +775,8 @@ func (a *App) initObservability(ctx context.Context, dbDir string) error {
 func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	telemetryMetrics := a.telemetry.Metrics()
 
-	a.triage = a.newTriageRouter(st)
-	a.triage.SetTelemetry(a.telemetry.Tracer(), triage.TurnMetrics{
+	r := a.newTriageRouter(st)
+	r.SetTelemetry(a.telemetry.Tracer(), triage.TurnMetrics{
 		TurnsStarted:      telemetryMetrics.TurnsStarted,
 		TurnsCompleted:    telemetryMetrics.TurnsCompleted,
 		TurnsErrored:      telemetryMetrics.TurnsErrored,
@@ -785,7 +786,8 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	// Flush-queue callbacks: drain queued user messages at provider
 	// boundaries and record message anchors once the provider echo
 	// confirms the deferred user row. See app_flush_queue.go.
-	a.configureTriageQueueCallbacks()
+	a.configureTriageQueueCallbacksOn(r)
+	a.setTriageRouter(r)
 	a.settlePriorInstance()
 	// Put back into the composer every message the previous process had
 	// queued and never delivered. Here, beside the other crash sweeps and

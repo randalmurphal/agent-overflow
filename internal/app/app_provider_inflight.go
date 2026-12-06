@@ -41,12 +41,12 @@ func (a *App) providerHasTurnInFlight(family string) bool {
 // eachProviderTurnInFlight calls visit for each live session of family with
 // a turn in flight until visit returns false.
 func (a *App) eachProviderTurnInFlight(family string, visit func(threadID string, entry session) bool) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
 	family = provider.UsageProviderFamily(family)
 	for threadID, entry := range a.sessionManager().snapshot() {
-		if provider.UsageProviderFamily(entry.Provider) != family || !a.triage.HasInFlightTurnOrRound(threadID) {
+		if provider.UsageProviderFamily(entry.Provider) != family || !a.triageRouter().HasInFlightTurnOrRound(threadID) {
 			continue
 		}
 		if !visit(threadID, entry) {
@@ -85,8 +85,8 @@ func (a *App) sessionRunningModel(threadID string, entry session) string {
 // Claude CLI says it names, so that model is returned when the CLI reported
 // one.
 func (a *App) runningModel(threadID, providerName, launchModel string, storedModel func() string) string {
-	if a.triage != nil {
-		if model, _ := a.triage.EffectiveModelSnapshot(threadID); model != "" {
+	if a.triageRouter() != nil {
+		if model, _ := a.triageRouter().EffectiveModelSnapshot(threadID); model != "" {
 			return model
 		}
 	}

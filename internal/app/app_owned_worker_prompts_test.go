@@ -42,7 +42,7 @@ func startsOf(a *App) func() []string {
 // threadID, and that the worker reads as waiting on it.
 func (f workerPromptFixture) requireRoutedTo(t *testing.T, threadID string) {
 	t.Helper()
-	pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals
+	pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals
 	if len(pending) != 1 || pending[0].RoutedTo == nil || pending[0].RoutedTo.ThreadID != threadID {
 		t.Fatalf("the worker's prompt = %+v, want it open and routed to %s", pending, threadID)
 	}
@@ -98,7 +98,7 @@ func TestAnOwnedWorkersPromptItsSpawnerDidNotTakeWaitsForItsNextTurn(t *testing.
 
 			// The spawner's next turn runs in a session of its own.
 			f.app.startSessionFn = func(string) error { return nil }
-			f.app.triage.MarkThreadActive(f.assistant.ID, "next-session")
+			f.app.triageRouter().MarkThreadActive(f.assistant.ID, "next-session")
 			f.turnStarts(t, f.assistant.ID, "next")
 			if again := f.queuedPrompt(t, f.assistant.ID); again == sendID {
 				t.Fatalf("the prompt was put to the spawner again under its old wake %s", again)
@@ -123,7 +123,7 @@ func TestAnOwnedWorkersPromptWaitsForItsPausedSpawner(t *testing.T) {
 
 	askApproval(t, f.app, f.worker.ID, "approval-2", "make release")
 	f.drain(t)
-	pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals
+	pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals
 	if len(pending) != 2 {
 		t.Fatalf("the worker's prompts = %+v, want two open", pending)
 	}
@@ -159,7 +159,7 @@ func TestAnOpenPromptFollowsItsWorkersPlacement(t *testing.T) {
 	}
 	waitUntil(t, 10*time.Second, func() bool {
 		f.drain(t)
-		pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals
+		pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals
 		return len(pending) == 1 && pending[0].RoutedTo == nil
 	})
 	if tokens := workerPromptTokens(t, f.app, f.assistant.ID); len(tokens) != 0 {
@@ -171,7 +171,7 @@ func TestAnOpenPromptFollowsItsWorkersPlacement(t *testing.T) {
 	}
 	waitUntil(t, 10*time.Second, func() bool {
 		f.drain(t)
-		pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals
+		pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals
 		return len(pending) == 1 && pending[0].RoutedTo != nil
 	})
 	f.requireRoutedTo(t, f.assistant.ID)
@@ -222,7 +222,7 @@ func TestAPlacementChangeLeavesAPromptBeingAnswered(t *testing.T) {
 	}
 	waitUntil(t, 10*time.Second, func() bool {
 		f.drain(t)
-		pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals
+		pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals
 		return len(pending) == 1 && pending[0].RoutedTo == nil
 	})
 }

@@ -87,7 +87,7 @@ func (a *App) ensureProviderAccountSelectionReadyForSendLocked(
 		// The session's own counter follows the wire, so it leads triage
 		// for a turn that is ending and trails it for one that is starting.
 		if (sess.Liveness != nil && sess.Liveness.ActiveTurns.Load() > 0) ||
-			(a.triage != nil && a.triage.HasInFlightTurnOrRound(thread.ID)) {
+			(a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(thread.ID)) {
 			return fmt.Errorf("%s account switch is pending for this thread until its active turn finishes", label)
 		}
 		running, err := a.hasRunningBackgroundTasks(thread.ID)

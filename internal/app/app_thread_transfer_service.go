@@ -150,10 +150,10 @@ func (a *App) checkTransferIdleMode(thread store.Thread, allowMoveStoppedWork bo
 			return fmt.Errorf("This conversation cannot be transferred while %s.", work.kind) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
-	if a.triage != nil {
+	if a.triageRouter() != nil {
 		// Recurring jobs do not block: the transfer ends the session and
 		// its jobs either way (ListThreadRecurringJobs names them).
-		if at, ok := a.triage.PendingScheduledWorkAt(thread.ID); ok && time.Now().Before(at.Add(a.wakeupReapGrace())) {
+		if at, ok := a.triageRouter().PendingScheduledWorkAt(thread.ID); ok && time.Now().Before(at.Add(a.wakeupReapGrace())) {
 			return errors.New("cancel the scheduled wakeup or one-time scheduled jobs before transferring this conversation")
 		}
 	}

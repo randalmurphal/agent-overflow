@@ -38,7 +38,7 @@ func TestASecondAnswerToOnePromptIsReportedAsAlreadyHandled(t *testing.T) {
 	// The first answer wins the arbitration and then fails for an unrelated
 	// reason (no session in this fixture), which is what a real first answer
 	// does to the router: it takes the record.
-	if !claimed(app.triage.ClaimPrompt("thread-1", "req-1", 0)) {
+	if !claimed(app.triageRouter().ClaimPrompt("thread-1", "req-1", 0)) {
 		t.Fatal("the first answer was refused")
 	}
 	failures = nil
@@ -65,7 +65,7 @@ func TestASecondUserInputSubmissionIsReportedAsAlreadyHandled(t *testing.T) {
 	app := newTestAppWithStore(t)
 	app.ensureTriageRouter()
 
-	if !claimed(app.triage.ClaimPrompt("thread-1", "req-1", 0)) {
+	if !claimed(app.triageRouter().ClaimPrompt("thread-1", "req-1", 0)) {
 		t.Fatal("the first submission was refused")
 	}
 

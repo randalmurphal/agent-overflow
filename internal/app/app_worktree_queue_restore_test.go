@@ -25,7 +25,7 @@ func TestWorktreeRemovalLosesNoQueuedMessage(t *testing.T) {
 	f := newWatchFixture(t)
 	worktree := f.worktree(t, "feature-queue")
 	attached := f.thread(t, "thread-queue", worktree, "feature-queue")
-	if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: attached.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: attached.ID, TurnID: "turn-0", Timestamp: time.Now()}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
 	liveness := sessionruntime.NewLiveness(time.Now())
@@ -100,7 +100,7 @@ func TestWorktreeRemovalLosesNoQueuedMessage(t *testing.T) {
 func TestReconnectSessionReturnsTheQueueToTheComposer(t *testing.T) {
 	t.Parallel()
 	app, _ := newAppForFlushQueueRPC(t)
-	app.triage.SetFlushDispatcher(nil)
+	app.triageRouter().SetFlushDispatcher(nil)
 	thread := testThread("reconnect-keeps-queue")
 	thread.Provider = string(provider.Claude)
 	thread.WorkspacePath = t.TempDir()
@@ -135,7 +135,7 @@ func TestReconnectSessionReturnsTheQueueToTheComposer(t *testing.T) {
 func TestRequeuedUnconfirmedMessageIsDurableAgain(t *testing.T) {
 	t.Parallel()
 	app, _ := newAppForFlushQueueRPC(t)
-	app.triage.SetFlushDispatcher(nil)
+	app.triageRouter().SetFlushDispatcher(nil)
 	thread := testThread("requeue-durable")
 	thread.WorkspacePath = t.TempDir()
 	if err := app.store.CreateThread(thread); err != nil {
@@ -153,7 +153,7 @@ func TestRequeuedUnconfirmedMessageIsDurableAgain(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != "queue:taken-back" || rows[0].SendID != "send-taken-back" || rows[0].Message != "sent once, never confirmed" {
 		t.Fatalf("durable rows = %+v, want the requeued message with its send id", rows)
 	}
-	queued := app.triage.QueuedFlushItems(thread.ID)
+	queued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(queued) != 1 {
 		t.Fatalf("queued = %+v, want the message queued once", queued)
 	}
