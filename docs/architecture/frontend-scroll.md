@@ -812,12 +812,15 @@ editor consumes is neither escape nor down intent.
 Down input (wheel, key, touch) is the only consent path for re-sticking
 after escape, and it re-sticks on arrival, not proximity
 (`restickFromUserInput` takes the `ArrivalProof` that justified it). The
-travel a gesture's inputs ask for sets how close it must land: one that asks
-for more than `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance
-(rounding, OS acceleration, a bottom that moved); a smaller one must reach
-the bottom clamp (`ARRIVAL_DISTANCE_PX` plus the engine's readback
-epsilon), so a reader who scrolled a few pixels up is not pulled back by a
-trackpad rebound. A down input while the scroller already sits at the clamp
+travel a gesture's inputs ask for (for touch, the finger's travel, not the
+unknown fling) sets how close it must land: one that asks for more than
+`AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance (rounding, OS
+acceleration, a bottom that moved); a smaller one must reach the bottom
+clamp (`ARRIVAL_DISTANCE_PX` plus the engine's readback epsilon), so a reader
+who scrolled a few pixels up is not pulled back by a trackpad rebound. The
+tolerance is fixed when the scroll event arrives, before the landing spends
+the gesture's travel. A native scrollbar drag records no travel; dragging
+the thumb to the end is the request, so it keeps the full tolerance. A down input while the scroller already sits at the clamp
 re-sticks at once, because it produces no scroll event. A down gesture made
 while escaped stays pending until its scroll lands, with no clock. A gesture with a known travel carries it,
 because a smooth scroll lands over several events: a wheel its `deltaY` in

@@ -502,10 +502,16 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     });
   }
 
+  /**
+   * `travelPx` is the landing budget the scroll may spend; `requestedPx` is the
+   * travel the input itself asked for, which sizes the landing tolerance. They
+   * differ for touch, whose fling travel is unknown but whose finger travel is.
+   */
   function recordRecentDownIntent(
     source: 'wheel' | 'key' | 'touch',
     travelPx: number,
     oneEvent: boolean,
+    requestedPx = travelPx,
   ): void {
     deps.onAttributedReaderInput({ source, direction: 1 });
     if (!deps.escaped()) return;
@@ -525,7 +531,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
     const scrollTopNow = el ? Math.max(0, el.scrollTop) : -1;
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
-    downGestureTravelPx = startsGesture ? travelPx : downGestureTravelPx + travelPx;
+    downGestureTravelPx = startsGesture ? requestedPx : downGestureTravelPx + requestedPx;
     if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
       source,
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
@@ -716,6 +722,20 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       return;
     }
 
+    // A live nested-owned session in the other direction (the rebound as a
+    // trackpad lifts) is settled before it is replaced: if the outer scroller
+    // already moved its way, that chained travel is the reader's.
+    if (
+      wheelSession !== null
+      && wheelSession.owner === 'below'
+      && wheelSession.direction !== dir
+      && now - wheelSession.lastInputAt <= GESTURE_SESSION_GAP_MS
+      && scrollable
+      && hasCorrelatedOuterMove(wheelSession.direction, scrollEl, now)
+    ) {
+      applyWheelDirection(wheelSession.direction, wheelSession.lastDeltaPx);
+    }
+
     const consumingNested = findConsumingNestedScroller(e.target, scrollEl, e.deltaY);
     if (consumingNested !== null) {
       wheelSession = {
@@ -845,7 +865,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       touchActive = true;
       lastUnattributedMoveDir = 0;
       if (moveDir < 0) escapeFromUserInput('touch', -1);
-      else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+      else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true, obs.delta);
     } else if (!isAttributedMovement(now)) {
       lastUnattributedMoveDir = moveDir;
       lastUnattributedMoveAt = now;
@@ -869,10 +889,11 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       return;
     }
 
-    // Capture `downIntentShownEnd` BEFORE `spendDownLanding` so spending the
-    // exact final pixel of travel does not erase the aimed-at end before the
-    // landing comparison below runs.
+    // Capture the aimed-at end and the gesture's landing tolerance BEFORE
+    // `spendDownLanding`: spending the final pixel of travel ends the gesture's
+    // aim before the landing comparison below runs.
     const shownEndAtEvent = downIntentShownEnd;
+    const gestureTolerance = downLandingTolerancePx();
     const downLandingAtEvent = downLandingPending && spendDownLanding(obs.delta);
     if (obs.delta > 0 && hasRecentDownIntent()) {
       extendRecentDownIntent();
@@ -880,9 +901,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     if (!deps.escaped() || obs.delta <= 0) return;
 
-    const hasLiveRecentDownIntent = hasRecentDownIntent();
-    const hasLiveScrollbarDragRestickIntent = scrollbarDragSessionActive;
-    const tolerance = downLandingTolerancePx();
+    // A native scrollbar drag records no down travel; dragging the thumb to
+    // the end is the request, so it keeps the full landing band.
+    const tolerance = scrollbarDragSessionActive ? AUTO_FOLLOW_BOTTOM_EPSILON_PX : gestureTolerance;
     const landedAtShownEnd =
       shownEndAtEvent >= 0
       && Math.abs(obs.top - shownEndAtEvent) <= tolerance;
@@ -890,7 +911,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       downLandingAtEvent
       && (obs.distFromBottom <= tolerance || landedAtShownEnd);
     const hasLiveDownIntent =
-      hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent || landedFromDownGesture;
+      hasRecentDownIntent() || scrollbarDragSessionActive || landedFromDownGesture;
     const landedAtBottom = hasLiveDownIntent && obs.distFromBottom <= tolerance;
     const reachedShownEnd = downLandingAtEvent && landedAtShownEnd;
 
@@ -960,7 +981,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
         touchSession.owner = 'self';
         touchActive = true;
         if (dir < 0) escapeFromUserInput('touch', -1);
-        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true, -dy);
       }
       return;
     }
@@ -972,7 +993,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
         touchSession.owner = 'self';
         touchActive = true;
         if (dir < 0) escapeFromUserInput('touch', -1);
-        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+        else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true, -dy);
       }
       return;
     }
@@ -980,7 +1001,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     touchSession = { owner: 'self', direction: dir, nestedEl: null };
     touchActive = true;
     if (dir < 0) escapeFromUserInput('touch', -1);
-    else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true);
+    else recordRecentDownIntent('touch', Number.POSITIVE_INFINITY, true, -dy);
   }
 
   function handleTouchEnd(): void {

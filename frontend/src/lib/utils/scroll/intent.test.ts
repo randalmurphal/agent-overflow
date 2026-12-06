@@ -459,6 +459,33 @@ describe('nested-scroller attribution', () => {
 
     expect(h.intent.debugState().recentDownIntentActive).toBe(true);
   });
+
+  it('a rebound that replaces a nested-owned upward session keeps the outer travel that session chained', () => {
+    const h = build();
+    h.state.distanceFromBottom = 0;
+    h.state.knownTop = 1500;
+    h.scrollEl.scrollTop = 1500;
+    const geometry = { scrollTop: 30 };
+    const { box, leaf, release } = nestedBox(h, geometry);
+    try {
+      // The box owns the upward gesture while it has room.
+      wheel(leaf, { deltaY: -30 });
+      expect(h.state.escaped).toBe(false);
+
+      // It reaches its top and the gesture chains to the outer scroller,
+      // whose scroll event has not arrived when the lift's rebound does.
+      box.scrollTop = 0;
+      h.scrollEl.scrollTop = 1440;
+      wheel(leaf, { deltaY: 1 });
+      expect(h.state.escaped, 'the chained upward travel is the reader\'s').toBe(true);
+
+      h.state.distanceFromBottom = 60;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.state.escaped).toBe(true);
+    } finally {
+      release();
+    }
+  });
 });
 
 describe('keyboard', () => {
@@ -598,6 +625,23 @@ describe('pointer', () => {
     const h = build();
 
     pointerDown(h.scrollEl, { clientX: 105 });
+
+    expect(h.state.escaped).toBe(false);
+  });
+
+  it('a scrollbar drag that ends within the landing band of the bottom re-sticks', () => {
+    const h = build();
+    withScrollbarGutter(h);
+    h.state.knownTop = 1400;
+    h.scrollEl.scrollTop = 1400;
+    pointerDown(h.scrollEl, { clientX: 105 });
+    expect(h.state.escaped).toBe(true);
+
+    // The thumb is dragged to the end; the scroller reports a bottom a few
+    // pixels short (rounding, a bottom that moved on).
+    h.state.distanceFromBottom = AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1;
+    h.scrollEl.scrollTop = 1500 - h.state.distanceFromBottom;
+    h.scrollEl.dispatchEvent(new Event('scroll'));
 
     expect(h.state.escaped).toBe(false);
   });
@@ -1885,6 +1929,50 @@ describe('re-stick requires arrival, not proximity', () => {
     scrollTo(h, 1496);
 
     expect(h.state.escaped, 'the ended gesture lends no travel to the next').toBe(true);
+  });
+
+  it('a landing delivered after the down window keeps the tolerance its gesture asked for', async () => {
+    const h = build();
+    h.state.escaped = true;
+    h.state.distanceFromBottom = 10;
+    h.state.knownTop = 1490;
+    h.scrollEl.scrollTop = 1490;
+    wheel(h.scrollEl, { deltaY: 8 });
+    await elapse(300); // past the 250ms recent-down-intent window
+
+    // The scroll spends the whole budget, which ends the gesture's aim.
+    scrollTo(h, 1498);
+
+    expect(h.state.escaped).toBe(false);
+  });
+
+  it('a touch reversal of a pixel and a half is not a return, however far a fling could carry', () => {
+    const h = pinnedAtBottom();
+    touch(h.child, 'touchstart', 100);
+    touch(h.child, 'touchmove', 104);
+    scrollTo(h, 1496);
+    expect(h.state.escaped).toBe(true);
+
+    // The finger lifts with a small reversal; the scroller lands nearby.
+    touch(h.child, 'touchmove', 102.5);
+    scrollTo(h, 1497);
+
+    expect(h.state.distanceFromBottom).toBeLessThanOrEqual(AUTO_FOLLOW_BOTTOM_EPSILON_PX);
+    expect(h.state.escaped).toBe(true);
+  });
+
+  it('a touch drag that asks for more than the band may land within it', () => {
+    const h = build();
+    h.state.escaped = true;
+    h.state.distanceFromBottom = 100;
+    h.state.knownTop = 1400;
+    h.scrollEl.scrollTop = 1400;
+    touch(h.child, 'touchstart', 300);
+    touch(h.child, 'touchmove', 270);
+
+    scrollTo(h, 1500 - (AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1));
+
+    expect(h.state.escaped).toBe(false);
   });
 });
 
