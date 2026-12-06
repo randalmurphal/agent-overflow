@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -221,7 +222,7 @@ func TestAPromptOfferedAgainThatClosesFirstArmsNothing(t *testing.T) {
 			activity.mu.Unlock()
 			w.offerDue(offered)
 			activity.mu.Lock()
-			told := activity.devices[f.device].entries
+			told := maps.Clone(activity.devices[f.device].entries)
 			activity.mu.Unlock()
 			if len(told) != 0 {
 				t.Fatalf("a closed registration's timer told %v", told)
