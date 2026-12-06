@@ -2035,6 +2035,8 @@ describe('pure effect mirrors', () => {
   it('distinguishes pure mirrors from editable state and side effects', () => {
     expect(findPureEffectMirrors(`<script>let mirror = $state(0); let input = $state(1); $effect(() => { mirror = input + 1; });</script>{mirror}`)).toEqual(['mirror']);
     expect(findPureEffectMirrors(`<script>let mirror = $state(0); let input = $state(1); $effect(() => { const next = input + 1; mirror = next; });</script>{mirror}`)).toEqual(['mirror']);
+    expect(findPureEffectMirrors(`<script>let value = $state(''); let input = ''; $effect(() => { value = input || value; });</script>{value}`)).toEqual([]);
+    expect(findPureEffectMirrors(`<script>let value = $state(''); let input = ''; $effect(() => { const previous = value; value = input || previous; });</script>{value}`)).toEqual([]);
     expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; });</script><input bind:value={draft.label} />`)).toEqual([]);
     expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; });</script><input oninput={() => draft.label = 'edit'} />`)).toEqual([]);
     expect(findPureEffectMirrors(`<script>let draft = $state({label: ''}); let label = 'x'; $effect(() => { draft = {label}; }); function edit() { draft.label = 'edit'; }</script>{draft.label}`)).toEqual([]);

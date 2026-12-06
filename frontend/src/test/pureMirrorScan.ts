@@ -3,11 +3,12 @@ import ts from 'typescript';
 
 // Only flag expressions whose evaluation is visibly free of calls and writes.
 // A call can acquire a resource or start a read even when its result is assigned.
-function pureExpression(node: ts.Node): boolean {
-  if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node)
+function pureExpression(node: ts.Node, target: string): boolean {
+  if (ts.isIdentifier(node) && node.text === target
+    || ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node)
     || ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     || ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return false;
-  return ts.forEachChild(node, (child) => pureExpression(child) ? undefined : true) !== true;
+  return ts.forEachChild(node, (child) => pureExpression(child, target) ? undefined : true) !== true;
 }
 
 export function findPureEffectMirrors(source: string): string[] {
@@ -37,10 +38,10 @@ export function findPureEffectMirrors(source: string): string[] {
         const stmt = statements[statements.length - 1];
         if (ts.isExpressionStatement(stmt) && ts.isBinaryExpression(stmt.expression)
           && stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(stmt.expression.left)
-          && pureExpression(stmt.expression.right)
+          && pureExpression(stmt.expression.right, stmt.expression.left.text)
           && locals.every((local) => ts.isVariableStatement(local) && (local.declarationList.flags & ts.NodeFlags.Const) !== 0
             && local.declarationList.declarations.every((decl) => ts.isIdentifier(decl.name) && decl.name.text !== (stmt.expression as ts.BinaryExpression).left.getText(file)
-              && !!decl.initializer && pureExpression(decl.initializer)))) candidates.push(stmt.expression.left.text);
+              && !!decl.initializer && pureExpression(decl.initializer, (stmt.expression as ts.BinaryExpression).left.getText(file))))) candidates.push(stmt.expression.left.text);
       }
     }
     ts.forEachChild(node, visit);
