@@ -34,6 +34,7 @@ import {
   type UseStickToBottomController,
 } from './index.svelte';
 import { SCROLL_WRITE_CALLER_META, type ScrollWriteCaller } from './types';
+import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { SPRING_MAX_CATCHUP_STEPS, SPRING_MAX_VELOCITY_PX_PER_FRAME } from './motion';
 import {
   clearUiRenderTrace,
@@ -581,6 +582,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     clearUiRenderTrace();
     const steps: string[] = [];
     const stepCount = 6 + Math.floor(rng() * 7);
+    let reboundRequestedInWindowPx = 0;
     for (let i = 0; i < stepCount; i++) {
       const step = pick(REVERSAL_STEPS);
       steps.push(step);
@@ -589,10 +591,17 @@ describe('scroll interleavings — ops × states frame invariants', () => {
           grow(10 + Math.floor(rng() * 50));
           break;
         case 'rebound': {
-          // A down nudge whose landing stays short of the bottom clamp.
+          // A down nudge whose landing stays short of the live gesture's
+          // C4 landing tolerance (2px clamp margin until accumulated live-window
+          // rebound travel exceeds AUTO_FOLLOW_BOTTOM_EPSILON_PX, then 5px).
           const room = bottomTarget() - geom.scrollTop;
-          const nudge = Math.min(1 + Math.floor(rng() * 2), room - 2);
+          const candidate = 1 + Math.floor(rng() * 2);
+          const minRemaining = reboundRequestedInWindowPx + candidate > AUTO_FOLLOW_BOTTOM_EPSILON_PX
+            ? AUTO_FOLLOW_BOTTOM_EPSILON_PX + 1
+            : 2;
+          const nudge = Math.min(candidate, room - minRemaining);
           if (nudge < 1) break;
+          reboundRequestedInWindowPx += nudge;
           fireWheel(scrollEl, nudge);
           geom.scrollTop += nudge;
           fireScroll(scrollEl);
@@ -634,6 +643,7 @@ describe('scroll interleavings — ops × states frame invariants', () => {
         }
         case 'idle':
           // Past the reader-idle tail: quiescence retires pending shifts.
+          reboundRequestedInWindowPx = 0;
           mockNow += 250;
           await waitMs(250);
           break;

@@ -811,21 +811,27 @@ editor consumes is neither escape nor down intent.
 
 Down input (wheel, key, touch) is the only consent path for re-sticking
 after escape, and it re-sticks on arrival, not proximity
-(`restickFromUserInput` traces the `ArrivalProof` that justified it). The
-travel a gesture's inputs ask for (for touch, the finger's travel, not the
-unknown fling) sets how close it must land: one that asks for more than
-`AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance (rounding, OS
-acceleration, a bottom that moved); a smaller one must reach the bottom
-clamp (`bottomClampTolerancePx`: `LEDGER_CLAMP_TOLERANCE_PX` plus the
-engine's readback epsilon), so a reader who scrolled a few pixels up is not
-pulled back by a trackpad rebound. The tolerance is fixed when the scroll
-event arrives, before the landing spends the gesture's travel. A native
+(`restickFromUserInput` traces the `ArrivalProof` that justified it). Two
+distinct quantities track a live down gesture: requested travel
+(`downGestureRequestedPx`, never spent; for touch, the finger's drag
+distance) sets how close it must land, while the landing budget
+(`downLandingTravelPx`, spent as scroll events land) bounds how far a late
+scroll may move after the 250 ms window. A gesture whose requested travel
+exceeds `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance
+(rounding, OS acceleration, a bottom that moved); a smaller one must reach
+the bottom clamp (`bottomClampTolerancePx`: `LEDGER_CLAMP_TOLERANCE_PX` plus
+the engine's readback epsilon), so a reader who scrolled a few pixels up is
+not pulled back by a trackpad rebound. The tolerance is fixed when the scroll
+event arrives, before the landing spends the gesture's landing budget. A native
 scrollbar drag records no travel; dragging the thumb to the end is the
 request, so it keeps the full tolerance. A down input while the scroller
-already sits at the clamp re-sticks at once, because it produces no scroll
-event. A down gesture made while escaped stays pending until its scroll
-lands, with no clock. A gesture with a known travel carries it, because a
-smooth scroll lands over several events: a wheel its `deltaY` in
+already sits at the clamp re-sticks at once (because it produces no scroll
+event), except when an upward input from the clamp has uncommitted upward
+travel not yet offset or settled by a scroll event, preventing a same-frame
+trackpad micro-rebound from undoing escape before the compositor commits. A
+down gesture made while escaped stays pending until its scroll lands, with no
+clock. A gesture with a known scroll distance carries that distance as its
+landing budget, because a smooth scroll lands over several events: a wheel its `deltaY` in
 pixels (line and page modes converted by `wheelDeltaPx`; a second wheel
 adds to it), PageDown or Space the scroller's `clientHeight`, End no limit.
 Each unambiguous non-authored scroll event spends what it moved (under a pixel
@@ -842,8 +848,9 @@ accommodate OS/browser scroll acceleration; see
 shifts (`kind === 'shift'`) are authored by `ledger.ts`: they spend nothing,
 translate `downIntentShownEnd` by the shift delta, and never trigger a landing.
 Absolute placements (`kind === 'place'`) clear `downIntentShownEnd` and end an
-End. An arrow key or touch has no known travel: its first unambiguous scroll
-event is its landing, wherever it lands. An upward escape, a re-stick, or a
+End. An arrow key or touch fling has no known scroll distance, so its landing
+budget is unbounded on its first unambiguous scroll event (for touch, the
+finger's drag distance still sets `downGestureRequestedPx`). An upward escape, a re-stick, or a
 detach also ends the pending gesture. Motion that continues a gesture past its
 first scroll event re-sticks through the 250 ms recent down-intent window,
 which each further downward user scroll renews. Scroll classification in

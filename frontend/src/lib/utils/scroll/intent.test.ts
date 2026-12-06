@@ -1878,6 +1878,29 @@ describe('re-stick requires arrival, not proximity', () => {
     h.scrollEl.dispatchEvent(new Event('scroll'));
   }
 
+  it('a slight trackpad scroll up from the bottom stays escaped through a same-frame pre-commit rebound', () => {
+    const h = pinnedAtBottom();
+    // Upward wheel fires while main-thread scrollTop still reads maxScroll.
+    wheel(h.scrollEl, { deltaY: -3 });
+    expect(h.state.escaped).toBe(true);
+    // Micro-rebound arrives before the queued upward scroll event commits.
+    wheel(h.scrollEl, { deltaY: 1 });
+    expect(h.state.escaped, 'pre-commit micro-rebound must not take immediate clamped re-stick').toBe(true);
+    // The coalesced upward scroll event then lands short of the clamp.
+    scrollTo(h, 1498);
+    expect(h.state.escaped).toBe(true);
+    expect(h.state.isAtBottom).toBe(false);
+  });
+
+  it('a deliberate downward wheel larger than an uncommitted upward wheel still re-sticks while clamped', () => {
+    const h = pinnedAtBottom();
+    wheel(h.scrollEl, { deltaY: -3 });
+    expect(h.state.escaped).toBe(true);
+    wheel(h.scrollEl, { deltaY: 10 });
+    expect(h.state.escaped).toBe(false);
+    expect(h.state.isAtBottom).toBe(true);
+  });
+
   it('a slight trackpad scroll up from the bottom stays escaped through a one-pixel rebound', () => {
     const h = pinnedAtBottom();
     wheel(h.scrollEl, { deltaY: -3 });
@@ -2019,5 +2042,60 @@ describe('touch drag accumulation', () => {
     for (let i = 1; i <= 20; i++) touch(h.scrollEl, 'touchmove', 100 - i * 0.5);
 
     expect(h.intent.debugState().recentDownIntentActive).toBe(true);
+  });
+
+  it('touchend settles an upward nested touch drag whose outer move already landed without wedging touchActive', async () => {
+    const h = build();
+    h.state.knownTop = 500;
+    h.scrollEl.scrollTop = 500;
+    const nested = document.createElement('div');
+    Object.defineProperty(nested, 'scrollHeight', { configurable: true, value: 400 });
+    Object.defineProperty(nested, 'clientHeight', { configurable: true, value: 100 });
+    nested.scrollTop = 50;
+    h.scrollEl.appendChild(nested);
+    const unregister = registerNestedScroller(nested);
+    try {
+      touch(nested, 'touchstart', 100);
+      touch(nested, 'touchmove', 120);
+      expect(h.state.escaped).toBe(false);
+
+      // Outer scroller moved upward before touchend, without its scroll event firing yet.
+      h.scrollEl.scrollTop = 460;
+      touch(nested, 'touchend', 120);
+      expect(h.state.escaped, 'touchend settles correlated upward outer move').toBe(true);
+
+      await elapse(250);
+      expect(h.intent.readerScrollActive(), 'touchend must not leave touchActive wedged').toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('a queued chained outer scroll arriving right after touchend transfers a nested touch session and escapes', async () => {
+    const h = build();
+    h.state.knownTop = 500;
+    h.scrollEl.scrollTop = 500;
+    const nested = document.createElement('div');
+    Object.defineProperty(nested, 'scrollHeight', { configurable: true, value: 400 });
+    Object.defineProperty(nested, 'clientHeight', { configurable: true, value: 100 });
+    nested.scrollTop = 50;
+    h.scrollEl.appendChild(nested);
+    const unregister = registerNestedScroller(nested);
+    try {
+      touch(nested, 'touchstart', 100);
+      touch(nested, 'touchmove', 120);
+      touch(nested, 'touchend', 120);
+      expect(h.state.escaped).toBe(false);
+
+      // Queued chained outer scroll arrives right after touchend.
+      h.scrollEl.scrollTop = 460;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+      expect(h.state.escaped, 'post-touchend chained outer scroll escapes').toBe(true);
+
+      await elapse(250);
+      expect(h.intent.readerScrollActive(), 'post-touchend takeover must not re-latch touchActive').toBe(false);
+    } finally {
+      unregister();
+    }
   });
 });

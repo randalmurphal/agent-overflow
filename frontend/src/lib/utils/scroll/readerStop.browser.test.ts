@@ -202,3 +202,29 @@ it('a slight upward scroll with a one-pixel rebound while follow runs stays esca
   expect(controller.escapedFromLock).toBe(true);
   expect(scroller.scrollTop).toBe(readerTop);
 });
+
+it('a same-frame pre-commit rebound (-3 then +1 before scrollTop moves) stays escaped through later streaming', async () => {
+  const surface = mountSurface();
+  const { scroller, controller } = surface;
+  await waitFor(() => distanceToBottom(scroller) <= 0.5 && !controller.autoScrollInFlight(), 'resting at the bottom');
+
+  const clock = holdClock();
+  surface.grow(CHUNK_PX * 4);
+  for (let i = 0; i < 120 && distanceToBottom(scroller) > 0.5; i++) await clock.frames(1);
+  expect(distanceToBottom(scroller)).toBeLessThanOrEqual(0.5);
+  expect(controller.autoScrollInFlight()).toBe(true);
+
+  // Dispatch -3 and +1 synchronously before the browser commits scrollTop
+  // (reproducing a compositor-queued upward scroll with a same-frame rebound).
+  scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, bubbles: true, cancelable: true }));
+  scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
+  scroller.scrollTop = Math.max(0, scroller.scrollTop - 2);
+  scroller.dispatchEvent(new Event('scroll'));
+  clock.release();
+
+  expect(controller.escapedFromLock, 'same-frame rebound must not clear escape before upward scroll commits').toBe(true);
+  const readerTop = scroller.scrollTop;
+  await streamPastGestureEnd(surface);
+  expect(controller.escapedFromLock).toBe(true);
+  expect(scroller.scrollTop).toBe(readerTop);
+});

@@ -116,12 +116,16 @@ describe('scroll architecture static contracts', () => {
     const internalCalls = intentCode.match(/\bsetEscapedFromLock\(([^)]*)\)/g) ?? [];
     expect(internalCalls.filter((call) => !/^setEscapedFromLock\((true|next: boolean)\)$/.test(call))).toEqual([]);
 
-    const clearSites: string[] = [];
+    const nonTrueExternalCalls: string[] = [];
     for (const [name, code] of byName) {
-      if (/\bsetEscapedFromLock\(\s*false\s*\)/.test(code)) clearSites.push(name);
+      if (name === 'intent.ts') continue;
+      for (const call of code.match(/\bsetEscapedFromLock\(([^)]*)\)/g) ?? []) {
+        if (!/^setEscapedFromLock\(\s*true\s*\)$/.test(call)) {
+          nonTrueExternalCalls.push(`${name}: ${call}`);
+        }
+      }
     }
-    expect(clearSites).toEqual(['index.svelte.ts']);
-    expect(count(controllerCode, /\bsetEscapedFromLock\(\s*false\s*\)/)).toBe(1);
+    expect(nonTrueExternalCalls).toEqual(['index.svelte.ts: setEscapedFromLock(false)']);
     expect(functionBody(controllerCode, 'markAtBottom')).toMatch(/\bsetEscapedFromLock\(\s*false\s*\)/);
     // The controller's flag is written only by its declaration and intent's setter.
     expect(controllerCode.match(/\bescapedFromLockState\s*=(?!=)[^;]*;/g)).toEqual([
