@@ -9,7 +9,10 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { mockAttestationCredential, stubWebAuthn } from '../../../test/helpers/auth';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
-import { __resetBiometricStepUpStateForTest } from '../../transport/biometricStepUpState';
+import {
+  __resetBiometricStepUpStateForTest,
+  biometricStepUpSnapshot,
+} from '../../transport/biometricStepUpState';
 import type { BiometricKeyPlugin } from '../../native/plugins';
 import { HOME_BACKEND } from '../../transport/backendKey';
 
@@ -523,17 +526,23 @@ describe('<PasskeysBlock>', () => {
     // in /bootstrap.json, while lacking ListPasskeyHosts and DeviceStepUpStatus.
     setPasskeysAvailableFromBootstrap(true);
     setBindingMock('ListPasskeys', async () => []);
-    setBindingMock('ListPasskeyHosts', async () => {
+    const listPasskeyHosts = setBindingMock('ListPasskeyHosts', async () => {
       throw new Error('method_not_found');
     });
-    setBindingMock('DeviceStepUpStatus', async () => {
+    const deviceStepUpStatus = setBindingMock('DeviceStepUpStatus', async () => {
       throw new Error('method_not_found');
     });
 
     try {
       const { findByRole, queryByTestId } = render(PasskeysBlock);
       const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
-      await vi.waitFor(() => expect(add.disabled).toBe(true));
+      await vi.waitFor(() => {
+        expect(listPasskeyHosts).toHaveBeenCalledTimes(1);
+        expect(deviceStepUpStatus).toHaveBeenCalledTimes(1);
+        expect(biometricStepUpSnapshot(HOME_BACKEND).hardwareAvailable).toBe(true);
+        expect(biometricStepUpSnapshot(HOME_BACKEND).synced).toBe(false);
+      });
+      expect(add.disabled).toBe(true);
       expect(queryByTestId('biometric-step-up-block')).toBeNull();
     } finally {
       biometricBridge.current = null;

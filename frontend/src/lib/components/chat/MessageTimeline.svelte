@@ -675,6 +675,7 @@
     windowMeasured = false;
     if (!list) {
       stick.resetContentGeometry();
+      scrollbarGeometry.notify(false);
       return;
     }
     return list.subscribeContentGeometry((sample) => {

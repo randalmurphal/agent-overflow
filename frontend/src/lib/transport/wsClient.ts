@@ -1348,12 +1348,7 @@ export class WSClient {
   // Channels a launch change left without a trusted cursor. Each needs one
   // unattributed gap before the replay completes; emitGap removes a channel
   // once any producer has dispatched that gap, so it is not dispatched twice.
-  // Channels needing authoritative snapshot recovery after a backend restart,
-  // mapped to the new process's hello replayBaseline (0 if absent). When the
-  // new process already reached our old numeric cursor, replay delivers no
-  // events on that channel; advancing to the baseline on replay completion
-  // keeps a second disconnect from re-requesting from seq 0.
-  private readonly restartRecoveryChannels = new Map<string, number>();
+  private readonly restartRecoveryChannels = new Set<string>();
   // The channel currently at lastSeqByChannel's insertion-order tail —
   // lets recordChannelSeq skip the LRU delete/re-insert for the common
   // consecutive-events-on-one-channel case. Only recordChannelSeq
@@ -3486,12 +3481,7 @@ export class WSClient {
       // have been applied. Otherwise a fast snapshot can be overwritten by
       // the replay it was meant to reconcile. A channel the drain already
       // gapped (explicit marker or overflow) has left the set.
-      for (const [channel, baselineSeq] of this.restartRecoveryChannels) {
-        if (baselineSeq > 0 && (this.lastSeqByChannel.get(channel)?.seq ?? 0) === 0) {
-          this.recordChannelSeq(channel, baselineSeq);
-        }
-        this.emitGap({ channel, seq: 0 });
-      }
+      for (const channel of this.restartRecoveryChannels) this.emitGap({ channel, seq: 0 });
       this.publishReplay('complete');
       return;
     }
@@ -3588,7 +3578,7 @@ export class WSClient {
       this.restartRecoveryChannels.clear();
       for (const [channel, cursor] of this.lastSeqByChannel) {
         cursor.seq = 0;
-        this.restartRecoveryChannels.set(channel, 0);
+        this.restartRecoveryChannels.add(channel);
       }
     }
     if (launchId !== '') this.replayLaunchId = launchId;
@@ -3602,16 +3592,13 @@ export class WSClient {
       for (const channel in baseline) {
         if (++examined > MAX_TRACKED_REPLAY_CHANNELS) break;
         if (!Object.hasOwn(baseline, channel)
-          || channel === NOTIFICATION_ACTIVATED_CHANNEL) continue;
-        const seq = baseline[channel];
-        if (channel.length === 0 || !Number.isSafeInteger(seq) || seq < 0) continue;
-        if (this.restartRecoveryChannels.has(channel)) {
-          this.restartRecoveryChannels.set(channel, seq);
-          continue;
-        }
-        if (this.lastSeqByChannel.has(channel)
+          || channel === NOTIFICATION_ACTIVATED_CHANNEL
+          || this.lastSeqByChannel.has(channel)
           || this.lastSeqByChannel.size >= MAX_TRACKED_REPLAY_CHANNELS) continue;
-        this.recordChannelSeq(channel, seq);
+        const seq = baseline[channel];
+        if (channel.length > 0 && Number.isSafeInteger(seq) && seq >= 0) {
+          this.recordChannelSeq(channel, seq);
+        }
       }
     }
     const capabilities = Array.isArray(frame.capabilities)
