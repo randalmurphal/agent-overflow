@@ -1,6 +1,7 @@
 package reporoot
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -86,4 +87,46 @@ func GoFiles(t testing.TB) []string {
 		}
 	}
 	return files
+}
+
+// MakefileRecipe returns the body of one target of the checkout's Makefile:
+// every line after `<target>:` up to the next line that starts in column
+// zero. It fails when the Makefile has no such target or its recipe is
+// empty.
+func MakefileRecipe(t testing.TB, target string) string {
+	t.Helper()
+	body, err := os.ReadFile(Path(t, "Makefile"))
+	if err != nil {
+		t.Fatalf("reporoot: read Makefile: %v", err)
+	}
+	recipe, err := makefileRecipe(string(body), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recipe
+}
+
+func makefileRecipe(makefile, target string) (string, error) {
+	lines := strings.Split(makefile, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, target+":") {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("reporoot: the Makefile has no %q target", target)
+	}
+	var recipe []string
+	for _, line := range lines[start:] {
+		if line != "" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, " ") {
+			break
+		}
+		recipe = append(recipe, line)
+	}
+	if len(recipe) == 0 {
+		return "", fmt.Errorf("reporoot: the %q target has an empty recipe", target)
+	}
+	return strings.Join(recipe, "\n"), nil
 }

@@ -1,4 +1,4 @@
-package triage
+package treecheck
 
 import (
 	"bytes"

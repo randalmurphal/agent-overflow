@@ -1,4 +1,4 @@
-package main
+package treecheck
 
 import (
 	"os"
@@ -33,6 +33,8 @@ func goListDeps(t *testing.T, goos, tags, pkg string) []string {
 		cgo = "1"
 	}
 	cmd := exec.Command("go", "list", "-deps", "-tags", tags, pkg)
+	// The package arguments name directories from the checkout's root.
+	cmd.Dir = reporoot.Dir(t)
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED="+cgo)
 	out, err := cmd.Output()
 	if err != nil {

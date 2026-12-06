@@ -28,7 +28,7 @@ import (
 //     while archived, `full` if an unarchive landed first. Frames therefore
 //     leave in the order their rows were read, and no frame describing an
 //     earlier state follows one describing a later state.
-//     TestThreadUpdatedFramesComeFromTheAnnouncer (internal/triage) rejects
+//     TestThreadUpdatedFramesComeFromTheAnnouncer (internal/treecheck) rejects
 //     any other emit.
 //   - An RPC that returns a row announces it before returning, and the
 //     transport delivers a frame emitted before a reply ahead of that reply
