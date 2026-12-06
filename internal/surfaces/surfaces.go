@@ -1585,8 +1585,9 @@ var Origins = []Origin{
 			"listeners on one node rather than a second tailnet node: the " +
 			"one thing a shared HOST still leaks is cookies, and the app's " +
 			"page cookie is honoured only by routes that also check an " +
-			"exact-port Origin allow-list (pagecookie_contract_test.go " +
-			"enumerates every reader and proves each refuses a request " +
+			"exact-port Origin allow-list (internal/treecheck's " +
+			"page_cookie_test.go enumerates every reader and " +
+			"pagecookie_contract_test.go proves each refuses a request " +
 			"from a preview origin). Dev-server headers remain the upstream's; " +
 			"confined file responses use no-store, nosniff and no-referrer " +
 			"without adding a script policy that breaks the generated page.",

@@ -1550,10 +1550,11 @@ keeps its listener (live HMR sockets survive the 3s reconcile).
 wire record: Settings → Remote access reads the `GetDevServers` rows, which
 are the only truth about what is served. `AllowPreviewPort` /
 `DisallowPreviewPort` answer with the set and take no step-up. The
-exact-port `OriginPatterns` fix and `pagecookie_contract_test.go` (an
-AST gate: every reader of the page cookie calls `OriginAllowed` in the
-same body, plus a behavioural check that the six cookie-reading routes
-404 a preview-shaped Origin) close the cookie leak structurally. One
+exact-port `OriginPatterns` fix, `internal/treecheck/page_cookie_test.go`
+(an AST gate: every reader of the page cookie calls `OriginAllowed` in
+the same body) and `pagecookie_contract_test.go` (a behavioural check
+that the six cookie-reading routes 404 a preview-shaped Origin) close
+the cookie leak structurally. One
 loopback dialer (`loopback.Dialer`) serves the probe and the proxy,
 both asking the row's discovered address (`DevServer.Addr`).
 **Affordances**: the markdown rewrite is an inline marked

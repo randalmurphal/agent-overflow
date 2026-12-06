@@ -37,7 +37,7 @@ projection, and destructive cleanup.
   retained transfer caches and must not back public methods.
 - Creation provenance is write-once. Every creation path supplies
   `CreatedByDevice` and observes git origin through the `Workspace` port.
-  Keep `TestEveryNewThreadRecordsWhereItCameFrom` current.
+  Keep `internal/treecheck`'s `EveryNewThreadRecordsWhereItCameFrom` current.
 
 The keyed registries self-clean through `internal/keyedlock`; callers never
 remove entries manually.
