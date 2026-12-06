@@ -394,3 +394,56 @@ func TestInterruptSubagentDoesNotEmitOrMutateWhenCloseFinishesDuringApprovalDrai
 		t.Fatalf("closed session recreated childLifecycleRevision: %+v", rev)
 	}
 }
+
+func TestEmitRecoveredChildStatusSkipsAfterDisconnect(t *testing.T) {
+	t.Parallel()
+	var eventsMu sync.Mutex
+	var events []provider.ProviderEvent
+	s := &Session{
+		threadID: "ao-thread",
+		collab: sessionCollabState{
+			childParentByThread:  map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		},
+	}
+
+	// Simulate an unexpected EOF disconnect: onConnClosed emits teardown
+	// (setting teardownEmitted=true) while s.closing remains false.
+	s.onConnClosed(nil, false)
+	if s.closing.Load() {
+		t.Fatal("expected unexpected disconnect to leave closing=false")
+	}
+
+	eventsMu.Lock()
+	beforeCount := len(events)
+	eventsMu.Unlock()
+
+	recovered := provider.ProviderEvent{
+		Kind:            provider.EventSubagentStatus,
+		ThreadID:        "ao-thread",
+		ParentToolUseID: "spawn",
+		TurnID:          "turn-recovered",
+		Meta:            json.RawMessage(`{"status":"running"}`),
+	}
+	if s.emitRecoveredChildStatus("child", 0, recovered) {
+		t.Fatal("emitRecoveredChildStatus succeeded after teardown disconnect")
+	}
+
+	eventsMu.Lock()
+	afterCount := len(events)
+	eventsMu.Unlock()
+	if afterCount != beforeCount {
+		t.Fatalf("emitRecoveredChildStatus emitted %d event(s) after disconnect", afterCount-beforeCount)
+	}
+	s.mu.Lock()
+	_, mutated := s.collab.childRuntimeByThread["child"]
+	s.mu.Unlock()
+	if mutated {
+		t.Fatal("emitRecoveredChildStatus mutated childRuntimeByThread after disconnect")
+	}
+}

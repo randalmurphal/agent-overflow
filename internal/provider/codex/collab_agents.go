@@ -442,7 +442,7 @@ func (s *Session) emitChildErrorStatusEvent(providerThreadID, parentToolUseID st
 func (s *Session) emitRecoveredChildStatus(providerThreadID string, expectedRevision uint64, event provider.ProviderEvent) bool {
 	s.mu.Lock()
 	s.childLifecycleMu.Lock()
-	if s.childLifecycleRevision[providerThreadID] != expectedRevision {
+	if s.closing.Load() || s.teardownEmitted.Load() || s.childLifecycleRevision[providerThreadID] != expectedRevision {
 		s.childLifecycleMu.Unlock()
 		s.mu.Unlock()
 		return false
@@ -474,6 +474,9 @@ func (s *Session) emitRecoveredChildStatus(providerThreadID string, expectedRevi
 	s.childLifecycleMu.Unlock()
 	s.mu.Unlock()
 	defer s.eventMu.Unlock()
+	if s.closing.Load() || s.teardownEmitted.Load() {
+		return false
+	}
 	s.emitEventLocked(event)
 	return true
 }
