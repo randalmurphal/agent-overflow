@@ -121,7 +121,7 @@ func (s CLITokenSource) Token(ctx context.Context, forge, host string) ([]byte, 
 	target := strings.ToLower(u.Host)
 	switch forge {
 	case ForgeGitHub:
-		out, err := s.run(ctx, forge, target, true, "gh", "auth", "token", "--hostname", target)
+		out, err := s.run(ctx, forge, target, "https", true, "gh", "auth", "token", "--hostname", target)
 		if err != nil {
 			return nil, SourceInfo{}, err
 		}
@@ -151,7 +151,9 @@ func isUnauthenticated(err error) bool {
 }
 
 func (s CLITokenSource) glabConfigGet(ctx context.Context, name, key string) (string, error) {
-	out, err := s.run(ctx, ForgeGitLab, name, false, "glab", "config", "get", key, "--host", name)
+	// Non-secret config reads never need environment tokens; pass an empty
+	// scope so env tokens are always scrubbed on metadata lookups.
+	out, err := s.run(ctx, ForgeGitLab, "", "", false, "glab", "config", "get", key, "--host", name)
 	if err != nil {
 		return "", err
 	}
@@ -167,17 +169,28 @@ func (s CLITokenSource) gitlabToken(ctx context.Context, name string) ([]byte, S
 		return nil, SourceInfo{}, err
 	}
 	info := SourceInfo{Header: AuthPrivateToken, ExpiryLookup: oauth2 != "true"}
-	if oauth2 == "true" {
-		info.Header = AuthBearer
-		if _, err := s.run(ctx, ForgeGitLab, name, false, "glab", "api", "--hostname", name, "version"); err != nil {
-			return nil, SourceInfo{}, err
-		}
-	}
 	if info.APIHost, err = config("api_host"); err != nil {
 		return nil, SourceInfo{}, err
 	}
 	if info.APIProtocol, err = config("api_protocol"); err != nil {
 		return nil, SourceInfo{}, err
+	}
+	// Scope environment credentials against the resolved API endpoint
+	// (api_protocol://api_host, defaulting to https://name) before any
+	// credential-capable glab subprocess runs.
+	credScheme := strings.ToLower(strings.TrimSpace(info.APIProtocol))
+	if credScheme == "" {
+		credScheme = "https"
+	}
+	credHost := strings.TrimSpace(info.APIHost)
+	if credHost == "" {
+		credHost = name
+	}
+	if oauth2 == "true" {
+		info.Header = AuthBearer
+		if _, err := s.run(ctx, ForgeGitLab, credHost, credScheme, false, "glab", "api", "--hostname", name, "version"); err != nil {
+			return nil, SourceInfo{}, err
+		}
 	}
 	network := &info.Network
 	for _, key := range []struct {
@@ -193,7 +206,7 @@ func (s CLITokenSource) gitlabToken(ctx context.Context, name string) ([]byte, S
 		return nil, SourceInfo{}, err
 	}
 	network.SkipTLSVerify = strings.EqualFold(skip, "true")
-	out, err := s.run(ctx, ForgeGitLab, name, true, "glab", "config", "get", "token", "--host", name)
+	out, err := s.run(ctx, ForgeGitLab, credHost, credScheme, true, "glab", "config", "get", "token", "--host", name)
 	if err != nil {
 		return nil, SourceInfo{}, err
 	}
@@ -206,7 +219,7 @@ func (s CLITokenSource) gitlabToken(ctx context.Context, name string) ([]byte, S
 	// exits non-zero when its own API check fails even though it printed
 	// the token, so a token line is taken whatever the exit status and
 	// this command's output never reaches an error.
-	status, err := s.handoff(ctx, ForgeGitLab, name, "glab", "auth", "status", "--hostname", name, "-t")
+	status, err := s.handoff(ctx, ForgeGitLab, credHost, credScheme, "glab", "auth", "status", "--hostname", name, "-t")
 	if err != nil {
 		return nil, SourceInfo{}, err
 	}
@@ -240,47 +253,49 @@ func (s CLITokenSource) runner() ProcessRunner {
 // host selector variable explicitly targets host, preventing gh from handing
 // GH_ENTERPRISE_TOKEN to arbitrary *.ghe.com tenants or other hosts and
 // preventing glab from handing GITLAB_TOKEN to a different GitLab host.
-func handoffEnvFor(forge, host string) []string {
+func handoffEnvFor(forge, host, scheme string) []string {
 	env := slices.Clone(handoffEnv)
+	targetScheme := strings.ToLower(strings.TrimSpace(scheme))
+	if targetScheme == "" {
+		targetScheme = "https"
+	}
+	targetHost := ""
+	targetOK := false
+	if (targetScheme == "https" || targetScheme == "http") && strings.TrimSpace(host) != "" {
+		if !strings.Contains(host, "://") {
+			_, targetHost, targetOK = parseHostAuthority(host, false, targetScheme)
+		} else {
+			var parsedScheme string
+			parsedScheme, targetHost, targetOK = parseHostAuthority(host, true, targetScheme)
+			targetOK = targetOK && parsedScheme == targetScheme
+		}
+	}
 	switch forge {
 	case ForgeGitHub:
-		if host == "github.com" || normalizeEnvHost(os.Getenv("GH_HOST")) != host {
+		ghScheme, ghHost, ghOK := parseHostAuthority(os.Getenv("GH_HOST"), true, targetScheme)
+		schemeMatches := ghScheme == "" || ghScheme == targetScheme
+		if !targetOK || targetHost == "github.com" || !ghOK || !schemeMatches || ghHost != targetHost {
 			env = append(env, "GH_ENTERPRISE_TOKEN=", "GITHUB_ENTERPRISE_TOKEN=")
 		}
 	case ForgeGitLab:
-		glabHost := normalizeEnvHost(os.Getenv("GITLAB_HOST"))
-		if glabHost == "" {
-			glabHost = "gitlab.com"
+		glabScheme, glabHost, set := envGitLabHostEndpoint(os.Getenv, targetScheme)
+		if !set {
+			glabScheme, glabHost = "", "gitlab.com"
 		}
-		if glabHost != host {
+		schemeMatches := glabScheme == "" || glabScheme == targetScheme
+		if !targetOK || !schemeMatches || glabHost != targetHost {
 			env = append(env, "GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN=")
 		}
 	}
 	return env
 }
 
-func normalizeEnvHost(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if strings.Contains(s, "://") {
-		if u, err := url.Parse(s); err == nil && u.Host != "" {
-			return strings.ToLower(u.Host)
-		}
-	}
-	if i := strings.IndexByte(s, '/'); i >= 0 {
-		s = s[:i]
-	}
-	return strings.ToLower(strings.TrimSpace(s))
-}
-
 // handoff runs one handoff command under its deadline. It fails only when
 // the command did not reach an exit status.
-func (s CLITokenSource) handoff(ctx context.Context, forge, host, name string, args ...string) (ProcessResult, error) {
+func (s CLITokenSource) handoff(ctx context.Context, forge, host, scheme, name string, args ...string) (ProcessResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, handoffTimeout)
 	defer cancel()
-	out, err := s.runner()(runCtx, Process{Name: name, Args: args, Env: handoffEnvFor(forge, host)})
+	out, err := s.runner()(runCtx, Process{Name: name, Args: args, Env: handoffEnvFor(forge, host, scheme)})
 	if err != nil {
 		return ProcessResult{}, classifyRunError(ctx, forge, name+" "+strings.Join(args, " "), err)
 	}
@@ -290,8 +305,8 @@ func (s CLITokenSource) handoff(ctx context.Context, forge, host, name string, a
 // run executes one handoff command and classifies a non-zero exit. secret
 // marks a command whose stdout is a token: its output never reaches an
 // error.
-func (s CLITokenSource) run(ctx context.Context, forge, host string, secret bool, name string, args ...string) (ProcessResult, error) {
-	out, err := s.handoff(ctx, forge, host, name, args...)
+func (s CLITokenSource) run(ctx context.Context, forge, host, scheme string, secret bool, name string, args ...string) (ProcessResult, error) {
+	out, err := s.handoff(ctx, forge, host, scheme, name, args...)
 	if err != nil || out.ExitCode == 0 {
 		return out, err
 	}

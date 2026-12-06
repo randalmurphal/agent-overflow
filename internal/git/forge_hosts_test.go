@@ -199,6 +199,13 @@ func TestCLIForgeHostsDiscoveryPrecedenceAndEnvVars(t *testing.T) {
 		if got := cat.lookup("gitlab.secondary.corp"); got.outcome != forgeHostUnknown {
 			t.Fatalf("GITLAB_URI should not apply when GITLAB_HOST is set: %+v", got)
 		}
+		glOnly := newForgeHostCatalog(time.Now)
+		glOnly.setCLI(testCLIEnv(t, "linux", t.TempDir(), map[string]string{
+			"GL_HOST": "https://gitlab.glhost.corp",
+		}))
+		if got := glOnly.lookup("gitlab.glhost.corp"); got.outcome != forgeHostKnown || got.forge != "gitlab" {
+			t.Fatalf("GL_HOST = %+v, want gitlab", got)
+		}
 		for _, bad := range []string{
 			"user:pass@gitlab.evil.corp",
 			"https://user:pass@gitlab.evil.corp",
@@ -206,8 +213,8 @@ func TestCLIForgeHostsDiscoveryPrecedenceAndEnvVars(t *testing.T) {
 			"https://gitlab.evil.corp#frag",
 			"https://gitlab.evil.corp/path",
 		} {
-			if _, ok := normalizeHostAuthority(bad, true); ok {
-				t.Errorf("normalizeHostAuthority(%q) accepted invalid input", bad)
+			if _, ok := forgeapi.NormalizeHostAuthority(bad, true); ok {
+				t.Errorf("forgeapi.NormalizeHostAuthority(%q) accepted invalid input", bad)
 			}
 		}
 	})
