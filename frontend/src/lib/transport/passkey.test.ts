@@ -127,6 +127,23 @@ describe('availability', () => {
     expect(passkeysUsable()).toBe(false);
   });
 
+  it('answers false inside the native shell even when WebView exposes PublicKeyCredential', () => {
+    installAuthenticator(assertionCredential());
+    setPasskeysAvailableFromBootstrap(true);
+    expect(passkeysSupported()).toBe(true);
+    expect(passkeysUsable()).toBe(true);
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    try {
+      expect(passkeysSupported()).toBe(false);
+      expect(passkeysUsable()).toBe(false);
+    } finally {
+      Reflect.deleteProperty(window, 'Capacitor');
+    }
+  });
+
   it('needs BOTH halves: the page can, and the backend offers', () => {
     installAuthenticator(assertionCredential());
     expect(passkeysSupported()).toBe(true);

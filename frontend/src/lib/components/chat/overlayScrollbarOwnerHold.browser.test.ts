@@ -158,4 +158,37 @@ describe('overlay scrollbar owner-hold attribution', () => {
     await userScrollTo(scrollEl, Math.max(0, scrollEl.scrollTop - 600));
     await waitFor(() => !hidden(track), 'reader gesture must reveal the bar');
   });
+
+  it('switching from a scrollable thread at scrollTop=0 to placeholder makes the scrollbar inert and blocks false escape', async () => {
+    const { pane, scrollEl, host } = await mountTimeline(THREAD_ID, transcript(), QUIET);
+    const track = paneBar(host);
+
+    // Move the populated thread to scrollTop=0 so unmounting its virtualizer
+    // shrinks scrollHeight without firing a browser scroll event.
+    await userScrollTo(scrollEl, 0);
+    await waitFor(() => track.dataset.visible === 'true', 'populated thread must show an active scrollbar');
+    await waitFor(
+      () => host.querySelector('[data-testid="scroll-to-bottom"]') !== null,
+      'escaped populated thread must show the scroll-to-bottom chip',
+    );
+
+    // Transition thread -> placeholder (New thread).
+    pane.clear();
+    await waitFor(() => track.dataset.visible === 'false', 'empty placeholder must clear the scrollbar thumb');
+    await waitFor(
+      () => host.querySelector('[data-testid="scroll-to-bottom"]') === null,
+      'empty placeholder must dismiss the scroll-to-bottom chip',
+    );
+    expect(track.classList.contains('pointer-events-none')).toBe(true);
+    expect(host.querySelector('[data-testid="overlay-scrollbar-thumb"]')).toBeNull();
+
+    // Upward wheel and PageUp on the empty greeting must not read stale
+    // pre-unmount overflow, escape stick-to-bottom, or show the chip.
+    scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    await raf();
+    await raf();
+    expect(track.dataset.visible).toBe('false');
+    expect(host.querySelector('[data-testid="scroll-to-bottom"]')).toBeNull();
+  });
 });

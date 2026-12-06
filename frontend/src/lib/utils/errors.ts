@@ -12,8 +12,6 @@
  *   - `{ message: string }`: return that message (covers thrown objects
  *     from some binding layers that don't extend Error).
  *   - anything else: `String(err)`.
- *
- * Never returns "[object Object]"; falls back to the type name instead.
  */
 export function errString(err: unknown): string {
   if (err instanceof Error) {

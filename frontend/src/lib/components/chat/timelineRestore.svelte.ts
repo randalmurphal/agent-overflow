@@ -284,8 +284,11 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
       // appear over the empty-thread greeting. There is no
       // content to anchor against, no measurement cascade to hide, and
       // no restore to gate — flip the controller directly back to
-      // sticky-bottom.
+      // sticky-bottom and drop the outgoing thread's cached metrics and
+      // observer baseline so pre-unmount overflow cannot leak onto the
+      // empty screen or skew the next thread's first delivery.
       options.stick.markAtBottom();
+      options.stick.resetContentGeometry();
       return;
     }
 
