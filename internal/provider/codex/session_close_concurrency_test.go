@@ -243,6 +243,38 @@ func TestQueueReconcileSuppressesNoticeAfterSharedDisconnect(t *testing.T) {
 	}
 }
 
+// TestCloseSharedSucceedsWhenConnDiesDuringUnsubscribe proves that a shared
+// connection dying while Close() has thread/unsubscribe in flight returns nil,
+// matching the case where the connection was already dead before Close() ran.
+func TestCloseSharedSucceedsWhenConnDiesDuringUnsubscribe(t *testing.T) {
+	t.Parallel()
+	const providerThreadID = "codex-thread-close-conn-death"
+	fx := newConnFixture(t)
+	fx.conn.recordInitialize(json.RawMessage(`{"userAgent":"codex_cli_rs/0.149.0 (test)"}`))
+	fx.answer("thread/backgroundTerminals/clean", `{}`)
+
+	unsubEntered := make(chan struct{})
+	fx.answer("thread/unsubscribe", func(_ json.RawMessage) any {
+		close(unsubEntered)
+		// Abort the shared connection while thread/unsubscribe is in flight
+		// instead of replying; Close() must observe s.conn.Done() and succeed.
+		_ = fx.conn.Close()
+		<-fx.conn.Done()
+		return nil
+	})
+
+	s := fx.session(testThread, providerThreadID, func(provider.ProviderEvent) {})
+	s.ownsConn = false
+	if err := s.Close(); err != nil {
+		t.Fatalf("Session.Close() error when shared conn dies during thread/unsubscribe = %v, want nil", err)
+	}
+	select {
+	case <-unsubEntered:
+	default:
+		t.Fatal("thread/unsubscribe handler was not reached")
+	}
+}
+
 // TestPooledCodexZeroByteCancelKeepsSiblingSessionHealthy verifies that when a
 // pooled Codex stdin pipe is temporarily backpressured (full of complete frames)
 // so Thread A's Send cancels with n==0 bytes written:
