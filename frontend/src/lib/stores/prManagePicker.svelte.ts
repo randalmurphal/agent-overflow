@@ -1,3 +1,4 @@
+import { debounce } from '../utils/debounce';
 // The Details section's picker: one row's searchable multi-select
 // (reviewers, assignees or labels). Its query and selection live in the
 // review state, so a remounted overview keeps them and neither applies
@@ -114,12 +115,7 @@ export function createPRPickerState(host: PRPickerHost): PRPickerView {
   // Each search's generation; an answer whose generation is not the
   // latest is dropped.
   let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  function clearTimer(): void {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  }
+  const debouncedSearch = debounce((row: PRManageRow, text: string, mine: number) => void search(row, text, mine), PICKER_SEARCH_DEBOUNCE_MS);
 
   async function search(forRow: PRManageRow, text: string, mine: number): Promise<void> {
     const ref = target?.ref;
@@ -162,7 +158,7 @@ export function createPRPickerState(host: PRPickerHost): PRPickerView {
   });
 
   function reset(): void {
-    clearTimer();
+    debouncedSearch.cancel();
     generation += 1;
     openRow = null;
     target = null;
@@ -223,7 +219,7 @@ export function createPRPickerState(host: PRPickerHost): PRPickerView {
     setQuery(text: string): void {
       if (row === null) return;
       query = text;
-      clearTimer();
+      debouncedSearch.cancel();
       // The older answer is dropped now, not when the debounce ends: its
       // results are not this query's and cannot be picked.
       const mine = ++generation;
@@ -232,10 +228,7 @@ export function createPRPickerState(host: PRPickerHost): PRPickerView {
       error = null;
       loading = true;
       const forRow = row;
-      timer = setTimeout(() => {
-        timer = null;
-        void search(forRow, text, mine);
-      }, PICKER_SEARCH_DEBOUNCE_MS);
+      debouncedSearch(forRow, text, mine);
     },
     toggle(key: string): void {
       if (row === null || locked.has(key)) return;

@@ -1,3 +1,4 @@
+import { debounce } from '../utils/debounce';
 import { prependDraftSnapshot } from '../utils/mergeDraftSnapshots';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { threadHasScope } from '../transport/entityScopes';
@@ -102,7 +103,6 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
   let movingContext = $state<symbol | null>(null);
   let waitForUploads: (() => Promise<void>) | null = null;
 
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSaveGeneration = 0;
   let switchGeneration = 0;
   // A new editing destination invalidates pending gestures. Adoption of a
@@ -125,13 +125,6 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
   // their refusal is not a failure to report.
   let releasedThreadId: string | null = null;
   let threadGone: ((id: string) => void) | null = null;
-
-  function clearDebounce() {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-  }
 
   // ---- persistence ----
   //
@@ -252,7 +245,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
 
   /** Let go of `id` while keeping the buffer, for the next adopted thread. */
   function detachKeepingBuffer(id: string): void {
-    clearDebounce();
+    debouncedSave.cancel();
     pendingSaveGeneration++;
     switchGeneration++;
     threadId = null;
@@ -303,7 +296,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
   function dropEmptyWrites(id: string): void {
     abandonDraftThreadWrites(id);
     if (threadId !== id) return;
-    clearDebounce();
+    debouncedSave.cancel();
     pendingSaveGeneration++;
     hasPendingSave = false;
   }
@@ -360,28 +353,28 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     }
   }
 
+  const debouncedSave = debounce(async (id: string, generation: number) => {
+    if (threadId !== id || generation !== pendingSaveGeneration) return;
+    try {
+      await saveSnapshot(id, buildSnapshot());
+    } catch (err) {
+      // The unsaved snapshot is retained; surfacing is edge-triggered
+      // so a failing backend doesn't toast on every debounce tick.
+      surfaceSwallowedSaveFailure('Failed to save draft', err);
+    }
+  }, debounceMs);
+
   function queueSave(): void {
     if (!threadId || !draftRowsReachable()) return;
-    clearDebounce();
     const id = threadId;
     const generation = ++pendingSaveGeneration;
     hasPendingSave = true;
-    debounceTimer = setTimeout(async () => {
-      debounceTimer = null;
-      if (threadId !== id || generation !== pendingSaveGeneration) return;
-      try {
-        await saveSnapshot(id, buildSnapshot());
-      } catch (err) {
-        // The unsaved snapshot is retained; surfacing is edge-triggered
-        // so a failing backend doesn't toast on every debounce tick.
-        surfaceSwallowedSaveFailure('Failed to save draft', err);
-      }
-    }, debounceMs);
+    debouncedSave(id, generation);
   }
 
   async function flush(): Promise<void> {
     if (!threadId || !draftRowsReachable()) return;
-    clearDebounce();
+    debouncedSave.cancel();
     const id = threadId;
     const snapshot = buildSnapshot();
     try {
@@ -426,7 +419,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     contextKey = Symbol();
     const previousId = threadId;
     const previousSnapshot = previousId && hasPendingSave ? buildSnapshot() : null;
-    clearDebounce();
+    debouncedSave.cancel();
     pendingSaveGeneration++;
     const generation = ++switchGeneration;
     if (previousId && previousSnapshot) {
@@ -452,7 +445,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
 
   function adoptThread(id: string): void {
     if (threadId === id) return;
-    clearDebounce();
+    debouncedSave.cancel();
     pendingSaveGeneration++;
     switchGeneration++;
     threadId = id;
@@ -473,7 +466,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     // A local store has no backend row behind it: local state IS the draft,
     // and re-reading would blank it.
     if (!persists) return;
-    clearDebounce();
+    debouncedSave.cancel();
     pendingSaveGeneration++;
     forgetSnapshot(id);
     hasPendingSave = false;
@@ -487,7 +480,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     // replace and no in-flight write to wait for.
     if (!persists) return;
     if (threadId === id) {
-      clearDebounce();
+      debouncedSave.cancel();
       pendingSaveGeneration++;
       hasPendingSave = false;
     }
@@ -511,7 +504,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
       sourceProposedPlan: snapshot.sourceProposedPlan ?? null,
     };
     if (threadId === id) {
-      clearDebounce();
+      debouncedSave.cancel();
       pendingSaveGeneration++;
       applySnapshot(restoredSnapshot);
     }
@@ -644,7 +637,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     prepareForSend(): Promise<void> {
       const id = threadId;
       if (!id || !persists) return Promise.resolve();
-      clearDebounce();
+      debouncedSave.cancel();
       return hasPendingSave ? saveSnapshot(id, buildSnapshot(), 'send') : waitForActiveDraftSaves(id);
     },
 
@@ -678,7 +671,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
       if (persists) {
         throw new Error('seedLocalSnapshot requires a store created with persistence: "none"');
       }
-      clearDebounce();
+      debouncedSave.cancel();
       pendingSaveGeneration++;
       switchGeneration++;
       contextKey = Symbol();
@@ -760,7 +753,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
      */
     clearLocalForSend(): void {
       const id = threadId;
-      clearDebounce();
+      debouncedSave.cancel();
       pendingSaveGeneration++;
       content = '';
       attachments = [];
