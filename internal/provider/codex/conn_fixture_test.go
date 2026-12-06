@@ -286,6 +286,7 @@ type linePipe struct {
 	wrote   chan struct{}
 	reads   chan pipeLine
 	exited  chan struct{}
+	eof     chan struct{}
 	onWrite func([]byte)
 	// exitErr is what Err reports once the app-server exited; a test sets it
 	// before exitAppServer.
@@ -295,6 +296,7 @@ type linePipe struct {
 	writes     [][]byte
 	inFlight   chan struct{}
 	exitOnce   sync.Once
+	eofOnce    sync.Once
 	overflowed bool
 }
 
@@ -310,6 +312,7 @@ func newLinePipe(onWrite func([]byte)) *linePipe {
 		wrote:   make(chan struct{}, 1),
 		reads:   make(chan pipeLine, linePipeCapacity),
 		exited:  make(chan struct{}),
+		eof:     make(chan struct{}),
 		onWrite: onWrite,
 	}
 }
@@ -367,6 +370,7 @@ func (p *linePipe) ReadLine() ([]byte, error) {
 		p.mu.Unlock()
 		return line.data, nil
 	case <-p.exited:
+		p.eofOnce.Do(func() { close(p.eof) })
 		return nil, io.EOF
 	}
 }
@@ -382,7 +386,15 @@ func (p *linePipe) deliver(data []byte) error {
 	select {
 	case <-dispatched:
 		return nil
-	case <-p.exited:
+	case <-p.eof:
+		// ReadLine closes inFlight before observing exited and closing eof, so
+		// a line whose own dispatch triggered Close() has already closed
+		// dispatched even when select picks p.eof.
+		select {
+		case <-dispatched:
+			return nil
+		default:
+		}
 		return errors.New("fixture: the app-server exited before the line was dispatched")
 	case <-time.After(fixtureWait):
 		return errors.New("fixture: the read loop did not finish dispatching a line")

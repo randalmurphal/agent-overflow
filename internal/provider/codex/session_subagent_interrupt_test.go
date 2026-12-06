@@ -198,3 +198,92 @@ func TestInterruptSubagentDrainsOnlyTargetChildApprovals(t *testing.T) {
 		t.Fatal("target child stop drained the sibling approval")
 	}
 }
+
+func TestInterruptSubagentDoesNotPanicWhenSessionClosesMidInterrupt(t *testing.T) {
+	t.Parallel()
+	var events []provider.ProviderEvent
+	var s *Session
+	s = &Session{
+		threadID: "ao-thread",
+		collab: sessionCollabState{
+			childParentByThread: map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{
+				// Pending child has empty turnID and generation 0, which used to
+				// bypass finishChildInterrupt's generation check and write to a
+				// nil childRuntimeByThread map after Close() zeroed s.collab.
+				"child": {phase: childRuntimePending},
+			},
+		},
+		onEvent: func(ev provider.ProviderEvent) {
+			events = append(events, ev)
+		},
+		interruptChildTurnFn: func(context.Context, string, string) error {
+			if err := s.Close(); err != nil {
+				t.Errorf("Close() during interrupt: %v", err)
+			}
+			return nil
+		},
+	}
+
+	stopped, err := s.InterruptSubagent(context.Background(), "spawn")
+	if err != nil {
+		t.Fatalf("InterruptSubagent err = %v, want nil", err)
+	}
+	if !stopped {
+		t.Fatal("expected interrupt RPC completion to report stopped=true")
+	}
+	if len(events) != 0 {
+		t.Fatalf("expected no post-close status events, got %+v", events)
+	}
+	s.mu.Lock()
+	runtimeMap := s.collab.childRuntimeByThread
+	s.mu.Unlock()
+	if runtimeMap != nil {
+		t.Fatalf("expected closed session childRuntimeByThread to remain nil, got %+v", runtimeMap)
+	}
+}
+
+func TestClosedSessionGuardsChildRuntimeAndRouteRegistration(t *testing.T) {
+	t.Parallel()
+	conn := &Conn{
+		byThread:    make(map[string]*Session),
+		bySessionID: make(map[string]*Session),
+		loaded:      make(map[string]struct{}),
+		allSessions: make(map[*Session]struct{}),
+	}
+	s := &Session{
+		threadID: "ao-thread",
+		conn:     conn,
+		collab: sessionCollabState{
+			childParentByThread:  map[string]string{"child": "spawn"},
+			childRuntimeByThread: map[string]childRuntimeState{"child": {phase: childRuntimePending}},
+		},
+	}
+	conn.allSessions[s] = struct{}{}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+	conn.detachSession(s, "", "", []string{"child"})
+
+	if s.recordChildTurnStarted("child", "turn-1") {
+		t.Fatal("recordChildTurnStarted succeeded on closed session")
+	}
+	if s.recordChildTurnCompleted("child", "turn-1") {
+		t.Fatal("recordChildTurnCompleted succeeded on closed session")
+	}
+	if conn.registerChildRoute("child", s) {
+		t.Fatal("registerChildRoute claimed frames on closed/detached session")
+	}
+	conn.routesMu.Lock()
+	_, routed := conn.byThread["child"]
+	conn.routesMu.Unlock()
+	if routed {
+		t.Fatal("registerChildRoute re-inserted closed session into byThread")
+	}
+	s.mu.Lock()
+	runtimeMap := s.collab.childRuntimeByThread
+	s.mu.Unlock()
+	if runtimeMap != nil {
+		t.Fatalf("closed session reallocated childRuntimeByThread: %+v", runtimeMap)
+	}
+}
