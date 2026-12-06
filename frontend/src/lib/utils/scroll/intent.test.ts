@@ -168,8 +168,8 @@ function harness(
         ambiguousShift: state.ambiguousNext,
       };
     },
-    seedKnownTopIfUnset: (top: number) => {
-      if (state.knownTop === null) state.knownTop = top;
+    seedKnownTopIfUnset: () => {
+      if (state.knownTop === null) state.knownTop = scrollEl.scrollTop;
     },
     onAttributedReaderInput,
     onObservedScrollMove,
@@ -2097,5 +2097,88 @@ describe('touch drag accumulation', () => {
     } finally {
       unregister();
     }
+  });
+
+  it('non-scrollable viewport never escapes on touch, keyboard, wheel, or pointer input', () => {
+    const h = build();
+    Object.defineProperty(h.scrollEl, 'scrollHeight', { configurable: true, value: 500 });
+    Object.defineProperty(h.scrollEl, 'clientHeight', { configurable: true, value: 500 });
+    h.state.distanceFromBottom = 0;
+
+    // Wheel up
+    wheel(h.child, { deltaY: -40 });
+    expect(h.state.escaped, 'wheel up on short viewport must not escape').toBe(false);
+    expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'wheel', direction: -1 });
+
+    // Touch drag down (scrolls content up)
+    touch(h.child, 'touchstart', 100);
+    touch(h.child, 'touchmove', 140);
+    touch(h.child, 'touchend', 140);
+    expect(h.state.escaped, 'touch drag on short viewport must not escape').toBe(false);
+    expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'touch', direction: -1 });
+
+    // Keyboard upward navigation
+    for (const k of ['ArrowUp', 'PageUp', 'Home']) {
+      key(h.scrollEl, k);
+      expect(h.state.escaped, `${k} on short viewport must not escape`).toBe(false);
+      expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'key', direction: -1 });
+    }
+    h.scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }));
+    expect(h.state.escaped, 'Shift+Space on short viewport must not escape').toBe(false);
+    expect(h.onAttributedReaderInput).toHaveBeenLastCalledWith({ source: 'key', direction: -1 });
+
+    // Pointer middle-click / scrollbar gutter
+    h.scrollEl.dispatchEvent(new MouseEvent('pointerdown', { button: 1, bubbles: true }));
+    expect(h.state.escaped, 'pointerdown on short viewport must not escape').toBe(false);
+  });
+
+  it('nested touch on a non-scrollable outer viewport does not escape even on touchend', () => {
+    const h = build();
+    Object.defineProperty(h.scrollEl, 'scrollHeight', { configurable: true, value: 500 });
+    Object.defineProperty(h.scrollEl, 'clientHeight', { configurable: true, value: 500 });
+    h.state.knownTop = 0;
+    const nested = document.createElement('div');
+    Object.defineProperty(nested, 'scrollHeight', { configurable: true, value: 400 });
+    Object.defineProperty(nested, 'clientHeight', { configurable: true, value: 100 });
+    nested.scrollTop = 50;
+    h.scrollEl.appendChild(nested);
+    const unregister = registerNestedScroller(nested);
+    try {
+      touch(nested, 'touchstart', 100);
+      touch(nested, 'touchmove', 130);
+      touch(nested, 'touchend', 130);
+      expect(h.state.escaped).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('already-escaped upward wheel and touch skip live distanceFromBottom reads and protect shrink-clamp rebounds', () => {
+    const h = build();
+    h.state.knownTop = 200;
+    h.scrollEl.scrollTop = 200;
+    h.state.escaped = true;
+    h.state.distanceFromBottom = 300;
+    const distSpy = vi.spyOn(h.deps, 'distanceFromBottom');
+
+    wheel(h.child, { deltaY: -30 });
+    wheel(h.child, { deltaY: -30 });
+    touch(h.child, 'touchstart', 100);
+    touch(h.child, 'touchmove', 130);
+    touch(h.child, 'touchmove', 160);
+    touch(h.child, 'touchend', 160);
+    expect(distSpy).not.toHaveBeenCalled();
+
+    // Commit a scroll away from bottom (clearing prior debt), then shrink live
+    // range to clamp at bottom BEFORE dispatching -3 with scroll held, then +1:
+    // the unconditional upward debt must still block premature clamped re-stick.
+    h.scrollEl.scrollTop = 180;
+    h.scrollEl.dispatchEvent(new Event('scroll'));
+    h.state.distanceFromBottom = 0;
+    distSpy.mockClear();
+    wheel(h.child, { deltaY: -3 });
+    expect(distSpy).not.toHaveBeenCalled();
+    wheel(h.child, { deltaY: 1 });
+    expect(h.state.escaped, 'uncommitted upward travel guards shrink-clamp rebound').toBe(true);
   });
 });

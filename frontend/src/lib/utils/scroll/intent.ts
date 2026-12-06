@@ -217,8 +217,8 @@ export interface ScrollIntentDeps {
   observeScrollTop(rawTop: number): LedgerObservation;
   /** Pure read-only classification against current ledger state without mutating `knownTop` or pending shifts. */
   peekScrollTop?(rawTop: number): LedgerObservation;
-  /** Seed the ledger's knownTop when unset before a gesture moves the scroller. */
-  seedKnownTopIfUnset(top: number): void;
+  /** Lazily seed the ledger's knownTop when unset before a gesture moves the scroller. */
+  seedKnownTopIfUnset(): void;
   /** Attributed outer-scroller reader input (never pinch-zoom, typing, or nested-only gestures). */
   onAttributedReaderInput(input: AttributedReaderInput): void;
   /** Any non-authored, non-clamp scroll movement observed on the scroller (for reconnect recovery). */
@@ -477,7 +477,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   function armScrollbarDragSession(): void {
     clearScrollbarDragSession({ invalidateCapturedScrolls: false });
     const el = deps.getScrollEl();
-    if (el) deps.seedKnownTopIfUnset(el.scrollTop);
+    if (el) deps.seedKnownTopIfUnset();
     scrollbarDragSessionActive = true;
     scrollbarDragSessionVersion += 1;
     document.addEventListener('pointerup', handleScrollbarDragEnd, { capture: true });
@@ -538,7 +538,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     downLandingOneEvent = oneEvent;
     downLandingPending = true;
     const el = deps.getScrollEl();
-    if (el) deps.seedKnownTopIfUnset(el.scrollTop);
+    if (el) deps.seedKnownTopIfUnset();
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
     const scrollTopNow = el ? Math.max(0, el.scrollTop) : -1;
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
@@ -652,8 +652,11 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   ): void {
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
-    deps.seedKnownTopIfUnset(scrollEl.scrollTop);
-    if (direction < 0 && requestedUpPx > 0 && deps.distanceFromBottom() <= deps.bottomClampTolerancePx()) {
+    deps.seedKnownTopIfUnset();
+    // Track uncommitted upward travel unconditionally (zero DOM reads): only
+    // consulted by `recordRecentDownIntent` when clamped at the bottom, and
+    // cleared on the next committed `scroll` event, clamp, place, or restick.
+    if (direction < 0 && requestedUpPx > 0) {
       uncommittedUpwardPx += requestedUpPx;
     }
     deps.onAttributedReaderInput({ source, direction });
@@ -692,6 +695,21 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       lastUnattributedMoveAt = now;
     }
     return false;
+  }
+
+  function applyDirectedInput(
+    source: 'wheel' | 'key' | 'touch',
+    dir: -1 | 1,
+    scrollable: boolean,
+    onScrollable: () => void,
+  ): void {
+    if (!scrollable) {
+      // Short non-scrollable viewports never escape bottom-follow, but still
+      // notify attributed reader input so upward paging can probe.
+      deps.onAttributedReaderInput({ source, direction: dir });
+      return;
+    }
+    onScrollable();
   }
 
   function applyWheelDirection(dir: -1 | 1, deltaPx: number): void {
@@ -797,13 +815,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       lastDeltaPx: deltaPx,
     };
     lastUnattributedMoveDir = 0;
-    if (!scrollable) {
-      // Short non-scrollable windows never escape bottom-follow, but an
-      // upward outer wheel still notifies paging so "load older" can probe.
-      deps.onAttributedReaderInput({ source: 'wheel', direction: dir });
-      return;
-    }
-    applyWheelDirection(dir, deltaPx);
+    applyDirectedInput('wheel', dir, scrollable, () => applyWheelDirection(dir, deltaPx));
   }
 
   function handlePointerDown(e: PointerEvent): void {
@@ -965,17 +977,20 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const scrollEl = deps.getScrollEl();
     const delta = navigationKeyScrollDelta(e, scrollEl);
     if (delta === 0) return;
-    if (delta < 0) escapeFromUserInput('key', -1, Math.abs(delta));
-    else if (e.key === 'End') {
-      recordRecentDownIntent('key', Number.POSITIVE_INFINITY, false, Number.POSITIVE_INFINITY);
-    } else if (e.key === 'PageDown' || e.key === ' ') {
-      const pagePx = scrollEl?.clientHeight ?? 0;
-      recordRecentDownIntent('key', pagePx, false, pagePx);
-    } else {
-      // ArrowDown: one line step, whose size the browser picks; it is always
-      // wider than the landing band.
-      recordRecentDownIntent('key', Number.POSITIVE_INFINITY, true, Number.POSITIVE_INFINITY);
-    }
+    const dir: -1 | 1 = delta < 0 ? -1 : 1;
+    applyDirectedInput('key', dir, scrollEl !== undefined && deps.isScrollable(), () => {
+      if (delta < 0) escapeFromUserInput('key', -1, Math.abs(delta));
+      else if (e.key === 'End') {
+        recordRecentDownIntent('key', Number.POSITIVE_INFINITY, false, Number.POSITIVE_INFINITY);
+      } else if (e.key === 'PageDown' || e.key === ' ') {
+        const pagePx = scrollEl?.clientHeight ?? 0;
+        recordRecentDownIntent('key', pagePx, false, pagePx);
+      } else {
+        // ArrowDown: one line step, whose size the browser picks; it is always
+        // wider than the landing band.
+        recordRecentDownIntent('key', Number.POSITIVE_INFINITY, true, Number.POSITIVE_INFINITY);
+      }
+    });
   }
 
   function handleTouchStart(e: TouchEvent): void {
@@ -1004,6 +1019,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     // Finger moving down (`dy > 0`) scrolls content up (`dir = -1`); finger
     // moving up (`dy < 0`) scrolls content down (`dir = +1`).
     const dir: -1 | 1 = dy > 0 ? -1 : 1;
+    const scrollable = deps.isScrollable();
     const now = nowMs();
 
     // Continuing a nested-owned vertical touch drag over the same nested box:
@@ -1019,7 +1035,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       && touchSession.nestedEl.contains(e.target)
     ) {
       touchSession.lastInputAt = now;
-      if (hasCorrelatedOuterMove(dir, scrollEl, now)) {
+      if (scrollable && hasCorrelatedOuterMove(dir, scrollEl, now)) {
         touchSession.owner = 'self';
         applyTouchDirection(dir, -dy);
       }
@@ -1034,6 +1050,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       touchSession !== null
       && touchSession.owner === 'below'
       && touchSession.direction !== dir
+      && scrollable
       && hasCorrelatedOuterMove(touchSession.direction, scrollEl, now)
     ) {
       applyTouchDirection(touchSession.direction, 0);
@@ -1042,7 +1059,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const consumingNested = findConsumingNestedScroller(e.target, scrollEl, dir);
     if (consumingNested !== null) {
       touchSession = { owner: 'below', direction: dir, nestedEl: consumingNested, lastInputAt: now };
-      if (hasCorrelatedOuterMove(dir, scrollEl, now)) {
+      if (scrollable && hasCorrelatedOuterMove(dir, scrollEl, now)) {
         touchSession.owner = 'self';
         applyTouchDirection(dir, -dy);
       }
@@ -1050,7 +1067,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     }
 
     touchSession = { owner: 'self', direction: dir, nestedEl: null, lastInputAt: now };
-    applyTouchDirection(dir, -dy);
+    applyDirectedInput('touch', dir, scrollable, () => applyTouchDirection(dir, -dy));
   }
 
   function handleTouchEnd(): void {
@@ -1060,7 +1077,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     touchStartY = null;
     touchStartX = null;
     if (touchSession !== null && touchSession.owner === 'below') {
-      if (scrollEl && hasCorrelatedOuterMove(touchSession.direction, scrollEl, now)) {
+      if (scrollEl && deps.isScrollable() && hasCorrelatedOuterMove(touchSession.direction, scrollEl, now)) {
         const dir = touchSession.direction;
         touchSession = null;
         applyTouchDirection(dir, 0, false);

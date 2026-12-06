@@ -521,7 +521,11 @@ export function createUseStickToBottomController(
       const grid = documentScrollGrid(scrollEl.ownerDocument ?? document);
       return ledger.classify(rawTop, scrollEl, grid);
     },
-    seedKnownTopIfUnset: (top) => ledger.seedIfUnset(top),
+    seedKnownTopIfUnset: () => {
+      if (scrollEl && !ledger.hasKnownTop()) {
+        ledger.seedIfUnset(scrollEl.scrollTop);
+      }
+    },
     onAttributedReaderInput: (input: AttributedReaderInput) => {
       scrollInputRevision += 1;
       options.onAttributedReaderInput?.(input);
