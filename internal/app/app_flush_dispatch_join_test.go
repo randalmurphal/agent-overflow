@@ -752,7 +752,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
 	app.configureTriageQueueCallbacks()
 	d := reviewDispatch{app: app, rec: rec, dbPath: dbPath, logPath: filepath.Join(t.TempDir(), "stdin.log")}

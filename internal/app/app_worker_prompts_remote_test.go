@@ -54,12 +54,12 @@ func newRemotePromptPairOn(t *testing.T, pair *reachPair, lines ...string) *remo
 	p := &remotePromptPair{reachPair: pair}
 	// A start for a wake here starts no provider: the wake stays queued for
 	// the spawner, as one a session has not taken in yet.
-	pair.source.startSessionFn = func(threadID string) error {
+	pair.source.setStartSessionFn(func(threadID string) error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.started = append(p.started, threadID)
 		return p.startErr
-	}
+	})
 	installMockClaudeTurns(t, pair.dest, [][]string{append([]string{mockClaudeInitLine}, lines...)})
 	ack := pair.spawnThere(t, "work over there", map[string]any{"runtime_mode": string(provider.RuntimeApprovalRequired)})
 	p.spawn = pair.request(t, ack.Token)
@@ -576,7 +576,7 @@ func TestARemotePromptIsAskedAgainAfterTheSpawnersComputerRestarts(t *testing.T)
 	restarted.configDir = p.source.configDir
 	restarted.backends = p.manager
 	publishReachIdentity(t, restarted, p.sourceID)
-	restarted.startSessionFn = func(string) error { return nil }
+	restarted.setStartSessionFn(func(string) error { return nil })
 	restarted.restoreDurableFlushQueueAtBoot()
 	if wakes := remoteWakes(t, restarted, p.caller.ID); len(wakes) != 0 {
 		t.Fatalf("the boot kept the previous boot's wakes %+v", wakes)
@@ -735,7 +735,7 @@ func TestASendThatBlocksARestedRemoteWorkerWakesItsSpawner(t *testing.T) {
 	remotetest.Require(t)
 	pair := newReachPair(t)
 	routeWorkerPromptsOn(pair.dest, pair.destBus)
-	pair.source.startSessionFn = func(string) error { return nil }
+	pair.source.setStartSessionFn(func(string) error { return nil })
 	installMockClaudeTurns(t, pair.dest, [][]string{
 		{mockClaudeInitLine, `{"type":"result","subtype":"success","is_error":false}`},
 		{remoteApproveLine},

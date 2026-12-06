@@ -147,7 +147,7 @@ func emptyCILogStream(_ context.Context, _ gitops.RepoReference, _ gitops.CIJobL
 func capturePRUpdates(t *testing.T, app *App) chan PRUpdatedEvent {
 	t.Helper()
 	events := make(chan PRUpdatedEvent, 16)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "pr:updated" {
 			return
 		}
@@ -157,7 +157,7 @@ func capturePRUpdates(t *testing.T, app *App) chan PRUpdatedEvent {
 			return
 		}
 		events <- evt
-	}
+	})
 	return events
 }
 
@@ -379,11 +379,11 @@ func TestCreatePRUpdatePumpReconcilesAConcurrentPump(t *testing.T) {
 	}
 
 	ciPolled := make(chan struct{}, 1)
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "pr:ci_updated" {
 			ciPolled <- struct{}{}
 		}
-	}
+	})
 	winner, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)

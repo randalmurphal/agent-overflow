@@ -273,7 +273,7 @@ func TestCodexAccountSwitchIgnoresLaunchesNoLongerLive(t *testing.T) {
 		app.sessionManager().take(threadID)
 		return nil
 	}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		selection := app.captureProviderAccountSelection(string(provider.Codex))
 		app.sessionManager().put(threadID, session{
 			Provider:             string(provider.Codex),
@@ -283,7 +283,7 @@ func TestCodexAccountSwitchIgnoresLaunchesNoLongerLive(t *testing.T) {
 			Liveness:             newSessionLiveness(time.Now()),
 		})
 		return nil
-	}
+	})
 
 	if err := app.ensureProviderAccountReadyForSendLocked(thread); err != nil {
 		t.Fatalf("ensureProviderAccountReadyForSendLocked() error = %v", err)

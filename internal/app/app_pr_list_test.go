@@ -121,7 +121,7 @@ type prListEvents struct {
 func capturePRList(t *testing.T, app *App) prListEvents {
 	t.Helper()
 	events := prListEvents{updates: make(chan PRListSnapshot, 64)}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "pulls:updated" {
 			return
 		}
@@ -131,7 +131,7 @@ func capturePRList(t *testing.T, app *App) prListEvents {
 			return
 		}
 		events.updates <- snapshot
-	}
+	})
 	return events
 }
 

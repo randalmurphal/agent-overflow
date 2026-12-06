@@ -463,10 +463,10 @@ func TestAutoResumeThreadIsNoOp(t *testing.T) {
 	}
 
 	started := make(chan string, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 
 	if err := app.AutoResumeThread(thread.ID); err != nil {
 		t.Fatalf("AutoResumeThread() error = %v", err)
@@ -586,10 +586,10 @@ func TestReconnectSessionStopsThenStarts(t *testing.T) {
 		calls = append(calls, "stop:"+threadID)
 		return nil
 	}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		calls = append(calls, "start:"+threadID)
 		return nil
-	}
+	})
 
 	if err := app.ReconnectSession("thread-1"); err != nil {
 		t.Fatalf("ReconnectSession() error = %v", err)
@@ -616,10 +616,10 @@ func TestUpdateThreadModelUpdatesStoredModelWithoutRestartWhenSessionInactive(t 
 	}
 
 	started := false
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		started = true
 		return nil
-	}
+	})
 
 	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {
@@ -987,10 +987,10 @@ func TestUpdateThreadModelReconnectsSessionWithoutLiveUpdateSurface(t *testing.T
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "active-model-token"})
 
 	started := make(chan string, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 
 	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {
@@ -1026,10 +1026,10 @@ func TestUpdateThreadModelKeepsSelectionOnRestartFailure(t *testing.T) {
 	}
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "active-model-token"})
 	restartAttempted := make(chan struct{}, 1)
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		restartAttempted <- struct{}{}
 		return fmt.Errorf("restart boom")
-	}
+	})
 
 	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {

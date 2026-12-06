@@ -34,12 +34,12 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	releaseStart := make(chan struct{})
 	closeEntered := make(chan struct{}, 1)
 
-	app.startSessionFn = func(id string) error {
+	app.setStartSessionFn(func(id string) error {
 		close(startEntered)
 		<-releaseStart
 		app.sessionManager().put(id, session{Provider: string(provider.Claude), Token: "tok-1"})
 		return nil
-	}
+	})
 	app.closeProviderSessionFn = func(string) error {
 		closeEntered <- struct{}{}
 		return nil
@@ -90,11 +90,11 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 		<-releaseStop
 		return nil
 	}
-	app.startSessionFn = func(id string) error {
+	app.setStartSessionFn(func(id string) error {
 		secondStartEntered <- struct{}{}
 		app.sessionManager().put(id, session{Provider: string(provider.Claude), Token: "tok-3"})
 		return nil
-	}
+	})
 
 	go func() {
 		stopDone <- app.StopSession(thread.ID)
@@ -194,12 +194,12 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 		<-releaseStop
 		return nil
 	}
-	app.startSessionFn = func(id string) error {
+	app.setStartSessionFn(func(id string) error {
 		record("takeover-start")
 		restartApplied = true
 		app.sessionManager().put(id, session{Provider: string(provider.Claude), Token: "schema-less"})
 		return nil
-	}
+	})
 	app.closeProviderSessionFn = func(string) error {
 		record("rival-stop")
 		rivalEntered <- struct{}{}
@@ -254,11 +254,11 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 		app.sessionManager().take(id)
 		return nil
 	}
-	app.startSessionFn = func(id string) error {
+	app.setStartSessionFn(func(id string) error {
 		lockedStarts++
 		app.sessionManager().put(id, session{Provider: string(provider.Claude), Token: "restarted-under-lock"})
 		return nil
-	}
+	})
 
 	unlock := app.threadLocks().Lock(thread.ID)
 	transitionDone := make(chan error, 1)
@@ -890,11 +890,11 @@ func TestCancelledTakeoverWaitDoesNotPreventRetryRestart(t *testing.T) {
 		app.sessionManager().take(id)
 		return nil
 	}
-	app.startSessionFn = func(id string) error {
+	app.setStartSessionFn(func(id string) error {
 		starts++
 		app.sessionManager().put(id, session{Provider: string(provider.Claude), Token: "schema-less"})
 		return nil
-	}
+	})
 
 	// Hold the thread action lock while RegisterTakeover expires on a short deadline.
 	unlock := app.threadLocks().Lock(thread.ID)

@@ -31,7 +31,7 @@ func (f *requestFixture) watchAgentRows() {
 	f.bus.mu.Lock()
 	f.bus.tap = f.app.tapThreadAgentRows
 	f.bus.mu.Unlock()
-	f.app.testEmitHook = f.bus.emit
+	f.app.setTestEmitHook(f.bus.emit)
 }
 
 func (f *requestFixture) agentRows(t *testing.T, threadID string) ThreadAgentRows {
@@ -408,7 +408,7 @@ func TestAWorkersParkedQuietSendListsUnderItsOwner(t *testing.T) {
 func TestThreadAgentRowsNameTheWakeThatDeliveredTheAnswer(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	f.app.deliverThreadWake(token, false)
 	f.app.waitAgentNoticeWork()
@@ -443,7 +443,7 @@ func TestThreadAgentRowsNameTheWakeThatDeliveredTheAnswer(t *testing.T) {
 func TestThreadRequestStatesNameTheConfirmedWake(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	first := owedWakeSeeds()[0].seed(t, f)
 	second := owedWakeSeeds()[0].seed(t, f)
 	f.app.deliverThreadWake(first, false)
@@ -535,7 +535,7 @@ func TestThreadRequestStatesReadAnAnswerAStatusReplyCarried(t *testing.T) {
 func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	f.app.deliverThreadWake(token, false)
 	f.app.waitAgentNoticeWork()
@@ -578,7 +578,7 @@ func TestALateReplyCollectedInlineKeepsTheFirstAnswersWake(t *testing.T) {
 func TestALateReplyByAWakeAfterAnInlineAnswerNamesItsWake(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	ctx, pending := withThreadToolsPending(t.Context())
 	if report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}}); err != nil || report.Requests[0].Delivered != store.ThreadWakeInline {

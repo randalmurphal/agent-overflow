@@ -451,7 +451,7 @@ func TestAssistantRowsAreAnnouncedUnderWorkAdmission(t *testing.T) {
 	f.mockClaudeRecording(t, "ready")
 	var mu sync.Mutex
 	announced := map[string]string{}
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		event, ok := data.(triage.ThreadUpdateEvent)
 		if name != "thread:updated" || !ok || event.Action != triage.ThreadActionListed || event.Thread == nil || event.Thread.AgentID == "" {
 			return
@@ -463,7 +463,7 @@ func TestAssistantRowsAreAnnouncedUnderWorkAdmission(t *testing.T) {
 		mu.Lock()
 		announced[event.Thread.ID] = reason
 		mu.Unlock()
-	}
+	})
 	thread, err := f.app.CreateAssistant(t.Context(), CreateAssistantOptions{ProjectIDs: []string{f.caller.ProjectID}, Name: "Ops"})
 	if err != nil {
 		t.Fatalf("CreateAssistant: %v", err)

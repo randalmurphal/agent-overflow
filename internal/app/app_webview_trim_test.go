@@ -28,11 +28,11 @@ func TestRequestWebviewMemoryTrim(t *testing.T) {
 		app := newTestAppWithStore(t)
 		SetBrowserCDPRelay(app, &cdprelay.Endpoint{})
 		seen := &recorder{}
-		app.testEmitHook = func(name string, data any) {
+		app.setTestEmitHook(func(name string, data any) {
 			seen.mu.Lock()
 			defer seen.mu.Unlock()
 			seen.names = append(seen.names, name)
-		}
+		})
 		return app, seen
 	}
 	trimEmits := func(seen *recorder) int {
@@ -236,11 +236,11 @@ func TestWebviewTrimWithoutLauncherDoesNotConsumeActivity(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	var trims int
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == string(eventchan.WebviewTrim) {
 			trims++
 		}
-	}
+	})
 	for range 2 {
 		outcome, err := app.RequestWebviewMemoryTrim(true)
 		if err != nil || outcome != "unsupported" {

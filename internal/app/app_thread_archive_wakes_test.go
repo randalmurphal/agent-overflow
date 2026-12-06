@@ -39,7 +39,7 @@ func TestAnArchiveLeavesSchedulesRegisteredAfterTheThreadCameBack(t *testing.T) 
 		t.Run(door.name, func(t *testing.T) {
 			t.Parallel()
 			a, _ := newAppForFlushQueueRPC(t)
-			a.startSessionFn = func(string) error { return nil }
+			a.setStartSessionFn(func(string) error { return nil })
 			thread := noticeTestThread(t, a, "archive-wakes-"+door.name)
 			later := time.Now().Add(time.Hour).UnixMilli()
 			old := registerTestWake(t, a, store.AgentWake{ThreadID: thread.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "n", IntervalSeconds: 3600, NextAt: later})
@@ -109,7 +109,7 @@ func TestACancelDuringAFiresAdmissionStopsItsRun(t *testing.T) {
 		t.Run(door.name, func(t *testing.T) {
 			t.Parallel()
 			a, _ := newAppForFlushQueueRPC(t)
-			a.startSessionFn = func(string) error { return nil }
+			a.setStartSessionFn(func(string) error { return nil })
 			thread := noticeTestThread(t, a, "admission-"+door.name)
 			row := registerTestWake(t, a, store.AgentWake{
 				ThreadID: thread.ID, Kind: store.AgentWakeWatch, Label: "poll", Command: "true",
@@ -162,7 +162,7 @@ func TestACancelDuringAFiresAdmissionStopsItsRun(t *testing.T) {
 func TestAnArchiveReportsSchedulesItCouldNotCancel(t *testing.T) {
 	t.Parallel()
 	a, dbPath := newTestAppWithStorePath(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := noticeTestThread(t, a, "archive-wakes-refused")
 	tail := registerTestWake(t, a, store.AgentWake{ThreadID: thread.ID, Kind: store.AgentWakeWatch, Label: "tail", Command: "sleep 60", LongRunning: true})
 	a.agentWakes.mu.Lock()

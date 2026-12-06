@@ -492,7 +492,7 @@ func TestDispatchFlush_NoSession_DoesNotPersistUserRow(t *testing.T) {
 
 	// No app.sessions entry — this simulates the torn-down case, whose
 	// replacement session fails to start.
-	app.startSessionFn = func(string) error { return errors.New("the session cannot start") }
+	app.setStartSessionFn(func(string) error { return errors.New("the session cannot start") })
 	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:0", Message: "x"},
 	})
@@ -1707,7 +1707,7 @@ func newAppForFlushQueueRPC(t *testing.T) (*App, *emitRecorder) {
 	t.Helper()
 	app := newTestAppWithStore(t)
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
 	app.configureTriageQueueCallbacks()
 	return app, rec
@@ -3719,10 +3719,10 @@ func TestAutoReconnectAfterDeathRestoresTheQueueFirst(t *testing.T) {
 	t.Parallel()
 	app, _ := newAppForFlushQueueRPC(t)
 	var started atomic.Int32
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		started.Add(1)
 		return nil
-	}
+	})
 	const threads = 20
 	ids := make([]string, 0, threads)
 	for i := 0; i < threads; i++ {

@@ -38,7 +38,7 @@ func (f *requestFixture) awaitThread(t *testing.T, id, what string, ok func(stor
 func recordReadFrames(f *requestFixture) func(threadID string, at int64) bool {
 	var mu sync.Mutex
 	var frames []triage.ThreadUpdateEvent
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		frame, ok := data.(triage.ThreadUpdateEvent)
 		if name != string(eventchan.ThreadUpdated) || !ok || frame.Action != triage.ThreadActionFull || frame.Thread == nil {
 			return
@@ -46,7 +46,7 @@ func recordReadFrames(f *requestFixture) func(threadID string, at int64) bool {
 		mu.Lock()
 		frames = append(frames, frame)
 		mu.Unlock()
-	}
+	})
 	// Whether a row frame carried threadID marked read through at least at.
 	return func(threadID string, at int64) bool {
 		mu.Lock()

@@ -20,7 +20,7 @@ import (
 func remoteJobAssistant(t *testing.T) (*App, store.Thread) {
 	t.Helper()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	old := remoteWatchThread(t, a, "claude")
 	old.Model = "claude-opus-4-7"
 	if err := a.store.UpdateThread(old); err != nil {
@@ -344,13 +344,13 @@ func TestAFailedHandOffEndsAfterOneWrite(t *testing.T) {
 	}
 	var mu sync.Mutex
 	writes := 0
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		if evt, ok := data.(DraftUpdatedEvent); ok && name == "draft:updated" && evt.ThreadID == threadID {
 			mu.Lock()
 			writes++
 			mu.Unlock()
 		}
-	}
+	})
 	keptDuringEnd := 0
 	f.app.assistantHandOffEndedForTest = func(string) {
 		for i := range 20 {

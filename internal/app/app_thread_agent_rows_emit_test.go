@@ -111,7 +111,7 @@ func TestForgetThreadAgentActivityCancelsPendingThrottleTimer(t *testing.T) {
 	app := newTestAppWithStore(t)
 
 	var drains atomic.Int32
-	app.threadAgentDrainForTest = func() { drains.Add(1) }
+	app.setThreadAgentDrainForTest(func() { drains.Add(1) })
 
 	const threadID = "worker-thread"
 	e := &app.threadAgentEmits

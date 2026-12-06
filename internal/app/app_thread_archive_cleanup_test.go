@@ -44,14 +44,14 @@ func TestOrganizeArchiveCutAfterTheArchiveStillCancelsRemoteCommands(t *testing.
 	archiveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var once sync.Once
-	source.testEmitHook = func(name string, data any) {
+	source.setTestEmitHook(func(name string, data any) {
 		event, ok := data.(triage.ThreadUpdateEvent)
 		id := started.SourceThreadID
 		if name == string(eventchan.ThreadUpdated) && ok && (event.ID == id || (event.Thread != nil && event.Thread.ID == id)) {
 			// The archive is written: the caller goes away here.
 			once.Do(cancel)
 		}
-	}
+	})
 	archived := true
 	if _, err := source.applyThreadOrganizePatch(archiveCtx, started.SourceThreadID, threadapp.OrganizePatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -143,12 +143,12 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 			releaseStop := source.threadRequestSettleLock(ask)
 			var once sync.Once
 			committed := make(chan struct{})
-			source.testEmitHook = func(name string, data any) {
+			source.setTestEmitHook(func(name string, data any) {
 				event, ok := data.(triage.ThreadUpdateEvent)
 				if name == string(eventchan.ThreadUpdated) && ok && (event.ID == threadID || (event.Thread != nil && event.Thread.ID == threadID)) {
 					once.Do(func() { close(committed) })
 				}
-			}
+			})
 			archived := make(chan error, 1)
 			go func() { archived <- archive(source, ctx, threadID) }()
 			select {

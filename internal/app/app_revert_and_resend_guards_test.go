@@ -222,12 +222,12 @@ func assertRevertAndResendRejected(
 ) error {
 	t.Helper()
 	emitted := false
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "user_message:reverted" {
 			emitted = true
 		}
-	}
-	defer func() { app.testEmitHook = nil }()
+	})
+	defer func() { app.setTestEmitHook(nil) }()
 
 	rejection := revertAndResendForTest(app, context.Background(), threadID, userItemID, RevertAndResendOptions{
 		Content:                    "edited replacement",

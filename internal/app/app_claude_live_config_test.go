@@ -51,10 +51,10 @@ func seedClaudeLiveConfigThread(t *testing.T, app *App, id, token string, launch
 	app.sessionManager().put(id, session{Provider: thread.Provider, Token: token, LaunchOptions: launchOpts})
 
 	started := make(chan string, 4)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 	app.sessionManager().runtime.SetConfigReconnectPollOverride(10 * time.Millisecond)
 	app.sessionManager().runtime.SetConfigReconnectQuietOverride(time.Nanosecond)
 	return started

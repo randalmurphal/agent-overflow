@@ -135,7 +135,7 @@ func TestPromoteScratchThreadListsTheKeptThread(t *testing.T) {
 		t.Fatalf("ForkSideChat: %v", err)
 	}
 	events := &emitRecorder{}
-	f.app.testEmitHook = events.capture
+	f.app.setTestEmitHook(events.capture)
 
 	promoted, err := f.app.PromoteScratchThread(t.Context(), fork.ID)
 	if err != nil {

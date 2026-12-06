@@ -661,7 +661,7 @@ func TestPrepareThreadWorktreeWaitsForLiveSessionRestart(t *testing.T) {
 	restartWorkspace := make(chan string, 1)
 	releaseRestart := make(chan struct{})
 	restartBlocked := make(chan struct{})
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		stored, err := app.store.GetThread(threadID)
 		if err != nil {
 			return err
@@ -670,7 +670,7 @@ func TestPrepareThreadWorktreeWaitsForLiveSessionRestart(t *testing.T) {
 		close(restartBlocked)
 		<-releaseRestart
 		return nil
-	}
+	})
 
 	type result struct {
 		thread store.Thread
@@ -738,7 +738,7 @@ func TestPrepareThreadWorktreeRestartsAfterInFlightSessionStart(t *testing.T) {
 	releaseFirstStart := make(chan struct{})
 	releaseSecondStart := make(chan struct{})
 	var startCalls int
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		stored, err := app.store.GetThread(threadID)
 		if err != nil {
 			return err
@@ -760,7 +760,7 @@ func TestPrepareThreadWorktreeRestartsAfterInFlightSessionStart(t *testing.T) {
 			t.Fatalf("unexpected startSessionFn call %d", startCalls)
 		}
 		return nil
-	}
+	})
 
 	startDone := make(chan error, 1)
 	go func() {
@@ -851,9 +851,9 @@ func TestPrepareThreadWorktreeKeepsWorkspaceSwitchWhenRestartFails(t *testing.T)
 		Token:    "old-session",
 		Liveness: newSessionLiveness(time.Now()),
 	})
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		return errors.New("provider restart failed")
-	}
+	})
 
 	updated, err := app.PrepareThreadWorktree(thread.ID, "main", "feature/restart-fails", false)
 	if err != nil {
@@ -2670,14 +2670,14 @@ func TestSwitchThreadWorkspaceLeavesLiveSessionTranscriptToTheRestart(t *testing
 		_, err = file.WriteString("cost-state\n")
 		return err
 	}
-	env.app.startSessionFn = func(id string) error {
+	env.app.setStartSessionFn(func(id string) error {
 		row, err := env.app.store.GetThread(id)
 		if err != nil {
 			return err
 		}
 		env.app.settleClaudeTranscriptForWorkspace(row)
 		return nil
-	}
+	})
 
 	if _, err := env.app.switchThreadWorkspace(env.owner.ID, env.repo); err != nil {
 		t.Fatalf("switchThreadWorkspace(->root) error = %v", err)

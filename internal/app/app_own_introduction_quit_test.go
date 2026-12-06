@@ -323,11 +323,11 @@ func TestAnIntroductionWhoseRotationFailedIsStillAnnounced(t *testing.T) {
 	host := ownConnectionBackend(t)
 	other := newIntroducingComputer(t, host, introducingGone)
 	var announced atomic.Int32
-	host.app.testEmitHook = func(name string, _ any) {
+	host.app.setTestEmitHook(func(name string, _ any) {
 		if name == string(eventchan.OwnDevicesChanged) {
 			announced.Add(1)
 		}
-	}
+	})
 	before := announced.Load()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

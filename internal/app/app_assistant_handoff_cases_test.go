@@ -310,7 +310,7 @@ func TestHandOffTeardownTakesBackAQueuedWake(t *testing.T) {
 func TestARemoteCompletionOfAPastThreadReachesTheCurrentThread(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	old := remoteWatchThread(t, a, string(provider.Claude))
 	testAssistant(t, a, old.ID)
 	w := completedRemoteWatch(t, a, old)

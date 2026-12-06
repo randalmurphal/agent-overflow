@@ -21,7 +21,7 @@ import (
 func TestWorkflowMergeItemPersistsReceiptAndEmitsRefresh(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	repo := initMainGitRepo(t)
 	projectRow := testutil.EnsureProject(t, app.store, repo)
 	item := createDoneWorkflowWorktree(t, app, projectRow, "merge-item")
@@ -59,7 +59,7 @@ func TestWorkflowMergeItemPersistsReceiptAndEmitsRefresh(t *testing.T) {
 func TestWorkflowMergeRefusalParksDispositionWithoutReceipt(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	configRoot := t.TempDir()
 	if err := app.initWorkflowEngine(configRoot); err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestWorkflowMergeRefusalParksDispositionWithoutReceipt(t *testing.T) {
 func TestWorkflowMergeResolvesDispositionPark(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	if err := app.initWorkflowEngine(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestWorkflowAutoMergeHonorsCleanupAutoAfterReceipt(t *testing.T) {
 func TestWorkflowDispositionCleanupFailureReturnsMarkedReceiptAndEmits(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	configRoot := t.TempDir()
 	repo := initMainGitRepo(t)
 	projectRow := testutil.EnsureProject(t, app.store, repo)
@@ -536,7 +536,7 @@ func newDiscardFixture(t *testing.T, itemID string) *discardFixture {
 	// Discard is the disposition that MOVES the run it disposes of (it cancels
 	// the tree), so what the app emits about the row afterwards is part of this
 	// flow's contract, not incidental.
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	// startWorkflowEngineForTest, not a bare initWorkflowEngine: engine startup
 	// also arms the self-resume timers, and only this helper closes the engine.
 	startWorkflowEngineForTest(t, app, t.TempDir())

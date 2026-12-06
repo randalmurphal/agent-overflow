@@ -66,7 +66,7 @@ func TestRemoveOtherWorktreeReturnsMovedRowsAndStopsSessionsQuietly(t *testing.T
 	f.app.sessionManager().put(f.occupant, session{Provider: string(provider.Claude), Token: "token-occupant"})
 	var stops, starts []string
 	f.app.stopSessionFn = func(id string) error { stops = append(stops, id); return nil }
-	f.app.startSessionFn = func(id string) error { starts = append(starts, id); return nil }
+	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })
 
 	removal := f.remove(t)
 

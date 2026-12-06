@@ -104,7 +104,7 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 
 	var mu sync.Mutex
 	var woken []string
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		if threadID == worker.ID {
 			return f.app.startSessionNow(threadID)
 		}
@@ -112,7 +112,7 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 		woken = append(woken, threadID)
 		mu.Unlock()
 		return errors.New("no provider for the spawner in this test")
-	}
+	})
 	installMockClaudeTurns(t, f.app, [][]string{{
 		mockClaudeInitLine,
 		`{"type":"control_request","request_id":"req-approve","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make deploy"}}}`,

@@ -51,7 +51,7 @@ func newResendTestAppAt(t *testing.T, dbPath string) (*App, *capturedEventBus) {
 	// One ordered log for BOTH App-level emissions (user_message:reverted)
 	// and triage's item stream, so this saga's truncate-before-new-message
 	// ordering is observable in a single sequence.
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 
 	attachments, err := attachment.NewStore(
 		attachment.Config{RootDir: filepath.Join(t.TempDir(), "attachments")}, app.store,

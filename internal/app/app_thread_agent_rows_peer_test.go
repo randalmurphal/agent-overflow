@@ -819,13 +819,13 @@ type agentRowFrames struct {
 
 func recordAgentRowFrames(app *App) *agentRowFrames {
 	frames := &agentRowFrames{got: map[string]int{}}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if change, ok := data.(ThreadAgentRowChange); ok && name == string(eventchan.ThreadAgentRowsChanged) && change.ThreadID != "" {
 			frames.mu.Lock()
 			frames.got[change.ThreadID]++
 			frames.mu.Unlock()
 		}
-	}
+	})
 	return frames
 }
 

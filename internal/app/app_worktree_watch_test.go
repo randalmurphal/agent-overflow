@@ -46,10 +46,10 @@ func newWatchFixture(t *testing.T) watchFixture {
 	repo := project.Path
 	rows := &threadRowRecorder{}
 	events := &emitRecorder{}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		rows.hook(name, data)
 		events.capture(name, data)
-	}
+	})
 	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
 	return watchFixture{app: app, repo: repo, project: project, rows: rows, events: events}
 }
@@ -273,7 +273,7 @@ func TestReconcileProjectWorktreesStopsIdleSessionWithoutRestart(t *testing.T) {
 	f.app.sessionManager().put(attached.ID, session{Provider: string(provider.Claude), Token: "token-idle"})
 	var stops, starts []string
 	f.app.stopSessionFn = func(id string) error { stops = append(stops, id); return nil }
-	f.app.startSessionFn = func(id string) error { starts = append(starts, id); return nil }
+	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })
 
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
 	f.app.reconcileProjectWorktrees(f.repo, nil)
@@ -318,7 +318,7 @@ func TestReconcileProjectWorktreesStopsSessionMidTurn(t *testing.T) {
 	liveness.ActiveTurns.Store(1)
 	f.app.sessionManager().put(attached.ID, session{Provider: string(provider.Claude), Token: "token-busy", Liveness: liveness})
 	var starts []string
-	f.app.startSessionFn = func(id string) error { starts = append(starts, id); return nil }
+	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })
 
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
 	f.app.reconcileProjectWorktrees(f.repo, nil)
@@ -426,7 +426,7 @@ func TestAutoReconnectFailureSurfacesOnThread(t *testing.T) {
 	errorItems := collectErrorItemUpserts(t, app, 4)
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "token-dead"})
 	app.stopSessionFn = func(string) error { return nil }
-	app.startSessionFn = func(string) error { return errors.New("chdir /gone: no such file or directory") }
+	app.setStartSessionFn(func(string) error { return errors.New("chdir /gone: no such file or directory") })
 
 	handler := startedSessionEventHandler(app, thread.ID, "token-dead", string(provider.Claude))
 	handler(provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: thread.ID, Content: "error", Timestamp: time.Now()})
@@ -482,7 +482,7 @@ func TestReconcileProjectWorktreesReattachesCodexThreadWithoutRelocation(t *test
 	f.app.sessionManager().put(attached.ID, session{Provider: string(provider.Codex), Token: "token-codex-idle"})
 	var stops, starts []string
 	f.app.stopSessionFn = func(id string) error { stops = append(stops, id); return nil }
-	f.app.startSessionFn = func(id string) error { starts = append(starts, id); return nil }
+	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })
 
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
 	f.app.reconcileProjectWorktrees(f.repo, nil)
@@ -532,7 +532,7 @@ func TestReconcileProjectWorktreesMovesLiveTranscriptAfterTheStop(t *testing.T) 
 		return err
 	}
 	var starts []string
-	f.app.startSessionFn = func(id string) error { starts = append(starts, id); return nil }
+	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })
 
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
 	f.app.reconcileProjectWorktrees(f.repo, nil)

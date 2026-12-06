@@ -247,7 +247,7 @@ func TestDrivingAnAutonomousThreadNeedsAutonomy(t *testing.T) {
 	app, _, ungranted := autonomyApp(t)
 	// A call that got past its check would start a session; none may
 	// reach a provider.
-	app.startSessionFn = func(string) error { return nil }
+	app.setStartSessionFn(func(string) error { return nil })
 	ctx := callFrom(ungranted, false)
 	autonomous := threadInMode(t, app, provider.RuntimeFullAccess)
 	gated := threadInMode(t, app, provider.RuntimeApprovalRequired)

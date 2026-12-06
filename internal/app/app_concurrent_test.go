@@ -404,11 +404,11 @@ func TestConcurrent_StartSessionCoalesces(t *testing.T) {
 
 	var spawnCount atomic.Int32
 	release := make(chan struct{})
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		spawnCount.Add(1)
 		<-release
 		return nil
-	}
+	})
 
 	// Launch the leader first.
 	leaderDone := make(chan error, 1)

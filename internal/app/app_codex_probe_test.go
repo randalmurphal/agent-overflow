@@ -179,7 +179,7 @@ func TestProbeCodexAccountEmitsRateLimitsOnCacheMiss(t *testing.T) {
 		mu       sync.Mutex
 		captured []provider.UsageEvent
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
@@ -190,7 +190,7 @@ func TestProbeCodexAccountEmitsRateLimitsOnCacheMiss(t *testing.T) {
 		mu.Lock()
 		captured = append(captured, evt)
 		mu.Unlock()
-	}
+	})
 
 	binary := writeCodexProbeMockBinary(t,
 		`{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":91,"windowDurationMins":300,"resetsAt":1775803864},"secondary":{"usedPercent":7,"windowDurationMins":10080,"resetsAt":1776372636}}}`)
@@ -251,7 +251,7 @@ func TestProbeCodexAccountSkipsRateLimitsEmitOnCacheHit(t *testing.T) {
 		mu       sync.Mutex
 		captured []provider.UsageEvent
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
@@ -260,7 +260,7 @@ func TestProbeCodexAccountSkipsRateLimitsEmitOnCacheHit(t *testing.T) {
 			captured = append(captured, evt)
 			mu.Unlock()
 		}
-	}
+	})
 
 	binary := writeCodexProbeMockBinary(t,
 		`{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1775803864},"secondary":{"usedPercent":13,"windowDurationMins":10080,"resetsAt":1776372636}}}`)

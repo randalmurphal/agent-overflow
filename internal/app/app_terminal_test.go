@@ -269,7 +269,7 @@ func TestTerminalExitCallbackEmitsTheExit(t *testing.T) {
 	app := NewApp()
 
 	got := make(chan TerminalExitEvent, 1)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != string(eventchan.TerminalExit) {
 			return
 		}
@@ -282,7 +282,7 @@ func TestTerminalExitCallbackEmitsTheExit(t *testing.T) {
 		case got <- evt:
 		default:
 		}
-	}
+	})
 
 	app.terminalExitCallback("thread-x", "term-x", terminal.ExitStatus{Code: 137, Reason: "signal:SIGKILL"})
 

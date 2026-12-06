@@ -18,7 +18,7 @@ func newAppForThreadGroups(t *testing.T) (*App, *emitRecorder) {
 	t.Helper()
 	app := newTestAppWithStore(t)
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	return app, rec
 }
 

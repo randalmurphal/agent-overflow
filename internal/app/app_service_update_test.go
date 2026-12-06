@@ -165,7 +165,7 @@ func newServiceUpdateRig(t *testing.T, opts serviceUpdateOptions) *serviceUpdate
 			stop()
 		}
 	})
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if eventchan.Channel(name) != eventchan.ServiceUpdateStatus {
 			return
 		}
@@ -183,7 +183,7 @@ func newServiceUpdateRig(t *testing.T, opts serviceUpdateOptions) *serviceUpdate
 			close(entered)
 			<-release
 		}
-	}
+	})
 	rig.app = app
 	if opts.checkTicks != nil {
 		app.serviceUpdate.checkTicks = opts.checkTicks
@@ -1170,7 +1170,7 @@ func TestServiceUpdateFramesLeaveInMutationOrder(t *testing.T) {
 	rig.app.serviceUpdate.mu.Lock()
 	deps := rig.app.serviceUpdate.deps
 	rig.app.serviceUpdate.mu.Unlock()
-	rig.app.testEmitHook = func(_ string, data any) {
+	rig.app.setTestEmitHook(func(_ string, data any) {
 		status, ok := data.(ServiceUpdateStatus)
 		if !ok {
 			return
@@ -1185,7 +1185,7 @@ func TestServiceUpdateFramesLeaveInMutationOrder(t *testing.T) {
 		mu.Lock()
 		seen = append(seen, status.Written)
 		mu.Unlock()
-	}
+	})
 
 	stop := make(chan struct{})
 	flowDone := make(chan struct{})

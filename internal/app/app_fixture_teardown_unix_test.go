@@ -76,7 +76,7 @@ func TestAppFixtureTeardownClosesTheSessionOfAStartInFlight(t *testing.T) {
 		}
 		app.sessionManager().put(standIn, session{Provider: string(provider.Claude)})
 		entered := make(chan struct{})
-		app.startSessionFn = func(threadID string) error {
+		app.setStartSessionFn(func(threadID string) error {
 			close(entered)
 			for !app.shuttingDown.Load() {
 				time.Sleep(time.Millisecond)
@@ -92,7 +92,7 @@ func TestAppFixtureTeardownClosesTheSessionOfAStartInFlight(t *testing.T) {
 			registered, _ := app.sessionManager().get(threadID)
 			started = registered.ProviderSession()
 			return nil
-		}
+		})
 		go func() { startErr <- app.startSession(context.Background(), thread.ID) }()
 		<-entered
 	})

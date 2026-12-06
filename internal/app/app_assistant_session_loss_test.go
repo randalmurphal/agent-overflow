@@ -191,14 +191,14 @@ func TestAFailedSessionLossHandOffReturnsEveryText(t *testing.T) {
 	f, threadID, _ := lostSessionAssistant(t)
 	var mu sync.Mutex
 	lockedAtReturn := []bool{}
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		if evt, ok := data.(DraftUpdatedEvent); ok && name == "draft:updated" && evt.ThreadID == threadID {
 			locked := f.app.threadApplication().MutationRefs(threadID) > 0
 			mu.Lock()
 			lockedAtReturn = append(lockedAtReturn, locked)
 			mu.Unlock()
 		}
-	}
+	})
 	// An archived assistant refuses the handoff.
 	release := holdSessionLossHandOff(t, f.app, func() {
 		if _, _, err := f.app.store.ArchiveThread(threadID); err != nil {
@@ -286,7 +286,7 @@ func TestSessionLossCarriesAttachments(t *testing.T) {
 func TestARemoteCompletionReadBeforeAHandOffReachesTheSuccessor(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	old := remoteWatchThread(t, a, string(provider.Claude))
 	old.Model = "claude-opus-4-7"
 	if err := a.store.UpdateThread(old); err != nil {

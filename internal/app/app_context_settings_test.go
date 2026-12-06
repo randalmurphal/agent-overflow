@@ -262,7 +262,7 @@ func TestUpdateThreadContextSettingsClearsLastTokenUsageAndEmitsReset(t *testing
 		emittedAction   string
 		emittedThreadID string
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
@@ -273,7 +273,7 @@ func TestUpdateThreadContextSettingsClearsLastTokenUsageAndEmitsReset(t *testing
 		}
 		emittedAction = evt.Action
 		emittedThreadID = evt.ThreadID
-	}
+	})
 
 	if _, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
 		Provider:                   "codex",
@@ -307,10 +307,10 @@ func TestUpdateThreadContextSettingsRestartsActiveSession(t *testing.T) {
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "active-context-token"})
 
 	started := make(chan string, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 
 	if _, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
 		Provider:                   "codex",

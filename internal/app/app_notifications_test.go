@@ -72,10 +72,11 @@ func TestActivateNotificationTargetEmitsTypedPayload(t *testing.T) {
 	t.Parallel()
 	var eventName string
 	var payload any
-	a := &App{testEmitHook: func(name string, data any) {
+	a := &App{}
+	a.setTestEmitHook(func(name string, data any) {
 		eventName = name
 		payload = data
-	}}
+	})
 	target := notify.Target{Kind: "thread", ThreadID: "thread-123"}
 	if err := a.NotificationActivated(target); err != nil {
 		t.Fatalf("NotificationActivated: %v", err)
@@ -127,7 +128,8 @@ func TestTransportNotificationSenderPublishesTypedPayload(t *testing.T) {
 func TestHarnessNotifySurfacesDegradedSendAndSynthesizesActivation(t *testing.T) {
 	t.Parallel()
 	var eventName string
-	a := &App{testEmitHook: func(name string, _ any) { eventName = name }}
+	a := &App{}
+	a.setTestEmitHook(func(name string, _ any) { eventName = name })
 	a.osNotifications = unavailableNotificationSender{reason: errors.New("headless harness")}
 	h := NewHarness(a, HarnessPaths{})
 

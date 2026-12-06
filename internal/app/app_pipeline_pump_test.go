@@ -38,14 +38,14 @@ func newPipelineFixture(t *testing.T) *pipelineFixture {
 		}
 		return f.pipeline, f.pipelineErr
 	}
-	logs := f.app.testEmitHook
-	f.app.testEmitHook = func(name string, data any) {
+	logs := f.app.loadTestEmitHook()
+	f.app.setTestEmitHook(func(name string, data any) {
 		if name == "ci:pipeline_updated" {
 			f.events <- data.(PipelineUpdatedEvent)
 			return
 		}
 		logs(name, data)
-	}
+	})
 	return f
 }
 

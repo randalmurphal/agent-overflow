@@ -294,7 +294,7 @@ commands:
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	startWorkflowEngineForTest(t, app, configRoot)
 
 	item, err := app.WorkflowStartRun(projectRow.ID, "commit-fanout", "shared", "port it", json.RawMessage(`{}`), nil, "", false)
@@ -861,7 +861,7 @@ func TestWorkflowHookFailureAndTimeoutParkSetupFailed(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app, bus := setupE2EApp(t)
-			app.testEmitHook = bus.emit
+			app.setTestEmitHook(bus.emit)
 			configRoot := t.TempDir()
 			repo := initMainGitRepo(t)
 			projectRow := testutil.EnsureProject(t, app.store, repo)
@@ -1064,7 +1064,7 @@ func TestWorkflowStepModeBindingParksThenApprovesToDone(t *testing.T) {
 func TestWorkflowArtifactFailureDoesNotChangePhaseOutcome(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	configRoot := t.TempDir()
 	repo := initMainGitRepo(t)
 	projectRow := mustReloadProject(t, app.store, testutil.EnsureProject(t, app.store, repo).ID)

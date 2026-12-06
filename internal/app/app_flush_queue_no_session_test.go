@@ -54,14 +54,14 @@ func TestTheFixtureJoinsTheDispatchWorkerAtCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 		started := make(chan struct{})
-		app.startSessionFn = func(string) error {
+		app.setStartSessionFn(func(string) error {
 			close(started)
 			// Long enough that an unjoined worker is still here when the
 			// subtest's cleanups have run.
 			time.Sleep(300 * time.Millisecond)
 			finished.Store(true)
 			return nil
-		}
+		})
 		if _, err := app.RegisterQueueItem(context.Background(), thread.ID, "start me", SendMessageOptions{}); err != nil {
 			t.Fatal(err)
 		}

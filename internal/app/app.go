@@ -702,7 +702,7 @@ type App struct {
 	threadTitleAppOnce sync.Once
 	threadTitleApp     *threadtitleapp.Service
 	// Test-only injection points for binding helpers that need to observe start/stop.
-	startSessionFn func(string) error
+	startSessionFn atomic.Pointer[func(string) error]
 	stopSessionFn  func(string) error
 	// closeBrowserPagesFn and closeProviderSessionFn, when set, answer
 	// closeThreadBrowserPages and a teardown's provider close in place of the
@@ -773,7 +773,7 @@ type App struct {
 	// seq when it emits, so test observers see the same shape the
 	// downstream code emitted. name is the channel's WIRE spelling, for
 	// the reason given on emitEventFn above.
-	testEmitHook func(name string, data any)
+	testEmitHook atomic.Pointer[func(name string, data any)]
 	// heldReturnedForTest, when set, runs after answers and completions
 	// have been given back to their owners (giveBackToOwners), so a test can
 	// land a watcher pass at that moment.
@@ -876,7 +876,7 @@ type App struct {
 	// threadAgentDrainForTest, when set, runs in the Agents rows' drain
 	// before it takes each batch (drainThreadAgentEmits), so a test can hold
 	// what liveWorkers records behind a change.
-	threadAgentDrainForTest     func()
+	threadAgentDrainForTest     atomic.Pointer[func()]
 	beforeWorkerReassessForTest func(string)
 	// beforeOwnerWaitForTest holds the boundary between applying a cursor and checking out its next connection.
 	beforeOwnerWaitForTest func(context.Context, OwnerCursor)

@@ -149,7 +149,7 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 
 			var mu sync.Mutex
 			var woken []string
-			app.startSessionFn = func(threadID string) error {
+			app.setStartSessionFn(func(threadID string) error {
 				if threadID == worker.ID {
 					return app.startSessionNow(threadID)
 				}
@@ -157,7 +157,7 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 				woken = append(woken, threadID)
 				mu.Unlock()
 				return errors.New("no provider for the spawner in this test")
-			}
+			})
 			binary := testutil.WriteMockClaudeScript(t, t.TempDir(), [][]string{{
 				`{"type":"system","subtype":"init","session_id":"sess-worker","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
 				`{"type":"control_request","request_id":"req-approve","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make deploy"}}}`,

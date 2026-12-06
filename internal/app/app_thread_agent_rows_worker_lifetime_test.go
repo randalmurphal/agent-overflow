@@ -403,12 +403,12 @@ func TestAWorkerHoldingAQueuedMessageIsOpenUntilARestart(t *testing.T) {
 	f.watchAgentRows()
 	worker := f.settledSpawn(t, "queued-spawn", f.caller.ID)
 	// The worker's session never starts, so the message stays queued.
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		if threadID == worker.ID {
 			return nil
 		}
 		return f.app.startSessionNow(threadID)
-	}
+	})
 	if _, err := f.app.RegisterQueueItem(t.Context(), worker.ID, "pick this up next", SendMessageOptions{SendID: "queued-send"}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}

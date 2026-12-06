@@ -124,14 +124,14 @@ func newPRCIFixture(t *testing.T, streams bool) *prCIFixture {
 		_, err = io.WriteString(w, body)
 		return false, err
 	}
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		switch name {
 		case "pr:ci_updated":
 			f.ciEvents <- data.(PRCIUpdatedEvent)
 		case "pr:ci_log":
 			f.logEvents <- data.(PRCILogEvent)
 		}
-	}
+	})
 	return f
 }
 

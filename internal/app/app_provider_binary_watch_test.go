@@ -383,7 +383,7 @@ func TestStaleBinaryFlagsTheLiveThreadAndHydrates(t *testing.T) {
 
 	var mu sync.Mutex
 	var statuses []providerstatus.Event
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:status" {
 			return
 		}
@@ -394,7 +394,7 @@ func TestStaleBinaryFlagsTheLiveThreadAndHydrates(t *testing.T) {
 		mu.Lock()
 		statuses = append(statuses, event)
 		mu.Unlock()
-	}
+	})
 	takeStatuses := func() []providerstatus.Event {
 		mu.Lock()
 		defer mu.Unlock()
@@ -544,13 +544,13 @@ func TestUnknownSessionVersionIsNeverStale(t *testing.T) {
 
 	var mu sync.Mutex
 	emissions := 0
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:status" {
 			mu.Lock()
 			emissions++
 			mu.Unlock()
 		}
-	}
+	})
 	// A registered session with no provider handle reports no version.
 	app.sessionManager().put("thread-unknown-version", session{Provider: string(provider.Claude)})
 

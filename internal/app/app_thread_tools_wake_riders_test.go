@@ -33,7 +33,7 @@ func queueFoldedWake(t *testing.T, f *requestFixture) (carrier, rider string, en
 func TestTheEchoOfAFoldedWakeConfirmsEveryRequestItAnswers(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	carrier, rider, envelope := queueFoldedWake(t, f)
 
 	wireID, _ := envelope["uuid"].(string)
@@ -68,7 +68,7 @@ func TestTheEchoOfAFoldedWakeConfirmsEveryRequestItAnswers(t *testing.T) {
 func TestTheBootSweepGivesBackEveryRequestAnUnconfirmedFoldedWakeAnswered(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	carrier, rider, _ := queueFoldedWake(t, f)
 
 	after := f.restart(t)
@@ -86,7 +86,7 @@ func TestTheBootSweepGivesBackEveryRequestAnUnconfirmedFoldedWakeAnswered(t *tes
 func TestAStopGivesBackEveryRequestAnUnconfirmedFoldedWakeAnswered(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	carrier, rider, _ := queueFoldedWake(t, f)
 
 	f.app.giveBackToOwners(f.caller.ID, []ownedMessage{{sendID: threadWakeSendID(carrier), unconfirmed: true}})

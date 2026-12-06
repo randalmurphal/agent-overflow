@@ -85,7 +85,7 @@ func TestQueuePublicationHoldsDispatchOwnership(t *testing.T) {
 	app.beginFlushDispatchVisibility("thread", group)
 	defer app.endFlushDispatchVisibility("thread")
 	var channels []string
-	app.testEmitHook = func(channel string, _ any) {
+	app.setTestEmitHook(func(channel string, _ any) {
 		// provider:sends_pending is published by its own worker from an
 		// answer read under dispatch ownership; it is not a queue snapshot.
 		if channel == string(eventchan.ProviderSendsPending) {
@@ -96,7 +96,7 @@ func TestQueuePublicationHoldsDispatchOwnership(t *testing.T) {
 			app.flushDispatch.mu.Unlock()
 			t.Errorf("%s published without dispatch ownership", channel)
 		}
-	}
+	})
 	app.emitQueueStateChanged("thread")
 	app.publishFlushDispatch("thread", group, []QueueFlushedItem{{QueueItemID: "q", UserItemID: "u"}})
 	app.emitQueueStateChanged("thread")

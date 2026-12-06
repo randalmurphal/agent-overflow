@@ -607,14 +607,14 @@ func TestCodexMCPMenuToggleRoundTrip(t *testing.T) {
 	mockexec.Write(t, binary, script)
 	newCodexMcpStatusSession(t, app, thread.ID, binary, workspace, "mcp-round-trip")
 	events := make(chan struct{}, 16)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "mcp:status" {
 			status, ok := data.(mcpstatus.ServerStatus)
 			if ok && status.Name == "srv" && status.Status == mcpstatus.StatusUnknown {
 				events <- struct{}{}
 			}
 		}
-	}
+	})
 
 	for i, enabled := range []bool{true, false, true, false} {
 		rows, err := app.ListThreadMcpServers(thread.ID)

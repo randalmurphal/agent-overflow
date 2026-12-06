@@ -80,7 +80,7 @@ func TestAnOwnedSpawnIsNeverListed(t *testing.T) {
 		t.Fatalf("SetThreadGroup: %v", err)
 	}
 	rec := &emitRecorder{}
-	f.app.testEmitHook = rec.capture
+	f.app.setTestEmitHook(rec.capture)
 	spawn := func(t *testing.T, call threadtools.SpawnCall) (string, []emittedCall) {
 		t.Helper()
 		rec.reset()
@@ -143,7 +143,7 @@ func TestAcceptingASpawnAnnouncesItsThreadOnceNamed(t *testing.T) {
 	peer.caller = threadtools.Caller{ThreadID: "peer-caller", ComputerID: "peer", ComputerName: "Peer"}
 	peer.foreign, peer.ownerDevice = true, "peer-device"
 	rec := &emitRecorder{}
-	f.app.testEmitHook = rec.capture
+	f.app.setTestEmitHook(rec.capture)
 	for name, tc := range map[string]struct {
 		origin         threadRequestOrigin
 		wantAction     string
@@ -199,7 +199,7 @@ func TestASpawnWhoseNamingFailsLeavesNoThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &emitRecorder{}
-	f.app.testEmitHook = rec.capture
+	f.app.setTestEmitHook(rec.capture)
 	cases := map[string]func() error{
 		"owned fresh": func() error {
 			_, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{Prompt: "start", ProjectID: f.caller.ProjectID})

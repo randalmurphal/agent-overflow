@@ -25,7 +25,7 @@ func TestASecondAnswerToOnePromptIsReportedAsAlreadyHandled(t *testing.T) {
 	// testEmitHook, not emitEventFn: a.emit forwards to THIS hook, and the
 	// other one observes a different funnel — so the "no failure event"
 	// assertion below was passing against a recorder nothing wrote to.
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != eventchan.ProviderApproval.String() {
 			return
 		}
@@ -33,7 +33,7 @@ func TestASecondAnswerToOnePromptIsReportedAsAlreadyHandled(t *testing.T) {
 		if ok && evt.Action == "fail" {
 			failures = append(failures, evt)
 		}
-	}
+	})
 
 	// The first answer wins the arbitration and then fails for an unrelated
 	// reason (no session in this fixture), which is what a real first answer

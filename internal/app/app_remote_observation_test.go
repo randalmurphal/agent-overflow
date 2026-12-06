@@ -41,7 +41,7 @@ func TestRemoteCommandRepliesImmediatelyUpdateSourceWatch(t *testing.T) {
 			receiver.remoteJobs = manager
 			t.Cleanup(manager.Close)
 			rec := &emitRecorder{}
-			source.testEmitHook = rec.capture
+			source.setTestEmitHook(rec.capture)
 			started, err := source.AgentRemoteStart(ctx, input)
 			if err != nil || started.State != "running" {
 				t.Fatalf("start: %+v %v", started, err)
@@ -161,10 +161,10 @@ func TestRemoteCompletionQueuesWhileTheThreadIsBusy(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Codex))
 	w := completedRemoteWatch(t, a, thread)
 	unlock := a.threadLocks().Lock(thread.ID)

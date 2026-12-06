@@ -1111,14 +1111,14 @@ func TestRollbackRefusalRestoresTheMessagesThePartialPurgeAlreadyDeleted(t *test
 	seedMessageAnchor(t, app.store, thread.ID, "user:1", 1, "", "")
 
 	var restored []QueueRestoredEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:queue_restored" {
 			return
 		}
 		if evt, ok := data.(QueueRestoredEvent); ok {
 			restored = append(restored, evt)
 		}
-	}
+	})
 
 	capture := filepath.Join(t.TempDir(), "requests.jsonl")
 	codexSess := newProviderQueueSessionWith(t, thread, capture, codexQueueBinaryOpts{
@@ -1195,14 +1195,14 @@ func TestPurgeRefusalDoesNotRestoreAForeignSubmissionItDeleted(t *testing.T) {
 	seedMessageAnchor(t, app.store, thread.ID, "user:1", 1, "", "")
 
 	var restored []QueueRestoredEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:queue_restored" {
 			return
 		}
 		if evt, ok := data.(QueueRestoredEvent); ok {
 			restored = append(restored, evt)
 		}
-	}
+	})
 
 	capture := filepath.Join(t.TempDir(), "requests.jsonl")
 	codexSess := newProviderQueueSessionWith(t, thread, capture, codexQueueBinaryOpts{

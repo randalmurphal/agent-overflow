@@ -75,11 +75,11 @@ func TestSelectedCodexUsageCredentialRotationAdvancesReconnectGeneration(t *test
 	}
 
 	var accountEvent ProviderAccountEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "provider:account" {
 			accountEvent, _ = data.(ProviderAccountEvent)
 		}
-	}
+	})
 	if err := app.refreshProviderAccountUsage(
 		context.Background(),
 		string(provider.Codex),
@@ -148,7 +148,7 @@ func TestUsageRefreshCompletesBeforeConcurrentAccountRemoval(t *testing.T) {
 		eventsMu sync.Mutex
 		actions  []string
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
@@ -159,7 +159,7 @@ func TestUsageRefreshCompletesBeforeConcurrentAccountRemoval(t *testing.T) {
 		eventsMu.Lock()
 		actions = append(actions, usage.Action)
 		eventsMu.Unlock()
-	}
+	})
 
 	refreshDone := make(chan error, 1)
 	go func() {

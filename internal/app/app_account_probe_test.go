@@ -16,7 +16,7 @@ import (
 func collectProviderAccountEmissions(a *App) (events *[]ProviderAccountEvent, mu *sync.Mutex) {
 	events = &[]ProviderAccountEvent{}
 	mu = &sync.Mutex{}
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		if name != "provider:account" {
 			return
 		}
@@ -27,7 +27,7 @@ func collectProviderAccountEmissions(a *App) (events *[]ProviderAccountEvent, mu
 		mu.Lock()
 		*events = append(*events, evt)
 		mu.Unlock()
-	}
+	})
 	return events, mu
 }
 

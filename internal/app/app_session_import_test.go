@@ -27,7 +27,7 @@ type progressRecorder struct {
 
 func recordSessionImportProgress(app *App) *progressRecorder {
 	rec := &progressRecorder{done: make(chan struct{})}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != eventchan.SessionImportProgress.String() {
 			return
 		}
@@ -42,7 +42,7 @@ func recordSessionImportProgress(app *App) *progressRecorder {
 			close(rec.done)
 		}
 		rec.mu.Unlock()
-	}
+	})
 	return rec
 }
 

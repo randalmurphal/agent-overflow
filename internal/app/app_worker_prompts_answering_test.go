@@ -407,7 +407,7 @@ func TestASiblingsSendNamesTheSpawnerItsPromptWentTo(t *testing.T) {
 			remotetest.Require(t)
 			pair := newReachPair(t)
 			routeWorkerPromptsOn(pair.dest, pair.destBus)
-			pair.source.startSessionFn = func(string) error { return nil }
+			pair.source.setStartSessionFn(func(string) error { return nil })
 			installMockClaudeTurns(t, pair.dest, [][]string{
 				append(restShellLaunch("sibling-bg", "sibling-task", "Tailing the deploy."), mockClaudeResultLine),
 				{remoteApproveLine},

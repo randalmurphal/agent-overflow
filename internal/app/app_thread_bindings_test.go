@@ -802,7 +802,7 @@ func TestCreateThreadInGroupPublishesGroupedDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	thread, err := app.CreateThread(t.Context(), CreateThreadOptions{ProjectID: defaultTestProjectID, GroupID: group.ID})
 	if err != nil {
 		t.Fatal(err)

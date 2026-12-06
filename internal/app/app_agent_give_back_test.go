@@ -105,7 +105,7 @@ func TestASessionDeathGivesBackWhatWasStillQueued(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			// No dispatcher is configured, so everything stays queued.
@@ -190,7 +190,7 @@ func settledAnswerHolding(t *testing.T, f *requestFixture, text string) string {
 func TestASessionDeathSplitsAJoinedAnswerAndCompletionExactly(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := settledAnswerHolding(t, f, "first half"+agentmeta.JoinSeparator+"second half")
 	w := completedRemoteWatch(t, f.app, f.caller)
 	queueOwnedAndPersonMessages(t, f, token, false, w, "line one"+agentmeta.JoinSeparator+"line two")
@@ -212,7 +212,7 @@ func TestASessionDeathSplitsAJoinedAnswerAndCompletionExactly(t *testing.T) {
 func TestASessionDeathKeepsTheTextOfAPersonWithoutASendID(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	if _, err := f.app.RegisterQueueItem(context.Background(), f.caller.ID, "my own words", SendMessageOptions{}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
@@ -293,7 +293,7 @@ func TestASessionDeathGivesBackAnUnconfirmedMessageWithNoRow(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			var token string
 			var w store.RemoteWatch
 			if kind == "answer" {
@@ -330,7 +330,7 @@ func TestASessionDeathGivesBackAnUnconfirmedMessageWithNoRow(t *testing.T) {
 func TestAFailedResendGivesBackItsAnswerAndCompletion(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	w := completedRemoteWatch(t, f.app, f.caller)
 	queueOwnedAndPersonMessages(t, f, token, false, w, "build passed")
@@ -367,7 +367,7 @@ func TestTheBootSweepGivesBackWhatWasQueuedAtQuit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			queueOwnedAndPersonMessages(t, f, token, tc.late, w, "build passed")
@@ -397,7 +397,7 @@ func TestARestoreWhoseDraftWriteFailsSettlesNothingItRequeues(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, draft write fails %v", path, fails), func(t *testing.T) {
 				t.Parallel()
 				f := newRequestFixture(t)
-				f.app.startSessionFn = func(string) error { return nil }
+				f.app.setStartSessionFn(func(string) error { return nil })
 				attachments := "[]"
 				if fails {
 					attachments = "corrupt"
@@ -538,7 +538,7 @@ func TestAnUnsplittableJoinGoesToTheComposerWhole(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			wake, err := f.app.store.RegisterAgentWake(store.AgentWake{
 				ID: "wake-board", ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board",
 				IntervalSeconds: 60, NextAt: time.Now().Add(time.Hour).UnixMilli(),
@@ -629,7 +629,7 @@ func TestAStopOrArchiveGivesBackWhatTheProviderNeverConfirmed(t *testing.T) {
 			t.Run(end+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				f := newRequestFixture(t)
-				f.app.startSessionFn = func(string) error { return nil }
+				f.app.setStartSessionFn(func(string) error { return nil })
 				token := tc.seed(t, f)
 				w := completedRemoteWatch(t, f.app, f.caller)
 				queueOwnedAndPersonMessages(t, f, token, tc.late, w, "build passed")
@@ -660,7 +660,7 @@ func TestAStopOrArchiveGivesBackWhatTheProviderNeverConfirmed(t *testing.T) {
 func TestAStopKeepsAnAnswerOrCompletionTheProviderConfirmed(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	w := completedRemoteWatch(t, f.app, f.caller)
 	queueOwnedAndPersonMessages(t, f, token, false, w, "build passed")
@@ -689,7 +689,7 @@ func TestAnEchoWhoseConfirmationFailsIsNeverGivenBack(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := owedWakeSeeds()[0].seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			queueOwnedAndPersonMessages(t, f, token, false, w, "build passed")
@@ -742,7 +742,7 @@ func TestTheEchoConfirmsAnAnswersDelivery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			f.app.deliverThreadWake(token, tc.late)
 			f.app.waitAgentNoticeWork()
@@ -792,7 +792,7 @@ func TestTheBootRestoreDropsTheQueueRowOfAConfirmedDelivery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			queueOwnedAndPersonMessages(t, f, token, tc.late, w, "build passed")
@@ -847,7 +847,7 @@ func TestTheBootConfirmsADeliveryItsEchoRowProves(t *testing.T) {
 		t.Run("unconfirmed/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			f.app.deliverThreadWake(token, tc.late)
 			f.app.waitAgentNoticeWork()
@@ -880,7 +880,7 @@ func TestTheBootConfirmsADeliveryItsEchoRowProves(t *testing.T) {
 		t.Run("queued/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			queueOwnedAndPersonMessages(t, f, token, tc.late, w, "build passed")
@@ -918,7 +918,7 @@ func TestTheBootSweepGivesBackWhatWasNeverConfirmed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := tc.seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			queueOwnedAndPersonMessages(t, f, token, tc.late, w, "build passed")
@@ -940,7 +940,7 @@ func TestTheBootSweepGivesBackWhatWasNeverConfirmed(t *testing.T) {
 func TestACompletionASessionEndGaveBackWaitsOnTheLadder(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	w := completedRemoteWatch(t, f.app, f.caller)
 	if err := f.app.queueAgentNotice(f.app.remoteCompletionNotice(w, remoteCompletionOutput{Tail: "done"})); err != nil {
 		t.Fatalf("queueAgentNotice: %v", err)
@@ -1020,7 +1020,7 @@ func TestACompletionASessionEndGaveBackWaitsOnTheLadder(t *testing.T) {
 func TestTheBootSweepOfUnconfirmedDeliveriesLeavesQueuedRows(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	w := completedRemoteWatch(t, f.app, f.caller)
 	queueOwnedAndPersonMessages(t, f, token, false, w, "build passed")
@@ -1069,7 +1069,7 @@ func queueRequestFromAnotherComputer(t *testing.T, f *requestFixture) (string, u
 func TestASessionDeathRequeuesAJoinedRequestAndGivesThePersonTheirText(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	if _, err := f.app.RegisterQueueItem(context.Background(), f.caller.ID, "my own words", SendMessageOptions{SendID: "person-send"}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
@@ -1103,7 +1103,7 @@ func TestASessionDeathRequeuesAJoinedRequestAndGivesThePersonTheirText(t *testin
 func TestAReconnectsStopRequeuesARequestTheAgentHadNotTakenIn(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token, message := queueRequestFromAnotherComputer(t, f)
 	dispatchUnconfirmed(t, f)
 	waitUntil(t, 10*time.Second, func() bool { return f.receipt(t, token).State == store.ThreadReceiptRunning })
@@ -1141,7 +1141,7 @@ func TestAReconnectsStopRequeuesARequestTheAgentHadNotTakenIn(t *testing.T) {
 func TestTheBootRestoreLeavesAQueuedRequestOutOfTheComposer(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	if _, err := f.app.RegisterQueueItem(context.Background(), f.caller.ID, "my own words", SendMessageOptions{SendID: "person-send"}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}

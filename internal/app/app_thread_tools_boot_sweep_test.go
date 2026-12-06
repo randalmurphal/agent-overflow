@@ -71,12 +71,12 @@ func TestAParkedTrialSettlesTheLastRunsRequestsButActsOnlyAfterItsCommit(t *test
 	var mu sync.Mutex
 	var started []string
 	// A start records itself and leaves no session.
-	a.startSessionFn = func(threadID string) error {
+	a.setStartSessionFn(func(threadID string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		started = append(started, threadID)
 		return nil
-	}
+	})
 	sessionsStarted := func() []string {
 		mu.Lock()
 		defer mu.Unlock()

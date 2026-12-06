@@ -53,12 +53,12 @@ func TestDirectSessionRemovalEmitsAccountDisconnect(t *testing.T) {
 			app := &App{}
 			app.sessionManager().put("thread", session{Provider: string(provider.Codex), Token: "token"})
 			var disconnected int
-			app.testEmitHook = func(name string, data any) {
+			app.setTestEmitHook(func(name string, data any) {
 				event, ok := data.(ProviderSessionAccountEvent)
 				if name == "provider:session_account" && ok && !event.Connected {
 					disconnected++
 				}
-			}
+			})
 
 			if err := test.remove(app); err != nil {
 				t.Fatal(err)

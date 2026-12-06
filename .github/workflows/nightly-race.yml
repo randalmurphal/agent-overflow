@@ -62,10 +62,15 @@ jobs:
             exclude: ""
             flags: ""
             cache: test-app-triage
-          - shard: app-1
+          - shard: app-1a
             packages: ./internal/app/...
             exclude: ""
-            flags: -run '^Test[^B-Za-z]'
+            flags: -run '^Test([^A-Za-z]|A[^S-Za-z])'
+            cache: test-app-triage
+          - shard: app-1b
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^TestA[S-Za-z]'
             cache: test-app-triage
           - shard: app-2
             packages: ./internal/app/...

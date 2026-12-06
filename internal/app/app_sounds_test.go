@@ -43,11 +43,11 @@ func TestPutGetDeleteSoundFile(t *testing.T) {
 	t.Parallel()
 	app, configDir := newSoundTestApp(t)
 	var changes int
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == eventchan.SoundChanged.String() {
 			changes++
 		}
-	}
+	})
 	wav := canonicalCue(4410)
 
 	if err := app.PutSoundFile("desk-bell", base64.StdEncoding.EncodeToString(wav)); err != nil {

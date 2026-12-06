@@ -83,7 +83,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 				app.sessionManager().put(thread.ID, entry)
 				seedBackgroundLaunchRowE2E(t, app.store, thread.ID, "running-job", "Bash", "long job")
 				starts := make(chan string, 4)
-				app.startSessionFn = func(id string) error { starts <- id; return nil }
+				app.setStartSessionFn(func(id string) error { starts <- id; return nil })
 
 				selections := 0
 				assertPreserved := func() {
@@ -231,7 +231,7 @@ func TestDeferredConfigReconnectRechecksWorkAfterLiveApply(t *testing.T) {
 	t.Cleanup(func() { closeSessionChecked(t, sess) })
 	app.sessionManager().put(thread.ID, session{Provider: "claude", Token: "busy-token", Claude: sess, LaunchOptions: opts, Liveness: live})
 	restarted := false
-	app.startSessionFn = func(string) error { restarted = true; return nil }
+	app.setStartSessionFn(func(string) error { restarted = true; return nil })
 	unlock := app.threadLocks().Lock(thread.ID)
 	done := app.fireDeferredConfigReconnectLocked(thread.ID)
 	unlock()

@@ -86,14 +86,14 @@ func TestProbeClaudeRateLimits_EmitsOnSuccess(t *testing.T) {
 		mu     sync.Mutex
 		events []any
 	}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
 		captured.mu.Lock()
 		captured.events = append(captured.events, data)
 		captured.mu.Unlock()
-	}
+	})
 
 	app.probeClaudeRateLimits(context.Background())
 
@@ -129,11 +129,11 @@ func TestProbeClaudeRateLimits_SwallowsMissingCredentials(t *testing.T) {
 	app := newTestAppWithStore(t)
 	// The fixture's provider home is empty: no .claude/.credentials.json.
 	var emitted atomic.Int32
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:usage" {
 			emitted.Add(1)
 		}
-	}
+	})
 
 	app.probeClaudeRateLimits(context.Background())
 
@@ -208,11 +208,11 @@ func TestProbeClaudeRateLimits_RespectsShuttingDownGate(t *testing.T) {
 	}
 
 	emits := atomic.Int32{}
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:usage" {
 			emits.Add(1)
 		}
-	}
+	})
 
 	app.probeClaudeRateLimits(context.Background())
 
@@ -330,7 +330,7 @@ func TestProbeCodexRateLimits_EmitsRateLimitsWithoutAccount(t *testing.T) {
 		usage    []provider.UsageEvent
 		accounts int
 	}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		captured.mu.Lock()
 		defer captured.mu.Unlock()
 		switch name {
@@ -341,7 +341,7 @@ func TestProbeCodexRateLimits_EmitsRateLimitsWithoutAccount(t *testing.T) {
 		case "provider:account":
 			captured.accounts++
 		}
-	}
+	})
 
 	if err := app.providerLifecycleService().ProbeCodexRateLimits(context.Background()); err != nil {
 		t.Fatal(err)

@@ -237,11 +237,11 @@ func TestStartupClaudeProbeRetriesUntilTheModelListArrives(t *testing.T) {
 	// cached model list on every provider-wide status frame, so a retry
 	// that emitted would blank the picker on each tick.
 	var statuses atomic.Int32
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:status" {
 			statuses.Add(1)
 		}
-	}
+	})
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "claude")
 	attempts := filepath.Join(dir, "attempts")

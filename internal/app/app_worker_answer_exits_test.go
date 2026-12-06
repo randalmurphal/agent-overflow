@@ -238,7 +238,7 @@ func TestAMovedWorkersQuestionLeavesItsSpawner(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
 	source, destination := transferTestBackend(t), transferTestBackend(t)
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	ctx := context.Background()
 	sourcePath := testutil.InitGitRepo(t)
 	sourceProject, err := source.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "Source", Path: sourcePath})

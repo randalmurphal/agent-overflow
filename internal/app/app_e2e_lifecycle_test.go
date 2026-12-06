@@ -378,11 +378,11 @@ func TestAppFixtureTeardownRefusesTheSessionStartsItSetsOff(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		app.startSessionFn = func(threadID string) error {
+		app.setStartSessionFn(func(threadID string) error {
 			started = true
 			app.sessionManager().put(threadID, session{Provider: string(provider.Claude)})
 			return nil
-		}
+		})
 		// The work goes on once the teardown has begun, which cancels the App.
 		if !app.goAgentNoticeWork("teardown", func() {
 			<-app.lifeCtx().Done()

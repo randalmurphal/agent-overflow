@@ -46,7 +46,7 @@ func soundApp(t *testing.T) (*App, *cueRecorder) {
 	t.Helper()
 	app, _ := newNotificationMappingApp(t)
 	recorder := &cueRecorder{}
-	app.testEmitHook = recorder.hook
+	app.setTestEmitHook(recorder.hook)
 	return app, recorder
 }
 

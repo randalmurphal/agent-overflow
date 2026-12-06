@@ -83,11 +83,11 @@ func captureGitStatusEmissions(app *App) (*[]recordedEmission, *sync.Mutex) {
 		mu     sync.Mutex
 		events []recordedEmission
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		mu.Lock()
 		defer mu.Unlock()
 		events = append(events, recordedEmission{name: name, data: data})
-	}
+	})
 	return &events, &mu
 }
 

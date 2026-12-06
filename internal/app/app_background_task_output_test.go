@@ -234,7 +234,7 @@ func TestWatchBindingsGoWithTheTaskOrTheUnwatch(t *testing.T) {
 func collectBackgroundTaskOutputFrames(app *App) func() []tasktail.Event {
 	var mu sync.Mutex
 	var frames []tasktail.Event
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != string(eventchan.ProviderBackgroundTaskOutput) {
 			return
 		}
@@ -243,7 +243,7 @@ func collectBackgroundTaskOutputFrames(app *App) func() []tasktail.Event {
 			frames = append(frames, evt)
 			mu.Unlock()
 		}
-	}
+	})
 	return func() []tasktail.Event {
 		mu.Lock()
 		defer mu.Unlock()
