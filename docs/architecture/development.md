@@ -143,8 +143,9 @@ Markdown) runs every frontend and Vitest goal, as it runs every CI suite.
 
 It does not reach:
 
-- a test that reads a directory, a glob or the whole tree outside
-  `internal/treecheck`, or a file whose path it builds from parts;
+- a test that reads a directory or a glob outside its own package, or a
+  file whose path it builds from parts (whole-tree reads live in
+  `internal/treecheck`, which every Go change selects);
 - `docs/references/`, which `internal/treecheck` scans, when no Go file
   changed;
 - build tag and platform variants other than `go-vet`'s `nogui` and

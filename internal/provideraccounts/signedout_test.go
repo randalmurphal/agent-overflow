@@ -121,7 +121,7 @@ func TestARefusedHuskLeavesTheExistingCredentialIntact(t *testing.T) {
 // one — to "avoid the double check", or because a test helper made it look
 // routine — would reopen exactly the hole that costs an account its login,
 // with nothing failing to say so. This pins who may call them, in the style of
-// TestNoSecurityCallsOutsideTheKeychainSeam.
+// internal/treecheck's NoSecurityCallsOutsideTheKeychainSeam.
 func TestRawCredentialWritesStayBehindTheSignOutRefusal(t *testing.T) {
 	allowedCallers := map[string]map[string]bool{
 		"storeCredentialAt": {

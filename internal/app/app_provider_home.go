@@ -13,10 +13,11 @@
 // session-fork writer and the authenticated rate-limit probe all resolved
 // against the developer's real home.
 //
-// TestAppLayerResolvesProviderHomesThroughOneSeam (app_provider_home_test.go)
-// is the enforcement: a bare os.UserHomeDir() in app_*.go,
-// internal/provider/, internal/claudeconfig or internal/codexconfig fails
-// the build's test run unless it is on the allowlist there.
+// AppLayerResolvesProviderHomesThroughOneSeam
+// (internal/treecheck/provider_home_seam_test.go) is the enforcement: a bare
+// os.UserHomeDir() in app_*.go, internal/provider/, internal/claudeconfig or
+// internal/codexconfig fails the build's test run unless it is on the
+// allowlist there.
 package app
 
 import (

@@ -6,7 +6,8 @@ import "agent-overflow/internal/eventchan"
 //
 // thread:updated is deliberately omitted here: its unexported token lives in
 // thread_announce.go so only ThreadAnnouncer can construct a thread:updated
-// event under the announce lock (TestThreadUpdatedFramesComeFromTheAnnouncer).
+// event under the announce lock (internal/treecheck's
+// TestThreadUpdatedFramesComeFromTheAnnouncer).
 const (
 	ProjectUpdatedChannel         = eventchan.Typed[ProjectUpdateEvent](eventchan.ProjectUpdated)
 	AsyncQuestionsChangedChannel  = eventchan.Typed[AsyncQuestionsChangedEvent](eventchan.ProviderAsyncQuestionsChanged)

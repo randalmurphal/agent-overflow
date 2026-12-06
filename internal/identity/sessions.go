@@ -227,7 +227,7 @@ func (s *Sessions) OnLinksReleased(fn func(threadIDs []string)) {
 
 // linksReleased hands threadIDs to the OnLinksReleased function. Every call
 // of a store write that ends sessions passes what it released here
-// (TestNoCallerDropsTheThreadsASessionEndReleased).
+// (internal/treecheck's NoCallerDropsTheThreadsASessionEndReleased).
 func (s *Sessions) linksReleased(threadIDs []string) {
 	if len(threadIDs) == 0 {
 		return

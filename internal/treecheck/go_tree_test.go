@@ -36,6 +36,18 @@ func TestEveryGoFile(t *testing.T) {
 		containerListCheck(),
 		sharedStringHelpersCheck(),
 		sortedKeysCheck(),
+		localWaitForCheck(),
+		surfacesGateCheck(),
+		keychainSeamCheck(),
+		gitSpawnCheck(),
+		forksTripwireCheck(reporoot.Dir(t)),
+		providerHomeSeamCheck(),
+		threadOriginCheck(),
+		sessionEndLinksCheck(),
+		pageCookieOriginCheck(),
+		cookieNamedByHandCheck(),
+		trackerStringTagCheck(),
+		wholeTreeReadersCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {

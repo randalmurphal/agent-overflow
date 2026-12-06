@@ -1,16 +1,9 @@
 package app
 
 import (
-	"go/ast"
-	"go/token"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-
-	"agent-overflow/internal/testutil/reporoot"
 )
 
 // testProviderHome is the provider home the App resolves: the fixture's own
@@ -37,7 +30,8 @@ func testProviderProjectsDir(t *testing.T, app *App) string {
 }
 
 // TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride is the BEHAVIOR
-// half of the rule the source scan below enforces structurally.
+// half of the rule internal/treecheck's
+// AppLayerResolvesProviderHomesThroughOneSeam enforces structurally.
 //
 // It stands in for a keep-home boot: `$HOME` is a real, populated directory
 // that is NOT the harness's, exactly as `AO_HARNESS_KEEP_HOME=1` leaves it,
@@ -114,158 +108,4 @@ func TestProviderHomeFallsBackToTheOSHomeWithoutAnOverride(t *testing.T) {
 	if got != want {
 		t.Fatalf("providerHome = %q, want the OS home %q", got, want)
 	}
-}
-
-// providerHomeSeamScanRoots are the trees whose non-test Go files may not
-// resolve a provider home for themselves. They are the three places a
-// `~/.claude` or `~/.codex` path is actually built: the App layer, the
-// provider packages, and the two shared-config adapters that WRITE into a
-// provider home.
-var providerHomeSeamScanRoots = []string{
-	"internal/app",
-	"internal/provider",
-	"internal/claudeconfig",
-	"internal/codexconfig",
-	"internal/agyconfig",
-}
-
-// providerHomeSeamAllowlist names the files whose os.UserHomeDir() call was
-// individually verified NOT to be a provider-home resolution. Each entry
-// carries the reason, because an unexplained entry is how an allowlist stops
-// being a review.
-//
-// Adding a file here is a claim that the call resolves something else
-// entirely. If it resolves `<home>/.claude` or `<home>/.codex`, it belongs on
-// App.providerHome() instead (app_provider_home.go).
-var providerHomeSeamAllowlist = map[string]string{
-	"app_startup.go": "the config-dir fallback (~/ as the data root when os.UserConfigDir fails), " +
-		"not a provider home — the provider credential home two blocks below it goes through providerHome()",
-	"app_threads.go": "the cwd a terminal thread opens in when it has no project, " +
-		"a working directory rather than a provider path",
-	"app_provider_account_env.go": "providerProbeWorkDir: the project-free cwd every account probe is " +
-		"pinned to. A cwd, not a provider home — the probe's own home comes from its ProbeConfig",
-	"app_provider_home.go": "the seam itself",
-	"app_downloads.go": "downloadsDir: the user's Downloads folder a saved file lands in, not a provider home; " +
-		"an isolated boot (downloadsIsolated) never reads it",
-}
-
-// TestAppLayerResolvesProviderHomesThroughOneSeam fails on a bare
-// os.UserHomeDir() (or os.Getenv("HOME") / os.Getenv("USERPROFILE")) in the
-// code that builds provider paths.
-//
-// The rule exists because AO_HARNESS_KEEP_HOME is documented as READ-ONLY
-// WIDENING: an isolated boot keeps the real `$HOME` so provider CHILD
-// processes see it, while the backend's own resolution stays pinned under
-// `<dataRoot>/home`. Before this test, exactly two call sites honoured the
-// pin and the rest read `$HOME` — which put the MCP config writer, the
-// Claude memory-directory mkdir, the session-fork writer and an
-// authenticated rate-limit probe on the developer's real provider home.
-//
-// A found call is not automatically a bug; it is automatically a REVIEW. Move
-// it onto App.providerHome() (or inject the home, for a package under
-// internal/), or add the file to providerHomeSeamAllowlist with the reason.
-//
-// The sibling enforcement is TestMockedBootModesShareOneIsolationHelper
-// (main_soak_test.go), which pins the isolation itself; this one pins who is
-// allowed to look past it.
-func TestAppLayerResolvesProviderHomesThroughOneSeam(t *testing.T) {
-	t.Parallel()
-	var offenders []string
-	for _, root := range providerHomeSeamScanRoots {
-		for _, path := range scanFilesUnder(t, root) {
-			base := filepath.Base(path)
-			if _, ok := providerHomeSeamAllowlist[base]; ok {
-				continue
-			}
-			for _, call := range homeResolvingCalls(t, path) {
-				offenders = append(offenders, path+": "+call)
-			}
-		}
-	}
-	if len(offenders) > 0 {
-		t.Errorf(
-			"these files resolve a home directory for themselves instead of going through the one "+
-				"provider-home seam (App.providerHome / an injected home parameter):\n  %s\n\n"+
-				"AO_HARNESS_KEEP_HOME leaves the real $HOME in place for provider CHILD processes; the "+
-				"backend's own `~/.claude` / `~/.codex` resolution must stay pinned under the isolated "+
-				"data root, or an isolated boot writes into the developer's real provider state. "+
-				"Route it through App.providerHome(), inject the home (internal/AGENTS.md: \"Provider "+
-				"homes are injected, never resolved here\"), or add the file to "+
-				"providerHomeSeamAllowlist with the reason it is not a provider path.",
-			strings.Join(offenders, "\n  "),
-		)
-	}
-}
-
-// scanFilesUnder lists the non-test .go files under root, a slash path from
-// the checkout's root, as slash paths from the checkout's root.
-func scanFilesUnder(t *testing.T, root string) []string {
-	t.Helper()
-	var out []string
-	err := fs.WalkDir(os.DirFS(reporoot.Dir(t)), root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		out = append(out, path)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk %s: %v", root, err)
-	}
-	if len(out) == 0 {
-		t.Fatalf("no Go sources under %s", root)
-	}
-	return out
-}
-
-// homeResolvingCalls returns a description of every home-resolving call in
-// one file. Comments are deliberately NOT scanned — several of these files
-// explain the seam in prose and must be able to name the function.
-func homeResolvingCalls(t *testing.T, path string) []string {
-	t.Helper()
-	fset := token.NewFileSet()
-	file, err := reporoot.ParseGoFile(t, fset, path, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", path, err)
-	}
-	var found []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != "os" {
-			return true
-		}
-		switch sel.Sel.Name {
-		case "UserHomeDir":
-			found = append(found, "os.UserHomeDir() at line "+lineOf(fset, call.Pos()))
-		case "Getenv":
-			if len(call.Args) != 1 {
-				return true
-			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			switch lit.Value {
-			case `"HOME"`, `"USERPROFILE"`:
-				found = append(found, "os.Getenv("+lit.Value+") at line "+lineOf(fset, call.Pos()))
-			}
-		}
-		return true
-	})
-	return found
-}
-
-func lineOf(fset *token.FileSet, pos token.Pos) string {
-	return strconv.Itoa(fset.Position(pos).Line)
 }

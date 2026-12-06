@@ -1,61 +1,55 @@
-package trackerapi
+package treecheck
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// The scrub of an answer body covers the text one JSON decode produces.
+// trackerStringTagCheck: the scrub of a tracker answer body
+// (internal/tracker/trackerapi) covers the text one JSON decode produces.
 // The json `string` tag option decodes a string value a second time when
 // the field's kind is a string, so a credential written with a doubled
 // escape would reach it unseen. Structure cannot forbid a tag, so this
-// test does: under internal/tracker the option is allowed only on a field
-// whose type is spelled as a built-in number or bool, which a second
-// decode cannot turn into text. A named type is refused whatever its
-// kind, since its spelling does not show it.
-func TestStringTagOptionOnlyOnNumbers(t *testing.T) {
-	t.Parallel()
-	fset := token.NewFileSet()
+// check does: under internal/tracker, tests included and testdata left
+// out, the option is allowed only on a field whose type is spelled as a
+// built-in number or bool, which a second decode cannot turn into text. A
+// named type is refused whatever its kind, since its spelling does not
+// show it.
+func trackerStringTagCheck() goFileCheck {
 	fields := 0
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == "testdata" {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			field, ok := n.(*ast.Field)
-			if !ok || field.Tag == nil {
+	var refused []string
+	return goFileCheck{
+		name: "StringTagOptionOnlyOnNumbers",
+		visit: func(fset *token.FileSet, rel string, file *ast.File) {
+			if !strings.HasPrefix(rel, "internal/tracker/") || strings.Contains("/"+rel, "/testdata/") {
+				return
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				field, ok := n.(*ast.Field)
+				if !ok || field.Tag == nil {
+					return true
+				}
+				fields++
+				if stringOptionRefused(field) {
+					refused = append(refused, fmt.Sprintf("%s: the json `string` option on a field that is not a built-in number or bool can decode a string twice, past the answer scrub", fset.Position(field.Pos())))
+				}
 				return true
+			})
+		},
+		report: func(t *testing.T) {
+			for _, problem := range refused {
+				t.Error(problem)
 			}
-			fields++
-			if stringOptionRefused(field) {
-				t.Errorf("%s: the json `string` option on a field that is not a built-in number or bool can decode a string twice, past the answer scrub", fset.Position(field.Pos()))
+			if fields == 0 {
+				t.Fatal("found no tagged field under internal/tracker")
 			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fields == 0 {
-		t.Fatal("found no tagged field under internal/tracker")
+		},
 	}
 }
 

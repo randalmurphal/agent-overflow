@@ -2,9 +2,9 @@
 // this repository opens, plus the origins those surfaces serve bytes
 // from. It holds no behaviour: nothing dispatches on it, and importing
 // it costs one slice of structs. Its value is that the gate in
-// surfaces_gate_test.go reads the source tree and fails when a listener
-// or an HTTP route exists here without a row — so a new surface cannot
-// arrive unnoticed, only unremarked-upon.
+// internal/treecheck/surfaces_gate_test.go reads the source tree and fails
+// when a listener or an HTTP route exists here without a row — so a new
+// surface cannot arrive unnoticed, only unremarked-upon.
 //
 // Why an inventory rather than a review habit. The worked case is
 // /design/, which served agent-written files at the SPA origin with no
@@ -1585,8 +1585,9 @@ var Origins = []Origin{
 			"listeners on one node rather than a second tailnet node: the " +
 			"one thing a shared HOST still leaks is cookies, and the app's " +
 			"page cookie is honoured only by routes that also check an " +
-			"exact-port Origin allow-list (pagecookie_contract_test.go " +
-			"enumerates every reader and proves each refuses a request " +
+			"exact-port Origin allow-list (internal/treecheck's " +
+			"page_cookie_test.go enumerates every reader and " +
+			"pagecookie_contract_test.go proves each refuses a request " +
 			"from a preview origin). Dev-server headers remain the upstream's; " +
 			"confined file responses use no-store, nosniff and no-referrer " +
 			"without adding a script policy that breaks the generated page.",

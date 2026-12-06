@@ -167,8 +167,9 @@ func ObserveGoSources(t testing.TB) {
 // Walk walks the tree at rel, a slash-separated path relative to the
 // checkout's root, as filepath.WalkDir does, and leaves out .git and every
 // path the checkout's .gitignore files ignore: build output such as bin/,
-// frontend/dist/ and node_modules/. fn receives absolute paths. A test that
-// reads the source tree walks it with Walk.
+// frontend/dist/ and node_modules/. fn receives absolute paths. GoFiles and
+// ObserveGoSources walk with it; a test that reads the whole Go tree belongs
+// in internal/treecheck.
 //
 // Go keys a cached test result by every directory listing the test reads,
 // each entry's modification time included. Build output is rewritten by

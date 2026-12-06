@@ -1,8 +1,12 @@
-package app
+package treecheck
 
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
+	"path"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -12,9 +16,9 @@ import (
 // permanently blank, and nothing downstream can tell that apart from a thread
 // whose workspace genuinely had nothing to report.
 //
-// This test makes forgetting structural rather than remembered. Every
-// new-thread composite literal in the repository must either set Origin itself
-// or be listed below with the reason it does not.
+// threadOriginCheck makes forgetting structural rather than remembered. Every
+// new-thread composite literal in packagesThatCreateThreads must either set
+// Origin itself or be listed below with the reason it does not.
 //
 // The literals are found by shape: a store.Thread (or, inside package store, a
 // bare Thread) with a CreatedAt key. That key is what separates a row being
@@ -38,12 +42,24 @@ var packagesThatCreateThreads = []string{
 	"internal/sessionimport",
 }
 
-func TestEveryNewThreadRecordsWhereItCameFrom(t *testing.T) {
-	t.Parallel()
+func threadOriginCheck() goFileCheck {
+	sources := map[string]int{}
 	found := 0
-	for _, dir := range packagesThatCreateThreads {
-		for name, file := range parsePackageFiles(t, dir) {
-			path := dir + "/" + name
+	var missing []string
+	declared := map[string]bool{}
+	return goFileCheck{
+		name: "ThreadOriginIsRecordedAtCreation",
+		visit: func(_ *token.FileSet, rel string, file *ast.File) {
+			dir := path.Dir(rel)
+			if strings.HasSuffix(rel, "_test.go") || !slices.Contains(packagesThatCreateThreads, dir) {
+				return
+			}
+			sources[dir]++
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					declared[fmt.Sprintf("%s:%s", rel, fn.Name.Name)] = true
+				}
+			}
 			ast.Inspect(file, func(n ast.Node) bool {
 				fn, ok := n.(*ast.FuncDecl)
 				if !ok {
@@ -58,49 +74,46 @@ func TestEveryNewThreadRecordsWhereItCameFrom(t *testing.T) {
 					if literalHasKey(lit, "Origin") {
 						return true
 					}
-					key := fmt.Sprintf("%s:%s", path, fn.Name.Name)
+					key := fmt.Sprintf("%s:%s", rel, fn.Name.Name)
 					if _, exempt := threadLiteralsThatDoNotSetOriginThemselves[key]; !exempt {
-						t.Errorf(
-							"%s builds a thread without setting Origin.\n"+
-								"Creation provenance is write-once, so a row that misses it here can never "+
-								"acquire it. Either set Origin (observe the workspace, or inherit a parent's), "+
-								"or add %q to threadLiteralsThatDoNotSetOriginThemselves with the reason.",
-							key, key,
-						)
+						missing = append(missing, key)
 					}
 					return true
 				})
 				return false
 			})
-		}
-	}
-	if found == 0 {
-		t.Fatal("scanned every thread-creating package and found no new-thread literals; the shape test has drifted")
-	}
-}
-
-// TestEveryOriginExemptionStillExists keeps the exemption list from outliving
-// the code it describes. A stale entry is worse than no entry: it reads as a
-// considered decision about a function that has since been rewritten.
-func TestEveryOriginExemptionStillExists(t *testing.T) {
-	t.Parallel()
-	seen := map[string]bool{}
-	for _, dir := range packagesThatCreateThreads {
-		for name, file := range parsePackageFiles(t, dir) {
-			path := dir + "/" + name
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok {
-					continue
+		},
+		report: func(t *testing.T) {
+			for _, dir := range packagesThatCreateThreads {
+				if sources[dir] == 0 {
+					t.Fatalf("no production sources found under %s", dir)
 				}
-				seen[fmt.Sprintf("%s:%s", path, fn.Name.Name)] = true
 			}
-		}
-	}
-	for key, reason := range threadLiteralsThatDoNotSetOriginThemselves {
-		if !seen[key] {
-			t.Errorf("exemption %q (%s) names a function that no longer exists; drop or update the entry", key, reason)
-		}
+			t.Run("EveryNewThreadRecordsWhereItCameFrom", func(t *testing.T) {
+				for _, key := range missing {
+					t.Errorf(
+						"%s builds a thread without setting Origin.\n"+
+							"Creation provenance is write-once, so a row that misses it here can never "+
+							"acquire it. Either set Origin (observe the workspace, or inherit a parent's), "+
+							"or add %q to threadLiteralsThatDoNotSetOriginThemselves with the reason.",
+						key, key,
+					)
+				}
+				if found == 0 {
+					t.Fatal("scanned every thread-creating package and found no new-thread literals; the shape test has drifted")
+				}
+			})
+			// The exemption list must not outlive the code it describes. A
+			// stale entry is worse than no entry: it reads as a considered
+			// decision about a function that has since been rewritten.
+			t.Run("EveryOriginExemptionStillExists", func(t *testing.T) {
+				for key, reason := range threadLiteralsThatDoNotSetOriginThemselves {
+					if !declared[key] {
+						t.Errorf("exemption %q (%s) names a function that no longer exists; drop or update the entry", key, reason)
+					}
+				}
+			})
+		},
 	}
 }
 

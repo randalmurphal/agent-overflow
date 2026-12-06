@@ -1,11 +1,10 @@
-package main
+package treecheck
 
 import (
 	"go/ast"
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -108,34 +107,16 @@ func TestNoFileOnlyMacOSCompilesDeclaresAnExportedConstant(t *testing.T) {
 	}
 }
 
-// eachConstrainedGoFile calls visit for every Go file of the tree whose name
-// or //go:build line constrains where it compiles, with its path from the
-// repository root and its path on disk.
+// eachConstrainedGoFile calls visit for every Go file reporoot.GoFiles lists
+// whose name or //go:build line constrains where it compiles, with its path
+// from the repository root and its path on disk.
 func eachConstrainedGoFile(t *testing.T, visit func(rel, path string, expr constraint.Expr)) {
 	t.Helper()
-	root := reporoot.Dir(t)
-	walkErr := reporoot.Walk(t, ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if path != root && strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
+	for _, rel := range reporoot.GoFiles(t) {
+		path := reporoot.Path(t, rel)
 		if expr := fileConstraint(t, path); expr != nil {
-			rel, _ := filepath.Rel(root, path)
-			visit(filepath.ToSlash(rel), path, expr)
+			visit(rel, path, expr)
 		}
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatalf("walk the tree: %v", walkErr)
 	}
 }
 
@@ -144,7 +125,7 @@ func eachConstrainedGoFile(t *testing.T, visit func(rel, path string, expr const
 // the macOS job's from the CI workflow and the go-lint-host-files recipe.
 func exhaustiveLintTargets(t *testing.T) []lintTarget {
 	t.Helper()
-	recipe := makefileRecipe(t, "go-lint-whole-tree")
+	recipe := reporoot.MakefileRecipe(t, "go-lint-whole-tree")
 
 	var host [][]string
 	hostPass := regexp.MustCompile(`(?m)^\t\$\(GO_LINT_WHOLE_TREE\) --enable-only exhaustive(,unused)?(?: --build-tags (\S+))? \./\.\.\.$`)
@@ -169,7 +150,7 @@ func exhaustiveLintTargets(t *testing.T) []lintTarget {
 		windows = append(windows, splitTags(strings.Trim(tags, `"`)))
 	}
 
-	workflow, err := os.ReadFile(".github/workflows/ci.yml")
+	workflow, err := os.ReadFile(reporoot.Path(t, ".github/workflows/ci.yml"))
 	if err != nil {
 		t.Fatalf("read the CI workflow: %v", err)
 	}
@@ -177,7 +158,7 @@ func exhaustiveLintTargets(t *testing.T) []lintTarget {
 	if !strings.Contains(macOSJob, "run: make go-lint-host-files\n") {
 		t.Fatal("the CI workflow's macOS job no longer runs make go-lint-host-files")
 	}
-	if hostFiles := makefileRecipe(t, "go-lint-host-files"); !strings.Contains(hostFiles, "\t$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages\n") {
+	if hostFiles := reporoot.MakefileRecipe(t, "go-lint-host-files"); !strings.Contains(hostFiles, "\t$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages\n") {
 		t.Fatalf("the go-lint-host-files recipe no longer runs exhaustive with no build tag over the packages it finds:\n%s", hostFiles)
 	}
 
