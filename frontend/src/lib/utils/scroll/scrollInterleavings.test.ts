@@ -553,9 +553,13 @@ describe('scroll interleavings — ops × states frame invariants', () => {
   // whatever the system does next, until a down gesture of their own arrives
   // at the bottom. The generator weights small upward moves and short
   // rebounds, the shapes a trackpad makes when a reader stops, between
-  // streaming growth, engine compensations, quiescence and the bottom
-  // restores quiet work issues.
-  const REVERSAL_STEPS = ['grow', 'grow', 'rebound', 'rebound', 'compensate', 'idle', 'yield', 'lease', 'frames'] as const;
+  // streaming growth, shrink clamps, elastic samples, engine compensations,
+  // quiescence and the bottom restores quiet work issues. (A synthesized
+  // scrollend reaches the timeline's quiet work, not this controller;
+  // readerQuiescence.browser.test.ts covers that edge.)
+  const REVERSAL_STEPS = [
+    'grow', 'grow', 'rebound', 'rebound', 'shrink', 'elastic', 'compensate', 'idle', 'yield', 'lease', 'frames',
+  ] as const;
 
   it.each(FUZZ_SEEDS)('a slight upward scroll stays escaped until a down gesture arrives, seed $seed', async ({ seed }) => {
     const rng = seededFraction(seed);
@@ -591,6 +595,31 @@ describe('scroll interleavings — ops × states frame invariants', () => {
           if (nudge < 1) break;
           fireWheel(scrollEl, nudge);
           geom.scrollTop += nudge;
+          fireScroll(scrollEl);
+          break;
+        }
+        case 'shrink': {
+          // Content shrinks under the reader; the native clamp may carry
+          // them to the bottom, which is not their arrival.
+          // The clamp's scroll event precedes the resize observation, as a
+          // frame's scroll steps precede its resize observations.
+          const px = 5 + Math.floor(rng() * 40);
+          geom.scrollHeight -= px;
+          geom.contentHeight -= px;
+          if (geom.scrollTop > bottomTarget()) {
+            geom.scrollTop = bottomTarget();
+            fireScroll(scrollEl);
+          }
+          getRO().fire(contentEl, geom.contentHeight);
+          break;
+        }
+        case 'elastic': {
+          // A momentum tail reports a sample past the bottom, then settles
+          // where the reader was. No reader input is involved.
+          const top = geom.scrollTop;
+          geom.scrollTop = bottomTarget() + 2 + Math.floor(rng() * 10);
+          fireScroll(scrollEl);
+          geom.scrollTop = top;
           fireScroll(scrollEl);
           break;
         }

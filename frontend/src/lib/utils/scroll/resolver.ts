@@ -36,12 +36,12 @@ export function resolveReconnectCatchup(input: {
   return input.growth > input.viewport || input.reducedMotion ? 'snap' : 'glide';
 }
 
-// Auto-follow re-stick band: a DOWN-direction scroll that lands within
-// this many pixels of the bottom flips the user back to sticky, and the
-// same tolerance decides "the DOM is already pinned" for the engine
-// compensation resolver's anchor-redirect. Matches react-virtuoso's
-// `atBottomThreshold` default — tolerates row-height estimation +
-// browser scrollTop rounding that routinely lands 1-3px short during
+// Auto-follow landing band: a down gesture that asked for more travel than
+// this may land within this many pixels of the bottom and re-stick (a
+// smaller one must reach the bottom clamp; see `downLandingTolerancePx` in
+// intent.ts). The same tolerance decides "the DOM is already pinned" for the
+// engine compensation resolver's anchor-redirect. Tolerates row-height
+// estimation and scrollTop rounding that routinely land 1-3px short during
 // streaming.
 export const AUTO_FOLLOW_BOTTOM_EPSILON_PX = 4;
 

@@ -105,6 +105,12 @@ describe('scroll architecture static contracts', () => {
 
     expect(count(intentCode, /\bsetEscaped\(false\)/)).toBe(1);
     expect(functionBody(intentCode, 'restickFromUserInput')).toMatch(/\bsetEscaped\(false\)/);
+    // Its callers are the three arrival proofs: a down input while clamped, a
+    // down gesture's landing, and a custom scrollbar released at the bottom.
+    expect(count(intentCode, /\brestickFromUserInput\(/)).toBe(4);
+    expect(functionBody(intentCode, 'recordRecentDownIntent')).toMatch(/\brestickFromUserInput\(source, 'clamped'\)/);
+    expect(functionBody(intentCode, 'handleScroll')).toMatch(/\brestickFromUserInput\('scroll', landedAtBottom \? 'landed' : 'aimed-end'\)/);
+    expect(functionBody(intentCode, 'noteOverlayScrollbarEnd')).toMatch(/\brestickFromUserInput\('scrollbar', 'scrollbar-release'\)/);
     expect(count(intentCode, /\bdeps\.setEscaped\(/)).toBe(2);
     expect(functionBody(intentCode, 'setEscapedFromLock')).toMatch(/\bdeps\.setEscaped\(next\)/);
     const internalCalls = intentCode.match(/\bsetEscapedFromLock\(([^)]*)\)/g) ?? [];

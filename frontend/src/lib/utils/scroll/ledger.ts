@@ -204,6 +204,15 @@ export function readbackEpsilon(grid: ScrollGrid): number {
   return Math.min(0.75, Math.max(0.5, quantum / 2 + 0.05));
 }
 
+/**
+ * How far from the bottom a scroller may read and still sit at its clamp: the
+ * ledger's clamp band plus this engine's readback jitter. Only a scroller this
+ * close has nowhere left to go down.
+ */
+export function bottomClampTolerancePx(grid: ScrollGrid): number {
+  return LEDGER_CLAMP_TOLERANCE_PX + readbackEpsilon(grid);
+}
+
 function withInstantScrollBehavior<T>(scrollEl: HTMLElement, fn: () => T): T {
   const original = scrollEl.style.scrollBehavior;
   const suppress = original !== '' && original !== 'auto';

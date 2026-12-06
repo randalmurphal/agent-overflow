@@ -27,14 +27,14 @@ import { observedScrollTopFromEvent, recordScrollEventObservation } from './even
 import { wheelDeltaPx } from './overlayScrollbar';
 import { isMacPlatform } from '../platform';
 
-const RECENT_DOWN_INTENT_WINDOW_MS = 250;
+export const RECENT_DOWN_INTENT_WINDOW_MS = 250;
 const SCROLLBAR_DRAG_SESSION_FAILSAFE_MS = 30_000;
 // Gap between consecutive wheel events belonging to the same continuous
 // trackpad or mouse gesture session.
 const GESTURE_SESSION_GAP_MS = 160;
 // Idle tail after the last attributed reader input or scroll event before
 // quiet housekeeping resumes and any unacknowledged `scrollBy` epoch retires.
-const READER_SCROLL_IDLE_MS = 180;
+export const READER_SCROLL_IDLE_MS = 180;
 
 export const UP_KEYS: ReadonlySet<string> = new Set(['PageUp', 'ArrowUp', 'Home']);
 export const DOWN_KEYS: ReadonlySet<string> = new Set(['PageDown', 'ArrowDown', 'End']);
@@ -266,8 +266,9 @@ export interface ScrollIntent {
 }
 
 /**
- * What proved a re-stick. Each value is constructed only beside the comparison
- * that proves it, so a new caller cannot re-stick from proximity alone.
+ * What proved a re-stick, written to the `scroll.restick.input` trace. The
+ * three call sites, each beside the comparison that proves its value, are
+ * pinned by scrollContracts.static.test.ts.
  * - `clamped`: a down input while the scroller already sits at the bottom clamp.
  * - `landed`: a down gesture's scroll landed within its landing tolerance.
  * - `aimed-end`: a down gesture's scroll landed on the end it aimed at.

@@ -17,14 +17,14 @@ import {
   type ScrollIntentDeps,
 } from './intent';
 import type { ChokepointWriteKind } from './chokepoint';
-import { readbackEpsilon, type LedgerObservation } from './ledger';
+import { bottomClampTolerancePx, type LedgerObservation } from './ledger';
 import type { ScrollGrid } from './grid';
-
-const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
 import type { AttributedReaderInput } from './types';
+
+const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 
 // Fake clock helper for time-window tests (down-intent window, gesture
 // sessions, reader-scroll idle tail).
@@ -115,7 +115,7 @@ function harness(
     pauseDepth: () => 0,
     isScrollable: () => scrollEl.scrollHeight > scrollEl.clientHeight,
     distanceFromBottom: () => state.distanceFromBottom,
-    bottomClampTolerancePx: () => ARRIVAL_DISTANCE_PX + readbackEpsilon(UNIT_GRID),
+    bottomClampTolerancePx: () => bottomClampTolerancePx(UNIT_GRID),
     spring,
     observeScrollTop: (rawTop: number): LedgerObservation => {
       if (state.elasticNext || rawTop < 0) {

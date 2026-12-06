@@ -811,7 +811,8 @@ editor consumes is neither escape nor down intent.
 
 Down input (wheel, key, touch) is the only consent path for re-sticking
 after escape, and it re-sticks on arrival, not proximity
-(`restickFromUserInput` takes the `ArrivalProof` that justified it). The
+(`restickFromUserInput` traces the `ArrivalProof` that justified it, and a
+static test pins its three call sites). The
 travel a gesture's inputs ask for (for touch, the finger's travel, not the
 unknown fling) sets how close it must land: one that asks for more than
 `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance (rounding, OS
@@ -982,8 +983,8 @@ Architectural guardrails:
   (except `grid.ts`'s detached calibration probe) or inside
   `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
   transcript container under `components/chat/` with `use:nestedScroll`;
-  clear a reader's escape only in intent's `restickFromUserInput` (which
-  takes an `ArrivalProof`) and the controller's `markAtBottom`; keep the
+  clear a reader's escape only in intent's `restickFromUserInput` (called
+  only from its three arrival proofs) and the controller's `markAtBottom`; keep the
   landing band out of the immediate re-stick; classify `scroll` events
   without a deferred timer.
 - Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
