@@ -49,6 +49,13 @@ export interface WriteChokepointDeps {
 }
 
 export interface WriteChokepoint {
+  /**
+   * Whether a follow write must yield because live `scrollTop` already shows
+   * upward travel the ledger has not observed yet (the reader's scroll event is
+   * still queued). `writeFollow` applies it; a follow placement made through
+   * a caller's own write callback asks it directly.
+   */
+  followBlocked(caller: FollowWriteCaller): boolean;
   /** Autonomous bottom-follow `scrollTop = value` write (spring ticks, contentRO, anchorRedirect, reconnect). */
   writeFollow(
     caller: FollowWriteCaller,
@@ -182,6 +189,26 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
     return SCROLL_WRITE_CALLER_META[caller].kind;
   }
 
+  function traceFollowYield(caller: FollowWriteCaller, requested: number | null, liveTop: number, travel: number): void {
+    if (!isUiRenderTraceEnabled()) return;
+    trace('scroll.follow.yield', () => ({
+      caller,
+      requested: requested === null ? null : Math.round(requested),
+      liveTop: Math.round(liveTop),
+      travel: Math.round(travel),
+      ...deps.traceState(),
+    }));
+  }
+
+  function followBlocked(caller: FollowWriteCaller): boolean {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return false;
+    const unobserved = ledger.detectUnobservedUpwardTravel(scrollEl, deps.scrollGrid());
+    if (!unobserved) return false;
+    traceFollowYield(caller, null, unobserved.liveTop, unobserved.travel);
+    return true;
+  }
+
   function writeFollow(
     caller: FollowWriteCaller,
     value: number,
@@ -206,15 +233,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
 
     const result = ledger.writeFollow(scrollEl, value, bottomTarget, deps.scrollGrid());
     if (!result.written) {
-      if (isUiRenderTraceEnabled()) {
-        trace('scroll.follow.yield', () => ({
-          caller,
-          requested: Math.round(value),
-          liveTop: Math.round(result.liveTop),
-          travel: Math.round(result.travel),
-          ...deps.traceState(),
-        }));
-      }
+      traceFollowYield(caller, value, result.liveTop, result.travel);
       return { status: 'declined', reason: 'unobserved-travel' };
     }
 
@@ -334,6 +353,7 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   }
 
   return {
+    followBlocked,
     writeFollow,
     writePlacement,
     writeShift,

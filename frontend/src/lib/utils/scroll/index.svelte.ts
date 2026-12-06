@@ -286,6 +286,7 @@ export function createUseStickToBottomController(
     }),
   });
   const {
+    followBlocked,
     writeFollow,
     writePlacement,
     writeShift,
@@ -807,24 +808,7 @@ export function createUseStickToBottomController(
         return;
       }
       if (opts.write) {
-        if (scrollEl) {
-          const unobserved = ledger.detectUnobservedUpwardTravel(scrollEl, currentScrollGrid());
-          if (unobserved) {
-            if (isUiRenderTraceEnabled()) {
-              trace('scroll.follow.yield', () => ({
-                caller: opts.caller ?? 'requestBottom.yield',
-                requested: null,
-                liveTop: Math.round(unobserved.liveTop),
-                travel: Math.round(unobserved.travel),
-                isAtBottomState,
-                escapedFromLockState,
-                pauseDepth,
-                isNearBottomState,
-              }));
-            }
-            return;
-          }
-        }
+        if (followBlocked(opts.caller ?? 'requestBottom.yield')) return;
         opts.write();
         return;
       }
