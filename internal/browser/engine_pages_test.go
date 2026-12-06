@@ -21,22 +21,9 @@ func TestEngineClosedPageClosesDriverAndPresentsRemainingTab(t *testing.T) {
 	if _, err := manager.Visibility(t.Context(), access, &show, PageID(secondID)); err != nil {
 		t.Fatalf("visibility: %v", err)
 	}
-	mount, err := manager.AttachPane(access.Caller(), untiedPane)
-	if err != nil {
-		t.Fatalf("attach pane: %v", err)
-	}
+	attachSizedPane(t, manager, engine, access)
 	applied := make(chan string, 8)
 	manager.viewportApplied = func(threadID ThreadID) { applied <- string(threadID) }
-	rect := PaneRect{X: 10, Y: 20, Width: 800, Height: 600, ViewportWidth: 1920, ViewportHeight: 1080, Visible: true}
-	if err := manager.SetPaneRect(MountID(mount.ID), rect); err != nil {
-		t.Fatalf("set pane rect: %v", err)
-	}
-	select {
-	case <-applied:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for active tab layout")
-	}
-	engine.take()
 
 	// The second tab closes itself while the first stays open in the same scope.
 	manager.removeClosedPage(secondFake.Handle())
@@ -54,6 +41,7 @@ func TestEngineClosedPageClosesDriverAndPresentsRemainingTab(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for remaining tab layout")
 	}
+	awaitViewportIdle(t, manager, string(access.ThreadID()))
 	if got := activeTab(manager, access); got != firstID {
 		t.Fatalf("active tab = %q, want %q", got, firstID)
 	}

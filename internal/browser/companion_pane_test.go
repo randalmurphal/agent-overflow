@@ -166,6 +166,7 @@ func TestPanePresentationHidesOthersThenSendsBoundsBeforeShow(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the pane size was never applied")
 	}
+	awaitViewportIdle(t, manager, string(access.ThreadID()))
 
 	calls := engine.take()
 	joined := strings.Join(calls, " ")
