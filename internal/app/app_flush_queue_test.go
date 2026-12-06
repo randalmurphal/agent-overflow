@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/triage"
 )
 
@@ -33,7 +34,7 @@ import (
 func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-codex-ok")
@@ -76,7 +77,7 @@ func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 			t.Fatalf("user_text row should wait for provider echo, got %+v", item)
 		}
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Errorf("pending-send marker not registered after Codex Steer dispatch")
 	}
 
@@ -88,7 +89,7 @@ func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 		"parent_uuid":      "parent-wire-1",
 		"client_id":        "user:3:flush:1",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  thread.ID,
 		TurnIndex: 3,
@@ -196,7 +197,7 @@ func TestDispatchFlush_EchoLandsAfterRowsThatArrivedFirst(t *testing.T) {
 		"provider_item_id": "wire-user-1",
 		"client_id":        "user:3:flush:1",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  thread.ID,
 		TurnIndex: 3,
@@ -353,7 +354,7 @@ func TestDispatchFlush_EmitsQueueFlushedBeforeQueueDrainedSnapshot(t *testing.T)
 func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-codex-fallback")
@@ -385,7 +386,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:fallback", Message: "race"},
 	})
-	flushed := app.triage.LiveStateSnapshotForThread(thread.ID).FlushedItems
+	flushed := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
 	if len(flushed) != 1 {
 		t.Fatalf("pending flushed items: got %+v, want one item", flushed)
 	}
@@ -444,7 +445,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 		"provider_item_id": "wire-fallback",
 		"client_id":        userItemID,
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  thread.ID,
 		TurnIndex: fallbackTurn,
@@ -479,7 +480,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 func TestDispatchFlush_NoSession_DoesNotPersistUserRow(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	thread := testThread("flush-no-session")
@@ -583,12 +584,12 @@ func TestDispatchFlush_PerItemFailure_AbortsBatch(t *testing.T) {
 	}
 	// Pending-send marker must be cleared on the failed item so a
 	// later wire echo can't hijack a future send's correlation.
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Errorf("pending-send marker live after failed dispatch")
 	}
 	// The FAILING item requeues ahead of the unattempted tail (round-13,
 	// CT13-1): dropping it would leave the message in no state at all.
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 3 {
 		t.Fatalf("requeued items: got %d, want 3 (failing item + unattempted tail)", len(requeued))
 	}
@@ -647,7 +648,7 @@ func TestDispatchFlush_CodexSteerTimeoutKeepsPendingConfirmation(t *testing.T) {
 	if flushed := emittedQueueFlushed(rec); len(flushed) != 1 {
 		t.Fatalf("ambiguous timeout should still enter Zone 2, queue_flushed=%+v", flushed)
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatalf("pending-send marker cleared on ambiguous Codex steer timeout")
 	}
 	items, err := app.store.ListTurnItems(thread.ID, 0)
@@ -667,7 +668,7 @@ func TestDispatchFlush_CodexSteerTimeoutKeepsPendingConfirmation(t *testing.T) {
 		"provider_item_id": "wire-timeout",
 		"client_id":        "user:0:flush:1",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -678,7 +679,7 @@ func TestDispatchFlush_CodexSteerTimeoutKeepsPendingConfirmation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EventUserText: %v", err)
 	}
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatalf("pending-send marker still live after provider echo")
 	}
 	row, found, err := app.store.GetThreadItem(thread.ID, "user:0:flush:1")
@@ -716,7 +717,7 @@ func TestConfiguredFlushDispatcher_DoesNotBlockProviderEventHandler(t *testing.T
 	})
 
 	now := time.Now()
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -724,7 +725,7 @@ func TestConfiguredFlushDispatcher_DoesNotBlockProviderEventHandler(t *testing.T
 	}); err != nil {
 		t.Fatalf("EventTurnStart: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventToolStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -819,7 +820,7 @@ func TestEnqueueFlushDispatch_SerializesBatchesForOneThread(t *testing.T) {
 func TestDispatchFlush_StaleGenerationAfterRollbackDropsBatch(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := testThread("flush-stale-generation")
 	thread.Provider = string(provider.Codex)
@@ -835,7 +836,7 @@ func TestDispatchFlush_StaleGenerationAfterRollbackDropsBatch(t *testing.T) {
 		{ID: "queue:stale", Message: "stale queued prompt"},
 	}, staleGeneration)
 
-	if app.triage.HasQueuedFlushItems(thread.ID) {
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("stale flush batch was re-queued after rollback")
 	}
 	if got := app.flushDispatchItemCount(thread.ID); got != 0 {
@@ -1020,7 +1021,7 @@ func TestDispatchFlush_ResolveTurnIndex_ClaudeSkipsActiveTurn(t *testing.T) {
 func TestDispatchFlush_ResolveTurnIndex_AccountsForInFlightPendingSends(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, app.emitWithReplay())
+	app.setTriageRouter(triage.NewRouter(app.store, app.emitWithReplay()))
 
 	thread := testThread("flush-pending-dedup")
 	thread.Provider = string(provider.Claude)
@@ -1053,7 +1054,7 @@ func TestDispatchFlush_ResolveTurnIndex_AccountsForInFlightPendingSends(t *testi
 	}
 
 	// Simulate first flush dispatch: registers pending send at turn 1.
-	app.triage.RegisterPendingFlushResendWithExpectation(thread.ID, "user:1:flush:1", 1, triage.PendingSendExpectation{})
+	app.triageRouter().RegisterPendingFlushResendWithExpectation(thread.ID, "user:1:flush:1", 1, triage.PendingSendExpectation{})
 
 	placement, err := app.resolveUserMessagePlacement(thread, messageFlush)
 	got := placement.responseTurn
@@ -1150,7 +1151,7 @@ func TestDispatchFlush_Claude_EagerPersistAtActiveTurn(t *testing.T) {
 	}
 
 	// The pending send must be registered at the NEXT turn (4), not the active turn (3).
-	head, ok := app.triage.PeekPendingSendHeadForTest(thread.ID)
+	head, ok := app.triageRouter().PeekPendingSendHeadForTest(thread.ID)
 	if !ok {
 		t.Fatalf("no pending send registered after eager-persist dispatch")
 	}
@@ -1179,7 +1180,7 @@ func TestDispatchFlush_Claude_EagerPersistAtActiveTurn(t *testing.T) {
 	// Simulate the provider echo — attachProviderItemIDToUserRow stamps
 	// provider_item_id and emits the upsert that clears Zone 2.
 	echoMeta, _ := json.Marshal(map[string]any{"provider_item_id": echoID})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: thread.ID,
 		TurnIndex: 3, ItemID: flushRow.ID, Content: "queued follow-up",
 		Meta: echoMeta, Timestamp: time.Now(),
@@ -1336,13 +1337,13 @@ func TestDispatchFlush_Claude_EagerPersist_RepositionsAfterContentBeforeEcho(t *
 
 	// The provider echo: Claude consumed the queued message after the tail.
 	// It must carry the uuid minted at dispatch or identity matching rejects it.
-	head, ok := app.triage.PeekPendingSendHeadForTest(thread.ID)
+	head, ok := app.triageRouter().PeekPendingSendHeadForTest(thread.ID)
 	if !ok || head.ExpectedProviderItemID == "" {
 		t.Fatalf("no pending send with a minted uuid after dispatch (ok=%v)", ok)
 	}
 	echoID := head.ExpectedProviderItemID
 	echoMeta, _ := json.Marshal(map[string]any{"provider_item_id": echoID})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: thread.ID,
 		TurnIndex: 3, ItemID: flushID, Content: "feel free to update",
 		Meta: echoMeta, Timestamp: time.Now(),
@@ -1462,13 +1463,13 @@ func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) 
 	// Simulate the interrupt sequence — pre-ack sample + mark, then the
 	// post-ack bookkeeping persists "Stopped by user" after the flush
 	// messages. We need an open turn in triage for this to work.
-	app.triage.Handle(provider.ProviderEvent{
+	app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID,
 		TurnIndex: 3, Timestamp: time.Now(),
 	})
-	interruptedTurn := app.triage.OpenTurnIndex(thread.ID)
-	stampToken := app.triage.MarkFlushSendsInterrupted(thread.ID, interruptedTurn)
-	stoppedID, err := app.triage.MarkInterrupt(thread.ID, triage.InterruptSample{Turn: interruptedTurn}, stampToken, triage.StoppedByUser)
+	interruptedTurn := app.triageRouter().OpenTurnIndex(thread.ID)
+	stampToken := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, interruptedTurn)
+	stoppedID, err := app.triageRouter().MarkInterrupt(thread.ID, triage.InterruptSample{Turn: interruptedTurn}, stampToken, triage.StoppedByUser)
 	if err != nil {
 		t.Fatalf("MarkInterrupt: %v", err)
 	}
@@ -1490,7 +1491,7 @@ func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) 
 	rec.reset()
 
 	// Promote — should bump flush messages after "Stopped by user".
-	promoted := app.triage.PromoteQuietFlushSends(thread.ID, stampToken)
+	promoted := app.triageRouter().PromoteQuietFlushSends(thread.ID, stampToken)
 	if len(promoted) != 2 {
 		t.Errorf("promoted: got %d, want 2", len(promoted))
 	}
@@ -1576,7 +1577,7 @@ func TestDispatchFlush_Claude_NoActiveTurn_DefersLikeCodex(t *testing.T) {
 			t.Fatalf("flush row should not be persisted before echo (deferred path); got %+v", it)
 		}
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("pending-send marker not registered")
 	}
 }
@@ -1705,7 +1706,7 @@ func newAppForFlushQueueRPC(t *testing.T) (*App, *emitRecorder) {
 	app := newTestAppWithStore(t)
 	rec := &emitRecorder{}
 	app.testEmitHook = rec.capture
-	app.triage = triage.NewRouter(app.store, rec.captureChannel)
+	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
 	app.configureTriageQueueCallbacks()
 	return app, rec
 }
@@ -1732,7 +1733,7 @@ func TestStopDropsTheBatchADispatchIsWaitingToSend(t *testing.T) {
 		unlock()
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
-	app.triage.FlushQueuedItems(thread.ID)
+	app.triageRouter().FlushQueuedItems(thread.ID)
 	waitUntil(t, 10*time.Second, func() bool { return app.threadLocks().Refs(thread.ID) == 2 })
 	if err := app.stopSessionLocked(thread.ID); err != nil {
 		unlock()
@@ -1789,7 +1790,7 @@ func TestSessionDeathRestoresQueuedFlushItemsToDraft(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,
@@ -1799,7 +1800,7 @@ func TestSessionDeathRestoresQueuedFlushItemsToDraft(t *testing.T) {
 	}
 	settled := 0
 	settlement := triage.NewFlushSettlement(func(string) { settled++ })
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:         "queue:first",
 		Message:    "first queued",
 		Payload:    json.RawMessage(`{}`),
@@ -1807,7 +1808,7 @@ func TestSessionDeathRestoresQueuedFlushItemsToDraft(t *testing.T) {
 		Settlement: settlement,
 		NoRow:      true,
 	})
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:         "queue:second",
 		Message:    "second queued",
 		Payload:    json.RawMessage(`{}`),
@@ -1817,7 +1818,7 @@ func TestSessionDeathRestoresQueuedFlushItemsToDraft(t *testing.T) {
 
 	app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
 
-	if app.triage.HasQueuedFlushItems(thread.ID) {
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("queued flush items still live after session-death restore")
 	}
 	draft, _, err := app.store.GetThreadDraft(thread.ID)
@@ -1859,7 +1860,7 @@ func TestSessionDeathDraftFailureRequeuesWithoutSettling(t *testing.T) {
 	}
 	settled := 0
 	settlement := triage.NewFlushSettlement(func(string) { settled++ })
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:retry", Message: "still pending", Payload: json.RawMessage(`{}`),
 		EnqueuedAt: 10, Settlement: settlement,
 		NoRow: true,
@@ -1878,7 +1879,7 @@ func TestSessionDeathDraftFailureRequeuesWithoutSettling(t *testing.T) {
 	}
 	// The live requeue carries the original settlement, joined with the
 	// retirement of the durable row the requeue gives it.
-	queued := app.triage.QueuedFlushItems(thread.ID)
+	queued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(queued) != 1 {
 		t.Fatalf("live requeue = %+v, want the message queued once", queued)
 	}
@@ -1903,7 +1904,7 @@ func TestPreInitTeardownRestoresQueuedSendsToDraft(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:         "queue:doa",
 		Message:    "queued while the dead session was starting",
 		Payload:    json.RawMessage(`{}`),
@@ -1917,7 +1918,7 @@ func TestPreInitTeardownRestoresQueuedSendsToDraft(t *testing.T) {
 	if _, ok := app.sessionManager().get(thread.ID); ok {
 		t.Fatal("dead pre-init session still registered after teardown")
 	}
-	if app.triage.HasQueuedFlushItems(thread.ID) {
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("queued flush items still live after DOA teardown")
 	}
 	draft, _, err := app.store.GetThreadDraft(thread.ID)
@@ -1941,7 +1942,7 @@ func TestSessionStatusErrorRestoresQueuedFlushItemsToDraft(t *testing.T) {
 			if err := app.store.CreateThread(thread); err != nil {
 				t.Fatalf("CreateThread: %v", err)
 			}
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:      provider.EventTurnStart,
 				ThreadID:  thread.ID,
 				TurnIndex: 0,
@@ -1949,7 +1950,7 @@ func TestSessionStatusErrorRestoresQueuedFlushItemsToDraft(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("turn start: %v", err)
 			}
-			app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+			app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 				ID:         "queue:handler",
 				Message:    "restore through handler",
 				Payload:    json.RawMessage(`{}`),
@@ -1971,7 +1972,7 @@ func TestSessionStatusErrorRestoresQueuedFlushItemsToDraft(t *testing.T) {
 				draft, _, err = app.store.GetThreadDraft(thread.ID)
 				return err == nil && draft.Content == "restore through handler"
 			})
-			if app.triage.HasQueuedFlushItems(thread.ID) {
+			if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 				t.Fatal("queued flush items still live after handler restore")
 			}
 			if restored := awaitQueueRestored(t, rec); len(restored) != 1 {
@@ -2011,11 +2012,11 @@ func TestSessionDeathRestoresDeferredAndQuietFlushesToDraft(t *testing.T) {
 	// The dispatch claims each message's drafts before its row lands.
 	quietOwner, quietDraft := claimReviewDraftFor(t, app, thread.ID, quiet.ID, 0, false, true)
 	deferredOwner, deferredDraft := claimReviewDraftFor(t, app, thread.ID, "user:1:flush:1", 1, true, true)
-	if err := app.triage.PersistItemQuiet(quiet, nil); err != nil {
+	if err := app.triageRouter().PersistItemQuiet(quiet, nil); err != nil {
 		t.Fatalf("PersistItemQuiet: %v", err)
 	}
-	app.triage.RegisterPendingQuietFlushSendWithExpectation(thread.ID, "queue:quiet", quiet, 0, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	app.triage.NoteFlushRowRetired(thread.ID, "queue:quiet")
+	app.triageRouter().RegisterPendingQuietFlushSendWithExpectation(thread.ID, "queue:quiet", quiet, 0, 10, triage.PendingSendExpectation{ProviderItemID: ""})
+	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:quiet")
 	deferred := store.Item{
 		ID:        "user:1:flush:1",
 		ThreadID:  thread.ID,
@@ -2027,12 +2028,12 @@ func TestSessionDeathRestoresDeferredAndQuietFlushesToDraft(t *testing.T) {
 		CreatedAt: now + 1,
 		UpdatedAt: now + 1,
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:deferred", deferred, 20, triage.PendingSendExpectation{ProviderItemID: ""})
-	app.triage.NoteFlushRowRetired(thread.ID, "queue:deferred")
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:deferred", deferred, 20, triage.PendingSendExpectation{ProviderItemID: ""})
+	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:deferred")
 
 	app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
 
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("pending queued sends still live after session-death restore")
 	}
 	if _, found, err := app.store.GetThreadItem(thread.ID, quiet.ID); err != nil {
@@ -2186,7 +2187,7 @@ func TestDispatchFlush_FailedDispatchKeepsStaleRow(t *testing.T) {
 	// The failing item requeues with its stale marker intact (round-13,
 	// CT13-1): the failure happened BEFORE the cleanup ran, so the retry
 	// obligation must survive for the next dispatch.
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("requeued items: got %d, want 1 (the failing item)", len(requeued))
 	}
@@ -2257,7 +2258,7 @@ func TestDispatchFlush_PostPersistFailureRequeuesWithFreshRowMarker(t *testing.T
 	} else if found {
 		t.Error("stale flush row survived a dispatch that reached the persist")
 	}
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("requeued items: got %d, want 1", len(requeued))
 	}
@@ -2405,8 +2406,8 @@ func TestCodexResendAfterInterrupt_FailedSendRestoresDraft(t *testing.T) {
 		Kind: "user_text", Role: "user", Status: "completed",
 		Summary: "resend me",
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	tok := app.triage.MarkFlushSendsInterrupted(thread.ID, -1)
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
+	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
 	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
 
@@ -2424,11 +2425,11 @@ func TestCodexResendAfterInterrupt_FailedSendRestoresDraft(t *testing.T) {
 		t.Error("anchor for the deleted eager row survived")
 	}
 	// ...the dead-send pending entry is gone...
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("pending-send entry live after failed resend — its echo can never arrive")
 	}
 	// ...nothing is requeued...
-	if requeued := app.triage.QueuedFlushItems(thread.ID); len(requeued) != 0 {
+	if requeued := app.triageRouter().QueuedFlushItems(thread.ID); len(requeued) != 0 {
 		t.Fatalf("requeued items = %+v, want none — recovery is the composer draft", requeued)
 	}
 	// ...the content is back in the composer draft...
@@ -2496,9 +2497,9 @@ func TestCodexResendAfterInterrupt_DraftMergeFailureRequeues(t *testing.T) {
 		Kind: "user_text", Role: "user", Status: "completed",
 		Summary: "resend me",
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	app.triage.NoteFlushRowRetired(thread.ID, "queue:q1")
-	tok := app.triage.MarkFlushSendsInterrupted(thread.ID, -1)
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
+	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:q1")
+	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
 	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
 
@@ -2509,7 +2510,7 @@ func TestCodexResendAfterInterrupt_DraftMergeFailureRequeues(t *testing.T) {
 		t.Error("eager row deleted by a restore whose draft write failed")
 	}
 	// ...so the message falls back to the queue with its identity intact...
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("requeued items: got %d, want 1", len(requeued))
 	}
@@ -2568,7 +2569,7 @@ func TestResendFailureRequeuesTheRenderedReviewComments(t *testing.T) {
 		QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:q1", NoRow: true}},
 	}})
 
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 || requeued[0].Message != resolved.content || requeued[0].StaleUserItemID != rowID {
 		t.Fatalf("requeued = %+v, want the row's summary %q naming row %s", requeued, resolved.content, rowID)
 	}
@@ -2610,7 +2611,7 @@ func TestStartSession_FlushesRequeuedItems(t *testing.T) {
 	}
 
 	// Requeued by a prior session's death drain; no session is live.
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:idle", Message: "flush me", Payload: json.RawMessage(`{}`),
 		EnqueuedAt: 10,
 		NoRow:      true,
@@ -2630,7 +2631,7 @@ func TestStartSession_FlushesRequeuedItems(t *testing.T) {
 	// 2 transition for the dispatched message).
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if !app.triage.HasQueuedFlushItems(thread.ID) {
+		if !app.triageRouter().HasQueuedFlushItems(thread.ID) {
 			for _, c := range rec.snapshot() {
 				if c.Channel != "provider:queue_flushed" {
 					continue
@@ -2676,7 +2677,7 @@ func TestSessionDeathRetriesStaleRowCleanupForQueuedItem(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed stale row: %v", err)
 	}
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:stale", Message: "survived one death",
 		Payload: json.RawMessage(`{}`), EnqueuedAt: 10,
 		StaleUserItemID: "user:0:flush:1",
@@ -2690,7 +2691,7 @@ func TestSessionDeathRetriesStaleRowCleanupForQueuedItem(t *testing.T) {
 	} else if found {
 		t.Error("stale flush row survived the death-drain cleanup retry")
 	}
-	if app.triage.HasQueuedFlushItems(thread.ID) {
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("queued flush items still live after restore")
 	}
 	draft, _, err := app.store.GetThreadDraft(thread.ID)
@@ -2719,7 +2720,7 @@ func TestTeardownDeadPreInitSession_KeepsRequeuedItems(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:survivor", Message: "keep me", Payload: json.RawMessage(`{}`),
 		EnqueuedAt: 10, StaleUserItemID: "user:0:flush:1",
 		NoRow: true,
@@ -2734,7 +2735,7 @@ func TestTeardownDeadPreInitSession_KeepsRequeuedItems(t *testing.T) {
 
 	app.teardownDeadPreInitSession(thread.ID, "preinit-tok")
 
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("queued items after pre-init teardown: got %d, want 1 — the cleanup sweep wiped the requeued message", len(requeued))
 	}
@@ -2794,7 +2795,7 @@ func TestSessionDeathDedupeDispatchCurrentAndPendingFlush(t *testing.T) {
 	}
 	app.flushDispatch.inflightItems[thread.ID] = 1
 	app.flushDispatch.mu.Unlock()
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:same", store.Item{
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:same", store.Item{
 		ID:        "user:1:flush:1",
 		ThreadID:  thread.ID,
 		TurnIndex: 1,
@@ -2805,7 +2806,7 @@ func TestSessionDeathDedupeDispatchCurrentAndPendingFlush(t *testing.T) {
 		CreatedAt: time.Now().UnixMilli(),
 		UpdatedAt: time.Now().UnixMilli(),
 	}, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	app.triage.NoteFlushRowRetired(thread.ID, "queue:same")
+	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:same")
 
 	app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
 
@@ -2916,14 +2917,14 @@ func TestQueueSnapshot_CoversItemMidDispatch(t *testing.T) {
 
 	// Stand in for runFlushDispatchWorker: record the batch under the
 	// pop the way the worker does, without a provider write.
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		app.beginFlushDispatchVisibility(threadID, items)
 	})
 	t.Cleanup(func() { app.endFlushDispatchVisibility(thread.ID) })
-	if !app.triage.FlushQueuedItems(thread.ID) {
+	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("FlushQueuedItems did not dispatch the queued message")
 	}
-	if got := app.triage.QueuedFlushItems(thread.ID); len(got) != 0 {
+	if got := app.triageRouter().QueuedFlushItems(thread.ID); len(got) != 0 {
 		t.Fatalf("triage still holds the batch after the handoff: %+v", got)
 	}
 
@@ -2974,7 +2975,7 @@ func TestGetThreadLiveState_ReturnsServerSideSnapshot(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 7,
@@ -3000,7 +3001,7 @@ func TestGetThreadLiveState_ReturnsServerSideSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal approval: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventApprovalRequest,
 		ThreadID:  thread.ID,
 		TurnID:    "round-1",
@@ -3010,7 +3011,7 @@ func TestGetThreadLiveState_ReturnsServerSideSnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("approval request: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTodoUpdate,
 		ThreadID:  thread.ID,
 		Meta:      json.RawMessage(`{"plan":[{"step":"one","status":"inProgress","id":"1","owner":"helper-agent"}]}`),
@@ -3018,7 +3019,7 @@ func TestGetThreadLiveState_ReturnsServerSideSnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("todo update: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventModelFallback,
 		ThreadID:  thread.ID,
 		ItemID:    "model-fallback:req-live-state",
@@ -3027,7 +3028,7 @@ func TestGetThreadLiveState_ReturnsServerSideSnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("model fallback: %v", err)
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue-flushed", store.Item{
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue-flushed", store.Item{
 		ID:        "user:7:flush:1",
 		ThreadID:  thread.ID,
 		TurnIndex: 7,
@@ -3143,8 +3144,8 @@ func TestCodexResendAfterInterrupt_AmbiguousTimeoutKeepsPendingConfirmation(t *t
 		Kind: "user_text", Role: "user", Status: "completed",
 		Summary: "resend me",
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	tok := app.triage.MarkFlushSendsInterrupted(thread.ID, -1)
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
+	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
 	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
 
@@ -3152,11 +3153,11 @@ func TestCodexResendAfterInterrupt_AmbiguousTimeoutKeepsPendingConfirmation(t *t
 		t.Fatalf("eager row user:1:flush:1: found=%v err=%v", found, err)
 	}
 	// The pending confirmation survives the ambiguous timeout...
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("pending-send marker cleared on ambiguous turn/start timeout — a late echo can no longer settle it")
 	}
 	// ...and nothing is requeued: a redispatch would double-send.
-	if requeued := app.triage.QueuedFlushItems(thread.ID); len(requeued) != 0 {
+	if requeued := app.triageRouter().QueuedFlushItems(thread.ID); len(requeued) != 0 {
 		t.Fatalf("requeued items = %+v, want none on ambiguous timeout", requeued)
 	}
 }
@@ -3200,8 +3201,8 @@ func TestCodexResendAfterInterrupt_MissingAttachmentRestoresDraft(t *testing.T) 
 		Summary: "resend with image",
 		Meta:    `{"attachments":[{"id":"att-gone","threadId":"` + thread.ID + `","filename":"x.png","mimeType":"image/png","size":1}]}`,
 	}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
-	tok := app.triage.MarkFlushSendsInterrupted(thread.ID, -1)
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
+	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
 	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok)
 
@@ -3212,10 +3213,10 @@ func TestCodexResendAfterInterrupt_MissingAttachmentRestoresDraft(t *testing.T) 
 	} else if found {
 		t.Error("eager row survived the aborted resend")
 	}
-	if requeued := app.triage.QueuedFlushItems(thread.ID); len(requeued) != 0 {
+	if requeued := app.triageRouter().QueuedFlushItems(thread.ID); len(requeued) != 0 {
 		t.Fatalf("requeued items = %+v, want none — recovery is the composer draft", requeued)
 	}
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("pending-send entry live after aborted resend — its echo can never arrive")
 	}
 	draft, _, err := app.store.GetThreadDraft(thread.ID)
@@ -3275,10 +3276,10 @@ func TestDispatchFlush_CodexTurnStartTimeoutKeepsPendingConfirmation(t *testing.
 	if flushed := emittedQueueFlushed(rec); len(flushed) != 1 {
 		t.Fatalf("ambiguous timeout should still enter Zone 2, queue_flushed=%+v", flushed)
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("pending-send marker cleared on ambiguous Codex turn/start timeout")
 	}
-	if requeued := app.triage.QueuedFlushItems(thread.ID); len(requeued) != 0 {
+	if requeued := app.triageRouter().QueuedFlushItems(thread.ID); len(requeued) != 0 {
 		t.Fatalf("requeued items = %+v, want none on ambiguous timeout", requeued)
 	}
 	for _, turnIndex := range []int{0, 1} {
@@ -3489,7 +3490,7 @@ func TestDispatchFlush_SettlesOnlyAfterTheProviderWrite(t *testing.T) {
 		}
 		// The requeued copy keeps the callback, so the retry that succeeds is
 		// still the one that records the delivery.
-		requeued := app.triage.QueuedFlushItems(thread.ID)
+		requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 		if len(requeued) != 1 {
 			t.Fatalf("requeued items = %d, want 1", len(requeued))
 		}
@@ -3527,17 +3528,17 @@ func TestUndeliveredSendReturnsToComposer(t *testing.T) {
 				if _, err := app.store.AppendItem(row); err != nil {
 					t.Fatalf("AppendItem: %v", err)
 				}
-				app.triage.RegisterPendingSendWithExpectation(thread.ID, row.ID, 0, expect)
+				app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, row.ID, 0, expect)
 			} else {
-				app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:unrun", row, now, expect)
-				app.triage.NoteFlushRowRetired(thread.ID, "queue:unrun")
+				app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:unrun", row, now, expect)
+				app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:unrun")
 			}
 			for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandCancelled} {
 				meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-unrun", State: state})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-unrun", Meta: meta, Timestamp: time.Now()}); err != nil {
+				if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-unrun", Meta: meta, Timestamp: time.Now()}); err != nil {
 					t.Fatalf("lifecycle %s: %v", state, err)
 				}
 			}
@@ -3546,7 +3547,7 @@ func TestUndeliveredSendReturnsToComposer(t *testing.T) {
 				draft, _, err := app.store.GetThreadDraft(thread.ID)
 				return err == nil && draft.Content == "never ran"
 			})
-			if app.triage.HasPendingSendForThread(thread.ID) {
+			if app.triageRouter().HasPendingSendForThread(thread.ID) {
 				t.Fatal("undelivered send still pending")
 			}
 			if _, found, err := app.store.GetThreadItem(thread.ID, row.ID); err != nil {
@@ -3578,10 +3579,10 @@ func TestDiscardedSendsRestoreWithTheQueueInOrder(t *testing.T) {
 	now := time.Now().UnixMilli()
 	for i, text := range []string{"first", "second"} {
 		row := store.Item{ID: fmt.Sprintf("user:flush:%d", i), ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Summary: text, CreatedAt: now, UpdatedAt: now}
-		app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, fmt.Sprintf("queue:%d", i), row, int64(10*(i+1)), triage.PendingSendExpectation{ProviderItemID: fmt.Sprintf("u-%d", i)})
-		app.triage.NoteFlushRowRetired(thread.ID, fmt.Sprintf("queue:%d", i))
+		app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, fmt.Sprintf("queue:%d", i), row, int64(10*(i+1)), triage.PendingSendExpectation{ProviderItemID: fmt.Sprintf("u-%d", i)})
+		app.triageRouter().NoteFlushRowRetired(thread.ID, fmt.Sprintf("queue:%d", i))
 	}
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:third", Message: "third", Payload: json.RawMessage(`{}`), EnqueuedAt: 30, NoRow: true})
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{ID: "queue:third", Message: "third", Payload: json.RawMessage(`{}`), EnqueuedAt: 30, NoRow: true})
 
 	handler := startedSessionEventHandler(app, thread.ID, "session-token", string(provider.Claude))
 	lifecycle := func(uuid string, state provider.CommandLifecycleState) {
@@ -3626,13 +3627,13 @@ func TestStopDropsDiscardedSends(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	row := store.Item{ID: "user:flush:0", ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Summary: "dropped", CreatedAt: now, UpdatedAt: now}
-	app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:0", row, 10, triage.PendingSendExpectation{ProviderItemID: "u-0"})
+	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:0", row, 10, triage.PendingSendExpectation{ProviderItemID: "u-0"})
 	for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandDiscarded} {
 		meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-0", State: state})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-0", Meta: meta, Timestamp: time.Now()}); err != nil {
+		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-0", Meta: meta, Timestamp: time.Now()}); err != nil {
 			t.Fatalf("lifecycle %s: %v", state, err)
 		}
 	}
@@ -3672,14 +3673,14 @@ func TestSessionReplacementReturnsDiscardedSends(t *testing.T) {
 			}
 			now := time.Now().UnixMilli()
 			row := store.Item{ID: "user:flush:0", ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Summary: "never ran", CreatedAt: now, UpdatedAt: now}
-			app.triage.RegisterPendingFlushSendWithExpectation(thread.ID, "queue:0", row, 10, triage.PendingSendExpectation{ProviderItemID: "u-0"})
-			app.triage.NoteFlushRowRetired(thread.ID, "queue:0")
+			app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:0", row, 10, triage.PendingSendExpectation{ProviderItemID: "u-0"})
+			app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:0")
 			for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandDiscarded} {
 				meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-0", State: state})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-0", Meta: meta, Timestamp: time.Now()}); err != nil {
+				if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-0", Meta: meta, Timestamp: time.Now()}); err != nil {
 					t.Fatalf("lifecycle %s: %v", state, err)
 				}
 			}
@@ -3730,10 +3731,10 @@ func TestAutoReconnectAfterDeathRestoresTheQueueFirst(t *testing.T) {
 		if err := app.store.CreateThread(thread); err != nil {
 			t.Fatalf("CreateThread: %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, Timestamp: time.Now()}); err != nil {
+		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, Timestamp: time.Now()}); err != nil {
 			t.Fatalf("turn start: %v", err)
 		}
-		app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+		app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 			ID: "queue:" + thread.ID, Message: "queued before the death", Payload: json.RawMessage(`{}`), EnqueuedAt: 10,
 			NoRow: true,
 		})
@@ -3842,4 +3843,40 @@ func TestDispatchFlush_QuietRowDoesNotDeliverItsReviewDrafts(t *testing.T) {
 // restoreUnconfirmedQueueOnSessionDeath is the unguarded restore.
 func (a *App) restoreUnconfirmedQueueOnSessionDeath(threadID string) []triage.UnconfirmedFlushItem {
 	return a.restoreUnconfirmedQueueOnSessionDeathIf(threadID, nil)
+}
+
+func TestEnsureTriageRouterConcurrentWithReadsHasNoRace(t *testing.T) {
+	t.Parallel()
+	st, err := store.New(storetest.ClonePath(t))
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	app := &App{store: st}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		app.ensureTriageRouter()
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		app.ensureTriageRouter()
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 100 {
+			_ = app.currentFlushDispatchGeneration("thread-1")
+		}
+	}()
+	close(start)
+	wg.Wait()
+	if app.triageRouter() == nil {
+		t.Fatal("triageRouter() = nil after ensureTriageRouter")
+	}
 }

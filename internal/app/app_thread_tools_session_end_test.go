@@ -21,7 +21,7 @@ import (
 // admits only its frames, and the frames handle passes are its.
 func (q *queuedRequests) replaceTargetSession(t *testing.T, token string) {
 	t.Helper()
-	q.f.app.triage.MarkThreadActive(q.target.ID, token)
+	q.f.app.triageRouter().MarkThreadActive(q.target.ID, token)
 	q.session = token
 	q.putLiveSession(t, token)
 }

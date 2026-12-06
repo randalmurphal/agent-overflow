@@ -41,7 +41,7 @@ type agentKillFixture struct {
 func newAgentKillFixture(t *testing.T, providerName, model string) *agentKillFixture {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread, err := createTestThread(t, app, providerName, t.TempDir(), model, "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)
@@ -109,7 +109,7 @@ func (f *agentKillFixture) handle(t *testing.T, evt provider.ProviderEvent, fiel
 		evt.Meta = raw
 	}
 	evt.ThreadID, evt.Timestamp = f.thread.ID, time.Now()
-	if err := f.app.triage.Handle(evt); err != nil {
+	if err := f.app.triageRouter().Handle(evt); err != nil {
 		t.Fatalf("handle %s %s: %v", evt.Kind, evt.ItemID, err)
 	}
 }
@@ -252,7 +252,7 @@ func TestInterruptTurn_RefusesWhileAgentsLiveAndProceedsOnConfirm(t *testing.T) 
 	requestWait, _, endRequest := f.app.beginRequestWait(context.Background(), f.thread.ID, []string{"token"})
 	defer endRequest()
 	itemsBefore := f.itemCount(t)
-	openTurn := f.app.triage.OpenTurnIndex(f.thread.ID)
+	openTurn := f.app.triageRouter().OpenTurnIndex(f.thread.ID)
 
 	agents := requireRefusal(t, f.app.InterruptTurn(f.thread.ID, nil))
 	if got := agentIDs(agents); len(got) != 1 || got[0] != "agent=running" {
@@ -267,7 +267,7 @@ func TestInterruptTurn_RefusesWhileAgentsLiveAndProceedsOnConfirm(t *testing.T) 
 	if got := f.itemCount(t); got != itemsBefore {
 		t.Fatalf("a refused stop wrote rows: %d items, want %d", got, itemsBefore)
 	}
-	if got := f.app.triage.OpenTurnIndex(f.thread.ID); got != openTurn {
+	if got := f.app.triageRouter().OpenTurnIndex(f.thread.ID); got != openTurn {
 		t.Fatalf("a refused stop closed the turn: open turn %d, want %d", got, openTurn)
 	}
 
@@ -441,7 +441,7 @@ func TestUngatedInterruptsStopWithAgentsLive(t *testing.T) {
 			return err
 		},
 		"request lifecycle cancel": func(f *agentKillFixture) error {
-			_, err := f.app.interruptRequestTurn(context.Background(), f.thread.ID, f.app.triage.OpenTurnIndex(f.thread.ID), stopByThread("Lead", "lead-id", ""))
+			_, err := f.app.interruptRequestTurn(context.Background(), f.thread.ID, f.app.triageRouter().OpenTurnIndex(f.thread.ID), stopByThread("Lead", "lead-id", ""))
 			return err
 		},
 	}

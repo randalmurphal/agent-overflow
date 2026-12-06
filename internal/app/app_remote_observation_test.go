@@ -127,7 +127,7 @@ func TestRemoteCompletionUsesCanonicalReceiptWithoutDependingOnDestination(t *te
 			a, rec := newAppForFlushQueueRPC(t)
 			thread := remoteWatchThread(t, a, "claude")
 			installCapturingClaudeSession(t, a, thread, filepath.Join(t.TempDir(), "provider.ndjson"))
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			w := completedRemoteWatch(t, a, thread)

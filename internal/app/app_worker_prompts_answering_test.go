@@ -443,7 +443,7 @@ func TestASiblingsSendNamesTheSpawnerItsPromptWentTo(t *testing.T) {
 				t.Fatalf("the sibling's send: %v", err)
 			}
 			waitUntil(t, 15*time.Second, func() bool {
-				pending := pair.dest.triage.PendingInteractiveRequests(worker).Approvals
+				pending := pair.dest.triageRouter().PendingInteractiveRequests(worker).Approvals
 				return len(pending) == 1 && pending[0].RoutedTo != nil && pending[0].RoutedTo.ThreadID == pair.caller.ID
 			})
 			state, err := pair.dest.threadPeerRequestState(t.Context(), pair.receipt(t, ack.Token).OwnerDeviceID, send.Token)

@@ -378,18 +378,18 @@ func (h *harnessHost) DeleteThread(threadID string) error {
 }
 
 func (h *harnessHost) RecoverCrashedTurns() error {
-	if h.app.triage == nil {
+	if h.app.triageRouter() == nil {
 		return nil
 	}
-	_, err := h.app.triage.RecoverCrashedTurns()
+	_, err := h.app.triageRouter().RecoverCrashedTurns()
 	return err
 }
 
 func (h *harnessHost) RecoverOrphanedBackgroundTasks() error {
-	if h.app.triage == nil {
+	if h.app.triageRouter() == nil {
 		return nil
 	}
-	_, err := h.app.triage.RecoverOrphanedBackgroundTasks()
+	_, err := h.app.triageRouter().RecoverOrphanedBackgroundTasks()
 	return err
 }
 

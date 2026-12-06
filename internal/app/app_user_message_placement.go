@@ -100,17 +100,17 @@ func (a *App) resolveUserMessagePlacement(thread store.Thread, intent userMessag
 // the dispatch worker. Triage is read first, as pendingFlushWorkCount does, so
 // a batch moving to the worker between the reads is counted.
 func (a *App) hasUndispatchedFlushItems(threadID string) bool {
-	if a.triage != nil && a.triage.QueuedFlushItemCount(threadID) > 0 {
+	if a.triageRouter() != nil && a.triageRouter().QueuedFlushItemCount(threadID) > 0 {
 		return true
 	}
 	return a.flushDispatchItemCount(threadID) > 0
 }
 
 func (a *App) userMessageAwaitingStart(threadID string) (bool, error) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return false, nil
 	}
-	index, pending := a.triage.MaxPendingSendTurnIndex(threadID)
+	index, pending := a.triageRouter().MaxPendingSendTurnIndex(threadID)
 	if !pending {
 		return false, nil
 	}
@@ -127,8 +127,8 @@ func (a *App) nextSendTurnIndex(threadID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if a.triage != nil {
-		if pending, ok := a.triage.MaxPendingSendTurnIndex(threadID); ok && pending >= next {
+	if a.triageRouter() != nil {
+		if pending, ok := a.triageRouter().MaxPendingSendTurnIndex(threadID); ok && pending >= next {
 			next = pending + 1
 		}
 	}

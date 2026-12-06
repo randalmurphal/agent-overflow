@@ -75,7 +75,7 @@ func seedCodexSubagentLaunchRow(t *testing.T, app *App, threadID, itemID string,
 	}); err != nil {
 		t.Fatalf("seed Codex subagent launch: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventSubagentStatus, ThreadID: threadID, ItemID: itemID, TurnID: "child-turn",
 		Meta: json.RawMessage(`{"agent_path":"child-1","status":"running"}`), Timestamp: time.UnixMilli(createdAt),
 	}); err != nil {
@@ -89,7 +89,7 @@ func seedCodexSubagentLaunchRow(t *testing.T, app *App, threadID, itemID string,
 // source a SQLite-only inventory silently drops.
 func seedCodexUnifiedExecTracker(t *testing.T, app *App, threadID, itemID, processID, command string) {
 	t.Helper()
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: threadID, TurnID: threadID + ":turn",
 		Timestamp: time.Now(),
 	}); err != nil {
@@ -113,7 +113,7 @@ func seedCodexUnifiedExecTracker(t *testing.T, app *App, threadID, itemID, proce
 	if err != nil {
 		t.Fatalf("marshal unified-exec meta: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: threadID, ItemID: itemID,
 		ItemType: "commandExecution", TurnID: threadID + ":turn", Meta: startMeta,
 		Timestamp: time.Now(),

@@ -332,7 +332,7 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 //
 // The caller holds the token's settle lock.
 func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, turnIndex int) threadSettlementWork {
-	if t.app.triage != nil && t.app.triage.OpenTurnIndex(targetThreadID) == turnIndex {
+	if t.app.triageRouter() != nil && t.app.triageRouter().OpenTurnIndex(targetThreadID) == turnIndex {
 		// The turn is running, whatever completion its row still carries.
 		return threadSettlementWork{}
 	}

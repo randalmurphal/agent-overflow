@@ -65,7 +65,7 @@ func (a *App) requeueUnconfirmedFlushItems(threadID string, items []triage.Uncon
 // queueing it guards.
 func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage.UnconfirmedFlushItem, reason string) ([]triage.UnconfirmedFlushItem, requeueOutcome) {
 	var outcome requeueOutcome
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil, outcome
 	}
 	rows, read := a.queueRowsOf(threadID, queueRowIDs(items))
@@ -109,7 +109,7 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 				}
 			}
 			queued.NoRow = rowless
-			a.triage.RegisterQueueItem(threadID, queued)
+			a.triageRouter().RegisterQueueItem(threadID, queued)
 			requeued = append(requeued, unconfirmedFromQueued(queued))
 		}
 	}

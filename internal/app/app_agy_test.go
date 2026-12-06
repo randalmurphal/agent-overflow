@@ -409,9 +409,9 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 
 	// Verify queued flush delivery confirms receipt so UnconfirmedFlushSends drains to 0.
 	queueHeldMessage(t, app, thread.ID, "queued follow-up")
-	app.triage.FlushQueuedItems(thread.ID)
+	app.triageRouter().FlushQueuedItems(thread.ID)
 	waitAssistantCount(3)
-	if unconfirmed := app.triage.UnconfirmedFlushSends(thread.ID); len(unconfirmed) != 0 {
+	if unconfirmed := app.triageRouter().UnconfirmedFlushSends(thread.ID); len(unconfirmed) != 0 {
 		t.Fatalf("expected 0 unconfirmed flush sends on agy after delivery, got %d: %+v", len(unconfirmed), unconfirmed)
 	}
 
@@ -428,7 +428,7 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 
 	// Verify direct sends also confirm their pending-send marker so an idle
 	// agy session can revert and resend without hitting "awaiting provider confirmation".
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("expected 0 pending sends on idle agy thread after direct sends completed")
 	}
 	itemsBeforeRevert, err := app.store.ListItems(thread.ID)
@@ -500,7 +500,7 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 		t.Fatalf("RevertConversationAndResendMessage(2nd user message) on idle agy session failed: %v", err)
 	}
 	waitAssistantCount(2)
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("expected 0 pending sends after agy mid-thread revert-and-resend completed")
 	}
 	afterMidRevert, err := app.store.GetThread(thread.ID)
@@ -533,7 +533,7 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 		t.Fatalf("RevertConversationAndResendMessage(1st user message) on idle agy session failed: %v", err)
 	}
 	waitAssistantCount(1)
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("expected 0 pending sends after agy first-message revert-and-resend completed")
 	}
 	stopSessionChecked(t, app, thread.ID)

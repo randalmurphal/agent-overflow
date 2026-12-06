@@ -368,7 +368,7 @@ func TestAPostOfDaysFarApartReadsEachDay(t *testing.T) {
 			t.Fatalf("the post of %s and %s answered %v before asking", far, day, result)
 		default:
 		}
-		return slices.ContainsFunc(f.a.triage.PendingInteractiveRequests(thread.ID).Approvals, func(r provider.ApprovalRequest) bool { return r.Kind == triage.ApprovalKindTrackerWrite })
+		return slices.ContainsFunc(f.a.triageRouter().PendingInteractiveRequests(thread.ID).Approvals, func(r provider.ApprovalRequest) bool { return r.Kind == triage.ApprovalKindTrackerWrite })
 	})
 	open, _ := trackerWritePrompt(t, f.a, thread.ID)
 	if err := f.a.RespondToApproval(t.Context(), thread.ID, provider.ApprovalResponse{RequestID: open.RequestID, Occurrence: open.Occurrence, Shown: true, Decision: "allow"}); err != nil {

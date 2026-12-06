@@ -180,13 +180,13 @@ func TestGetPayloadChunkReadsFromZeroForANegativeOffset(t *testing.T) {
 func TestGetPayloadDataFlushesLiveThinkingBuffer(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := testThread("thread-live-thinking")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventThinking,
 		ThreadID:  thread.ID,
 		Content:   "first",
@@ -194,7 +194,7 @@ func TestGetPayloadDataFlushesLiveThinkingBuffer(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("thinking first: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventThinking,
 		ThreadID:  thread.ID,
 		Content:   " second",
@@ -234,7 +234,7 @@ func TestGetPayloadDataIncludesTheDeltaBeforeWireEmission(t *testing.T) {
 			}
 
 			var payloadDuringDelta string
-			app.triage = triage.NewRouter(app.store, func(ev eventchan.Event) {
+			app.setTriageRouter(triage.NewRouter(app.store, func(ev eventchan.Event) {
 				eventName, data := ev.Name(), ev.Data()
 				if eventName != "provider:item_event" {
 					return
@@ -248,10 +248,10 @@ func TestGetPayloadDataIncludesTheDeltaBeforeWireEmission(t *testing.T) {
 					t.Fatalf("GetPayloadData during delta emission: %v", err)
 				}
 				payloadDuringDelta = got.Data
-			})
+			}))
 
 			for _, content := range []string{"first", " second"} {
-				if err := app.triage.Handle(provider.ProviderEvent{
+				if err := app.triageRouter().Handle(provider.ProviderEvent{
 					Kind:      tc.event,
 					ThreadID:  thread.ID,
 					Content:   content,

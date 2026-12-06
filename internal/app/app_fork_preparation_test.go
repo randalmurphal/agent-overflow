@@ -29,16 +29,16 @@ func TestForkRejectsSourceFlushFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedMidTurnSourceRows(t, a.store, source.ID)
-			a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+			a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 			t.Cleanup(func() {
-				if err := a.triage.Wait(context.Background()); err != nil {
+				if err := a.triageRouter().Wait(context.Background()); err != nil {
 					t.Error(err)
 				}
 			})
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: source.ID, ItemID: "flush-text", Content: "initial", Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: source.ID, ItemID: "flush-text", Content: "initial", Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.triage.FlushThread(source.ID); err != nil {
+			if err := a.triageRouter().FlushThread(source.ID); err != nil {
 				t.Fatal(err)
 			}
 			raw, err := sql.Open("sqlite", path)
@@ -58,7 +58,7 @@ func TestForkRejectsSourceFlushFailure(t *testing.T) {
 			}
 			// Install the fault before starting this flush window. Fixture I/O
 			// must not give the background timer a head start over the fork.
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: source.ID, ItemID: "flush-text", Content: " buffered", Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: source.ID, ItemID: "flush-text", Content: " buffered", Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			if message {

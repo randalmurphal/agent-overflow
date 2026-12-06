@@ -37,7 +37,7 @@ func workerEvent(t *testing.T, a *App, threadID string, evt provider.ProviderEve
 		evt.Meta = raw
 	}
 	evt.ThreadID, evt.Timestamp = threadID, time.Now()
-	if err := a.triage.Handle(evt); err != nil {
+	if err := a.triageRouter().Handle(evt); err != nil {
 		t.Fatalf("handle %s %s: %v", evt.Kind, evt.ItemID, err)
 	}
 }
@@ -97,7 +97,7 @@ func awaitTurnSince(t *testing.T, a *App, threadID string, since int64) {
 		}
 		turn, ok, err := a.store.GetTurnByThreadIndex(threadID, index)
 		return err == nil && ok && turn.StartedAt >= since && turn.CompletedAt != nil &&
-			threadToolsLiveState(a.triage.LiveStateSnapshotForThread(threadID)) == threadtools.LiveState{}
+			threadToolsLiveState(a.triageRouter().LiveStateSnapshotForThread(threadID)) == threadtools.LiveState{}
 	})
 }
 
@@ -344,7 +344,7 @@ func TestARemoteWorkerWithAnArmedLoopIsOpen(t *testing.T) {
 	ack := pair.spawnThere(t, "watch the deploy", nil)
 	child := pair.receipt(t, ack.Token).TargetThreadID
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	// The spawn's turn arms the loop, so it is the spawn's run that keeps it.
 	destID, _ := pair.dest.backendIdentity()

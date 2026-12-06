@@ -146,7 +146,7 @@ func TestStopBeforeAClaudeTurnOpensEndsInOneOutcome(t *testing.T) {
 			if turnIndex < 0 {
 				t.Fatalf("items = %+v, want the sent message's row", items)
 			}
-			if sample := app.triage.SampleInterrupt(thread.ID); sample.Turn != -1 || sample.CutTurn() != turnIndex {
+			if sample := app.triageRouter().SampleInterrupt(thread.ID); sample.Turn != -1 || sample.CutTurn() != turnIndex {
 				t.Fatalf("sample = open %d cut %d, want the message waiting for turn %d", sample.Turn, sample.CutTurn(), turnIndex)
 			}
 

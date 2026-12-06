@@ -30,13 +30,13 @@ func TestATurnOpeningBelowHoldsTheRequest(t *testing.T) {
 	var openOnce, goOnce sync.Once
 	letGo := func() { goOnce.Do(func() { close(letStartGo) }) }
 	t.Cleanup(letGo)
-	f.app.triage.SetTurnRowWrittenGate(func(id string) {
+	f.app.triageRouter().SetTurnRowWrittenGate(func(id string) {
 		if id == child {
 			openOnce.Do(func() { close(opened) })
 			<-letStartGo
 		}
 	})
-	t.Cleanup(func() { f.app.triage.SetTurnRowWrittenGate(nil) })
+	t.Cleanup(func() { f.app.triageRouter().SetTurnRowWrittenGate(nil) })
 	started := make(chan error, 1)
 	var staged atomic.Bool
 	f.app.restReadForTest = func(roots []string) {
@@ -44,7 +44,7 @@ func TestATurnOpeningBelowHoldsTheRequest(t *testing.T) {
 			return
 		}
 		go func() {
-			started <- f.app.triage.Handle(provider.ProviderEvent{
+			started <- f.app.triageRouter().Handle(provider.ProviderEvent{
 				Kind: provider.EventTurnStart, ThreadID: child, TurnID: child + ":below", TurnIndex: 1, Timestamp: time.Now(),
 			})
 		}()
@@ -124,14 +124,14 @@ func TestATurnOpeningMovesItsRevisionBeforeItsFrame(t *testing.T) {
 	noted := f.app.restRevisions.watch([]string{child.ID})
 	t.Cleanup(func() { f.app.restRevisions.unwatch(noted) })
 	var atRow, reached atomic.Bool
-	f.app.triage.SetTurnRowWrittenGate(func(id string) {
+	f.app.triageRouter().SetTurnRowWrittenGate(func(id string) {
 		if id == child.ID {
 			reached.Store(true)
 			atRow.Store(f.app.restRevisions.moved(noted)[child.ID])
 		}
 	})
-	t.Cleanup(func() { f.app.triage.SetTurnRowWrittenGate(nil) })
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	t.Cleanup(func() { f.app.triageRouter().SetTurnRowWrittenGate(nil) })
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: child.ID, TurnID: child.ID + ":t", TurnIndex: 1, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)

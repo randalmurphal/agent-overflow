@@ -40,10 +40,10 @@ jobs:
           token: ${{ github.token }}
 
   test-race:
-    name: go test -race
+    name: go test -race (${{ matrix.shard }})
     needs: toolchain
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -53,6 +53,30 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
       options: --init --privileged -v /lib/modules:/lib/modules:ro
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: triage
+            packages: ./internal/triage/...
+            exclude: ""
+            flags: ""
+            cache: test-app-triage
+          - shard: app-1
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^Test[^M-Za-z]'
+            cache: test-app-triage
+          - shard: app-2
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^Test[M-Za-z]'
+            cache: test-app-triage
+          - shard: rest
+            packages: ""
+            exclude: ^agent-overflow/internal/(app|triage)(/.*)?$
+            flags: ""
+            cache: test-rest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -63,6 +87,17 @@ jobs:
           frontend-dist: "true"
           netns: "true"
           # Restored only: a scheduled or manual run saves no cache.
-          cache-name: test-app-triage
-      - run: make test-race
+          cache-name: ${{ matrix.cache }}
+      - run: |
+          args=()
+          if [ -n "${{ matrix.packages }}" ]; then
+            args+=("RACE_PKGS=${{ matrix.packages }}")
+          fi
+          if [ -n "${{ matrix.exclude }}" ]; then
+            args+=("RACE_EXCLUDE=${{ matrix.exclude }}")
+          fi
+          if [ -n "${{ matrix.flags }}" ]; then
+            args+=("RACE_FLAGS=${{ matrix.flags }}")
+          fi
+          make test-race "${args[@]}"
       - uses: ./.github/actions/cache-save

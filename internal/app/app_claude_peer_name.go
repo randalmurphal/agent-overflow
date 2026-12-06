@@ -151,7 +151,7 @@ func (a *App) syncPeerSessionName(threadID string) {
 	}
 	// Sampled AFTER the cheap exits so an idle-thread rename does not pay
 	// for a triage lock it does not need.
-	if a.triage != nil && a.triage.OpenTurnIndex(threadID) >= 0 {
+	if a.triageRouter() != nil && a.triageRouter().OpenTurnIndex(threadID) >= 0 {
 		return
 	}
 	if err := sess.Claude.RenamePeerSession(context.Background(), wanted); err != nil {

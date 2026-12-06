@@ -36,7 +36,7 @@ func seedRunningBackgroundTask(t *testing.T, a *App, threadID, id string) {
 	t.Helper()
 	turn := -1
 	waitUntil(t, 10*time.Second, func() bool {
-		turn = a.triage.OpenTurnIndex(threadID)
+		turn = a.triageRouter().OpenTurnIndex(threadID)
 		return turn >= 0
 	})
 	now := time.Now().UnixMilli()

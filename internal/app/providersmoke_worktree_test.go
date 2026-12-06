@@ -62,7 +62,7 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 	// removal and races the app's reading of the tool result.
 	startWorktreeWatchForTest(t, app)
 	exitWire := &providerSmokeExitWire{}
-	app.triage.SetEventHook(exitWire.observe)
+	app.triageRouter().SetEventHook(exitWire.observe)
 
 	const worktreeName = "smoke-follow"
 	worktreePath := filepath.Join(workspace, ".claude", "worktrees", worktreeName)

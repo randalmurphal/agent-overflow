@@ -31,7 +31,7 @@ func TestProviderSmokeQueueVisibility(t *testing.T) {
 			app.textGenerationExecutor = kerneltest.StubTextGenerationExecutor()
 			app.configureTriageQueueCallbacks()
 			collector := &providerSmokeCollector{}
-			app.triage.SetEventHook(collector.observeProviderEvent)
+			app.triageRouter().SetEventHook(collector.observeProviderEvent)
 			binary := preflightProviderBinary(t, app, smoke)
 			preflightProviderAuth(t, app, smoke, binary)
 			workspace := testutil.InitGitRepo(t)

@@ -48,7 +48,7 @@ func newQueuedRequests(t *testing.T) *queuedRequests {
 		t.Fatalf("create target thread: %v", err)
 	}
 	q := &queuedRequests{f: f, target: target, session: queuedTargetSession}
-	f.app.triage.MarkThreadActive(target.ID, q.session)
+	f.app.triageRouter().MarkThreadActive(target.ID, q.session)
 	q.handle(t, "turn 0 start", provider.ProviderEvent{Kind: provider.EventTurnStart, TurnIndex: 0})
 	q.say(t, 0, "turn zero's own last words")
 	return q
@@ -73,7 +73,7 @@ func (q *queuedRequests) queueDuring(t *testing.T, rowTurn, n, responseTurn int)
 		ID: "user:" + strconv.Itoa(rowTurn) + ":flush:" + strconv.Itoa(n), ThreadID: q.target.ID, TurnIndex: rowTurn, Kind: "user_text", Role: "user",
 		Status: "completed", Summary: "question " + strconv.Itoa(n), Meta: string(meta), CreatedAt: now, UpdatedAt: now,
 	}
-	if err := q.f.app.triage.PersistAndRegisterPendingQuietFlushSendWithExpectation(
+	if err := q.f.app.triageRouter().PersistAndRegisterPendingQuietFlushSendWithExpectation(
 		q.target.ID, "queue-"+strconv.Itoa(n), r.row, responseTurn, now, triage.PendingSendExpectation{ProviderItemID: r.echo},
 	); err != nil {
 		t.Fatalf("register queued send: %v", err)
@@ -100,7 +100,7 @@ func (q *queuedRequests) handle(t *testing.T, what string, evt provider.Provider
 	if evt.SessionToken == "" {
 		evt.SessionToken = q.session
 	}
-	if err := q.f.app.triage.Handle(evt); err != nil {
+	if err := q.f.app.triageRouter().Handle(evt); err != nil {
 		t.Fatalf("%s: %v", what, err)
 	}
 }
@@ -255,8 +255,8 @@ func TestAQueuedRequestSettlesOnItsAnswerAfterTheSessionIsReplaced(t *testing.T)
 	q.say(t, 1, "the backfill touched 41,220 rows")
 	q.endTurn(t)
 
-	q.f.app.triage.CleanupThread(q.target.ID)
-	q.f.app.triage.MarkThreadActive(q.target.ID, "")
+	q.f.app.triageRouter().CleanupThread(q.target.ID)
+	q.f.app.triageRouter().MarkThreadActive(q.target.ID, "")
 
 	r.observeTurnEnd(t)
 	r.wantFinishedWith(t, "41,220 rows")

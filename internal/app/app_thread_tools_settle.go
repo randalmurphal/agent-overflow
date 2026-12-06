@@ -35,6 +35,9 @@ import (
 // subscription would have to follow spawns.
 func (a *App) installThreadRequestObserver() {
 	a.threadRequests.observerOnce.Do(func() {
+		if a.store != nil {
+			a.ensureTriageRouter()
+		}
 		// Every write to a request reaches the Agents rows of its caller.
 		a.store.OnThreadRequestChanged(a.noteThreadRequestChanged)
 		a.subscribeGlobalTurnObserver(func(threadID string, evt provider.ProviderEvent) {
@@ -192,11 +195,11 @@ func (a *App) heldSendIDs(threadID string) (map[string]bool, error) {
 	}
 	defer unlock()
 	held := map[string]bool{}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return held, nil
 	}
-	items := a.triage.UnconfirmedFlushSends(threadID)
-	for _, queued := range append(a.triage.QueuedFlushItems(threadID), a.pendingFlushDispatchItems(threadID)...) {
+	items := a.triageRouter().UnconfirmedFlushSends(threadID)
+	for _, queued := range append(a.triageRouter().QueuedFlushItems(threadID), a.pendingFlushDispatchItems(threadID)...) {
 		items = append(items, triage.UnconfirmedFlushItem{QueueItemID: queued.ID, Payload: queued.Payload})
 	}
 	for _, item := range items {
@@ -287,10 +290,10 @@ func (a *App) sessionEndSettlement(threadID, turnID string) (store.ThreadRequest
 	if found && turn.CompletedAt != nil && (turn.StopReason != "interrupted" || a.stoppedByPerson(threadID, turn)) {
 		return a.turnSettlement(threadID, turn)
 	}
-	if (!found || turn.CompletedAt == nil) && a.triage != nil {
+	if (!found || turn.CompletedAt == nil) && a.triageRouter() != nil {
 		// A replaced session's turn is ended after its disconnect, and
 		// what it wrote last may still be in the stream buffers.
-		if err := a.triage.FlushThread(threadID); err != nil {
+		if err := a.triageRouter().FlushThread(threadID); err != nil {
 			return store.ThreadRequestSettlement{}, err
 		}
 	}
@@ -332,11 +335,11 @@ func (a *App) giveBackRequestWorkWithLock(threadID, token string, message userme
 // that just received a held requeued request from a superseded thread's teardown
 // so the message does not sit parked until an unrelated turn or restart.
 func (a *App) flushIdleRetargetedSuccessor(targetThreadID string) {
-	if targetThreadID == "" || a.triage == nil || a.shuttingDown.Load() {
+	if targetThreadID == "" || a.triageRouter() == nil || a.shuttingDown.Load() {
 		return
 	}
 	if _, live := a.sessionManager().get(targetThreadID); live && !a.threadTurnInFlight(targetThreadID) {
-		a.triage.FlushQueuedItems(targetThreadID)
+		a.triageRouter().FlushQueuedItems(targetThreadID)
 	}
 }
 
@@ -483,7 +486,7 @@ func (a *App) settleBoundReceiptOnTurnEnd(threadID, token string) (threadSettlem
 	if !ok {
 		return threadSettlementWork{}, "", noHold, fmt.Errorf("receipt names turn %q, which is not a turn of this thread", receipt.TurnID)
 	}
-	if a.triage != nil && a.triage.OpenTurnIndex(threadID) == index {
+	if a.triageRouter() != nil && a.triageRouter().OpenTurnIndex(threadID) == index {
 		// The turn is running. A row that still carries an earlier
 		// completion (a soft-closed turn the model continued, a re-sent
 		// turn start) is not this turn's end.
@@ -520,10 +523,10 @@ func (a *App) settleBoundReceiptOnTurnEnd(threadID, token string) (threadSettlem
 // The caller holds no settle lock: the read of the send waits on the
 // thread's flush anchor, which a delivery holds when it takes that lock.
 func (a *App) bindUndeliveredReceiptToTakingTurn(threadID, token, messageItemID string) (bool, error) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return false, nil
 	}
-	turnIndex, state := a.triage.PendingSendTurn(threadID, messageItemID)
+	turnIndex, state := a.triageRouter().PendingSendTurn(threadID, messageItemID)
 	if state != triage.PendingSendClaimed {
 		return false, nil
 	}

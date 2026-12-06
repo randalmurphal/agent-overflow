@@ -241,10 +241,10 @@ func (a *App) workerPromptRoute(prompt workerPrompt) (*provider.PromptRoute, boo
 	if prompt.async {
 		return a.asyncQuestionRoute(prompt.ref())
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return nil, false
 	}
-	return a.triage.PromptRoute(prompt.ref())
+	return a.triageRouter().PromptRoute(prompt.ref())
 }
 
 // workerPromptOpen reports whether a registration's prompt is still open.
@@ -321,8 +321,8 @@ func (a *App) handBackWorkerPrompt(token string) {
 	switch {
 	case prompt.async:
 		moved = a.rerouteAsyncQuestions(prompt.agentID, []triage.PromptRef{prompt.ref()}, true) > 0
-	case a.triage != nil:
-		moved = a.triage.RejectPrompt(prompt.agentID, prompt.ref())
+	case a.triageRouter() != nil:
+		moved = a.triageRouter().RejectPrompt(prompt.agentID, prompt.ref())
 	}
 	if moved {
 		log.Printf("worker prompts: %s of %s moved on: %s could not take it", prompt.requestID, prompt.workerID, prompt.agentID)
@@ -403,8 +403,8 @@ func (a *App) routeWorkerPromptsAgain(workerID string) {
 	}
 	owned := worker.Placement == store.PlacementOwned
 	moved := a.routeAsyncQuestionsAgain(workerID, owned)
-	if a.triage != nil {
-		moved += a.triage.RouteThreadPrompts(workerID, owned, a.workerPromptAnswering)
+	if a.triageRouter() != nil {
+		moved += a.triageRouter().RouteThreadPrompts(workerID, owned, a.workerPromptAnswering)
 	}
 	if moved > 0 {
 		log.Printf("worker prompts: %d prompts of %s moved with its placement", moved, workerID)
@@ -425,8 +425,8 @@ func (a *App) workerPromptAnswering(ref triage.PromptRef) bool {
 // workerAsks reports whether workerID has an open prompt or async
 // question prompt.
 func (a *App) workerAsks(workerID string) bool {
-	if a.triage != nil {
-		if pending := a.triage.PendingInteractiveRequests(workerID); len(pending.Approvals)+len(pending.UserInputs) > 0 {
+	if a.triageRouter() != nil {
+		if pending := a.triageRouter().PendingInteractiveRequests(workerID); len(pending.Approvals)+len(pending.UserInputs) > 0 {
 			return true
 		}
 	}
@@ -450,8 +450,8 @@ func (a *App) workerAsks(workerID string) bool {
 func (a *App) reroutePromptsFrom(threadID string) {
 	a.rerouteRemotePromptsFrom(threadID)
 	moved := a.rerouteAsyncQuestions(threadID, nil, false)
-	if a.triage != nil {
-		moved += a.triage.ReroutePrompts(threadID)
+	if a.triageRouter() != nil {
+		moved += a.triageRouter().ReroutePrompts(threadID)
 	}
 	if moved > 0 {
 		log.Printf("worker prompts: %d prompts routed to %s moved on", moved, threadID)

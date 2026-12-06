@@ -89,7 +89,7 @@ func TestAWithdrawalInTheHandoffOutlivesARecovery(t *testing.T) {
 			hook, at, proceed := holdOnce()
 			f.app.flushHandoffForTest = hook
 			drained := make(chan bool, 1)
-			go func() { drained <- f.app.triage.FlushQueuedItems(f.caller.ID) }()
+			go func() { drained <- f.app.triageRouter().FlushQueuedItems(f.caller.ID) }()
 			within(t, "the handoff", at)
 			if removal, err := f.app.removeQueuedItem(t.Context(), f.caller.ID, sendID); err != nil || removal != queueRemovalRemoved {
 				t.Fatalf("the withdrawal = %v, %v; want it removed", removal, err)
@@ -164,7 +164,7 @@ func TestABatchLandingWhileAnotherWaitsForTheDecisionIsSent(t *testing.T) {
 				hook, at, proceed := holdOnce()
 				f.app.flushHandoffForTest = hook
 				drained := make(chan bool, 1)
-				go func() { drained <- f.app.triage.FlushQueuedItems(f.caller.ID) }()
+				go func() { drained <- f.app.triageRouter().FlushQueuedItems(f.caller.ID) }()
 				within(t, "B's handoff", at)
 				queueTestWake(t, f.app, f.caller.ID, a)
 				waitAtGates(t, f.app, 1)
@@ -219,7 +219,7 @@ type codexQueue struct {
 func newCodexQueue(t *testing.T) *codexQueue {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 	thread := testThread("withdrawal-codex-" + entityid.New())
 	thread.Provider = string(provider.Codex)
@@ -248,7 +248,7 @@ func (q *codexQueue) live(t *testing.T) {
 // flush drains the queue as a boundary does and waits out the dispatch.
 func (q *codexQueue) flush(t *testing.T) {
 	t.Helper()
-	if !q.app.triage.FlushQueuedItems(q.thread.ID) {
+	if !q.app.triageRouter().FlushQueuedItems(q.thread.ID) {
 		t.Fatal("the queue did not drain")
 	}
 	q.app.flushDispatch.wg.Wait()
@@ -256,7 +256,7 @@ func (q *codexQueue) flush(t *testing.T) {
 
 // sent reports whether a dispatch wrote the message queued as id.
 func (q *codexQueue) sent(id string) bool {
-	for _, send := range q.app.triage.UnconfirmedFlushSends(q.thread.ID) {
+	for _, send := range q.app.triageRouter().UnconfirmedFlushSends(q.thread.ID) {
 		if send.QueueItemID == id {
 			return true
 		}
@@ -434,7 +434,7 @@ func TestAWithdrawnCopyInTheHandoffTakesItsTimelineRow(t *testing.T) {
 			if err := q.app.store.InsertFlushQueueItem(store.FlushQueueItem{ID: id, ThreadID: q.thread.ID, SendID: sendID, Message: "withdrawn", Payload: payload, EnqueuedAt: now}); err != nil {
 				t.Fatal(err)
 			}
-			q.app.triage.RegisterQueueItem(q.thread.ID, triage.QueuedFlushItem{ID: id, Message: "withdrawn", Payload: payload, EnqueuedAt: now, StaleUserItemID: stale})
+			q.app.triageRouter().RegisterQueueItem(q.thread.ID, triage.QueuedFlushItem{ID: id, Message: "withdrawn", Payload: payload, EnqueuedAt: now, StaleUserItemID: stale})
 			if !live {
 				if _, ok := q.app.sessionManager().take(q.thread.ID); !ok {
 					t.Fatal("the thread had no session")
@@ -447,7 +447,7 @@ func TestAWithdrawnCopyInTheHandoffTakesItsTimelineRow(t *testing.T) {
 			hook, at, proceed := holdOnce()
 			q.app.flushHandoffForTest = hook
 			drained := make(chan bool, 1)
-			go func() { drained <- q.app.triage.FlushQueuedItems(q.thread.ID) }()
+			go func() { drained <- q.app.triageRouter().FlushQueuedItems(q.thread.ID) }()
 			within(t, "the handoff", at)
 			if removal, err := q.withdraw(t, sendID); err != nil || removal != queueRemovalRemoved {
 				t.Fatalf("the withdrawal = %v, %v; want it removed", removal, err)
@@ -509,11 +509,11 @@ func TestAHandoffARecoveryOvertookGoesWithTheRestOfItsQueue(t *testing.T) {
 				marker := "overtaken-" + entityid.New()
 				id, _ := queueHeldPersonMessage(t, f.app, f.caller.ID, marker)
 				rowless := "rowless-" + entityid.New()
-				f.app.triage.RegisterQueueItem(f.caller.ID, triage.QueuedFlushItem{ID: "queue:" + entityid.New(), Message: rowless, NoRow: true})
+				f.app.triageRouter().RegisterQueueItem(f.caller.ID, triage.QueuedFlushItem{ID: "queue:" + entityid.New(), Message: rowless, NoRow: true})
 				hook, at, proceed := holdOnce()
 				f.app.flushHandoffForTest = hook
 				drained := make(chan bool, 1)
-				go func() { drained <- f.app.triage.FlushQueuedItems(f.caller.ID) }()
+				go func() { drained <- f.app.triageRouter().FlushQueuedItems(f.caller.ID) }()
 				within(t, "the handoff", at)
 				if death {
 					f.app.restoreUnconfirmedQueueOnSessionDeath(f.caller.ID)
@@ -591,7 +591,7 @@ func TestACrashAtAGroupsCommitPointLeavesTheMessageToTheBoot(t *testing.T) {
 		restored, _, err := after.app.store.GetThreadDraft(f.caller.ID)
 		draft, readErr = restored.Content, err
 	}
-	if !f.app.triage.FlushQueuedItems(f.caller.ID) {
+	if !f.app.triageRouter().FlushQueuedItems(f.caller.ID) {
 		t.Fatal("the queue did not drain")
 	}
 	f.settle(t)
@@ -702,12 +702,12 @@ func TestARecoveryWhileADispatchWaitsForTheDecisionKeepsTheBatch(t *testing.T) {
 			}
 			marker := "recovered-" + entityid.New()
 			if rowless {
-				f.app.triage.RegisterQueueItem(f.caller.ID, triage.QueuedFlushItem{ID: "queue:" + entityid.New(), Message: marker, NoRow: true})
+				f.app.triageRouter().RegisterQueueItem(f.caller.ID, triage.QueuedFlushItem{ID: "queue:" + entityid.New(), Message: marker, NoRow: true})
 			} else {
 				queueHeldPersonMessage(t, f.app, f.caller.ID, marker)
 			}
 			refusedDelete(t, f.app, f.caller.ID, func() {
-				go f.app.triage.FlushQueuedItems(f.caller.ID)
+				go f.app.triageRouter().FlushQueuedItems(f.caller.ID)
 				waitAtGates(t, f.app, 1)
 				f.app.restoreUnconfirmedQueueOnSessionDeath(f.caller.ID)
 			})
@@ -757,7 +757,7 @@ func TestAMessageWithdrawnAroundAFailedRestoreStaysWithdrawn(t *testing.T) {
 			}
 			if at == "as the restore reports the failure" {
 				var once atomic.Bool
-				f.app.triage.SetEventHook(func(evt provider.ProviderEvent) {
+				f.app.triageRouter().SetEventHook(func(evt provider.ProviderEvent) {
 					f.bus.observeRouterEvent(evt)
 					if evt.Kind == provider.EventError && evt.ThreadID == f.caller.ID && once.CompareAndSwap(false, true) {
 						withdraw()
@@ -775,7 +775,7 @@ func TestAMessageWithdrawnAroundAFailedRestoreStaysWithdrawn(t *testing.T) {
 				}
 				withdraw()
 				// What a session's teardown does once its cleanup wiped the queue.
-				f.app.triage.CleanupThread(f.caller.ID)
+				f.app.triageRouter().CleanupThread(f.caller.ID)
 				f.app.requeueUnconfirmedFlushItems(f.caller.ID, requeued, queueRestoredReasonSessionDied)
 			}
 			after := "after-" + entityid.New()
@@ -829,7 +829,7 @@ func TestAWithdrawalWaitsForARequeueThatReadItsRow(t *testing.T) {
 			execOnStore(t, f.dbPath, `DROP TRIGGER refuse_draft_insert`)
 			execOnStore(t, f.dbPath, `DROP TRIGGER refuse_draft_update`)
 			if by == "a re-registration" {
-				f.app.triage.CleanupThread(f.caller.ID)
+				f.app.triageRouter().CleanupThread(f.caller.ID)
 				f.app.requeueRowsReadForTest = hook
 				f.app.requeueUnconfirmedFlushItems(f.caller.ID, requeued, queueRestoredReasonSessionDied)
 			}
@@ -869,19 +869,19 @@ func TestARequeuedUnconfirmedSendIsWithdrawnLikeAQueuedOne(t *testing.T) {
 	if rows := durableQueueRows(t, app, thread.ID); len(rows) != 1 || rows[0].ID != "queue:handed" {
 		t.Fatalf("durable rows after the requeue = %+v, want the message's row again", rows)
 	}
-	if queued := app.triage.QueuedFlushItems(thread.ID); len(queued) != 1 || queued[0].NoRow {
+	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 1 || queued[0].NoRow {
 		t.Fatalf("queued = %+v, want the message with its row", queued)
 	}
 	if removal, err := app.removeQueuedItem(t.Context(), thread.ID, sendID); err != nil || removal != queueRemovalRemoved {
 		t.Fatalf("the withdrawal = %v, %v; want it removed", removal, err)
 	}
 	// What a session's teardown does once its cleanup wiped the queue.
-	app.triage.CleanupThread(thread.ID)
+	app.triageRouter().CleanupThread(thread.ID)
 	app.requeueUnconfirmedFlushItems(thread.ID, requeued, queueRestoredReasonSessionDied)
 	if rows := durableQueueRows(t, app, thread.ID); len(rows) != 0 {
 		t.Fatalf("durable rows after the re-registration = %+v, want the withdrawal to stand", rows)
 	}
-	if queued := app.triage.QueuedFlushItems(thread.ID); len(queued) != 0 {
+	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued after the re-registration = %+v, want nothing", queued)
 	}
 }
@@ -957,7 +957,7 @@ func TestAnUnsplittableJoinWithAWithdrawnMessageGoesToTheComposerWhole(t *testin
 						t.Fatalf("requeued %+v, want nothing", requeued)
 					}
 
-					if queued := q.app.triage.QueuedFlushItems(q.thread.ID); len(queued) != 0 {
+					if queued := q.app.triageRouter().QueuedFlushItems(q.thread.ID); len(queued) != 0 {
 						t.Fatalf("queued = %+v, want nothing", queued)
 					}
 					if rows := durableQueueRows(t, q.app, q.thread.ID); len(rows) != 0 {
@@ -1027,7 +1027,7 @@ func TestARequeuedJoinThatDoesNotSplitFromItsAnswerGoesToTheComposerWhole(t *tes
 		},
 	}}, queueRestoredReasonSessionDied)
 
-	if queued := q.app.triage.QueuedFlushItems(q.thread.ID); len(queued) != 0 {
+	if queued := q.app.triageRouter().QueuedFlushItems(q.thread.ID); len(queued) != 0 {
 		t.Fatalf("queued = %+v, want nothing", queued)
 	}
 	if rows := durableQueueRows(t, q.app, q.thread.ID); len(rows) != 0 {

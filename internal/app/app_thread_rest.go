@@ -333,7 +333,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 			errs = append(errs, fmt.Errorf("list its background work: %w", err))
 		}
 		background = running
-		if a.triage != nil && a.triage.SampleInterrupt(threadID).CutTurn() >= 0 {
+		if a.triageRouter() != nil && a.triageRouter().SampleInterrupt(threadID).CutTurn() >= 0 {
 			interrupted, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, by.turn, a.observeInterruptTarget(threadID))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("interrupt its turn: %w", err))

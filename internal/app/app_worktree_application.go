@@ -8,10 +8,10 @@ func (a *App) worktreeApplication() *worktreeapp.Service {
 			Store: a.store,
 			Core:  a.gitCore(),
 			TransientBusyThreadIDs: func() []string {
-				if a.triage == nil {
+				if a.triageRouter() == nil {
 					return nil
 				}
-				return a.triage.ThreadIDsWithLiveCodexBackgroundTasks()
+				return a.triageRouter().ThreadIDsWithLiveCodexBackgroundTasks()
 			},
 			CountBackgroundTasks: a.countRunningBackgroundTasks,
 		})

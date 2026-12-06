@@ -33,7 +33,7 @@ func remoteLoopWorker(t *testing.T, pair *reachPair) (*agentPeerPair, string) {
 	ack := pair.spawnThere(t, "watch the deploy", nil)
 	child := pair.receipt(t, ack.Token).TargetThreadID
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	destID, _ := pair.dest.backendIdentity()
 	there := threadtools.Caller{ThreadID: child, ComputerID: destID, ComputerName: "destination"}
@@ -46,7 +46,7 @@ func remoteLoopWorker(t *testing.T, pair *reachPair) (*agentPeerPair, string) {
 	release(t, gate)
 	waitUntil(t, 10*time.Second, func() bool {
 		return pair.receipt(t, ack.Token).SettledAt != 0 &&
-			!threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+			!threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	pair.poll(t)
 	agentPair := &agentPeerPair{reachPair: pair, spawn: pair.request(t, ack.Token)}
@@ -157,7 +157,7 @@ func remoteRestedWorker(t *testing.T, pair *reachPair) (store.ThreadRequest, str
 	child := pair.receipt(t, ack.Token).TargetThreadID
 	waitUntil(t, 10*time.Second, func() bool { return pair.receipt(t, ack.Token).SettledAt != 0 })
 	waitUntil(t, 10*time.Second, func() bool {
-		return !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	pair.poll(t)
 	var spawn store.ThreadRequest
@@ -206,7 +206,7 @@ func TestARemoteWorkerAtRestPastTheFloorIsFoundWhenContinued(t *testing.T) {
 	// The turn's row there reports the run open before its turn is open,
 	// so the check after Stop All waits for the turn first.
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	waitUntil(t, 20*time.Second, func() bool { return readRemoteSpawnRow(t, pair, spawn.Token).nested })
 	if listing, err := pair.source.ListThreadAgentRows(t.Context(), pair.caller.ID); err != nil || len(listing.Rows) != 0 {
@@ -215,7 +215,7 @@ func TestARemoteWorkerAtRestPastTheFloorIsFoundWhenContinued(t *testing.T) {
 	if stops, err := pair.source.StopThreadAgentRows(t.Context(), pair.caller.ID); err != nil || len(stops) != 0 {
 		t.Fatalf("Stop All = %+v, %v; want nothing of the spawner's to stop", stops, err)
 	}
-	if !threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn {
+	if !threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn {
 		t.Fatal("Stop All interrupted the person's turn there")
 	}
 }

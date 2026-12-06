@@ -218,10 +218,10 @@ type memoryWaits struct {
 
 func (a *App) memoryWaits(threadID string) memoryWaits {
 	var mem memoryWaits
-	if a.triage != nil {
-		live := a.triage.ListLiveCodexBackgroundTasks(threadID, 0, 0)
+	if a.triageRouter() != nil {
+		live := a.triageRouter().ListLiveCodexBackgroundTasks(threadID, 0, 0)
 		if len(live) == 0 {
-			live = a.triage.ListLiveCodexAgentTasks(threadID)
+			live = a.triageRouter().ListLiveCodexAgentTasks(threadID)
 		}
 		if len(live) > 0 {
 			mem.background = true
@@ -307,10 +307,10 @@ func workflowWaitingLine(goal string) string {
 // itself: a scheduled wakeup or an armed cron job, read as the idle reaper
 // reads them (PendingWakeupAt within its grace), from memory.
 func (a *App) workerTimerUnrest(threadID string) workerRest {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return workerRest{}
 	}
-	if at, ok := a.triage.PendingWakeupAt(threadID); ok && time.Now().Before(at.Add(a.wakeupReapGrace())) {
+	if at, ok := a.triageRouter().PendingWakeupAt(threadID); ok && time.Now().Before(at.Add(a.wakeupReapGrace())) {
 		return workerRest{unrest: workerWaiting}
 	}
 	return workerRest{}

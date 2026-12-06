@@ -68,7 +68,7 @@ func TestGetThreadLiveStateAppliesTodoAutoHide(t *testing.T) {
 			app, _ := newAppForFlushQueueRPC(t)
 			thread := seedLiveStateTodoThread(t, app, "live-todo-ttl")
 
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind:      provider.EventTodoUpdate,
 				ThreadID:  thread.ID,
 				Meta:      json.RawMessage(`{"plan":` + tc.steps + `}`),
@@ -111,7 +111,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 	app, _ := newAppForFlushQueueRPC(t)
 	thread := seedLiveStateTodoThread(t, app, "live-todo-restart")
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:     provider.EventTodoUpdate,
 		ThreadID: thread.ID,
 		Meta: json.RawMessage(
@@ -120,9 +120,9 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("todo update: %v", err)
 	}
-	app.triage.CleanupThread(thread.ID)
+	app.triageRouter().CleanupThread(thread.ID)
 	waitSendsPendingIdle(t, app)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 
 	state, err := app.GetThreadLiveState(thread.ID)
@@ -147,7 +147,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 func TestGetThreadLiveStateSurvivesAnUnreadableTodo(t *testing.T) {
 	t.Parallel()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 	thread := seedLiveStateTodoThread(t, app, "live-todo-corrupt")
 
@@ -165,7 +165,7 @@ func TestGetThreadLiveStateSurvivesAnUnreadableTodo(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed drifted blob: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 3,
@@ -196,7 +196,7 @@ func TestListThreadLiveActivityMirrorsPushChannels(t *testing.T) {
 	blocked := seedLiveStateTodoThread(t, app, "activity-blocked")
 	idle := seedLiveStateTodoThread(t, app, "activity-idle")
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  running.ID,
 		TurnID:    "turn-1",
@@ -208,7 +208,7 @@ func TestListThreadLiveActivityMirrorsPushChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventApprovalRequest,
 		ThreadID:  blocked.ID,
 		ItemID:    "approval-1",

@@ -34,7 +34,7 @@ func TestCancellingARequestWhoseOwnTurnBindingFailedStopsThatTurn(t *testing.T) 
 	if receipt := f.receipt(t, token); receipt.TurnID != "" {
 		t.Fatalf("receipt bound to %q through the refused write", receipt.TurnID)
 	}
-	if _, opens := f.app.triage.PendingSendOpensTurn(h.thread.ID, f.receipt(t, token).MessageItemID); opens {
+	if _, opens := f.app.triageRouter().PendingSendOpensTurn(h.thread.ID, f.receipt(t, token).MessageItemID); opens {
 		t.Fatal("fixture: the pending send outlived its echo")
 	}
 	if turn, found, err := f.app.store.GetActiveTurn(h.thread.ID); err != nil || !found || turn.TurnIndex != 1 {

@@ -900,7 +900,7 @@ func TestThreadToolsPositionsRoundTrip(t *testing.T) {
 func TestThreadToolsAdapterProjectsLiveState(t *testing.T) {
 	t.Parallel()
 	f := newThreadToolsFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, func(eventchan.Event) {})
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
 	idle := f.thread(t, "live-idle")
 	running := f.thread(t, "live-running")
 	blocked := f.thread(t, "live-blocked")
@@ -917,7 +917,7 @@ func TestThreadToolsAdapterProjectsLiveState(t *testing.T) {
 		t.Fatalf("an idle thread = %#v, want the zero value", state)
 	}
 
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: running.ID, TurnID: "turn-1", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)
@@ -937,7 +937,7 @@ func TestThreadToolsAdapterProjectsLiveState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: blocked.ID, ItemID: "approval-1",
 		Meta: approval, Timestamp: time.Now(),
 	}); err != nil {

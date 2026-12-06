@@ -30,7 +30,7 @@ func preinitNotFound() string {
 func (f *workflowResumeFixture) queueForTheStart() {
 	f.t.Helper()
 	f.app.configureTriageQueueCallbacks()
-	f.app.triage.RegisterQueueItem(f.thread.ID, triage.QueuedFlushItem{
+	f.app.triageRouter().RegisterQueueItem(f.thread.ID, triage.QueuedFlushItem{
 		ID: "queue:preinit", Message: preinitQueued, Payload: json.RawMessage(`{}`), EnqueuedAt: 10, NoRow: true,
 	})
 }
@@ -151,7 +151,7 @@ func TestStartupFailureReaperLeavesARetrysReplacement(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	app.triage.MarkThreadActive(thread.ID, "dead")
+	app.triageRouter().MarkThreadActive(thread.ID, "dead")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "dead"})
 
 	// The retry's start holds the lock while the reaper fires: it replaces
@@ -163,9 +163,9 @@ func TestStartupFailureReaperLeavesARetrysReplacement(t *testing.T) {
 	if err := app.stopExistingSessionLocked(thread.ID); err != nil {
 		t.Fatal(err)
 	}
-	app.triage.MarkThreadActive(thread.ID, "retry")
+	app.triageRouter().MarkThreadActive(thread.ID, "retry")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "retry"})
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID: "queue:retry", Message: "for the replacement", Payload: json.RawMessage(`{}`), EnqueuedAt: 10, NoRow: true,
 	})
 	unlock()
@@ -181,7 +181,7 @@ func TestStartupFailureReaperLeavesARetrysReplacement(t *testing.T) {
 	if current, ok := app.sessionManager().get(thread.ID); !ok || current.Token != "retry" {
 		t.Fatal("the reaper disturbed the retry's replacement session")
 	}
-	if !app.triage.HasQueuedFlushItems(thread.ID) {
+	if !app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("the reaper drained the replacement's queue")
 	}
 }

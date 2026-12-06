@@ -85,7 +85,7 @@ func TestTrackerWritesFollowTheProjectsAgentsSettings(t *testing.T) {
 	if isError || !strings.Contains(text, `"applied":["comment"]`) {
 		t.Fatalf("two tickets with asking off = %s (error %v)", text, isError)
 	}
-	for _, req := range f.a.triage.PendingInteractiveRequests(thread.ID).Approvals {
+	for _, req := range f.a.triageRouter().PendingInteractiveRequests(thread.ID).Approvals {
 		if req.Kind == triage.ApprovalKindTrackerWrite {
 			t.Fatalf("a project that does not ask raised %+v", req)
 		}
@@ -128,7 +128,7 @@ func trackerWriteThreadIn(t *testing.T, f *trackerBoardFixture, project string, 
 	}
 	token := uuid.NewString()
 	f.a.sessionManager().put(thread.ID, session{Token: token, Provider: thread.Provider})
-	f.a.triage.MarkThreadActive(thread.ID, token)
+	f.a.triageRouter().MarkThreadActive(thread.ID, token)
 	endpoint := trackerMCPEndpoint(t, f.a, thread, token)
 	if endpoint == "" {
 		t.Fatal("the thread has no tracker tools")

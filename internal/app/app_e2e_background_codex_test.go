@@ -68,7 +68,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 
 	// Open a turn so the launch and completion rows have the same
 	// write-head context the real turn lifecycle would provide.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0",
 		Timestamp: time.Now(),
 	}); err != nil {
@@ -96,7 +96,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 			"command":   "pnpm run server",
 		},
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: thread.ID, ItemID: "cmd-e2e",
 		ItemType: "commandExecution", TurnID: "turn-0", Meta: startMeta,
 		Timestamp: time.Now(),
@@ -129,7 +129,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 	// to the model from the original exec_command call. Text/reasoning
 	// deltas are not enough to classify the PTY as backgrounded because a
 	// foreground command may also be followed by model output.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCodexExecResult, ThreadID: thread.ID, ItemID: "cmd-e2e",
 		TurnID:    "turn-0",
 		Meta:      codexE2EExecResultMeta(t, "running", "pid-777", "pnpm run server"),
@@ -138,7 +138,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 		t.Fatalf("exec running result: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: thread.ID,
 		Content:   "letting the server keep running...",
 		Timestamp: time.Now(),
@@ -167,7 +167,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 	// Close the streaming text block so the command row isn't deferred
 	// behind it. We use EventContentBlockStop with text block type — the
 	// same signal the streaming state machine watches.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventContentBlockStop, ThreadID: thread.ID,
 		Meta:      json.RawMessage(`{"blockType":"text"}`),
 		Timestamp: time.Now(),
@@ -175,7 +175,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 		t.Fatalf("content block stop: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventCommandOutput, ThreadID: thread.ID, ItemID: "cmd-e2e",
 		ItemType: "commandExecution", TurnID: "turn-0", Content: "server ready\n",
 		Replace: true, Timestamp: time.Now(),
@@ -191,7 +191,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 		"process_id":  "pid-777",
 		"command":     "pnpm run server",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolComplete, ThreadID: thread.ID, ItemID: "cmd-e2e",
 		ItemType: "commandExecution", TurnID: "turn-0", Meta: completeMeta,
 		Timestamp: time.Now(),
@@ -212,7 +212,7 @@ func TestE2E_Codex_YieldingCommand_ProjectsAsBackgrounded(t *testing.T) {
 		t.Fatalf("Codex command completion should not create transcript sibling rows: %+v", siblings)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTerminalInteraction, ThreadID: thread.ID,
 		Meta:      json.RawMessage(`{"process_id":"pid-777","stdin":""}`),
 		Timestamp: time.Now(),
@@ -262,7 +262,7 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0",
 		Timestamp: time.Now(),
 	}); err != nil {
@@ -289,14 +289,14 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 				"command":   command,
 			},
 		})
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventToolStart, ThreadID: thread.ID, ItemID: id,
 			ItemType: "commandExecution", TurnID: "turn-0", Meta: startMeta,
 			Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatalf("tool start %s: %v", id, err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventCodexExecResult, ThreadID: thread.ID, ItemID: id,
 			TurnID:    "turn-0",
 			Meta:      codexE2EExecResultMeta(t, "running", "pid-"+id, command),
@@ -306,14 +306,14 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 		}
 		// A poll of the terminal backgrounds it; Stop All stops only
 		// background terminals.
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventTerminalInteraction, ThreadID: thread.ID,
 			Meta: json.RawMessage(`{"process_id":"pid-` + id + `"}`), Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatalf("terminal poll %s: %v", id, err)
 		}
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: thread.ID,
 		Content: "both running in the background", Timestamp: time.Now(),
 	}); err != nil {
@@ -321,7 +321,7 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 	}
 	// Close the text block so command rows aren't queued behind an
 	// active streaming text block.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventContentBlockStop, ThreadID: thread.ID,
 		Meta:      json.RawMessage(`{"blockType":"text"}`),
 		Timestamp: time.Now(),
@@ -365,7 +365,7 @@ func TestE2E_Codex_StopAll_TerminatesEachNamedTerminal(t *testing.T) {
 			"source":      "unifiedExecStartup",
 			"item_status": "completed",
 		})
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventToolComplete, ThreadID: thread.ID, ItemID: id,
 			ItemType: "commandExecution", TurnID: "turn-0", Meta: completeMeta,
 			Timestamp: time.Now(),
@@ -412,7 +412,7 @@ func TestE2E_Codex_PerRowStop_TerminateRPC(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0",
 		Timestamp: time.Now(),
 	}); err != nil {
@@ -437,14 +437,14 @@ func TestE2E_Codex_PerRowStop_TerminateRPC(t *testing.T) {
 				"command":   command,
 			},
 		})
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventToolStart, ThreadID: thread.ID, ItemID: id,
 			ItemType: "commandExecution", TurnID: "turn-0", Meta: startMeta,
 			Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatalf("tool start %s: %v", id, err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventCodexExecResult, ThreadID: thread.ID, ItemID: id,
 			TurnID:    "turn-0",
 			Meta:      codexE2EExecResultMeta(t, "running", "pid-"+id, command),
@@ -453,7 +453,7 @@ func TestE2E_Codex_PerRowStop_TerminateRPC(t *testing.T) {
 			t.Fatalf("exec running result %s: %v", id, err)
 		}
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventContentBlockStop, ThreadID: thread.ID,
 		Meta:      json.RawMessage(`{"blockType":"text"}`),
 		Timestamp: time.Now(),
@@ -521,7 +521,7 @@ func TestE2E_Codex_PerRowStop_TerminateRPC(t *testing.T) {
 		"source":      "unifiedExecStartup",
 		"item_status": "completed",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolComplete, ThreadID: thread.ID, ItemID: stopID,
 		ItemType: "commandExecution", TurnID: "turn-0", Meta: completeMeta,
 		Timestamp: time.Now(),
@@ -670,7 +670,7 @@ func TestE2E_InterruptDoesNotKillBackground(t *testing.T) {
 			// operate on. Seed a backgrounded tool_call row inside that
 			// turn — the shape MarkInterrupt would otherwise flip
 			// to errored absent the is_background guard.
-			if err := app.triage.Handle(provider.ProviderEvent{
+			if err := app.triageRouter().Handle(provider.ProviderEvent{
 				Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnID: "turn-0",
 				Timestamp: time.Now(),
 			}); err != nil {

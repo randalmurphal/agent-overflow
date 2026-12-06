@@ -81,9 +81,9 @@ func newLinkedWorkersAt(t *testing.T, n int, createdAt int64) *linkedWorkers {
 func wireLinkedWorkersApp(a *App) *emitRecorder {
 	events := &emitRecorder{}
 	a.testEmitHook = events.capture
-	a.triage = triage.NewRouter(a.store, a.emit)
+	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	a.startSessionFn = func(string) error { return errors.New("no provider in this test") }
 	return events
 }
@@ -124,7 +124,7 @@ func (f *linkedWorkers) ask(t *testing.T, i int) string {
 // route is where worker's approval-1 is routed now, and whether it is open.
 func (f *linkedWorkers) route(t *testing.T, worker string) *provider.PromptRoute {
 	t.Helper()
-	pending := f.app.triage.PendingInteractiveRequests(worker).Approvals
+	pending := f.app.triageRouter().PendingInteractiveRequests(worker).Approvals
 	if len(pending) != 1 {
 		t.Fatalf("%s has approvals %+v, want one open", worker, pending)
 	}
@@ -365,7 +365,7 @@ func TestAPromptRoutedThroughAStaleLinkGoesToThePersonAtOnce(t *testing.T) {
 	t.Parallel()
 	f := newLinkedWorkers(t, 1)
 	worker := f.workers[0].ID
-	f.app.triage.SetPromptRouter(func(threadID string) *provider.PromptRoute {
+	f.app.triageRouter().SetPromptRouter(func(threadID string) *provider.PromptRoute {
 		if threadID == worker {
 			return &provider.PromptRoute{ThreadID: "6f1c2a4e-9d3b-4c1a-8e2f-0000000000aa", Title: "a lead before", ComputerID: linkedLeadComputer, ComputerName: linkedLeadComputerName}
 		}

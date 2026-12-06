@@ -24,7 +24,7 @@ func TestPendingFlushWorkCountSeesAMessageMidHandoff(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "user:0", 0, "original prompt")
 	// RegisterQueueItem only flushes immediately when a session is attached.
 	app.sessionManager().put(thread.ID, session{Provider: "claude"})
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	inGap := make(chan struct{})
 	release := make(chan struct{})
@@ -32,7 +32,7 @@ func TestPendingFlushWorkCountSeesAMessageMidHandoff(t *testing.T) {
 	// already gone from the triage queue and nothing has counted it in
 	// flight. Block there, then record it in flight the way
 	// enqueueFlushDispatch does.
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		close(inGap)
 		<-release
 		app.flushDispatch.mu.Lock()

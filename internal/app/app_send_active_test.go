@@ -21,7 +21,7 @@ func TestComposerSendActiveUsesQueue(t *testing.T) {
 	for _, p := range []string{string(provider.Codex), string(provider.Claude)} {
 		t.Run(string(p), func(t *testing.T) {
 			a := newTestAppWithStore(t)
-			a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+			a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 			thread := testThread("stale-idle-send")
 			thread.Provider = string(p)
 			if err := a.store.CreateThread(thread); err != nil {
@@ -54,12 +54,12 @@ func TestComposerSendActiveUsesQueue(t *testing.T) {
 func TestComposerSendBeforeTurnStartedUsesQueue(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
-	a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+	a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 	thread := testThread("send-before-start")
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	a.triage.RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{})
+	a.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{})
 	if _, err := a.SendMessageWithOptions(context.Background(), thread.ID, "second client", SendMessageOptions{ReconcileBySendID: true, SendID: "second"}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 	for _, outcome := range []string{"ok", "no-active-turn"} {
 		t.Run(outcome, func(t *testing.T) {
 			a := newTestAppWithStore(t)
-			a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+			a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 			thread := testThread("active-codex-send")
 			thread.Provider = string(provider.Codex)
 			thread.WorkspacePath = initGitRepo(t)
@@ -89,16 +89,16 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 			if _, err := a.SendMessageWithOptions(context.Background(), thread.ID, "follow-up", SendMessageOptions{ReconcileBySendID: true, SendID: "one-send"}); err != nil {
 				t.Fatal(err)
 			}
-			queue := a.triage.QueuedFlushItems(thread.ID)
+			queue := a.triageRouter().QueuedFlushItems(thread.ID)
 			if len(queue) != 1 {
 				t.Fatalf("queue = %+v", queue)
 			}
 			// A response row arriving before consumption retains its position.
-			if err := a.triage.PersistItem(store.Item{ID: "response", ThreadID: thread.ID, TurnIndex: 3, ItemIndex: 9, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "before follow-up"}, nil); err != nil {
+			if err := a.triageRouter().PersistItem(store.Item{ID: "response", ThreadID: thread.ID, TurnIndex: 3, ItemIndex: 9, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "before follow-up"}, nil); err != nil {
 				t.Fatal(err)
 			}
-			a.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(a, threadID, items) })
-			a.triage.FlushQueuedItems(thread.ID)
+			a.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(a, threadID, items) })
+			a.triageRouter().FlushQueuedItems(thread.ID)
 			expectedTurn := 3
 			if outcome == "no-active-turn" {
 				expectedTurn = 4
@@ -108,7 +108,7 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 				t.Fatalf("flushed identity = %+v, %v", state.FlushedItems, err)
 			}
 			meta, _ := json.Marshal(map[string]string{"provider_item_id": "wire-follow-up", "client_id": state.FlushedItems[0].UserItemID})
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: expectedTurn, ItemID: "wire-follow-up", Content: "follow-up", Meta: meta, Timestamp: time.Now()}); err != nil {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, TurnIndex: expectedTurn, ItemID: "wire-follow-up", Content: "follow-up", Meta: meta, Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			item, found, err := a.store.FindUserTextItemBySendID(thread.ID, "one-send")
@@ -147,15 +147,15 @@ func acknowledgeMockClaudeSend(t *testing.T, a *App, threadID string) {
 		if row.Kind != "user_text" {
 			continue
 		}
-		if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, TurnIndex: row.TurnIndex, ItemID: row.ID, Content: row.Summary, Meta: json.RawMessage(row.Meta), Timestamp: time.Now()}); err != nil {
+		if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, TurnIndex: row.TurnIndex, ItemID: row.ID, Content: row.Summary, Meta: json.RawMessage(row.Meta), Timestamp: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if active, ok := a.triage.ActiveTurnSnapshot(threadID); ok {
-			if err := a.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: active.TurnID, TurnIndex: active.TurnIndex, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
+		if active, ok := a.triageRouter().ActiveTurnSnapshot(threadID); ok {
+			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: active.TurnID, TurnIndex: active.TurnIndex, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if a.triage.HasPendingSendForThread(threadID) {
+		if a.triageRouter().HasPendingSendForThread(threadID) {
 			t.Fatal("mock send echo did not consume pending send")
 		}
 		return
@@ -171,7 +171,7 @@ func acknowledgeMockClaudeSend(t *testing.T, a *App, threadID string) {
 func TestSendWithoutReconcileBySendIDIsRefused(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
-	a.triage = triage.NewRouter(a.store, func(eventchan.Event) {})
+	a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
 	thread := testThread("legacy-send")
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatal(err)

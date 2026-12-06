@@ -254,8 +254,8 @@ func insertUserItemWithMeta(t *testing.T, st *store.Store, threadID, id string, 
 // the check that a cut dropping that turn forgot them.
 func primeCutToolCallLinks(t *testing.T, app *App, threadID string, turnIndex int) func() {
 	t.Helper()
-	if app.triage == nil {
-		app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	if app.triageRouter() == nil {
+		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	}
 	now := time.Now().UnixMilli()
 	if _, err := app.store.AppendItem(store.Item{
@@ -264,18 +264,18 @@ func primeCutToolCallLinks(t *testing.T, app *App, threadID string, turnIndex in
 	}); err != nil {
 		t.Fatalf("append tool call: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: threadID, ItemID: "tool:cut-child",
 		ItemType: "Bash", ParentToolUseID: "tool:cut", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("child tool start: %v", err)
 	}
-	if got := app.triage.ToolCallLinkCountForTest(threadID); got != 2 {
+	if got := app.triageRouter().ToolCallLinkCountForTest(threadID); got != 2 {
 		t.Fatalf("cached links before the cut = %d, want 2", got)
 	}
 	return func() {
 		t.Helper()
-		if got := app.triage.ToolCallLinkCountForTest(threadID); got != 0 {
+		if got := app.triageRouter().ToolCallLinkCountForTest(threadID); got != 0 {
 			t.Fatalf("cached links after the cut = %d, want 0", got)
 		}
 	}

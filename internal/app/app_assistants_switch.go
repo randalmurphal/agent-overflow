@@ -388,7 +388,7 @@ func (a *App) endPausedAssistantSession(threadID string) error {
 		return nil
 	}
 	var errs []error
-	if a.triage != nil && a.triage.SampleInterrupt(threadID).CutTurn() >= 0 {
+	if a.triageRouter() != nil && a.triageRouter().SampleInterrupt(threadID).CutTurn() >= 0 {
 		if _, err := a.interruptTurnHoldingLock(threadID, anyOpenTurn, assistantsOffStop().turn, a.observeInterruptTarget(threadID)); err != nil {
 			errs = append(errs, fmt.Errorf("interrupt its turn: %w", err))
 		}

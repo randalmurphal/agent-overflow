@@ -67,10 +67,10 @@ func newAsyncQuestionFixture(t *testing.T, id string, placement string) asyncQue
 // failing session starts, and returns the recorder of its notifications.
 func wireAsyncQuestionApp(a *App) *recordingNotificationSender {
 	a.testEmitHook = (&emitRecorder{}).capture
-	a.triage = triage.NewRouter(a.store, a.emit)
+	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
 	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	notified := &recordingNotificationSender{}
 	a.osNotifications = notified
 	a.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
@@ -780,13 +780,13 @@ func TestASessionDeathSplitsASpawnerAnswerFromThePersonsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	if envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1); len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want one joined", len(envelopes))
 	}
 	f.app.flushDispatch.wg.Wait()
-	if sends := f.app.triage.UnconfirmedFlushSends(f.worker.ID); len(sends) != 1 || !unconfirmedMembersOf(sends[0]).joined {
+	if sends := f.app.triageRouter().UnconfirmedFlushSends(f.worker.ID); len(sends) != 1 || !unconfirmedMembersOf(sends[0]).joined {
 		t.Fatalf("unconfirmed sends = %+v, want one joined message", sends)
 	}
 	f.app.restoreUnconfirmedQueueOnSessionDeath(f.worker.ID)
@@ -812,10 +812,10 @@ func TestAWrittenAnswerWithdrawnAfterAFailedRestoreStaysWithdrawn(t *testing.T) 
 		t.Fatal(err)
 	}
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	waitForRecordedUserEnvelopes(t, stdinLog, 1)
 	f.app.flushDispatch.wg.Wait()
-	sends := f.app.triage.UnconfirmedFlushSends(f.worker.ID)
+	sends := f.app.triageRouter().UnconfirmedFlushSends(f.worker.ID)
 	if len(sends) != 1 || sends[0].QuietItem == nil {
 		t.Fatalf("unconfirmed sends = %+v, want the answer with its quiet row", sends)
 	}
@@ -831,9 +831,9 @@ func TestAWrittenAnswerWithdrawnAfterAFailedRestoreStaysWithdrawn(t *testing.T) 
 	if stop, err := f.app.StopThreadAgentIncoming(t.Context(), f.worker.ID, sendID); err != nil || stop.Outcome != threadAgentStopped {
 		t.Fatalf("withdraw = %+v, %v", stop, err)
 	}
-	f.app.triage.CleanupThread(f.worker.ID)
+	f.app.triageRouter().CleanupThread(f.worker.ID)
 	f.app.requeueUnconfirmedFlushItems(f.worker.ID, requeued, queueRestoredReasonSessionDied)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	f.app.flushDispatch.wg.Wait()
 	f.drain(t)
 	if n := len(settledUserEnvelopes(t, stdinLog)); n != 1 {
@@ -884,13 +884,13 @@ func (f asyncQuestionFixture) joinedWithFailedRestore(t *testing.T) ([]triage.Un
 	t.Helper()
 	f.claudeTurnRunning(t)
 	stdinLog := f.workerRecordingSession(t)
-	f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	if envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1); len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want one joined", len(envelopes))
 	}
 	f.app.flushDispatch.wg.Wait()
-	sends := f.app.triage.UnconfirmedFlushSends(f.worker.ID)
+	sends := f.app.triageRouter().UnconfirmedFlushSends(f.worker.ID)
 	if len(sends) != 1 || sends[0].QuietItem == nil || !unconfirmedMembersOf(sends[0]).joined {
 		t.Fatalf("unconfirmed sends = %+v, want one joined message with its quiet row", sends)
 	}
@@ -939,10 +939,10 @@ func (f asyncQuestionFixture) resendAfterWithdrawal(t *testing.T, requeued []tri
 		t.Fatalf("withdraw = %+v, %v", stop, err)
 	}
 	if teardown {
-		f.app.triage.CleanupThread(f.worker.ID)
+		f.app.triageRouter().CleanupThread(f.worker.ID)
 		f.app.requeueUnconfirmedFlushItems(f.worker.ID, requeued, queueRestoredReasonSessionDied)
 	}
-	f.app.triage.FlushQueuedItems(f.worker.ID)
+	f.app.triageRouter().FlushQueuedItems(f.worker.ID)
 	f.app.flushDispatch.wg.Wait()
 	f.drain(t)
 	// The session's stdin reaches its log after the write returns.

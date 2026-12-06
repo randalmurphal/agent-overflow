@@ -292,9 +292,9 @@ type tickTurnHarness struct {
 func newTickTurnHarness(t *testing.T, name string) *tickTurnHarness {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, app.emit)
-	app.triage.SetSendDeliveredHook(app.onSendDelivered)
-	app.triage.SetQuietTurnClassifier(app.agentTurnIsTick)
+	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
+	app.triageRouter().SetSendDeliveredHook(app.onSendDelivered)
+	app.triageRouter().SetQuietTurnClassifier(app.agentTurnIsTick)
 	thread := testThread(name)
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func newTickTurnHarness(t *testing.T, name string) *tickTurnHarness {
 func (h *tickTurnHarness) handle(evt provider.ProviderEvent) {
 	h.t.Helper()
 	evt.ThreadID, evt.Timestamp = h.thread, time.Now()
-	if err := h.app.triage.Handle(evt); err != nil {
+	if err := h.app.triageRouter().Handle(evt); err != nil {
 		h.t.Fatalf("%s: %v", evt.Kind, err)
 	}
 }
@@ -323,7 +323,7 @@ func (h *tickTurnHarness) send(rowID, uuid, meta string) {
 	}); err != nil {
 		h.t.Fatal(err)
 	}
-	h.app.triage.RegisterPendingSendWithExpectation(h.thread, rowID, 1, triage.PendingSendExpectation{
+	h.app.triageRouter().RegisterPendingSendWithExpectation(h.thread, rowID, 1, triage.PendingSendExpectation{
 		ProviderItemID: uuid, Members: usermessage.MemberSendIDsOfRow(meta),
 	})
 	h.lifecycle(uuid, provider.CommandQueued)
@@ -397,7 +397,7 @@ func TestATurnIsATickByWhatItTookIn(t *testing.T) {
 		}},
 		{name: "a self-woken turn first", meta: wakeMeta, turn: 2, tick: true, tickStarted: true, pickup: func(h *tickTurnHarness, uuid string) {
 			h.init("")
-			if got := h.app.triage.OpenTurnIndex(h.thread); got != 1 {
+			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != 1 {
 				h.t.Fatalf("the self-woken turn is %d, want 1", got)
 			}
 			if h.app.agentWakeTickStarted(h.thread) {
@@ -436,7 +436,7 @@ func TestATurnIsATickByWhatItTookIn(t *testing.T) {
 				t.Fatal("the turn the message was written during took it in")
 			}
 			tc.pickup(h, "uuid-1")
-			if got := h.app.triage.OpenTurnIndex(h.thread); got != tc.turn {
+			if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != tc.turn {
 				t.Fatalf("the turn that took the message in is %d, want %d", got, tc.turn)
 			}
 			if got := h.app.agentWakeTickStarted(h.thread); got != tc.tickStarted {

@@ -31,7 +31,7 @@ func trackerWriteThread(t *testing.T, f *trackerBoardFixture, mode provider.Runt
 	}
 	token := uuid.NewString()
 	f.a.sessionManager().put(thread.ID, session{Token: token, Provider: thread.Provider})
-	f.a.triage.MarkThreadActive(thread.ID, token)
+	f.a.triageRouter().MarkThreadActive(thread.ID, token)
 	endpoint := trackerMCPEndpoint(t, f.a, thread, token)
 	if endpoint == "" {
 		t.Fatal("the fixture's thread has no tracker tools")
@@ -45,7 +45,7 @@ func trackerWritePrompt(t *testing.T, a *App, threadID string) (provider.Approva
 	t.Helper()
 	var open provider.ApprovalRequest
 	waitfor.Until(t, "the tracker write's approval", func() bool {
-		for _, req := range a.triage.PendingInteractiveRequests(threadID).Approvals {
+		for _, req := range a.triageRouter().PendingInteractiveRequests(threadID).Approvals {
 			if req.Kind == triage.ApprovalKindTrackerWrite {
 				open = req
 				return true
@@ -92,7 +92,7 @@ func fakeComments(t *testing.T, f *trackerBoardFixture, id string) []string {
 
 func noTrackerWritePrompt(t *testing.T, a *App, threadID string) {
 	t.Helper()
-	for _, req := range a.triage.PendingInteractiveRequests(threadID).Approvals {
+	for _, req := range a.triageRouter().PendingInteractiveRequests(threadID).Approvals {
 		if req.Kind == triage.ApprovalKindTrackerWrite {
 			t.Fatalf("the tracker write's approval is still open: %+v", req)
 		}
@@ -301,7 +301,7 @@ func TestTrackerWriteApprovalOfAnEndedSession(t *testing.T) {
 	f := newTrackerBoardFixture(t)
 	t.Cleanup(func() { _ = f.a.trackerMCPServer().Close() })
 	thread, endpoint := trackerWriteThread(t, f, provider.RuntimeAuto)
-	f.a.triage.MarkThreadActive(thread.ID, uuid.NewString())
+	f.a.triageRouter().MarkThreadActive(thread.ID, uuid.NewString())
 	text, isError := trackerMCPStreamedCall(t, f.a, endpoint, "ticket_update", map[string]any{"keys": []string{"WEB-1", "WEB-2"}, "comment": "Checked."})
 	if !isError || !strings.HasPrefix(text, "[tracker_session_inactive]") {
 		t.Fatalf("ticket_update = %s (error %v)", text, isError)

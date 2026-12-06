@@ -63,8 +63,8 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	if err := a.stopExistingSessionLocked(row.ThreadID); err != nil {
 		return completed, err
 	}
-	if a.triage != nil {
-		if err := a.triage.FlushThread(row.ThreadID); err != nil {
+	if a.triageRouter() != nil {
+		if err := a.triageRouter().FlushThread(row.ThreadID); err != nil {
 			return completed, err
 		}
 	}

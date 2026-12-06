@@ -54,17 +54,17 @@ func TestHistoryReadsCoverEmittedDeltas(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			app := newTestAppWithStore(t)
 			var deltas []triage.ItemStreamEvent
-			app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+			app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 				if stream, ok := evt.Data().(triage.ItemStreamEvent); ok && stream.Action == "delta" {
 					deltas = append(deltas, stream)
 				}
-			})
+			}))
 			thread := testThread("thread-stream-read")
 			if err := app.store.CreateThread(thread); err != nil {
 				t.Fatalf("CreateThread: %v", err)
 			}
 			for _, chunk := range []string{"first", " sécond"} {
-				if err := app.triage.Handle(provider.ProviderEvent{
+				if err := app.triageRouter().Handle(provider.ProviderEvent{
 					Kind: provider.EventThinking, ThreadID: thread.ID, Content: chunk, Timestamp: time.Now(),
 				}); err != nil {
 					t.Fatalf("thinking %q: %v", chunk, err)
@@ -104,18 +104,18 @@ func TestSyncThreadWindowRowEndsWhereTheNextDeltaStarts(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	var deltas []triage.ItemStreamEvent
-	app.triage = triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
 		if stream, ok := evt.Data().(triage.ItemStreamEvent); ok && stream.Action == "delta" {
 			deltas = append(deltas, stream)
 		}
-	})
+	}))
 	thread := testThread("thread-stream-window")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
 	send := func(chunk string) {
 		t.Helper()
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventTextDelta, ThreadID: thread.ID, Content: chunk, Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatalf("text %q: %v", chunk, err)

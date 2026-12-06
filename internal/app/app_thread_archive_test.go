@@ -240,7 +240,7 @@ func TestArchiveThreadMidTurnSettlesTheOpenTurn(t *testing.T) {
 	// then register a session for the thread. No subprocess here: this
 	// case is about what the timeline records, and closeProviderSession
 	// is a no-op on an entry with no provider handle.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnID:    "turn-midturn",

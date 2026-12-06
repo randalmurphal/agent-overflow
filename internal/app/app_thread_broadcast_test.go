@@ -152,7 +152,7 @@ func TestThreadMutationsBroadcastTheChangedRow(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				app := newTestAppWithStore(t)
-				app.triage = triage.NewRouter(app.store, app.emit)
+				app.setTriageRouter(triage.NewRouter(app.store, app.emit))
 				thread := mustCreateBroadcastThread(t, app)
 				broadcasts := captureThreadBroadcasts(t, app)
 				post(app, thread.ID)

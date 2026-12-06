@@ -67,7 +67,7 @@ func seedWorkerChain(t *testing.T, f *organizeFixture, workerProject string) wor
 func newDeleteFixture(t *testing.T) *organizeFixture {
 	t.Helper()
 	f := newOrganizeFixture(t)
-	f.app.triage = triage.NewRouter(f.app.store, f.events.captureChannel)
+	f.app.setTriageRouter(triage.NewRouter(f.app.store, f.events.captureChannel))
 	return f
 }
 

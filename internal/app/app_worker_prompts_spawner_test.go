@@ -42,7 +42,7 @@ func workerPromptTokens(t *testing.T, a *App, threadID string) []string {
 func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.triage.SetPromptRouter(app.routeWorkerPrompt)
+	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.tapWorkerPrompt
 	bus.mu.Unlock()
@@ -103,7 +103,7 @@ func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.
 		defer mu.Unlock()
 		return len(tokens) == 2 && slices.Contains(woken, spawner.ID)
 	})
-	pending := app.triage.PendingInteractiveRequests(worker.ID)
+	pending := app.triageRouter().PendingInteractiveRequests(worker.ID)
 	if len(pending.Approvals) != 1 || len(pending.UserInputs) != 1 {
 		t.Fatalf("the worker's prompts = %+v", pending)
 	}
@@ -136,7 +136,7 @@ func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.
 		t.Fatalf("the spawner's answer = %+v handled %v, %v", ack, handled, err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		left := app.triage.PendingInteractiveRequests(worker.ID)
+		left := app.triageRouter().PendingInteractiveRequests(worker.ID)
 		return len(left.Approvals) == 0 && len(left.UserInputs) == 0
 	})
 	stopSessionChecked(t, app, worker.ID)
@@ -151,7 +151,7 @@ func TestAnOrdinarySpawnersReplyAfterTheUserAnsweredIsRefused(t *testing.T) {
 	f.drain(t)
 	sendID := f.queuedPrompt(t, f.assistant.ID)
 	token := strings.TrimPrefix(sendID, workerPromptSendIDRoot)
-	f.app.settleWorkerPrompt(f.worker.ID, f.request.RequestID, openPromptRef(t, f.app.triage, f.worker.ID, f.request.RequestID).Occurrence)
+	f.app.settleWorkerPrompt(f.worker.ID, f.request.RequestID, openPromptRef(t, f.app.triageRouter(), f.worker.ID, f.request.RequestID).Occurrence)
 	if durable, _ := queuedSendIDs(t, f.app, f.assistant.ID); slices.Contains(durable, sendID) {
 		t.Fatalf("the spawner still holds the wake of a prompt the user answered: %q", durable)
 	}
@@ -174,7 +174,7 @@ func TestAnOrdinarySpawnersWithdrawnWakeHandsThePromptBack(t *testing.T) {
 		t.Fatalf("withdraw = %+v, %v", stop, err)
 	}
 	f.drain(t)
-	if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo != nil {
+	if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].RoutedTo != nil {
 		t.Fatalf("the worker's prompt = %+v after its wake was withdrawn, want it open and back with the user", pending)
 	}
 	if tokens := workerPromptTokens(t, f.app, f.assistant.ID); len(tokens) != 0 {
@@ -210,12 +210,12 @@ func TestAWorkerPromptRoutesOneSpawnUpUnlessTheSpawnerIsArchived(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.triage.Handle(provider.ProviderEvent{
+		if err := a.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventApprovalRequest, ThreadID: threadID, ItemID: requestID, Meta: meta, Timestamp: time.Now(),
 		}); err != nil {
 			t.Fatal(err)
 		}
-		for _, pending := range a.triage.PendingInteractiveRequests(threadID).Approvals {
+		for _, pending := range a.triageRouter().PendingInteractiveRequests(threadID).Approvals {
 			if pending.RequestID == requestID {
 				return pending.RoutedTo
 			}
@@ -305,7 +305,7 @@ func TestAnOrdinarySpawnersFooterSaysItTakesTheWorkersPrompts(t *testing.T) {
 func TestAnOldPromptTokenCannotAnswerAReplacementSessionsPrompt(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.triage.SetPromptRouter(app.routeWorkerPrompt)
+	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.tapWorkerPrompt
 	bus.mu.Unlock()
@@ -373,7 +373,7 @@ func TestAnOldPromptTokenCannotAnswerAReplacementSessionsPrompt(t *testing.T) {
 		t.Fatalf("StopSession: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return len(app.triage.PendingInteractiveRequests(worker.ID).Approvals) == 0
+		return len(app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals) == 0
 	})
 	// The registry's queue is held, so the replacement's prompt is open in
 	// the worker before it is registered: only the session that asked
@@ -383,11 +383,11 @@ func TestAnOldPromptTokenCannotAnswerAReplacementSessionsPrompt(t *testing.T) {
 	start("go again")
 	t.Cleanup(func() { stopSessionChecked(t, app, worker.ID) })
 	waitUntil(t, 10*time.Second, func() bool {
-		return len(app.triage.PendingInteractiveRequests(worker.ID).Approvals) == 1
+		return len(app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals) == 1
 	})
 	stillOpen := func(after string) {
 		t.Helper()
-		if pending := app.triage.PendingInteractiveRequests(worker.ID).Approvals; len(pending) != 1 {
+		if pending := app.triageRouter().PendingInteractiveRequests(worker.ID).Approvals; len(pending) != 1 {
 			t.Fatalf("the replacement session's prompt = %+v after %s, want it still open", pending, after)
 		}
 	}
@@ -505,7 +505,7 @@ func TestARemoteRowSaysWhenItsTargetsPromptWentToAThreadThere(t *testing.T) {
 	framed("it became blocked")
 	want(there.assistant.Title, 0)
 
-	if !there.app.triage.RejectPrompt(there.assistant.ID, openPromptRef(t, there.app.triage, there.worker.ID, there.request.RequestID)) {
+	if !there.app.triageRouter().RejectPrompt(there.assistant.ID, openPromptRef(t, there.app.triageRouter(), there.worker.ID, there.request.RequestID)) {
 		t.Fatal("the prompt did not go back to the user there")
 	}
 	// Still blocked, now on the person: the row changes all the same.

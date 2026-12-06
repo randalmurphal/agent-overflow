@@ -124,18 +124,18 @@ func (a *App) GetThreadLiveState(threadID string) (ThreadLiveState, error) {
 	if a.shellCommands != nil {
 		state.ShellCommandRunID = a.shellCommands.ActiveRunID(threadID)
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return state, nil
 	}
 
 	// Keep dispatch ownership stable across both halves of this snapshot.
 	a.flushDispatch.mu.Lock()
 	queued := a.queueSnapshotForThreadLocked(threadID)
-	live := a.triage.LiveStateSnapshotForThread(threadID)
+	live := a.triageRouter().LiveStateSnapshotForThread(threadID)
 	state.FlushedThrough = a.eventSequence(eventchan.ProviderQueueFlushed)
 	a.flushDispatch.mu.Unlock()
-	state.CodexAgents = itemwire.ProjectItems(a.triage.CodexAgentRuntimeSnapshot(threadID), true)
-	state.SubagentProgress = a.triage.LiveSubagentProgress(threadID)
+	state.CodexAgents = itemwire.ProjectItems(a.triageRouter().CodexAgentRuntimeSnapshot(threadID), true)
+	state.SubagentProgress = a.triageRouter().LiveSubagentProgress(threadID)
 	state.EffectiveModel = live.EffectiveModel
 	state.EffectiveModelRevision = live.EffectiveModelRevision
 	state.CompactingSinceUnixMs = live.CompactingSinceUnixMs
@@ -209,11 +209,11 @@ type ThreadLiveActivity struct {
 //ao:route all
 func (a *App) ListThreadLiveActivity() ([]ThreadLiveActivity, error) {
 	rows := []ThreadLiveActivity{}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return rows, nil
 	}
 	sendsPending := a.sendsPendingThreads()
-	for _, live := range a.triage.LiveActivitySnapshot() {
+	for _, live := range a.triageRouter().LiveActivitySnapshot() {
 		row := ThreadLiveActivity{
 			ThreadID:              live.ThreadID,
 			ApprovalRequestIDs:    slicesx.OrEmpty(live.ApprovalRequestIDs),

@@ -97,7 +97,7 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			app, bus := setupE2EApp(t)
-			app.triage.SetPromptRouter(app.routeWorkerPrompt)
+			app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 			bus.mu.Lock()
 			// The two taps of a.emit this test reads through, in its order:
 			// the Agents rows' record of a live worker is written by the
@@ -174,7 +174,7 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 				t.Fatalf("the spawn %+v after the later run started; want its run ended first", row)
 			}
 			waitUntil(t, 10*time.Second, func() bool {
-				pending := app.triage.PendingInteractiveRequests(worker.ID)
+				pending := app.triageRouter().PendingInteractiveRequests(worker.ID)
 				return len(pending.Approvals) == 1 && len(pending.UserInputs) == 1
 			})
 			var tokens []string
@@ -187,7 +187,7 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 				return (!c.toSpawner && !owned) || len(tokens) == 2
 			})
 
-			pending := app.triage.PendingInteractiveRequests(worker.ID)
+			pending := app.triageRouter().PendingInteractiveRequests(worker.ID)
 			waiting := app.threadWaitingOn(worker.ID)
 			if !c.toSpawner && !owned {
 				for _, route := range []*provider.PromptRoute{pending.Approvals[0].RoutedTo, pending.UserInputs[0].RoutedTo} {

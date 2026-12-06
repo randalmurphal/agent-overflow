@@ -39,7 +39,7 @@ func armProcessSchedule(t *testing.T, router *triage.Router, threadID string) {
 func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := testThread("thread-unregister")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
@@ -48,7 +48,7 @@ func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 		Provider: string(provider.Codex),
 		Token:    "token-live",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:     provider.EventModelFallback,
 		ThreadID: thread.ID,
 		ItemID:   "model-fallback:req-unregister",
@@ -56,7 +56,7 @@ func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed model fallback: %v", err)
 	}
-	armProcessSchedule(t, app.triage, thread.ID)
+	armProcessSchedule(t, app.triageRouter(), thread.ID)
 
 	app.unregisterSession(thread.ID, "token-live")
 
@@ -64,14 +64,14 @@ func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 	if present {
 		t.Fatal("expected session to be removed after unregisterSession")
 	}
-	if got := app.triage.LiveStateSnapshotForThread(thread.ID).EffectiveModel; got != "" {
+	if got := app.triageRouter().LiveStateSnapshotForThread(thread.ID).EffectiveModel; got != "" {
 		t.Fatalf("effective model after unregister = %q", got)
 	}
 	// The wakeup timer and the job died with the process.
-	if at, ok := app.triage.PendingWakeupAt(thread.ID); ok {
+	if at, ok := app.triageRouter().PendingWakeupAt(thread.ID); ok {
 		t.Fatalf("schedule after the process exited = %v", at)
 	}
-	if app.triage.AnyUnfinishedWork(time.Minute) {
+	if app.triageRouter().AnyUnfinishedWork(time.Minute) {
 		t.Fatal("an exited process's schedule still blocks updates")
 	}
 }
@@ -84,7 +84,7 @@ func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := testThread("thread-unregister-stale")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
@@ -93,7 +93,7 @@ func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 		Provider: string(provider.Codex),
 		Token:    "token-current",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:     provider.EventModelFallback,
 		ThreadID: thread.ID,
 		ItemID:   "model-fallback:req-stale-unregister",
@@ -101,7 +101,7 @@ func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed model fallback: %v", err)
 	}
-	armProcessSchedule(t, app.triage, thread.ID)
+	armProcessSchedule(t, app.triageRouter(), thread.ID)
 
 	app.unregisterSession(thread.ID, "token-previous")
 
@@ -112,10 +112,10 @@ func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 	if current.Token != "token-current" {
 		t.Fatalf("token = %q, want token-current preserved", current.Token)
 	}
-	if got := app.triage.LiveStateSnapshotForThread(thread.ID).EffectiveModel; got != "claude-opus-4-8" {
+	if got := app.triageRouter().LiveStateSnapshotForThread(thread.ID).EffectiveModel; got != "claude-opus-4-8" {
 		t.Fatalf("effective model after stale unregister = %q", got)
 	}
-	if _, ok := app.triage.PendingScheduledWorkAt(thread.ID); !ok {
+	if _, ok := app.triageRouter().PendingScheduledWorkAt(thread.ID); !ok {
 		t.Fatal("a stale exit dropped the replacement session's schedule")
 	}
 }
@@ -127,15 +127,15 @@ func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 func TestUnregisterSessionEndsTheScheduleOfATakenSession(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := testThread("thread-unregister-taken")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "token-taken"})
-	armProcessSchedule(t, app.triage, thread.ID)
+	armProcessSchedule(t, app.triageRouter(), thread.ID)
 	recurring, _ := json.Marshal(provider.ScheduledJobsMeta{Jobs: []provider.ScheduledJob{{ID: "loop", Cron: "*/5 * * * *", Recurring: true, FireByUnixMs: time.Now().Add(10 * time.Minute).UnixMilli()}}})
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventScheduledJobs, ThreadID: thread.ID, Meta: recurring}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventScheduledJobs, ThreadID: thread.ID, Meta: recurring}); err != nil {
 		t.Fatalf("arm recurring job: %v", err)
 	}
 	if _, ok := app.sessionManager().take(thread.ID); !ok {
@@ -144,7 +144,7 @@ func TestUnregisterSessionEndsTheScheduleOfATakenSession(t *testing.T) {
 
 	app.unregisterSession(thread.ID, "token-taken")
 
-	if at, ok := app.triage.PendingWakeupAt(thread.ID); ok {
+	if at, ok := app.triageRouter().PendingWakeupAt(thread.ID); ok {
 		t.Fatalf("schedule after a stop ended the process = %v", at)
 	}
 	if jobs, err := app.ListThreadRecurringJobs(thread.ID); err != nil || len(jobs) != 0 {
@@ -504,8 +504,8 @@ func TestRetiredSessionFramesDoNotActOnTheReplacement(t *testing.T) {
 	t.Cleanup(unsubscribe)
 
 	dead := startedSessionEventHandler(app, thread.ID, "token-retired", string(provider.Claude))
-	app.triage.MarkThreadActive(thread.ID, "token-replacement")
-	armProcessSchedule(t, app.triage, thread.ID)
+	app.triageRouter().MarkThreadActive(thread.ID, "token-replacement")
+	armProcessSchedule(t, app.triageRouter(), thread.ID)
 
 	for _, evt := range []provider.ProviderEvent{
 		{Kind: provider.EventTurnComplete, ThreadID: thread.ID, TurnComplete: &provider.WireTurnCompleteMeta{}},
@@ -517,7 +517,7 @@ func TestRetiredSessionFramesDoNotActOnTheReplacement(t *testing.T) {
 	}
 	waitProviderEvents(t, app, thread.ID)
 
-	if _, ok := app.triage.PendingWakeupAt(thread.ID); !ok {
+	if _, ok := app.triageRouter().PendingWakeupAt(thread.ID); !ok {
 		t.Fatal("the retired session's disconnect cleared the replacement's schedule")
 	}
 	observed.Lock()
@@ -550,7 +550,7 @@ func TestInFlightRetiredFramesDoNotReachTheReplacement(t *testing.T) {
 	inHandle := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	app.triage.SetEventHook(func(evt provider.ProviderEvent) {
+	app.triageRouter().SetEventHook(func(evt provider.ProviderEvent) {
 		if evt.SessionToken == "token-a" && evt.Kind == provider.EventTurnComplete {
 			once.Do(func() { close(inHandle); <-release })
 		}
@@ -575,10 +575,10 @@ func TestInFlightRetiredFramesDoNotReachTheReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead(provider.ProviderEvent{Kind: provider.EventSessionWakeup, ThreadID: thread.ID, Meta: wakeup, Timestamp: time.Now()})
-	app.triage.MarkThreadActive(thread.ID, "token-b")
+	app.triageRouter().MarkThreadActive(thread.ID, "token-b")
 	close(release)
 	waitProviderEvents(t, app, thread.ID)
-	if at, ok := app.triage.PendingWakeupAt(thread.ID); ok {
+	if at, ok := app.triageRouter().PendingWakeupAt(thread.ID); ok {
 		t.Fatalf("the replacement holds the retired session's wakeup until %s", at)
 	}
 	mu.Lock()
@@ -650,7 +650,7 @@ func TestFailedReplacementStartStillRetiresTheEventQueue(t *testing.T) {
 			}
 			if c.framesFirst {
 				app.testEmitHook = func(name string, _ any) {
-					if name == "provider:status" && !app.triage.SessionCurrent(thread.ID, "token-a") && released.CompareAndSwap(false, true) {
+					if name == "provider:status" && !app.triageRouter().SessionCurrent(thread.ID, "token-a") && released.CompareAndSwap(false, true) {
 						release()
 					}
 				}
@@ -658,7 +658,7 @@ func TestFailedReplacementStartStillRetiresTheEventQueue(t *testing.T) {
 			if err := app.startSessionNow(thread.ID); err == nil {
 				t.Fatal("a start with no provider binary succeeded")
 			}
-			if app.triage.SessionCurrent(thread.ID, "token-a") {
+			if app.triageRouter().SessionCurrent(thread.ID, "token-a") {
 				t.Fatal("setup: the failed start did not commit the thread before its spawn")
 			}
 			if c.framesFirst != released.Load() {
@@ -687,7 +687,7 @@ func TestRetiredSessionsExitWorktreeKeepsTheReplacementsPendingCall(t *testing.T
 		t.Fatal(err)
 	}
 	dead := startedSessionEventHandler(app, thread.ID, "token-a", string(provider.Claude))
-	app.triage.MarkThreadActive(thread.ID, "token-b")
+	app.triageRouter().MarkThreadActive(thread.ID, "token-b")
 	app.pendingWorktreeExits.start(thread.ID, "token-b", "exit-b")
 	dead(provider.ProviderEvent{Kind: provider.EventToolStart, ThreadID: thread.ID, ItemID: "exit-a", ItemType: "ExitWorktree", Meta: json.RawMessage(`{"input":{"action":"remove"}}`), Timestamp: time.Now()})
 	waitProviderEvents(t, app, thread.ID)
@@ -713,7 +713,7 @@ func TestInFlightRetiredInitDoesNotFeedTheMCPStatusCache(t *testing.T) {
 	inHandle := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	app.triage.SetEventHook(func(evt provider.ProviderEvent) {
+	app.triageRouter().SetEventHook(func(evt provider.ProviderEvent) {
 		if evt.SessionToken == "token-a" && evt.Kind == provider.EventInit {
 			once.Do(func() { close(inHandle); <-release })
 		}
@@ -721,7 +721,7 @@ func TestInFlightRetiredInitDoesNotFeedTheMCPStatusCache(t *testing.T) {
 	dead := startedSessionEventHandler(app, thread.ID, "token-a", string(provider.Claude))
 	dead(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: thread.ID, Meta: init, Timestamp: time.Now()})
 	awaitHeldInHandle(t, inHandle)
-	app.triage.MarkThreadActive(thread.ID, "token-b")
+	app.triageRouter().MarkThreadActive(thread.ID, "token-b")
 	close(release)
 	waitProviderEvents(t, app, thread.ID)
 	if cached, ok := app.mcpStatus().Get(mcpstatus.Key{Provider: mcpstatus.ProviderClaude, Name: "inflight-server"}); ok {
@@ -788,7 +788,7 @@ func TestRetiredDisconnectKeepsTheReplacementsQueue(t *testing.T) {
 			}
 			live(provider.ProviderEvent{Kind: provider.EventSessionWakeup, ThreadID: thread.ID, Meta: wakeup, Timestamp: time.Now()})
 			waitProviderEvents(t, app, thread.ID)
-			if _, ok := app.triage.PendingWakeupAt(thread.ID); !ok {
+			if _, ok := app.triageRouter().PendingWakeupAt(thread.ID); !ok {
 				t.Fatal("the replacement's frame was not handled")
 			}
 
@@ -817,7 +817,7 @@ func TestRetiredSessionInitDoesNotFeedTheMCPStatusCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	dead := startedSessionEventHandler(app, thread.ID, "token-a", string(provider.Claude))
-	app.triage.MarkThreadActive(thread.ID, "token-b")
+	app.triageRouter().MarkThreadActive(thread.ID, "token-b")
 	dead(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: thread.ID, Meta: init, Timestamp: time.Now()})
 	waitProviderEvents(t, app, thread.ID)
 	if cached, ok := app.mcpStatus().Get(mcpstatus.Key{Provider: mcpstatus.ProviderClaude, Name: "retired-server"}); ok {

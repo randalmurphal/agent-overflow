@@ -204,7 +204,7 @@ func TestQueuedFlush_MixedAttachmentTurnReachesTheWire(t *testing.T) {
 	ids, fileLine := mixedTurnFixture(t, app, thread.ID)
 
 	// An open turn is what makes the message queue rather than send.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,

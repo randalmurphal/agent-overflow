@@ -418,16 +418,5 @@ func (a *App) drainNotifications(ctx context.Context, timeout time.Duration) err
 func drainSerialQueue(ctx context.Context, queue *serialqueue.Queue, timeout time.Duration) error {
 	drainCtx, cancel := contextWithTimeout(ctx, timeout)
 	defer cancel()
-
-	done := make(chan struct{})
-	go func() {
-		queue.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-drainCtx.Done():
-		return drainCtx.Err()
-	}
+	return queue.WaitContext(drainCtx)
 }

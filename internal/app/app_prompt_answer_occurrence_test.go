@@ -114,7 +114,7 @@ func TestAUsersAnswerIsWrittenOnlyToTheSessionThatAsked(t *testing.T) {
 				t.Helper()
 				var open provider.PromptOccurrence
 				waitUntil(t, 10*time.Second, func() bool {
-					occurrences := family.open(app.triage.PendingInteractiveRequests(thread.ID))
+					occurrences := family.open(app.triageRouter().PendingInteractiveRequests(thread.ID))
 					if len(occurrences) == 1 && occurrences[0] != not {
 						open = occurrences[0]
 					}
@@ -124,7 +124,7 @@ func TestAUsersAnswerIsWrittenOnlyToTheSessionThatAsked(t *testing.T) {
 			}
 			stillOpen := func(want provider.PromptOccurrence, after string) {
 				t.Helper()
-				if open := family.open(app.triage.PendingInteractiveRequests(thread.ID)); len(open) != 1 || open[0] != want {
+				if open := family.open(app.triageRouter().PendingInteractiveRequests(thread.ID)); len(open) != 1 || open[0] != want {
 					t.Fatalf("open prompts %v after %s, want only %v", open, after, want)
 				}
 			}
@@ -151,7 +151,7 @@ func TestAUsersAnswerIsWrittenOnlyToTheSessionThatAsked(t *testing.T) {
 				t.Fatalf("StopSession: %v", err)
 			}
 			waitUntil(t, 10*time.Second, func() bool {
-				return len(family.open(app.triage.PendingInteractiveRequests(thread.ID))) == 0
+				return len(family.open(app.triageRouter().PendingInteractiveRequests(thread.ID))) == 0
 			})
 			start("go again")
 			third := openOther(second)

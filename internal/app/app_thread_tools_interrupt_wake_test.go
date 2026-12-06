@@ -96,7 +96,7 @@ func TestAStoppedRequestsWakeNamesWhoStoppedIt(t *testing.T) {
 			ack := f.runningRequest(t, "filter the previews")
 			// The receipt runs before triage opens the turn; a stop is of an
 			// open turn.
-			waitUntil(t, 10*time.Second, func() bool { return f.app.triage.OpenTurnIndex(ack.ThreadID) >= 0 })
+			waitUntil(t, 10*time.Second, func() bool { return f.app.triageRouter().OpenTurnIndex(ack.ThreadID) >= 0 })
 
 			// The interrupt waits for the CLI's ack, which the mock sends only
 			// once the gate lets it read past the held turn. The gate opens

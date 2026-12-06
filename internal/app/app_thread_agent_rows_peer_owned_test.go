@@ -37,7 +37,7 @@ func askOn(t *testing.T, app *App, threadID, requestID string, question bool) {
 		t.Fatal(err)
 	}
 	event.Meta = meta
-	if err := app.triage.Handle(event); err != nil {
+	if err := app.triageRouter().Handle(event); err != nil {
 		t.Fatalf("open a prompt on %s: %v", threadID, err)
 	}
 }
@@ -49,7 +49,7 @@ func routeUnheld(app *App) {
 	app.workerPrompts.gate.Lock()
 	app.workerPrompts.closed = true
 	app.workerPrompts.gate.Unlock()
-	app.triage.SetPromptRouter(app.routeWorkerPrompt)
+	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 }
 
 func needYouOf(t *testing.T, app *App, threadID string) int {
@@ -141,7 +141,7 @@ func TestARemoteRowReportsWhereItsThreadIsAndWhatItWaitsOn(t *testing.T) {
 func TestAPolledPromptRoutedBackToTheAskerIsRoutedHere(t *testing.T) {
 	t.Parallel()
 	there, _ := newAppForFlushQueueRPC(t)
-	there.triage = triage.NewRouter(there.store, there.emit)
+	there.setTriageRouter(triage.NewRouter(there.store, there.emit))
 	there.configureTriageQueueCallbacks()
 	worker := noticeTestThread(t, there, "linked-worker")
 	here := newRequestFixture(t)

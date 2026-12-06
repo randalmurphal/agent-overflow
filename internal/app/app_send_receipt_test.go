@@ -94,7 +94,7 @@ func TestSendReceiptDeduplicatesDeferredQueueBeforeProviderEcho(t *testing.T) {
 	if _, found, err := app.store.FindUserTextItemBySendID(thread.ID, opts.SendID); err != nil || found {
 		t.Fatalf("user history must await provider echo: found=%v err=%v", found, err)
 	}
-	if count := app.triage.DeferredPendingFlushItemCount(thread.ID); count != 1 {
+	if count := app.triageRouter().DeferredPendingFlushItemCount(thread.ID); count != 1 {
 		t.Fatalf("pending provider echoes = %d, want 1", count)
 	}
 
@@ -114,7 +114,7 @@ func TestSendReceiptDeduplicatesDeferredQueueBeforeProviderEcho(t *testing.T) {
 	if got := requests(); len(got) != 1 || got[0] != "turn/steer" {
 		t.Fatalf("provider dispatches = %v, want exactly one steer", got)
 	}
-	if count := app.triage.DeferredPendingFlushItemCount(thread.ID); count != 1 {
+	if count := app.triageRouter().DeferredPendingFlushItemCount(thread.ID); count != 1 {
 		t.Fatalf("retry duplicated pending sends: %d", count)
 	}
 	if rows := durableQueueRows(t, app, thread.ID); len(rows) != 0 {
@@ -173,7 +173,7 @@ func TestSendReceiptSerializesConcurrentDirectAndQueueAdmission(t *testing.T) {
 	if got := requests(); len(got) != 1 || got[0] != "turn/steer" {
 		t.Fatalf("simultaneous requests dispatched %v, want one steer", got)
 	}
-	if pending := app.triage.DeferredPendingFlushItemCount(thread.ID); pending != 1 {
+	if pending := app.triageRouter().DeferredPendingFlushItemCount(thread.ID); pending != 1 {
 		t.Fatalf("simultaneous requests accepted %d sends, want one", pending)
 	}
 	if refs := app.sendAdmissionLocks().Refs(sendAdmissionKey(thread.ID, opts.SendID)); refs != 0 {

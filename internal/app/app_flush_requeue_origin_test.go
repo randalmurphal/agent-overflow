@@ -117,7 +117,7 @@ func TestAPreInitDeathRequeuesAnAgentsMessageAsTheAgents(t *testing.T) {
 		ID: "user:0:flush:1", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user",
 		Status: "completed", Summary: requeuedRequestText, Meta: requeuedRequestMeta,
 	}
-	app.triage.RegisterPendingQuietFlushSendWithExpectation(thread.ID, "queue:request", row, 0, 10, triage.PendingSendExpectation{})
+	app.triageRouter().RegisterPendingQuietFlushSendWithExpectation(thread.ID, "queue:request", row, 0, 10, triage.PendingSendExpectation{})
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "preinit-tok"})
 	// A closed store fails the stale row's cleanup, which requeues.
 	if err := app.store.Close(); err != nil {
@@ -126,7 +126,7 @@ func TestAPreInitDeathRequeuesAnAgentsMessageAsTheAgents(t *testing.T) {
 
 	app.teardownDeadPreInitSession(thread.ID, "preinit-tok")
 
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("queued items after the teardown: got %d, want the request", len(requeued))
 	}

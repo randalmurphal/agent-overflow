@@ -139,7 +139,7 @@ func TestStopBeforeACodexTurnOpensEndsInOneOutcome(t *testing.T) {
 			var queuedRowID string
 			if tc.queued {
 				dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:stop-before", Message: message}})
-				flushed := app.triage.LiveStateSnapshotForThread(thread.ID).FlushedItems
+				flushed := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
 				if len(flushed) != 1 {
 					t.Fatalf("pending flushed items = %+v, want the fallback send", flushed)
 				}
@@ -150,7 +150,7 @@ func TestStopBeforeACodexTurnOpensEndsInOneOutcome(t *testing.T) {
 			if got := turnStartsCarrying(t, capture, message); got != 1 {
 				t.Fatalf("turn/start requests carrying the message before the Stop = %d, want 1", got)
 			}
-			sample := app.triage.SampleInterrupt(thread.ID)
+			sample := app.triageRouter().SampleInterrupt(thread.ID)
 			if sample.Turn != -1 || sample.CutTurn() < 0 {
 				t.Fatalf("sample = open %d cut %d, want the message waiting for its turn", sample.Turn, sample.CutTurn())
 			}
@@ -174,7 +174,7 @@ func TestStopBeforeACodexTurnOpensEndsInOneOutcome(t *testing.T) {
 			if got := turnStartsCarrying(t, capture, message); got != 1 {
 				t.Fatalf("turn/start requests carrying the message after the Stop = %d, want 1: the Stop sent it again", got)
 			}
-			waitUntil(t, 10*time.Second, func() bool { return !app.triage.HasPendingSendForThread(thread.ID) })
+			waitUntil(t, 10*time.Second, func() bool { return !app.triageRouter().HasPendingSendForThread(thread.ID) })
 			items, err := app.store.ListItems(thread.ID)
 			if err != nil {
 				t.Fatalf("ListItems: %v", err)

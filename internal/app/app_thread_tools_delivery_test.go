@@ -89,8 +89,8 @@ func newHeldRequestTarget(t *testing.T, f *requestFixture) *heldRequestTarget {
 	// The fixture's router is built bare; these are the two hooks this flow
 	// crosses, wired as configureTriageQueueCallbacks wires them. The
 	// dispatcher is left out so each test chooses when the queue flushes.
-	f.app.triage.SetSendDeliveredHook(f.app.bindDeliveredRequests)
-	f.app.triage.SetSendUndeliveredHook(func(threadID string) { go f.app.restoreUndeliveredSends(threadID) })
+	f.app.triageRouter().SetSendDeliveredHook(f.app.bindDeliveredRequests)
+	f.app.triageRouter().SetSendUndeliveredHook(func(threadID string) { go f.app.restoreUndeliveredSends(threadID) })
 	h := &heldRequestTarget{f: f, thread: thread, handle: startedSessionEventHandler(f.app, thread.ID, "held-tok", string(provider.Claude)), stdinLog: stdinLog, sessionEvents: sessionEvents}
 	h.frame(t, provider.ProviderEvent{Kind: provider.EventTurnStart})
 	return h
@@ -160,12 +160,12 @@ func (h *heldRequestTarget) send(t *testing.T, messages ...string) ([]string, st
 		}
 		tokens = append(tokens, ack.Token)
 	}
-	queued := h.f.app.triage.QueuedFlushItems(h.thread.ID)
+	queued := h.f.app.triageRouter().QueuedFlushItems(h.thread.ID)
 	if len(queued) != len(messages) {
 		t.Fatalf("queued = %+v, want the requests waiting on the turn", queued)
 	}
 	dispatchThroughWorker(h.f.app, h.thread.ID, queued)
-	head, ok := h.f.app.triage.PeekPendingSendHeadForTest(h.thread.ID)
+	head, ok := h.f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 	if !ok || head.ExpectedProviderItemID == "" {
 		t.Fatalf("no pending send carries the dispatched uuid: %+v", head)
 	}
@@ -503,7 +503,7 @@ func newCodexRequestTarget(t *testing.T, f *requestFixture) *codexRequestTarget 
 	t.Helper()
 	f.mockClaude(t, "read the wake")
 	callerMidTurn(t, f)
-	f.app.triage.SetSendDeliveredHook(f.app.bindDeliveredRequests)
+	f.app.triageRouter().SetSendDeliveredHook(f.app.bindDeliveredRequests)
 	thread, err := createTestThread(t, f.app, string(provider.Codex), t.TempDir(), "gpt-5.5", threadmode.ModeChat)
 	if err != nil {
 		t.Fatalf("create target: %v", err)
@@ -540,12 +540,12 @@ func (c *codexRequestTarget) steer(t *testing.T) (string, triage.PendingSendSnap
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	queued := c.f.app.triage.QueuedFlushItems(c.thread.ID)
+	queued := c.f.app.triageRouter().QueuedFlushItems(c.thread.ID)
 	if len(queued) != 1 {
 		t.Fatalf("queued = %+v, want the request waiting on the turn", queued)
 	}
 	dispatchThroughWorker(c.f.app, c.thread.ID, queued)
-	head, ok := c.f.app.triage.PeekPendingSendHeadForTest(c.thread.ID)
+	head, ok := c.f.app.triageRouter().PeekPendingSendHeadForTest(c.thread.ID)
 	if !ok {
 		t.Fatal("the steer left no pending send")
 	}
@@ -740,7 +740,7 @@ func TestAReapedRequestGoesToASessionThatStartedBeforeItWasQueuedAgain(t *testin
 	tokens, uuid := h.send(t, "check the changelog")
 	h.lifecycle(t, uuid, provider.CommandQueued)
 	// The fixture's router has no dispatcher; a flush needs it.
-	f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
 
 	unlock := f.app.threadApplication().LockMutations(h.thread.ID)
 	sess, _ := f.app.sessionManager().take(h.thread.ID)
@@ -765,7 +765,7 @@ func TestAReapedRequestGoesToASessionThatStartedBeforeItWasQueuedAgain(t *testin
 		sent, _ := os.ReadFile(stdin)
 		return strings.Contains(string(sent), "check the changelog")
 	})
-	if queued := f.app.triage.QueuedFlushItems(h.thread.ID); len(queued) != 0 {
+	if queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID); len(queued) != 0 {
 		t.Fatalf("%d still queued after the flush", len(queued))
 	}
 	if wakes := f.wakes(t, tokens[0]); len(wakes) != 0 {
@@ -827,7 +827,7 @@ func TestARequestTheSessionDiedHoldingIsDeliveredAtTheNextStart(t *testing.T) {
 	assertNothingPending(t, f.app, h.thread.ID)
 
 	// The fixture's router has no dispatcher; the next start's flush needs it.
-	f.app.triage.SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
 	stdin := filepath.Join(t.TempDir(), "next-session-stdin.jsonl")
 	if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": writeClaudeStdinRecorderBinary(t, stdin)}); err != nil {
 		t.Fatalf("set binary: %v", err)
@@ -1018,7 +1018,7 @@ func TestCancellingARequestCaughtInItsFlushLeavesTheRunningTurnAlone(t *testing.
 			}); err != nil {
 				t.Fatalf("queue the request message: %v", err)
 			}
-			if queued := f.app.triage.QueuedFlushItems(h.thread.ID); len(queued) > 0 {
+			if queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID); len(queued) > 0 {
 				dispatchThroughWorker(f.app, h.thread.ID, queued)
 			}
 			record, found, err := f.app.findRecordedSend(h.thread.ID, threadRequestSendID(token))
@@ -1031,7 +1031,7 @@ func TestCancellingARequestCaughtInItsFlushLeavesTheRunningTurnAlone(t *testing.
 			case "clock reversed":
 				execOnStore(t, f.dbPath, fmt.Sprintf(`UPDATE turns SET started_at = %d WHERE thread_id = '%s' AND turn_index = 0`, record.item.CreatedAt+60_000, h.thread.ID))
 			}
-			head, ok := f.app.triage.PeekPendingSendHeadForTest(h.thread.ID)
+			head, ok := f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 			if !ok {
 				t.Fatal("no pending send for the dispatched message")
 			}
@@ -1146,8 +1146,8 @@ func TestARequestDrainedIntoASelfWokenTurnSettlesWithThatTurn(t *testing.T) {
 	h.turnComplete(t)
 	h.frame(t, provider.ProviderEvent{Kind: provider.EventInit})
 	h.text(t, "a-cascade", "A background task finished.")
-	dispatchThroughWorker(f.app, h.thread.ID, f.app.triage.QueuedFlushItems(h.thread.ID))
-	head, ok := f.app.triage.PeekPendingSendHeadForTest(h.thread.ID)
+	dispatchThroughWorker(f.app, h.thread.ID, f.app.triageRouter().QueuedFlushItems(h.thread.ID))
+	head, ok := f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 	if !ok || head.ExpectedProviderItemID == "" || head.HasDeferred || head.TurnIndex != 2 {
 		t.Fatalf("fixture: the flush did not go into the running turn 1: %+v ok=%v", head, ok)
 	}
@@ -1215,13 +1215,13 @@ func twoDeferredRequests(t *testing.T, f *requestFixture, h *heldRequestTarget) 
 	}
 	h.text(t, "a-turn0", "Still on the first task.")
 	h.turnComplete(t)
-	queued := f.app.triage.QueuedFlushItems(h.thread.ID)
+	queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID)
 	if len(queued) != 2 {
 		t.Fatalf("queued = %+v, want both requests", queued)
 	}
 	dispatchThroughWorker(f.app, h.thread.ID, queued[:1])
 	dispatchThroughWorker(f.app, h.thread.ID, queued[1:])
-	pending := f.app.triage.PendingSendsForTest(h.thread.ID)
+	pending := f.app.triageRouter().PendingSendsForTest(h.thread.ID)
 	if len(pending) != 2 || !pending[0].HasDeferred || !pending[1].HasDeferred ||
 		pending[0].TurnIndex != 1 || pending[1].TurnIndex != 2 {
 		t.Fatalf("fixture: pending = %+v, want two deferred sends at turns 1 and 2", pending)

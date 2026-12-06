@@ -376,7 +376,7 @@ func TestARestPassThatSawThePauseStopsNothingAfterAssistantsReturn(t *testing.T)
 	}
 	f.awaitTurnRunning(t, sent.Token)
 	waitUntil(t, 20*time.Second, func() bool {
-		return f.app.triage.LiveStateSnapshotForThread(ack.ThreadID).ActiveTurn != nil
+		return f.app.triageRouter().LiveStateSnapshotForThread(ack.ThreadID).ActiveTurn != nil
 	})
 
 	close(proceed)
@@ -385,7 +385,7 @@ func TestARestPassThatSawThePauseStopsNothingAfterAssistantsReturn(t *testing.T)
 	if row := f.request(t, sent.Token); row.State != store.ThreadRequestRunning {
 		t.Fatalf("the new request after the stale pass %+v; want it running", row)
 	}
-	if live := f.app.triage.LiveStateSnapshotForThread(ack.ThreadID); live.ActiveTurn == nil {
+	if live := f.app.triageRouter().LiveStateSnapshotForThread(ack.ThreadID); live.ActiveTurn == nil {
 		t.Fatal("the stale pass cut the new request's turn")
 	}
 	release(t, fresh)

@@ -229,7 +229,7 @@ func TestStartSessionProceedsWhenPriorSubprocessExitsNonZero(t *testing.T) {
 	// buffers and arms the timer.
 	app.ensureTriageRouter()
 	for _, content := range []string{"```python\npending", " = 1"} {
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind: provider.EventTextDelta, ThreadID: thread.ID,
 			Content: content, Timestamp: time.Now(),
 		}); err != nil {

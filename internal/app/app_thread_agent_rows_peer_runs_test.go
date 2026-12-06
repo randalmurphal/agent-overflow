@@ -35,7 +35,7 @@ func TestARemoteWorkersLaterRunIsANudgeOfItsSpawner(t *testing.T) {
 		t.Fatalf("SendMessage there: %v", err)
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return threadToolsLiveState(pair.dest.triage.LiveStateSnapshotForThread(child)).ActiveTurn
+		return threadToolsLiveState(pair.dest.triageRouter().LiveStateSnapshotForThread(child)).ActiveTurn
 	})
 	if route := pair.dest.routeWorkerPrompt(child); route == nil || route.ThreadID != pair.caller.ID || route.ComputerID == "" {
 		t.Fatalf("a prompt of the owned worker's nudged run there routes to %+v; want its spawner here", route)

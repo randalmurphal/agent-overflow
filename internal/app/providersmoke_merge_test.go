@@ -42,7 +42,7 @@ func TestProviderSmokeClaudeCrossDrainMergeFold(t *testing.T) {
 	// initSubsystems does.
 	app.configureTriageQueueCallbacks()
 	collector := &providerSmokeCollector{}
-	app.triage.SetEventHook(collector.observeProviderEvent)
+	app.triageRouter().SetEventHook(collector.observeProviderEvent)
 	binary := preflightProviderBinary(t, app, smoke)
 	preflightProviderAuth(t, app, smoke, binary)
 	workspace := testutil.InitGitRepo(t)
@@ -342,7 +342,7 @@ func dumpProviderSmokeMergeState(t *testing.T, app *App, collector *providerSmok
 	for _, row := range queued {
 		t.Logf("DIAGNOSTICS flush queue row: id=%s sendId=%s message=%s", row.ID, row.SendID, providerSmokeTruncate(row.Message))
 	}
-	t.Logf("DIAGNOSTICS triage queued flush items: %d", app.triage.QueuedFlushItemCount(threadID))
+	t.Logf("DIAGNOSTICS triage queued flush items: %d", app.triageRouter().QueuedFlushItemCount(threadID))
 	entries, dropped := collector.snapshot()
 	for _, entry := range entries {
 		t.Logf("DIAGNOSTICS %s", entry)

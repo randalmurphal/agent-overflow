@@ -197,9 +197,9 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: truncate conversation: %w", args.errorPrefix, err)
 		}
-		if a.triage != nil && args.thread.Provider == string(provider.Codex) {
+		if a.triageRouter() != nil && args.thread.Provider == string(provider.Codex) {
 			// thread/revert keeps the session live across the cut.
-			a.triage.ForgetToolCallLinks(args.thread.ID)
+			a.triageRouter().ForgetToolCallLinks(args.thread.ID)
 		}
 		return revertedConversationCut{Stamp: stamp}, nil
 	case provider.RollbackItem:

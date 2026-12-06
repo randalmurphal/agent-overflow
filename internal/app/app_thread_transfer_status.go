@@ -40,11 +40,11 @@ type ThreadRecurringJob struct {
 //ao:scope threads:read
 func (a *App) ListThreadRecurringJobs(threadID string) ([]ThreadRecurringJob, error) {
 	jobs := []ThreadRecurringJob{}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return jobs, nil
 	}
 	now := time.Now()
-	for _, job := range a.triage.RecurringScheduledJobs(threadID) {
+	for _, job := range a.triageRouter().RecurringScheduledJobs(threadID) {
 		if now.Before(time.UnixMilli(job.FireByUnixMs).Add(a.wakeupReapGrace())) {
 			jobs = append(jobs, ThreadRecurringJob{ID: job.ID, Cron: job.Cron})
 		}

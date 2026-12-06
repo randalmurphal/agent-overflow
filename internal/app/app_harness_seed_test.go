@@ -31,7 +31,7 @@ func TestHarnessResetSettlesBackgroundTasksAfterStoppingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := NewHarness(app, HarnessPaths{DataRoot: root, DataDir: dataDir})
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	seeded, err := harnessrpc.Seed(h, harnessrpc.HarnessSeedSpec{Projects: []harnessrpc.HarnessSeedProject{{
 		Name: "reset-background-task",
 		Repo: &harness.RepoSpec{},

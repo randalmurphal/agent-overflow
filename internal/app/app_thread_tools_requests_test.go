@@ -160,7 +160,7 @@ func quoteJSON(text string) string {
 // still holds the token leaves the wake to the pass that call's release
 // nudges.
 func (f *requestFixture) runSweeps() {
-	f.app.appCtx, f.app.appCancel = context.WithCancel(context.Background())
+	f.app.ensureLifeCtx()
 	f.app.startThreadRequestSweeps()
 }
 
@@ -380,7 +380,7 @@ func TestThreadSendQueuesIntoABusyThreadAndCancelTakesItBack(t *testing.T) {
 	if rows := durableQueueRows(t, f.app, target.ID); len(rows) != 0 {
 		t.Fatalf("cancelled message is still queued: %+v", rows)
 	}
-	if queued := f.app.triage.QueuedFlushItems(target.ID); len(queued) != 0 {
+	if queued := f.app.triageRouter().QueuedFlushItems(target.ID); len(queued) != 0 {
 		t.Fatalf("cancelled message is still in the live queue: %+v", queued)
 	}
 	settled := f.request(t, ack.Token)
@@ -1370,7 +1370,7 @@ func TestAWaitEndedByItsThreadGoingReleasesIt(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	target := f.busyThread(t, "watched")
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: target.ID, TurnID: "watched-open", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)
@@ -1705,7 +1705,7 @@ func TestThreadStatusReturnsBlockedWhenTheTargetNeedsAPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: target.ID, ItemID: "approval-1",
 		Meta: approval, Timestamp: time.Now(),
 	}); err != nil {
@@ -2149,8 +2149,8 @@ func (f *requestFixture) restart(t *testing.T) *requestFixture {
 		}
 	})
 	app := &App{store: st, settings: f.app.settings}
-	app.triage = triage.NewRouter(app.store, bus.emitChannel)
-	app.triage.SetEventHook(bus.observeRouterEvent)
+	app.setTriageRouter(triage.NewRouter(app.store, bus.emitChannel))
+	app.triageRouter().SetEventHook(bus.observeRouterEvent)
 	app.providerDiscoveryCaches = f.app.providerDiscoveryCaches
 	app.textGenerationExecutor = f.app.textGenerationExecutor
 	app.keepAwakeApply = f.app.keepAwakeApply
@@ -2194,7 +2194,7 @@ func (f *requestFixture) holdCallerSession() {
 	f.callerHeld = true
 	f.holdCallerStart()
 	app, caller := f.app, f.caller.ID
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		if threadID != caller {
 			app.enqueueFlushDispatch(threadID, items)
 		}
@@ -2458,7 +2458,7 @@ func TestAWakeQueuedJustBeforeAnArchiveGoesBackToItsRequest(t *testing.T) {
 				if live {
 					// The start's own flush, which hands the queue to a
 					// dispatch that waits for the lock behind the archive.
-					f.app.triage.FlushQueuedItems(f.caller.ID)
+					f.app.triageRouter().FlushQueuedItems(f.caller.ID)
 				}
 				// The wake's start, or the dispatch, waits behind the archive.
 				waitUntil(t, 10*time.Second, func() bool { return f.app.threadLocks().Refs(f.caller.ID) == 3 })
@@ -2717,8 +2717,8 @@ func TestARevertReturnsOnlyTheAnswersAndCompletionsItsDropTook(t *testing.T) {
 				t.Fatalf("queueAgentNotice: %v", err)
 			}
 			if dispatched {
-				f.app.triage.FlushQueuedItems(f.caller.ID)
-				waitUntil(t, 10*time.Second, func() bool { return len(f.app.triage.QueuedFlushItems(f.caller.ID)) == 0 })
+				f.app.triageRouter().FlushQueuedItems(f.caller.ID)
+				waitUntil(t, 10*time.Second, func() bool { return len(f.app.triageRouter().QueuedFlushItems(f.caller.ID)) == 0 })
 			}
 			// The rollback runs under the thread's action lock.
 			f.app.dropFlushQueue(f.caller.ID)
@@ -3028,7 +3028,7 @@ func TestThreadStatusWatchesAThreadUntilItRests(t *testing.T) {
 	target := f.busyThread(t, "watched")
 	// Whether a thread is running is live state, so the watch is driven
 	// through the router that owns it.
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: target.ID, TurnID: "watched-open", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("turn start: %v", err)
@@ -3047,7 +3047,7 @@ func TestThreadStatusWatchesAThreadUntilItRests(t *testing.T) {
 	}()
 	waitUntil(t, 10*time.Second, func() bool { return f.app.requestWaitActive(threadWatchKey(target.ID)) })
 
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: target.ID, TurnID: "watched-open",
 		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now(),
 	}); err != nil {

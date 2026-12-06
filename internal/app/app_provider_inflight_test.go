@@ -22,30 +22,30 @@ func openClaudeTurn(t *testing.T, app *App, threadID string) {
 		t.Fatal(err)
 	}
 	userItem := "user-" + threadID
-	app.triage.RegisterPendingSendWithExpectation(threadID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: userItem})
+	app.triageRouter().RegisterPendingSendWithExpectation(threadID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: userItem})
 	frames, err := claude.ParseLine(threadID, []byte(`{"type":"system","subtype":"init","session_id":"session-`+threadID+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, frame := range frames {
-		if err := app.triage.Handle(frame); err != nil {
+		if err := app.triageRouter().Handle(frame); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, ItemID: userItem, Content: "go", Meta: json.RawMessage(`{"provider_item_id":"` + userItem + `"}`), Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, ItemID: userItem, Content: "go", Meta: json.RawMessage(`{"provider_item_id":"` + userItem + `"}`), Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if !app.triage.HasInFlightTurnOrRound(threadID) {
+	if !app.triageRouter().HasInFlightTurnOrRound(threadID) {
 		t.Fatal("fixture must leave a Claude turn in flight")
 	}
 }
 
 func openCodexTurn(t *testing.T, app *App, threadID string) {
 	t.Helper()
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: threadID, TurnID: "turn-" + threadID, Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: threadID, TurnID: "turn-" + threadID, Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if !app.triage.HasInFlightTurnOrRound(threadID) {
+	if !app.triageRouter().HasInFlightTurnOrRound(threadID) {
 		t.Fatal("fixture must leave a Codex turn in flight")
 	}
 }
@@ -119,7 +119,7 @@ func TestRunningModelPrecedence(t *testing.T) {
 
 	putLiveSession(t, app, "fallback", string(provider.Claude), "claude-opus-5", "claude-opus-5")
 	openClaudeTurn(t, app, "fallback")
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventModelFallback, ThreadID: "fallback", ItemID: "model-fallback:1",
 		Meta: json.RawMessage(`{"originalModel":"claude-opus-5","fallbackModel":"claude-sonnet-5"}`),
 	}); err != nil {

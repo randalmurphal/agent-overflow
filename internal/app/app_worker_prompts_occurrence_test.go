@@ -22,7 +22,7 @@ func (f workerPromptFixture) askApproval(t *testing.T, requestID, sessionToken s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: f.worker.ID, ItemID: requestID, Meta: meta,
 		Timestamp: time.Now(), SessionToken: sessionToken,
 	}); err != nil {
@@ -39,7 +39,7 @@ func (f workerPromptFixture) resolveFromProvider(t *testing.T, requestID, sessio
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalResolved, ThreadID: f.worker.ID, ItemID: requestID, Meta: meta,
 		Timestamp: time.Now(), SessionToken: sessionToken,
 	}); err != nil {
@@ -64,7 +64,7 @@ func TestAPromptTokenCannotAnswerALaterPromptOfTheSameSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.triage.Handle(provider.ProviderEvent{
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: f.worker.ID, ItemID: f.request.RequestID, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestAPromptTokenCannotAnswerALaterPromptOfTheSameSession(t *testing.T) {
 	if !handled || !errors.Is(err, errWorkerPromptClosed) {
 		t.Fatalf("the first prompt's token: handled %v, %v; want it closed", handled, err)
 	}
-	if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].Description != "rm -rf build" {
+	if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 || pending[0].Description != "rm -rf build" {
 		t.Fatalf("the worker's prompts = %+v, want the second one open", pending)
 	}
 }
@@ -87,10 +87,10 @@ type workerPromptsOn struct{ app *App }
 
 func newWorkerPromptsOn(t *testing.T, a *App) workerPromptsOn {
 	t.Helper()
-	a.triage = triage.NewRouter(a.store, a.emit)
+	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
 	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
-	a.triage.SetPromptRouter(a.routeWorkerPrompt)
+	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	return workerPromptsOn{app: a}
 }
 
@@ -118,7 +118,7 @@ func (p workerPromptsOn) ask(t *testing.T, workerID, approvalID, questionID stri
 		{Kind: provider.EventApprovalRequest, ThreadID: workerID, ItemID: approvalID, Meta: approval, Timestamp: time.Now()},
 		{Kind: provider.EventUserInputRequest, ThreadID: workerID, ItemID: questionID, Meta: question, Timestamp: time.Now()},
 	} {
-		if err := p.app.triage.Handle(event); err != nil {
+		if err := p.app.triageRouter().Handle(event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,8 +140,8 @@ func (p workerPromptsOn) routes(t *testing.T, workerID string) map[string]string
 func TestALateAnswerToAnEndedSessionLeavesTheReplacementsPrompt(t *testing.T) {
 	t.Parallel()
 	f := newWorkerPromptFixture(t, "late-answer", false)
-	f.app.triage.CleanupThread(f.worker.ID)
-	f.app.triage.MarkThreadActive(f.worker.ID, "s1")
+	f.app.triageRouter().CleanupThread(f.worker.ID)
+	f.app.triageRouter().MarkThreadActive(f.worker.ID, "s1")
 	f.askApproval(t, "req-7", "s1")
 	first, _ := f.app.workerPrompts.get(strings.TrimPrefix(f.queuedPrompt(t, f.assistant.ID), workerPromptSendIDRoot))
 	// The answer to s1's prompt has been admitted: it holds the claim.
@@ -149,8 +149,8 @@ func TestALateAnswerToAnEndedSessionLeavesTheReplacementsPrompt(t *testing.T) {
 	if !claimed {
 		t.Fatal("the first session's prompt could not be claimed")
 	}
-	f.app.triage.CleanupThread(f.worker.ID)
-	f.app.triage.MarkThreadActive(f.worker.ID, "s2")
+	f.app.triageRouter().CleanupThread(f.worker.ID)
+	f.app.triageRouter().MarkThreadActive(f.worker.ID, "s2")
 	f.askApproval(t, "req-7", "s2")
 	tokens := workerPromptTokens(t, f.app, f.assistant.ID)
 	if len(tokens) != 1 {
@@ -170,7 +170,7 @@ func TestALateAnswerToAnEndedSessionLeavesTheReplacementsPrompt(t *testing.T) {
 	// The late answer succeeds: its resolution leaves the replacement's prompt.
 	f.app.emitApprovalResolution(f.worker.ID, late.Ref.Occurrence, "req-7", "approved", nil)
 	f.drain(t)
-	if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 {
+	if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 {
 		t.Fatalf("the replacement's prompt = %+v after a late answer to the ended session, want it open", pending)
 	}
 	if !promptRouted(&f.app.workerPrompts, second) {
@@ -204,12 +204,12 @@ func openPromptRef(t *testing.T, router *triage.Router, threadID, requestID stri
 func TestAnAnswerNamingNoPromptIsNotWrittenToAReplacementSession(t *testing.T) {
 	t.Parallel()
 	f := newWorkerPromptFixture(t, "bound-answer", false)
-	f.app.triage.CleanupThread(f.worker.ID)
-	f.app.triage.MarkThreadActive(f.worker.ID, "s1")
+	f.app.triageRouter().CleanupThread(f.worker.ID)
+	f.app.triageRouter().MarkThreadActive(f.worker.ID, "s1")
 	f.askApproval(t, "req-1", "s1")
-	f.app.triage.MarkThreadActive(f.worker.ID, "s2")
+	f.app.triageRouter().MarkThreadActive(f.worker.ID, "s2")
 	f.app.sessionManager().put(f.worker.ID, session{Provider: string(provider.Claude), Token: "s2"})
-	if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 {
+	if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID).Approvals; len(pending) != 1 {
 		t.Fatalf("the ended session's prompt = %+v, want it still listed", pending)
 	}
 	err := f.app.RespondToApproval(t.Context(), f.worker.ID, provider.ApprovalResponse{RequestID: "req-1", Decision: "accept"})

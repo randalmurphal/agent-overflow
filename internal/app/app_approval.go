@@ -39,10 +39,10 @@ func classifyInteractiveResponseError(err error) error {
 // claimPrompt is triage.Router.ClaimPrompt; with no router every answer
 // passes.
 func (a *App) claimPrompt(threadID, requestID string, occurrence provider.PromptOccurrence) (triage.PromptClaim, bool) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return triage.PromptClaim{Ref: triage.PromptRef{ThreadID: threadID, RequestID: requestID}}, true
 	}
-	return a.triage.ClaimPrompt(threadID, requestID, occurrence)
+	return a.triageRouter().ClaimPrompt(threadID, requestID, occurrence)
 }
 
 // releasePrompt hands a claimed prompt back when the answer never reached
@@ -50,10 +50,10 @@ func (a *App) claimPrompt(threadID, requestID string, occurrence provider.Prompt
 // calls it; missing one wedges the prompt open with nobody able to answer
 // it.
 func (a *App) releasePrompt(claim triage.PromptClaim) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
-	a.triage.ReleasePrompt(claim)
+	a.triageRouter().ReleasePrompt(claim)
 }
 
 // ListPendingInteractiveRequests returns live approval and structured-input
@@ -70,10 +70,10 @@ func (a *App) ListPendingInteractiveRequests(threadID string) (provider.PendingI
 	if threadID == "" {
 		return snapshot, nil
 	}
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return snapshot, nil
 	}
-	return a.triage.PendingInteractiveRequests(threadID), nil
+	return a.triageRouter().PendingInteractiveRequests(threadID), nil
 }
 
 // RespondToApproval forwards an interactive response to the active provider session.
@@ -236,8 +236,8 @@ func (a *App) emitApprovalResolution(threadID string, occurrence provider.Prompt
 	// registered session (the bindings error out at sessionManager().get
 	// first), and a live session implies the stopped marker was cleared
 	// at start.
-	if a.triage != nil {
-		if err := a.triage.Handle(evt); err != nil {
+	if a.triageRouter() != nil {
+		if err := a.triageRouter().Handle(evt); err != nil {
 			log.Printf("respond to approval triage update failed: %v", err)
 		}
 	} else {
@@ -282,8 +282,8 @@ func (a *App) emitUserInputResolution(threadID string, occurrence provider.Promp
 
 		PromptOccurrence: occurrence,
 	}
-	if a.triage != nil {
-		if err := a.triage.Handle(evt); err != nil {
+	if a.triageRouter() != nil {
+		if err := a.triageRouter().Handle(evt); err != nil {
 			log.Printf("respond to user input triage update failed: %v", err)
 		}
 	} else {

@@ -149,7 +149,7 @@ func claudeRecordingSession(t *testing.T, f *requestFixture) string {
 func dispatchUnconfirmed(t *testing.T, f *requestFixture) map[string]any {
 	t.Helper()
 	stdinLog := claudeRecordingSession(t, f)
-	f.app.triage.FlushQueuedItems(f.caller.ID)
+	f.app.triageRouter().FlushQueuedItems(f.caller.ID)
 	envelopes := waitForRecordedUserEnvelopes(t, stdinLog, 1)
 	if len(envelopes) != 1 {
 		t.Fatalf("the session was written %d messages, want one", len(envelopes))
@@ -336,7 +336,7 @@ func TestAFailedResendGivesBackItsAnswerAndCompletion(t *testing.T) {
 	queueOwnedAndPersonMessages(t, f, token, false, w, "build passed")
 	// The dispatch took them: their rows went at the write.
 	rows := durableQueueRows(t, f.app, f.caller.ID)
-	f.app.triage.CleanupThread(f.caller.ID)
+	f.app.triageRouter().CleanupThread(f.caller.ID)
 	var persisted []triage.EagerPersistedFlush
 	for i, row := range rows {
 		if _, err := f.app.store.DeleteDispatchedFlushQueueItems([]string{row.ID}); err != nil {
@@ -761,7 +761,7 @@ func TestTheEchoConfirmsAnAnswersDelivery(t *testing.T) {
 			wireID, _ := envelope["uuid"].(string)
 			text, _ := envelopeText(t, envelope)
 			meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-			if err := f.app.triage.Handle(provider.ProviderEvent{
+			if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 				Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text,
 				Meta: meta, Timestamp: time.Now(),
 			}); err != nil {
@@ -858,7 +858,7 @@ func TestTheBootConfirmsADeliveryItsEchoRowProves(t *testing.T) {
 			wireID, _ := envelope["uuid"].(string)
 			text, _ := envelopeText(t, envelope)
 			meta, _ := json.Marshal(map[string]any{"provider_item_id": wireID})
-			if err := f.app.triage.Handle(provider.ProviderEvent{
+			if err := f.app.triageRouter().Handle(provider.ProviderEvent{
 				Kind: provider.EventUserText, ThreadID: f.caller.ID, Content: text, Meta: meta, Timestamp: time.Now(),
 			}); err != nil {
 				t.Fatalf("echo: %v", err)
@@ -1130,7 +1130,7 @@ func TestAReconnectsStopRequeuesARequestTheAgentHadNotTakenIn(t *testing.T) {
 	if len(rows) != 1 || rows[0].SendID != threadRequestSendID(token) || rows[0].Message != message.Text() {
 		t.Fatalf("queue = %+v, want the request alone, owed again", rows)
 	}
-	if !f.app.triage.HasQueuedFlushItems(f.caller.ID) {
+	if !f.app.triageRouter().HasQueuedFlushItems(f.caller.ID) {
 		t.Fatal("the request is not on the in-memory queue the next session start sends")
 	}
 }

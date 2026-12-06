@@ -138,7 +138,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 	// applySettingsOwnedAxes for the spawn half of the pair.
 	a.reconcileSettingsOwnedAxes(thread, &opts, sess.LaunchOptions)
 
-	_, fallbackRevision := a.triage.EffectiveModelSnapshot(threadID)
+	_, fallbackRevision := a.triageRouter().EffectiveModelSnapshot(threadID)
 	switch {
 	case sess.Claude != nil:
 		update, ok := claude.PlanLiveUpdate(sess.LaunchOptions, opts)
@@ -364,8 +364,8 @@ func (a *App) pushCodexThreadSettings(threadID string, sess *codex.Session, push
 // only "is a turn running right now", which is the sole thing a settings
 // push must not land beside.
 func (a *App) threadTurnInFlight(threadID string) bool {
-	if a.triage != nil {
-		if live := a.triage.LiveStateSnapshotForThread(threadID); live.ActiveTurn != nil {
+	if a.triageRouter() != nil {
+		if live := a.triageRouter().LiveStateSnapshotForThread(threadID); live.ActiveTurn != nil {
 			return true
 		}
 	}
@@ -488,8 +488,8 @@ func (a *App) fireDeferredConfigReconnectLockedCtx(ctx context.Context, threadID
 // recent wire activity (a just-written send whose turn hasn't opened yet),
 // or running backgrounded tasks (a restart reaps their processes).
 func (a *App) threadConfigBusy(threadID string) bool {
-	if a.triage != nil {
-		live := a.triage.LiveStateSnapshotForThread(threadID)
+	if a.triageRouter() != nil {
+		live := a.triageRouter().LiveStateSnapshotForThread(threadID)
 		if live.ActiveTurn != nil || len(live.QueueItems) > 0 || len(live.FlushedItems) > 0 {
 			return true
 		}
@@ -526,15 +526,15 @@ func (a *App) threadConfigBusy(threadID string) bool {
 // empty. Keep its projection until an apply succeeds so a deferred retry still
 // sees the request; never use session teardown to clear a model override.
 func (a *App) hasModelFallback(threadID string) bool {
-	model, _ := a.triage.EffectiveModelSnapshot(threadID)
+	model, _ := a.triageRouter().EffectiveModelSnapshot(threadID)
 	return model != ""
 }
 
 func (a *App) clearAppliedModelFallback(threadID, token string, revision uint64) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
 	if current, ok := a.sessionManager().get(threadID); ok && current.Token == token {
-		a.triage.ClearEffectiveModelAtRevision(threadID, revision)
+		a.triageRouter().ClearEffectiveModelAtRevision(threadID, revision)
 	}
 }

@@ -155,7 +155,7 @@ func TestAStopDismissesTheWorkersPromptWhereverItShows(t *testing.T) {
 		t.Fatalf("StopThreadAgentRow = %+v, %v", stop, err)
 	}
 	f.drain(t)
-	if pending := f.app.triage.PendingInteractiveRequests(f.worker.ID); len(pending.Approvals)+len(pending.UserInputs) != 0 {
+	if pending := f.app.triageRouter().PendingInteractiveRequests(f.worker.ID); len(pending.Approvals)+len(pending.UserInputs) != 0 {
 		t.Fatalf("the stopped worker still asks %+v", pending)
 	}
 	if tokens := workerPromptTokens(t, f.app, f.assistant.ID); len(tokens) != 0 {

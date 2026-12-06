@@ -190,9 +190,9 @@ func (a *App) ListLiveBackgroundTasks(threadID string) ([]store.Item, error) {
 		return nil, fmt.Errorf("list live background tasks: %w", err)
 	}
 
-	if a.triage != nil {
-		items = append(items, a.triage.ListLiveCodexBackgroundTasks(threadID, now, cutoff)...)
-		agents, err := a.store.DecorateCodexAgentTasksForTray(threadID, a.triage.ListLiveCodexAgentTasks(threadID))
+	if a.triageRouter() != nil {
+		items = append(items, a.triageRouter().ListLiveCodexBackgroundTasks(threadID, now, cutoff)...)
+		agents, err := a.store.DecorateCodexAgentTasksForTray(threadID, a.triageRouter().ListLiveCodexAgentTasks(threadID))
 		if err != nil {
 			return nil, fmt.Errorf("decorate Codex background agents: %w", err)
 		}
@@ -203,8 +203,8 @@ func (a *App) ListLiveBackgroundTasks(threadID string) ([]store.Item, error) {
 		return nil, err
 	}
 	items = append(items, remoteItems...)
-	if a.triage != nil {
-		items = a.triage.DecorateBackgroundTrayRows(threadID, items)
+	if a.triageRouter() != nil {
+		items = a.triageRouter().DecorateBackgroundTrayRows(threadID, items)
 	}
 	// Running launches, so no completed diff previews to weigh: the
 	// projection is here to keep the "no item reaches a client

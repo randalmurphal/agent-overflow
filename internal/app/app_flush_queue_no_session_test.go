@@ -79,7 +79,7 @@ func TestTheFixtureJoinsTheDispatchWorkerAtCleanup(t *testing.T) {
 // holdFlushQueue keeps queued messages in triage's queue, where a test stages
 // them: with no dispatcher, a register does not hand them to the dispatch
 // worker, which would start the thread's session.
-func holdFlushQueue(app *App) { app.triage.SetFlushDispatcher(nil) }
+func holdFlushQueue(app *App) { app.triageRouter().SetFlushDispatcher(nil) }
 
 // waitForStdinTexts waits until the fake CLI has been sent every text and
 // returns the order the first line naming each one arrived in.

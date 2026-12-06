@@ -817,7 +817,7 @@ func TestAWithdrawalThatFailsIsReported(t *testing.T) {
 	// shutdown has begun.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a.appCtx = ctx
+	a.setLifeCtx(ctx, cancel)
 
 	if _, _, err := (threadToolsApp{app: a}).CancelWake(context.Background(), threadtools.Caller{ThreadID: thread.ID}, "board", ""); err == nil ||
 		!strings.Contains(err.Error(), `the loop "board" is cancelled, but its wake already queued could not be taken back`) {
@@ -840,7 +840,7 @@ func TestAStartFailureRaisedBeforeARestartIsWithdrawnAfterIt(t *testing.T) {
 		a := newTestAppAtStorePath(t, dbPath)
 		rec := &emitRecorder{}
 		a.testEmitHook = rec.capture
-		a.triage = triage.NewRouter(a.store, rec.captureChannel)
+		a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
 		a.configureTriageQueueCallbacks()
 		recorder := &recordingNotificationSender{}
 		a.osNotifications = recorder

@@ -226,8 +226,8 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	if live {
 		// Streaming text is durable only every 250ms/4KB, so the fork
 		// would otherwise carry a stale tail. Flush before cutting.
-		if a.triage != nil {
-			if err := a.triage.FlushThread(sourceThreadID); err != nil {
+		if a.triageRouter() != nil {
+			if err := a.triageRouter().FlushThread(sourceThreadID); err != nil {
 				return store.Thread{}, fmt.Errorf("fork thread: flush source stream buffers: %w", err)
 			}
 		}
@@ -409,10 +409,10 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 		}
 	}
 	timing.next("flush")
-	if live && a.triage != nil {
+	if live && a.triageRouter() != nil {
 		// Streaming text is durable only every 250ms/4KB — flush so the
 		// fork carries the freshest tail (mirrors ForkThread).
-		if err := a.triage.FlushThread(sourceThreadID); err != nil {
+		if err := a.triageRouter().FlushThread(sourceThreadID); err != nil {
 			return store.Thread{}, fmt.Errorf("fork thread from message: flush source stream buffers: %w", err)
 		}
 	}

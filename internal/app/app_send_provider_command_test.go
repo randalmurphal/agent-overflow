@@ -140,7 +140,7 @@ func newClaudeThreadForProviderCommandTest(t *testing.T, app *App, id string) st
 func TestSendMessageWithOptions_CommandRoutingDoesNotDependOnDiscovery(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 
 	thread := newClaudeThreadForProviderCommandTest(t, app, "thread-provider-command")
 	capturePath := filepath.Join(t.TempDir(), "stdin.ndjson")
@@ -177,7 +177,7 @@ func TestRegisterQueueItem_CommandRoutingSurvivesFlushBoundary(t *testing.T) {
 
 	// An open turn is what makes the message queue rather than send
 	// directly, and on Claude it is also the eager-persist branch.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  thread.ID,
 		TurnIndex: 0,

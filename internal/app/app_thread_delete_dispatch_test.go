@@ -101,7 +101,7 @@ func TestAWithdrawalReachesABatchInTriagesHandoff(t *testing.T) {
 		})
 	}
 	drained := make(chan bool, 1)
-	go func() { drained <- f.app.triage.FlushQueuedItems(f.caller.ID) }()
+	go func() { drained <- f.app.triageRouter().FlushQueuedItems(f.caller.ID) }()
 	within(t, "the handoff", at)
 	removal, err := f.app.removeQueuedItem(t.Context(), f.caller.ID, sendID)
 	if err != nil || removal != queueRemovalRemoved {

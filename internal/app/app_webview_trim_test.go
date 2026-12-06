@@ -169,7 +169,7 @@ func TestRequestWebviewMemoryTrim(t *testing.T) {
 		if err := app.store.CreateThread(thread); err != nil {
 			t.Fatalf("CreateThread() error = %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind:      provider.EventTurnStart,
 			ThreadID:  thread.ID,
 			TurnID:    "turn-trim",
@@ -189,7 +189,7 @@ func TestRequestWebviewMemoryTrim(t *testing.T) {
 			t.Fatalf("webview:trim emissions mid-round = %d, want 0", got)
 		}
 
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind:         provider.EventTurnComplete,
 			ThreadID:     thread.ID,
 			TurnID:       "turn-trim",

@@ -443,14 +443,14 @@ func TestReapIdleSessionsSkipsCodexWorkOnlyTheRouterHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal the command's completion: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventToolComplete, ThreadID: thread.ID, ItemID: "cmd-live",
 		ItemType: "commandExecution", TurnID: thread.ID + ":turn", Meta: completeMeta,
 		Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("tool complete: %v", err)
 	}
-	if n := app.triage.CountLiveCodexBackgroundTasks(thread.ID); n != 0 {
+	if n := app.triageRouter().CountLiveCodexBackgroundTasks(thread.ID); n != 0 {
 		t.Fatalf("router-held Codex tasks after the command ended = %d, want 0", n)
 	}
 	app.reapIdleSessions(now)
@@ -466,20 +466,20 @@ func TestReapIdleSessionsSkipsCodexWorkOnlyTheRouterHolds(t *testing.T) {
 func seedSettledCodexUnifiedExecTracker(t *testing.T, app *App, threadID string) {
 	t.Helper()
 	seedCodexUnifiedExecTracker(t, app, threadID, "cmd-live", "pid-live", "pnpm run dev")
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: threadID + ":turn",
 		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"},
 		Timestamp:    time.Now(),
 	}); err != nil {
 		t.Fatalf("turn complete: %v", err)
 	}
-	if app.triage.HasInFlightTurnOrRound(threadID) || app.triage.HasPendingWork(threadID) {
+	if app.triageRouter().HasInFlightTurnOrRound(threadID) || app.triageRouter().HasPendingWork(threadID) {
 		t.Fatal("precondition: the thread still has a turn or pending work")
 	}
 	if n, err := app.store.CountLiveRunningBackgroundToolCalls(threadID); err != nil || n != 0 {
 		t.Fatalf("precondition: stored live launches = %d, %v; want 0", n, err)
 	}
-	if n := app.triage.CountLiveCodexBackgroundTasks(threadID); n != 1 {
+	if n := app.triageRouter().CountLiveCodexBackgroundTasks(threadID); n != 1 {
 		t.Fatalf("precondition: router-held Codex tasks = %d, want 1", n)
 	}
 }
@@ -719,7 +719,7 @@ func TestReapIdleSessionsIsRaceFreeUnderChurn(t *testing.T) {
 func newTestAppWithTriage(t *testing.T) *App {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	return app
 }
 
@@ -753,7 +753,7 @@ func TestReapIdleSessionsSkipsPendingApproval(t *testing.T) {
 		ToolName:    "Bash",
 		Description: "Run command",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventApprovalRequest,
 		ThreadID:  thread.ID,
 		ItemID:    "req-1",
@@ -774,7 +774,7 @@ func TestReapIdleSessionsSkipsPendingApproval(t *testing.T) {
 		"requestId": "req-1",
 		"decision":  "approved",
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventApprovalResolved,
 		ThreadID:  thread.ID,
 		ItemID:    "req-1",
@@ -824,7 +824,7 @@ func TestReapIdleSessionsSkipsPendingUserInput(t *testing.T) {
 			},
 		}},
 	})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserInputRequest,
 		ThreadID:  thread.ID,
 		ItemID:    "req-2",
@@ -853,7 +853,7 @@ func TestReapIdleSessionsSkipsQueuedFlushItems(t *testing.T) {
 	}
 	app.sessionManager().put(thread.ID, staleSession())
 
-	app.triage.RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
+	app.triageRouter().RegisterQueueItem(thread.ID, triage.QueuedFlushItem{
 		ID:      "queue:test-1",
 		Message: "follow-up message",
 	})
@@ -877,7 +877,7 @@ func TestReapIdleSessionsSkipsPendingSend(t *testing.T) {
 	}
 	app.sessionManager().put(thread.ID, staleSession())
 
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, "user:1", 1, triage.PendingSendExpectation{})
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:1", 1, triage.PendingSendExpectation{})
 
 	app.reapIdleSessions(time.Now())
 
@@ -896,7 +896,7 @@ func TestReapIdleSessionsSkipsPendingSend(t *testing.T) {
 func TestReapIdleSessionsSkipsPendingWakeup(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread := testThread("thread-pending-wakeup")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
@@ -915,7 +915,7 @@ func TestReapIdleSessionsSkipsPendingWakeup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal wakeup meta: %v", err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{
+		if err := app.triageRouter().Handle(provider.ProviderEvent{
 			Kind:      provider.EventSessionWakeup,
 			ThreadID:  thread.ID,
 			Meta:      meta,
@@ -970,20 +970,20 @@ func TestIdleCloseProtectsQuietOpenRound(t *testing.T) {
 			if _, err := app.store.UpsertItem(store.Item{ID: "user:0", ThreadID: thread.ID, TurnIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "run the tool"}, nil); err != nil {
 				t.Fatal(err)
 			}
-			app.triage.RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: "quiet-user"})
+			app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: "quiet-user"})
 			frames, err := claude.ParseLine(thread.ID, []byte(`{"type":"system","subtype":"init","session_id":"quiet-session"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, frame := range frames {
-				if err := app.triage.Handle(frame); err != nil {
+				if err := app.triageRouter().Handle(frame); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, ItemID: "quiet-user", Content: "run the tool", Meta: json.RawMessage(`{"provider_item_id":"quiet-user"}`), Timestamp: now}); err != nil {
+			if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: thread.ID, ItemID: "quiet-user", Content: "run the tool", Meta: json.RawMessage(`{"provider_item_id":"quiet-user"}`), Timestamp: now}); err != nil {
 				t.Fatal(err)
 			}
-			if app.triage.HasPendingWork(thread.ID) || !app.triage.HasInFlightTurnOrRound(thread.ID) {
+			if app.triageRouter().HasPendingWork(thread.ID) || !app.triageRouter().HasInFlightTurnOrRound(thread.ID) {
 				t.Fatal("fixture must have an acknowledged active turn with no pending work")
 			}
 			frames, err = claude.ParseLine(thread.ID, []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"foreground-tool","name":"Bash","input":{"command":"sleep 3600"}}]}}`))
@@ -991,7 +991,7 @@ func TestIdleCloseProtectsQuietOpenRound(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, frame := range frames {
-				if err := app.triage.Handle(frame); err != nil {
+				if err := app.triageRouter().Handle(frame); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1014,7 +1014,7 @@ func TestIdleCloseProtectsQuietOpenRound(t *testing.T) {
 			if live.ActiveTurns.Load() != 0 {
 				t.Fatal("test must exercise Claude's zero runtime counter")
 			}
-			if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: thread.ID, TurnID: "quiet-turn", Timestamp: now, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}}); err != nil {
+			if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: thread.ID, TurnID: "quiet-turn", Timestamp: now, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}}); err != nil {
 				t.Fatal(err)
 			}
 			reap()
@@ -1050,7 +1050,7 @@ func TestClaudeHeartbeatRefreshesOnlySessionLiveness(t *testing.T) {
 	if live.LastActivityUnixNano.Load() <= time.Unix(1, 0).UnixNano() {
 		t.Fatal("heartbeat did not update liveness")
 	}
-	if live.ActiveTurns.Load() != 0 || app.triage.HasInFlightTurnOrRound(thread.ID) {
+	if live.ActiveTurns.Load() != 0 || app.triageRouter().HasInFlightTurnOrRound(thread.ID) {
 		t.Fatal("heartbeat created an active turn")
 	}
 	items, err := app.store.ListItems(thread.ID)
@@ -1104,7 +1104,7 @@ func TestIdleReaperRechecksWorkAfterWaitingForAction(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventSessionWakeup, ThreadID: thread.ID, Meta: meta, Timestamp: now}); err != nil {
+				if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventSessionWakeup, ThreadID: thread.ID, Meta: meta, Timestamp: now}); err != nil {
 					t.Fatal(err)
 				}
 			case "background":
@@ -1122,7 +1122,7 @@ func TestIdleReaperRechecksWorkAfterWaitingForAction(t *testing.T) {
 			if _, present := app.sessionManager().get(thread.ID); !present {
 				t.Fatal("new work lost its provider session")
 			}
-			if work == "queue" && app.triage.QueuedFlushItemCount(thread.ID) != 1 {
+			if work == "queue" && app.triageRouter().QueuedFlushItemCount(thread.ID) != 1 {
 				t.Fatal("queued message was discarded")
 			}
 		})

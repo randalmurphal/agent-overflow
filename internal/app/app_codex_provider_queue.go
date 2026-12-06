@@ -436,8 +436,8 @@ func (a *App) restoreProviderQueueRowsToComposer(
 	restorable := make([]triage.EagerPersistedFlush, 0, len(rows))
 	for _, row := range rows {
 		log.Printf("codex queue: thread %s: message %s %s", threadID, row.ID, why)
-		if a.triage != nil {
-			a.triage.ClearPendingSendForFailure(threadID, row.ID)
+		if a.triageRouter() != nil {
+			a.triageRouter().ClearPendingSendForFailure(threadID, row.ID)
 		}
 		restorable = append(restorable, triage.EagerPersistedFlush{
 			UserItemID: row.ID,

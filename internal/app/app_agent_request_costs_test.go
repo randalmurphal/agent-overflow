@@ -94,7 +94,7 @@ func TestALocalSendAndItsSettlementTakeOneTransactionEach(t *testing.T) {
 	// the other would count as the settlement's.
 	flushText := func() {
 		t.Helper()
-		if err := f.app.triage.FlushThread(h.thread.ID); err != nil {
+		if err := f.app.triageRouter().FlushThread(h.thread.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,9 +122,9 @@ func TestALocalSendAndItsSettlementTakeOneTransactionEach(t *testing.T) {
 		t.Fatalf("request after the send = %+v", row)
 	}
 
-	queued := f.app.triage.QueuedFlushItems(h.thread.ID)
+	queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID)
 	dispatchThroughWorker(f.app, h.thread.ID, queued)
-	head, ok := f.app.triage.PeekPendingSendHeadForTest(h.thread.ID)
+	head, ok := f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 	if !ok {
 		t.Fatal("no pending send")
 	}

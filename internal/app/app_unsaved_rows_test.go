@@ -245,7 +245,7 @@ func TestARowThatLaterSavesLeavesTheList(t *testing.T) {
 	execOnFile(t, dbPath, `CREATE TRIGGER refuse_notice BEFORE INSERT ON items WHEN NEW.kind = 'notification' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
 	exitMeta, _ := json.Marshal(provider.ProcessExitInfo{ExitCode: 1})
 	death := provider.ProviderEvent{Kind: provider.EventSessionStatus, ThreadID: "thread-saved-later", Content: "error", Meta: exitMeta, Timestamp: time.Now()}
-	if err := app.triage.Handle(death); err != nil {
+	if err := app.triageRouter().Handle(death); err != nil {
 		t.Fatalf("session death: %v", err)
 	}
 	if live := liveUnsavedRows(t, app, "thread-saved-later"); live == nil || len(live.Rows) != 1 {
@@ -254,7 +254,7 @@ func TestARowThatLaterSavesLeavesTheList(t *testing.T) {
 	execOnFile(t, dbPath, `DROP TRIGGER refuse_notice`)
 	rec.reset()
 
-	if err := app.triage.Handle(death); err != nil {
+	if err := app.triageRouter().Handle(death); err != nil {
 		t.Fatalf("replayed session death: %v", err)
 	}
 
@@ -299,10 +299,10 @@ func TestAnUnsavedTurnEndIsOneEntry(t *testing.T) {
 	// the same turn's end is written, and refused, twice.
 	for range 2 {
 		start.Timestamp, complete.Timestamp = time.Now(), time.Now()
-		if err := app.triage.Handle(start); err != nil {
+		if err := app.triageRouter().Handle(start); err != nil {
 			t.Fatalf("turn start: %v", err)
 		}
-		if err := app.triage.Handle(complete); err != nil {
+		if err := app.triageRouter().Handle(complete); err != nil {
 			t.Fatalf("turn complete: %v", err)
 		}
 	}
@@ -328,7 +328,7 @@ func handleTurn(t *testing.T, app *App, threadID string, turnIndex int) {
 		{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}},
 	} {
 		evt.Timestamp = time.Now()
-		if err := app.triage.Handle(evt); err != nil {
+		if err := app.triageRouter().Handle(evt); err != nil {
 			t.Fatalf("%s: %v", evt.Kind, err)
 		}
 	}

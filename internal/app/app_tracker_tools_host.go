@@ -189,7 +189,7 @@ func (h trackerToolsHost) agentRules(thread store.Thread) (trackerapp.AgentRules
 
 func (h trackerToolsHost) Approve(ctx context.Context, threadID string, approval trackertools.Approval) error {
 	a := h.a
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return errors.New("tracker tools: no router to raise the approval")
 	}
 	sess, ok := a.sessionManager().get(threadID)
@@ -212,7 +212,7 @@ func (h trackerToolsHost) Approve(ctx context.Context, threadID string, approval
 		return fmt.Errorf("tracker tools: encode the approval: %w", err)
 	}
 	waiter := a.trackerMCP.approvals.open(threadID, id)
-	if err := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if err := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind: provider.EventApprovalRequest, ThreadID: threadID, ItemID: id, Meta: meta, Timestamp: time.Now(), SessionToken: sess.Token,
 	}); err != nil {
 		a.trackerMCP.approvals.settle(threadID, id, false)
@@ -252,7 +252,7 @@ func (h trackerToolsHost) Approve(ctx context.Context, threadID string, approval
 // trackerApprovalOpen reports whether the tracker write's prompt id is
 // open on thread, for a screen to answer.
 func (a *App) trackerApprovalOpen(threadID, id string) bool {
-	return slices.ContainsFunc(a.triage.PendingInteractiveRequests(threadID).Approvals, func(r provider.ApprovalRequest) bool { return r.RequestID == id })
+	return slices.ContainsFunc(a.triageRouter().PendingInteractiveRequests(threadID).Approvals, func(r provider.ApprovalRequest) bool { return r.RequestID == id })
 }
 
 // resolveTrackerApproval takes the tracker write's prompt id of thread out
@@ -263,7 +263,7 @@ func (a *App) resolveTrackerApproval(threadID, id string, occurrence provider.Pr
 		log.Printf("tracker tools: encode the resolution of %s: %v", id, err)
 		return
 	}
-	if err := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if err := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind: provider.EventApprovalResolved, ThreadID: threadID, ItemID: id, Meta: meta, Timestamp: time.Now(), PromptOccurrence: occurrence,
 	}); err != nil {
 		log.Printf("tracker tools: resolve the approval %s of %s: %v", id, threadID, err)
@@ -297,7 +297,7 @@ func (a *App) respondToTrackerWrite(threadID string, claim triage.PromptClaim, r
 
 func (h trackerToolsHost) Wrote(threadID string, row trackertools.WriteRow) {
 	a := h.a
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
 	meta, err := json.Marshal(struct {
@@ -315,7 +315,7 @@ func (h trackerToolsHost) Wrote(threadID string, row trackertools.WriteRow) {
 	case len(row.Tickets) == 1:
 		title = "Changed " + row.Tickets[0].Key
 	}
-	if err := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if err := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind: provider.EventNotification, ThreadID: threadID, ItemID: trackerApprovalPrefix + row.ID, Content: title, Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
 		// The write stands and its answer reaches the agent; the row the
@@ -329,7 +329,7 @@ func (h trackerToolsHost) Wrote(threadID string, row trackertools.WriteRow) {
 // (ThreadTimeEntries), and is never rewritten.
 func (h trackerToolsHost) Drafted(threadID string, row trackertools.TimeRow) {
 	a := h.a
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
 	meta, err := json.Marshal(struct {
@@ -340,7 +340,7 @@ func (h trackerToolsHost) Drafted(threadID string, row trackertools.TimeRow) {
 		log.Printf("tracker tools: encode the time draft row of %s: %v", threadID, err)
 		return
 	}
-	if err := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if err := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind: provider.EventNotification, ThreadID: threadID, ItemID: trackerApprovalPrefix + row.ID, Content: "Drafted time for " + trackerapp.DayRange(row.Days),
 		Meta: meta, Timestamp: time.Now(),
 	}); err != nil {
@@ -355,7 +355,7 @@ func (h trackerToolsHost) Drafted(threadID string, row trackertools.TimeRow) {
 // never rewritten.
 func (h trackerToolsHost) Posted(threadID string, row trackertools.TimePostRow) {
 	a := h.a
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
 	meta, err := json.Marshal(struct {
@@ -366,7 +366,7 @@ func (h trackerToolsHost) Posted(threadID string, row trackertools.TimePostRow) 
 		log.Printf("tracker tools: encode the time post row of %s: %v", threadID, err)
 		return
 	}
-	if err := a.triage.HandleSynthetic(provider.ProviderEvent{
+	if err := a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 		Kind: provider.EventNotification, ThreadID: threadID, ItemID: trackerApprovalPrefix + row.ID, Content: row.Title(),
 		Meta: meta, Timestamp: time.Now(),
 	}); err != nil {

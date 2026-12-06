@@ -473,7 +473,7 @@ func createWorkflowThreadForTest(t *testing.T, app *App, projectRow store.Projec
 func TestUsageLimitCleanupDoesNotRecordAUserInterrupt(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	app.configureTriageQueueCallbacks()
 	thread := testThread("usage-cleanup-interrupt")
 	thread.Provider = string(provider.Codex)
@@ -481,12 +481,12 @@ func TestUsageLimitCleanupDoesNotRecordAUserInterrupt(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 0, Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventError, ThreadID: thread.ID, Content: "usage is exhausted",
 		Meta: json.RawMessage(`{"fatal":true,"expect_turn_complete":true,"codexErrorInfo":"usageLimitExceeded"}`),
 		Failure: &provider.FailureMeta{
@@ -497,7 +497,7 @@ func TestUsageLimitCleanupDoesNotRecordAUserInterrupt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if open := app.triage.OpenTurnIndex(thread.ID); open != -1 {
+	if open := app.triageRouter().OpenTurnIndex(thread.ID); open != -1 {
 		t.Fatalf("usage refusal left turn %d open before workflow cleanup", open)
 	}
 

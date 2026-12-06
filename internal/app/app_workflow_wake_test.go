@@ -106,10 +106,10 @@ func newWakeHarness(t *testing.T) *wakeHarness {
 		h.mu.Lock()
 		started[threadID] = true
 		h.mu.Unlock()
-		app.triage.FlushQueuedItems(threadID)
+		app.triageRouter().FlushQueuedItems(threadID)
 		return nil
 	}
-	app.triage.SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		h.mu.Lock()
 		idle := started[threadID]
 		for _, item := range items {
@@ -583,7 +583,7 @@ func TestWorkflowUsageAttentionComposerRecoverySettlesTheBootClaim(t *testing.T)
 	// The harness dispatcher took ownership of the in-memory item. Put that
 	// exact item back at the session-death boundary so the production recovery
 	// path persists its text and settles both durable workflow records.
-	h.app.triage.RegisterQueueItem(thread.ID, queued)
+	h.app.triageRouter().RegisterQueueItem(thread.ID, queued)
 	h.app.restoreUnconfirmedQueueOnSessionDeath(thread.ID)
 	draft, found, err := h.app.store.GetThreadDraft(thread.ID)
 	if err != nil {

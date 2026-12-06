@@ -36,12 +36,12 @@ func newUnconfirmedSendFixture(t *testing.T, name string, fromAgent bool) *uncon
 	}
 	// The session below is committed as startSessionNow commits one, so
 	// triage takes its frames (the session-token gate).
-	app.triage.MarkThreadActive(thread.ID, "tok")
+	app.triageRouter().MarkThreadActive(thread.ID, "tok")
 	now := time.Now().UnixMilli()
 	if err := app.store.InsertTurn(store.Turn{TurnID: "turn-2", ThreadID: thread.ID, TurnIndex: 2, StartedAt: now}); err != nil {
 		t.Fatalf("InsertTurn: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 2, Timestamp: time.Now()}); err != nil {
+	if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: thread.ID, TurnIndex: 2, Timestamp: time.Now()}); err != nil {
 		t.Fatalf("turn start: %v", err)
 	}
 	sess, err := claude.NewSession(
@@ -157,10 +157,10 @@ func TestAnUnconfirmedSendNeverOutlivesItsSessionMarked(t *testing.T) {
 			dropped(t, f)
 		}},
 		{name: "turn ends without the echo, then the session stops", end: func(t *testing.T, f *unconfirmedSendFixture) {
-			if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: f.thread.ID, TurnIndex: 2, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
+			if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: f.thread.ID, TurnIndex: 2, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
 				t.Fatalf("turn complete: %v", err)
 			}
-			if !rowMarkedPending(t, f.app, f.thread.ID, f.row.ID) || len(f.app.triage.LiveStateSnapshotForThread(f.thread.ID).FlushedItems) != 1 {
+			if !rowMarkedPending(t, f.app, f.thread.ID, f.row.ID) || len(f.app.triageRouter().LiveStateSnapshotForThread(f.thread.ID).FlushedItems) != 1 {
 				t.Fatal("the message stopped being pending while its session lives")
 			}
 			stop(t, f)

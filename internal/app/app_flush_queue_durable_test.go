@@ -97,7 +97,7 @@ func TestDispatchedQueueItemDropsItsDurableRow(t *testing.T) {
 		t.Fatal("no durable row after register")
 	}
 
-	app.triage.SetFlushDispatcher(app.enqueueFlushDispatch)
+	app.triageRouter().SetFlushDispatcher(app.enqueueFlushDispatch)
 	if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
 		t.Fatalf("StartSession: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestRequeuedQueueItemKeepsItsDurableRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
-	items := app.triage.QueuedFlushItems(thread.ID)
+	items := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(items) != 1 {
 		t.Fatalf("queued items: got %d, want 1", len(items))
 	}
@@ -430,7 +430,7 @@ func TestBootSweepStartsNoSession(t *testing.T) {
 	if _, ok := app.sessionManager().get(thread.ID); ok {
 		t.Fatal("the boot sweep started a provider session")
 	}
-	if app.triage.HasQueuedFlushItems(thread.ID) {
+	if app.triageRouter().HasQueuedFlushItems(thread.ID) {
 		t.Fatal("the boot sweep put the message back on the live queue")
 	}
 	if rec.hasEvent("provider:queue_flushed") {
@@ -471,7 +471,7 @@ func TestRegisterQueueItemAnswersARepeatedSendFromItsRow(t *testing.T) {
 	if rows := durableQueueRows(t, app, thread.ID); len(rows) != 1 {
 		t.Fatalf("durable rows: got %d, want 1 — the repeat queued a second copy", len(rows))
 	}
-	if count := app.triage.QueuedFlushItemCount(thread.ID); count != 1 {
+	if count := app.triageRouter().QueuedFlushItemCount(thread.ID); count != 1 {
 		t.Fatalf("live queue: got %d items, want 1", count)
 	}
 
@@ -676,7 +676,7 @@ func TestDurableRowDeletionComposesWithTheInjectorSettlement(t *testing.T) {
 		t.Fatalf("registerQueueItem: %v", err)
 	}
 
-	items := app.triage.QueuedFlushItems(thread.ID)
+	items := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(items) != 1 {
 		t.Fatalf("queued items: got %d, want 1", len(items))
 	}

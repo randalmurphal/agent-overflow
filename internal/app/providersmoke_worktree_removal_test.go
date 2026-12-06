@@ -309,7 +309,7 @@ func runProviderSmokeExternalRemovalMidTurn(t *testing.T, smoke providerSmokeCas
 	// Read from the wire: a Codex unified-exec command is tray state until
 	// it completes, not a timeline row.
 	commands := &providerSmokeCommandWatch{needle: "time.sleep"}
-	f.app.triage.SetEventHook(commands.observe)
+	f.app.triageRouter().SetEventHook(commands.observe)
 	sleepCommand := fmt.Sprintf(`python3 -c "import time; time.sleep(%d)"`, int(providerSmokeRemovalSleep/time.Second))
 	prompt := "This is a scripted client test. Do every step in this single turn, in order, without asking questions and without running anything in the background.\n" +
 		"Step 1: run this exact shell command in the foreground and wait for it to finish: " + sleepCommand + "\n" +

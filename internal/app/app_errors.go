@@ -64,7 +64,7 @@ const (
 // right after stopping the thread's session. A notice the store refuses is
 // delivered live (app_unsaved_rows.go); the error still reaches the caller.
 func (a *App) emitNoticeToThread(threadID, kind, content string) error {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		a.deliverUnsavedThreadRow(triage.UnsavedRow{ThreadID: threadID, Severity: triage.UnsavedSeverityWarning, Summary: content}, errEventRouterNotWired)
 		return fmt.Errorf("thread %s notice not recorded: %w", threadID, errEventRouterNotWired)
 	}
@@ -73,7 +73,7 @@ func (a *App) emitNoticeToThread(threadID, kind, content string) error {
 		return fmt.Errorf("thread %s notice not recorded: %w", threadID, err)
 	}
 	if err := a.writeAppRow(threadID, func() error {
-		return a.triage.HandleSynthetic(provider.ProviderEvent{
+		return a.triageRouter().HandleSynthetic(provider.ProviderEvent{
 			Kind:      provider.EventNotification,
 			ThreadID:  threadID,
 			Content:   content,
@@ -92,7 +92,7 @@ func (a *App) emitNoticeToThread(threadID, kind, content string) error {
 // router is wired there is no row to write, so the error is delivered live
 // directly.
 func (a *App) routeErrorToThread(threadID, content string, synthetic bool) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		log.Printf("emit error to thread %s: triage not wired, error %q not saved", threadID, content)
 		a.deliverUnsavedThreadRow(triage.UnsavedRow{ThreadID: threadID, Severity: triage.UnsavedSeverityError, Summary: content}, errEventRouterNotWired)
 		return
@@ -105,9 +105,9 @@ func (a *App) routeErrorToThread(threadID, content string, synthetic bool) {
 	}
 	err := a.writeAppRow(threadID, func() error {
 		if synthetic {
-			return a.triage.HandleSynthetic(evt)
+			return a.triageRouter().HandleSynthetic(evt)
 		}
-		return a.triage.Handle(evt)
+		return a.triageRouter().Handle(evt)
 	})
 	if err != nil {
 		log.Printf("emit error to thread %s: %v", threadID, err)

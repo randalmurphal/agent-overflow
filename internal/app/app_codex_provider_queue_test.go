@@ -394,7 +394,7 @@ func codexUserEcho(t *testing.T, app *App, threadID, providerItemID, clientID, t
 	if clientID != "" {
 		meta = fmt.Sprintf(`{"provider_item_id":%q,"client_id":%q}`, providerItemID, clientID)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  threadID,
 		Content:   text,
@@ -488,7 +488,7 @@ func TestFlushDispatch_CodexSteersTheMessageIntoTheRunningTurn(t *testing.T) {
 	// nothing cannot take it: it is somebody else's message and lands as its
 	// own row.
 	codexUserEcho(t, app, thread.ID, "codex-foreign", "", "not mine")
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("an id-less echo consumed a send registered by client id; a foreign message would render as the user's own")
 	}
 	if _, found, err := app.store.GetThreadItem(thread.ID, "user:7:flush:1"); err != nil {
@@ -499,7 +499,7 @@ func TestFlushDispatch_CodexSteersTheMessageIntoTheRunningTurn(t *testing.T) {
 
 	// And the echo that DOES name it resolves the row, in the running turn.
 	codexUserEcho(t, app, thread.ID, "codex-ours", "user:7:flush:1", "steered")
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("the matching echo did not consume the pending send")
 	}
 	row, found, err := app.store.GetThreadItem(thread.ID, "user:7:flush:1")
@@ -552,11 +552,11 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 
 	// Back on AO's queue, whole: same item id, same text, nothing persisted
 	// and nothing pending.
-	queued := app.triage.QueuedFlushItems(thread.ID)
+	queued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(queued) != 1 || queued[0].ID != "queue:held" || queued[0].Message != "held for the review" {
 		t.Fatalf("queued items after the refusal = %+v, want the message back on AO's queue", queued)
 	}
-	if app.triage.HasPendingSendForThread(thread.ID) {
+	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("a pending send survived a dispatch that sent nothing; its echo can never arrive")
 	}
 	items, err := app.store.ListItems(thread.ID)
@@ -578,7 +578,7 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 	if err := os.Remove(steerRefusalTogglePath(capture)); err != nil {
 		t.Fatalf("release the steer refusal: %v", err)
 	}
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
 		ThreadID:     thread.ID,
 		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"},
@@ -590,7 +590,7 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 	// The drain hands the batch to the per-thread flush worker, so the send
 	// lands on another goroutine.
 	steered := waitForSteerFrames(t, capture, 2)
-	if queued := app.triage.QueuedFlushItems(thread.ID); len(queued) != 0 {
+	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued items after the boundary drain = %+v, want the message dispatched", queued)
 	}
 	assertNoProviderQueueWrite(t, capture)
@@ -603,7 +603,7 @@ func TestFlushDispatch_ANonSteerableTurnKeepsTheMessageQueued(t *testing.T) {
 	if !strings.Contains(steered[1], `"clientUserMessageId":`) {
 		t.Errorf("the retry carried no client id; its echo would render as injected provider context:\n\t%s", steered[1])
 	}
-	if !app.triage.HasPendingSendForThread(thread.ID) {
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Error("the retry registered no pending send; the running turn's echo has no row to claim")
 	}
 }

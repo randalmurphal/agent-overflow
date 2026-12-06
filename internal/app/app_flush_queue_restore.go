@@ -42,7 +42,7 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeathIf(
 	threadID string,
 	guard func() bool,
 ) []triage.UnconfirmedFlushItem {
-	if a.triage == nil || strings.TrimSpace(threadID) == "" {
+	if a.triageRouter() == nil || strings.TrimSpace(threadID) == "" {
 		return nil
 	}
 	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
@@ -99,7 +99,7 @@ func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID str
 // requeues other threads' requests, a queue write that takes that lock.
 func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 	a.forgetAgentWakeTurns(threadID)
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return flushRestore{}
 	}
 	// threadLock -> a.flushDispatch.mu is the established lock order documented
@@ -107,7 +107,7 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 	// keeps the guard and the destructive operation in one critical section.
 	dispatchItems := a.takeFlushDispatch(threadID, false)
 
-	drained := a.triage.DrainUnconfirmedFlushItems(threadID)
+	drained := a.triageRouter().DrainUnconfirmedFlushItems(threadID)
 	for _, item := range dispatchItems {
 		drained = append(drained, unconfirmedFromQueued(item))
 	}
@@ -118,7 +118,7 @@ func (a *App) restoreUnconfirmedQueueOwing(threadID string) flushRestore {
 	}
 	restore := a.restoreFlushItemsToDraftOwing(threadID, drained, queueRestoredReasonSessionDied)
 	if len(restore.requeueFailed.untransferred) > 0 {
-		a.triage.ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
+		a.triageRouter().ReaddUndeliveredSends(threadID, restore.requeueFailed.untransferred)
 	}
 	return restore
 }
@@ -152,22 +152,22 @@ func (a *App) restoreUndeliveredSends(threadID string) {
 }
 
 func (a *App) restoreUndeliveredSendsLockedCtx(ctx context.Context, threadID string) {
-	if a.triage == nil || a.flushDispatch.restoreAborted.Load() {
+	if a.triageRouter() == nil || a.flushDispatch.restoreAborted.Load() {
 		return
 	}
-	pending := a.triage.PeekUndeliveredSends(threadID)
+	pending := a.triageRouter().PeekUndeliveredSends(threadID)
 	if len(pending) == 0 {
 		return
 	}
 	sortByEnqueuedAt(pending)
 	a.restoreFlushItemsToDraftLockedCtxWithCommit(ctx, threadID, pending, queueRestoredReasonNotDelivered, func(restore flushRestore) {
 		if restore.failed == nil {
-			a.triage.RemoveUndeliveredSends(threadID, pending)
+			a.triageRouter().RemoveUndeliveredSends(threadID, pending)
 			return
 		}
 		transferred := excludeUndeliveredItems(pending, restore.requeueFailed.untransferred)
 		if len(transferred) > 0 {
-			a.triage.RemoveUndeliveredSends(threadID, transferred)
+			a.triageRouter().RemoveUndeliveredSends(threadID, transferred)
 		}
 	})
 }
@@ -838,10 +838,10 @@ func unconfirmedRowID(item triage.UnconfirmedFlushItem) string {
 // (giveBackTeardownRequests), or leaves the row for the boot when it is
 // refused.
 func (a *App) dropUnconfirmedSends(threadID string, dispatched []triage.QueuedFlushItem, taken teardownRequests) {
-	if a.triage == nil {
+	if a.triageRouter() == nil {
 		return
 	}
-	drained := a.triage.DrainUnconfirmedFlushItems(threadID)
+	drained := a.triageRouter().DrainUnconfirmedFlushItems(threadID)
 	for _, item := range dispatched {
 		if item.StaleUserItemID != "" {
 			drained = append(drained, triage.UnconfirmedFlushItem{QueueItemID: item.ID, Payload: item.Payload, StaleUserItemID: item.StaleUserItemID})
@@ -1024,7 +1024,7 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 // EnqueuedAt) is preserved so the Zone 1 entry reappears as the same
 // message the user queued.
 func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.EagerPersistedFlush) {
-	if a.triage == nil || len(persisted) == 0 {
+	if a.triageRouter() == nil || len(persisted) == 0 {
 		return
 	}
 	// The provider was handed these. One whose write kept its row (an
@@ -1062,7 +1062,7 @@ func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.E
 		if queueID == "" {
 			queueID = flushqueue.NewItemID()
 		}
-		a.triage.RegisterQueueItem(threadID, triage.QueuedFlushItem{
+		a.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
 			ID:              queueID,
 			Message:         p.Content,
 			Payload:         payload,

@@ -41,8 +41,32 @@ case "$variant" in
   *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 
-: "${JAVA_HOME:=$HOME/.jdks/temurin-21}"
-: "${ANDROID_HOME:=$HOME/Android/Sdk}"
+if [[ -z "${JAVA_HOME:-}" ]]; then
+  if [[ -x "$HOME/.jdks/temurin-21/bin/java" ]]; then
+    JAVA_HOME="$HOME/.jdks/temurin-21"
+  elif [[ "$(uname -s)" == Darwin ]] && found_jdk="$(/usr/libexec/java_home -F -v 21 2>/dev/null)" && [[ -x "$found_jdk/bin/java" ]]; then
+    JAVA_HOME="$found_jdk"
+  elif [[ -x "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java" ]]; then
+    JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+  elif [[ -x "/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java" ]]; then
+    JAVA_HOME="/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+  else
+    JAVA_HOME="$HOME/.jdks/temurin-21"
+  fi
+fi
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+  if [[ -d "$HOME/Android/Sdk/platforms/android-36" ]]; then
+    ANDROID_HOME="$HOME/Android/Sdk"
+  elif [[ -d "$HOME/Library/Android/sdk/platforms/android-36" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+  elif [[ -d "$HOME/Android/Sdk/platforms" ]]; then
+    ANDROID_HOME="$HOME/Android/Sdk"
+  elif [[ -d "$HOME/Library/Android/sdk/platforms" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+  else
+    ANDROID_HOME="$HOME/Android/Sdk"
+  fi
+fi
 export JAVA_HOME ANDROID_HOME
 
 if [[ ! -x "$JAVA_HOME/bin/java" ]]; then

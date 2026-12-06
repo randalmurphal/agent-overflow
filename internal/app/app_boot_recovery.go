@@ -14,7 +14,7 @@ func (a *App) settlePriorInstance() {
 	// GetActiveTurn reads as a live turn: revert waits on an interrupt with
 	// nothing to interrupt, and the turn's streaming items never settle.
 	endPhase := a.bootPhase("app.recover_crashed_turns", "Settling interrupted turns")
-	if settled, err := a.triage.RecoverCrashedTurns(); err != nil {
+	if settled, err := a.triageRouter().RecoverCrashedTurns(); err != nil {
 		a.bootPhaseFailed(err)
 	} else if settled > 0 {
 		log.Printf("app: settled %d crashed in-flight turns as interrupted", settled)
@@ -31,7 +31,7 @@ func (a *App) settlePriorInstance() {
 	// Background launches whose Claude session did not survive get a
 	// session_died completion; no live agent will ever report them.
 	endPhase = a.bootPhase("app.recover_orphaned_background_tasks", "Settling background tasks")
-	if recovered, err := a.triage.RecoverOrphanedBackgroundTasks(); err != nil {
+	if recovered, err := a.triageRouter().RecoverOrphanedBackgroundTasks(); err != nil {
 		a.bootPhaseFailed(err)
 	} else if recovered > 0 {
 		log.Printf("app: recovered %d Claude background launches as session_died", recovered)

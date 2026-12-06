@@ -223,7 +223,7 @@ func TestDispatchFlush_Claude_JoinsDrainIntoOneMessage(t *testing.T) {
 		t.Errorf("row joinedSendIds: got %v, want %v", meta.JoinedSendIDs, sendIDs)
 	}
 	for _, sendID := range sendIDs {
-		accepted, queued, found, err := app.triage.FindAcceptedUserMessageBySendID(thread.ID, sendID)
+		accepted, queued, found, err := app.triageRouter().FindAcceptedUserMessageBySendID(thread.ID, sendID)
 		if err != nil {
 			t.Fatalf("FindAcceptedUserMessageBySendID(%s): %v", sendID, err)
 		}
@@ -239,7 +239,7 @@ func TestDispatchFlush_Claude_JoinsDrainIntoOneMessage(t *testing.T) {
 	}
 
 	// ONE pending send, at the response turn, under one minted uuid.
-	head, ok := app.triage.PeekPendingSendHeadForTest(thread.ID)
+	head, ok := app.triageRouter().PeekPendingSendHeadForTest(thread.ID)
 	if !ok {
 		t.Fatalf("no pending send registered for the joined dispatch")
 	}
@@ -280,7 +280,7 @@ func TestDispatchFlush_Claude_JoinsDrainIntoOneMessage(t *testing.T) {
 
 	// The echo stamps the one row and gives it the one anchor.
 	echoMeta, _ := json.Marshal(map[string]any{"provider_item_id": echoID})
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: thread.ID,
 		TurnIndex: 3, ItemID: flushRow.ID, Content: wantJoined,
 		Meta: echoMeta, Timestamp: time.Now(),
@@ -409,7 +409,7 @@ func TestDispatchFlush_Claude_JoinFailureBeforeWriteRequeuesEveryMember(t *testi
 			t.Fatalf("a flush row was persisted for a group that never reached the provider: %+v", it)
 		}
 	}
-	requeued := app.triage.QueuedFlushItems(thread.ID)
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 3 {
 		t.Fatalf("requeued items: got %d, want all 3 members of the failed group", len(requeued))
 	}
@@ -424,7 +424,7 @@ func TestDispatchFlush_Claude_JoinFailureBeforeWriteRequeuesEveryMember(t *testi
 	}
 	// Nothing settled: every message is still owed a delivery.
 	for _, sendID := range []string{"send-a", "send-b", "send-c"} {
-		if _, _, found, err := app.triage.FindAcceptedUserMessageBySendID(thread.ID, sendID); err != nil || found {
+		if _, _, found, err := app.triageRouter().FindAcceptedUserMessageBySendID(thread.ID, sendID); err != nil || found {
 			t.Errorf("send id %s resolved to an accepted message after a failed group (found=%v err=%v)", sendID, found, err)
 		}
 	}
@@ -514,7 +514,7 @@ func TestDispatchFlush_Claude_RedispatchKeepsInheritedSendIDs(t *testing.T) {
 		t.Fatalf("row joinedSendIds: got %v, want the inherited %v", meta.JoinedSendIDs, sendIDs)
 	}
 	for _, sendID := range sendIDs {
-		accepted, _, found, err := app.triage.FindAcceptedUserMessageBySendID(thread.ID, sendID)
+		accepted, _, found, err := app.triageRouter().FindAcceptedUserMessageBySendID(thread.ID, sendID)
 		if err != nil || !found || accepted.ID != row.ID {
 			t.Fatalf("send id %s after re-dispatch: found=%v id=%q err=%v", sendID, found, accepted.ID, err)
 		}
@@ -603,7 +603,7 @@ func TestDispatchFlush_Claude_JoinRenumbersImageMarkers(t *testing.T) {
 	// An open turn makes the dispatch persist its row immediately (the quiet
 	// shape a mid-turn queued message takes), which is the row the bubble
 	// renders and a requeue rebuilds from.
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: thread.ID,
 		TurnIndex: 0, Timestamp: time.Now(),
 	}); err != nil {
@@ -753,7 +753,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 	app, dbPath := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
 	app.testEmitHook = rec.capture
-	app.triage = triage.NewRouter(app.store, rec.captureChannel)
+	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
 	app.configureTriageQueueCallbacks()
 	d := reviewDispatch{app: app, rec: rec, dbPath: dbPath, logPath: filepath.Join(t.TempDir(), "stdin.log")}
 	d.thread = testThread(name)
@@ -866,7 +866,7 @@ func (d reviewDispatch) envelope(t *testing.T, n int) string {
 // next drain would.
 func (d reviewDispatch) resend(t *testing.T) {
 	t.Helper()
-	item, ok := d.app.triage.RemoveQueuedFlushItem(d.thread.ID, "queue:review")
+	item, ok := d.app.triageRouter().RemoveQueuedFlushItem(d.thread.ID, "queue:review")
 	if !ok {
 		t.Fatal("the restore did not put the message back on the queue")
 	}
@@ -984,7 +984,7 @@ func (d reviewDispatch) requeue(t *testing.T, failure reviewRequeueFailure) {
 		t.Fatalf("requeued = %+v, want the message back on the queue", requeued)
 	}
 	if failure.reregister {
-		if _, ok := d.app.triage.RemoveQueuedFlushItem(d.thread.ID, "queue:review"); !ok {
+		if _, ok := d.app.triageRouter().RemoveQueuedFlushItem(d.thread.ID, "queue:review"); !ok {
 			t.Fatal("the restore did not put the message back on the queue")
 		}
 		d.app.requeueUnconfirmedFlushItems(d.thread.ID, requeued, queueRestoredReasonSessionDied)
@@ -1199,7 +1199,7 @@ func TestSessionDeathRestoresTheTextWithoutItsReviewComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	rebooted := newTestAppAtStorePath(t, d.dbPath)
-	rebooted.triage = triage.NewRouter(rebooted.store, func(eventchan.Event) {})
+	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
 	rebooted.settlePriorInstance()
 	wantRestored(rebooted, "after a boot")
 }
@@ -1236,13 +1236,13 @@ func TestUndeliveredDirectSendRestoresTheTextWithoutItsReviewComments(t *testing
 	if _, err := app.store.AppendItem(store.Item{ID: "user:0", ThreadID: thread.ID, Kind: "user_text", Role: "user", Status: "completed", Summary: resolved.content, Meta: resolved.userMessageMeta, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	app.triage.RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: "u-direct"})
+	app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{ProviderItemID: "u-direct"})
 	for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandCancelled} {
 		meta, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-direct", State: state})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := app.triage.Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-direct", Meta: meta, Timestamp: time.Now()}); err != nil {
+		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: thread.ID, ItemID: "u-direct", Meta: meta, Timestamp: time.Now()}); err != nil {
 			t.Fatalf("lifecycle %s: %v", state, err)
 		}
 	}
@@ -1306,17 +1306,17 @@ func TestMessagesAwaitingTheirEchoCountAgainstTheQueueBound(t *testing.T) {
 			t.Fatalf("message %d: %v", n, err)
 		}
 		// Its own flush group, taken off the queue as the boundary flush does.
-		queued := f.app.triage.QueuedFlushItems(h.thread.ID)
+		queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID)
 		for _, item := range queued {
-			f.app.triage.RemoveQueuedFlushItem(h.thread.ID, item.ID)
+			f.app.triageRouter().RemoveQueuedFlushItem(h.thread.ID, item.ID)
 		}
 		dispatchThroughWorker(f.app, h.thread.ID, queued)
 	}
-	pending := f.app.triage.PendingSendsForTest(h.thread.ID)
+	pending := f.app.triageRouter().PendingSendsForTest(h.thread.ID)
 	if len(pending) != triage.MaxOutstandingFlushSends || slices.ContainsFunc(pending, func(p triage.PendingSendSnapshot) bool { return p.HasDeferred }) {
 		t.Fatalf("fixture: pending = %+v, want %d written sends awaiting their echo", pending, triage.MaxOutstandingFlushSends)
 	}
-	if queued := f.app.triage.QueuedFlushItemCount(h.thread.ID); queued != 0 {
+	if queued := f.app.triageRouter().QueuedFlushItemCount(h.thread.ID); queued != 0 {
 		t.Fatalf("fixture: %d messages still queued", queued)
 	}
 	_, err := f.app.registerQueueItem(h.thread.ID, "one more", SendMessageOptions{SendID: "send-over"}, injectedQueueOptions{preserveDraft: true})

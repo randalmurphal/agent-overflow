@@ -257,8 +257,8 @@ func promptRouteTitle(route *provider.PromptRoute) string {
 // thread's action lock or a delete's decision, has left triage's queue.
 func (a *App) threadWaitingOn(threadID string) threadWaiting {
 	var waiting threadWaiting
-	if a.triage != nil {
-		waiting.snapshot = a.triage.LiveStateSnapshotForThread(threadID)
+	if a.triageRouter() != nil {
+		waiting.snapshot = a.triageRouter().LiveStateSnapshotForThread(threadID)
 	}
 	waiting.live = threadToolsLiveState(waiting.snapshot)
 	if !waiting.live.PendingSends && a.flushQueueHolds(threadID) {

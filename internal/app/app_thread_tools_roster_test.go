@@ -726,7 +726,7 @@ func TestASpawnWhoseThreadIsDeletedDuringItsWaitStillRecordsItsInstructions(t *t
 		}
 		target = rows[0].TargetThreadID
 		receipt, found, err := f.app.store.GetThreadRequestReceipt(rows[0].Token)
-		return err == nil && found && receipt.State == store.ThreadReceiptRunning && f.app.triage.OpenTurnIndex(target) >= 0
+		return err == nil && found && receipt.State == store.ThreadReceiptRunning && f.app.triageRouter().OpenTurnIndex(target) >= 0
 	})
 	if _, err := f.app.DeleteThread(target); err != nil {
 		t.Fatalf("DeleteThread: %v", err)

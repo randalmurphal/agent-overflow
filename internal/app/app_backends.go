@@ -96,7 +96,7 @@ func (a *App) AddBackend(pairingLink string) (BackendAttachment, error) {
 	if a.backends == nil {
 		return BackendAttachment{}, errNoBackendProfiles
 	}
-	attachment, err := a.backends.Add(a.appCtx, pairingLink)
+	attachment, err := a.backends.Add(a.lifeCtx(), pairingLink)
 	if err != nil {
 		return BackendAttachment{}, err
 	}
@@ -125,7 +125,7 @@ func (a *App) RepairBackendAddress(ctx context.Context, id, endpoint string) (st
 func (a *App) awaitAttachment(id string) {
 	go func() {
 		outcome := BackendAttachOutcome{ID: id, Attached: true}
-		if err := a.backends.Await(a.appCtx, id); err != nil {
+		if err := a.backends.Await(a.lifeCtx(), id); err != nil {
 			// Logged as well as announced: this is the one error in the
 			// pairing flow nobody is standing in front of, and the page
 			// that asked may be long closed.

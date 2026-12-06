@@ -105,7 +105,7 @@ func placementFrames(t *testing.T, step string, frames []triage.ThreadUpdateEven
 // as a live provider leaves a thread at work.
 func runningSession(t *testing.T, app *App, threadID string) {
 	t.Helper()
-	if err := app.triage.Handle(provider.ProviderEvent{
+	if err := app.triageRouter().Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: threadID, TurnID: threadID + "-turn", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("open turn on %s: %v", threadID, err)

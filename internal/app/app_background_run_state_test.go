@@ -18,7 +18,7 @@ import (
 func TestListLiveBackgroundTasks_ServesAParkedClaudeAgentsRunState(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.triage = triage.NewRouter(app.store, func(eventchan.Event) {})
+	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 	thread, err := createTestThread(t, app, "claude", "/tmp/w-park", "claude-sonnet-4-6", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)
@@ -33,7 +33,7 @@ func TestListLiveBackgroundTasks_ServesAParkedClaudeAgentsRunState(t *testing.T)
 			evt.Meta = raw
 		}
 		evt.ThreadID, evt.Timestamp = thread.ID, time.Now()
-		if err := app.triage.Handle(evt); err != nil {
+		if err := app.triageRouter().Handle(evt); err != nil {
 			t.Fatalf("handle %s %s: %v", evt.Kind, evt.ItemID, err)
 		}
 	}

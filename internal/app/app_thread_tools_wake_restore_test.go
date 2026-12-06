@@ -127,7 +127,7 @@ func TestAWakeClaudeCancelledUnrunReadsDraft(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("queue = %+v, want the wake", rows)
 	}
-	if _, taken := f.app.triage.RemoveQueuedFlushItem(caller, rows[0].ID); !taken {
+	if _, taken := f.app.triageRouter().RemoveQueuedFlushItem(caller, rows[0].ID); !taken {
 		t.Fatal("the wake was not on the in-memory queue")
 	}
 	meta, err := json.Marshal(usermessage.Meta{SendID: threadWakeSendID(token)})
@@ -137,14 +137,14 @@ func TestAWakeClaudeCancelledUnrunReadsDraft(t *testing.T) {
 	now := time.Now().UnixMilli()
 	row := store.Item{ID: "user:flush:wake", ThreadID: caller, Kind: "user_text", Role: "user", Status: "completed",
 		Summary: rows[0].Message, Meta: string(meta), CreatedAt: now, UpdatedAt: now}
-	f.app.triage.RegisterPendingFlushSendWithExpectation(caller, rows[0].ID, row, rows[0].EnqueuedAt,
+	f.app.triageRouter().RegisterPendingFlushSendWithExpectation(caller, rows[0].ID, row, rows[0].EnqueuedAt,
 		triage.PendingSendExpectation{ProviderItemID: "u-wake"})
 	for _, state := range []provider.CommandLifecycleState{provider.CommandQueued, provider.CommandCancelled} {
 		lifecycle, err := json.Marshal(provider.CommandLifecycleMeta{CommandUUID: "u-wake", State: state})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.app.triage.Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: caller,
+		if err := f.app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventCommandLifecycle, ThreadID: caller,
 			ItemID: "u-wake", Meta: lifecycle, Timestamp: time.Now()}); err != nil {
 			t.Fatalf("lifecycle %s: %v", state, err)
 		}
