@@ -1,0 +1,68 @@
+name: Nightly race
+
+# make test-race over the Makefile's RACE_PKGS. ci.yml runs no -race pass,
+# so this is the repository's race coverage. The jobs run in the toolchain
+# image as ci.yml's do (its header describes the shape).
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Container jobs would otherwise get sh as the default step shell.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: nightly-race-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  toolchain:
+    name: Toolchain image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Resolves the image published for the current pins, or the main image.
+      - uses: ./.github/actions/toolchain-image
+        id: image
+        with:
+          push: "false"
+          token: ${{ github.token }}
+
+  test-race:
+    name: go test -race
+    needs: toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+      options: --init --privileged -v /lib/modules:/lib/modules:ro
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          go: "true"
+          gtk: "true"
+          node: "true"
+          frontend-dist: "true"
+          netns: "true"
+          # Restored only: a scheduled or manual run saves no cache.
+          cache-name: test-app-triage
+      - run: make test-race
+      - uses: ./.github/actions/cache-save
