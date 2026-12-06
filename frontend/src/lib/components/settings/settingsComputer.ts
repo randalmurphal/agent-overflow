@@ -6,14 +6,13 @@ import type { Settings } from '../../types/settings';
 import * as settings from '../../stores/settings.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { withBackendTarget } from '../../transport/backends';
-import { passkeysUsable } from '../../transport/passkey';
-import { STEP_UP_REFUSAL } from '../../transport/scopeRefusal';
+import { STEP_UP_REFUSAL, stepUpProofUsable } from '../../transport/scopeRefusal';
 import { hasScope, scopeGrant, type Scope } from '../../transport/scopes';
 
 /**
  * The reason a host-tier control shows while it is inert. The step-up
- * sentence without the passkey remedy, because `hostTierWritable` is true
- * whenever a passkey could satisfy the write.
+ * sentence without the passkey or biometric remedy, because `hostTierWritable`
+ * is true whenever an interactive step-up proof could satisfy the write.
  */
 export const HOST_TIER_REASON = STEP_UP_REFUSAL.title;
 
@@ -35,20 +34,20 @@ export function settingsComputer() {
      * Whether a host-tier key (internal/settings/tier.go) can be written
      * from this page. The backend takes such a write only under a step-up
      * proof (internal/app/app_authz.go requireSettingsTier): host presence,
-     * or a passkey assertion the transport runs on refusal
+     * or a passkey / biometric confirmation the transport runs on refusal
      * (transport/stepUp.ts). A page with neither disables the control with
      * `HOST_TIER_REASON` instead of offering a write that is refused after
-     * the fact. Reactive on the scope subscription when read from a
-     * `$derived`.
+     * the fact. Reactive on the scope and step-up subscriptions when read
+     * from a `$derived`.
      *
      * Only the HOME backend is judged here. Presence is a fact the server
      * reads off each connection (a loopback peer is the host), and this
      * page knows it about its own backend alone; an attached computer's
      * verdict is not carried in any snapshot, so its controls stay live and
-     * the server answers, with the passkey ceremony behind a refusal.
+     * the server answers, with the step-up ceremony behind a refusal.
      */
     hostTierWritable: () =>
-      backend !== HOME_BACKEND || hasScope('host', backend) || passkeysUsable(backend),
+      backend !== HOME_BACKEND || hasScope('host', backend) || stepUpProofUsable(backend),
     getSettings: () => settings.getSettings(backend),
     updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) =>
       settings.updateSetting(key, value, backend),

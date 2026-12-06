@@ -7,7 +7,7 @@ import { getThreadById } from './threads.svelte';
 import { GetThread, WorkflowGetItem } from './bindings';
 import type { Thread } from '../types/models';
 import { attachedBackends, backendById, withBackendTarget } from '../transport/backends';
-import { currentThreadRow, resolveThreadBackend, noteThread, workflowItemBackend, noteWorkflowItem } from '../transport/entityIndex';
+import { currentThreadRow, resolveThreadBackend, noteThread, projectBackend, workflowItemBackend, noteWorkflowItem } from '../transport/entityIndex';
 import { hasScope } from '../transport/scopes';
 import { openThreadInPane } from './panes.svelte';
 import { openWorkflowRunInPane } from './workflowsOverlay.svelte';
@@ -60,6 +60,7 @@ export async function resolveNotificationWorkflow(id: string, backendId?: string
   const results = await Promise.allSettled(targets.filter((target) => hasScope('threads:read', target.id)).map(async (target) => {
     const detail = await withBackendTarget(target.id, () => WorkflowGetItem(id));
     if (detail?.item?.id !== id || backendById(target.id) !== target) return false;
+    if (detail.item.projectId && projectBackend(detail.item.projectId) !== target.id) return false;
     noteWorkflowItem(id, target.id, detail.item.projectId);
     return true;
   }));

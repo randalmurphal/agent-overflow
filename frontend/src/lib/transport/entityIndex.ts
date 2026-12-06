@@ -26,24 +26,35 @@ const threads = new SvelteMap<string, ThreadOwner>();
 // Ownership evidence only lives as long as the metadata requests it can
 // invalidate. A late list may contain an archived ID this frontend has never
 // indexed; forgetting the destination must not erase evidence for that read.
-interface MetadataRead { claims: Map<string, ThreadOwner>; detached: boolean }
+interface MetadataRead { claims: Map<string, ThreadOwner>; deletedProjects: Set<string>; deletedWorkflowItems: Set<string>; detached: boolean }
 const metadataReads = new Map<BackendKey, Set<MetadataRead>>();
 export interface ThreadMetadataRead {
   verify(result: unknown): void;
+  readonly deletedProjects: ReadonlySet<string>;
+  readonly deletedWorkflowItems: ReadonlySet<string>;
   release(): void;
 }
 export function captureThreadMetadataRead(methodId: number, backend: BackendKey): ThreadMetadataRead | undefined {
   const single = methodId === 1098302047; // GetThread
   const ref = ROW_THREAD_REF_BY_METHOD[methodId];
-  if (!single && ROW_ENTITY_BY_METHOD[methodId] !== 'thread' && ref === undefined) return undefined;
-  const held: MetadataRead = { claims: new Map(), detached: false };
+  const projectRead =
+    ROW_ENTITY_BY_METHOD[methodId] === 'project' ||
+    SINGLE_ENTITY_BY_METHOD[methodId] === 'project';
+  const workflowProjectRead =
+    methodId === WORKFLOW_GET_ITEM_ID ||
+    methodId === WORKFLOW_GET_RUN_MAP_ID ||
+    RESULT_FAMILIES[methodId]?.family === 'workflowItem';
+  if (!single && ROW_ENTITY_BY_METHOD[methodId] !== 'thread' && ref === undefined && !projectRead && !workflowProjectRead) return undefined;
+  const held: MetadataRead = { claims: new Map(), deletedProjects: new Set(), deletedWorkflowItems: new Set(), detached: false };
   let pending = metadataReads.get(backend);
   if (!pending) { pending = new Set(); metadataReads.set(backend, pending); }
   pending.add(held);
   return {
+    deletedProjects: held.deletedProjects,
+    deletedWorkflowItems: held.deletedWorkflowItems,
     verify(result) {
       if (held.detached) throw new Error('Computer was removed during this read.');
-      if (held.claims.size === 0) return;
+      if (held.claims.size === 0 || projectRead || workflowProjectRead) return;
       const rows = single ? [result] : Array.isArray(result) ? result : [];
       for (const row of rows) {
         if (!row || typeof row !== 'object') continue;
@@ -199,6 +210,9 @@ export function forgetProjectWorkflowItems(projectId: string): string[] {
   for (const itemId of owned) {
     workflowItems.delete(itemId);
     workflowItemProjects.delete(itemId);
+    for (const pending of metadataReads.values()) {
+      for (const read of pending) read.deletedWorkflowItems.add(itemId);
+    }
   }
   return owned;
 }
@@ -238,6 +252,9 @@ export function forgetThread(threadId: string): void {
 
 export function forgetProject(projectId: string): void {
   projects.delete(projectId);
+  for (const pending of metadataReads.values()) {
+    for (const read of pending) read.deletedProjects.add(projectId);
+  }
 }
 
 /**
@@ -391,13 +408,15 @@ export function noteRowsFromCall(
   methodId: number,
   result: unknown,
   backendId: BackendKey,
+  skipDeletedProjects?: ReadonlySet<string>,
+  skipDeletedWorkflowItems?: ReadonlySet<string>,
 ): void {
   const single = SINGLE_ENTITY_BY_METHOD[methodId];
   const kind = single ?? ROW_ENTITY_BY_METHOD[methodId];
   const rows = single ? [result] : result;
   if (kind !== undefined && Array.isArray(rows)) {
     if (kind === 'thread') noteThreadRows(rows, backendId);
-    else noteProjectRows(rows, backendId);
+    else noteProjectRows(rows, backendId, skipDeletedProjects);
   }
   const ref = ROW_THREAD_REF_BY_METHOD[methodId];
   if (ref !== undefined && Array.isArray(result)) {
@@ -406,7 +425,7 @@ export function noteRowsFromCall(
       if (typeof id === 'string' && id !== '') noteThread(id, backendId, (row as Record<string, unknown>).ownershipEpoch);
     }
   }
-  noteFamilyRowsFromCall(methodId, result, backendId);
+  noteFamilyRowsFromCall(methodId, result, backendId, skipDeletedProjects, skipDeletedWorkflowItems);
 }
 
 /**
@@ -481,6 +500,8 @@ export function noteFamilyRowsFromCall(
   methodId: number,
   result: unknown,
   backendId: BackendKey,
+  skipDeletedProjects?: ReadonlySet<string>,
+  skipDeletedWorkflowItems?: ReadonlySet<string>,
 ): void {
   if (methodId === WORKFLOW_DISCUSS_PR_ID || methodId === WORKFLOW_SEND_PR_REVIEW_COMMENTS_ID) {
     const row = result as { id?: string; ownershipEpoch?: number } | null;
@@ -492,6 +513,7 @@ export function noteFamilyRowsFromCall(
   if (methodId === WORKFLOW_GET_ITEM_ID && result && typeof result === 'object') {
     const detail = result as WorkflowItemDetail;
     const projectId = detail.item?.projectId;
+    if ((projectId && skipDeletedProjects?.has(projectId)) || (detail.item?.id && skipDeletedWorkflowItems?.has(detail.item.id))) return;
     if (detail.item?.id) noteWorkflowItem(detail.item.id, backendId, projectId);
     if (projectId) noteProject(projectId, backendId);
     if (detail.item?.triageThreadId) noteThread(detail.item.triageThreadId, backendId);
@@ -499,7 +521,9 @@ export function noteFamilyRowsFromCall(
   } else if (methodId === WORKFLOW_GET_RUN_MAP_ID && result && typeof result === 'object') {
     const view = result as WorkflowRunMapView;
     const projectId = view.rootItemId ? workflowItemProjects.get(view.rootItemId) : undefined;
+    if ((projectId && skipDeletedProjects?.has(projectId)) || (view.rootItemId && skipDeletedWorkflowItems?.has(view.rootItemId))) return;
     for (const run of view.runs ?? []) {
+      if (run.itemId && skipDeletedWorkflowItems?.has(run.itemId)) continue;
       if (run.itemId) noteWorkflowItem(run.itemId, backendId, projectId);
       noteWorkflowThreads(run, backendId);
     }
@@ -513,6 +537,7 @@ export function noteFamilyRowsFromCall(
     if (typeof id !== 'string' || id === '') return;
     if (spec.family === 'workflowItem') {
       const projectId = typeof rec.projectId === 'string' && rec.projectId !== '' ? rec.projectId : undefined;
+      if (projectId && skipDeletedProjects?.has(projectId)) return;
       noteWorkflowItem(id, backendId, projectId);
       return;
     }
@@ -545,11 +570,15 @@ function noteThreadRows(rows: readonly unknown[], backendId: BackendKey): void {
  * bare `Project` and the `ProjectWithCounts` wrapper the sidebar list
  * answers with.
  */
-function noteProjectRows(rows: readonly unknown[], backendId: BackendKey): void {
+function noteProjectRows(
+  rows: readonly unknown[],
+  backendId: BackendKey,
+  skipDeletedProjects?: ReadonlySet<string>,
+): void {
   for (const row of rows) {
     const record = row as { id?: unknown; project?: { id?: unknown } };
     const id = typeof record?.project?.id === 'string' ? record.project.id : record?.id;
-    if (typeof id === 'string' && id !== '') projects.set(id, backendId);
+    if (typeof id === 'string' && id !== '' && !skipDeletedProjects?.has(id)) projects.set(id, backendId);
   }
 }
 

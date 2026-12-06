@@ -27,6 +27,7 @@
     removeBiometricStepUp,
     syncBiometricStepUpStatus,
   } from '../../native/biometricStepUp';
+  import { HOME_BACKEND } from '../../transport/backendKey';
   import { biometricStepUpSnapshot } from '../../transport/biometricStepUpState';
   import {
     BeginPasskeyRegistration,
@@ -86,9 +87,14 @@
     biometricSnap.enrolledOnBackend && (!biometricSnap.localKeyPresent || biometricSnap.invalidated),
   );
 
-  const currentHost = $derived(hosts.find((h) => h.current) ?? null);
+  // Attached computers are proxied through the home backend without the
+  // browser's Origin header, so a remote HTTPS backend evaluates `current` and
+  // `usableHere` against its own TLS Host rather than this page's origin. A
+  // WebAuthn ceremony can only run against the origin serving this page.
+  const onHomeBackend = $derived(backend === HOME_BACKEND);
+  const currentHost = $derived(onHomeBackend ? (hosts.find((h) => h.current) ?? null) : null);
   const isHost = $derived(onHost());
-  const hasUsableHere = $derived(passkeys.some((p) => p.usableHere));
+  const hasUsableHere = $derived(onHomeBackend && passkeys.some((p) => p.usableHere));
   const webAuthnAvailable = $derived(passkeysSupported());
   const legacyUsable = $derived(passkeysUsable(backend));
   const canEnableBiometric = $derived(

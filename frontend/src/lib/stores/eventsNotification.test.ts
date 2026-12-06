@@ -1,7 +1,7 @@
 import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { takePinnedBackend } from '../transport/backends';
 import { SCOPES, setCarriedSessionScopes } from '../transport/scopes';
-import { noteThread, workflowItemBackend } from '../transport/entityIndex';
+import { forgetProject, noteProject, noteThread, projectBackend, workflowItemBackend } from '../transport/entityIndex';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { getToasts } from './toast.svelte';
@@ -137,5 +137,21 @@ it('learns a cold workflow notification’s owner from its named computer', asyn
   try {
     expect(await resolveNotificationWorkflow('cold-run', REMOTE_BACKEND_UUID)).toBe(true);
     expect(workflowItemBackend('cold-run')).toBe('laptop');
+  } finally { resetStagedBackends(); }
+});
+
+it('rejects a workflow notification lookup whose project was deleted mid-flight', async () => {
+  stageBackend();
+  setCarriedSessionScopes('laptop', SCOPES);
+  noteProject('p-gone', 'laptop');
+  let resolveItem!: (value: unknown) => void;
+  setBindingMock('WorkflowGetItem', () => new Promise((resolve) => { resolveItem = resolve; }));
+  try {
+    const lookup = resolveNotificationWorkflow('run-gone', REMOTE_BACKEND_UUID);
+    forgetProject('p-gone');
+    resolveItem({ item: { id: 'run-gone', projectId: 'p-gone' } });
+    expect(await lookup).toBe(false);
+    expect(projectBackend('p-gone')).toBeUndefined();
+    expect(workflowItemBackend('run-gone')).toBeUndefined();
   } finally { resetStagedBackends(); }
 });

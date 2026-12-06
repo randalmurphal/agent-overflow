@@ -12,6 +12,7 @@ import {
   presentScope,
   scopeRefusalMessage,
   scopeRefusalPresentation,
+  stepUpProofUsable,
 } from './scopeRefusal';
 import { HOME_BACKEND } from './backendKey';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from './passkey';
@@ -74,10 +75,46 @@ describe('scopeRefusal', () => {
     expect(scopeRefusalPresentation(refusal(scope))).toEqual(UNKNOWN_SCOPE_REFUSAL);
   });
 
-  it('answers `host` with the presence remedy, not a grant one', () => {
-    // Nobody can be granted `host`, so offering to widen this device's
-    // access would be a false instruction.
-    expect(presentScope('host')).toEqual(STEP_UP_REFUSAL);
+  it('answers `host` with the presence remedy, not a grant or step-up remedy', () => {
+    // Nobody can be granted `host`, and ScopeHost strictly requires host
+    // presence (never satisfiable by passkey or biometric step-up).
+    __resetPasskeyOfferForTest();
+    __resetBiometricStepUpStateForTest();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: () => Promise.resolve(null), create: () => Promise.resolve(null) },
+    });
+    try {
+      expect(presentScope('host')).toEqual(STEP_UP_REFUSAL);
+      expect(stepUpProofUsable(HOME_BACKEND)).toBe(false);
+
+      setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+      expect(stepUpProofUsable(HOME_BACKEND)).toBe(true);
+      expect(presentScope('host')).toEqual(STEP_UP_REFUSAL);
+      expect(scopeRefusalPresentation(refusal('host'))).toEqual(STEP_UP_REFUSAL);
+
+      setPasskeysAvailableFromBootstrap(false, HOME_BACKEND);
+      setBiometricStepUpState(HOME_BACKEND, {
+        hardwareAvailable: true,
+        enrolledOnBackend: true,
+        localKeyPresent: true,
+        invalidated: false,
+        synced: true,
+      });
+      expect(stepUpProofUsable(HOME_BACKEND)).toBe(true);
+      expect(presentScope('host')).toEqual(STEP_UP_REFUSAL);
+      expect(scopeRefusalPresentation(refusal('host'))).toEqual(STEP_UP_REFUSAL);
+    } finally {
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+      __resetBiometricStepUpStateForTest();
+    }
   });
 
   it('answers the `session` floor with the pairing remedy, not a grant one', () => {

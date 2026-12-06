@@ -269,8 +269,8 @@ function dispatchByID(methodId: number, args: unknown[]): CancellablePromise<unk
     // client-count branch and never bypasses an explicit target just
     // because its computer was removed meanwhile.
     if (target === null) {
-      return wrap(callEveryBackend(methodId, args, (result, backendId) => {
-        noteRowsFromCall(methodId, safeRepositoryMetadata(result), backendId);
+      return wrap(callEveryBackend(methodId, args, (result, backendId, deletedProjects, deletedWorkflowItems) => {
+        noteRowsFromCall(methodId, safeRepositoryMetadata(result), backendId, deletedProjects, deletedWorkflowItems);
       }).then(safeRepositoryMetadata));
     }
     // One lookup: the handle is the entry's identity for the removed
@@ -282,7 +282,7 @@ function dispatchByID(methodId: number, args: unknown[]): CancellablePromise<unk
       result = safeRepositoryMetadata(result);
       verify?.verify(result);
       // Index returned entities before the caller can issue its next RPC.
-      noteRowsFromCall(methodId, result, target);
+      noteRowsFromCall(methodId, result, target, verify?.deletedProjects, verify?.deletedWorkflowItems);
       return result;
     }).finally(() => verify?.release()));
   } catch (error) {

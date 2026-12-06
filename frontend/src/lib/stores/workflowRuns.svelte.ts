@@ -196,11 +196,19 @@ async function readRuns(all: boolean): Promise<void> {
     await readComputerRows<WorkItem>(
       () => all ? WorkflowListItems('') : WorkflowListUnresolvedItems(''),
       (item, backend) => {
+        if (revision !== listRevision) return;
         noteWorkflowItem(item.id, backend, item.projectId);
         if (item.projectId) noteProject(item.projectId, backend);
         if (item.triageThreadId) noteThread(item.triageThreadId, backend);
       }, (result) => {
-        if (revision === listRevision) runs = retainUnavailableComputerRows(runs, result, (item) => workflowItemBackend(item.id));
+        if (revision === listRevision) {
+          runs = retainUnavailableComputerRows(runs, result, (item) => workflowItemBackend(item.id));
+        } else if (overlayLoaded || attentionRequested) {
+          // A post-deadline share superseded by a project deletion still proves
+          // that computer is now reachable: reconcile once so surviving runs on
+          // other projects are not left absent until unrelated activity.
+          refreshWorkflowRunsSoon();
+        }
       });
   } finally {
     runsReadsInFlight -= 1;
@@ -370,7 +378,14 @@ export async function loadWorkflowDetail(itemId: string, force = false): Promise
       const backend = requireEntityBackend(workflowItemBackend(itemId));
       const computer = backendById(backend);
       const detail = await withBackendTarget(backend, () => WorkflowGetItem(itemId));
-      if (detailLoads.get(itemId) !== pending || backendById(backend) !== computer) return null;
+      const detailProjectId = detail.item?.projectId;
+      if (
+        detailLoads.get(itemId) !== pending ||
+        backendById(backend) !== computer ||
+        (detailProjectId !== undefined && detailProjectId !== '' && projectBackend(detailProjectId) !== backend)
+      ) {
+        return null;
+      }
       details = new Map(details).set(itemId, detail);
       return detail;
     } catch (err) {
@@ -531,8 +546,10 @@ addProjectDeletedObserver((_key, projectId) => {
     if (detail.item?.projectId === projectId) removed.add(id);
   }
   dropWorkflowItems(removed, [projectId]);
+  // Always bump listRevision so late post-deadline shares from readComputerRows
+  // cannot revive rows for the deleted project after runsReadsInFlight reaches 0.
+  listRevision += 1;
   if (runsReadsInFlight > 0) {
-    listRevision += 1;
     refreshWorkflowRunsSoon();
   }
 });

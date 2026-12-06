@@ -1,5 +1,11 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { applyFontScale } from './zoom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyFontScale, installZoomKeybindings } from './zoom';
+import { getSettings, updateSetting } from '../stores/settings.svelte';
+
+vi.mock('../stores/settings.svelte', () => ({
+  getSettings: vi.fn(() => ({ fontSize: 13 })),
+  updateSetting: vi.fn(async () => {}),
+}));
 
 function getRootFontSize(): string {
   return document.documentElement.style.getPropertyValue('font-size');
@@ -34,5 +40,48 @@ describe('applyFontScale', () => {
     expect(getRootFontSize()).not.toBe('');
     applyFontScale(13);
     expect(getRootFontSize()).toBe('');
+  });
+});
+
+describe('installZoomKeybindings', () => {
+  let uninstall: (() => void) | null = null;
+
+  beforeEach(() => {
+    vi.mocked(getSettings).mockReturnValue({ fontSize: 13 } as ReturnType<typeof getSettings>);
+    vi.mocked(updateSetting).mockClear();
+    uninstall = installZoomKeybindings();
+  });
+
+  afterEach(() => {
+    uninstall?.();
+    uninstall = null;
+  });
+
+  it('ignores AltGr (Ctrl+Alt) chords so international keyboard characters are not hijacked', () => {
+    for (const key of ['=', '+', '-', '0']) {
+      const ev = new KeyboardEvent('keydown', { key, ctrlKey: true, altKey: true, cancelable: true });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(updateSetting).not.toHaveBeenCalled();
+  });
+
+  it('adjusts and resets font size on Ctrl/Meta zoom chords without Alt', () => {
+    const zoomIn = new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true });
+    window.dispatchEvent(zoomIn);
+    expect(zoomIn.defaultPrevented).toBe(true);
+    expect(updateSetting).toHaveBeenNthCalledWith(1, 'fontSize', 14);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: 16 } as ReturnType<typeof getSettings>);
+    const zoomOut = new KeyboardEvent('keydown', { key: '-', metaKey: true, cancelable: true });
+    window.dispatchEvent(zoomOut);
+    expect(zoomOut.defaultPrevented).toBe(true);
+    expect(updateSetting).toHaveBeenNthCalledWith(2, 'fontSize', 15);
+
+    const reset = new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true });
+    window.dispatchEvent(reset);
+    expect(reset.defaultPrevented).toBe(true);
+    expect(updateSetting).toHaveBeenNthCalledWith(3, 'fontSize', 13);
+    expect(updateSetting).toHaveBeenCalledTimes(3);
   });
 });
