@@ -811,11 +811,11 @@ editor consumes is neither escape nor down intent.
 
 Down input (wheel, key, touch) is the only consent path for re-sticking
 after escape, and it re-sticks on arrival, not proximity
-(`restickFromUserInput` takes the `ArrivalProof` that justified it). Where a
-gesture starts sets how close it must land: one that starts more than
-`AUTO_FOLLOW_BOTTOM_EPSILON_PX` above the bottom may land within that
-tolerance (rounding, a bottom that moved); one that starts inside it must
-reach the bottom clamp (`ARRIVAL_DISTANCE_PX` plus the engine's readback
+(`restickFromUserInput` takes the `ArrivalProof` that justified it). The
+travel a gesture's inputs ask for sets how close it must land: one that asks
+for more than `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance
+(rounding, OS acceleration, a bottom that moved); a smaller one must reach
+the bottom clamp (`ARRIVAL_DISTANCE_PX` plus the engine's readback
 epsilon), so a reader who scrolled a few pixels up is not pulled back by a
 trackpad rebound. A down input while the scroller already sits at the clamp
 re-sticks at once, because it produces no scroll event. A down gesture made

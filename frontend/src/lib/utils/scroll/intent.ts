@@ -294,12 +294,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   let recentDownIntentVersion = 0;
   let recentDownIntentClearTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // How close to the bottom the live down gesture must land to re-stick. Set
-  // when the gesture starts and kept for its lifetime (the same lifetime as
-  // `downIntentShownEnd`): a gesture that starts inside the landing band must
-  // reach the clamp, so a reader who left the bottom by a few pixels is not
-  // pulled back by a rebound.
-  let downLandingTolerancePx = AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+  // The travel the live down gesture's inputs have asked for (the same
+  // lifetime as `downIntentShownEnd`); see `downLandingTolerancePx`.
+  let downGestureTravelPx = 0;
 
   // A down gesture made while escaped, still waiting for its scroll to land.
   let downLandingPending = false;
@@ -406,14 +403,21 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function endDownGestureAim(): void {
     downIntentShownEnd = -1;
-    downLandingTolerancePx = AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+    downGestureTravelPx = 0;
   }
 
-  /** Landing tolerance for a down gesture that starts `distFromBottom` above the bottom. */
-  function landingToleranceFrom(distFromBottom: number): number {
-    return distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX
-      ? deps.bottomClampTolerancePx()
-      : AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+  /**
+   * How close to the bottom the live down gesture must land to re-stick. A
+   * gesture whose inputs asked for more travel than the band itself may land
+   * within `AUTO_FOLLOW_BOTTOM_EPSILON_PX` of the bottom (rounding, OS
+   * acceleration, a bottom that moved on). A smaller gesture must reach the
+   * clamp: a reader who scrolled up a few pixels is not pulled back by a
+   * rebound that lands nearby.
+   */
+  function downLandingTolerancePx(): number {
+    return downGestureTravelPx > AUTO_FOLLOW_BOTTOM_EPSILON_PX
+      ? AUTO_FOLLOW_BOTTOM_EPSILON_PX
+      : deps.bottomClampTolerancePx();
   }
 
   function spendDownLanding(moved: number): boolean {
@@ -521,14 +525,14 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
     const scrollTopNow = el ? Math.max(0, el.scrollTop) : -1;
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
-    if (startsGesture && el) downLandingTolerancePx = landingToleranceFrom(distFromBottom);
+    downGestureTravelPx = startsGesture ? travelPx : downGestureTravelPx + travelPx;
     if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
       source,
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
       scrollTop: el ? Math.round(el.scrollTop) : null,
       distFromBottom: el ? Math.round(distFromBottom) : null,
       shownEnd: Math.round(downIntentShownEnd),
-      landingTolerancePx: downLandingTolerancePx,
+      landingTolerancePx: downLandingTolerancePx(),
       escapedFromLockState: deps.escaped(),
     }));
     // Wheel-down while already clamped at the bottom produces no scroll
@@ -878,7 +882,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     const hasLiveRecentDownIntent = hasRecentDownIntent();
     const hasLiveScrollbarDragRestickIntent = scrollbarDragSessionActive;
-    const tolerance = downLandingTolerancePx;
+    const tolerance = downLandingTolerancePx();
     const landedAtShownEnd =
       shownEndAtEvent >= 0
       && Math.abs(obs.top - shownEndAtEvent) <= tolerance;

@@ -1821,6 +1821,18 @@ describe('re-stick requires arrival, not proximity', () => {
     expect(h.state.isAtBottom).toBe(false);
   });
 
+  it('a rebound that lands inside the landing band from just outside it stays escaped', () => {
+    const h = pinnedAtBottom();
+    wheel(h.scrollEl, { deltaY: -6 });
+    scrollTo(h, 1494);
+
+    wheel(h.scrollEl, { deltaY: 2 });
+    scrollTo(h, 1496);
+
+    expect(h.state.distanceFromBottom).toBeLessThanOrEqual(AUTO_FOLLOW_BOTTOM_EPSILON_PX);
+    expect(h.state.escaped, 'travel that could not reach the bottom is not a return').toBe(true);
+  });
+
   it('a down gesture that starts inside the landing band re-sticks once it reaches the clamp', () => {
     const h = pinnedAtBottom();
     wheel(h.scrollEl, { deltaY: -3 });
@@ -1856,6 +1868,23 @@ describe('re-stick requires arrival, not proximity', () => {
     scrollTo(h, 1500 - (AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1));
 
     expect(h.state.escaped).toBe(false);
+  });
+
+  it('a small nudge after an earlier long gesture has ended must reach the clamp', async () => {
+    const h = build();
+    h.state.escaped = true;
+    h.state.distanceFromBottom = 100;
+    h.state.knownTop = 1400;
+    h.scrollEl.scrollTop = 1400;
+    wheel(h.scrollEl, { deltaY: 94 });
+    scrollTo(h, 1494);
+    expect(h.state.escaped, 'stopping short of the band is not a return').toBe(true);
+    await elapse(300); // past the 250ms recent-down-intent window
+
+    wheel(h.scrollEl, { deltaY: 2 });
+    scrollTo(h, 1496);
+
+    expect(h.state.escaped, 'the ended gesture lends no travel to the next').toBe(true);
   });
 });
 

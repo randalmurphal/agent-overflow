@@ -13,10 +13,10 @@ Contracts C1 through C27 provide stable review references. See
   follow synchronously. Same-frame growth must not pin.
 - **C3.** While escaped, nothing layout-driven moves the viewport (no snap,
   pin, shrink re-pin, clamp, composer/live nudge).
-- **C4.** Re-stick only on arrival: a down gesture that starts more than
-  ~4px above the bottom and lands within ~4px of it (5px stays escaped; the
-  70px band is chip-visibility only), a down gesture that starts inside
-  that band and reaches the bottom clamp (a few-pixel upward scroll is not
+- **C4.** Re-stick only on arrival: a down gesture whose inputs ask for
+  more than ~4px of travel and that lands within ~4px of the bottom (5px
+  stays escaped; the 70px band is chip-visibility only), a smaller down
+  gesture that reaches the bottom clamp (a few-pixel upward scroll is not
   undone by a rebound), explicit forceStick, or wheel-down while already
   clamped at bottom (zero scroll events). In the
   bug-report-20260520T010930Z lockout, 180 wheel events could not re-stick.
