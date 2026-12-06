@@ -795,6 +795,8 @@ Bottom geometry and user intent are separate. The viewport can be near
 the bottom while the user has escaped bottom-follow. Upward wheel, key,
 touch, middle-button autoscroll, or scrollbar-gutter pointer intent
 escapes synchronously when it targets the timeline or a descendant. A
+touch drag keeps its baseline until the finger has moved more than a pixel,
+so a slow drag's travel adds up instead of being dropped step by step. A
 navigation key whose target consumes it (a writable, enabled textarea or
 text-type input, a select, or content whose `isContentEditable` is true)
 moves a caret, not the scroller, and is neither escape nor down intent. A
@@ -808,14 +810,22 @@ any other scrolling key. A key that scrolls is attributed like a wheel
 editor consumes is neither escape nor down intent.
 
 Down input (wheel, key, touch) is the only consent path for re-sticking
-after escape. A down gesture made while escaped stays pending until its
-scroll lands, with no clock. A gesture with a known travel carries it,
+after escape, and it re-sticks on arrival, not proximity
+(`restickFromUserInput` takes the `ArrivalProof` that justified it). Where a
+gesture starts sets how close it must land: one that starts more than
+`AUTO_FOLLOW_BOTTOM_EPSILON_PX` above the bottom may land within that
+tolerance (rounding, a bottom that moved); one that starts inside it must
+reach the bottom clamp (`ARRIVAL_DISTANCE_PX` plus the engine's readback
+epsilon), so a reader who scrolled a few pixels up is not pulled back by a
+trackpad rebound. A down input while the scroller already sits at the clamp
+re-sticks at once, because it produces no scroll event. A down gesture made
+while escaped stays pending until its scroll lands, with no clock. A gesture with a known travel carries it,
 because a smooth scroll lands over several events: a wheel its `deltaY` in
 pixels (line and page modes converted by `wheelDeltaPx`; a second wheel
 adds to it), PageDown or Space the scroller's `clientHeight`, End no limit.
 Each unambiguous non-authored scroll event spends what it moved (under a pixel
 left counts as spent: a fractional delta's rounding); one that lands at the
-bottom (within `AUTO_FOLLOW_BOTTOM_EPSILON_PX`) while travel remains re-sticks
+bottom (within the gesture's landing tolerance) while travel remains re-sticks
 synchronously however late a loaded host delivers it. Spending the travel, an
 upward event, a native clamp, or an event that moves further than the travel
 left plus the epsilon ends the late-landing gesture, so a later scroll with no
@@ -842,9 +852,9 @@ A down input also records the bottom target it aims at
 (`downIntentShownEnd`). The browser clamps a gesture to the end that stood
 when it computed the gesture, so a wheel or an End key's smooth scroll lands
 on that end even when rows mounting at the tail measure taller and move the
-bottom first. Landing on it, within the epsilon and by the reader's own
-movement, re-sticks, and the view then follows to the moved bottom through
-the pinned-growth path (`notifyLiveContentMaybeGrew`). The aimed end lives
+bottom first. Landing on it, within the gesture's landing tolerance and by
+the reader's own movement, re-sticks, and the view then follows to the moved
+bottom through the pinned-growth path (`notifyLiveContentMaybeGrew`). The aimed end lives
 as long as the recent window or a pending landing does, so a gesture's late
 landing on it re-sticks too. Authored coordinate-frame shifts translate
 `downIntentShownEnd` rather than arriving on it; a later input re-aims; a

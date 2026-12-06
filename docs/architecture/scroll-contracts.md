@@ -13,11 +13,13 @@ Contracts C1 through C27 provide stable review references. See
   follow synchronously. Same-frame growth must not pin.
 - **C3.** While escaped, nothing layout-driven moves the viewport (no snap,
   pin, shrink re-pin, clamp, composer/live nudge).
-- **C4.** Re-stick only via: input-backed scroll reaching bottom within ~4px
-  (5px stays escaped; the 70px band is chip-visibility only), explicit
-  forceStick, or wheel-down while already clamped at bottom (zero scroll
-  events). In the bug-report-20260520T010930Z lockout, 180 wheel events
-  could not re-stick.
+- **C4.** Re-stick only on arrival: a down gesture that starts more than
+  ~4px above the bottom and lands within ~4px of it (5px stays escaped; the
+  70px band is chip-visibility only), a down gesture that starts inside
+  that band and reaches the bottom clamp (a few-pixel upward scroll is not
+  undone by a rebound), explicit forceStick, or wheel-down while already
+  clamped at bottom (zero scroll events). In the
+  bug-report-20260520T010930Z lockout, 180 wheel events could not re-stick.
 - **C5.** Down-intent is fresh: expires (~250ms), cancelled by any up input,
   and judged by distance seen at event time (Bug A: the bottom moves mid-window
   during streaming). Inside the live 250ms window, downward motion landing at

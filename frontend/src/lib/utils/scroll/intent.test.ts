@@ -17,7 +17,10 @@ import {
   type ScrollIntentDeps,
 } from './intent';
 import type { ChokepointWriteKind } from './chokepoint';
-import type { LedgerObservation } from './ledger';
+import { readbackEpsilon, type LedgerObservation } from './ledger';
+import type { ScrollGrid } from './grid';
+
+const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
@@ -112,6 +115,7 @@ function harness(
     pauseDepth: () => 0,
     isScrollable: () => scrollEl.scrollHeight > scrollEl.clientHeight,
     distanceFromBottom: () => state.distanceFromBottom,
+    bottomClampTolerancePx: () => ARRIVAL_DISTANCE_PX + readbackEpsilon(UNIT_GRID),
     spring,
     observeScrollTop: (rawTop: number): LedgerObservation => {
       if (state.elasticNext || rawTop < 0) {
@@ -1784,5 +1788,92 @@ describe('nested wheel peek does not swallow subsequent scroll event', () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe('re-stick requires arrival, not proximity', () => {
+  // Pinned at the bottom of a 2000px scroller with a 500px viewport.
+  function pinnedAtBottom(): Harness {
+    const h = build();
+    h.state.distanceFromBottom = 0;
+    h.state.knownTop = 1500;
+    h.scrollEl.scrollTop = 1500;
+    return h;
+  }
+
+  function scrollTo(h: Harness, top: number): void {
+    h.state.distanceFromBottom = 1500 - top;
+    h.scrollEl.scrollTop = top;
+    h.scrollEl.dispatchEvent(new Event('scroll'));
+  }
+
+  it('a slight trackpad scroll up from the bottom stays escaped through a one-pixel rebound', () => {
+    const h = pinnedAtBottom();
+    wheel(h.scrollEl, { deltaY: -3 });
+    scrollTo(h, 1497);
+    expect(h.state.escaped).toBe(true);
+
+    // The finger lifts: one +1 delta, then its scroll event.
+    wheel(h.scrollEl, { deltaY: 1 });
+    expect(h.state.escaped, 'a down input short of the clamp is not a return').toBe(true);
+    scrollTo(h, 1498);
+    expect(h.state.escaped, 'a landing short of the clamp is not a return').toBe(true);
+    expect(h.state.isAtBottom).toBe(false);
+  });
+
+  it('a down gesture that starts inside the landing band re-sticks once it reaches the clamp', () => {
+    const h = pinnedAtBottom();
+    wheel(h.scrollEl, { deltaY: -3 });
+    scrollTo(h, 1497);
+
+    wheel(h.scrollEl, { deltaY: 5 });
+    scrollTo(h, 1500);
+
+    expect(h.state.escaped).toBe(false);
+    expect(h.state.isAtBottom).toBe(true);
+  });
+
+  it('a down input while already clamped at the bottom re-sticks with no scroll event', () => {
+    const h = pinnedAtBottom();
+    wheel(h.scrollEl, { deltaY: -3 });
+    scrollTo(h, 1497);
+    scrollTo(h, 1500);
+    expect(h.state.escaped).toBe(true);
+
+    wheel(h.scrollEl, { deltaY: 10 });
+
+    expect(h.state.escaped).toBe(false);
+  });
+
+  it('a down gesture from outside the band keeps the landing tolerance for rounding and a moving bottom', () => {
+    const h = build();
+    h.state.escaped = true;
+    h.state.distanceFromBottom = 100;
+    h.state.knownTop = 1400;
+    h.scrollEl.scrollTop = 1400;
+    wheel(h.scrollEl, { deltaY: 100 });
+
+    scrollTo(h, 1500 - (AUTO_FOLLOW_BOTTOM_EPSILON_PX - 1));
+
+    expect(h.state.escaped).toBe(false);
+  });
+});
+
+describe('touch drag accumulation', () => {
+  it('a slow drag of sub-pixel steps escapes once its travel adds up', () => {
+    const h = build();
+    touch(h.scrollEl, 'touchstart', 100);
+    for (let i = 1; i <= 20; i++) touch(h.scrollEl, 'touchmove', 100 + i * 0.5);
+
+    expect(h.state.escaped).toBe(true);
+  });
+
+  it('a slow upward drag while escaped records down intent', () => {
+    const h = build();
+    h.state.escaped = true;
+    touch(h.scrollEl, 'touchstart', 100);
+    for (let i = 1; i <= 20; i++) touch(h.scrollEl, 'touchmove', 100 - i * 0.5);
+
+    expect(h.intent.debugState().recentDownIntentActive).toBe(true);
   });
 });

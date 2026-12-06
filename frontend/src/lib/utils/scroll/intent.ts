@@ -209,6 +209,8 @@ export interface ScrollIntentDeps {
   isScrollable(): boolean;
   /** Feeds the down-scroll re-stick condition (and trace data). */
   distanceFromBottom(): number;
+  /** Farthest from the bottom the scroller reads while clamped there, unable to move down. */
+  bottomClampTolerancePx(): number;
   /** Narrowed to what intent may drive: escape bails the chase, re-stick clears the stop request. */
   spring: Pick<SpringChase, 'requestStop' | 'cancel' | 'clearStopRequest' | 'clearStructuralAppend'>;
   /** Classify a raw DOM scrollTop sample through the single position ledger and commit state (scroll event only). */
@@ -263,6 +265,16 @@ export interface ScrollIntent {
   };
 }
 
+/**
+ * What proved a re-stick. Each value is constructed only beside the comparison
+ * that proves it, so a new caller cannot re-stick from proximity alone.
+ * - `clamped`: a down input while the scroller already sits at the bottom clamp.
+ * - `landed`: a down gesture's scroll landed within its landing tolerance.
+ * - `aimed-end`: a down gesture's scroll landed on the end it aimed at.
+ * - `scrollbar-release`: a custom scrollbar drag released at the bottom.
+ */
+type ArrivalProof = 'clamped' | 'landed' | 'aimed-end' | 'scrollbar-release';
+
 interface WheelGestureSession {
   owner: 'self' | 'below';
   direction: -1 | 1;
@@ -281,6 +293,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   let downIntentShownEnd = -1;
   let recentDownIntentVersion = 0;
   let recentDownIntentClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // How close to the bottom the live down gesture must land to re-stick. Set
+  // when the gesture starts and kept for its lifetime (the same lifetime as
+  // `downIntentShownEnd`): a gesture that starts inside the landing band must
+  // reach the clamp, so a reader who left the bottom by a few pixels is not
+  // pulled back by a rebound.
+  let downLandingTolerancePx = AUTO_FOLLOW_BOTTOM_EPSILON_PX;
 
   // A down gesture made while escaped, still waiting for its scroll to land.
   let downLandingPending = false;
@@ -367,7 +386,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function clearRecentDownIntent(opts: { bumpVersion?: boolean } = {}): void {
     recentDownIntentUntil = 0;
-    if (!downLandingPending) downIntentShownEnd = -1;
+    if (!downLandingPending) endDownGestureAim();
     if (opts.bumpVersion ?? true) recentDownIntentVersion += 1;
     if (recentDownIntentClearTimer) {
       clearTimeout(recentDownIntentClearTimer);
@@ -382,7 +401,19 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function endDownLanding(): void {
     downLandingPending = false;
-    if (!hasRecentDownIntent()) downIntentShownEnd = -1;
+    if (!hasRecentDownIntent()) endDownGestureAim();
+  }
+
+  function endDownGestureAim(): void {
+    downIntentShownEnd = -1;
+    downLandingTolerancePx = AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+  }
+
+  /** Landing tolerance for a down gesture that starts `distFromBottom` above the bottom. */
+  function landingToleranceFrom(distFromBottom: number): number {
+    return distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX
+      ? deps.bottomClampTolerancePx()
+      : AUTO_FOLLOW_BOTTOM_EPSILON_PX;
   }
 
   function spendDownLanding(moved: number): boolean {
@@ -449,7 +480,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     );
   }
 
-  function restickFromUserInput(source: 'wheel' | 'key' | 'touch' | 'scroll' | 'scrollbar'): void {
+  function restickFromUserInput(source: 'wheel' | 'key' | 'touch' | 'scroll' | 'scrollbar', proof: ArrivalProof): void {
     clearRecentDownIntent({ bumpVersion: false });
     clearDownLanding();
     lastUnattributedMoveDir = 0;
@@ -460,6 +491,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       const el = deps.getScrollEl();
       return {
         source,
+        proof,
         scrollTop: el ? Math.round(el.scrollTop) : null,
         distFromBottom: el ? Math.round(deps.distanceFromBottom()) : null,
       };
@@ -473,6 +505,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   ): void {
     deps.onAttributedReaderInput({ source, direction: 1 });
     if (!deps.escaped()) return;
+    const startsGesture = !downLandingPending && !hasRecentDownIntent();
     touchReaderScrollActivity();
     deps.spring.clearStructuralAppend();
     deps.setRestoreConsentArmed(false);
@@ -488,16 +521,20 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const distFromBottom = el ? deps.distanceFromBottom() : 0;
     const scrollTopNow = el ? Math.max(0, el.scrollTop) : -1;
     downIntentShownEnd = el ? scrollTopNow + distFromBottom : -1;
+    if (startsGesture && el) downLandingTolerancePx = landingToleranceFrom(distFromBottom);
     if (isUiRenderTraceEnabled()) trace('scroll.intent.down', () => ({
       source,
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
       scrollTop: el ? Math.round(el.scrollTop) : null,
       distFromBottom: el ? Math.round(distFromBottom) : null,
       shownEnd: Math.round(downIntentShownEnd),
+      landingTolerancePx: downLandingTolerancePx,
       escapedFromLockState: deps.escaped(),
     }));
-    if (el && distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
-      restickFromUserInput(source);
+    // Wheel-down while already clamped at the bottom produces no scroll
+    // event, so arrival is proven here or never.
+    if (el && distFromBottom <= deps.bottomClampTolerancePx()) {
+      restickFromUserInput(source, 'clamped');
     }
   }
 
@@ -841,22 +878,21 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     const hasLiveRecentDownIntent = hasRecentDownIntent();
     const hasLiveScrollbarDragRestickIntent = scrollbarDragSessionActive;
+    const tolerance = downLandingTolerancePx;
     const landedAtShownEnd =
       shownEndAtEvent >= 0
-      && Math.abs(obs.top - shownEndAtEvent) <= AUTO_FOLLOW_BOTTOM_EPSILON_PX;
+      && Math.abs(obs.top - shownEndAtEvent) <= tolerance;
     const landedFromDownGesture =
       downLandingAtEvent
-      && (obs.distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX || landedAtShownEnd);
+      && (obs.distFromBottom <= tolerance || landedAtShownEnd);
     const hasLiveDownIntent =
       hasLiveRecentDownIntent || hasLiveScrollbarDragRestickIntent || landedFromDownGesture;
+    const landedAtBottom = hasLiveDownIntent && obs.distFromBottom <= tolerance;
     const reachedShownEnd = downLandingAtEvent && landedAtShownEnd;
-    const willRestick =
-      (hasLiveDownIntent && obs.distFromBottom <= AUTO_FOLLOW_BOTTOM_EPSILON_PX)
-      || reachedShownEnd;
 
-    if (willRestick) {
-      restickFromUserInput('scroll');
-      if (obs.distFromBottom > AUTO_FOLLOW_BOTTOM_EPSILON_PX) {
+    if (landedAtBottom || reachedShownEnd) {
+      restickFromUserInput('scroll', landedAtBottom ? 'landed' : 'aimed-end');
+      if (obs.distFromBottom > tolerance) {
         deps.followBottom();
       }
     }
@@ -889,10 +925,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const x = e.touches[0]?.clientX ?? touchStartX ?? 0;
     const dy = y - touchStartY;
     const dx = touchStartX === null ? 0 : x - touchStartX;
+    // Jitter below a pixel either way leaves the baseline in place, so a slow
+    // drag accumulates until its travel counts instead of being dropped step
+    // by step.
+    if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) return;
     touchStartY = y;
     touchStartX = x;
     if (Math.abs(dx) > Math.abs(dy)) return;
-    if (Math.abs(dy) <= 1) return;
 
     const scrollEl = deps.getScrollEl();
     if (!scrollEl) return;
@@ -984,7 +1023,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   function noteOverlayScrollbarEnd(atBottom: boolean): void {
     overlayScrollbarDragging = false;
     if (atBottom && deps.escaped()) {
-      restickFromUserInput('scrollbar');
+      restickFromUserInput('scrollbar', 'scrollbar-release');
     }
     if (readerScrollActiveUntil > nowMs()) {
       scheduleReaderScrollIdleCheck();

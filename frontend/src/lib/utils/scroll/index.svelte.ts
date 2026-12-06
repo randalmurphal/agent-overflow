@@ -60,7 +60,7 @@ import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
 import { createContentObserver } from './observers';
-import { createScrollLedger } from './ledger';
+import { createScrollLedger, readbackEpsilon } from './ledger';
 import { documentScrollGrid } from './grid';
 import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
 import type { ControlledVirtualizerScrollHost, EngineCompensation } from '../virtual/types';
@@ -503,6 +503,8 @@ export function createUseStickToBottomController(
       return scrollEl.scrollHeight > scrollEl.clientHeight;
     },
     distanceFromBottom,
+    // Clamped at the bottom: the arrival band plus this engine's readback jitter.
+    bottomClampTolerancePx: () => ARRIVAL_DISTANCE_PX + readbackEpsilon(currentScrollGrid()),
     spring,
     observeScrollTop: (rawTop) => {
       if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
