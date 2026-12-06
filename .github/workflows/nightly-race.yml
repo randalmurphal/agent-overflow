@@ -65,12 +65,27 @@ jobs:
           - shard: app-1
             packages: ./internal/app/...
             exclude: ""
-            flags: -run '^Test[^M-Za-z]'
+            flags: -run '^Test[^B-Za-z]'
             cache: test-app-triage
           - shard: app-2
             packages: ./internal/app/...
             exclude: ""
-            flags: -run '^Test[M-Za-z]'
+            flags: -run '^Test[B-F]'
+            cache: test-app-triage
+          - shard: app-3
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^Test[G-P]'
+            cache: test-app-triage
+          - shard: app-4
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^Test[Q-S]'
+            cache: test-app-triage
+          - shard: app-5
+            packages: ./internal/app/...
+            exclude: ""
+            flags: -run '^Test[T-Za-z]'
             cache: test-app-triage
           - shard: rest
             packages: ""
