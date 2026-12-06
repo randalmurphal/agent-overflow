@@ -96,12 +96,15 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 	}
 	if err == nil && !pushed {
 		origin := c.cachedOrigin(cwd)
+		// Classify outside prCacheMu so CLI host-config stat/read I/O never
+		// runs under the PR cache lock.
+		forge := c.classifyOrigin(origin)
 		c.prCacheMu.Lock()
 		stored := c.storePRLookupLocked(cwd, key, epoch, now, prCacheEntry{
 			canonicalCwd: canonicalCwd,
 			expiresAt:    now.Add(prLookupTTL),
 			origin:       origin,
-			forge:        c.classifyOrigin(origin),
+			forge:        forge,
 		})
 		if stored {
 			c.prObserveQueue = append(c.prObserveQueue, OpenPRObservation{
