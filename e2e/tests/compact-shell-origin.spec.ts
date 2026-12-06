@@ -585,36 +585,43 @@ test.describe.serial('the SPA served from its own origin', () => {
     // same backend, an endpoint this backend never admitted — the
     // manifest fetch is blocked by the browser and the app never boots.
     // Without this, a backend that answered `*` would pass everything.
+    //
+    // Serve from a second 127.0.0.1 ephemeral port rather than rewriting
+    // 127.0.0.1 to localhost on bundle's port: on dual-stack hosts localhost
+    // can resolve to [::1] and connect to an unrelated parallel worker's
+    // backend bound on [::1]:<samePort> (whose CSP blocks connect-src before
+    // any cross-origin request leaves the browser).
+    const dist = path.resolve(import.meta.dirname, '..', '..', 'frontend', 'dist');
+    const foreignBundle = await serveBundle(dist);
     const context = await browser.newContext();
-    const page = await context.newPage();
-    const refused: string[] = [];
-    page.on('requestfailed', (req) => {
-      const why = req.failure()?.errorText ?? 'failed';
-      // Same exclusion as the case above, and here it matters more: a
-      // cancelled request would let this pass without the browser having
-      // refused anything.
-      if (!req.url().startsWith(backendOrigin) || why === 'net::ERR_ABORTED') return;
-      refused.push(`${req.url()}: ${why}`);
-    });
-    await page.addInitScript((endpoint) => {
-      (window as unknown as { __aoHomeEndpoint: string }).__aoHomeEndpoint = endpoint;
-    }, backendOrigin);
+    try {
+      const page = await context.newPage();
+      const refused: string[] = [];
+      page.on('requestfailed', (req) => {
+        const why = req.failure()?.errorText ?? 'failed';
+        // Same exclusion as the case above, and here it matters more: a
+        // cancelled request would let this pass without the browser having
+        // refused anything.
+        if (!req.url().startsWith(backendOrigin) || why === 'net::ERR_ABORTED') return;
+        refused.push(`${req.url()}: ${why}`);
+      });
+      await page.addInitScript((endpoint) => {
+        (window as unknown as { __aoHomeEndpoint: string }).__aoHomeEndpoint = endpoint;
+      }, backendOrigin);
 
-    // 127.0.0.1 and localhost are different ORIGINS to a browser while
-    // naming one machine, which is exactly the distinction the check is
-    // about — and it keeps the request reaching a listener that is
-    // actually there, so what fails is the CORS answer and not the
-    // connection.
-    const foreign = bundle.origin.replace('127.0.0.1', 'localhost');
-    await page.goto(foreign + '/');
+      expect(foreignBundle.origin).not.toBe(bundle.origin);
+      expect(foreignBundle.origin).not.toBe(backendOrigin);
+      await page.goto(foreignBundle.origin + '/');
 
-    await expect
-      .poll(() => refused.filter((r) => r.includes('/bootstrap.json')).length, {
-        message: 'a page origin this backend does not serve must not be able to read its manifest',
-        timeout: 15_000,
-      })
-      .toBeGreaterThan(0);
-
-    await context.close();
+      await expect
+        .poll(() => refused.filter((r) => r.includes('/bootstrap.json')).length, {
+          message: 'a page origin this backend does not serve must not be able to read its manifest',
+          timeout: 15_000,
+        })
+        .toBeGreaterThan(0);
+    } finally {
+      await context.close();
+      await foreignBundle.close();
+    }
   });
 });

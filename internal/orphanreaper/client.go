@@ -134,6 +134,20 @@ func (c *Client) Watch(pgid int) { c.send(formatWatch(pgid)) }
 // cleanly and was already torn down).
 func (c *Client) Release(pgid int) { c.send(formatRelease(pgid)) }
 
+// PID returns the sidecar's process ID, or 0 when the client is nil or has no
+// started process.
+func (c *Client) PID() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
+
 func (c *Client) send(msg string) {
 	if c == nil {
 		return
